@@ -10796,6 +10796,91 @@ function Get-LoaOneDriveSupplier {
     return $result
 }
 
+function Get-LoaOneDriveFitAfterSwap {
+    <#
+    .SYNOPSIS
+        Whether the account's stored OneDrive data is shown to fit what remains after a suite
+        swap: @{ Outcome = 'Fits' | 'Unverified' | 'Blocked'; ExcessMeasured; Sentence;
+        SupplierSku; CapacityBytes }.
+    .DESCRIPTION
+        Audit finding 27 (owner decisions of 2026-12-03). THE one reading for the Office E3 to
+        E1 routes (190 and 255). It decides on the raw ctx.ODUsedBytes alone -- never the
+        rounded ODStorageMB and never the file count (the question is whether the data fits,
+        not whether the drive is empty; Get-LoaOneDriveStorageState answers that one for 256).
+          Fits       -- measured bytes that fit: a measured zero (nothing to hold), or bytes at
+                        or below the LARGEST stated allowance among the licences that stay and
+                        the target. Equal fits; one byte more does not. Allowances are never
+                        added up, and an allowance that is not stated cannot justify a booking.
+                        A "1 TB or more" licence that stays counts as its verified 1 TB.
+          Unverified -- no usage row for the account, or a row without the bytes column: no
+                        measurement exists, the caller KEEPS its booking and prints Sentence.
+          Blocked    -- the row carries the bytes column and this account's value is blank or
+                        malformed, or the measured bytes are not shown to fit: the caller
+                        books nothing (Review) and prints Sentence.
+        Sentence is one of the two owner-approved sentences, or '' for Fits. The second one
+        ("exceeds E1's standard 1 TB allowance") is used only when ExcessMeasured: measured
+        bytes above 1,099,511,627,776. Every other open state uses the first.
+        The stay pool is -SurvivorPool less every entry spelled like -RemovedSku; it is read
+        with the user's switched-off plans (per licence where the map exists). The target is
+        a NEW assignment and is read with nothing switched off. The allowance is the
+        catalogue's standard one, not the quota configured for the account (finding 38).
+        Never throws: any failure reads Blocked with the first sentence.
+    #>
+    param(
+        [AllowNull()] $Ctx,
+        [AllowNull()] $Tenant,
+        [AllowNull()] [AllowEmptyCollection()] [string[]]$SurvivorPool,
+        [AllowNull()] [AllowEmptyString()] [string]$RemovedSku,
+        [AllowNull()] [AllowEmptyString()] [string]$TargetSku
+    )
+    $unverifiedSentence = 'OneDrive storage could not be verified for this account.'
+    $excessSentence = "This account's stored OneDrive data exceeds E1's standard 1 TB allowance; verify that sufficient OneDrive capacity will remain before downgrading."
+    $standardAllowance = [long]1099511627776
+    $result = @{ Outcome = 'Unverified'; ExcessMeasured = $false; Sentence = $unverifiedSentence; SupplierSku = $null; CapacityBytes = $null }
+    try {
+        if ($null -eq $Ctx) { return $result }
+        $bytes = $Ctx.ODUsedBytes
+        if ($null -eq $bytes) {
+            $row = $Ctx.ODUsage
+            if (-not $row) { return $result }
+            $bytesColumn = if ($row -is [System.Collections.IDictionary]) { $row.Contains('Storage Used (Byte)') } else { $null -ne $row.PSObject.Properties['Storage Used (Byte)'] }
+            # The column exists and this account's value could not be read: stored data cannot be shown to fit.
+            if ($bytesColumn) { $result.Outcome = 'Blocked' }
+            return $result
+        }
+        $bytes = [long]$bytes
+        if ($bytes -eq 0) { $result.Outcome = 'Fits'; $result.Sentence = ''; return $result }
+        $skuData = if ($Tenant -is [System.Collections.IDictionary] -and $Tenant.Contains('SkuData')) { $Tenant['SkuData'] } else { $null }
+        $upn = [string]$Ctx.UPN
+        $flatOff = if ($upn -and $Tenant -is [System.Collections.IDictionary] -and $Tenant.Contains('UserDisabledPlansMap') -and
+                       $Tenant['UserDisabledPlansMap'] -is [System.Collections.IDictionary] -and $Tenant['UserDisabledPlansMap'].Contains($upn)) { $Tenant['UserDisabledPlansMap'][$upn] } else { $null }
+        $licenceOff = Get-LoaUserLicenseOffEntry -Ctx $Ctx -Tenant $Tenant
+        $stay = [System.Collections.Generic.List[string]]::new()
+        foreach ($held in @($SurvivorPool)) {
+            if ([string]::IsNullOrWhiteSpace($held) -or $held -eq $RemovedSku) { continue }
+            [void]$stay.Add($held)
+        }
+        $kept = Get-LoaOneDriveSupplier -SkuList $stay -SkuData $skuData -DisabledPlans $flatOff -LicenseOffTokens $licenceOff
+        $new = if ([string]::IsNullOrWhiteSpace($TargetSku)) { $null } else { Get-LoaOneDriveSupplier -SkuList @($TargetSku) -SkuData $skuData -DisabledPlans $null -LicenseOffTokens $null }
+        # The largest stated allowance of the two readings, never their sum.
+        foreach ($supplier in @($kept, $new)) {
+            if ($null -eq $supplier -or $supplier.State -ne 'Entitled' -or $null -eq $supplier.CapacityBytes) { continue }
+            if ($null -eq $result.CapacityBytes -or $supplier.CapacityBytes -gt $result.CapacityBytes) {
+                $result.CapacityBytes = [long]$supplier.CapacityBytes; $result.SupplierSku = $supplier.SupplierSku
+            }
+        }
+        if ($null -ne $result.CapacityBytes -and $bytes -le $result.CapacityBytes) {
+            $result.Outcome = 'Fits'; $result.Sentence = ''
+            return $result
+        }
+        $result.Outcome = 'Blocked'
+        if ($bytes -gt $standardAllowance) { $result.ExcessMeasured = $true; $result.Sentence = $excessSentence }
+        return $result
+    } catch {
+        return @{ Outcome = 'Blocked'; ExcessMeasured = $false; Sentence = $unverifiedSentence; SupplierSku = $null; CapacityBytes = $null }
+    }
+}
+
 function Test-SharedMbxConversionClaimed {
     <#
     .SYNOPSIS
@@ -12263,6 +12348,7 @@ Export-ModuleMember -Function @(
     'Get-UnlicensedOneDriveRetentionFact',
     'Get-LoaOneDriveStorageState',
     'Get-LoaOneDriveSupplier',
+    'Get-LoaOneDriveFitAfterSwap',
     'Get-ExoRetentionLicenseNote',
     'Test-HasMailboxEvidence',
     'Get-DuplicateNameLookup',

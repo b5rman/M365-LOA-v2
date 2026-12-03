@@ -376,6 +376,12 @@
                 $o365MdoAddon = $o365Net.MonthlyAddon
                 $o365E3Save = [math]::Max([decimal]0, [math]::Round(($o365Delta - $o365MdoAddon) * 12, 2))
                 if ($o365E3Save -gt 0) {
+                    # AUDIT FINDING 27 -- STORED ONEDRIVE DATA (owner decisions 2026-12-03; twin of 255's). Booked only when the account's stored bytes are shown to
+                    # fit what remains after the swap (Helpers' Get-LoaOneDriveFitAfterSwap). No measurement keeps the booking with a disclosure; an unreadable
+                    # value for this account, or bytes that do not fit, give Review / EUR 0 with no figure. THIS ARM ONLY: the other legs of this scenario are untouched.
+                    $odFit190 = Get-LoaOneDriveFitAfterSwap -Ctx $ctx -Tenant $tenant -SurvivorPool $pool190 -RemovedSku 'ENTERPRISEPACK' -TargetSku 'STANDARDPACK'
+                    $odBlocked190 = ($odFit190.Outcome -eq 'Blocked')
+                    $odNote190 = if ($odFit190.Sentence) { " $($odFit190.Sentence)" } else { "" }
                     # Co-held standalone Entra ID P1 disclosure (real-tenant finding, 2026-07-12):
                     # mirrors 255-E3ToE1Downgrade's identical addition via the shared Helpers.psm1
                     # helper (DRY'd per CodeRabbit -- was near-identically duplicated here).
@@ -503,9 +509,12 @@
                     $bookedPath190 = $false
                     if ($exoDataVerified190 -or $holdAnswered190) {
                         $holdNote190 = if ($holdAnswered190) { Get-NoCloudMailboxHoldNote } else { "" }
-                        $rec.Text = "Holds Office 365 E3 ($([char]0x20AC)$($o365E3Price.ToString('N2', [cultureinfo]::InvariantCulture))/mo) but uses web/mobile apps only (no desktop app usage detected in the last $rpDays190 days).$o365MbxNote190$holdNote190 A downgrade to Office 365 E1 ($([char]0x20AC)$($o365E1Price.ToString('N2', [cultureinfo]::InvariantCulture))/mo) may be worth considering.$mdoNote$copilotNote190$actNote190 ${e5Xref190}Potential savings: $([char]0x20AC)$($o365MonthlyShown.ToString('N2', [cultureinfo]::InvariantCulture))/mo ($([char]0x20AC)$($o365E3Save.ToString('N2', [cultureinfo]::InvariantCulture))/yr)."
-                        $rec.Savings = $o365E3Save
-                        $rec.Confidence = if ($o365MdoAddon -gt 0) { 'Review' } else { 'Medium' }
+                        # Finding 27: stored OneDrive data not shown to fit prints no figure at all.
+                        $moneyTail190 = if ($odBlocked190) { "" } else { "Potential savings: $([char]0x20AC)$($o365MonthlyShown.ToString('N2', [cultureinfo]::InvariantCulture))/mo ($([char]0x20AC)$($o365E3Save.ToString('N2', [cultureinfo]::InvariantCulture))/yr)." }
+                        $rec.Text = "Holds Office 365 E3 ($([char]0x20AC)$($o365E3Price.ToString('N2', [cultureinfo]::InvariantCulture))/mo) but uses web/mobile apps only (no desktop app usage detected in the last $rpDays190 days).$o365MbxNote190$holdNote190 A downgrade to Office 365 E1 ($([char]0x20AC)$($o365E1Price.ToString('N2', [cultureinfo]::InvariantCulture))/mo) may be worth considering.$mdoNote$copilotNote190$actNote190$odNote190 ${e5Xref190}$moneyTail190"
+                        if ($odBlocked190) { $rec.Text = $rec.Text.TrimEnd() }   # no money sentence: nothing trails the last one
+                        $rec.Savings = if ($odBlocked190) { [decimal]0 } else { $o365E3Save }
+                        $rec.Confidence = if ($o365MdoAddon -gt 0 -or $odBlocked190) { 'Review' } else { 'Medium' }
                         $bookedPath190 = $true
                     } else {
                         $rec.Text = "Holds Office 365 E3 ($([char]0x20AC)$($o365E3Price.ToString('N2', [cultureinfo]::InvariantCulture))/mo) but uses web/mobile apps only (no desktop app usage detected in the last $rpDays190 days).$o365MbxNote190 Hold and archive state could not be verified this run (Exchange Online mailbox data is not available for this account) -- confirm no hold, retention policy or active archive applies before downgrading.$mdoNote ${e5Xref190}If clear, Office 365 E1 ($([char]0x20AC)$($o365E1Price.ToString('N2', [cultureinfo]::InvariantCulture))/mo) would free approximately $([char]0x20AC)$($o365MonthlyShown.ToString('N2', [cultureinfo]::InvariantCulture))/mo ($([char]0x20AC)$($o365E3Save.ToString('N2', [cultureinfo]::InvariantCulture))/yr)."
@@ -515,7 +524,7 @@
                     # PR-B (B5, item 1) -- 255's idiom: the hedged arm carries no trailing
                     # money sentence to protect, so it keeps the append; the booked arm above
                     # interpolates the same note ahead of its figure. One note, never two.
-                    if (-not $bookedPath190) { $rec.Text += $actNote190 }
+                    if (-not $bookedPath190) { $rec.Text += "$actNote190$odNote190" }
                     $rec.Tier = 2
                     # BF-146 producer stamp (batch-B class (b)). This branch's subject SKU is
                     # the fixed literal ENTERPRISEPACK its own gate at :194 tests for, so a
@@ -524,6 +533,8 @@
                     # BOOKED PATH ONLY: the EXO-unverified arm directly above zeroes the figure
                     # and keeps it in prose as a conditional, so it claims nothing.
                     if ($rec.Savings -gt 0) { $rec.Metadata.FlaggedSkus = [string[]]@('ENTERPRISEPACK') }
+                    # Finding 27: a storage-blocked card is an advisory no remediation package acts on (R1), and names the suite so 256 stands down on it.
+                    if ($odBlocked190) { $rec.Metadata['RemediationIneligible'] = $true; $rec.Metadata['OneDriveFitBlockedSku'] = 'ENTERPRISEPACK' }
                     $results.Add($rec)
                 }
             }

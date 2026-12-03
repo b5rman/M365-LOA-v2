@@ -469,9 +469,9 @@
         # as unverifiable.
         #
         # The engine stamps Tag = E3_TO_E1, which is LOAD-BEARING and not merely convenient:
-        # 256-ExoOnlyDowngrade.ps1:55 defers unconditionally on E3_TO_E1, so this block card
-        # also correctly stops 256 offering the same Cloud PC holder a standalone Exchange
-        # plan -- a swap that strips the very same prerequisites.
+        # 256-ExoOnlyDowngrade is NOT stopped by the tag: its E3_TO_E1 defer is savings-aware
+        # ($e3ToE1ClaimedSkus256 reads booked cards only), so this Savings-0 card leaves it
+        # live, and 256 blocks the same Cloud PC holder through its own prerequisite guard.
         #
         # PR #158 (cubic finding 4) -- SURVIVORS. "The source suite supplies the prerequisites"
         # is only half the question: if some OTHER held SKU supplies them too, the downgrade
@@ -602,6 +602,13 @@
                                 $tenant.UserDisabledPlansMap.ContainsKey($ctx.UPN)) { $tenant.UserDisabledPlansMap[$ctx.UPN] } else { $null }
         $claimedSkus255 = Get-PriorClaimedSkus -PriorResults $priorResults
         $survivorPool255 = @($ctx.SkuList | Where-Object { $_ -notin $claimedSkus255 })
+        # AUDIT FINDING 27 -- STORED ONEDRIVE DATA (owner decisions 2026-12-03; twin of 190's E3_TO_E1 arm). The downgrade is booked only when the account's stored
+        # bytes are shown to fit what remains: the licences that stay plus the E1 target (Helpers' Get-LoaOneDriveFitAfterSwap -- raw bytes, largest allowance, never
+        # a sum). No measurement (no usage row, no bytes column) keeps the booking with a disclosure; an unreadable value for this account, or bytes that do not fit,
+        # give Review / EUR 0 with no figure, marked so no remediation package acts on the card and 256 does not add a second storage card for the same suite.
+        $odFit255 = Get-LoaOneDriveFitAfterSwap -Ctx $ctx -Tenant $tenant -SurvivorPool $survivorPool255 -RemovedSku $userE3 -TargetSku $e1Sku
+        $odBlocked255 = ($odFit255.Outcome -eq 'Blocked')
+        $odNote255 = if ($odFit255.Sentence) { " $($odFit255.Sentence)" } else { "" }
         $survivesCa255  = Test-ComplianceTokenSurvives -SkuList $survivorPool255 -RemovedSku $userE3 -Token 'AAD_PREMIUM'    -SkuData $tenant.SkuData -DisabledPlans $disabledPlans255
         $survivesMdo255 = Test-ComplianceTokenSurvives -SkuList $survivorPool255 -RemovedSku $userE3 -Token 'ATP_ENTERPRISE' -SkuData $tenant.SkuData -DisabledPlans $disabledPlans255
         # Hoisted out of the M365-E3-family branch so the ENTERPRISEPACK leg and the survivor
@@ -924,10 +931,12 @@
             } elseif ($mamNoFigure255) {
                 $moneyTail255 = ""
             }
-            $rec.Text = "$lead$e1ActNote $e1Name provides web/mobile access, Exchange Plan 1 (50 GB), and SharePoint Plan 1 at a lower cost.$complianceNote$copilotNote255$actNote255 ${staleXref255}${e5Xref255}$moneyTail255"
-            if ($mamNoFigure255) { $rec.Text = $rec.Text.TrimEnd() }   # no money sentence: nothing trails the last one
+            # Finding 27: stored OneDrive data not shown to fit prints no figure at all, whatever the Intune leg decided.
+            if ($odBlocked255) { $moneyTail255 = "" }
+            $rec.Text = "$lead$e1ActNote $e1Name provides web/mobile access, Exchange Plan 1 (50 GB), and SharePoint Plan 1 at a lower cost.$complianceNote$copilotNote255$actNote255$odNote255 ${staleXref255}${e5Xref255}$moneyTail255"
+            if ($mamNoFigure255 -or $odBlocked255) { $rec.Text = $rec.Text.TrimEnd() }   # no money sentence: nothing trails the last one
             $bookedPath255 = $true
-            $rec.Savings = if ($mamWithhold255) { [decimal]0 } else { $netAnnualSave }
+            $rec.Savings = if ($mamWithhold255 -or $odBlocked255) { [decimal]0 } else { $netAnnualSave }
         } elseif ($exoDataVerified255 -or $holdAnswered255) {
             # Code-review follow-up (cubic): reached only when EXO IS verified (mailbox
             # data is real, so this branch cannot ALSO be the determined-no-mailbox case --
@@ -961,9 +970,9 @@
         # PR S4: the booked branch already carries it, positioned BEFORE its trailing money
         # sentence (the renderer chips only a trailing figure). The wording is untouched --
         # it is byte-identical with 190-Arbitrage's twin and drift-guarded as such.
-        if (-not $bookedPath255) { $rec.Text += $actNote255 }
+        if (-not $bookedPath255) { $rec.Text += "$actNote255$odNote255" }
         # Lane B (B2): a deduction, a policy whose reach is open, and an UNKNOWN read are each evidence of less strength than the figure alone.
-        $rec.Confidence = if ($compAddon -gt 0 -or $mailboxSizeUnknown -or -not ($exoDataVerified255 -or $holdAnswered255) -or $mamForcesReview255) { 'Review' } else { 'Medium' }
+        $rec.Confidence = if ($compAddon -gt 0 -or $mailboxSizeUnknown -or -not ($exoDataVerified255 -or $holdAnswered255) -or $mamForcesReview255 -or $odBlocked255) { 'Review' } else { 'Medium' }
         $rec.Tier = 2
         # BF-146 producer stamp (batch-B class (b)). $userE3 is the FIRST held E3Suites
         # spelling (:36) and everything downstream -- price, target, netting, name -- keys on
@@ -978,6 +987,8 @@
         # Max([decimal]0, ...) clamp at :400. The Cloud PC block card returned earlier at
         # :243 with Savings 0 and is likewise unstamped.
         if ($rec.Savings -gt 0) { $rec.Metadata.FlaggedSkus = [string[]]@($userE3) }
+        # Finding 27: a storage-blocked card is an advisory no remediation package acts on (R1), and names the suite it priced so 256 stands down on that suite.
+        if ($odBlocked255) { $rec.Metadata['RemediationIneligible'] = $true; $rec.Metadata['OneDriveFitBlockedSku'] = [string]$userE3 }
         return $rec
     }
 }

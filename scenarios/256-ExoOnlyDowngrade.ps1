@@ -387,6 +387,13 @@
         if ($frontlineClaimedSkus256 -contains $userSuite) { return $null }
         if ($e5VoiceClaimedSkus256 -contains $userSuite) { return $null }
         if ($e3ToE1ClaimedSkus256 -contains $userSuite) { return $null }
+        # AUDIT FINDING 27: an E3_TO_E1 card that books nothing because the stored OneDrive data is not shown to fit Office 365 E1 names its suite
+        # (Metadata.OneDriveFitBlockedSku). A standalone Exchange plan carries no OneDrive at all, so this scenario would only add a second EUR 0
+        # storage card for the same suite: it stands down on THAT marker and suite, never on every zeroed E3_TO_E1 card (the hedged ones keep it live).
+        $e3ToE1StorageBlockedSkus256 = if ($priorResults.ContainsKey('E3_TO_E1')) {
+            @($priorResults['E3_TO_E1'] | ForEach-Object { if ($_.Metadata -and $_.Metadata.ContainsKey('OneDriveFitBlockedSku')) { [string]$_.Metadata['OneDriveFitBlockedSku'] } })
+        } else { @() }
+        if ($e3ToE1StorageBlockedSkus256 -contains $userSuite) { return $null }
         if ($audioConfClaimedSkus256 -contains $userSuite) { return $null }
         # BF-158 / BF-160, same placement rule and same reason: 090 and 085 each price ONE
         # licence and stamp it, so each claim is tested against the suite THIS scenario

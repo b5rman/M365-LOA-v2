@@ -34,8 +34,9 @@
 #
 # The grid started as the PR #255 review sweep (laneE-adv7, 16,168 seats), ported verbatim except
 # for two shape names (gNoMbxOd5g / gNoMbxCaOd5g, which the prototype called *BigOd* while
-# setting 5 GB), and has been extended since. CURRENT TOTAL: 444,752 seats
-# (418 shapes x 266 stacks x 2 families x 2 PstnData states) -- audit finding 26 (seven OneDrive storage traits on seven email-only shapes, and the stack
+# setting 5 GB), and has been extended since. CURRENT TOTAL: 453,264 seats
+# (426 shapes x 266 stacks x 2 families x 2 PstnData states) -- audit finding 27 (the Base seat's measured-zero OneDrive row, six storage traits and eight
+# shapes: the no-row email-only seat and seven web-only seats on the 1 TB boundary; no stack; 444,752 seats before it) -- audit finding 26 (seven OneDrive storage traits on seven email-only shapes, and the stack
 # Office 365 E1 + Office 365 F3; 435,660 seats before it) -- audit finding 01 (ten hold-evidence shapes: eDiscovery, exclusion and unresolved markers; no stack; 425,060 seats before it) -- 2026-11-23 (085's consolidation and 105's Teams Phone swap on one licence: three stacks, Microsoft 365 E3 (no Teams)
 # + Teams Phone beside the Defender and Purview Suites, alone, and beside Entra ID P2; no trait and no shape; 420,248 seats before it) -- 2026-11-23 (180 and 250 beside 070's removal of the E5 they would swap: two stacks, Microsoft 365 E5 + E5 with
 # Calling Minutes beside Teams Phone and beside Visio; no trait and no shape; 417,040 seats before it) -- 2026-11-23 (the three double claims tracked after PR #420, 085 beside a booked whole-account shared-mailbox route:
@@ -385,6 +386,11 @@
         HasExchangeEntitlement = $true
         HasTeamsEntitlement    = $true
         ForwardingTarget       = ''
+        # Audit finding 27 (2026-12-03): the base seat is fully measured -- a matched OneDrive usage row with an explicit zero in both cells. A seat without
+        # a usage row is the trait odNoRow (scenario 256 and the E3 to E1 routes keep their booking there and add the disclosure sentence).
+        ODUsage                = @{ 'Storage Used (Byte)' = '0'; 'File Count' = '0' }
+        ODUsedBytes            = 0
+        ODFileCount            = 0
     }
 
     # -- the tenant: New-TestTenantContext's defaults (SkuData is injected by the worker) --
@@ -434,13 +440,22 @@
         # 2026-11-22: a creation date Entra's sign-in records cover whole (on or after 1 May 2020), which is what closes 160-RoomEquipment's 'no sign-in record ever' state on an enabled room.
         created2024 = @{ AccountCreatedDate = '2024-01-15'; DaysSinceAccountCreated = 400 }
         disabled  = @{ IsAccountEnabled = $false }
-        bigData   = @{ MailboxSizeMB = 20000; ODStorageMB = 60000 }
-        bigOd     = @{ ODStorageMB = 60000 }
-        od5g      = @{ ODStorageMB = 5000 }
+        bigData   = @{ MailboxSizeMB = 20000; ODStorageMB = 60000; ODUsage = @{ 'Storage Used (Byte)' = '62914560000'; 'File Count' = '100' }; ODUsedBytes = 62914560000; ODFileCount = 100 }
+        bigOd     = @{ ODStorageMB = 60000; ODUsage = @{ 'Storage Used (Byte)' = '62914560000'; 'File Count' = '100' }; ODUsedBytes = 62914560000; ODFileCount = 100 }
+        od5g      = @{ ODStorageMB = 5000; ODUsage = @{ 'Storage Used (Byte)' = '5242880000'; 'File Count' = '100' }; ODUsedBytes = 5242880000; ODFileCount = 100 }
         # Audit finding 26 (2026-12-02): the OneDrive usage row as scenario 256 reads it through Helpers' Get-LoaOneDriveStorageState -- the row itself (a
         # dictionary here; its two columns present), the raw bytes and the file count. A seat with none of these traits has NO usage row: 256 keeps its
         # booking there and adds its disclosure sentence. ODUsedBytes does not exist on a tree from before the finding (recorded as unsupported, never
-        # thrown), which is why these are traits and not Base keys.
+        # thrown), which is why these are traits and not Base keys. Since audit finding 27 the Base seat carries the measured-zero row (odEmpty restates it)
+        # and the no-row seat is the trait odNoRow.
+        odNoRow        = @{ ODUsage = $null; ODUsedBytes = $null; ODFileCount = $null }
+        # Audit finding 27: the boundary of Office 365 E1's standard 1 TB allowance (1,099,511,627,776 bytes) for the E3 to E1 routes (190 and 255): one byte
+        # under and exactly at it fit, one byte over and 2 TB do not; a row without the bytes column carries no measurement for anyone (the booking stands).
+        od1TbLess1     = @{ ODUsage = @{ 'Storage Used (Byte)' = '1099511627775'; 'File Count' = '100' }; ODUsedBytes = 1099511627775; ODFileCount = 100; ODStorageMB = 1048576 }
+        od1Tb          = @{ ODUsage = @{ 'Storage Used (Byte)' = '1099511627776'; 'File Count' = '100' }; ODUsedBytes = 1099511627776; ODFileCount = 100; ODStorageMB = 1048576 }
+        od1TbPlus1     = @{ ODUsage = @{ 'Storage Used (Byte)' = '1099511627777'; 'File Count' = '100' }; ODUsedBytes = 1099511627777; ODFileCount = 100; ODStorageMB = 1048576 }
+        od2Tb          = @{ ODUsage = @{ 'Storage Used (Byte)' = '2199023255552'; 'File Count' = '100' }; ODUsedBytes = 2199023255552; ODFileCount = 100; ODStorageMB = 2097152 }
+        odNoBytesColumn = @{ ODUsage = @{ 'File Count' = '5' }; ODUsedBytes = $null; ODFileCount = 5; ODStorageMB = 0 }
         odEmpty        = @{ ODUsage = @{ 'Storage Used (Byte)' = '0'; 'File Count' = '0' }; ODUsedBytes = 0; ODFileCount = 0; ODStorageMB = 0 }
         odOneByte      = @{ ODUsage = @{ 'Storage Used (Byte)' = '1'; 'File Count' = '0' }; ODUsedBytes = 1; ODFileCount = 0; ODStorageMB = 0 }
         od50g          = @{ ODUsage = @{ 'Storage Used (Byte)' = '53687091200'; 'File Count' = '1204' }; ODUsedBytes = 53687091200; ODFileCount = 1204; ODStorageMB = 51200 }
@@ -1348,6 +1363,16 @@
         nonGuestEmailOnlyOdBlankBytes = @('emailOnly', 'odBlankBytes')
         nonGuestEmailOnlyOdFilesNoBytes = @('emailOnly', 'odFilesNoBytes')
         nonGuestEmailOnlyOdBytesNoFiles = @('emailOnly', 'odBytesNoFiles')
+        # Audit finding 27: the base seat is measured empty now, so the no-usage-row seat of finding 26 is its own shape; and the web-only member with a
+        # measured mailbox (the seat 190 and 255 offer Office 365 E1) crossed with each storage state that decides the E3 to E1 routes.
+        nonGuestEmailOnlyOdNoRow = @('emailOnly', 'odNoRow')
+        exMeasuredWebOdNoRow = @('exchangeRows', 'webOnly', 'odNoRow')
+        exMeasuredWebOd1TbLess1 = @('exchangeRows', 'webOnly', 'od1TbLess1')
+        exMeasuredWebOd1Tb = @('exchangeRows', 'webOnly', 'od1Tb')
+        exMeasuredWebOd1TbPlus1 = @('exchangeRows', 'webOnly', 'od1TbPlus1')
+        exMeasuredWebOd2Tb = @('exchangeRows', 'webOnly', 'od2Tb')
+        exMeasuredWebOdBlankBytes = @('exchangeRows', 'webOnly', 'odBlankBytes')
+        exMeasuredWebOdNoBytesColumn = @('exchangeRows', 'webOnly', 'odNoBytesColumn')
         nonGuestMac        = @('active', 'mac')
         nonGuestDormant    = @('dormant')
         nonGuestNever      = @('never')
