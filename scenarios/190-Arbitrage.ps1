@@ -535,8 +535,10 @@
                     # the fixed literal ENTERPRISEPACK its own gate at :194 tests for, so a
                     # consumer deferring to E3_TO_E1 can tell an Office 365 E3 claim from the
                     # Microsoft 365 E3 seat the E3_TO_BP branch below prices on the same user.
-                    # BOOKED PATH ONLY: the EXO-unverified arm directly above zeroes the figure
-                    # and keeps it in prose as a conditional, so it claims nothing.
+                    # BOOKED PATH ONLY, keyed on the figure: the EXO-unverified arm directly above
+                    # books 0 (it keeps the figure in prose as a conditional unless the stored
+                    # OneDrive data blocks the card), and a storage-blocked card (finding 27)
+                    # books 0 on either arm, so neither claims anything.
                     if ($rec.Savings -gt 0) { $rec.Metadata.FlaggedSkus = [string[]]@('ENTERPRISEPACK') }
                     # Finding 27: a storage-blocked card is an advisory no remediation package acts on (R1), and names the suite so 256 stands down on it.
                     if ($odBlocked190) { $rec.Metadata['RemediationIneligible'] = $true; $rec.Metadata['OneDriveFitBlockedSku'] = 'ENTERPRISEPACK' }

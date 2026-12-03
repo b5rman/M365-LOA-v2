@@ -50,7 +50,7 @@ BeforeAll {
         param(
             [string]$Skus = 'ENTERPRISEPACK', [object]$UsageRow, [string]$Route = 'Both', [string]$Upn = $script:fitUpn,
             [object[]]$ExtraRecs = @(), [hashtable]$SkuData = $script:fitSkuData, [switch]$EmailOnly, [hashtable]$TenantExtra,
-            [object[]]$UsageReport, [switch]$MdoScoped, [switch]$CaScoped, [switch]$NoMailboxSize
+            [object[]]$UsageReport, [switch]$MdoScoped, [switch]$CaScoped, [switch]$NoMailboxSize, [int]$Devices = 0
         )
         # On the whole scenario set a web-only Office 365 E3 seat is 080's (the frontline rescue claims the suite first), so the full run uses the
         # email-only seat: no earlier card claims it, an E3 to E1 route prices it, and 256 would offer it a standalone Exchange plan.
@@ -85,6 +85,7 @@ BeforeAll {
         $ctx.CaPolicies = ''; $ctx.RiskPolicies = ''; $ctx.MdoPolicyCoverage = ''
         if ($MdoScoped) { $ctx.MdoPolicyCoverage = 'SafeLinks-Custom'; $ctx.MdoCoverageNonBuiltIn = $true }
         if ($CaScoped) { $ctx.CaPolicies = 'Require MFA'; $ctx.MatchedScopedCaPolicy = $true }
+        if ($Devices -gt 0) { $ctx.ManagedDeviceCount = $Devices }
         $tenant = @{
             SkuData = $SkuData
             AvailableData = @('SignInData', 'ActivityData', 'ActivationsData', 'CopilotData', 'M365AppUsageData', 'EmailAppUsageData', 'TeamsDeviceData')
@@ -104,6 +105,33 @@ BeforeAll {
         $recs = @(Invoke-Scenarios -Scenarios $run -Context $ctx -TenantContext $tenant) + @($ExtraRecs)
         $row = Build-UserRow -Context $ctx -Recommendations ([Recommendation[]]$recs) -PrimaryCategory (Get-PrimaryCategory -Results ([Recommendation[]]$recs)) -SkuInventoryData $inv
         @{ Ctx = $ctx; Tenant = $tenant; Recs = $recs; Row = $row; Card = @($recs | Where-Object { $_.Tag -eq $script:fitTag }) }
+    }
+
+    # The Intune app-protection evidence for the seat's account, as EntraCollection's collector shapes it.
+    function script:New-FitIntuneEvidence {
+        param([Parameter(Mandatory)][string]$Shape)
+        $ci = [StringComparer]::OrdinalIgnoreCase
+        $ev = @{
+            Family = 'IntuneAppProtection'; Loaded = $true; Complete = $true; FailureReason = ''; UnreadSources = [string[]]@()
+            PolicyCount = 1; TypeCounts = @{}; UnsupportedTypes = [string[]]@(); ScopeComplete = $true
+            AllUsersPolicyExclusions = [System.Collections.Generic.List[System.Collections.Generic.HashSet[string]]]::new()
+            CoveredUpns = [System.Collections.Generic.HashSet[string]]::new($ci)
+            PossiblyCoveredUpns = [System.Collections.Generic.HashSet[string]]::new($ci)
+            UnresolvedUpns = [System.Collections.Generic.HashSet[string]]::new($ci)
+            UnresolvedAllExcept = [System.Collections.Generic.List[System.Collections.Generic.HashSet[string]]]::new()
+            RegistrationsRead = $true
+        }
+        switch ($Shape) {
+            'Absent'       { $ev.PolicyCount = 0 }
+            'NotCovered'   { $ev.PolicyCount = 2; [void]$ev.CoveredUpns.Add('someone.else@contoso.com') }
+            'Possible'     { [void]$ev.PossiblyCoveredUpns.Add($script:fitUpn) }
+            'Unresolved'   { $ev.ScopeComplete = $false; $ev.UnresolvedAllExcept.Add([System.Collections.Generic.HashSet[string]]::new($ci)) }
+            'Covered'      { [void]$ev.CoveredUpns.Add($script:fitUpn) }
+            'UnknownScope' { $ev.Complete = $false; $ev.FailureReason = 'MissingScope'; $ev.PolicyCount = 0; $ev.ScopeComplete = $false; $ev.UnreadSources = [string[]]@('managedAppPolicies', 'windowsManagedAppProtections') }
+            'UnknownOther' { $ev.Complete = $false; $ev.FailureReason = 'PagingFailure'; $ev.PolicyCount = 3; $ev.ScopeComplete = $false; $ev.UnreadSources = [string[]]@('managedAppPolicies') }
+            default        { throw "Unknown evidence shape '$Shape'" }
+        }
+        $ev
     }
 
     function script:Assert-FitBooked {
@@ -491,7 +519,7 @@ Describe 'Finding 27 -- a storage-blocked card quotes no saving figure on any ar
         foreach ($arm in 'booked', 'mailbox unread', 'mailbox size unread') {
             if ($arm -ne 'mailbox size unread') { @{ Route = '190'; Skus = 'ENTERPRISEPACK'; Arm = $arm; Euros = 2 } }   # 190 prices only a measured mailbox
             @{ Route = '255'; Skus = 'ENTERPRISEPACK'; Arm = $arm; Euros = 1 }
-            @{ Route = '255'; Skus = 'SPE_E3'; Arm = $arm; Euros = 0 }
+            @{ Route = '255'; Skus = 'SPE_E3'; Arm = $arm; Euros = 1 }
         }
     ) {
         $shape = @{ Route = $Route; Skus = $Skus; MdoScoped = $true; CaScoped = ($Skus -eq 'SPE_E3') }
@@ -511,8 +539,42 @@ Describe 'Finding 27 -- a storage-blocked card quotes no saving figure on any ar
             if ($Arm -ne 'booked') { $text | Should -Match $marker }
             $text | Should -Not -Match 'netted out|savings figure|free approximately|freeing approximately|/yr' -Because $text
             $text | Should -Match 'would be needed to keep that' -Because 'the dependency is still named'
-            if ($Euros -gt 0) { @([regex]::Matches($text, [string][char]0x20AC)).Count | Should -Be $Euros -Because "only the licence price(s) carry an amount: $text" }
+            @([regex]::Matches($text, [string][char]0x20AC)).Count | Should -Be $Euros -Because "only the licence price(s) carry an amount: $text"
         }
+    }
+
+    # The Microsoft 365 E3 card also folds in what Intune app protection reaches the account. Every kind the leg can take, on the three device
+    # states, with the fitting seat as the control that proves the kind was reached. Euros counts the amounts on the BLOCKED card: the held
+    # licence's price, plus the Intune Plan 1 price where the sentence states what keeping Intune takes.
+    It 'route 255, Microsoft 365 E3 blocked, Intune <Name>: no figure and nothing "netted out"' -ForEach @(
+        @{ Name = 'no policy'; Evidence = 'Absent'; Devices = 0; Unloaded = $false; Control = 'no Intune app protection or app configuration policy'; Euros = 1 }
+        @{ Name = 'not assigned'; Evidence = 'NotCovered'; Devices = 0; Unloaded = $false; Control = 'none is assigned to this account'; Euros = 1 }
+        @{ Name = 'possibly assigned'; Evidence = 'Possible'; Devices = 0; Unloaded = $false; Control = 'could not be determined'; Euros = 1 }
+        @{ Name = 'reach unread'; Evidence = 'Unresolved'; Devices = 0; Unloaded = $false; Control = 'only partly read'; Euros = 1 }
+        @{ Name = 'consent missing'; Evidence = 'UnknownScope'; Devices = 0; Unloaded = $false; Control = 'required permission has not been consented'; Euros = 1 }
+        @{ Name = 'read failed'; Evidence = 'UnknownOther'; Devices = 0; Unloaded = $false; Control = 'could not be read completely'; Euros = 1 }
+        @{ Name = 'netted, no devices'; Evidence = 'Covered'; Devices = 0; Unloaded = $false; Control = 'netted out of the savings figure\)'; Euros = 2 }
+        @{ Name = 'netted, devices enrolled'; Evidence = 'Covered'; Devices = 3; Unloaded = $false; Control = 'netted out of the savings figure\)'; Euros = 2 }
+        @{ Name = 'netted, device list unread'; Evidence = 'Covered'; Devices = 0; Unloaded = $true; Control = 'netted out of the savings figure\)'; Euros = 2 }
+        @{ Name = 'costing the whole saving'; Evidence = 'Covered'; Devices = 0; Unloaded = $false; Price = '35.00'; Control = 'would cost at least as much'; Euros = 2 }
+        @{ Name = 'with no price on file'; Evidence = 'Covered'; Devices = 0; Unloaded = $false; Price = '0'; Control = 'no list price on file'; Euros = 1 }
+    ) {
+        $saved = $script:fitSkuData.MonthlyPrices['INTUNE_A']
+        try {
+            if ($null -ne $Price) { $script:fitSkuData.MonthlyPrices['INTUNE_A'] = [decimal]::Parse($Price, [Globalization.CultureInfo]::InvariantCulture) }
+            $extra = @{ IntuneAppProtection = (New-FitIntuneEvidence $Evidence) }
+            if ($Unloaded) { $extra.ManagedDevicesLoaded = $false }
+            $shape = @{ Route = '255'; Skus = 'SPE_E3'; MdoScoped = $true; CaScoped = $true; Devices = $Devices; TenantExtra = $extra }
+            $fits = Invoke-FitSeat @shape -UsageRow (New-FitUsageRow -Bytes '0' -Files '0')
+            $fits.Card.Count | Should -Be 1
+            $fits.Card[0].Text | Should -Match $Control -Because "non-vacuity, the fitting seat reaches this Intune kind: $($fits.Card[0].Text)"
+            $seat = Invoke-FitSeat @shape -UsageRow (New-FitUsageRow -Bytes '2199023255552' -Files '9')
+            Assert-FitBlocked -Seat $seat -Sentence $script:fitExcess -Sku 'SPE_E3'
+            $text = $seat.Card[0].Text
+            $text | Should -Match 'Intune' -Because 'the dependency is still named'
+            $text | Should -Not -Match 'netted out|savings figure|figure below|free approximately|freeing approximately|/yr|comparison' -Because $text
+            @([regex]::Matches($text, [string][char]0x20AC)).Count | Should -Be $Euros -Because $text
+        } finally { $script:fitSkuData.MonthlyPrices['INTUNE_A'] = $saved }
     }
 }
 

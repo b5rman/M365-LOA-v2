@@ -984,12 +984,14 @@
         # not delete this finding. Held spelling, never the canonical family (:269 resolves a
         # family only to choose a netting branch, never to identify the seat).
         #
-        # BOOKED PATH ONLY, keyed on the figure rather than on the branch, because four
-        # different things can zero it: the two hedged arms above (EXO unverified, mailbox
-        # size unmeasured), stored OneDrive data not shown to fit (finding 27, $odBlocked255)
-        # and a compliance add-on that nets the whole delta away through the
-        # Max([decimal]0, ...) clamp at :400. The Cloud PC block card returned earlier at
-        # :243 with Savings 0 and is likewise unstamped.
+        # BOOKED PATH ONLY, keyed on the figure rather than on the branch, because more than
+        # one thing can zero it: the two hedged arms above (EXO unverified, mailbox size
+        # unmeasured), stored OneDrive data not shown to fit (finding 27, $odBlocked255), the
+        # Intune app-protection leg (a read that withholds the saving, a deduction that takes
+        # the whole figure, or no Intune Plan 1 price to deduct) and a compliance add-on that
+        # nets the whole delta away through the Max([decimal]0, ...) clamp where
+        # $netAnnualSave is first set. The Cloud PC block card returns earlier with Savings 0
+        # and is likewise unstamped.
         if ($rec.Savings -gt 0) { $rec.Metadata.FlaggedSkus = [string[]]@($userE3) }
         # Finding 27: a storage-blocked card is an advisory no remediation package acts on (R1), and names the suite it priced so 256 stands down on that suite.
         if ($odBlocked255) { $rec.Metadata['RemediationIneligible'] = $true; $rec.Metadata['OneDriveFitBlockedSku'] = [string]$userE3 }
