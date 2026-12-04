@@ -237,10 +237,11 @@ Describe 'Finding 24 -- the mailbox right is read per licence' {
         Get-LoaExchangeMailboxRight -Ctx $seat.Ctx -Tenant @{ SkuData = $script:wdSkuData; UserDisabledPlansMap = @{ $script:wdUpn = $other } } | Should -BeExactly 'Entitled' -Because 'the control: an unrelated plan off leaves the flag as the reading'
     }
 
-    It 'reads standalone <Sku> as Absent from the entry the real inventory code writes when <Plan> is switched off' -ForEach @(
+    It 'reads <Sku> as Absent from the entry the real inventory code writes when <Plan> is switched off' -ForEach @(
         @{ Sku = 'EXCHANGESTANDARD'; Plan = 'EXCHANGE_S_STANDARD' }
         @{ Sku = 'EXCHANGEENTERPRISE'; Plan = 'EXCHANGE_S_ENTERPRISE' }
         @{ Sku = 'EXCHANGEDESKLESS'; Plan = 'EXCHANGE_S_DESKLESS' }
+        @{ Sku = 'SPE_E3'; Plan = 'EXCHANGE_S_ENTERPRISE' }
     ) {
         $skuId = 'aaaaaaaa-0000-0000-0000-000000000001'
         $planId = 'bbbbbbbb-0000-0000-0000-000000000001'
@@ -260,14 +261,35 @@ Describe 'Finding 24 -- the mailbox right is read per licence' {
         Get-LoaExchangeMailboxRight -Ctx $seat.Ctx -Tenant $tenant | Should -BeExactly 'Entitled' -Because 'the control: the same licence with nothing switched off'
     }
 
-    It 'reads a suite whose mailbox plan is off as Unknown when no per-licence map says on which licence' {
-        # An inventory from before the map: the account-wide flag says the mailbox plan is gone, and nothing
-        # says whether another licence still carries one. That is unestablished, never a determined Absent.
+    It 'reads a suite whose mailbox plan is off in the flat set as Unknown when no per-licence entry says on which licence' {
+        # An inventory from before the map: a mailbox plan is off somewhere, and nothing says on which licence.
+        # That is unestablished, never a determined Absent and never Entitled.
         $seat = Invoke-WdSeat -Skus 'SPE_E3' -NoLicenseOffMap -MailboxBytes $null
-        $seat.Ctx.HasExchangeEntitlement = $false
-        Get-LoaExchangeMailboxRight -Ctx $seat.Ctx -Tenant @{ SkuData = $script:wdSkuData } | Should -BeExactly 'Unknown'
+        $flat = [System.Collections.Generic.HashSet[string]]::new([string[]]@('EXCHANGE_S_ENTERPRISE'), [StringComparer]::OrdinalIgnoreCase)
+        foreach ($flag in $false, $true) {
+            $seat.Ctx.HasExchangeEntitlement = $flag
+            Get-LoaExchangeMailboxRight -Ctx $seat.Ctx -Tenant @{ SkuData = $script:wdSkuData; UserDisabledPlansMap = @{ $script:wdUpn = $flat } } | Should -BeExactly 'Unknown'
+            Get-LoaExchangeMailboxRight -Ctx $seat.Ctx -Tenant @{ SkuData = $script:wdSkuData } | Should -BeExactly 'Entitled' -Because 'the control: nothing off, and the E3 row itself shows the mailbox plan'
+        }
+    }
+
+    It 'never reads the account-wide flag: <Skus> with the flag forced true is <Expected>' -ForEach @(
+        # Microsoft 365 F1's calendar-only token keeps the flag true beside a licence that only looks like a mailbox.
+        @{ Skus = 'M365_F1;EXCHANGEENTERPRISE_FACULTY'; Expected = 'Unknown' }
+        @{ Skus = 'M365_F1;EXCHANGEARCHIVE_ADDON'; Expected = 'Absent' }
+        @{ Skus = 'M365_F1;EMS'; Expected = 'Absent' }
+        @{ Skus = 'M365_F1;EXCHANGESTANDARD'; Expected = 'Entitled' }
+    ) {
+        $seat = Invoke-WdSeat -Skus $Skus -NoLicenseOffMap -MailboxBytes $null
         $seat.Ctx.HasExchangeEntitlement = $true
-        Get-LoaExchangeMailboxRight -Ctx $seat.Ctx -Tenant @{ SkuData = $script:wdSkuData } | Should -BeExactly 'Entitled'
+        Get-LoaExchangeMailboxRight -Ctx $seat.Ctx -Tenant @{ SkuData = $script:wdSkuData; UserLicenseOffTokensMap = @{}; UserDisabledPlansMap = @{} } | Should -BeExactly $Expected
+    }
+
+    It 'cannot establish the right of an account with no licence to read' {
+        $ctx = [UserContext]::new(); $ctx.UPN = $script:wdUpn; $ctx.SkuList = [string[]]@()
+        Get-LoaExchangeMailboxRight -Ctx $ctx -Tenant @{ SkuData = $script:wdSkuData } | Should -BeExactly 'Unknown'
+        $ctx.SkuList = [string[]]@('EXCHANGEARCHIVE_ADDON')
+        Get-LoaExchangeMailboxRight -Ctx $ctx -Tenant @{ SkuData = $script:wdSkuData } | Should -BeExactly 'Absent' -Because 'the control: an archive add-on is determined to give no primary mailbox'
     }
 
     It 'leaves the account-wide flag as it was: a standalone plan switched off still reads entitled there' {
@@ -370,24 +392,31 @@ Describe 'Finding 24 -- mailbox data on a licensed account without the mailbox r
         $seat.Card[0].Text | Should -Match '^OneDrive: 3 files'
     }
 
-    It 'asks to verify the mailbox type when it was not read, and says nothing of it when it was' {
+    It 'asks to verify the mailbox type when it was not established, and says nothing of it when it was' {
         $unread = Invoke-WdSeat -Skus 'EMS' -MailboxType ''
         [string]::IsNullOrWhiteSpace([string]$unread.Ctx.MailboxType) | Should -BeTrue -Because 'the fixture must leave the type unread'
         Assert-WdAdvisory -Seat $unread
-        $unread.Card[0].Text | Should -Match 'The mailbox type was not read, so verify that it is a user mailbox, because a shared, room or equipment mailbox needs no license\.'
-        (Invoke-WdSeat -Skus 'EMS').Card[0].Text | Should -Not -Match 'mailbox type'
+        $unread.Card[0].Text | Should -Match 'The mailbox type was not established, so verify that it is a user mailbox before assigning a license\.'
+        $read = Invoke-WdSeat -Skus 'EMS'
+        $read.Card.Count | Should -Be 1
+        $read.Card[0].Text | Should -Not -Match 'mailbox type'
     }
 
-    It 'leaves the mailbox of a Teams Rooms account alone when its type was not read, and still checks OneDrive' {
-        # The mailbox may be a device's room mailbox, which needs no license; 125 already asks what the account is.
-        (Invoke-WdSeat -Skus 'Microsoft_Teams_Rooms_Pro' -MailboxType '').Card.Count | Should -Be 0
-        $withFiles = Invoke-WdSeat -Skus 'Microsoft_Teams_Rooms_Pro' -MailboxType '' -UsageRow (New-WdUsageRow -Bytes '2048' -Files '3')
-        $withFiles.Card.Count | Should -Be 1
-        $withFiles.Card[0].Text | Should -Match '^OneDrive: 3 files'
-        $withFiles.Card[0].Text | Should -Not -Match 'Mailbox'
-        # The controls: a read user mailbox on the same license warns, and so does an unread type without a Rooms license.
-        (Invoke-WdSeat -Skus 'Microsoft_Teams_Rooms_Pro').Card.Count | Should -Be 1
-        (Invoke-WdSeat -Skus 'EMS' -MailboxType '').Card.Count | Should -Be 1
+    It 'runs the same check on an account holding a Teams Rooms license (<Skus>, mailbox type <Label>)' -ForEach @(
+        @{ Skus = 'Microsoft_Teams_Rooms_Pro'; Type = ''; Label = 'not established'; Sentence = $true }
+        @{ Skus = 'EMS;Microsoft_Teams_Rooms_Pro'; Type = ''; Label = 'not established'; Sentence = $true }
+        @{ Skus = 'Microsoft_Teams_Rooms_Pro'; Type = 'UserMailbox'; Label = 'a user mailbox'; Sentence = $false }
+    ) {
+        # No stand-down for a device license: the card asks to verify the type instead of deciding it.
+        $seat = Invoke-WdSeat -Skus $Skus -MailboxType $Type
+        [string]::IsNullOrWhiteSpace([string]$seat.Ctx.MailboxType) | Should -Be ($Type -eq '')
+        Assert-WdAdvisory -Seat $seat
+        $seat.Card[0].Text | Should -Match "^Mailbox: 1 GB of data $($script:wdNoMailboxPlan)"
+        ($seat.Card[0].Text -match 'mailbox type was not established') | Should -Be $Sentence
+    }
+
+    It 'keeps the exemption of a room mailbox that holds a Teams Rooms license' {
+        (Invoke-WdSeat -Skus 'Microsoft_Teams_Rooms_Pro' -MailboxType 'RoomMailbox').Card.Count | Should -Be 0
     }
 
     It 'asks to verify the host when the mailbox location was not read' {
@@ -650,14 +679,22 @@ Describe 'Finding 24 -- what keeps the advisory out of the plan and off the row'
     }
 
     It 'names the row when its only companion is the archive storage note: both sit at 9999 and 155 is read first' {
-        # Disclosed in the PR: a row that read "Archive Storage" alone reads "Workload Data Risk" when both fire.
+        # Disclosed in the PR: a row that read "Archive Storage Warning" alone reads "Workload Data Risk" when both fire.
+        # Every fixture seat tried here drew a third, real finding, which then names the row. So the two cards come
+        # from the real scenarios on two seats, are put in the order the engine emits them (the scenario order is
+        # asserted) and go through Get-PrimaryCategory, the function the row's category is read from.
         $order = @($script:wdScenarios | ForEach-Object { $_.Tag })
-        $order.IndexOf('UNLICENSED_DATA') | Should -BeGreaterThan -1
         $order.IndexOf('STORAGE_WARNING') | Should -BeGreaterThan -1 -Because 'scenario 170 writes the archive storage note'
+        $order.IndexOf('UNLICENSED_DATA') | Should -BeGreaterThan -1
         $order.IndexOf('UNLICENSED_DATA') | Should -BeLessThan $order.IndexOf('STORAGE_WARNING')
-        $advisory = [Recommendation]::new(); $advisory.Tag = $script:wdTag; $advisory.Category = 'Workload Data Risk'; $advisory.Priority = 9999; $advisory.Tier = 2
-        $archive = [Recommendation]::new(); $archive.Tag = 'ARCHIVE_STORAGE'; $archive.Category = 'Archive Storage'; $archive.Priority = 9999; $archive.Tier = 2
-        (Get-WinningRecommendation -Recommendations ([Recommendation[]]@($advisory, $archive))).Tag | Should -BeExactly $script:wdTag
+        $advisory = (Invoke-WdSeat -Skus 'EMS').Card
+        $advisory.Count | Should -Be 1
+        $nearFull = { param($c) $c.ArchiveSizeMB = [decimal]95000; $c.HasArchiveMailbox = $true; $c.ArchiveStatus = 'Active' }
+        $archive = @((Invoke-WdSeat -Skus 'EXCHANGEENTERPRISE' -Mutate $nearFull).Recs | Where-Object { $_.Tag -eq 'ARCHIVE_STORAGE' })
+        $archive.Count | Should -Be 1 -Because 'the control seat must produce the real archive note'
+        $archive[0].Priority | Should -Be 9999
+        Get-PrimaryCategory -Results ([Recommendation[]]@($advisory[0], $archive[0])) | Should -BeExactly 'Workload Data Risk'
+        Get-PrimaryCategory -Results ([Recommendation[]]@($archive[0])) | Should -BeExactly 'Archive Storage Warning'
     }
 }
 
