@@ -189,6 +189,13 @@ Describe 'Finding 24 -- the mailbox right is read per licence' {
         Get-LoaExchangeMailboxRight -Ctx $seat.Ctx -Tenant $tenant | Should -BeExactly $Expected
     }
 
+    It 'reads the archive add-on beside an identity license as Absent without a per-licence map' {
+        # The add-on reads as mailbox-granting elsewhere on purpose; it gives no primary mailbox, so it must
+        # not turn a plain Absent into an Unknown where no map says which plans are off.
+        $seat = Invoke-WdSeat -Skus 'AAD_PREMIUM;EXCHANGEARCHIVE_ADDON' -NoLicenseOffMap -MailboxBytes $null
+        Get-LoaExchangeMailboxRight -Ctx $seat.Ctx -Tenant @{ SkuData = $script:wdSkuData } | Should -BeExactly 'Absent'
+    }
+
     It 'leaves the account-wide flag as it was: a standalone plan switched off still reads entitled there' {
         $seat = Invoke-WdSeat -Skus 'EXCHANGESTANDARD' -LicenseOff @{ EXCHANGESTANDARD = @('EXCHANGE_S_STANDARD', 'EXCHANGESTANDARD') }
         $seat.Ctx.HasExchangeEntitlement | Should -BeTrue -Because '170, 210 and 280 keep the reading they had'
@@ -518,6 +525,7 @@ Describe 'Finding 24 -- the tag has its own bucket on every surface' {
         $display.RouteMap['WORKLOAD_DATA_RISK'] | Should -BeExactly 'info'
         @($display.CategoryMap['WORKLOAD_DATA_RISK']) | Should -Be @('Workload Data Risk')
         $display.ColorAssignment.ContainsKey('WORKLOAD_DATA_RISK') | Should -BeTrue
+        @(Get-LoaNeverPrimaryWithPeersTags) | Should -Contain 'WORKLOAD_DATA_RISK' -Because 'its only priority is the deferred one, so it never names the row beside another card'
     }
 
     It 'the summary counts a partly licensed account once under its own row, apart from the unlicensed row' {

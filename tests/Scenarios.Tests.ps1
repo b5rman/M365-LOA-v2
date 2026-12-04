@@ -5542,8 +5542,11 @@ Describe 'Scenario evaluation -- 155-UnlicensedData' {
     }
 
     It 'Does not fire for licensed user' {
+        # Audit finding 24: a licensed account is silent only while a license gives it the mailbox. The base
+        # context holds a suite; the flag below is what Build-UserContext sets for it.
         $ctx = New-BaseUserContext
         $ctx.MailboxSizeMB = 500
+        $ctx.HasExchangeEntitlement = $true
         $results = Invoke-Scenarios -Scenarios @($script:scenario155) -Context $ctx -TenantContext $script:tenant
         $results.Count | Should -Be 0
     }
@@ -77540,12 +77543,13 @@ Describe 'Tier-1 header default -- every rec site in a Tier-1 scenario writes it
         # Savings-0 Tier-2 GUEST_ROOM_REVIEW card of that account, and its own Tier write -- 125 went from 3 to 4 sites and from 8 to 9 Tier writes, and the total below from 40 to 41. The arms
         # of 125 keep the Tier they always wrote: they run on a copy of the context, and two of their returns pass the card through a finisher that adds the review card where one is due.
         # Audit finding 01: 010 gained the unresolved-hold review card (11 sites, 11 Tier writes; the total from 41 to 42).
+        # Audit finding 24: 155 gained the workload-data advisory of a licensed account, written at Tier 2 (3 sites, 3 Tier writes; the total from 42 to 43).
         $expectedNew  = @{ '010-DisabledAccount' = 11; '030-NeverSignedIn' = 7; '040-Dormant' = 8
                            '050-NoActivity' = 7; '091-TeamsStandaloneShelfware' = 2; '125-GuestReview' = 4
-                           '155-UnlicensedData' = 2; '275-StandaloneExoShelfware' = 1 }
+                           '155-UnlicensedData' = 3; '275-StandaloneExoShelfware' = 1 }
         $expectedTier = @{ '010-DisabledAccount' = 11; '030-NeverSignedIn' = 9; '040-Dormant' = 12
                            '050-NoActivity' = 9; '091-TeamsStandaloneShelfware' = 4; '125-GuestReview' = 9
-                           '155-UnlicensedData' = 2; '275-StandaloneExoShelfware' = 1 }
+                           '155-UnlicensedData' = 3; '275-StandaloneExoShelfware' = 1 }
         $totalNew = 0
         foreach ($f in $script:t1hdFiles) {
             $facts = Get-T1HdFacts -FileStem $f
@@ -77557,7 +77561,7 @@ Describe 'Tier-1 header default -- every rec site in a Tier-1 scenario writes it
         # every per-file assertion above by comparing 0 against 0 only if the expectation
         # were 0 -- it is not, but the total is the cheap belt-and-braces on the loop
         # actually having run over all eight.
-        $totalNew | Should -Be 42 -Because 'the eight files hold 42 rec-creation sites between them (41 before 010 gained the unresolved-hold review card of audit finding 01; 39 before 125 gained the guest-typed room card, 2026-11-21; 40 before it gained the classification card of an untyped guest, 2026-11-22)'
+        $totalNew | Should -Be 43 -Because 'the eight files hold 43 rec-creation sites between them (42 before 155 gained the workload-data advisory of audit finding 24; 41 before 010 gained the unresolved-hold review card of audit finding 01; 39 before 125 gained the guest-typed room card, 2026-11-21; 40 before it gained the classification card of an untyped guest, 2026-11-22)'
     }
 
     It '(c) every rec-creation site is followed by a Tier write on the same variable' {
@@ -77573,7 +77577,7 @@ Describe 'Tier-1 header default -- every rec site in a Tier-1 scenario writes it
                 }
             }
         }
-        $checked | Should -Be 42 -Because 'non-vacuity: an empty scan would report no offenders for the wrong reason (42 since 010 gained the unresolved-hold review card; 41 sites since 125 gained the classification card of an untyped guest, 2026-11-22; 40 since the guest-typed room card, 2026-11-21; 39 before)'
+        $checked | Should -Be 43 -Because 'non-vacuity: an empty scan would report no offenders for the wrong reason (43 since 155 gained the workload-data advisory of audit finding 24; 42 since 010 gained the unresolved-hold review card; 41 sites since 125 gained the classification card of an untyped guest, 2026-11-22; 40 since the guest-typed room card, 2026-11-21; 39 before)'
         $offenders -join '; ' | Should -BeNullOrEmpty `
             -Because 'a rec left at Tier 0 in a header-Tier-1 scenario silently becomes a full-cost removal claim'
     }
