@@ -966,16 +966,26 @@ Describe 'GUEST_ROOM_REVIEW -- a guest whose mailbox type the audit did not esta
     }
 
     It 'Rooms Pro alone (<Evidence>): ONE card -- Savings 0, Tier 2, Review, Priority 282, no stamp, the owner''s text -- no guest card, and the row books nothing although the account costs 416.40' -ForEach @(
-        @{ Evidence = 'ExchangeNotCollected' }
-        @{ Evidence = 'NoMailboxObject' }
-        @{ Evidence = 'AbsentFromCompletedSweep' }
-        @{ Evidence = 'OnPremisesMailUser' }
+        @{ Evidence = 'ExchangeNotCollected'; DataAdvisory = 1 }
+        @{ Evidence = 'NoMailboxObject'; DataAdvisory = 0 }
+        @{ Evidence = 'AbsentFromCompletedSweep'; DataAdvisory = 1 }
+        @{ Evidence = 'OnPremisesMailUser'; DataAdvisory = 0 }
     ) {
         $seat = New-RfgSeat -Skus @('Microsoft_Teams_Rooms_Pro') -Evidence $Evidence
         $run = Invoke-RfgSet -Seat $seat
         [decimal]$seat.Ctx.AnnualCost | Should -Be 416.40d -Because 'non-vacuity: this is what a Tier-1 re-inflation of a zero guest card would book'
-        $run.Recs.Count | Should -Be 1 -Because "Rooms Pro alone / $Evidence : $(Get-RfgTexts $run.Recs)"
-        $card = $run.Recs[0]
+        # Audit finding 24 (owner decision 5, 2026-12-03: the same data checks whatever the account state): where a mailbox with measured data may be in Exchange Online
+        # and no held license carries a mailbox plan, scenario 155 adds its EUR 0 advisory beside the classification card. It claims nothing and never names the row.
+        $dataAdvisories = @($run.Recs | Where-Object { $_.Tag -eq 'WORKLOAD_DATA_RISK' })
+        $dataAdvisories.Count | Should -Be $DataAdvisory -Because "Rooms Pro alone / $Evidence : $(Get-RfgTexts $run.Recs)"
+        foreach ($advisory in $dataAdvisories) {
+            $advisory.Tier | Should -Be 2
+            $advisory.Savings | Should -Be ([decimal]0)
+            $advisory.Text | Should -Match 'The mailbox type was not established, so verify that it is a user mailbox before assigning a license\.'
+        }
+        $classification = @($run.Recs | Where-Object { $_.Tag -ne 'WORKLOAD_DATA_RISK' })
+        $classification.Count | Should -Be 1 -Because "Rooms Pro alone / $Evidence : $(Get-RfgTexts $run.Recs)"
+        $card = $classification[0]
         $card.Tag | Should -BeExactly $script:rfgTag
         $card.Category | Should -BeExactly $script:rfgCategory
         Assert-RfgSaving -Rec $card -Amount 0 -Where "Rooms Pro alone / $Evidence"
@@ -993,7 +1003,7 @@ Describe 'GUEST_ROOM_REVIEW -- a guest whose mailbox type the audit did not esta
         $run.Row.'Assessment Tier' | Should -BeOfType ([int])
         $run.Row.'Assessment Tier' | Should -Be 2
         $run.Row.'Assessment Category' | Should -BeExactly $script:rfgCategory
-        $run.Row.'All Tags' | Should -BeExactly $script:rfgTag
+        $run.Row.'All Tags' | Should -BeExactly $(if ($DataAdvisory) { "$($script:rfgTag); WORKLOAD_DATA_RISK" } else { $script:rfgTag })
         # the proposal: the account is in no package and adds nothing to the plan
         $plan = Get-RfgPlanOf -Rows @($run.Row)
         (Get-RfgPackages -Plan $plan).Count | Should -Be 0 -Because "Rooms Pro alone / $Evidence : the account is in no savings package"

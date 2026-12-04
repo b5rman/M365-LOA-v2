@@ -585,6 +585,7 @@ $tileDefs = @(
     [PSCustomObject]@{ Label='Mailbox Storage Warning'; Desc='Mailbox near capacity limit';     CatKey='mailbox.storage';                  TagKey=@('MAILBOX_STORAGE');        Color='#ff9f80'; Tier=3 }
     [PSCustomObject]@{ Label='Archive Storage Warning'; Desc='Measured archive capacity and entitlement review'; CatKey='archive.storage'; TagKey=@('ARCHIVE_STORAGE'); Color='#ff9f80'; Tier=3 }
     [PSCustomObject]@{ Label='Unlicensed With Data';   Desc='No license but has mailbox data';  CatKey='^unlicensed.data.risk$|^inactive.mailbox$'; TagKey=@('UNLICENSED_DATA','UNLICENSED_OD_DATA','INACTIVE_MAILBOX_FREE'); Color='#ff9f80'; Tier=3 }
+    [PSCustomObject]@{ Label='Workload Data Risk';     Desc='Licensed, data right absent or not established'; CatKey='^workload.data.risk$'; TagKey=@('WORKLOAD_DATA_RISK'); Color='#ffb899'; Tier=3 }
     [PSCustomObject]@{ Label='Free License Overlap';    Desc='Self-service trial or free license'; CatKey='^viral.cleanup$';                 TagKey=@('VIRAL_CLEANUP');          Color='#ff9f80'; Tier=3 }
     [PSCustomObject]@{ Label='Windows License Review';  Desc='Windows E3/E5 with no activation';    CatKey='^windows.license.waste$';      TagKey=@('WINDOWS_WASTE');          Color='#ff9f80'; Tier=3 }
 )
@@ -717,6 +718,7 @@ $_autoTileDesc = @{
     'SharePoint Underutilization'      = 'E3/E5 user, zero SharePoint activity'
     'Stale App Activation'             = 'App activated long ago, zero usage'
     'Unlicensed Data Risk'             = 'Unlicensed user with mailbox or OneDrive data'
+    'Workload Data Risk'               = 'Licensed, data right absent or not established'
     'Usage Observation'                = 'Per-workload usage observation'
     'Teams Standalone Shelfware'       = 'Standalone Teams SKU, zero Teams usage'
     'Duplicate Person Review'          = 'Display name matches another licensed user'
@@ -4459,6 +4461,8 @@ const CAT_COLORS = {
   'windows license':      '#ffd166',       // soft purple
   'unlicensed ca':        '#d94070',       // deep pink (scope review, not a P1 buy)
   'unlicensed with data': '#ef6ea7',       // pink
+  // 155's advisory on a licensed account (Savings 0): the tile's own colour. No earlier key is a substring of it.
+  'workload data risk':   '#ffb899',       // soft peach
   // EX-10 (274): 'Unattended License Review' matches no other key and would fall through
   // to the muted default; 'Unattended License Compliance' rides the 'compliance' key below.
   'unattended license review': '#5b89b6',  // navy (review family)
@@ -4903,6 +4907,7 @@ function showTileGuide() {
     'SharePoint Underutilization':'E3/E5 user with no SharePoint activity in the reporting period. Verify whether the SharePoint entitlement is actually required for this user.',
     'Stale App Activation':'Office apps were activated long ago but no current usage was detected. Review whether the desktop entitlement is still needed, or whether the user has moved off the device.',
     'Unlicensed Data Risk':'Account is unlicensed but still has a mailbox and/or OneDrive with data. Microsoft purges unlicensed mailboxes after 30 days. Either re-license, convert to an Inactive Mailbox (requires Litigation Hold + qualifying license at the time of conversion), or accept the data loss timeline.',
+    'Workload Data Risk':'Account holds a license, but none of its licenses includes an enabled plan for a mailbox or a OneDrive that holds data, or the audit could not establish that. Verify the current state in the Microsoft 365 admin center, then assign a license that covers the store or move the data. No saving is counted.',
     'Usage Observation':'Per-workload observation on a user with standalone (non-suite) licensing. Examples: low Exchange or Teams volume, web/mobile-only, no app client detected. Informational -- no automated savings, but worth a manual sanity check.',
     'Teams Standalone Shelfware':'Standalone Microsoft Teams SKU with zero Teams activity in the reporting period. The SKU also bundles an Exchange Online Kiosk mailbox, Office for the Web, and OneDrive -- verify those are unused too before reclaiming; if any is active, only a partial (Review) finding applies.',
     'Duplicate Person Review':'Display name matches another licensed account in the tenant. Common names can coincidentally match, so verify before acting -- but this can also indicate a rehire, name change, or a leftover account from a role transition worth consolidating.',

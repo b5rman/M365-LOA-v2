@@ -74,6 +74,7 @@ function Get-LoaTagDisplay {
         'GUEST_REVIEW'         = 'Guest User'
         # 125-GuestReview's Savings-0 classification card: a guest directory type beside a room mailbox that holds a Teams Rooms licence. Named like its category.
         'GUEST_ROOM_REVIEW'    = 'Guest Room Classification Review'
+        'WORKLOAD_DATA_RISK'   = 'Workload Data Risk'
         'LEGACY_SERVICE'       = 'Legacy Service Account'
         'FORWARDING_MAILBOX'   = 'Forwarding Mailbox Review'
         'SECURITY_GAP'         = 'Security Gap'
@@ -237,6 +238,7 @@ function Get-LoaTagDisplay {
         'POWER_APPS_REVIEW'='gold'
         # 125's guest-typed room classification card: Savings 0, a review, the same colour.
         'GUEST_ROOM_REVIEW'='gold'
+        'WORKLOAD_DATA_RISK'='gold'
         'USAGE_OBSERVATION'='gold'; 'NO_APP_CLIENT'='gold'; 'WEB_MOBILE_ONLY'='gold'
         'LOW_EXCHANGE'='gold'; 'LOW_TEAMS'='gold'; 'EXTERNAL_SHARING'='gold'
         'DUPLICATE_PERSON'='gold'
@@ -405,6 +407,7 @@ function Get-LoaTagDisplay {
         'FRONTLINE_BLOCKED'='info'
         # 125: always Savings 0 and no removal claim (a classification review), so no RemediationActions.json entry.
         'GUEST_ROOM_REVIEW'='info'
+        'WORKLOAD_DATA_RISK'='info'
         'INACTIVE_MAILBOX_FREE'='info'
         'INTUNE_SHELFWARE'='info'
         'LICENSE_ERROR'='info'
@@ -529,6 +532,7 @@ function Get-LoaTagDisplay {
         'FRONTLINE_RESCUE'             = @('Frontline Right-Sizing')
         'GUEST_REVIEW'                 = @('Guest Account Review')
         'GUEST_ROOM_REVIEW'            = @('Guest Room Classification Review')
+        'WORKLOAD_DATA_RISK'           = @('Workload Data Risk')
         'INACTIVE_ADDON'               = @('Shelfware')
         'INACTIVE_HOLD'                = @('Disabled Account')
         'INACTIVE_MAILBOX_FREE'        = @('Inactive Mailbox')
@@ -635,9 +639,10 @@ function Get-LoaNeverPrimaryWithPeersTags {
         tests/TagDisplay.Tests.ps1 re-derives the group straight from scenarios\*.ps1
         and fails if it drifts from this declared list.
 
-        The group has two members. 030-NeverSignedIn.ps1 emits ONBOARDING_WATCH at
+        The group has three members. 030-NeverSignedIn.ps1 emits ONBOARDING_WATCH at
         Priority 9999 while sitting at FILE position 030; 170-StorageWarnings emits
-        ARCHIVE_STORAGE at the same deferred priority. Their Savings=0 informational
+        ARCHIVE_STORAGE at the same deferred priority, and 155-UnlicensedData emits
+        WORKLOAD_DATA_RISK there too (audit finding 24). Their Savings=0 informational
         cards cannot outrank a co-fired money finding, but remain the primary category
         when either fires alone. Every other rec-level Priority override in the catalogue
         was checked and is safe:
@@ -651,7 +656,7 @@ function Get-LoaNeverPrimaryWithPeersTags {
     #>
     [CmdletBinding()]
     param()
-    return @('ONBOARDING_WATCH','ARCHIVE_STORAGE')
+    return @('ONBOARDING_WATCH','ARCHIVE_STORAGE','WORKLOAD_DATA_RISK')
 }
 
 function Get-LoaPrimaryTag {

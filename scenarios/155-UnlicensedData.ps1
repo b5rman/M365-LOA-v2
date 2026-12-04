@@ -5,15 +5,91 @@
     DependsOn = @()
     Evaluate = {
         param([UserContext]$ctx, $priorResults, [hashtable]$tenant)
-        if ($ctx.IsLicensed) { return $null }
-        if ($ctx.IsSharedMailbox) { return $null }
-        if ($ctx.IsRoomOrEquipment) { return $null }
+        # A shared mailbox, a room and an equipment mailbox need no license for the mailbox itself, so the mailbox
+        # is never this scenario's subject there. OneDrive is judged on its own (owner decision 1, 2026-12-03).
+        $mailboxExempt = ($ctx.IsSharedMailbox -or $ctx.IsRoomOrEquipment)
+
+        # AUDIT FINDING 24 -- A LICENSED ACCOUNT WITHOUT THE RIGHT TO KEEP ITS DATA (owner decisions of 2026-12-03).
+        # An account can hold a license and still lack the plan its mailbox or its OneDrive needs: an identity
+        # license alone beside a mailbox, a standalone Exchange plan beside OneDrive files, a suite with that plan
+        # switched off. ONE advisory names each affected store. It is Tier 2 on purpose: a Tier-1 card at EUR 0
+        # makes the row builder book the account's whole annual cost. The never-primary list in TagDisplay
+        # keeps it from naming the row beside a real finding (priority 9999 alone would not), and the
+        # ineligible mark keeps it out of the remediation plan. No deletion advice and no countdown:
+        # what happens to the data, and when, is not established here.
+        if ($ctx.IsLicensed) {
+            $parts155 = [System.Collections.Generic.List[string]]::new()
+
+            # MAILBOX: positive measured size (activity alone never shows stored data), not confirmed outside
+            # Exchange Online, and no license that both grants a mailbox and has its mailbox plan enabled.
+            $mbSizeLic = $ctx.MailboxSizeMB
+            $mbTypeUnread155 = [string]::IsNullOrWhiteSpace([string]$ctx.MailboxType)
+            if (-not $mailboxExempt -and -not (Test-NoCloudMailbox -Ctx $ctx) -and $null -ne $mbSizeLic -and $mbSizeLic -gt 0) {
+                $mbRight155 = Get-LoaExchangeMailboxRight -Ctx $ctx -Tenant $tenant
+                if ($mbRight155 -ne 'Entitled') {
+                    $mbSizeLicText = if ([decimal]$mbSizeLic -ge 1024) { "$([math]::Round([decimal]$mbSizeLic / 1024, 1)) GB" } elseif ([decimal]$mbSizeLic -lt 1) { 'under 1 MB' } else { "$([int][math]::Floor([decimal]$mbSizeLic)) MB" }
+                    $mbTail155 = if ($mbRight155 -eq 'Absent') { 'whose licenses include no enabled Exchange Online mailbox plan' } else { 'whose Exchange Online mailbox right could not be established from its licenses' }
+                    $parts155.Add("Mailbox: $mbSizeLicText of data on an account $mbTail155.")
+                    if ("$($ctx.MailboxLocation)" -ne 'Cloud') { $parts155.Add('Where the mailbox is hosted was not read, so verify that it is an Exchange Online mailbox.') }
+                    # No mailbox type on the context: a shared, room or equipment mailbox would be exempt, and nothing shows which this is.
+                    if ($mbTypeUnread155) { $parts155.Add('The mailbox type was not established, so verify that it is a user mailbox before assigning a license.') }
+                    # A hold is named only on affirmative evidence; every other marker is worded as a marker.
+                    $holdWording155 = Get-LoaHoldWording -Ctx $ctx
+                    if ($null -ne $holdWording155) { $parts155.Add("The mailbox $($holdWording155.Predicate).") }
+                }
+            }
+
+            # ONEDRIVE: judged whatever the mailbox and its hold show. A positive file count warns even with the
+            # size at 0 or unread; bytes alone warn only above 104,857,600 raw bytes (Get-LoaWorkloadOneDriveEvidence).
+            $odEvidence155 = Get-LoaWorkloadOneDriveEvidence -Ctx $ctx
+            if ($odEvidence155.Kind -ne 'None' -or $odEvidence155.CountUnmeasured) {
+                $odFlatOff155 = if ($tenant -and $tenant.ContainsKey('UserDisabledPlansMap') -and $tenant.UserDisabledPlansMap -and
+                                    -not [string]::IsNullOrWhiteSpace([string]$ctx.UPN) -and $tenant.UserDisabledPlansMap.ContainsKey($ctx.UPN)) { $tenant.UserDisabledPlansMap[$ctx.UPN] } else { $null }
+                $odSupplier155 = Get-LoaOneDriveSupplier -SkuList ([string[]]@($ctx.SkuList)) -SkuData $tenant.SkuData -DisabledPlans $odFlatOff155 -LicenseOffTokens (Get-LoaUserLicenseOffEntry -Ctx $ctx -Tenant $tenant)
+                if ($odSupplier155.State -ne 'Entitled') {
+                    if ($odEvidence155.Kind -eq 'None') {
+                        # The file count could not be read and the bytes do not warn: no card, and no claim of an empty drive.
+                        Add-LoaWorkloadDataDiagnostic -Name 'OneDriveCountUnmeasured'
+                    } else {
+                        $odBytes155 = $ctx.ODUsedBytes
+                        $odSizeText155 = if ($null -eq $odBytes155) { 'size not measured' }
+                                         elseif ($odBytes155 -eq 0) { 'reported size 0' }
+                                         elseif ($odBytes155 -ge 1GB) { ([math]::Round([double]$odBytes155 / 1GB, 1)).ToString([cultureinfo]::InvariantCulture) + ' GB' }
+                                         elseif ($odBytes155 -ge 1MB) { ([math]::Round([double]$odBytes155 / 1MB, 1)).ToString([cultureinfo]::InvariantCulture) + ' MB' }
+                                         else { Get-LoaCountPhrase -Count $odBytes155 -Singular 'byte' }
+                        $odTail155 = if ($odSupplier155.State -eq 'Absent') { 'whose licenses include no enabled OneDrive plan' } else { 'whose OneDrive right could not be established from its licenses' }
+                        if ($odEvidence155.Kind -eq 'Count') {
+                            $parts155.Add("OneDrive: $(Get-LoaCountPhrase -Count $ctx.ODFileCount -Singular 'file') ($odSizeText155) on an account $odTail155.")
+                        } else {
+                            # Bytes without a positive count: the card says stored data and never speaks of a number of items.
+                            $parts155.Add("OneDrive: $odSizeText155 of stored data on an account $odTail155.")
+                        }
+                    }
+                }
+            }
+
+            if ($parts155.Count -eq 0) { return $null }
+            $parts155.Add('Consider assigning a license that covers each store named here, or moving the data elsewhere, after verifying the current state in the Microsoft 365 admin center.')
+            $recLic = [Recommendation]::new()
+            $recLic.Tag        = 'WORKLOAD_DATA_RISK'
+            $recLic.Category   = 'Workload Data Risk'
+            $recLic.Text       = ($parts155 -join ' ')
+            $recLic.Confidence = 'Review'
+            $recLic.Tier       = 2
+            $recLic.Priority   = 9999
+            $recLic.Savings    = 0
+            $recLic.Metadata['RemediationIneligible'] = $true
+            return $recLic
+        }
 
         $mbSizeMB = $ctx.MailboxSizeMB
         $odStorageMB = $ctx.ODStorageMB
-        $hasOrphanedMail = ($null -ne $mbSizeMB -and $mbSizeMB -gt 0)
+        $hasOrphanedMail = (-not $mailboxExempt -and $null -ne $mbSizeMB -and $mbSizeMB -gt 0)
         $hasOrphanedOD   = ($null -ne $odStorageMB -and $odStorageMB -gt 0)
         if (-not $hasOrphanedMail -and -not $hasOrphanedOD) { return $null }
+        # A shared mailbox or a room reaching this point gets the OneDrive-only card below; counted apart because
+        # these accounts got no warning before.
+        if ($mailboxExempt) { Add-LoaWorkloadDataDiagnostic -Name 'SharedResourceOneDriveWarnings' }
 
         # Batch 3 Item 10: GB rendering for large sizes (040:289 idiom), OneDrive file
         # count, and a last-sign-in anchor for the 60/93-day countdown. RC2: the sign-in

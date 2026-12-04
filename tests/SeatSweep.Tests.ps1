@@ -2486,15 +2486,24 @@ Describe 'Invoke-SeatSweep.ps1 -- the worker sets HasUnknownSku from the swept t
             @($shared.recs)[0].tag | Should -BeExactly 'DISABLED_SHARED_MAILBOX' -Because "the $name tree"
             @($shared.recs)[0].tier | Should -Be 1
             (ConvertTo-StableDecimal @($shared.recs)[0].savings) | Should -Be 0 -Because 'an unpriced-only account still books 0'
+            # Audit finding 24: both plain seats hold a 1,500 MB mailbox and no license that is shown to give a
+            # mailbox, so 155 adds its EUR 0 advisory beside 010's card (owner decision 5: whatever the account
+            # state). The shared mailbox is exempt and its OneDrive is empty, so it keeps one card.
             $plain = Get-UskSeat $run 'disabledPlain' 'ZZ_TOTALLY_UNKNOWN_SUITE'
-            @($plain.recs).Count | Should -Be 1 -Because "the $name tree"
-            @($plain.recs)[0].tag | Should -BeExactly 'DISABLED_ACCOUNT' -Because "the $name tree"
-            (ConvertTo-StableDecimal @($plain.recs)[0].savings) | Should -Be 0
-            $plainHash[$name] = @($plain.recs)[0].textHash
+            @($plain.recs).Count | Should -Be 2 -Because "the $name tree"
+            @(@($plain.recs) | Where-Object { $_.tag -ceq 'WORKLOAD_DATA_RISK' }).Count | Should -Be 1 -Because "the $name tree"
+            $plainCard = @(@($plain.recs) | Where-Object { $_.tag -cne 'WORKLOAD_DATA_RISK' })
+            $plainCard.Count | Should -Be 1 -Because "the $name tree"
+            $plainCard[0].tag | Should -BeExactly 'DISABLED_ACCOUNT' -Because "the $name tree"
+            (ConvertTo-StableDecimal $plainCard[0].savings) | Should -Be 0
+            $plainHash[$name] = $plainCard[0].textHash
             $trial = Get-UskSeat $run 'disabledPlain' 'TEAMS_COMMERCIAL_TRIAL'
-            @($trial.recs).Count | Should -Be 1 -Because "the $name tree"
-            @($trial.recs)[0].tag | Should -BeExactly 'DISABLED_ACCOUNT'
-            $trialHash[$name] = @($trial.recs)[0].textHash
+            @($trial.recs).Count | Should -Be 2 -Because "the $name tree"
+            @(@($trial.recs) | Where-Object { $_.tag -ceq 'WORKLOAD_DATA_RISK' }).Count | Should -Be 1 -Because "the $name tree"
+            $trialCard = @(@($trial.recs) | Where-Object { $_.tag -cne 'WORKLOAD_DATA_RISK' })
+            $trialCard.Count | Should -Be 1 -Because "the $name tree"
+            $trialCard[0].tag | Should -BeExactly 'DISABLED_ACCOUNT'
+            $trialHash[$name] = $trialCard[0].textHash
         }
         $plainHash['known'] | Should -BeExactly $plainHash['none'] -Because 'the flag is the only difference between these trees, and 010 does not read it'
         $plainHash['understood'] | Should -BeExactly $plainHash['none']
