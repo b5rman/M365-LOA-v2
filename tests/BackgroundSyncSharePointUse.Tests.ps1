@@ -1,0 +1,417 @@
+# BackgroundSyncSharePointUse.Tests.ps1 -- audit finding 30: SharePoint page visits or shares stop the background-sync reclaim.
+#
+# Before: 050-NoActivity's passive-sync test read SharePoint files viewed or edited only. A Microsoft 365 E3 seat with 3
+# OneDrive syncs, 75 SharePoint page visits and 8 shares was booked at EUR 476.04 a year, Tier 1, as an abandoned device.
+# Now: the test reads SPTotal (files, internal and external shares, page visits). Where that total is 0 the card says how far
+# the 0 can be trusted: a missing row or column keeps the booking and says so, a cell that cannot be read withholds it.
+#
+# Driven from report rows through Build-ReportLookups and Build-UserContext into the ordered scenario set, the CSV row and the
+# remediation plan. Synthetic data only.
+using module ..\modules\Classes.psm1
+
+BeforeAll {
+    $script:bsRoot = Split-Path -Parent $PSScriptRoot
+    Import-Module "$script:bsRoot\modules\Helpers.psm1" -Force
+    Import-Module "$script:bsRoot\modules\GraphCollection.psm1" -Force
+    Import-Module "$script:bsRoot\modules\UserContext.psm1" -Force
+    Import-Module "$script:bsRoot\modules\ScenarioEngine.psm1" -Force
+    Import-Module "$script:bsRoot\modules\OutputWriter.psm1" -Force
+    Import-Module "$script:bsRoot\modules\RemediationEngine.psm1" -Force
+
+    $script:bsSkuData = Initialize-SkuData -ScriptRoot $script:bsRoot -WarningAction SilentlyContinue 6> $null
+    $script:bsScenarios = @(Import-Scenarios -Path (Join-Path $script:bsRoot 'scenarios'))
+    $script:bsActions = Import-RemediationActions -Path (Join-Path $script:bsRoot 'remediation\RemediationActions.json')
+    $script:bsConfig = Get-EngagementConfig -ScriptRoot $script:bsRoot
+    $script:bsReclaimAction = $script:bsActions.Actions['BACKGROUND_SYNC'].Action
+    $script:bsNoActAction = $script:bsActions.Actions['NO_ACTIVITY'].Action
+    $script:bsUpn = 'user@contoso.com'
+    $script:bsOther = 'other@contoso.com'
+    # Microsoft 365 E3 at the loaded price: the figure the plan names (39.67 a month).
+    $script:bsAnnual = [math]::Round((Get-SkuMonthlyPrice 'SPE_E3') * 12, 2)
+
+    $script:bsNoRow = 'SharePoint use could not be verified: the SharePoint activity report holds no row for this account.'
+    $script:bsNoColumn = 'SharePoint use could not be verified: the SharePoint activity report lacks an activity count column.'
+    $script:bsUnread = 'SharePoint use could not be verified: an activity count in the SharePoint report row for this account could not be read.'
+    $script:bsMeasuredText = 'User shows 0 interactive M365 activity (no emails, chats, or files viewed/shared), but OneDrive synced 3 files in the background. This usually indicates an abandoned, powered-on device. Review device status and whether the account is actively used before considering license removal.'
+
+    # A sharePointActivity report row. $null for a count leaves the COLUMN out; '' is a blank cell.
+    function script:New-BsSpRow {
+        param($Viewed = '0', $Internal = '0', $External = '0', $Pages = '0', [string]$Upn = $script:bsUpn)
+        $row = [ordered]@{ 'User Principal Name' = $Upn; 'Is Deleted' = 'False' }
+        if ($null -ne $Viewed) { $row['Viewed Or Edited File Count'] = $Viewed }
+        if ($null -ne $Internal) { $row['Shared Internally File Count'] = $Internal }
+        if ($null -ne $External) { $row['Shared Externally File Count'] = $External }
+        if ($null -ne $Pages) { $row['Visited Page Count'] = $Pages }
+        [PSCustomObject]$row
+    }
+
+    function script:New-BsRec {
+        param([string]$Tag, [decimal]$Savings, [int]$Priority = 90)
+        $rec = [Recommendation]::new()
+        $rec.Tag = $Tag; $rec.Category = 'Synthetic'; $rec.Text = "$Tag synthetic card."; $rec.Savings = $Savings; $rec.Tier = 2; $rec.Priority = $Priority; $rec.Confidence = 'Review'
+        $rec
+    }
+
+    # The orchestrator's per-user path for one Microsoft 365 E3 seat whose OneDrive client synced 3 files, with no other
+    # activity and a last sign-in 40 days ago against a 90-day inactivity threshold: report rows -> lookups -> context ->
+    # every scenario -> CSV row -> the re-imported CSV -> the remediation plan.
+    function script:Invoke-BsSeat {
+        param(
+            [object[]]$SharePointRows = @(), [int]$SignInDaysAgo = 40, [string[]]$WithoutToken = @(),
+            [switch]$LitigationHold, [object[]]$ExtraRecs = @()
+        )
+        $upn = $script:bsUpn
+        $reports = @{
+            activeUserDetail   = @([PSCustomObject]@{ 'User Principal Name' = $upn; 'Is Deleted' = 'False' })
+            emailActivity      = @([PSCustomObject]@{ 'User Principal Name' = $upn; 'Send Count' = '0'; 'Receive Count' = '0'; 'Read Count' = '0' })
+            teamsActivity      = @([PSCustomObject]@{ 'User Principal Name' = $upn; 'Team Chat Message Count' = '0'; 'Private Chat Message Count' = '0'; 'Call Count' = '0'; 'Meeting Count' = '0' })
+            oneDriveActivity   = @([PSCustomObject]@{ 'User Principal Name' = $upn; 'Viewed Or Edited File Count' = '0'; 'Synced File Count' = '3'; 'Shared Internally File Count' = '0'; 'Shared Externally File Count' = '0' })
+            sharePointActivity = @($SharePointRows | Where-Object { $null -ne $_ })
+            mailboxUsage       = @([PSCustomObject]@{ 'User Principal Name' = $upn; 'Storage Used (Byte)' = '104857600'; 'Item Count' = '100' })
+            oneDriveUsage      = @([PSCustomObject]@{ 'Owner Principal Name' = $upn; 'Is Deleted' = 'False'; 'Storage Used (Byte)' = '1048576'; 'File Count' = '3' })
+        }
+        $lookups = Build-ReportLookups -Reports $reports 6> $null
+        $lookups.Activations = @{}
+        $inv = @{
+            LkpUserObj = @{ $upn = [PSCustomObject]@{ DisplayName = 'Test User'; Department = 'IT'; UserType = 'Member'; AccountEnabled = $true; CreatedDateTime = '2022-01-10T00:00:00Z' } }
+            UserLicenseMap = @{ $upn = 'SPE_E3' }; UserDisabledPlansMap = @{}; UserLicenseOffTokensMap = @{}
+            LkpSignIn = @{ $upn = @{ lastSignInDateTime = [datetime]::UtcNow.AddDays(-$SignInDaysAgo).ToString('o'); lastNonInteractiveSignInDateTime = $null } }; SignInDataLoaded = $true
+            LkpMailboxType = @{ $upn = 'UserMailbox' }; LkpLitigationHold = $(if ($LitigationHold) { @{ $upn = $true } } else { @{} }); LkpArchiveStatus = @{ $upn = 'None' }
+            LkpAutoExpandingArchive = @{}; LkpForwardingTarget = @{}; LkpDeliverAndForward = @{}
+            LkpCloudPcUsageHours = @{}; LkpCloudPcDaysSinceSignIn = @{}; LkpCloudPcNeverSignedIn = @{}; LkpCloudPcStatus = @{}
+            HighPrivRoles = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+            LkpLicAssignment = @{}; SkuIdToPartNumber = @{}; GroupNameCache = @{}; SubscribedSkus = @()
+        }
+        $ctx = Build-UserContext -UPN $upn -Lookups $lookups -SkuInventoryData $inv `
+            -EntraData @{ AdminRoles = @{}; PimEligibleRoles = $null; PimActiveRoles = $null; CaDataLoaded = $true } `
+            -ExoData @{ MdoCoverageByUpn = @{}; MdoPolicyDomains = @{}; MdoAllTenantSources = @{} } `
+            -SkuData $script:bsSkuData -Thresholds @{ ExchangeLow = 5; ExchangeHigh = 50; TeamsLow = 5; TeamsHigh = 50; OneDriveLow = 3; OneDriveHigh = 30; SharePointLow = 3; SharePointHigh = 30; InactiveSignInDays = 90 }
+        $ctx.CaPolicies = ''; $ctx.RiskPolicies = ''; $ctx.MdoPolicyCoverage = ''
+        $available = @('SignInData', 'ActivityData', 'ActivationsData', 'CopilotData', 'M365AppUsageData', 'EmailAppUsageData', 'TeamsDeviceData' | Where-Object { $_ -notin $WithoutToken })
+        $tenant = @{
+            SkuData = $script:bsSkuData; AvailableData = [string[]]$available; ReportPeriod = 'D90'; InactiveSignInDays = 90
+            MdoCoverageChecked = $true; BusinessFamilyProvisioned = 0; TenantFamily = 'Enterprise'
+            UserDisabledPlansMap = @{}; UserLicenseOffTokensMap = @{}; CaDataLoaded = $true; ExoConnected = $true; ExoDataPopulated = $true
+            Lookups = @{ Activations = @{} }
+        }
+        $recs = @(Invoke-Scenarios -Scenarios $script:bsScenarios -Context $ctx -TenantContext $tenant) + @($ExtraRecs)
+        $row = Build-UserRow -Context $ctx -Recommendations ([Recommendation[]]$recs) -PrimaryCategory (Get-PrimaryCategory -Results ([Recommendation[]]$recs)) -SkuInventoryData $inv
+        $folder = Join-Path $TestDrive "run-$([guid]::NewGuid().ToString('N'))"
+        New-Item -ItemType Directory -Path $folder -Force | Out-Null
+        $csv = Export-LicenseOptimizationCsv -Rows @($row) -OutputFolder $folder -Timestamp '20261204_000000' 6> $null
+        $imported = @(Import-Csv -LiteralPath $csv -Encoding UTF8)
+        $plan = Build-RemediationPlan -UserRows $imported -ActionData $script:bsActions -Config $script:bsConfig
+        $packages = @(@($plan.Phases | ForEach-Object { $_.Packages }) + @($plan.ComplianceLane))
+        @{
+            Ctx = $ctx; Recs = $recs; Row = $row; Imported = $imported[0]
+            Card = @($recs | Where-Object { $_.Tag -eq 'BACKGROUND_SYNC' })
+            Reclaims = @($recs | Where-Object { $_.Tag -in 'NO_ACTIVITY', 'COLD_STORAGE', 'BACKGROUND_SYNC' })
+            Actions = @($packages | Where-Object { @($_.Users | Where-Object { $_.UPN -eq $upn }).Count -gt 0 } | ForEach-Object { $_.Action })
+            Unplanned = @($plan.Unplanned)
+        }
+    }
+
+    # The row's money, typed first (a blank or a missing column passes a bare "Should -Be 0").
+    function script:Assert-BsRowSavings {
+        param($Seat, [decimal]$Expected)
+        $Seat.Row.PSObject.Properties['Estimated Annual Savings (EUR)'] | Should -Not -BeNullOrEmpty
+        $Seat.Row.'Estimated Annual Savings (EUR)' | Should -BeOfType ([decimal])
+        $Seat.Row.'Estimated Annual Savings (EUR)' | Should -Be $Expected
+    }
+
+    function script:Assert-BsBooked {
+        param($Seat, [string]$Confidence = 'Medium')
+        $Seat.Card.Count | Should -Be 1
+        $card = $Seat.Card[0]
+        $card.Savings | Should -BeOfType ([decimal])
+        $card.Savings | Should -Be $script:bsAnnual
+        $card.Tier | Should -Be 1
+        $card.Confidence | Should -BeExactly $Confidence
+        $card.Metadata.ContainsKey('RemediationIneligible') | Should -BeFalse
+        @($card.Metadata.FlaggedSkus) | Should -Be @('SPE_E3')
+        Assert-BsRowSavings -Seat $Seat -Expected $script:bsAnnual
+        $Seat.Row.'Savings Breakdown' | Should -Match 'BACKGROUND_SYNC='
+        $Seat.Actions | Should -Contain $script:bsReclaimAction
+    }
+}
+
+Describe 'Finding 30 -- Get-LoaSharePointCountReading says how far a SharePoint total of 0 can be trusted' {
+    BeforeAll {
+        function script:New-BsReadCtx {
+            param($Row, [string[]]$Missing = @())
+            [PSCustomObject]@{ SharePoint = $Row; MissingDataSources = $Missing }
+        }
+    }
+
+    It 'reads a row with four whole numbers as Measured' {
+        Get-LoaSharePointCountReading -Ctx (New-BsReadCtx -Row (New-BsSpRow)) | Should -BeExactly 'Measured'
+    }
+
+    It 'reads four whole numbers above 0 as Measured: the total is the caller''s question' {
+        Get-LoaSharePointCountReading -Ctx (New-BsReadCtx -Row (New-BsSpRow -Viewed '5' -Internal '2' -External '1' -Pages '75')) | Should -BeExactly 'Measured'
+    }
+
+    It 'reads a dictionary row the same way as an object row' {
+        $row = @{ 'Viewed Or Edited File Count' = '0'; 'Shared Internally File Count' = '0'; 'Shared Externally File Count' = '0'; 'Visited Page Count' = '0' }
+        Get-LoaSharePointCountReading -Ctx (New-BsReadCtx -Row $row) | Should -BeExactly 'Measured'
+        $row.Remove('Visited Page Count')
+        Get-LoaSharePointCountReading -Ctx (New-BsReadCtx -Row $row) | Should -BeExactly 'ColumnAbsent'
+        $row['Visited Page Count'] = ''
+        Get-LoaSharePointCountReading -Ctx (New-BsReadCtx -Row $row) | Should -BeExactly 'ValueUnread'
+    }
+
+    It 'reads <Label> as RowAbsent' -ForEach @(
+        @{ Label = 'a null context'; Kind = 'nullCtx' }
+        @{ Label = 'no row'; Kind = 'noRow' }
+        @{ Label = 'a row beside the missing-source marker'; Kind = 'marker' }
+    ) {
+        $ctx = switch ($Kind) {
+            'nullCtx' { $null }
+            'noRow' { New-BsReadCtx -Row $null }
+            'marker' { New-BsReadCtx -Row (New-BsSpRow) -Missing @('SharePointActivity') }
+        }
+        Get-LoaSharePointCountReading -Ctx $ctx | Should -BeExactly 'RowAbsent'
+    }
+
+    It 'reads a row without the <Column> column as ColumnAbsent' -ForEach @(
+        @{ Column = 'Viewed Or Edited File Count' }
+        @{ Column = 'Shared Internally File Count' }
+        @{ Column = 'Shared Externally File Count' }
+        @{ Column = 'Visited Page Count' }
+    ) {
+        $row = New-BsSpRow
+        $row.PSObject.Properties.Remove($Column)
+        Get-LoaSharePointCountReading -Ctx (New-BsReadCtx -Row $row) | Should -BeExactly 'ColumnAbsent'
+    }
+
+    It 'reads <Label> in the <Column> column as ValueUnread' -ForEach @(
+        foreach ($column in 'Viewed Or Edited File Count', 'Shared Internally File Count', 'Shared Externally File Count', 'Visited Page Count') {
+            @{ Column = $column; Label = 'a blank'; Cell = '' }
+            @{ Column = $column; Label = 'text'; Cell = 'n/a' }
+        }
+        @{ Column = 'Visited Page Count'; Label = 'spaces'; Cell = '   ' }
+        @{ Column = 'Visited Page Count'; Label = 'a negative number'; Cell = '-1' }
+        @{ Column = 'Visited Page Count'; Label = 'a decimal'; Cell = '0.0' }
+        @{ Column = 'Visited Page Count'; Label = 'a null'; Cell = $null }
+        @{ Column = 'Visited Page Count'; Label = 'a number too large for the sum to hold'; Cell = '3000000000' }
+    ) {
+        $row = New-BsSpRow
+        $row.$Column = $Cell
+        Get-LoaSharePointCountReading -Ctx (New-BsReadCtx -Row $row) | Should -BeExactly 'ValueUnread'
+    }
+
+    It 'lets an unread cell win over a missing column' {
+        Get-LoaSharePointCountReading -Ctx (New-BsReadCtx -Row (New-BsSpRow -Viewed $null -Pages '')) | Should -BeExactly 'ValueUnread'
+    }
+}
+
+Describe 'Finding 30 -- interactive SharePoint use stops the background-sync reclaim' {
+    BeforeAll {
+        # The twin master already read correctly: the same seat with files viewed. Whatever the ordered set puts on a seat that
+        # used SharePoint, a visits-only or shares-only seat gets the same cards and the same money.
+        $script:bsViewedTwin = Invoke-BsSeat -SharePointRows (New-BsSpRow -Viewed '5')
+    }
+
+    It 'uses a Microsoft 365 E3 seat worth EUR 476.04 a year' {
+        $script:bsAnnual | Should -Be ([decimal]::Parse('476.04', [cultureinfo]::InvariantCulture))
+    }
+
+    It 'removes the reclaim, its money and its package for <Label>' -ForEach @(
+        @{ Label = '75 page visits and 8 shares'; Internal = '5'; External = '3'; Pages = '75'; Total = 83 }
+        @{ Label = 'page visits alone'; Internal = '0'; External = '0'; Pages = '75'; Total = 75 }
+        @{ Label = 'one internal share alone'; Internal = '1'; External = '0'; Pages = '0'; Total = 1 }
+        @{ Label = 'one external share alone'; Internal = '0'; External = '1'; Pages = '0'; Total = 1 }
+    ) {
+        $seat = Invoke-BsSeat -SharePointRows (New-BsSpRow -Internal $Internal -External $External -Pages $Pages)
+        $seat.Ctx.SPViewed | Should -Be 0
+        $seat.Ctx.SPTotal | Should -Be $Total
+        $seat.Ctx.ODSynced | Should -Be 3
+        $seat.Reclaims.Count | Should -Be 0 -Because 'neither the background-sync claim nor a substitute no-activity reclaim may reach the row'
+        $seat.Row.'Estimated Annual Savings (EUR)' | Should -BeOfType ([decimal])
+        $seat.Row.'Estimated Annual Savings (EUR)' | Should -BeLessThan $script:bsAnnual
+        $seat.Row.'Savings Breakdown' | Should -Not -Match 'BACKGROUND_SYNC|NO_ACTIVITY|COLD_STORAGE'
+        $seat.Imported.'All Tags' | Should -Not -Match 'BACKGROUND_SYNC|NO_ACTIVITY|COLD_STORAGE'
+        $seat.Actions | Should -Not -Contain $script:bsReclaimAction
+        $seat.Actions | Should -Not -Contain $script:bsNoActAction
+        $seat.Row.'Estimated Annual Savings (EUR)' | Should -Be $script:bsViewedTwin.Row.'Estimated Annual Savings (EUR)'
+        @($seat.Recs | ForEach-Object Tag) | Should -Be @($script:bsViewedTwin.Recs | ForEach-Object Tag)
+    }
+
+    It 'keeps ordinary file views out of the reclaim, as before' {
+        $script:bsViewedTwin.Ctx.SPViewed | Should -Be 5
+        $script:bsViewedTwin.Reclaims.Count | Should -Be 0
+        $script:bsViewedTwin.Actions | Should -Not -Contain $script:bsReclaimAction
+    }
+
+    It 'keeps the EUR 476.04 Tier 1 claim and its removal package on a fully measured sync-only seat, text unchanged' {
+        $seat = Invoke-BsSeat -SharePointRows (New-BsSpRow)
+        $seat.Ctx.SPTotal | Should -Be 0
+        Assert-BsBooked -Seat $seat
+        $seat.Card[0].Text | Should -BeExactly $script:bsMeasuredText
+        @($seat.Recs | Where-Object { $_.Tag -eq 'NO_ACTIVITY' }).Count | Should -Be 0
+    }
+
+    It 'keeps the booking and says so when <Label>' -ForEach @(
+        @{ Label = 'the SharePoint report is empty'; Case = 'empty'; Sentence = 'NoRow' }
+        @{ Label = 'the SharePoint report holds rows for other accounts only'; Case = 'otherOnly'; Sentence = 'NoRow' }
+        @{ Label = 'the report lacks the page-visit column'; Case = 'noPages'; Sentence = 'NoColumn' }
+        @{ Label = 'the report lacks both share columns'; Case = 'noShares'; Sentence = 'NoColumn' }
+        @{ Label = 'the report lacks all four count columns'; Case = 'noCounts'; Sentence = 'NoColumn' }
+    ) {
+        $rows = switch ($Case) {
+            'empty' { @() }
+            'otherOnly' { @(New-BsSpRow -Pages '40' -Upn $script:bsOther) }
+            'noPages' { @(New-BsSpRow -Pages $null) }
+            'noShares' { @(New-BsSpRow -Internal $null -External $null) }
+            'noCounts' { @(New-BsSpRow -Viewed $null -Internal $null -External $null -Pages $null) }
+        }
+        $expected = if ($Sentence -eq 'NoRow') { $script:bsNoRow } else { $script:bsNoColumn }
+        $seat = Invoke-BsSeat -SharePointRows $rows
+        Assert-BsBooked -Seat $seat
+        $seat.Card[0].Text | Should -BeExactly "User shows 0 recorded interactive M365 activity (no emails, chats, or files viewed/shared), but OneDrive synced 3 files in the background. This usually indicates an abandoned, powered-on device. $expected Review device status and whether the account is actively used before considering license removal."
+        $seat.Imported.Assessment | Should -Match ([regex]::Escape($expected))
+    }
+
+    It 'reads a positive page count on this account while other rows in the feed belong to nobody' {
+        $rows = @(
+            New-BsSpRow -Pages '75'
+            New-BsSpRow -Pages '0' -Upn $script:bsOther
+            New-BsSpRow -Pages '12' -Upn 'A1B2C3D4E5F6A7B8C9D0E1F2A3B4C5D6'
+        )
+        $seat = Invoke-BsSeat -SharePointRows $rows
+        $seat.Ctx.SPPages | Should -Be 75
+        $seat.Reclaims.Count | Should -Be 0
+    }
+
+    It 'books nothing and takes no package when <Label>' -ForEach @(
+        @{ Label = 'the page count is blank'; Case = 'blankPages' }
+        @{ Label = 'the page count is not a number'; Case = 'textPages' }
+        @{ Label = 'an external share count is blank'; Case = 'blankExternal' }
+        @{ Label = 'the files count is blank and a column is missing'; Case = 'blankAndMissing' }
+        @{ Label = 'the page count is too large for the sum to hold'; Case = 'hugePages' }
+    ) {
+        $row = switch ($Case) {
+            'blankPages' { New-BsSpRow -Pages '' }
+            'textPages' { New-BsSpRow -Pages 'n/a' }
+            'blankExternal' { New-BsSpRow -External '' }
+            'blankAndMissing' { New-BsSpRow -Viewed '' -Pages $null }
+            'hugePages' { New-BsSpRow -Pages '3000000000' }
+        }
+        $seat = Invoke-BsSeat -SharePointRows $row
+        $seat.Ctx.SPTotal | Should -Be 0
+        $seat.Card.Count | Should -Be 1
+        $card = $seat.Card[0]
+        $card.Savings | Should -BeOfType ([decimal])
+        $card.Savings | Should -Be 0
+        $card.Tier | Should -Be 2
+        $card.Confidence | Should -BeExactly 'Review'
+        $card.Category | Should -BeExactly 'Background Sync Only'
+        $card.Metadata['RemediationIneligible'] | Should -BeTrue
+        $card.Metadata.ContainsKey('FlaggedSkus') | Should -BeFalse -Because 'a card the evidence zeroes claims no licence'
+        $card.Text | Should -BeExactly "User shows 0 recorded interactive M365 activity (no emails, chats, or files viewed/shared), but OneDrive synced 3 files in the background. $($script:bsUnread) Review device status and whether the account is actively used -- no saving is claimed on this evidence."
+        @($seat.Recs | Where-Object { $_.Tag -in 'NO_ACTIVITY', 'COLD_STORAGE' }).Count | Should -Be 0
+        Assert-BsRowSavings -Seat $seat -Expected 0
+        $seat.Row.'Savings Breakdown' | Should -Not -Match 'BACKGROUND_SYNC|NO_ACTIVITY'
+        $seat.Imported.'Remediation Ineligible Tags' | Should -BeExactly 'BACKGROUND_SYNC'
+        # Card alone (R1): the only claim-shaped tag on the row is the held-back one.
+        $seat.Actions | Should -Not -Contain $script:bsReclaimAction
+        $seat.Actions | Should -Not -Contain $script:bsNoActAction
+    }
+
+    It 'puts the held-back card, alone on its row, into no package at all' {
+        $seat = Invoke-BsSeat -SharePointRows (New-BsSpRow -Pages '')
+        @($seat.Recs | ForEach-Object Tag) | Should -Be @('BACKGROUND_SYNC')
+        $seat.Actions.Count | Should -Be 0
+    }
+
+    It 'keeps the package of an independent earning card on the same row and gives the held-back card none' {
+        $seat = Invoke-BsSeat -SharePointRows (New-BsSpRow -Pages '') -ExtraRecs @(New-BsRec -Tag 'TEAMS_UNBUNDLING' -Savings 38.88)
+        Assert-BsRowSavings -Seat $seat -Expected ([decimal]::Parse('38.88', [cultureinfo]::InvariantCulture))
+        $seat.Actions | Should -Contain $script:bsActions.Actions['TEAMS_UNBUNDLING'].Action
+        $seat.Actions | Should -Not -Contain $script:bsReclaimAction
+    }
+
+    It 'lets a positive count beat an unread cell in the same row' {
+        $seat = Invoke-BsSeat -SharePointRows (New-BsSpRow -Internal '2' -Pages '')
+        $seat.Ctx.SPTotal | Should -Be 2
+        $seat.Reclaims.Count | Should -Be 0
+    }
+
+    It 'places the disclosure before the hold caution on a held mailbox, which stays booked at Review' {
+        $seat = Invoke-BsSeat -SharePointRows @() -LitigationHold
+        Assert-BsBooked -Seat $seat -Confidence 'Review'
+        $text = $seat.Card[0].Text
+        $text.IndexOf($script:bsNoRow) | Should -BeGreaterThan 0
+        $text | Should -Match 'CAUTION: this mailbox has hold information'
+        $text.IndexOf('CAUTION:') | Should -BeGreaterThan $text.IndexOf($script:bsNoRow)
+    }
+
+    It 'withholds the claim on a held mailbox whose SharePoint cell cannot be read' {
+        $seat = Invoke-BsSeat -SharePointRows (New-BsSpRow -Pages '') -LitigationHold
+        $seat.Card.Count | Should -Be 1
+        $seat.Card[0].Savings | Should -Be 0
+        $seat.Card[0].Metadata['RemediationIneligible'] | Should -BeTrue
+        Assert-BsRowSavings -Seat $seat -Expected 0
+    }
+
+    It 'runs no activity scenario when the SharePoint report failed to download: the existing gate' {
+        $tokens = Get-AvailableDataTokens -Lookups @{} -SignInDataLoaded $true -ReportLoadStatus @{
+            emailActivity = $true; teamsActivity = $true; oneDriveActivity = $true; sharePointActivity = $false; activations = $true
+        } 6> $null
+        $tokens | Should -Not -Contain 'ActivityData'
+        $seat = Invoke-BsSeat -SharePointRows @() -WithoutToken 'ActivityData'
+        $seat.Reclaims.Count | Should -Be 0
+    }
+}
+
+Describe 'Finding 30 -- the two background-sync cards that book nothing' {
+    BeforeAll {
+        $script:bsRecentLead = 'but OneDrive synced 3 files in the background. The last Entra sign-in was 10 days ago, which contradicts the abandoned-device reading this pattern usually indicates.'
+        $script:bsTail = 'Review device status and whether the account is actively used -- no saving is claimed on this evidence.'
+    }
+
+    It 'drops the recent-sign-in card when SharePoint pages were visited' {
+        (Invoke-BsSeat -SharePointRows (New-BsSpRow -Pages '75') -SignInDaysAgo 10).Reclaims.Count | Should -Be 0
+    }
+
+    It 'drops the apps-unmeasured card when SharePoint pages were visited' {
+        (Invoke-BsSeat -SharePointRows (New-BsSpRow -Pages '75') -WithoutToken 'M365AppUsageData').Reclaims.Count | Should -Be 0
+    }
+
+    It 'keeps the recent-sign-in card text unchanged on a measured sync-only seat' {
+        $seat = Invoke-BsSeat -SharePointRows (New-BsSpRow) -SignInDaysAgo 10
+        $seat.Card.Count | Should -Be 1
+        $seat.Card[0].Savings | Should -Be 0
+        $seat.Card[0].Text | Should -BeExactly "User shows 0 interactive M365 activity (no emails, chats, or files viewed/shared), $($script:bsRecentLead) $($script:bsTail)"
+        $seat.Card[0].Metadata.ContainsKey('RemediationIneligible') | Should -BeFalse
+    }
+
+    It 'discloses <Label> on the recent-sign-in card, which stays at 0 and unmarked' -ForEach @(
+        @{ Label = 'a missing row'; Case = 'noRow' }
+        @{ Label = 'an unread cell'; Case = 'unread' }
+    ) {
+        $rows = if ($Case -eq 'noRow') { @() } else { @(New-BsSpRow -Pages '') }
+        $sentence = if ($Case -eq 'noRow') { $script:bsNoRow } else { $script:bsUnread }
+        $seat = Invoke-BsSeat -SharePointRows $rows -SignInDaysAgo 10
+        $seat.Card.Count | Should -Be 1
+        $seat.Card[0].Savings | Should -Be 0
+        $seat.Card[0].Tier | Should -Be 2
+        $seat.Card[0].Text | Should -BeExactly "User shows 0 recorded interactive M365 activity (no emails, chats, or files viewed/shared), $($script:bsRecentLead) $sentence $($script:bsTail)"
+        $seat.Card[0].Metadata.ContainsKey('RemediationIneligible') | Should -BeFalse
+    }
+
+    It 'discloses <Label> on the apps-unmeasured card, which stays at 0' -ForEach @(
+        @{ Label = 'a missing row'; Case = 'noRow' }
+        @{ Label = 'a missing column'; Case = 'noColumn' }
+        @{ Label = 'an unread cell'; Case = 'unread' }
+    ) {
+        $rows = switch ($Case) { 'noRow' { @() } 'noColumn' { @(New-BsSpRow -Pages $null) } 'unread' { @(New-BsSpRow -Pages '') } }
+        $sentence = switch ($Case) { 'noRow' { $script:bsNoRow } 'noColumn' { $script:bsNoColumn } 'unread' { $script:bsUnread } }
+        $seat = Invoke-BsSeat -SharePointRows $rows -WithoutToken 'M365AppUsageData'
+        $seat.Card.Count | Should -Be 1
+        $seat.Card[0].Savings | Should -Be 0
+        $seat.Card[0].Tier | Should -Be 2
+        $seat.Card[0].Text | Should -Match '^User shows 0 recorded interactive M365 activity'
+        $seat.Card[0].Text | Should -Match ([regex]::Escape("the abandoned-device reading this pattern usually indicates. $sentence $($script:bsTail)"))
+    }
+}

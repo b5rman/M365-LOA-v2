@@ -8794,6 +8794,51 @@ function Test-ActivityReportRowAbsent {
     return ($missing -contains "${Source}Activity")
 }
 
+function Get-LoaSharePointCountReading {
+    <#
+    .SYNOPSIS
+        How far a SharePoint total of 0 can be trusted for one account: Measured, RowAbsent,
+        ColumnAbsent or ValueUnread.
+    .DESCRIPTION
+        Audit finding 30. UserContext sums the SharePoint report's four activity counts with
+        ConvertTo-NumericField, which reads a missing row, a missing column and a blank or
+        unreadable cell as 0. A decision that rests on that 0 asks here which of them it is.
+
+        Measured      the account has a row and all four counts are whole numbers.
+        RowAbsent     no row for the account (Test-ActivityReportRowAbsent). Says nothing about
+                      why: a sparse report, an unjoined identity and an empty report look alike.
+        ColumnAbsent  a row, and at least one of the four columns is not in the report.
+        ValueUnread   a row, and at least one count that is present is blank, is not a
+                      nonnegative whole number or is above 2147483647. Wins over a missing
+                      column.
+
+        It reads the four cells only. Whether their total is above 0 is the caller's question
+        (ctx.SPTotal), and a failed download is the tenant-level 'ActivityData' token.
+    .PARAMETER Ctx
+        The [UserContext] (untyped -- Helpers.psm1 carries no using-module for Classes.psm1).
+        The row may be an object or a dictionary; a $null context is an absent row.
+    #>
+    param([AllowNull()] $Ctx)
+    if (Test-ActivityReportRowAbsent -Ctx $Ctx -Source SharePoint) { return 'RowAbsent' }
+    $row = $Ctx.SharePoint
+    $columnAbsent = $false
+    foreach ($column in 'Viewed Or Edited File Count', 'Shared Internally File Count', 'Shared Externally File Count', 'Visited Page Count') {
+        if ($row -is [System.Collections.IDictionary]) {
+            if (-not $row.Contains($column)) { $columnAbsent = $true; continue }
+            $cell = $row[$column]
+        } else {
+            $property = $row.PSObject.Properties[$column]
+            if ($null -eq $property) { $columnAbsent = $true; continue }
+            $cell = $property.Value
+        }
+        $count = ConvertTo-LoaWholeNumber $cell
+        # The sum's own reader holds a 32-bit number and reads a larger one as 0, so that cell is unread too.
+        if ($null -eq $count -or $count -gt [int]::MaxValue) { return 'ValueUnread' }
+    }
+    if ($columnAbsent) { return 'ColumnAbsent' }
+    return 'Measured'
+}
+
 function Test-SkuIsArchiveAddOn {
     <#
     .SYNOPSIS
@@ -12440,6 +12485,7 @@ Export-ModuleMember -Function @(
     'Get-MailboxSizeReading',
     'Get-ArchiveSizeReading',
     'Test-ActivityReportRowAbsent',
+    'Get-LoaSharePointCountReading',
     'Test-SkuIsArchiveAddOn',
     'Get-RetainedArchiveEntitlement',
     'Get-SwitchedOffArchiveLicenses',

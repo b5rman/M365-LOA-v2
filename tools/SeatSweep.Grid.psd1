@@ -34,8 +34,9 @@
 #
 # The grid started as the PR #255 review sweep (laneE-adv7, 16,168 seats), ported verbatim except
 # for two shape names (gNoMbxOd5g / gNoMbxCaOd5g, which the prototype called *BigOd* while
-# setting 5 GB), and has been extended since. CURRENT TOTAL: 458,584 seats
-# (431 shapes x 266 stacks x 2 families x 2 PstnData states) -- audit finding 27 (the Base seat's measured-zero OneDrive row, six storage traits and thirteen
+# setting 5 GB), and has been extended since. CURRENT TOTAL: 462,840 seats
+# (435 shapes x 266 stacks x 2 families x 2 PstnData states) -- audit finding 30 (the background-sync seat's SharePoint activity row: three traits and four
+# shapes, a measured zero, page visits and shares at the stale and at the recent sign-in, and an unreadable page count; no stack; 458,584 seats before it) -- audit finding 27 (the Base seat's measured-zero OneDrive row, six storage traits and thirteen
 # shapes: six email-only seats and seven web-only seats on the 1 TB boundary and the unmeasured states; no stack; 444,752 seats before it) -- audit finding 26 (seven OneDrive storage traits on seven email-only shapes, and the stack
 # Office 365 E1 + Office 365 F3; 435,660 seats before it) -- audit finding 01 (ten hold-evidence shapes: eDiscovery, exclusion and unresolved markers; no stack; 425,060 seats before it) -- 2026-11-23 (085's consolidation and 105's Teams Phone swap on one licence: three stacks, Microsoft 365 E3 (no Teams)
 # + Teams Phone beside the Defender and Purview Suites, alone, and beside Entra ID P2; no trait and no shape; 420,248 seats before it) -- 2026-11-23 (180 and 250 beside 070's removal of the E5 they would swap: two stacks, Microsoft 365 E5 + E5 with
@@ -1055,6 +1056,12 @@
         # tenant carries that threshold itself (_Tenant, 60), so the shared Tenant's 30 and every other seat stay as they are, and the seat
         # reads the way that run would hand it to the scenarios.
         syncStaleSignIn = @{ DaysSinceSignIn = 45; _Tenant = @{ InactiveSignInDays = 60 } }
+        # Audit finding 30 (2026-12-04): the sync-only seat's own SharePoint activity row. odSyncOnly alone has no row (050 keeps its card and says SharePoint use
+        # could not be verified); with all four cells at 0 the zero is measured; 75 page visits and 8 shares stop the reclaim; a blank page cell books nothing.
+        spSyncZero   = @{ SharePoint = @{ 'User Principal Name' = 'testuser@contoso.com'; 'Viewed Or Edited File Count' = '0'; 'Shared Internally File Count' = '0'; 'Shared Externally File Count' = '0'; 'Visited Page Count' = '0' } }
+        spSyncVisits = @{ SharePoint = @{ 'User Principal Name' = 'testuser@contoso.com'; 'Viewed Or Edited File Count' = '0'; 'Shared Internally File Count' = '5'; 'Shared Externally File Count' = '3'; 'Visited Page Count' = '75' }
+                          SPShared = 8; SPPages = 75; SPTotal = 83 }
+        spSyncUnread = @{ SharePoint = @{ 'User Principal Name' = 'testuser@contoso.com'; 'Viewed Or Edited File Count' = '0'; 'Shared Internally File Count' = '0'; 'Shared Externally File Count' = '0'; 'Visited Page Count' = '' } }
         # 2026-10-24 (a confirmed Teams-hosted Copilot interaction beside scenario 256's zero-Teams gate): an account whose only activity is email and which IS
         # entitled to Teams -- the Base's HasTeamsEntitlement stays true here, where emailOnly turns it off and 090 and 091 never fire. On the Teams-bundled suites
         # 090 books such a seat; a confirmed Teams-hosted interaction withdraws 090 (decision D2), and 256, which reads the same Teams signals, must withdraw with it.
@@ -1650,6 +1657,11 @@
         nonGuestOdSyncStale              = @('odSyncOnly', 'syncStaleSignIn')
         nonGuestOdSyncStaleAlLaunchC     = @('odSyncOnly', 'syncStaleSignIn', 'alLaunchC')
         nonGuestOdSyncStaleAlLaunch      = @('odSyncOnly', 'syncStaleSignIn', 'alLaunch')
+        # Audit finding 30: the same seat with its SharePoint row (nonGuestOdSync and nonGuestOdSyncStale are the missing-row seats).
+        nonGuestOdSyncStaleSpZero        = @('odSyncOnly', 'syncStaleSignIn', 'spSyncZero')
+        nonGuestOdSyncStaleSpVisits      = @('odSyncOnly', 'syncStaleSignIn', 'spSyncVisits')
+        nonGuestOdSyncStaleSpUnread      = @('odSyncOnly', 'syncStaleSignIn', 'spSyncUnread')
+        nonGuestOdSyncSpVisits           = @('odSyncOnly', 'spSyncVisits')
         # The F1 target of 080 (Microsoft 365 E3 and the other premium suites), 081 (Business Basic) and 265 (an F3 holder): web apps alone,
         # no mail, no OneDrive, no SharePoint, a mailbox under 5 MB. With the launch, the flow event and the zeros beside it.
         nonGuestF1Fit                    = @('f1Fit')
