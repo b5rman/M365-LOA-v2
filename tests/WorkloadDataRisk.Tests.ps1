@@ -196,6 +196,16 @@ Describe 'Finding 24 -- the mailbox right is read per licence' {
         Get-LoaExchangeMailboxRight -Ctx $seat.Ctx -Tenant @{ SkuData = $script:wdSkuData } | Should -BeExactly 'Absent'
     }
 
+    It 'reads a suite whose mailbox plan is off as Unknown when no per-licence map says on which licence' {
+        # An inventory from before the map: the account-wide flag says the mailbox plan is gone, and nothing
+        # says whether another licence still carries one. That is unestablished, never a determined Absent.
+        $seat = Invoke-WdSeat -Skus 'SPE_E3' -NoLicenseOffMap -MailboxBytes $null
+        $seat.Ctx.HasExchangeEntitlement = $false
+        Get-LoaExchangeMailboxRight -Ctx $seat.Ctx -Tenant @{ SkuData = $script:wdSkuData } | Should -BeExactly 'Unknown'
+        $seat.Ctx.HasExchangeEntitlement = $true
+        Get-LoaExchangeMailboxRight -Ctx $seat.Ctx -Tenant @{ SkuData = $script:wdSkuData } | Should -BeExactly 'Entitled'
+    }
+
     It 'leaves the account-wide flag as it was: a standalone plan switched off still reads entitled there' {
         $seat = Invoke-WdSeat -Skus 'EXCHANGESTANDARD' -LicenseOff @{ EXCHANGESTANDARD = @('EXCHANGE_S_STANDARD', 'EXCHANGESTANDARD') }
         $seat.Ctx.HasExchangeEntitlement | Should -BeTrue -Because '170, 210 and 280 keep the reading they had'
