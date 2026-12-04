@@ -24,7 +24,11 @@ Pester test count the change was gated on. The current release is summarised in
 
 - The dashboard shows the semicolon in the second sentence as a comma; the card text and CSV keep the semicolon.
 
-- **Verified.** Tests: the test suite in CI, 18,887 passed, 0 failed, 2 skipped of 18,889 across 109 containers. The analyzer check passed. The seat sweep against b5d5874 over 458,584 synthetic cases passed with 2,260 differing, no row higher and 1,692 rows lower (-536,598.72 EUR across the synthetic cases). The sweep does not read the usage report, so tests/E3ToE1OneDriveFit.Tests.ps1 covers that path. Not tried against a live tenant.
+- Beside a downgrade held back this way, the never-activated assessment (271) refers to that assessment and names no right-size candidate of its own.
+
+- One card's figure can rise while the account's total falls. In the sweep, on accounts holding Business Premium and Office 365 E3 with a blank OneDrive size, the Exchange-only assessment (256) now books the Business Premium move (EUR 187.20, before Review at EUR 0), because Office 365 E3 stays with at least as much OneDrive storage, and the Business Premium review (EUR 76.32) stands down. Those accounts fall from EUR 302.88 to EUR 187.20.
+
+- **Verified.** Tests: the test suite in CI, 18,891 passed, 0 failed, 2 skipped of 18,893 across 109 containers. The analyzer check passed. The seat sweep against b5d5874 over 458,584 synthetic cases passed with 2,260 differing, no row higher and 1,692 rows lower (-536,598.72 EUR across the synthetic cases). The sweep does not read the usage report, so tests/E3ToE1OneDriveFit.Tests.ps1 covers that path. Not tried against a live tenant.
 
 ### v0.9.240 -- PowerShell 7.7 is required to run the LOA, and older versions stop with a message; an Exchange-only move is not booked over stored OneDrive data that no license that stays is shown to hold
 
