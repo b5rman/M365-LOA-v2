@@ -407,7 +407,9 @@ Describe '275 keeps the only Exchange DLP right' {
         $r[0].Text | Should -BeLike "*$($script:verify)*"
         $r[0].Text | Should -Not -Match 'Potential annual savings'
         $r[0].Text | Should -Match '82\.80/yr; no savings are booked now'
-        (ConvertTo-StableDecimal (script:Get-DlpRow $ctx $r).'Estimated Annual Savings (EUR)') | Should -Be 0
+        $row = script:Get-DlpRow $ctx $r
+        $row.'Estimated Annual Savings (EUR)' | Should -Not -BeNullOrEmpty
+        (ConvertTo-StableDecimal $row.'Estimated Annual Savings (EUR)') | Should -Be ([decimal]0)
     }
     It 'removes a standalone Plan 1, which carries no DLP right, under enforced cover' {
         $r = script:Invoke-DlpScenario $script:s275 (script:New-DlpCtx -Skus @('EXCHANGESTANDARD') -Silent) (script:New-DlpTenant -Compliance (script:New-CoveredData))
@@ -451,6 +453,173 @@ Describe '130 keeps the only Exchange DLP right' {
         $r = script:Invoke-DlpScenario $script:s130 $ctx (script:New-DlpTenant -Compliance (script:New-CoveredData))
         $r[0].Text | Should -Not -Match 'data loss'
     }
+    It 'keeps the amount 120 booked inside its comparison figure when only 120 has a surviving right' {
+        # 120 removes Plan 2 alone, so SharePoint Online (Plan 2) stays and 120 books; this route removes the
+        # whole stack and is held back. Nothing of 120's amount is netted out of a figure that is not booked.
+        $ctx = script:New-DlpCtx -Skus @('EXCHANGEENTERPRISE', 'SHAREPOINTENTERPRISE') -Legacy
+        $recs = @(Invoke-Scenarios @($script:s120, $script:s130) $ctx (script:New-DlpTenant -Compliance (script:New-CoveredData)))
+        @($recs | Where-Object Tag -eq 'EXO_RIGHTSIZE')[0].Savings | Should -Be 40.80d
+        $r = @($recs | Where-Object Tag -eq 'LEGACY_SERVICE')[0]
+        $r.Savings | Should -Be 0
+        $whole = ($ctx.AnnualCost - [math]::Round(12 * (ConvertTo-StableDecimal (Get-SkuMonthlyPrice 'EXCHANGESTANDARD')), 2)).ToString('N2', [cultureinfo]::InvariantCulture)
+        $r.Text | Should -BeLikeExactly "*would otherwise save about $([char]0x20AC)$whole/yr -- shown for comparison only and not booked here.*"
+        $r.Text | Should -BeLikeExactly '*also carries this license''s move to Exchange Online Plan 1, so part of the comparison figure above is already claimed there.*'
+        $r.Text | Should -Not -Match 'is not counted twice|the two describe one change'
+    }
+}
+
+Describe '125 keeps the only Exchange DLP right (guest accounts)' {
+    BeforeAll {
+        $script:s125 = $script:all | Where-Object Tag -eq 'GUEST_REVIEW'
+        function script:New-DlpGuestCtx {
+            param([string[]]$Skus = @('EXCHANGEENTERPRISE'), [switch]$Silent, [switch]$Invited)
+            $c = script:New-DlpCtx -Skus $Skus -Silent:$Silent
+            $c.IsGuest = $true; $c.UserType = 'Guest'; $c.IsGuestWithLicense = $true; $c.IsB2BInvitedGuest = [bool]$Invited
+            $c
+        }
+        function script:Get-Annual($Ctx) { $Ctx.AnnualCost.ToString('N2', [cultureinfo]::InvariantCulture) }
+        function script:Assert-Held($Rec) {
+            $Rec.Savings | Should -Be 0; $Rec.Tier | Should -Be 2; $Rec.Confidence | Should -Be 'Review'
+            $Rec.Metadata['RemediationIneligible'] | Should -BeTrue
+            $Rec.Metadata.ContainsKey('FlaggedSkus') | Should -BeFalse
+            $Rec.Text | Should -Not -Match 'Potential savings'
+        }
+    }
+    It 'books the Plan 1 swap of a guest mailbox on a complete empty read' {
+        $r = script:Invoke-DlpScenario $script:s125 (script:New-DlpGuestCtx) (script:New-DlpTenant)
+        $r.Count | Should -Be 1; $r[0].Savings | Should -Be 40.80d
+        $r[0].Text | Should -Not -Match 'data loss'; $r[0].Metadata.ContainsKey('RemediationIneligible') | Should -BeFalse
+    }
+    It 'holds the swap under <Name>' -ForEach @(
+        @{ Name = 'enforced cover'; Skipped = $false }
+        @{ Name = 'a skipped collection'; Skipped = $true }
+    ) {
+        $t = if ($Skipped) { script:New-DlpTenant -NoComplianceKey } else { script:New-DlpTenant -Compliance (script:New-CoveredData) }
+        $r = script:Invoke-DlpScenario $script:s125 (script:New-DlpGuestCtx) $t
+        $r.Count | Should -Be 1
+        script:Assert-Held $r[0]
+        $sentence = if ($Skipped) { $script:sSkipped } else { $script:sCovered }
+        $r[0].Text | Should -BeLikeExactly "*$sentence $($script:verify) The proposed change would otherwise save about $([char]0x20AC)40.80/yr -- shown for comparison only and not booked here.*"
+    }
+    It 'holds the full removal of an idle invited guest mailbox, and books it on a clear read' {
+        $clear = script:Invoke-DlpScenario $script:s125 (script:New-DlpGuestCtx -Silent -Invited) (script:New-DlpTenant)
+        $clear[0].Savings | Should -Be 82.80d; $clear[0].Tier | Should -Be 1
+        $r = script:Invoke-DlpScenario $script:s125 (script:New-DlpGuestCtx -Silent -Invited) (script:New-DlpTenant -Compliance (script:New-CoveredData))
+        script:Assert-Held $r[0]
+        $r[0].Text | Should -BeLikeExactly "*$($script:sCovered) $($script:verify) The proposed change would otherwise save about $([char]0x20AC)82.80/yr*"
+    }
+    It 'holds the removal of a guest whose mailbox was not read, and books it on a clear read' {
+        $make = { $c = script:New-DlpGuestCtx; $c.MailboxType = ''; $c.Mailbox = $null; $c.MailboxLocation = 'Unknown'; $c }
+        $clear = script:Invoke-DlpScenario $script:s125 (& $make) (script:New-DlpTenant -ExoConnected $false)
+        $clear[0].Savings | Should -Be 82.80d; $clear[0].Tier | Should -Be 1
+        $r = script:Invoke-DlpScenario $script:s125 (& $make) (script:New-DlpTenant -Compliance (script:New-CoveredData) -ExoConnected $false)
+        script:Assert-Held $r[0]
+        $r[0].Text | Should -BeLikeExactly "*$($script:sCovered) $($script:verify) The proposed change would otherwise save about $([char]0x20AC)82.80/yr*"
+    }
+    It 'does not hold a guest shown to have no Exchange Online mailbox' {
+        $c = script:New-DlpGuestCtx; $c.MailboxType = ''; $c.Mailbox = $null; $c.MailboxLocation = 'None'
+        $r = script:Invoke-DlpScenario $script:s125 $c (script:New-DlpTenant -Compliance (script:New-CoveredData))
+        $r[0].Savings | Should -Be 82.80d; $r[0].Text | Should -Not -Match 'data loss'
+    }
+    It 'books the same figure, covered or clear, where the replacement plan is Plan 2 (a mailbox past 45 GB)' {
+        $make = { $c = script:New-DlpGuestCtx -Skus @('EXCHANGEENTERPRISE', 'SHAREPOINTENTERPRISE'); $c.MailboxSizeMB = 47000; $c }
+        $clear = script:Invoke-DlpScenario $script:s125 (& $make) (script:New-DlpTenant)
+        $covered = script:Invoke-DlpScenario $script:s125 (& $make) (script:New-DlpTenant -Compliance (script:New-CoveredData))
+        $clear[0].Text | Should -BeLike '*review whether replacing with: Exchange Online Plan 2 (*'
+        $clear[0].Savings | Should -BeGreaterThan 0
+        $covered[0].Savings | Should -Be $clear[0].Savings
+        $covered[0].Text | Should -BeExactly $clear[0].Text
+        $covered[0].Metadata.ContainsKey('RemediationIneligible') | Should -BeFalse
+    }
+    It 'holds a mailbox on hold whose replacement is Plan 1 with the archiving add-on, which carries no DLP right' {
+        $c = script:New-DlpGuestCtx -Skus @('EXCHANGEENTERPRISE', 'SHAREPOINTENTERPRISE'); $c.IsLitigationHold = $true
+        $c.HoldEvidenceState = 'Affirmative'; $c.HoldEvidenceKinds = [string[]]@('LitigationHold')
+        $r = script:Invoke-DlpScenario $script:s125 $c (script:New-DlpTenant -Compliance (script:New-CoveredData))
+        script:Assert-Held $r[0]
+        $r[0].Text | Should -BeLike '*Exchange Online Archiving*'
+    }
+    It 'does not hold a guest whose Exchange Online Plan 2 costs nothing and stays on the account' {
+        $csvPath = Join-Path $TestDrive 'dlp-free-plan2.csv'
+        $rows = @(Import-Csv (Join-Path $PSScriptRoot '..\data\M365SkuPricing.csv'))
+        $free = @($rows | Where-Object SkuPartNumber -eq 'EXCHANGEENTERPRISE'); $free.Count | Should -Be 1
+        $free[0].MonthlyPriceEUR = '0'
+        $rows | Export-Csv -LiteralPath $csvPath -NoTypeInformation -Encoding utf8
+        $skus = @('EXCHANGEENTERPRISE', 'AAD_PREMIUM')
+        # Control: while the Plan 2 is paid, the card takes it away and is held.
+        $paid = script:Invoke-DlpScenario $script:s125 (script:New-DlpGuestCtx -Skus $skus) (script:New-DlpTenant -Compliance (script:New-CoveredData))
+        script:Assert-Held $paid[0]
+        try {
+            $loaded = Initialize-SkuData -ScriptRoot "$PSScriptRoot\.." -PricingCsvPath $csvPath -WarningAction SilentlyContinue 6>$null
+            $tenant = script:New-DlpTenant -Compliance (script:New-CoveredData); $tenant.SkuData = $loaded
+            $ctx = script:New-DlpGuestCtx -Skus $skus
+            Get-PaidSkuStack -Ctx $ctx -Tenant $tenant | Should -Be @('AAD_PREMIUM')
+            $r = script:Invoke-DlpScenario $script:s125 $ctx $tenant
+            $r[0].Savings | Should -Be 76.92d
+            $r[0].Text | Should -Not -Match 'data loss'
+            $r[0].Metadata.ContainsKey('RemediationIneligible') | Should -BeFalse
+        } finally {
+            $script:sku = Initialize-SkuData -ScriptRoot "$PSScriptRoot\.." -WarningAction SilentlyContinue 6>$null
+        }
+    }
+    It 'holds a paid Plan 2 whose replacement is covered by a free Plan 2 that stays: only the named surviving licences keep the right' {
+        $csvPath = Join-Path $TestDrive 'dlp-free-s-plan2.csv'
+        $rows = @(Import-Csv (Join-Path $PSScriptRoot '..\data\M365SkuPricing.csv') | Where-Object SkuPartNumber -ne 'EXCHANGE_S_ENTERPRISE')
+        $row = $rows[0].PSObject.Copy(); $row.SkuPartNumber = 'EXCHANGE_S_ENTERPRISE'; $row.MonthlyPriceEUR = '0'
+        @($rows + $row) | Export-Csv -LiteralPath $csvPath -NoTypeInformation -Encoding utf8
+        try {
+            $loaded = Initialize-SkuData -ScriptRoot "$PSScriptRoot\.." -PricingCsvPath $csvPath -WarningAction SilentlyContinue 6>$null
+            $make = { $c = script:New-DlpGuestCtx -Skus @('EXCHANGEENTERPRISE', 'EXCHANGE_S_ENTERPRISE', 'AAD_PREMIUM'); $c.MailboxSizeMB = 47000; $c }
+            $clearTenant = script:New-DlpTenant; $clearTenant.SkuData = $loaded
+            $coveredTenant = script:New-DlpTenant -Compliance (script:New-CoveredData); $coveredTenant.SkuData = $loaded
+            $clear = script:Invoke-DlpScenario $script:s125 (& $make) $clearTenant
+            $clear[0].Savings | Should -BeGreaterThan 0
+            $clear[0].Text | Should -Not -BeLike '*replacing with: Exchange Online Plan 2 (*'
+            $covered = script:Invoke-DlpScenario $script:s125 (& $make) $coveredTenant
+            script:Assert-Held $covered[0]
+        } finally {
+            $script:sku = Initialize-SkuData -ScriptRoot "$PSScriptRoot\.." -WarningAction SilentlyContinue 6>$null
+        }
+    }
+    It 'leaves a guest on Exchange Online Plan 1 as it was' {
+        $r = script:Invoke-DlpScenario $script:s125 (script:New-DlpGuestCtx -Skus @('EXCHANGESTANDARD')) (script:New-DlpTenant -Compliance (script:New-CoveredData))
+        $r[0].Text | Should -Not -Match 'data loss'; $r[0].Metadata.ContainsKey('RemediationIneligible') | Should -BeFalse
+    }
+    It 'marks a guest card that books nothing beside an earlier removal, and keeps its words' {
+        $prior = [Recommendation]::new(); $prior.Tag = 'DORMANT'; $prior.Tier = 1; $prior.Savings = 82.80d
+        $prior.Metadata.FlaggedSkus = [string[]]@('EXCHANGEENTERPRISE')
+        $r = @(& $script:s125.Evaluate (script:New-DlpGuestCtx) @{ DORMANT = @($prior) } (script:New-DlpTenant -Compliance (script:New-CoveredData)))
+        $r[0].Savings | Should -Be 0; $r[0].Metadata['RemediationIneligible'] | Should -BeTrue
+        $r[0].Text | Should -BeLikeExactly "*already covered by separate assessments*$($script:sCovered) $($script:verify)"
+    }
+    It 'books 40.80 clear and 0 covered through the whole set, with no package for the covered guest' {
+        $clearCtx = script:New-DlpGuestCtx; $coveredCtx = script:New-DlpGuestCtx
+        $clear = @(Invoke-Scenarios $script:all $clearCtx (script:New-DlpTenant))
+        $covered = @(Invoke-Scenarios $script:all $coveredCtx (script:New-DlpTenant -Compliance (script:New-CoveredData)))
+        (ConvertTo-StableDecimal (script:Get-DlpRow $clearCtx $clear).'Estimated Annual Savings (EUR)') | Should -Be 40.80d
+        $row = script:Get-DlpRow $coveredCtx $covered
+        $row.'Estimated Annual Savings (EUR)' | Should -Not -BeNullOrEmpty
+        (ConvertTo-StableDecimal $row.'Estimated Annual Savings (EUR)') | Should -Be ([decimal]0)
+        $row.'Remediation Ineligible Tags' | Should -Match 'GUEST_REVIEW'
+        $csv = @(@($row) | ConvertTo-Csv -NoTypeInformation | ConvertFrom-Csv)
+        $plan = Build-RemediationPlan -UserRows $csv -ActionData $script:actions -Config @{ HourlyRateEUR = [decimal]125 } -SkuData $script:sku
+        @($plan.Phases | ForEach-Object { $_.Packages } | Where-Object { $_ }).Count | Should -Be 0
+    }
+    It 'keeps the surviving SharePoint licence 120 relies on: the guest card books nothing beside it' {
+        $ctx = script:New-DlpGuestCtx -Skus @('EXCHANGEENTERPRISE', 'SHAREPOINTENTERPRISE')
+        $recs = @(Invoke-Scenarios $script:all $ctx (script:New-DlpTenant -Compliance (script:New-CoveredData)))
+        $swap = @($recs | Where-Object Tag -eq 'EXO_RIGHTSIZE')[0]
+        $swap.Savings | Should -Be 40.80d
+        $swap.Text | Should -BeLike '*SharePoint Online (Plan 2) stays on the account*'
+        $guest = @($recs | Where-Object Tag -eq 'GUEST_REVIEW')[0]
+        script:Assert-Held $guest
+        $guest.Text | Should -Not -Match 'books the remaining|stays on the account'
+        $rest = ($ctx.AnnualCost - [math]::Round(12 * (ConvertTo-StableDecimal (Get-SkuMonthlyPrice 'EXCHANGESTANDARD')), 2) - 40.80d).ToString('N2', [cultureinfo]::InvariantCulture)
+        $guest.Text | Should -BeLikeExactly "*$($script:sCovered) $($script:verify) The proposed change would otherwise save about $([char]0x20AC)$rest/yr -- shown for comparison only and not booked here. The figure above excludes the $([char]0x20AC)40.80/yr*"
+        (ConvertTo-StableDecimal (script:Get-DlpRow $ctx $recs).'Estimated Annual Savings (EUR)') | Should -Be 40.80d
+        # Control: on a clear read the guest card does book beside the swap.
+        $clearRecs = @(Invoke-Scenarios $script:all (script:New-DlpGuestCtx -Skus @('EXCHANGEENTERPRISE', 'SHAREPOINTENTERPRISE')) (script:New-DlpTenant))
+        @($clearRecs | Where-Object Tag -eq 'GUEST_REVIEW')[0].Savings | Should -BeGreaterThan 0
+    }
 }
 
 Describe 'Exchange DLP right through the whole scenario set, the row and the plan' {
@@ -463,7 +632,10 @@ Describe 'Exchange DLP right through the whole scenario set, the row and the pla
             $csv = @(@($Row) | ConvertTo-Csv -NoTypeInformation | ConvertFrom-Csv)
             Build-RemediationPlan -UserRows $csv -ActionData $script:actions -Config @{ HourlyRateEUR = [decimal]125 } -SkuData $script:sku
         }
-        function script:Get-Money($Chain) { ConvertTo-StableDecimal $Chain.Row.'Estimated Annual Savings (EUR)' }
+        function script:Get-Money($Chain) {
+            $Chain.Row.'Estimated Annual Savings (EUR)' | Should -Not -BeNullOrEmpty
+            ConvertTo-StableDecimal $Chain.Row.'Estimated Annual Savings (EUR)'
+        }
     }
     It 'books <Clear> clear and 0 under enforced cover for the <Name> mailbox' -ForEach @(
         @{ Name = 'active'; Silent = $false; Legacy = $false; Clear = 40.80d }
@@ -504,12 +676,16 @@ Describe '120 with each surviving licence, in each state of its assignment' {
             @{ Sku = $sku; State = 'every plan on'; Money = 40.80d }
             @{ Sku = $sku; State = 'a plan switched off'; Money = 0d }
             @{ Sku = $sku; State = 'no switched-off-plan evidence'; Money = 0d }
+            @{ Sku = $sku; State = 'only the per-user plan map'; Money = 0d }
+            @{ Sku = $sku; State = 'only the per-licence plan map'; Money = 0d }
             @{ Sku = $sku; State = 'an earlier priced claim'; Money = 0d }
         }
     ) {
         $off = @{}
         if ($State -eq 'a plan switched off') { $off = @{ $script:upn = @{ $Sku = @($Sku) } } }
         $t = script:New-DlpTenant -Compliance (script:New-CoveredData) -OffTokens $off -NoOffMaps:($State -eq 'no switched-off-plan evidence')
+        if ($State -eq 'only the per-user plan map') { $t.Remove('UserLicenseOffTokensMap') }
+        if ($State -eq 'only the per-licence plan map') { $t.Remove('UserDisabledPlansMap') }
         $priors = @{}
         if ($State -eq 'an earlier priced claim') {
             $rec = [Recommendation]::new(); $rec.Tag = 'DUPLICATE'; $rec.Savings = 1; $rec.Metadata.FlaggedSkus = [string[]]@($Sku)

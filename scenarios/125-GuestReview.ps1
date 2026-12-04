@@ -422,6 +422,24 @@
             " Note: $($guestUnmeasuredAxes -join ' and ') coverage was not measured on this run -- a dependency there would not appear in this assessment and could require an additional license; verify before acting."
         } else { "" }
 
+        # THE EXCHANGE DLP RIGHT (audit finding 37). Exchange Online Plan 1 and Kiosk carry no Purview DLP right. Every route of this card takes away or replaces
+        # each paid licence -- the residual route keeps only what an earlier card already changes -- so where the account holds standalone Exchange Online Plan 2 the
+        # whole paid stack is what may not carry the right afterwards; the one exception, a route that buys Plan 2 back, is read beside the route below. A held card
+        # books nothing, claims nothing and is Tier 2 (OutputWriter re-inflates a Tier-1 zero). An account SHOWN to have no Exchange Online mailbox is not asked.
+        $guestDlpGate125 = @{ Blocked = $false; Note = '' }
+        # A free Plan 2 is not in the paid stack: no route takes it away, so the right stays with it.
+        $guestDlpStack125 = Get-PaidSkuStack -Ctx $ctx -Tenant $tenant
+        if (@($guestDlpStack125 | Where-Object { $_ -in 'EXCHANGEENTERPRISE', 'EXCHANGE_S_ENTERPRISE' }).Count -gt 0 -and -not (Test-NoCloudMailbox -Ctx $ctx)) {
+            $guestDlpGate125 = Get-LoaExchangeDlpGate -Ctx $ctx -Tenant $tenant -PriorResults $priorResults -RemovedSkus @($guestDlpStack125)
+        }
+        # THE MONEY SENTENCE of the arms that book: as it was, or -- on a held card -- why it is held and the figure for comparison only.
+        $guestMoneySentence125 = {
+            param([decimal]$Amount)
+            $figure = "$E$($Amount.ToString('N2', [cultureinfo]::InvariantCulture))/yr"
+            if ($guestDlpGate125.Blocked) { "$($guestDlpGate125.Note.TrimStart()) The proposed change would otherwise save about $figure -- shown for comparison only and not booked here." }
+            else { "Potential savings: $figure." }
+        }
+
         # F7 (2026-09-03 same-seat sweep, fix round): the data-at-purge-risk warning for a
         # guest whose licence this card proposes to remove outright.
         #
@@ -1243,6 +1261,11 @@
             # carries no reason (the plan the card always named), and the Savings-0 arms name
             # the plan in their own sentence.
             $_exoLegShown125 = if ($guestResidualRouteWins125) { $guestResidualExoLeg125 } else { $guestWholeExoLeg125 }
+            # A route that BUYS Exchange Online Plan 2 for the mailbox keeps the DLP right (see $guestDlpGate125 above). A retained licence that
+            # covers the mailbox buys nothing, so it does not count.
+            if ($null -ne $_exoLegShown125 -and -not $_exoLegShown125.CoveredByRetained -and $_exoLegShown125.Sku -eq 'EXCHANGEENTERPRISE') {
+                $guestDlpGate125 = @{ Blocked = $false; Note = '' }
+            }
             $guestExoReasonSentence125 = $guestB2bMailboxSentence125 +
                 $(if ($null -ne $_exoLegShown125 -and $_exoLegShown125.Reason) { "$($_exoLegShown125.Reason) " } else { "" })
             $guestBestRoute125 = [math]::Max($guestWholeRouteValue125, $guestResidualRoute125)
@@ -1413,7 +1436,7 @@
                         "B2B guests can access shared Teams and SharePoint resources via their home tenant license. " +
                         "To maintain policy compliance at lower cost, review whether replacing with: $altStack = $E$($altMonthly.ToString('N2', [cultureinfo]::InvariantCulture))/mo ($E$($altAnnual.ToString('N2', [cultureinfo]::InvariantCulture))/yr) is appropriate. " + $guestExoReasonSentence125 +
                         "$guestLaneSplitSentence125" + $unassessedSentence125 +
-                        "Potential savings: $E$($nettedSavings.ToString('N2', [cultureinfo]::InvariantCulture))/yr.$guestNettedNote " +
+                        "$(& $guestMoneySentence125 $nettedSavings)$guestNettedNote " +
                         (& $guestPpNote125 'may require the current license') + $guestDepUnmeasuredNote + $guestSwapOdNote125
                 } else {
                     # THE INCREMENT CARD. It names the route it books, what the row already carries and the
@@ -1440,8 +1463,9 @@
                     $guestIncClaimedPhrase125 = if (-not $guestIncClaimedNames125) { 'a separate assessment of this account' }
                                                 elseif ($guestClaimedSkus.Count -eq 1) { "a separate assessment of $guestIncClaimedNames125" }
                                                 else { "separate assessments of $guestIncClaimedNames125" }
+                    $guestIncRemainder125 = if ($guestDlpGate125.Blocked) { 'which leaves' } else { 'so this assessment books the remaining' }
                     $guestIncRouteSentence125 = if (-not $guestResidualRouteWins125) {
-                        "Removing every license on this account outright and replacing it with $guestIncLegs125 would free $E$($guestHonest125.ToString('N2', [cultureinfo]::InvariantCulture))/yr in total. Of that, $E$($guestPriorBooked125.ToString('N2', [cultureinfo]::InvariantCulture))/yr is already put forward by $guestIncClaimedPhrase125, so this assessment books the remaining $E$($nettedSavings.ToString('N2', [cultureinfo]::InvariantCulture))/yr."
+                        "Removing every license on this account outright and replacing it with $guestIncLegs125 would free $E$($guestHonest125.ToString('N2', [cultureinfo]::InvariantCulture))/yr in total. Of that, $E$($guestPriorBooked125.ToString('N2', [cultureinfo]::InvariantCulture))/yr is already put forward by $guestIncClaimedPhrase125, $guestIncRemainder125 $E$($nettedSavings.ToString('N2', [cultureinfo]::InvariantCulture))/yr."
                     } elseif ($guestWholeRouteInverted125) {
                         $guestIncWholeClause125 = if (-not $guestWholeLegsPriced125) {
                             " Removing every license on this account outright is not put forward: the replacement it would need could not be priced from the current price list."
@@ -1456,10 +1480,10 @@
                         "B2B guests can access shared Teams and SharePoint resources via their home tenant license. " +
                         "$guestIncRouteSentence125 " + $guestExoReasonSentence125 +
                         "$guestLaneSplitSentence125" + $unassessedSentence125 +
-                        "Potential savings: $E$($nettedSavings.ToString('N2', [cultureinfo]::InvariantCulture))/yr.$guestNettedNote " +
+                        "$(& $guestMoneySentence125 $nettedSavings)$guestNettedNote " +
                         (& $guestPpNote125 'may require the current license') + $guestDepUnmeasuredNote + $guestSwapOdNote125
                 }
-                $rec.Savings = $nettedSavings
+                $rec.Savings = if ($guestDlpGate125.Blocked) { 0 } else { $nettedSavings }
                 $rec.Confidence = 'Review'
                 $rec.Tier = 2
             } elseif ($guestArmCoveredOutright125) {
@@ -1554,11 +1578,11 @@
                 $rec.Text = "External/guest user holding a paid license ($E$($ctx.AnnualCost.ToString('N2', [cultureinfo]::InvariantCulture))/yr).$contextStr" +
                     "B2B guests can access shared Teams and SharePoint resources via their home tenant license. " +
                     $guestB2bMailboxSentence125 + $guestCoveredSentence125 + $unassessedSentence125 +
-                    "Potential savings: $E$($savings.ToString('N2', [cultureinfo]::InvariantCulture))/yr. " +
+                    "$(& $guestMoneySentence125 $savings) " +
                     (& $guestPpNote125 'may require the current license') + $guestDepUnmeasuredNote + $guestDataAtRiskNote + $guestArchiveAtRiskNote125
-                $rec.Savings = $savings
+                $rec.Savings = if ($guestDlpGate125.Blocked) { 0 } else { $savings }
                 $rec.Confidence = 'Review'
-                $rec.Tier = 1
+                $rec.Tier = if ($guestDlpGate125.Blocked) { 2 } else { 1 }
                 # Tier-1 stamping convention (tracker
                 # 2026-09-01-tier1-supersede-vs-partial-claim, written down at OutputWriter's
                 # Tier-1 override). $altParts is empty on this branch, so $altAnnual is 0 and
@@ -1669,6 +1693,7 @@
                 $rec.Savings = 0
                 $rec.Confidence = 'Review'
                 $rec.Tier = 2
+                if ($guestDlpGate125.Blocked) { $rec.Text = $rec.Text.TrimEnd() + $guestDlpGate125.Note; $rec.Metadata['RemediationIneligible'] = $true }
                 return (& $guestFinish125 $rec)
             }
             # No dependencies -- full removal candidate. Ord 44 (RC1 fold-in): when the guest
@@ -1747,8 +1772,9 @@
             $rec.Text = "External/guest user holding a paid license ($E$($ctx.AnnualCost.ToString('N2', [cultureinfo]::InvariantCulture))/yr).$contextStr" +
                 "B2B guests can access shared Teams and SharePoint resources via their home tenant license. " +
                 "$guestDepSentence The license may be a candidate for removal. $activityClause$unassessedSentence125" +
+                $(if ($guestDlpGate125.Blocked) { "$(& $guestMoneySentence125 $ctx.AnnualCost) " } else { '' }) +
                 (& $guestPpNote125 'require a license') + $guestDataAtRiskNote + $guestArchiveAtRiskNote125
-            $rec.Savings = $ctx.AnnualCost
+            $rec.Savings = if ($guestDlpGate125.Blocked) { 0 } else { $ctx.AnnualCost }
             # BF-048 (scope extension, disclosed in the PR): this renders no false SENTENCE, so
             # it sits outside the tracker item's "rendered claim" wording -- but it promotes a
             # Tier-1 FULL-COST guest removal to High confidence on the same faulty signal.
@@ -1760,12 +1786,17 @@
             # verdict and the rendered evidence cannot diverge again.
             # SIG-04: an unmeasured dependency axis also demotes -- Confidence is evidence
             # strength, and "no dependencies" is only partially evidenced there.
-            $rec.Confidence = if ($guestUnmeasuredAxes.Count -gt 0 -or $ctx.HasAnyActivity -or $guestHumanTeams -or $guestAuditHumanUse125) { 'Review' } else { 'High' }
-            $rec.Tier = 1
+            $rec.Confidence = if ($guestDlpGate125.Blocked -or $guestUnmeasuredAxes.Count -gt 0 -or $ctx.HasAnyActivity -or $guestHumanTeams -or $guestAuditHumanUse125) { 'Review' } else { 'High' }
+            $rec.Tier = if ($guestDlpGate125.Blocked) { 2 } else { 1 }
             # Tier-1 stamping convention (see the covered-outright arm above): Savings is the
             # account's whole AnnualCost, so this claims the whole PAID stack. The free-SKU
             # early exit at :38 stays unstamped -- it books 0 and claims nothing.
             if ($rec.Savings -gt 0) { $rec.Metadata['FlaggedSkus'] = [string[]](Get-PaidSkuStack -Ctx $ctx -Tenant $tenant) }
+        }
+        # A held card (see $guestDlpGate125) says why on every arm, the ones that had nothing to book included, and files no removal package.
+        if ($guestDlpGate125.Blocked) {
+            if (-not $rec.Text.Contains($guestDlpGate125.Note.Trim())) { $rec.Text = $rec.Text.TrimEnd() + $guestDlpGate125.Note }
+            $rec.Metadata['RemediationIneligible'] = $true
         }
         return (& $guestFinish125 $rec)
     }

@@ -34,8 +34,8 @@
 #
 # The grid started as the PR #255 review sweep (laneE-adv7, 16,168 seats), ported verbatim except
 # for two shape names (gNoMbxOd5g / gNoMbxCaOd5g, which the prototype called *BigOd* while
-# setting 5 GB), and has been extended since. CURRENT TOTAL: 481,328 seats
-# (449 shapes x 268 stacks x 2 families x 2 PstnData states) -- audit finding 37 (the Exchange data loss prevention evidence: six traits, eighteen shapes and the
+# setting 5 GB), and has been extended since. CURRENT TOTAL: 485,616 seats
+# (453 shapes x 268 stacks x 2 families x 2 PstnData states) -- audit finding 37 (the Exchange data loss prevention evidence: six traits, twenty-two shapes and the
 # stacks Exchange Online (Plan 2) beside SharePoint (Plan 2) and beside OneDrive for Business (Plan 2); 458,584 seats before it) -- audit finding 27(the Base seat's measured-zero OneDrive row, six storage traits and thirteen
 # shapes: six email-only seats and seven web-only seats on the 1 TB boundary and the unmeasured states; no stack; 444,752 seats before it) -- audit finding 26 (seven OneDrive storage traits on seven email-only shapes, and the stack
 # Office 365 E1 + Office 365 F3; 435,660 seats before it) -- audit finding 01 (ten hold-evidence shapes: eDiscovery, exclusion and unresolved markers; no stack; 425,060 seats before it) -- 2026-11-23 (085's consolidation and 105's Teams Phone swap on one licence: three stacks, Microsoft 365 E3 (no Teams)
@@ -1888,6 +1888,12 @@
         nonGuestNoActDlpDenied             = @('dlpDenied')
         nonGuestNoActSizeUnmeasuredDlpClear   = @('sizeUnmeasured', 'dlpClear')
         nonGuestNoActSizeUnmeasuredDlpCovered = @('sizeUnmeasured', 'dlpCovered')
+        # The same finding's guest routes (125 replaces or removes the whole stack): the licensed guest with a mailbox and the invited guest
+        # whose mailbox is idle, on a clear read and under enforced cover.
+        gMbxDlpClear                       = @('guest', 'dlpClear')
+        gMbxDlpCovered                     = @('guest', 'dlpCovered')
+        gMbxB2bDlpClear                    = @('guest', 'b2bInvited', 'dlpClear')
+        gMbxB2bDlpCovered                  = @('guest', 'b2bInvited', 'dlpCovered')
     }
 
     # -- stacks: held partnumbers per seat, in the prototype's order --
