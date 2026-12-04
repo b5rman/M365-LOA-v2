@@ -2049,10 +2049,10 @@ function Get-LoaDlpPolicyVerdict {
     foreach ($required in @(, $location) + @(, $memberOf) + @(, $memberExcept) + @(, $adaptive) + @(, $adaptExcept)) {
         if ($null -eq $required) { return 'Unresolved' }
     }
-    $sender       = @(Get-LoaDlpValue -Source $Policy -Name 'ExchangeSender' | Where-Object { -not [string]::IsNullOrWhiteSpace("$_") })
+    $directSender = @(Get-LoaDlpValue -Source $Policy -Name 'ExchangeSender' | Where-Object { -not [string]::IsNullOrWhiteSpace("$_") })
     $senderExcept = @(Get-LoaDlpValue -Source $Policy -Name 'ExchangeSenderException' | Where-Object { -not [string]::IsNullOrWhiteSpace("$_") })
     # No Exchange selector filled at all: the policy gives no Exchange cover (the Workload text cannot say so).
-    if (($location.Count + $memberOf.Count + $adaptive.Count + $sender.Count +
+    if (($location.Count + $memberOf.Count + $adaptive.Count + $directSender.Count +
          $memberExcept.Count + $adaptExcept.Count + $senderExcept.Count) -eq 0) { return 'None' }
 
     $excluded = if ($memberExcept.Count -gt 0) {
@@ -2061,7 +2061,7 @@ function Get-LoaDlpPolicyVerdict {
     if ($excluded -eq 'In') { return 'Excluded' }
     if ($adaptExcept.Count -gt 0 -or $senderExcept.Count -gt 0) { $excluded = 'Maybe' }
 
-    $included = if ($adaptive.Count -gt 0 -or $sender.Count -gt 0 -or
+    $included = if ($adaptive.Count -gt 0 -or $directSender.Count -gt 0 -or
                     $location.Count -ne 1 -or "$($location[0])".Trim() -ine 'All') { 'Maybe' }
                 elseif ($memberOf.Count -eq 0) { 'In' }
                 else { Get-LoaDlpMembership -Entries $memberOf -Upn $Upn -Groups $Groups -IdentityKnown $IdentityKnown }
