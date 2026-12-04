@@ -585,7 +585,10 @@
             if ($purviewDeployed) {
                 # A real signal was found (DLP, labels, or retention) -- this reading is
                 # trustworthy regardless of whether some OTHER sub-collection failed.
-                if (-not $compData.DlpHasE5Coverage) {
+                # Audit finding 37: on a partly read list, a policy that was read and targets Teams or Endpoint DLP
+                # shows the premium deployment, so there is nothing left to confirm.
+                $premiumDlpShown = $compData.DlpHasE5Coverage -or (-not $dlpLoaded -and $compData.DlpHasE5Any)
+                if (-not $premiumDlpShown) {
                     # CodeRabbit (PR #47): "-not DlpHasE5Coverage" is true both when DLP
                     # genuinely has only E3-tier coverage AND when DLP itself never loaded
                     # (defaults false) -- the OLD text asserted "basic DLP exists" in both
@@ -593,10 +596,12 @@
                     # actually checked (exactly the bug class this PR exists to fix).
                     # Audit finding 37: a policy list that was not read whole cannot show that premium
                     # DLP is missing either, so that arm states no deployment fact at all.
-                    $dlpClaim = if (-not $dlpLoaded) {
-                        "DLP policies could not be measured this run, so premium Teams/Endpoint DLP deployment is not established."
-                    } else {
+                    $dlpClaim = if ($dlpLoaded) {
                         "While basic DLP exists, premium Teams/Endpoint DLP is not deployed."
+                    } elseif ($compData.DlpPolicyCount -gt 0) {
+                        "The audit read only part of the DLP policy list and could not confirm whether premium Teams or Endpoint DLP is deployed."
+                    } else {
+                        "DLP policies could not be measured this run, so premium Teams/Endpoint DLP deployment is not established."
                     }
                     $rec3 = [Recommendation]::new()
                     $rec3.Tag = 'BIZ_PURVIEW_REVIEW'

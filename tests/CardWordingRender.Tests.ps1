@@ -4756,11 +4756,11 @@ Describe 'Audit finding 37 -- the Exchange data loss prevention sentences throug
         @($bullets | Where-Object { $_ -ceq $script:cwDlpVerify }).Count | Should -Be 0
         (Get-CwChips $script:cwCards[$Case]) | Should -Be (Get-CwChips $script:cwCards['dlp-120-clear'])
     }
-    It '260 on a partly read policy list renders the unestablished sentence as one bullet and keeps the card''s count and chip' -Skip:(-not $script:cwHasNode) {
+    It '260 on a partly read policy list renders the could-not-confirm sentence as one bullet and keeps the card''s count and chip' -Skip:(-not $script:cwHasNode) {
         Assert-CwWholeBullets 'dlp-260-partial'
         $partial = Get-CwBullets $script:cwCards['dlp-260-partial']
         $whole = Get-CwBullets $script:cwCards['dlp-260-whole']
-        @($partial | Where-Object { $_ -ceq 'DLP policies could not be measured this run, so premium Teams/Endpoint DLP deployment is not established.' }).Count | Should -Be 1
+        @($partial | Where-Object { $_ -ceq 'The audit read only part of the DLP policy list and could not confirm whether premium Teams or Endpoint DLP is deployed.' }).Count | Should -Be 1
         @($whole | Where-Object { $_ -ceq 'While basic DLP exists, premium Teams/Endpoint DLP is not deployed.' }).Count | Should -Be 1
         $partial.Count | Should -Be $whole.Count
         (Get-CwChips $script:cwCards['dlp-260-partial']) | Should -Be (Get-CwChips $script:cwCards['dlp-260-whole'])

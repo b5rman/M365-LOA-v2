@@ -131,6 +131,10 @@ Describe 'Get-LoaExchangeDlpCover: one policy' {
         @{ Name = 'a null sender selector beside an empty Exchange location'; Policy = @{ Exchange = @(); Replace = @{ ExchangeSender = $null } }; State = 'Unknown'; Condition = 'Unresolved' }
         @{ Name = 'a sender selector that is empty text, not a list'; Policy = @{ Exchange = @(); Replace = @{ ExchangeSender = '' } }; State = 'Unknown'; Condition = 'Unresolved' }
         @{ Name = 'a sender exception selector that is empty text, not a list'; Policy = @{ Replace = @{ ExchangeSenderException = '' } }; State = 'Unknown'; Condition = 'Unresolved' }
+        @{ Name = 'a blank sender entry beside an empty Exchange location'; Policy = @{ Exchange = @(); Sender = @('') }; State = 'Unknown'; Condition = 'Unresolved' }
+        @{ Name = 'a blank sender exception entry beside an empty Exchange location'; Policy = @{ Exchange = @(); SenderException = @(' ') }; State = 'Unknown'; Condition = 'Unresolved' }
+        @{ Name = 'a null sender entry on an All policy'; Policy = @{ Sender = @($null) }; State = 'Unknown'; Condition = 'Unresolved' }
+        @{ Name = 'a blank sender exception entry on an All policy'; Policy = @{ SenderException = @('') }; State = 'Unknown'; Condition = 'Unresolved' }
         @{ Name = 'a named Exchange location'; Policy = @{ Exchange = @('someone@test.invalid') }; State = 'Unknown'; Condition = 'Unresolved' }
         @{ Name = 'an adaptive scope'; Policy = @{ Adaptive = @('scope') }; State = 'Unknown'; Condition = 'Unresolved' }
         @{ Name = 'an adaptive scope beside an empty Exchange location'; Policy = @{ Exchange = @(); Adaptive = @('scope') }; State = 'Unknown'; Condition = 'Unresolved' }
@@ -490,7 +494,7 @@ Describe '130 keeps the only Exchange DLP right' {
 Describe 'Get-LoaExchangeDlpGate says a policy covers the mailbox only where the run saw one' {
     It 'says <Sentence> for location "<Location>", type "<Type>" and a usage row of <Row>' -ForEach @(
         @{ Location = 'Unknown'; Type = ''; Row = $false; Sentence = 'unresolved' }
-        @{ Location = 'OnPremises'; Type = ''; Row = $false; Sentence = 'unresolved' }
+        @{ Location = ''; Type = ''; Row = $false; Sentence = 'unresolved' }
         @{ Location = 'Cloud'; Type = ''; Row = $false; Sentence = 'covered' }
         @{ Location = 'Unknown'; Type = 'UserMailbox'; Row = $false; Sentence = 'covered' }
         @{ Location = 'Unknown'; Type = ''; Row = $true; Sentence = 'covered' }
@@ -501,6 +505,72 @@ Describe 'Get-LoaExchangeDlpGate says a policy covers the mailbox only where the
         $expected = if ($Sentence -eq 'covered') { $script:sCovered } else { $script:sUnresolved }
         $gate.Note | Should -BeExactly " $expected $($script:verify)"
         $gate.State | Should -Be $(if ($Sentence -eq 'covered') { 'Covered' } else { 'Unknown' })
+    }
+}
+
+Describe 'An account shown to have no Exchange Online mailbox is not asked about Exchange DLP' {
+    BeforeAll {
+        function script:New-NoMailboxCtx([string]$Location, [switch]$Legacy) {
+            $c = script:New-DlpCtx -Silent:(-not $Legacy) -Legacy:$Legacy
+            $c.MailboxType = ''; $c.MailboxLocation = $Location; $c.Mailbox = $null
+            if (-not $Legacy) { $c.Email = $null; $c.MailboxSizeMB = 0 }
+            $c
+        }
+    }
+    It 'the gate asks nothing for location <Location> under <Name>' -ForEach @(
+        @{ Location = 'OnPremises'; Name = 'enforced cover'; Skipped = $false }
+        @{ Location = 'None'; Name = 'enforced cover'; Skipped = $false }
+        @{ Location = 'OnPremises'; Name = 'a skipped collection'; Skipped = $true }
+        @{ Location = 'None'; Name = 'a skipped collection'; Skipped = $true }
+    ) {
+        $t = if ($Skipped) { script:New-DlpTenant -NoComplianceKey } else { script:New-DlpTenant -Compliance (script:New-CoveredData) }
+        $gate = Get-LoaExchangeDlpGate -Ctx (script:New-NoMailboxCtx $Location) -Tenant $t -PriorResults @{} -RemovedSkus @('EXCHANGEENTERPRISE')
+        $gate.Blocked | Should -BeFalse
+        $gate.Note | Should -BeExactly ''
+    }
+    It 'the gate still asks where the location is "<Location>", which does not show there is no mailbox' -ForEach @(
+        @{ Location = 'Unknown' }
+        @{ Location = '' }
+        @{ Location = 'Cloud' }
+    ) {
+        $gate = Get-LoaExchangeDlpGate -Ctx (script:New-NoMailboxCtx $Location) -Tenant (script:New-DlpTenant -NoComplianceKey) -PriorResults @{} -RemovedSkus @('EXCHANGEENTERPRISE')
+        $gate.Blocked | Should -BeTrue
+    }
+    It '275 books the removal of an idle account with location <Location> as it does on a clear read' -ForEach @(
+        @{ Location = 'OnPremises' }
+        @{ Location = 'None' }
+    ) {
+        $clear = script:Invoke-DlpScenario $script:s275 (script:New-NoMailboxCtx $Location) (script:New-DlpTenant)
+        $r = script:Invoke-DlpScenario $script:s275 (script:New-NoMailboxCtx $Location) (script:New-DlpTenant -Compliance (script:New-CoveredData))
+        $r[0].Savings | Should -Be 82.80d
+        $r[0].Text | Should -BeExactly $clear[0].Text
+        $r[0].Metadata.ContainsKey('RemediationIneligible') | Should -BeFalse
+    }
+    It '275 keeps its own archive guard for an on-premises mailbox with a cloud archive' {
+        $c = script:New-NoMailboxCtx 'OnPremises'; $c.HasCrossPremisesArchive = $true
+        $r = script:Invoke-DlpScenario $script:s275 $c (script:New-DlpTenant -Compliance (script:New-CoveredData))
+        $r[0].Savings | Should -Be 0
+        $r[0].Text | Should -Not -Match 'data loss'
+    }
+    It '120 writes the same card for location <Location> under enforced cover as on a clear read' -ForEach @(
+        @{ Location = 'OnPremises' }
+        @{ Location = 'None' }
+    ) {
+        $clear = script:Invoke-DlpScenario $script:s120 (script:New-NoMailboxCtx $Location) (script:New-DlpTenant)
+        $r = script:Invoke-DlpScenario $script:s120 (script:New-NoMailboxCtx $Location) (script:New-DlpTenant -Compliance (script:New-CoveredData))
+        $r.Count | Should -Be 1
+        $r[0].Savings | Should -Be $clear[0].Savings
+        $r[0].Text | Should -BeExactly $clear[0].Text
+    }
+    It '130 books the legacy move for location <Location> under enforced cover as on a clear read' -ForEach @(
+        @{ Location = 'OnPremises' }
+        @{ Location = 'None' }
+    ) {
+        $clear = script:Invoke-DlpScenario $script:s130 (script:New-NoMailboxCtx $Location -Legacy) (script:New-DlpTenant)
+        $r = script:Invoke-DlpScenario $script:s130 (script:New-NoMailboxCtx $Location -Legacy) (script:New-DlpTenant -Compliance (script:New-CoveredData))
+        $clear[0].Savings | Should -BeGreaterThan 0
+        $r[0].Savings | Should -Be $clear[0].Savings
+        $r[0].Text | Should -BeExactly $clear[0].Text
     }
 }
 
@@ -700,6 +770,18 @@ Describe '125 keeps the only Exchange DLP right (guest accounts)' {
         $csv = @(@($row) | ConvertTo-Csv -NoTypeInformation | ConvertFrom-Csv)
         $plan = Build-RemediationPlan -UserRows $csv -ActionData $script:actions -Config @{ HourlyRateEUR = [decimal]125 } -SkuData $script:sku
         @($plan.Phases | ForEach-Object { $_.Packages } | Where-Object { $_ }).Count | Should -Be 0
+    }
+    It 'ends the overlap clause on a held card beside another assessment, and states the figure after overlap once' {
+        $skus = @('EXCHANGEENTERPRISE', 'POWER_BI_PRO')
+        # Without 120, which books the Plan 1 swap itself on a clear read and leaves this card nothing.
+        $set = @($script:all | Where-Object Tag -ne 'EXO_RIGHTSIZE')
+        $clear = @(Invoke-Scenarios $set (script:New-DlpGuestCtx -Skus $skus) (script:New-DlpTenant)) | Where-Object Tag -eq 'GUEST_REVIEW'
+        $clear.Text | Should -BeLikeExactly "*is already put forward by a separate assessment of Power BI Pro, so this assessment books the remaining $([char]0x20AC)40.80/yr. *"
+        $held = @(Invoke-Scenarios $script:all (script:New-DlpGuestCtx -Skus $skus) (script:New-DlpTenant -Compliance (script:New-CoveredData))) | Where-Object Tag -eq 'GUEST_REVIEW'
+        script:Assert-Held $held
+        $held.Text | Should -BeLikeExactly "*is already put forward by a separate assessment of Power BI Pro. *"
+        $held.Text | Should -BeLikeExactly "*$($script:sCovered) $($script:verify) The proposed change would otherwise save about $([char]0x20AC)40.80/yr -- shown for comparison only and not booked here.*"
+        [regex]::Matches($held.Text, '40\.80').Count | Should -Be 1
     }
     It 'keeps the surviving SharePoint licence 120 relies on: the guest card books nothing beside it' {
         $ctx = script:New-DlpGuestCtx -Skus @('EXCHANGEENTERPRISE', 'SHAREPOINTENTERPRISE')
@@ -945,8 +1027,27 @@ Describe '260 and 285 on the corrected DLP read flag' {
         $whole = (script:Get-260Purview (script:New-PostureData -Count 1 -Loaded $true -E3 $true))[0].Text
         $whole | Should -BeLike '*While basic DLP exists, premium Teams/Endpoint DLP is not deployed.*'
         $partial = (script:Get-260Purview (script:New-PostureData -Count 1 -Loaded $false -E3 $true))[0].Text
-        $partial | Should -BeLike '*DLP policies could not be measured this run, so premium Teams/Endpoint DLP deployment is not established.*'
+        $partial | Should -BeLikeExactly '*The audit read only part of the DLP policy list and could not confirm whether premium Teams or Endpoint DLP is deployed.*'
         $partial | Should -Not -BeLike '*is not deployed*'
+        $partial | Should -Not -BeLike '*could not be measured*'
+    }
+    It '260 says DLP policies could not be measured only where no policy was read' {
+        $data = script:New-PostureData -Count 0 -Loaded $false; $data.HasAnyPurviewConfig = $true
+        $text = (script:Get-260Purview $data)[0].Text
+        $text | Should -BeLikeExactly '*DLP policies could not be measured this run, so premium Teams/Endpoint DLP deployment is not established.*'
+        $text | Should -Not -BeLike '*read only part*'
+    }
+    It '260 writes no premium DLP review where a policy of a partly read list shows it (<Shape>)' -ForEach @(
+        @{ Shape = 'tenant-wide'; Everywhere = $true }
+        @{ Shape = 'scoped'; Everywhere = $false }
+    ) {
+        $data = script:New-PostureData -Count 1 -Loaded $false -E3 $true
+        $data.DlpHasE5Any = $true; $data.DlpHasE5Coverage = $Everywhere
+        @(script:Get-260Purview $data).Count | Should -Be 0
+    }
+    It '260 keeps its reading of a complete list whose premium policy is scoped' {
+        $data = script:New-PostureData -Count 1 -Loaded $true -E3 $true; $data.DlpHasE5Any = $true
+        (script:Get-260Purview $data)[0].Text | Should -BeLike '*While basic DLP exists, premium Teams/Endpoint DLP is not deployed.*'
     }
 }
 

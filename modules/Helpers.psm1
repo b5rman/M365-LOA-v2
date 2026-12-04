@@ -2051,8 +2051,6 @@ function Get-LoaDlpPolicyVerdict {
     foreach ($required in @(, $location) + @(, $memberOf) + @(, $memberExcept) + @(, $adaptive) + @(, $adaptExcept) + @(, $directSender) + @(, $senderExcept)) {
         if ($null -eq $required) { return 'Unresolved' }
     }
-    $directSender = @($directSender | Where-Object { -not [string]::IsNullOrWhiteSpace("$_") })
-    $senderExcept = @($senderExcept | Where-Object { -not [string]::IsNullOrWhiteSpace("$_") })
     # No Exchange selector filled at all: the policy gives no Exchange cover (the Workload text cannot say so).
     if (($location.Count + $memberOf.Count + $adaptive.Count + $directSender.Count +
          $memberExcept.Count + $adaptExcept.Count + $senderExcept.Count) -eq 0) { return 'None' }
@@ -2118,7 +2116,9 @@ function Get-LoaExchangeDlpGate {
     .SYNOPSIS
         Whether a change that removes an Exchange Online Plan 2 licence may be booked, and the words.
     .DESCRIPTION
-        Blocked when the mailbox is Covered or Unknown and no other held licence is shown to keep the
+        Not asked, and never blocked, for an account shown to have no Exchange Online mailbox
+        (Test-NoCloudMailbox: on-premises or none; an unknown location is not shown).
+        Otherwise blocked when the mailbox is Covered or Unknown and no other held licence is shown to keep the
         right: a survivor is held, is not removed by this change or claimed by an earlier priced card,
         and has no service plan switched off on its own assignment. RemovedSkus is what the caller's
         change removes. Note starts with a space and is '' for a confirmed clear mailbox.
@@ -2129,6 +2129,10 @@ function Get-LoaExchangeDlpGate {
         [AllowNull()] $PriorResults,
         [AllowEmptyCollection()][string[]]$RemovedSkus = @()
     )
+    # An Exchange Online policy has no mailbox to act on where there is shown to be none.
+    if (Test-NoCloudMailbox -Ctx $Ctx) {
+        return @{ Blocked = $false; State = 'NoCloudMailbox'; Survivors = [string[]]@(); Note = '' }
+    }
     $cover = Get-LoaExchangeDlpCover -Ctx $Ctx -Tenant $Tenant
     if ($cover.State -in 'NotCovered', 'Excluded') {
         return @{ Blocked = $false; State = $cover.State; Survivors = [string[]]@(); Note = '' }

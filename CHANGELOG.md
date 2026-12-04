@@ -8,7 +8,7 @@ Pester test count the change was gated on. The current release is summarised in
 
 ### Unreleased -- The Office E3 to E1 downgrade is booked only when stored OneDrive data is shown to fit; a licensed account without the license right to keep its mailbox or OneDrive data gets a warning; four Exchange Online Plan 2 changes are held back for review where they would take away an account's only Exchange data loss prevention right
 
-- Amounts are EUR per year, retail excluding VAT, on synthetic data. No new permission and no new data collection.
+- Amounts are EUR per year, retail excluding VAT, on synthetic data. No new permission. Only the Exchange data loss prevention check reads more than before (see its entry below).
 
 - Assessments 190 and 255 book the Office E3 to E1 downgrade only when the account's stored OneDrive data fits E1's standard 1 TB allowance (1,099,511,627,776 bytes; exactly equal fits), or a verified OneDrive entitlement that stays after the move. Allowances are never added together.
 
@@ -60,13 +60,13 @@ Pester test count the change was gated on. The current release is summarised in
 
 - Now the change is held back for review, as Tier 2, Review, EUR 0, with no license claimed and not in a remediation package, where an Exchange DLP policy covers the mailbox, may cover it (including a policy in simulation mode), or coverage could not be checked. The card names the case and, where nothing else keeps the right, says "Verify the remaining Exchange DLP licence before downgrading."
 
-- The change stays booked where SharePoint Online (Plan 2) or OneDrive for Business (Plan 2) stays on the account with all its plans switched on; the card names the license that carries the right. On a guest card (125), a license that the same card takes away does not count, and assessment 125 does not ask the question for an account shown to have no Exchange Online mailbox.
+- The change stays booked where SharePoint Online (Plan 2) or OneDrive for Business (Plan 2) stays on the account with all its plans switched on; the card names the license that carries the right. On a guest card (125), a license that the same card takes away does not count. None of the four asks the question for an account shown to have no Exchange Online mailbox (an on-premises mailbox or none); an unknown mailbox location does not show that. The other checks of each assessment still apply.
 
-- Where a policy is scoped to all mailboxes but the run saw no mailbox for the account, the card says the audit could not determine coverage. On a run without a completed Exchange DLP policy read (compliance collection skipped, failed or refused), these four changes are held back unless one of the two licenses above stays on the account (or, on a guest card, the account is shown to have no Exchange Online mailbox).
+- Where a policy is scoped to all mailboxes but the run saw no mailbox for the account, the card says the audit could not determine coverage. On a run without a completed Exchange DLP policy read (compliance collection skipped, failed or refused), these four changes are held back unless one of the two licenses above stays on the account or the account is shown to have no Exchange Online mailbox.
 
 - The DLP read now includes who each Exchange policy includes and excludes, including sender groups and their members.
 
-- Assessments 260 and 285 no longer state that DLP is missing when the policy list was only partly read.
+- Assessments 260 and 285 no longer state that DLP is missing when the policy list was only partly read. There 260 says it "could not confirm whether premium Teams or Endpoint DLP is deployed", or writes no premium review where a policy that was read targets Teams or Endpoint DLP.
 
 - Not covered: removals of Office 365 E3 and other suites, and whole-account removals (for example the forwarding mailbox conversion in assessment 135 and the dormant or disabled account removals). The check follows the shape of one captured sample of test policies; any other shape is read as unknown, the same as an unchecked policy. Not tried against a live tenant.
 

@@ -425,11 +425,11 @@
         # THE EXCHANGE DLP RIGHT (audit finding 37). Exchange Online Plan 1 and Kiosk carry no Purview DLP right. Every route of this card takes away or replaces
         # each paid licence -- the residual route keeps only what an earlier card already changes -- so where the account holds standalone Exchange Online Plan 2 the
         # whole paid stack is what may not carry the right afterwards; the one exception, a route that buys Plan 2 back, is read beside the route below. A held card
-        # books nothing, claims nothing and is Tier 2 (OutputWriter re-inflates a Tier-1 zero). An account SHOWN to have no Exchange Online mailbox is not asked.
+        # books nothing, claims nothing and is Tier 2 (OutputWriter re-inflates a Tier-1 zero). The gate does not ask for an account SHOWN to have no Exchange Online mailbox.
         $guestDlpGate125 = @{ Blocked = $false; Note = '' }
         # A free Plan 2 is not in the paid stack: no route takes it away, so the question is not asked for it.
         $guestDlpStack125 = Get-PaidSkuStack -Ctx $ctx -Tenant $tenant
-        if (@($guestDlpStack125 | Where-Object { $_ -in 'EXCHANGEENTERPRISE', 'EXCHANGE_S_ENTERPRISE' }).Count -gt 0 -and -not (Test-NoCloudMailbox -Ctx $ctx)) {
+        if (@($guestDlpStack125 | Where-Object { $_ -in 'EXCHANGEENTERPRISE', 'EXCHANGE_S_ENTERPRISE' }).Count -gt 0) {
             $guestDlpGate125 = Get-LoaExchangeDlpGate -Ctx $ctx -Tenant $tenant -PriorResults $priorResults -RemovedSkus @($guestDlpStack125)
         }
         # THE MONEY SENTENCE of the arms that book: as it was, or -- on a held card -- why it is held and the figure for comparison only.
@@ -1463,9 +1463,10 @@
                     $guestIncClaimedPhrase125 = if (-not $guestIncClaimedNames125) { 'a separate assessment of this account' }
                                                 elseif ($guestClaimedSkus.Count -eq 1) { "a separate assessment of $guestIncClaimedNames125" }
                                                 else { "separate assessments of $guestIncClaimedNames125" }
-                    $guestIncRemainder125 = if ($guestDlpGate125.Blocked) { 'which leaves' } else { 'so this assessment books the remaining' }
+                    # A held card ends the clause there: its comparison sentence states the amount after the overlap.
+                    $guestIncRemainder125 = if ($guestDlpGate125.Blocked) { '' } else { ", so this assessment books the remaining $E$($nettedSavings.ToString('N2', [cultureinfo]::InvariantCulture))/yr" }
                     $guestIncRouteSentence125 = if (-not $guestResidualRouteWins125) {
-                        "Removing every license on this account outright and replacing it with $guestIncLegs125 would free $E$($guestHonest125.ToString('N2', [cultureinfo]::InvariantCulture))/yr in total. Of that, $E$($guestPriorBooked125.ToString('N2', [cultureinfo]::InvariantCulture))/yr is already put forward by $guestIncClaimedPhrase125, $guestIncRemainder125 $E$($nettedSavings.ToString('N2', [cultureinfo]::InvariantCulture))/yr."
+                        "Removing every license on this account outright and replacing it with $guestIncLegs125 would free $E$($guestHonest125.ToString('N2', [cultureinfo]::InvariantCulture))/yr in total. Of that, $E$($guestPriorBooked125.ToString('N2', [cultureinfo]::InvariantCulture))/yr is already put forward by $guestIncClaimedPhrase125$guestIncRemainder125."
                     } elseif ($guestWholeRouteInverted125) {
                         $guestIncWholeClause125 = if (-not $guestWholeLegsPriced125) {
                             " Removing every license on this account outright is not put forward: the replacement it would need could not be priced from the current price list."
