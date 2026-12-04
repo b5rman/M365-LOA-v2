@@ -317,6 +317,9 @@ BeforeAll {
         param([string[]]$Skus, [hashtable]$Off = @{})
         $ctx = [UserContext]::new()
         $ctx.UPN = $script:cwUpn; $ctx.IsLicensed = $true; $ctx.IsAccountEnabled = $true
+        # Audit finding 27: the base seat's stored OneDrive bytes are a measured zero, so the E3 to E1 cards read as they did before the storage check
+        # (an unmeasured seat carries the disclosure sentence; the f27-* cases set their own bytes).
+        $ctx.ODUsedBytes = 0
         [decimal]$monthly = 0
         [decimal]$unassessed = 0
         $unassessedHeld = [System.Collections.Generic.List[string]]::new()
@@ -1269,6 +1272,24 @@ BeforeAll {
         return $t
     }
     New-CwCase 'la-255-nodev' '255-E3ToE1Downgrade.ps1' (New-La255Ctx 0) (New-La255Tenant)
+    # Audit finding 27: the E3 to E1 card with the stored OneDrive data over Office 365 E1's 1 TB, unreadable, and not measured at all.
+    function script:New-F27Ctx {
+        param($Bytes, $Row, [string]$Sku = 'SPE_E3')
+        $c = New-La255Ctx 0
+        if ($Sku -ne 'SPE_E3') {
+            $c = New-CwCtx @($Sku)
+            $c.UsesWeb = $true; $c.UsesDesktop = $false; $c.M365App = @{ 'Word (Web)' = 'Yes' }
+            $c.EmailTotal = 40; $c.HasAnyActivity = $true; $c.MailboxSizeMB = 1500; $c.MailboxType = 'UserMailbox'; $c.MailboxLocation = 'Cloud'
+            $c.Capabilities = (Merge-UserCapabilities -SkuList @($Sku))
+        }
+        $c.ODUsedBytes = $Bytes; $c.ODUsage = $Row
+        return $c
+    }
+    New-CwCase 'f27-255-over' '255-E3ToE1Downgrade.ps1' (New-F27Ctx ([long]2199023255552) @{ 'Storage Used (Byte)' = '2199023255552'; 'File Count' = '9' }) (New-La255Tenant)
+    New-CwCase 'f27-255-blank' '255-E3ToE1Downgrade.ps1' (New-F27Ctx $null @{ 'Storage Used (Byte)' = ''; 'File Count' = '0' }) (New-La255Tenant)
+    New-CwCase 'f27-255-norow' '255-E3ToE1Downgrade.ps1' (New-F27Ctx $null $null) (New-La255Tenant)
+    New-CwCase 'f27-190-over' '190-Arbitrage.ps1' (New-F27Ctx ([long]2199023255552) @{ 'Storage Used (Byte)' = '2199023255552'; 'File Count' = '9' } -Sku 'ENTERPRISEPACK') (New-La255Tenant)
+    New-CwCase 'f27-190-norow' '190-Arbitrage.ps1' (New-F27Ctx $null $null -Sku 'ENTERPRISEPACK') (New-La255Tenant)
     New-CwCase 'la-255-dev' '255-E3ToE1Downgrade.ps1' (New-La255Ctx 3) (New-La255Tenant)
     New-CwCase 'la-255-nodev-scoped' '255-E3ToE1Downgrade.ps1' (New-La255Ctx 0 -Scoped) (New-La255Tenant -Labels)
     New-CwCase 'la-255-dev-scoped' '255-E3ToE1Downgrade.ps1' (New-La255Ctx 3 -Scoped) (New-La255Tenant -Labels)
@@ -4614,3 +4635,35 @@ Describe 'Lane C (2026-11-07) -- 200 and 232 say what the audit knows about the 
     }
 }
 
+Describe 'Audit finding 27 -- the stored OneDrive sentences of the E3 to E1 cards through the real dashboard chain' {
+    BeforeAll {
+        $script:f27Unverified = 'OneDrive storage could not be verified for this account.'
+        $script:f27Excess = "This account's stored OneDrive data exceeds E1's standard 1 TB allowance; verify that sufficient OneDrive capacity will remain before downgrading."
+    }
+    It '<Case>: the blocked card renders the owner-approved sentence as one bullet of its own, shows no euro chip, and books nothing' -Skip:(-not $script:cwHasNode) -ForEach @(
+        @{ Case = 'f27-255-over'; Sentence = 'excess' }
+        @{ Case = 'f27-190-over'; Sentence = 'excess' }
+        @{ Case = 'f27-255-blank'; Sentence = 'unverified' }
+    ) {
+        # The dashboard writes a semicolon inside a sentence as a comma, so the second sentence reaches the reader with ", verify": the text of the
+        # card and the CSV keep the owner's semicolon (asserted on the rec below).
+        $expected = if ($Sentence -eq 'excess') { $script:f27Excess.Replace('; verify', ', verify') } else { $script:f27Unverified }
+        if ($Sentence -eq 'excess') { $script:cwRecs[$Case][0].Text.EndsWith(" $script:f27Excess") | Should -BeTrue }
+        $bullets = @(Get-CwBullets $script:cwCards[$Case])
+        @($bullets | Where-Object { $_ -ceq $expected }).Count | Should -Be 1 -Because "$Case : $($bullets -join ' | ')"
+        @(Get-CwChips $script:cwCards[$Case]).Count | Should -Be 0 -Because 'a blocked card prints no figure'
+        $script:cwRecs[$Case][0].Savings | Should -BeOfType ([decimal])
+        $script:cwRecs[$Case][0].Savings | Should -Be 0
+        $script:cwRecs[$Case][0].Metadata['RemediationIneligible'] | Should -BeTrue
+        # The second sentence is the owner's wording of 2026-12-03, used verbatim: it opens on "This account's", a noun phrase the strict
+        # bullet rule's pronoun pattern still matches. It is named here as known, never reworded.
+        Assert-CwWholeBullets $Case -KnownPronounLed @($script:f27Excess.Replace('; verify', ', verify'))
+    }
+    It '<Case>: a seat with no usage row keeps its euro chip and carries the disclosure as one bullet' -Skip:(-not $script:cwHasNode) -ForEach @(@{ Case = 'f27-255-norow' }, @{ Case = 'f27-190-norow' }) {
+        $bullets = @(Get-CwBullets $script:cwCards[$Case])
+        @($bullets | Where-Object { $_ -ceq $script:f27Unverified }).Count | Should -Be 1 -Because "$Case : $($bullets -join ' | ')"
+        @(Get-CwChips $script:cwCards[$Case]).Count | Should -Be 1 -Because 'the money sentence still trails the card'
+        $script:cwRecs[$Case][0].Savings | Should -BeGreaterThan 0
+        Assert-CwWholeBullets $Case
+    }
+}

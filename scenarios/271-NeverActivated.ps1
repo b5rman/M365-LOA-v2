@@ -329,6 +329,11 @@
         foreach ($naPt in $naPriorTargetTags) {
             if ($priorResults.ContainsKey($naPt) -and @($priorResults[$naPt] | Where-Object { $_.Savings -gt 0 }).Count -gt 0) { $naPriorTarget = $true; break }
         }
+        # AUDIT FINDING 27: an E3 to E1 card held back over the stored OneDrive data books nothing and is still the assessment of this account's target. The
+        # generic closing below would name Office 365 E1 and Business Basic beside it, with no word of the data. Keyed on the card's marker, never on every
+        # zeroed E3_TO_E1 card: a card that books nothing for another reason keeps the generic list.
+        if (-not $naPriorTarget -and $priorResults.ContainsKey('E3_TO_E1') -and
+            @($priorResults['E3_TO_E1'] | Where-Object { $_.Metadata -and $_.Metadata.ContainsKey('OneDriveFitBlockedSku') }).Count -gt 0) { $naPriorTarget = $true }
         # (STANDALONE_APPS recs are Savings=0 informational today -- it will never trip
         # this gate; kept in the list so a future savings-bearing branch is covered
         # automatically. It also runs at Priority 279, AFTER this scenario's Priority

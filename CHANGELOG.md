@@ -6,6 +6,30 @@ Newest first. Every entry records what changed for the assessments a customer se
 Pester test count the change was gated on. The current release is summarised in
 [README.md](README.md#version); everything else lives here.
 
+### Unreleased -- The Office E3 to E1 downgrade is booked only when stored OneDrive data is shown to fit
+
+- Amounts are EUR per year, retail excluding VAT, on synthetic data. No new permission and no new data collection.
+
+- Assessments 190 and 255 book the Office E3 to E1 downgrade only when the account's stored OneDrive data fits E1's standard 1 TB allowance (1,099,511,627,776 bytes; exactly equal fits), or a verified OneDrive entitlement that stays after the move. Allowances are never added together.
+
+- With no OneDrive usage row, or a report that has no size column but reports files, the saving stays and the card says "OneDrive storage could not be verified for this account."
+
+- A readable size with an unreadable file count is decided on the size alone.
+
+- Where the size column is present but blank or malformed for the account, the card is Tier 2, Review, EUR 0, with the same sentence.
+
+- Where measured data is above the covered capacity, the card is Tier 2, Review, EUR 0, with "This account's stored OneDrive data exceeds E1's standard 1 TB allowance; verify that sufficient OneDrive capacity will remain before downgrading."
+
+- A storage-blocked card quotes no saving figure, and no remediation package acts on it. The Exchange-only assessment (256) adds no second storage card for a suite blocked this way.
+
+- The dashboard shows the semicolon in the second sentence as a comma; the card text and CSV keep the semicolon.
+
+- Beside a downgrade held back this way, the never-activated assessment (271) refers to that assessment and names no right-size candidate of its own.
+
+- One card's figure can rise while the account's total falls. In the sweep, on accounts holding Business Premium and Office 365 E3 with a blank OneDrive size, the Exchange-only assessment (256) now books the Business Premium move (EUR 187.20, before Review at EUR 0), because Office 365 E3 stays with at least as much OneDrive storage, and the Business Premium review (EUR 76.32) stands down. Those accounts fall from EUR 302.88 to EUR 187.20.
+
+- **Verified.** Tests: the test suite in CI, 18,891 passed, 0 failed, 2 skipped of 18,893 across 109 containers. The analyzer check passed. The seat sweep against b5d5874 over 458,584 synthetic cases passed with 2,260 differing, no row higher and 1,692 rows lower (-536,598.72 EUR across the synthetic cases). The sweep does not read the usage report, so tests/E3ToE1OneDriveFit.Tests.ps1 covers that path. Not tried against a live tenant.
+
 ### v0.9.240 -- PowerShell 7.7 is required to run the LOA, and older versions stop with a message; an Exchange-only move is not booked over stored OneDrive data that no license that stays is shown to hold
 
 - Amounts are EUR per year, retail excluding VAT, on synthetic data. No new permission; the catalogue and the price list are unchanged. Every machine that runs the LOA needs PowerShell 7.7 before it takes this release: older versions stop with a message. Booked money can only go down, in one place: an Exchange-only move is no longer booked where the account's stored OneDrive data is shown not to fit a license that stays, or its size cannot be read from a usage row that exists. An account with no usage row, or a report with no storage column, keeps its booking and the card says the storage could not be verified.
