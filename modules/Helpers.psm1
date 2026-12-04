@@ -8802,15 +8802,16 @@ function Get-LoaSharePointCountReading {
     .DESCRIPTION
         Audit finding 30. UserContext sums the SharePoint report's four activity counts with
         ConvertTo-NumericField. That sum reads a missing row, a missing column and a blank cell
-        as 0, reads a number above 2147483647 as 0 and keeps a minus sign, so a negative cell
-        can cancel a positive one. A decision that rests on "no SharePoint use" asks here.
+        as 0, strips every other non-digit ('1.0' reads 10), reads a number above 2147483647 as
+        0 and keeps a minus sign, so a negative cell can cancel a positive one. A decision that
+        rests on "no SharePoint use" asks here.
 
         RowAbsent     no row for the account (Test-ActivityReportRowAbsent). Says nothing about
                       why: a sparse report, an unjoined identity and an empty report look alike.
-        Used          at least one of the four cells states a whole number above 0, whatever the
-                      other cells hold.
-        ValueUnread   no such cell, and at least one count that is present is blank or is not a
-                      nonnegative whole number. Wins over a missing column.
+        Used          at least one of the four cells reads above 0, as a whole number or through
+                      the sum's own reader, whatever the other cells hold.
+        ValueUnread   no such cell, and at least one count that is present is blank or does not
+                      read as a nonnegative whole number. Wins over a missing column.
         ColumnAbsent  every count that is present is 0, and at least one of the four columns is
                       not in the report.
         Measured      all four counts are there and are 0.
@@ -8835,8 +8836,9 @@ function Get-LoaSharePointCountReading {
             $cell = $property.Value
         }
         $count = ConvertTo-LoaWholeNumber $cell
+        # Either reader above 0 is use: the sum's reader takes '1.0' as 10, so a negative cell could cancel it there.
+        if (($null -ne $count -and $count -gt 0) -or (ConvertTo-NumericField $cell) -gt 0) { return 'Used' }
         if ($null -eq $count) { $valueUnread = $true }
-        elseif ($count -gt 0) { return 'Used' }
     }
     if ($valueUnread) { return 'ValueUnread' }
     if ($columnAbsent) { return 'ColumnAbsent' }

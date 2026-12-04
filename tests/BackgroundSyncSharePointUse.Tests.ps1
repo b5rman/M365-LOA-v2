@@ -58,7 +58,7 @@ BeforeAll {
     function script:Invoke-BsSeat {
         param(
             [object[]]$SharePointRows = @(), [int]$SignInDaysAgo = 40, [string[]]$WithoutToken = @(),
-            [switch]$LitigationHold, [object[]]$ExtraRecs = @()
+            [switch]$LitigationHold, [object[]]$ExtraRecs = @(), [Nullable[int]]$ContextSum = $null
         )
         $upn = $script:bsUpn
         $reports = @{
@@ -87,6 +87,7 @@ BeforeAll {
             -ExoData @{ MdoCoverageByUpn = @{}; MdoPolicyDomains = @{}; MdoAllTenantSources = @{} } `
             -SkuData $script:bsSkuData -Thresholds @{ ExchangeLow = 5; ExchangeHigh = 50; TeamsLow = 5; TeamsHigh = 50; OneDriveLow = 3; OneDriveHigh = 30; SharePointLow = 3; SharePointHigh = 30; InactiveSignInDays = 90 }
         $ctx.CaPolicies = ''; $ctx.RiskPolicies = ''; $ctx.MdoPolicyCoverage = ''
+        if ($null -ne $ContextSum) { $ctx.SPTotal = $ContextSum }
         $available = @('SignInData', 'ActivityData', 'ActivationsData', 'CopilotData', 'M365AppUsageData', 'EmailAppUsageData', 'TeamsDeviceData' | Where-Object { $_ -notin $WithoutToken })
         $tenant = @{
             SkuData = $script:bsSkuData; AvailableData = [string[]]$available; ReportPeriod = 'D90'; InactiveSignInDays = 90
@@ -154,6 +155,9 @@ Describe 'Finding 30 -- Get-LoaSharePointCountReading says how far a SharePoint 
         @{ Label = 'a count above 0 beside a missing column'; Viewed = '4'; Internal = '0'; External = '0'; Pages = $null }
         @{ Label = 'a count above 0 beside a negative cell that cancels it'; Viewed = '5'; Internal = '0'; External = '0'; Pages = '-5' }
         @{ Label = 'a count too large for the sum to hold'; Viewed = '0'; Internal = '0'; External = '0'; Pages = '3000000000' }
+        @{ Label = 'a decimal the sum reads as above 0, beside a negative cell'; Viewed = '1.0'; Internal = '0'; External = '0'; Pages = '-10' }
+        @{ Label = 'a signed count the sum reads as above 0, beside a negative cell'; Viewed = '+5'; Internal = '0'; External = '0'; Pages = '-5' }
+        @{ Label = 'a grouped count the sum reads as above 0, beside a larger negative cell'; Viewed = '0'; Internal = '1,234'; External = '-2000'; Pages = '0' }
     ) {
         $row = New-BsSpRow -Viewed $Viewed -Internal $Internal -External $External -Pages $Pages
         Get-LoaSharePointCountReading -Ctx (New-BsReadCtx -Row $row) | Should -BeExactly 'Used'
@@ -331,13 +335,24 @@ Describe 'Finding 30 -- interactive SharePoint use stops the background-sync rec
         @{ Label = 'a larger negative cell turns the sum negative'; Viewed = '0'; Internal = '0'; External = '-9'; Pages = '2'; Total = -7 }
         @{ Label = 'the count is too large for the sum to hold'; Viewed = '0'; Internal = '0'; External = '0'; Pages = '3000000000'; Total = 0 }
         @{ Label = 'the sum reads a count that is not a whole number as above 0'; Viewed = '0'; Internal = '0'; External = '0'; Pages = '1.0'; Total = 10 }
+        @{ Label = 'a negative cell cancels a decimal in the sum'; Viewed = '1.0'; Internal = '0'; External = '0'; Pages = '-10'; Total = 0 }
+        @{ Label = 'a negative cell cancels a signed count in the sum'; Viewed = '+5'; Internal = '0'; External = '0'; Pages = '-5'; Total = 0 }
+        @{ Label = 'a larger negative cell outweighs a grouped count in the sum'; Viewed = '0'; Internal = '1,234'; External = '-2000'; Pages = '0'; Total = -766 }
     ) {
         foreach ($days in 40, 10) {
             $seat = Invoke-BsSeat -SharePointRows (New-BsSpRow -Viewed $Viewed -Internal $Internal -External $External -Pages $Pages) -SignInDaysAgo $days
             $seat.Ctx.SPTotal | Should -Be $Total
+            $seat.Card.Count | Should -Be 0 -Because "no background-sync card at all, sign-in $days days ago"
             $seat.Reclaims.Count | Should -Be 0 -Because "sign-in $days days ago"
             $seat.Actions | Should -Not -Contain $script:bsReclaimAction
         }
+    }
+
+    It 'reads a SharePoint sum above 0 as use where the context carries no row to read it from' {
+        $seat = Invoke-BsSeat -SharePointRows @() -ContextSum 3
+        $seat.Ctx.SharePoint | Should -BeNullOrEmpty
+        $seat.Card.Count | Should -Be 0
+        $seat.Reclaims.Count | Should -Be 0
     }
 
     It 'puts the held-back card, alone on its row, into no package and on no unplanned line' {
