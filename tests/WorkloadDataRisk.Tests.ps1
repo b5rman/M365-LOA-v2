@@ -234,7 +234,7 @@ Describe 'Finding 24 -- the mailbox right is read per licence' {
         $flat = [System.Collections.Generic.HashSet[string]]::new([string[]]@('EXCHANGE_S_ENTERPRISE'), [StringComparer]::OrdinalIgnoreCase)
         Get-LoaExchangeMailboxRight -Ctx $seat.Ctx -Tenant @{ SkuData = $script:wdSkuData; UserDisabledPlansMap = @{ $script:wdUpn = $flat } } | Should -BeExactly 'Unknown'
         $other = [System.Collections.Generic.HashSet[string]]::new([string[]]@('SWAY'), [StringComparer]::OrdinalIgnoreCase)
-        Get-LoaExchangeMailboxRight -Ctx $seat.Ctx -Tenant @{ SkuData = $script:wdSkuData; UserDisabledPlansMap = @{ $script:wdUpn = $other } } | Should -BeExactly 'Entitled' -Because 'the control: an unrelated plan off leaves the flag as the reading'
+        Get-LoaExchangeMailboxRight -Ctx $seat.Ctx -Tenant @{ SkuData = $script:wdSkuData; UserDisabledPlansMap = @{ $script:wdUpn = $other } } | Should -BeExactly 'Entitled' -Because 'the control: an unrelated plan off in the flat set changes nothing'
     }
 
     It 'reads <Sku> as Absent from the entry the real inventory code writes when <Plan> is switched off' -ForEach @(
@@ -275,6 +275,7 @@ Describe 'Finding 24 -- the mailbox right is read per licence' {
 
     It 'never reads the account-wide flag: <Skus> with the flag forced true is <Expected>' -ForEach @(
         # Microsoft 365 F1's calendar-only token keeps the flag true beside a licence that only looks like a mailbox.
+        # The first row is the guard (it read Entitled while the flag was the reading); the other three are controls.
         @{ Skus = 'M365_F1;EXCHANGEENTERPRISE_FACULTY'; Expected = 'Unknown' }
         @{ Skus = 'M365_F1;EXCHANGEARCHIVE_ADDON'; Expected = 'Absent' }
         @{ Skus = 'M365_F1;EMS'; Expected = 'Absent' }
@@ -678,7 +679,7 @@ Describe 'Finding 24 -- what keeps the advisory out of the plan and off the row'
         @((Get-WdPlan -Rows @($marked)).Actions).Count | Should -Be 0
     }
 
-    It 'names the row when its only companion is the archive storage note: both sit at 9999 and 155 is read first' {
+    It 'the category function puts the advisory before the archive storage note when the two tie at 9999, and 155 is defined before 170' {
         # Disclosed in the PR: a row that read "Archive Storage Warning" alone reads "Workload Data Risk" when both fire.
         # Every fixture seat tried here drew a third, real finding, which then names the row. So the two cards come
         # from the real scenarios on two seats, are put in the order the engine emits them (the scenario order is

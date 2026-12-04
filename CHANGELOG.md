@@ -6,7 +6,7 @@ Newest first. Every entry records what changed for the assessments a customer se
 Pester test count the change was gated on. The current release is summarised in
 [README.md](README.md#version); everything else lives here.
 
-### Unreleased -- The Office E3 to E1 downgrade is booked only when stored OneDrive data is shown to fit
+### Unreleased -- The Office E3 to E1 downgrade is booked only when stored OneDrive data is shown to fit; a licensed account without the license right to keep its mailbox or OneDrive data gets a warning
 
 - Amounts are EUR per year, retail excluding VAT, on synthetic data. No new permission and no new data collection.
 
@@ -29,6 +29,32 @@ Pester test count the change was gated on. The current release is summarised in
 - One card's figure can rise while the account's total falls. In the sweep, on accounts holding Business Premium and Office 365 E3 with a blank OneDrive size, the Exchange-only assessment (256) now books the Business Premium move (EUR 187.20, before Review at EUR 0), because Office 365 E3 stays with at least as much OneDrive storage, and the Business Premium review (EUR 76.32) stands down. Those accounts fall from EUR 302.88 to EUR 187.20.
 
 - **Verified.** Tests: the test suite in CI, 18,891 passed, 0 failed, 2 skipped of 18,893 across 109 containers. The analyzer check passed. The seat sweep against b5d5874 over 458,584 synthetic cases passed with 2,260 differing, no row higher and 1,692 rows lower (-536,598.72 EUR across the synthetic cases). The sweep does not read the usage report, so tests/E3ToE1OneDriveFit.Tests.ps1 covers that path. Not tried against a live tenant.
+
+- Workload data warning (assessment 155). Before this change, assessment 155 looked only at accounts with no license at all. An account that held some license, but none that covers its mailbox or its OneDrive, got no warning about the data it holds. Shared, room and equipment mailbox accounts were skipped entirely.
+
+- Such a licensed account now gets one card, "Workload Data Risk": Tier 2, Review, EUR 0, no license claimed, never in a remediation package. The card names each affected store (mailbox, OneDrive, or both on the one card).
+
+- The mailbox is warned when a size above zero was measured, the mailbox is not confirmed to be outside Exchange Online, and no held license both gives a mailbox and has its mailbox plan enabled. This is read per license, so a second license with an enabled mailbox plan counts.
+
+- OneDrive is warned when the usage report shows at least one file (even with a size of 0 or an unread size), or, without a file count above zero, more than 100 MB of stored data (104,857,600 bytes; exactly that amount does not warn). A blank file count is not read as zero files, so no warning is written from it.
+
+- Where the catalogue shows that the account's licenses carry no such plan, or the plan is switched off, the card says the licenses "include no enabled" plan. Where that cannot be established (for example, Entra ID P1 on its own), the card says the right "could not be established from its licenses". An unestablished right is never worded as absent.
+
+- Where the mailbox type was not established, the card adds: "The mailbox type was not established, so verify that it is a user mailbox before assigning a license." Where the mailbox location was not read, it asks to verify that the mailbox is an Exchange Online mailbox. A hold is named only when the evidence confirms it. The card gives no deletion advice and no countdown.
+
+- The same checks apply to disabled accounts and guests. There the card sits beside the account's other cards and never names the row beside a real finding.
+
+- A shared, room or equipment mailbox needs no license for its mailbox, so the mailbox is never warned about there. An unlicensed shared, room or equipment mailbox account with OneDrive data now gets the existing unlicensed OneDrive warning, which it did not get before. A fully unlicensed user account keeps exactly the cards it had.
+
+- The run log gets one line with two counts: licensed accounts without an established OneDrive right whose file count was not reported and whose size did not warn, and unlicensed shared or resource mailbox accounts warned about OneDrive only.
+
+- Surfaces: the executive summary has a new Risk row and text line "Workload data risk"; the dashboard has a "Workload Data Risk" tile; the customer workbook colours the category. Their labels say the right is "absent or not established". SCENARIOS.md lists the check as row 5b.
+
+- No booked figure changes: no saving, tier or confidence of any other card moves.
+
+- Known limits: when this card and the archive storage note are the only two cards on an account, the row's category reads "Workload Data Risk" (it read "Archive Storage Warning" before). A standalone OneDrive or SharePoint plan is read as "could not be established". How many accounts get the card on a real tenant has not been measured.
+
+- **Verified (workload data warning).** Tests: the test suite in CI, 19,011 passed, 0 failed, 2 skipped of 19,013 across 110 containers. The analyzer check passed. The seat sweep in CI over 458,584 synthetic cases passed: 112,552 cases differ, each by the one added card; no row higher, no row lower. tests/WorkloadDataRisk.Tests.ps1 (120 tests) covers the paths the sweep does not read (usage report rows, the summary, the remediation plan). 54 of 54 named mutants were caught by the tests. Not tried against a live tenant.
 
 ### v0.9.240 -- PowerShell 7.7 is required to run the LOA, and older versions stop with a message; an Exchange-only move is not booked over stored OneDrive data that no license that stays is shown to hold
 
