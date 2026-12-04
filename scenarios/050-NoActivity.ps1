@@ -248,8 +248,10 @@
                     'ValueUnread'  { " SharePoint use could not be verified: an activity count in the SharePoint report row for this account could not be read." }
                     default        { "" }
                 }
-                # "0 interactive" is a measurement claim; without a complete SharePoint row it is only what was recorded.
+                # "0 interactive" and "no files viewed/shared" are measurement claims. Without a SharePoint row of four zeros the
+                # first is only what was recorded, and the second speaks for OneDrive alone.
                 $spZeroWord050 = if ($spReading050 -eq 'Measured') { '0 interactive' } else { '0 recorded interactive' }
+                $spFiles050 = if ($spReading050 -eq 'Measured') { 'files viewed/shared' } else { 'OneDrive files viewed/shared' }
 
                 # BF-133 (b): a sign-in inside the last 30 days is measured evidence that
                 # somebody is still using this account, which is the opposite of what the
@@ -281,8 +283,10 @@
                 if ($hasRecentSignIn) {
                     $rec = [Recommendation]::new()
                     $rec.Tag = 'BACKGROUND_SYNC'; $rec.Category = 'Background Sync Only'
-                    $rec.Text = "User shows $spZeroWord050 M365 activity (no emails, chats, or files viewed/shared), but OneDrive synced $(Get-LoaCountPhrase -Count $ctx.ODSynced -Singular 'file') in the background. The last Entra sign-in was $(Get-LoaCountPhrase -Count $ctx.DaysSinceSignIn -Singular 'day') ago, which contradicts the abandoned-device reading this pattern usually indicates.$spNote050 Review device status and whether the account is actively used -- no saving is claimed on this evidence."
+                    $rec.Text = "User shows $spZeroWord050 M365 activity (no emails, chats, or $spFiles050), but OneDrive synced $(Get-LoaCountPhrase -Count $ctx.ODSynced -Singular 'file') in the background. The last Entra sign-in was $(Get-LoaCountPhrase -Count $ctx.DaysSinceSignIn -Singular 'day') ago, which contradicts the abandoned-device reading this pattern usually indicates.$spNote050 Review device status and whether the account is actively used -- no saving is claimed on this evidence."
                     $rec.Savings = 0; $rec.Confidence = 'Review'; $rec.Tier = 2
+                    # Audit finding 30: with an unreadable SharePoint count no card under this tag takes a package.
+                    if ($spReading050 -eq 'ValueUnread') { $rec.Metadata['RemediationIneligible'] = $true }
                     return $rec
                 }
 
@@ -311,8 +315,9 @@
                 if (-not $m365AppMeasured050) {
                     $rec = [Recommendation]::new()
                     $rec.Tag = 'BACKGROUND_SYNC'; $rec.Category = 'Background Sync Only'
-                    $rec.Text = "User shows 0 recorded interactive M365 activity (no emails, chats, or files viewed/shared), but OneDrive synced $(Get-LoaCountPhrase -Count $ctx.ODSynced -Singular 'file') in the background. Microsoft 365 desktop, web and mobile app usage could not be measured this run (the Microsoft 365 Apps usage report was not collected), so an active Office web or mobile session cannot be ruled out -- and one would contradict the abandoned-device reading this pattern usually indicates.$spNote050 Review device status and whether the account is actively used -- no saving is claimed on this evidence."
+                    $rec.Text = "User shows 0 recorded interactive M365 activity (no emails, chats, or $spFiles050), but OneDrive synced $(Get-LoaCountPhrase -Count $ctx.ODSynced -Singular 'file') in the background. Microsoft 365 desktop, web and mobile app usage could not be measured this run (the Microsoft 365 Apps usage report was not collected), so an active Office web or mobile session cannot be ruled out -- and one would contradict the abandoned-device reading this pattern usually indicates.$spNote050 Review device status and whether the account is actively used -- no saving is claimed on this evidence."
                     $rec.Savings = 0; $rec.Confidence = 'Review'; $rec.Tier = 2
+                    if ($spReading050 -eq 'ValueUnread') { $rec.Metadata['RemediationIneligible'] = $true }
                     return $rec
                 }
 
@@ -322,7 +327,7 @@
                 if ($spReading050 -eq 'ValueUnread') {
                     $rec = [Recommendation]::new()
                     $rec.Tag = 'BACKGROUND_SYNC'; $rec.Category = 'Background Sync Only'
-                    $rec.Text = "User shows $spZeroWord050 M365 activity (no emails, chats, or files viewed/shared), but OneDrive synced $(Get-LoaCountPhrase -Count $ctx.ODSynced -Singular 'file') in the background.$spNote050 Review device status and whether the account is actively used -- no saving is claimed on this evidence."
+                    $rec.Text = "User shows $spZeroWord050 M365 activity (no emails, chats, or $spFiles050), but OneDrive synced $(Get-LoaCountPhrase -Count $ctx.ODSynced -Singular 'file') in the background.$spNote050 Review device status and whether the account is actively used -- no saving is claimed on this evidence."
                     $rec.Savings = 0; $rec.Confidence = 'Review'; $rec.Tier = 2
                     $rec.Metadata['RemediationIneligible'] = $true
                     return $rec
@@ -335,7 +340,7 @@
                 $hold050bg = Get-HoldDisclosure -Ctx $ctx -Tenant $tenant
                 $rec = [Recommendation]::new()
                 $rec.Tag = 'BACKGROUND_SYNC'; $rec.Category = 'Background Sync Only'
-                $rec.Text = "User shows $spZeroWord050 M365 activity (no emails, chats, or files viewed/shared), but OneDrive synced $(Get-LoaCountPhrase -Count $ctx.ODSynced -Singular 'file') in the background. This usually indicates an abandoned, powered-on device.$spNote050 Review device status and whether the account is actively used before considering license removal.$($hold050bg.Suffix)"
+                $rec.Text = "User shows $spZeroWord050 M365 activity (no emails, chats, or $spFiles050), but OneDrive synced $(Get-LoaCountPhrase -Count $ctx.ODSynced -Singular 'file') in the background. This usually indicates an abandoned, powered-on device.$spNote050 Review device status and whether the account is actively used before considering license removal.$($hold050bg.Suffix)"
                 $rec.Savings = $ctx.AnnualCost; $rec.Confidence = if ($hold050bg.Demote) { 'Review' } else { 'Medium' }; $rec.Tier = 1
                 # Tier-1 stamping convention (tracker
                 # 2026-09-01-tier1-supersede-vs-partial-claim, written down at OutputWriter's

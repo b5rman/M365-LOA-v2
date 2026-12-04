@@ -279,7 +279,7 @@ Describe 'Finding 30 -- interactive SharePoint use stops the background-sync rec
         $expected = if ($Sentence -eq 'NoRow') { $script:bsNoRow } else { $script:bsNoColumn }
         $seat = Invoke-BsSeat -SharePointRows $rows
         Assert-BsBooked -Seat $seat
-        $seat.Card[0].Text | Should -BeExactly "User shows 0 recorded interactive M365 activity (no emails, chats, or files viewed/shared), but OneDrive synced 3 files in the background. This usually indicates an abandoned, powered-on device. $expected Review device status and whether the account is actively used before considering license removal."
+        $seat.Card[0].Text | Should -BeExactly "User shows 0 recorded interactive M365 activity (no emails, chats, or OneDrive files viewed/shared), but OneDrive synced 3 files in the background. This usually indicates an abandoned, powered-on device. $expected Review device status and whether the account is actively used before considering license removal."
         $seat.Imported.Assessment | Should -Match ([regex]::Escape($expected))
     }
 
@@ -319,7 +319,7 @@ Describe 'Finding 30 -- interactive SharePoint use stops the background-sync rec
         $card.Category | Should -BeExactly 'Background Sync Only'
         $card.Metadata['RemediationIneligible'] | Should -BeTrue
         $card.Metadata.ContainsKey('FlaggedSkus') | Should -BeFalse -Because 'a card the evidence zeroes claims no licence'
-        $card.Text | Should -BeExactly "User shows 0 recorded interactive M365 activity (no emails, chats, or files viewed/shared), but OneDrive synced 3 files in the background. $($script:bsUnread) Review device status and whether the account is actively used -- no saving is claimed on this evidence."
+        $card.Text | Should -BeExactly "User shows 0 recorded interactive M365 activity (no emails, chats, or OneDrive files viewed/shared), but OneDrive synced 3 files in the background. $($script:bsUnread) Review device status and whether the account is actively used -- no saving is claimed on this evidence."
         @($seat.Recs | Where-Object { $_.Tag -in 'NO_ACTIVITY', 'COLD_STORAGE' }).Count | Should -Be 0
         Assert-BsRowSavings -Seat $seat -Expected 0
         $seat.Row.'Savings Breakdown' | Should -Not -Match 'BACKGROUND_SYNC|NO_ACTIVITY'
@@ -404,6 +404,20 @@ Describe 'Finding 30 -- interactive SharePoint use stops the background-sync rec
 
 Describe 'Finding 30 -- the two background-sync cards that book nothing' {
     BeforeAll {
+        # A held-back card is marked and reaches no package; the others keep the packaging they had before the finding.
+        function script:Assert-BsPackaging {
+            param($Seat, [bool]$Held)
+            $Seat.Card[0].Metadata.ContainsKey('RemediationIneligible') | Should -Be $Held
+            if ($Held) {
+                $Seat.Card[0].Metadata['RemediationIneligible'] | Should -BeTrue
+                $Seat.Imported.'Remediation Ineligible Tags' | Should -BeExactly 'BACKGROUND_SYNC'
+                $Seat.Actions | Should -Not -Contain $script:bsReclaimAction
+                $Seat.Unplanned.Count | Should -Be 0
+            } else {
+                $Seat.Actions | Should -Contain $script:bsReclaimAction
+            }
+        }
+
         $script:bsRecentLead = 'but OneDrive synced 3 files in the background. The last Entra sign-in was 10 days ago, which contradicts the abandoned-device reading this pattern usually indicates.'
         $script:bsTail = 'Review device status and whether the account is actively used -- no saving is claimed on this evidence.'
     }
@@ -424,9 +438,9 @@ Describe 'Finding 30 -- the two background-sync cards that book nothing' {
         $seat.Card[0].Metadata.ContainsKey('RemediationIneligible') | Should -BeFalse
     }
 
-    It 'discloses <Label> on the recent-sign-in card, which stays at 0 and unmarked' -ForEach @(
-        @{ Label = 'a missing row'; Case = 'noRow' }
-        @{ Label = 'an unread cell'; Case = 'unread' }
+    It 'discloses <Label> on the recent-sign-in card, which stays at 0' -ForEach @(
+        @{ Label = 'a missing row'; Case = 'noRow'; Held = $false }
+        @{ Label = 'an unread cell'; Case = 'unread'; Held = $true }
     ) {
         $rows = if ($Case -eq 'noRow') { @() } else { @(New-BsSpRow -Pages '') }
         $sentence = if ($Case -eq 'noRow') { $script:bsNoRow } else { $script:bsUnread }
@@ -434,14 +448,22 @@ Describe 'Finding 30 -- the two background-sync cards that book nothing' {
         $seat.Card.Count | Should -Be 1
         $seat.Card[0].Savings | Should -Be 0
         $seat.Card[0].Tier | Should -Be 2
-        $seat.Card[0].Text | Should -BeExactly "User shows 0 recorded interactive M365 activity (no emails, chats, or files viewed/shared), $($script:bsRecentLead) $sentence $($script:bsTail)"
-        $seat.Card[0].Metadata.ContainsKey('RemediationIneligible') | Should -BeFalse
+        $seat.Card[0].Text | Should -BeExactly "User shows 0 recorded interactive M365 activity (no emails, chats, or OneDrive files viewed/shared), $($script:bsRecentLead) $sentence $($script:bsTail)"
+        Assert-BsPackaging -Seat $seat -Held $Held
+    }
+
+    It 'keeps the apps-unmeasured card naming every file view and share on a measured sync-only seat' {
+        $seat = Invoke-BsSeat -SharePointRows (New-BsSpRow) -WithoutToken 'M365AppUsageData'
+        $seat.Card.Count | Should -Be 1
+        $seat.Card[0].Text | Should -Match ('^' + [regex]::Escape('User shows 0 recorded interactive M365 activity (no emails, chats, or files viewed/shared), but OneDrive synced 3 files'))
+        $seat.Card[0].Text | Should -Not -Match 'SharePoint use could not be verified'
+        Assert-BsPackaging -Seat $seat -Held $false
     }
 
     It 'discloses <Label> on the apps-unmeasured card, which stays at 0' -ForEach @(
-        @{ Label = 'a missing row'; Case = 'noRow' }
-        @{ Label = 'a missing column'; Case = 'noColumn' }
-        @{ Label = 'an unread cell'; Case = 'unread' }
+        @{ Label = 'a missing row'; Case = 'noRow'; Held = $false }
+        @{ Label = 'a missing column'; Case = 'noColumn'; Held = $false }
+        @{ Label = 'an unread cell'; Case = 'unread'; Held = $true }
     ) {
         $rows = switch ($Case) { 'noRow' { @() } 'noColumn' { @(New-BsSpRow -Pages $null) } 'unread' { @(New-BsSpRow -Pages '') } }
         $sentence = switch ($Case) { 'noRow' { $script:bsNoRow } 'noColumn' { $script:bsNoColumn } 'unread' { $script:bsUnread } }
@@ -449,7 +471,8 @@ Describe 'Finding 30 -- the two background-sync cards that book nothing' {
         $seat.Card.Count | Should -Be 1
         $seat.Card[0].Savings | Should -Be 0
         $seat.Card[0].Tier | Should -Be 2
-        $seat.Card[0].Text | Should -Match '^User shows 0 recorded interactive M365 activity'
+        $seat.Card[0].Text | Should -Match ('^' + [regex]::Escape('User shows 0 recorded interactive M365 activity (no emails, chats, or OneDrive files viewed/shared), '))
         $seat.Card[0].Text | Should -Match ([regex]::Escape("the abandoned-device reading this pattern usually indicates. $sentence $($script:bsTail)"))
+        Assert-BsPackaging -Seat $seat -Held $Held
     }
 }
