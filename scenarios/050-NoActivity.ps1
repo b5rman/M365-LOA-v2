@@ -210,10 +210,12 @@
             # Audit-log PR 2 (spec 6.2): the audit exclusion is load-bearing here for the same reason. A person launching
             # Power Apps or authoring a flow or an agent is not an abandoned device, whatever else the OneDrive client syncs; the term sits beside
             # the other two human-evidence exclusions, and it widens the gate above by the very same call.
-            # Audit finding 30: SharePoint is read through SPTotal (files viewed or edited, internal and external shares, page
-            # visits), not files viewed alone. A person visiting pages or sharing a file is not an abandoned device.
+            # Audit finding 30: SharePoint use is files viewed or edited, internal and external shares and page visits, not files
+            # viewed alone. A person visiting pages or sharing a file is not an abandoned device. SPTotal sums those counts and
+            # keeps a minus sign, so a malformed negative cell can cancel a positive one: the row's own cells are read beside it.
+            $spReading050 = Get-LoaSharePointCountReading -Ctx $ctx
             $isPassiveSyncOnly = ($ctx.ODSynced -gt 0 -and $ctx.ODViewed -eq 0 -and $ctx.ODShared -eq 0 -and
-                $ctx.EmailTotal -eq 0 -and $ctx.TeamsTotal -eq 0 -and $ctx.SPTotal -eq 0 -and
+                $ctx.EmailTotal -eq 0 -and $ctx.TeamsTotal -eq 0 -and $ctx.SPTotal -le 0 -and $spReading050 -ne 'Used' -and
                 -not $hasHumanTeams050 -and -not $hasMailReads050 -and -not $hasAuditHumanUse050 -and
                 -not $ctx.UsesDesktop -and -not $ctx.UsesWeb -and -not $ctx.UsesMobile)
             if ($isPassiveSyncOnly -and $ctx.AnnualCost -gt 0 -and $ctx.ActiveUser) {
@@ -236,11 +238,10 @@
                 # from the very SkuList this reads.
                 if ($hasCpcSku050) { return $null }
 
-                # Audit finding 30: SPTotal is 0 here, and UserContext writes that 0 for a measured zero, for an account the
-                # SharePoint report holds no row for, and for a blank or unreadable cell. The card says which it is. No row or
-                # no count column keeps the outcome below and discloses the gap; a cell that is present and cannot be read
-                # withholds the reclaim for this account (the finding 26 and 27 convention for stored OneDrive data).
-                $spReading050 = Get-LoaSharePointCountReading -Ctx $ctx
+                # Audit finding 30: no SharePoint use shows here, which covers a measured zero, an account the SharePoint report
+                # holds no row for, and a cell that is blank or unreadable. The card says which it is. No row or no count column
+                # keeps the outcome below and discloses the gap; a cell that is present and cannot be read withholds the reclaim
+                # for this account (the finding 26 and 27 convention for stored OneDrive data).
                 $spNote050 = switch ($spReading050) {
                     'RowAbsent'    { " SharePoint use could not be verified: the SharePoint activity report holds no row for this account." }
                     'ColumnAbsent' { " SharePoint use could not be verified: the SharePoint activity report lacks an activity count column." }

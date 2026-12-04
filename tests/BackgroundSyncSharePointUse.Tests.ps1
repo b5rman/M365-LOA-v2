@@ -147,8 +147,16 @@ Describe 'Finding 30 -- Get-LoaSharePointCountReading says how far a SharePoint 
         Get-LoaSharePointCountReading -Ctx (New-BsReadCtx -Row (New-BsSpRow)) | Should -BeExactly 'Measured'
     }
 
-    It 'reads four whole numbers above 0 as Measured: the total is the caller''s question' {
-        Get-LoaSharePointCountReading -Ctx (New-BsReadCtx -Row (New-BsSpRow -Viewed '5' -Internal '2' -External '1' -Pages '75')) | Should -BeExactly 'Measured'
+    It 'reads <Label> as Used' -ForEach @(
+        @{ Label = 'four whole numbers above 0'; Viewed = '5'; Internal = '2'; External = '1'; Pages = '75' }
+        @{ Label = 'one count above 0 beside zeros'; Viewed = '0'; Internal = '0'; External = '1'; Pages = '0' }
+        @{ Label = 'a count above 0 beside a blank cell'; Viewed = ''; Internal = '0'; External = '0'; Pages = '3' }
+        @{ Label = 'a count above 0 beside a missing column'; Viewed = '4'; Internal = '0'; External = '0'; Pages = $null }
+        @{ Label = 'a count above 0 beside a negative cell that cancels it'; Viewed = '5'; Internal = '0'; External = '0'; Pages = '-5' }
+        @{ Label = 'a count too large for the sum to hold'; Viewed = '0'; Internal = '0'; External = '0'; Pages = '3000000000' }
+    ) {
+        $row = New-BsSpRow -Viewed $Viewed -Internal $Internal -External $External -Pages $Pages
+        Get-LoaSharePointCountReading -Ctx (New-BsReadCtx -Row $row) | Should -BeExactly 'Used'
     }
 
     It 'reads a dictionary row the same way as an object row' {
@@ -193,7 +201,6 @@ Describe 'Finding 30 -- Get-LoaSharePointCountReading says how far a SharePoint 
         @{ Column = 'Visited Page Count'; Label = 'a negative number'; Cell = '-1' }
         @{ Column = 'Visited Page Count'; Label = 'a decimal'; Cell = '0.0' }
         @{ Column = 'Visited Page Count'; Label = 'a null'; Cell = $null }
-        @{ Column = 'Visited Page Count'; Label = 'a number too large for the sum to hold'; Cell = '3000000000' }
     ) {
         $row = New-BsSpRow
         $row.$Column = $Cell
@@ -288,17 +295,17 @@ Describe 'Finding 30 -- interactive SharePoint use stops the background-sync rec
         @{ Label = 'the page count is not a number'; Case = 'textPages' }
         @{ Label = 'an external share count is blank'; Case = 'blankExternal' }
         @{ Label = 'the files count is blank and a column is missing'; Case = 'blankAndMissing' }
-        @{ Label = 'the page count is too large for the sum to hold'; Case = 'hugePages' }
+        @{ Label = 'the page count is negative'; Case = 'negativePages' }
     ) {
         $row = switch ($Case) {
             'blankPages' { New-BsSpRow -Pages '' }
             'textPages' { New-BsSpRow -Pages 'n/a' }
             'blankExternal' { New-BsSpRow -External '' }
             'blankAndMissing' { New-BsSpRow -Viewed '' -Pages $null }
-            'hugePages' { New-BsSpRow -Pages '3000000000' }
+            'negativePages' { New-BsSpRow -Pages '-1' }
         }
         $seat = Invoke-BsSeat -SharePointRows $row
-        $seat.Ctx.SPTotal | Should -Be 0
+        $seat.Ctx.SPTotal | Should -Be $(if ($Case -eq 'negativePages') { -1 } else { 0 })
         $seat.Card.Count | Should -Be 1
         $card = $seat.Card[0]
         $card.Savings | Should -BeOfType ([decimal])
@@ -318,10 +325,26 @@ Describe 'Finding 30 -- interactive SharePoint use stops the background-sync rec
         $seat.Actions | Should -Not -Contain $script:bsNoActAction
     }
 
-    It 'puts the held-back card, alone on its row, into no package at all' {
+    It 'reads a count above 0 as use where <Label>' -ForEach @(
+        @{ Label = 'a negative files-and-pages pair cancels it in the sum'; Viewed = '5'; Internal = '0'; External = '0'; Pages = '-5'; Total = 0 }
+        @{ Label = 'a negative external share cancels an internal one in the sum'; Viewed = '0'; Internal = '1'; External = '-1'; Pages = '0'; Total = 0 }
+        @{ Label = 'a larger negative cell turns the sum negative'; Viewed = '0'; Internal = '0'; External = '-9'; Pages = '2'; Total = -7 }
+        @{ Label = 'the count is too large for the sum to hold'; Viewed = '0'; Internal = '0'; External = '0'; Pages = '3000000000'; Total = 0 }
+        @{ Label = 'the sum reads a count that is not a whole number as above 0'; Viewed = '0'; Internal = '0'; External = '0'; Pages = '1.0'; Total = 10 }
+    ) {
+        foreach ($days in 40, 10) {
+            $seat = Invoke-BsSeat -SharePointRows (New-BsSpRow -Viewed $Viewed -Internal $Internal -External $External -Pages $Pages) -SignInDaysAgo $days
+            $seat.Ctx.SPTotal | Should -Be $Total
+            $seat.Reclaims.Count | Should -Be 0 -Because "sign-in $days days ago"
+            $seat.Actions | Should -Not -Contain $script:bsReclaimAction
+        }
+    }
+
+    It 'puts the held-back card, alone on its row, into no package and on no unplanned line' {
         $seat = Invoke-BsSeat -SharePointRows (New-BsSpRow -Pages '')
         @($seat.Recs | ForEach-Object Tag) | Should -Be @('BACKGROUND_SYNC')
         $seat.Actions.Count | Should -Be 0
+        $seat.Unplanned.Count | Should -Be 0
     }
 
     It 'keeps the package of an independent earning card on the same row and gives the held-back card none' {
