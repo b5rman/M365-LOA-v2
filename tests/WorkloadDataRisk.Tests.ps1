@@ -198,7 +198,7 @@ Describe 'Finding 24 -- the mailbox right is read per licence' {
         @{ Skus = 'SPE_E3'; Off = @{ SPE_E3 = @('EXCHANGE_S_ENTERPRISE') }; Expected = 'Absent' }
         @{ Skus = 'EXCHANGESTANDARD'; Off = @{ EXCHANGESTANDARD = @('EXCHANGE_S_FOUNDATION') }; Expected = 'Entitled' }
         # A mailbox licence under a spelling outside the token list, with only an unrelated plan off elsewhere.
-        @{ Skus = 'EXCHANGEENTERPRISE_FACULTY;VISIOCLIENT'; Off = @{ VISIOCLIENT = @('VISIO_CLIENT_SUBSCRIPTION') }; Expected = 'Unknown' }
+        @{ Skus = 'EXCHANGEENTERPRISE_FACULTY;EMS'; Off = @{ EMS = @('RMS_S_ENTERPRISE') }; Expected = 'Unknown' }
         @{ Skus = 'EXCHANGEENTERPRISE_FACULTY'; Off = @{ EXCHANGEENTERPRISE_FACULTY = @('EXCHANGE_S_ENTERPRISE') }; Expected = 'Absent' }
     ) {
         $seat = Invoke-WdSeat -Skus $Skus -LicenseOff $Off -MailboxBytes $null
