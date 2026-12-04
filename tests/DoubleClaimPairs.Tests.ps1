@@ -47,7 +47,8 @@ BeforeAll {
             [bool]$Pstn = $true,
             [switch]$Mdo,
             [switch]$Ca,
-            [switch]$Active
+            [switch]$Active,
+            [switch]$NoTeams
         )
         $upn = 'seat@contoso.com'
         $thresholds = @{ ExchangeLow = 5; ExchangeHigh = 50; TeamsLow = 5; TeamsHigh = 50; OneDriveLow = 3; OneDriveHigh = 30; SharePointLow = 3; SharePointHigh = 30; InactiveSignInDays = 90 }
@@ -72,7 +73,7 @@ BeforeAll {
         $lookups.ActiveUser[$upn] = [pscustomobject]@{ 'User Principal Name' = $upn; 'Is Deleted' = 'False' }
         if ($Active) {
             $lookups.Email[$upn] = [pscustomobject]@{ 'Send Count' = 40; 'Receive Count' = 300; 'Read Count' = 200 }
-            $lookups.Teams[$upn] = [pscustomobject]@{ 'Team Chat Message Count' = 30; 'Private Chat Message Count' = 20; 'Call Count' = 0; 'Meeting Count' = 5; 'Meetings Organized Count' = 0 }
+            if (-not $NoTeams) { $lookups.Teams[$upn] = [pscustomobject]@{ 'Team Chat Message Count' = 30; 'Private Chat Message Count' = 20; 'Call Count' = 0; 'Meeting Count' = 5; 'Meetings Organized Count' = 0 } }
         } else {
             $lookups.Email[$upn] = [pscustomobject]@{ 'Send Count' = 0; 'Receive Count' = 300; 'Read Count' = 0 }
         }
@@ -505,6 +506,63 @@ Describe 'P3 -- 085''s consolidation and 105''s Teams Phone swap on one Teams Ph
         $engineMarker = $markerPair[0].Item2.PipelineElements[0].Expression.Value
         $scenarioMarker | Should -Not -BeNullOrEmpty
         $engineMarker | Should -BeExactly $scenarioMarker
+    }
+}
+
+Describe 'P4 -- 090 stands down beside 070''s removal claim on the suite it would swap for its no-Teams edition -- 2026-12-05' {
+    BeforeAll {
+        # A person at work with no Teams activity at all, the seat 090 speaks to.
+        $script:dcpP4Seat = @{ Mailbox = 'UserMailbox'; Active = $true; NoTeams = $true }
+    }
+
+    It 'E5 beside E5 with Calling Minutes + <AddOn>: 070 removes the E5, 090 books nothing on it, and the row is <Row>' -ForEach @(
+        @{ AddOn = 'VISIOCLIENT'; Duplicate = '732.48' }
+        @{ AddOn = 'MCOEV'; Duplicate = '836.88' }
+        @{ AddOn = 'AAD_PREMIUM_P2'; Duplicate = '842.16' }
+    ) {
+        $run = Invoke-DcpSet -Seat (New-DcpSeat -Skus @('SPE_E5', 'SPE_E5_CALLINGMINUTES', $AddOn) @script:dcpP4Seat)
+        $run.Seat.Ctx.TeamsTotal | Should -Be 0
+        $card070 = @(Get-DcpCards $run 'DUPLICATE')[0]
+        Assert-DcpSaving -Rec $card070 -Amount ([decimal]::Parse($Duplicate, [cultureinfo]::InvariantCulture)) -Where "E5 co-hold + $AddOn"
+        @(Get-DcpFlagged $card070) | Should -Contain 'SPE_E5'
+        @(Get-DcpCards $run 'TEAMS_UNBUNDLING').Count | Should -Be 0 -Because 'the E5 it would swap is the licence 070 puts forward for removal'
+        $breakdown = Get-DcpBreakdown $run.Row
+        $breakdown.Contains('TEAMS_UNBUNDLING') | Should -BeFalse
+        @($run.Recs | Where-Object { $_.Savings -gt 0 -and @(Get-DcpFlagged $_) -contains 'SPE_E5' }).Count | Should -Be 1 -Because 'one card books the E5'
+    }
+
+    It '(control) one E5 and no duplicate: 090 books the no-Teams swap' {
+        $run = Invoke-DcpSet -Seat (New-DcpSeat -Skus @('SPE_E5') @script:dcpP4Seat)
+        @(Get-DcpCards $run 'DUPLICATE').Count | Should -Be 0
+        $card = @(Get-DcpCards $run 'TEAMS_UNBUNDLING')[0]
+        Assert-DcpSaving -Rec $card -Amount ([math]::Round(((Get-SkuMonthlyPrice 'SPE_E5') - (Get-SkuMonthlyPrice 'Microsoft_365_E5_(no_Teams)')) * 12, 2)) -Where 'single E5'
+        $card.Savings | Should -BeGreaterThan 0
+    }
+
+    It '(control) 070''s claim on another licence of the seat leaves the swap of the E5 live' {
+        $run = Invoke-DcpSet -Seat (New-DcpSeat -Skus @('SPE_E5', 'MCOEV') @script:dcpP4Seat)
+        @(Get-DcpFlagged (@(Get-DcpCards $run 'DUPLICATE')[0])) | Should -Be @('MCOEV')
+        @(Get-DcpCards $run 'TEAMS_UNBUNDLING').Count | Should -Be 1
+        @(Get-DcpCards $run 'TEAMS_UNBUNDLING')[0].Savings | Should -BeGreaterThan 0
+    }
+
+    It '090''s own Evaluate beside a <Tag> card stamping <Flagged> at <Savings>: <Cards> card(s)' -ForEach @(
+        @{ Tag = 'DUPLICATE'; Flagged = 'SPE_E5'; Savings = '732.48'; Cards = 0 }
+        @{ Tag = 'DUPLICATE_REVIEW'; Flagged = 'SPE_E5'; Savings = '732.48'; Cards = 0 }
+        @{ Tag = 'DUPLICATE'; Flagged = 'SPE_E5'; Savings = '0'; Cards = 0 }
+        @{ Tag = 'DUPLICATE'; Flagged = 'MCOEV'; Savings = '104.40'; Cards = 1 }
+        @{ Tag = 'DUPLICATE'; Flagged = 'SPE_E3'; Savings = '476.04'; Cards = 1 }
+    ) {
+        $seat = New-DcpSeat -Skus @('SPE_E5') @script:dcpP4Seat
+        $prior = @{ $Tag = New-DcpPrior -Tag $Tag -Savings ([decimal]::Parse($Savings, [cultureinfo]::InvariantCulture)) -Flagged @($Flagged) }
+        @(Invoke-DcpScenario -File '090-TeamsUnbundling.ps1' -Seat $seat -Prior $prior).Count | Should -Be $Cards
+    }
+
+    It '(known limit) Microsoft 365 E3 listed before E5: 070 removes the E3, 090 read the E3 and so proposes no swap of the E5 that stays' {
+        $run = Invoke-DcpSet -Seat (New-DcpSeat -Skus @('SPE_E3', 'SPE_E5') @script:dcpP4Seat)
+        @(Get-DcpFlagged (@(Get-DcpCards $run 'DUPLICATE')[0])) | Should -Contain 'SPE_E3'
+        @(Get-DcpCards $run 'TEAMS_UNBUNDLING').Count | Should -Be 0
+        @($run.Recs | Where-Object { $_.Savings -gt 0 -and @(Get-DcpFlagged $_) -contains 'SPE_E3' }).Count | Should -Be 1
     }
 }
 

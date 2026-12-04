@@ -243,6 +243,13 @@
         # would sum them; when it is a different suite on the same seat, this finding stands.
         if ($suiteInversionClaimedSkus090 -contains $tuSku) { return $null }
 
+        # 070-DuplicateDetection (Priority 70, runs first) puts a licence forward for removal when another held licence already covers it -- Microsoft 365 E5 beside the E5 with Calling
+        # Minutes, which carries everything E5 does -- and stamps it. A no-Teams swap of a licence on its way out is void advice, and both cards are Tier 2, so OutputWriter SUMS them:
+        # E5 + E5 with Calling Minutes + Visio booked 825.96 on the 732.48 E5. SKU-PRECISE against the pick, the guard 180 and 250 carry on the same stamp: a claim on ANOTHER licence
+        # leaves this finding live. The pick is the first Teams-bundled licence in SkuList order, so on a co-hold whose first suite is the duplicate, no swap of the one that stays is
+        # proposed. -HoldSafe as on every claim read in this file (no 070 card carries the hold stamp today).
+        if (Test-SkuClaimedByPrior -PriorResults $priorResults -Tags @('DUPLICATE', 'DUPLICATE_REVIEW') -Sku $tuSku -HoldSafe) { return $null }
+
         # RC6 ord 30: TeamsTotal (chat + private chat + 1:1 VoIP/video calls + meetings)
         # structurally excludes PSTN calling, so on Teams-Phone-bearing suites a user whose
         # only Teams usage is PSTN telephony read a false "0 Teams activity" statement and
