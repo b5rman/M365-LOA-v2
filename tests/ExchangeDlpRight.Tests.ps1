@@ -42,7 +42,7 @@ BeforeAll {
     function script:New-DlpPolicy {
         param(
             [string]$Mode = 'Enable', $Enabled = $true, $Exchange = $null, $MemberOf = @(), $MemberOfException = @(),
-            $Sender = @(), $SenderException = @(), $Adaptive = @(), $AdaptiveException = @(), [string[]]$Omit = @()
+            $Sender = @(), $SenderException = @(), $Adaptive = @(), $AdaptiveException = @(), [string[]]$Omit = @(), [hashtable]$Replace = @{}
         )
         if ($null -eq $Exchange) { $Exchange = @(script:New-DlpAllEntry) }
         $h = [ordered]@{
@@ -57,6 +57,7 @@ BeforeAll {
             ExchangeAdaptiveScopesException = [System.Collections.ArrayList]@($AdaptiveException)
         }
         foreach ($name in $Omit) { $h.Remove($name) }
+        foreach ($name in $Replace.Keys) { $h[$name] = $Replace[$name] }
         [pscustomobject]$h
     }
     function script:New-DlpGroup([string[]]$Direct = @(), [string[]]$All = @(), [bool]$Complete = $true) {
@@ -123,6 +124,13 @@ Describe 'Get-LoaExchangeDlpCover: one policy' {
         @{ Name = 'an omitted exception selector'; Policy = @{ Omit = @('ExchangeSenderMemberOfException') }; State = 'Unknown'; Condition = 'Unresolved' }
         @{ Name = 'an omitted adaptive selector'; Policy = @{ Omit = @('ExchangeAdaptiveScopes') }; State = 'Unknown'; Condition = 'Unresolved' }
         @{ Name = 'an omitted adaptive exception selector'; Policy = @{ Omit = @('ExchangeAdaptiveScopesException') }; State = 'Unknown'; Condition = 'Unresolved' }
+        @{ Name = 'an omitted sender selector'; Policy = @{ Omit = @('ExchangeSender') }; State = 'Unknown'; Condition = 'Unresolved' }
+        @{ Name = 'an omitted sender exception selector'; Policy = @{ Omit = @('ExchangeSenderException') }; State = 'Unknown'; Condition = 'Unresolved' }
+        @{ Name = 'an omitted sender selector beside an empty Exchange location'; Policy = @{ Exchange = @(); Omit = @('ExchangeSender') }; State = 'Unknown'; Condition = 'Unresolved' }
+        @{ Name = 'an omitted sender exception selector beside an empty Exchange location'; Policy = @{ Exchange = @(); Omit = @('ExchangeSenderException') }; State = 'Unknown'; Condition = 'Unresolved' }
+        @{ Name = 'a null sender selector beside an empty Exchange location'; Policy = @{ Exchange = @(); Replace = @{ ExchangeSender = $null } }; State = 'Unknown'; Condition = 'Unresolved' }
+        @{ Name = 'a sender selector that is empty text, not a list'; Policy = @{ Exchange = @(); Replace = @{ ExchangeSender = '' } }; State = 'Unknown'; Condition = 'Unresolved' }
+        @{ Name = 'a sender exception selector that is empty text, not a list'; Policy = @{ Replace = @{ ExchangeSenderException = '' } }; State = 'Unknown'; Condition = 'Unresolved' }
         @{ Name = 'a named Exchange location'; Policy = @{ Exchange = @('someone@test.invalid') }; State = 'Unknown'; Condition = 'Unresolved' }
         @{ Name = 'an adaptive scope'; Policy = @{ Adaptive = @('scope') }; State = 'Unknown'; Condition = 'Unresolved' }
         @{ Name = 'an adaptive scope beside an empty Exchange location'; Policy = @{ Exchange = @(); Adaptive = @('scope') }; State = 'Unknown'; Condition = 'Unresolved' }
@@ -442,6 +450,17 @@ Describe '130 keeps the only Exchange DLP right' {
         $r = script:Invoke-DlpScenario $script:s130 $ctx (script:New-DlpTenant -Compliance (script:New-CoveredData))
         $r[0].Savings | Should -Be 0; $r[0].Metadata['RemediationIneligible'] | Should -BeTrue
         $r[0].Text | Should -Not -Match 'stays on the account'
+    }
+    It 'says part of the comparison figure is claimed where 120 books the move a surviving licence allows' {
+        # 120 keeps SharePoint Online (Plan 2); 130 would remove it too, so 130 is held and 120 is not.
+        $ctx = script:New-DlpCtx -Skus @('EXCHANGEENTERPRISE', 'SHAREPOINTENTERPRISE') -Legacy
+        $recs = @(Invoke-Scenarios $script:all $ctx (script:New-DlpTenant -Compliance (script:New-CoveredData)))
+        $r120 = @($recs | Where-Object Tag -eq 'EXO_RIGHTSIZE'); $r130 = @($recs | Where-Object Tag -eq 'LEGACY_SERVICE')
+        $r120[0].Savings | Should -Be 40.80d
+        $r130[0].Savings | Should -Be 0
+        $r130[0].Text | Should -BeLike '*would otherwise save about*shown for comparison only and not booked here*'
+        $r130[0].Text | Should -BeLikeExactly "*A separate Exchange right-sizing assessment also carries this license's move to Exchange Online Plan 1, so part of the comparison figure above is already claimed there."
+        (ConvertTo-StableDecimal (script:Get-DlpRow $ctx $recs).'Estimated Annual Savings (EUR)') | Should -Be 40.80d
     }
     It 'is not blocked when it already targets Plan 2' {
         $ctx = script:New-DlpCtx -Legacy; $ctx.IsLitigationHold = $true; $ctx.HoldEvidenceState = 'Affirmative'; $ctx.HoldEvidenceKinds = [string[]]@('LitigationHold')

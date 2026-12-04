@@ -2046,11 +2046,13 @@ function Get-LoaDlpPolicyVerdict {
     $memberExcept  = Get-LoaDlpSelector -Policy $Policy -Name 'ExchangeSenderMemberOfException'
     $adaptive      = Get-LoaDlpSelector -Policy $Policy -Name 'ExchangeAdaptiveScopes'
     $adaptExcept   = Get-LoaDlpSelector -Policy $Policy -Name 'ExchangeAdaptiveScopesException'
-    foreach ($required in @(, $location) + @(, $memberOf) + @(, $memberExcept) + @(, $adaptive) + @(, $adaptExcept)) {
+    $directSender  = Get-LoaDlpSelector -Policy $Policy -Name 'ExchangeSender'
+    $senderExcept  = Get-LoaDlpSelector -Policy $Policy -Name 'ExchangeSenderException'
+    foreach ($required in @(, $location) + @(, $memberOf) + @(, $memberExcept) + @(, $adaptive) + @(, $adaptExcept) + @(, $directSender) + @(, $senderExcept)) {
         if ($null -eq $required) { return 'Unresolved' }
     }
-    $directSender = @(Get-LoaDlpValue -Source $Policy -Name 'ExchangeSender' | Where-Object { -not [string]::IsNullOrWhiteSpace("$_") })
-    $senderExcept = @(Get-LoaDlpValue -Source $Policy -Name 'ExchangeSenderException' | Where-Object { -not [string]::IsNullOrWhiteSpace("$_") })
+    $directSender = @($directSender | Where-Object { -not [string]::IsNullOrWhiteSpace("$_") })
+    $senderExcept = @($senderExcept | Where-Object { -not [string]::IsNullOrWhiteSpace("$_") })
     # No Exchange selector filled at all: the policy gives no Exchange cover (the Workload text cannot say so).
     if (($location.Count + $memberOf.Count + $adaptive.Count + $directSender.Count +
          $memberExcept.Count + $adaptExcept.Count + $senderExcept.Count) -eq 0) { return 'None' }
