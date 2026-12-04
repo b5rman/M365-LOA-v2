@@ -66,7 +66,11 @@ Pester test count the change was gated on. The current release is summarised in
 
 - The DLP read now includes who each Exchange policy includes and excludes, including sender groups and their members.
 
-- Assessments 260 and 285 no longer state that DLP is missing when the policy list was only partly read. There 260 says it "could not confirm whether premium Teams or Endpoint DLP is deployed", or writes no premium review where a policy that was read targets Teams or Endpoint DLP.
+- Assessments 260 and 285 no longer state that DLP is missing when the policy list was only partly read. Where no premium policy was read there, 260 says it "could not confirm whether premium Teams or Endpoint DLP is deployed".
+
+- Where a policy that was read targets Teams chat or Endpoint DLP for some users only, 260 keeps its EUR 0 review card and says "A DLP policy targets Teams chat for some users." (or the same for Endpoint DLP). On a partly read list it adds "The audit read only part of the policy list, so additional coverage is unknown." Before, a fully read list of that kind said premium DLP was not deployed.
+
+- A Teams chat or Endpoint DLP policy on all locations is now recognised as covering the whole tenant when the service hands the All entry back as an object, so 260 and 285 write no premium review there. Exchange, SharePoint and OneDrive coverage is read as before.
 
 - Not covered: removals of Office 365 E3 and other suites, and whole-account removals (for example the forwarding mailbox conversion in assessment 135 and the dormant or disabled account removals). The check follows the shape of one captured sample of test policies; any other shape is read as unknown, the same as an unchecked policy. Not tried against a live tenant.
 

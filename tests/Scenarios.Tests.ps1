@@ -10860,6 +10860,7 @@ Describe 'Scenario evaluation -- 120-ExoRightSizing' {
             $read.DlpPolicies = @([pscustomobject]@{
                 Name = 'Synthetic policy'; Mode = 'Enable'; Enabled = $true
                 ExchangeLocation = @($Exchange); SharePointLocation = @($SharePoint)
+                ExchangeSender = @(); ExchangeSenderException = @()
                 ExchangeSenderMemberOf = @(); ExchangeSenderMemberOfException = @()
                 ExchangeAdaptiveScopes = @(); ExchangeAdaptiveScopesException = @() })
             $read.DlpPolicyCount = 1

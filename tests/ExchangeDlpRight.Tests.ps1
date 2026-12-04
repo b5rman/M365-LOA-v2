@@ -1037,17 +1037,35 @@ Describe '260 and 285 on the corrected DLP read flag' {
         $text | Should -BeLikeExactly '*DLP policies could not be measured this run, so premium Teams/Endpoint DLP deployment is not established.*'
         $text | Should -Not -BeLike '*read only part*'
     }
-    It '260 writes no premium DLP review where a policy of a partly read list shows it (<Shape>)' -ForEach @(
-        @{ Shape = 'tenant-wide'; Everywhere = $true }
-        @{ Shape = 'scoped'; Everywhere = $false }
+    It '260 writes no premium DLP review where the list shows a tenant-wide premium policy (<Read> list)' -ForEach @(
+        @{ Read = 'whole'; Loaded = $true }
+        @{ Read = 'partly read'; Loaded = $false }
     ) {
-        $data = script:New-PostureData -Count 1 -Loaded $false -E3 $true
-        $data.DlpHasE5Any = $true; $data.DlpHasE5Coverage = $Everywhere
+        $data = script:New-PostureData -Count 1 -Loaded $Loaded -E3 $true
+        $data.DlpHasE5Any = $true; $data.DlpHasE5Coverage = $true; $data.DlpE5ScopedWorkloads = 'Teams Chat'
         @(script:Get-260Purview $data).Count | Should -Be 0
     }
-    It '260 keeps its reading of a complete list whose premium policy is scoped' {
-        $data = script:New-PostureData -Count 1 -Loaded $true -E3 $true; $data.DlpHasE5Any = $true
-        (script:Get-260Purview $data)[0].Text | Should -BeLike '*While basic DLP exists, premium Teams/Endpoint DLP is not deployed.*'
+    It '260 reports the observed scope of a limited premium policy: <Scope> on a <Read> list' -ForEach @(
+        foreach ($list in @(@{ Read = 'whole'; Loaded = $true }, @{ Read = 'partly read'; Loaded = $false })) {
+            @{ Read = $list.Read; Loaded = $list.Loaded; Scope = 'Teams chat'; Workloads = 'Teams Chat'
+                Sentences = 'A DLP policy targets Teams chat for some users.' }
+            @{ Read = $list.Read; Loaded = $list.Loaded; Scope = 'endpoints'; Workloads = 'Endpoint DLP'
+                Sentences = 'A DLP policy targets Endpoint DLP for some users.' }
+            @{ Read = $list.Read; Loaded = $list.Loaded; Scope = 'both'; Workloads = 'Endpoint DLP, Teams Chat'
+                Sentences = 'A DLP policy targets Teams chat for some users. A DLP policy targets Endpoint DLP for some users.' }
+        }
+    ) {
+        $data = script:New-PostureData -Count 1 -Loaded $Loaded -E3 $true
+        $data.DlpHasE5Any = $true; $data.DlpE5ScopedWorkloads = $Workloads
+        $cards = @(script:Get-260Purview $data)
+        $cards.Count | Should -Be 1
+        $cards[0].Tag | Should -Be 'BIZ_PURVIEW_REVIEW'
+        $cards[0].Savings | Should -Be 0
+        $cards[0].Confidence | Should -Be 'Review'
+        $cards[0].Tier | Should -Be 2
+        $unknown = if ($Loaded) { '' } else { ' The audit read only part of the policy list, so additional coverage is unknown.' }
+        # Pinned from the price to the advice, so no other deployment sentence can sit between them.
+        $cards[0].Text | Should -BeLikeExactly "*/mo). $Sentences$unknown Before removing to save costs, *"
     }
 }
 
@@ -1084,6 +1102,14 @@ Describe 'Exchange DLP from the collector to the remediation plan' {
                     ExchangeAdaptiveScopes = [System.Collections.ArrayList]@(); ExchangeAdaptiveScopesException = [System.Collections.ArrayList]@()
                 }
                 if ($Read -like 'group*') { [void]$raw.ExchangeSenderMemberOf.Add($member) }
+                # A premium location beside the Exchange one: the All entry is an object, as the service hands it back.
+                if ($Read -match '^(teams|endpoint)-(all|some)$') {
+                    $location = @{ teams = 'TeamsLocation'; endpoint = 'EndpointDlpLocation' }[$Matches[1]]
+                    $named = [pscustomobject]@{ Name = 'Finance' }
+                    $named | Add-Member -MemberType ScriptMethod -Name ToString -Value { 'Finance' } -Force
+                    $entry = if ($Matches[2] -eq 'all') { $all } else { $named }
+                    $raw | Add-Member -NotePropertyName $location -NotePropertyValue ([System.Collections.ArrayList]@($entry))
+                }
                 $accountId = 'u-1'
                 $memberId = if ($Read -eq 'group-other') { 'u-2' } else { 'u-1' }
                 Mock Get-MgOrganization { [pscustomobject]@{ VerifiedDomains = @([pscustomobject]@{ Name = 'contoso.onmicrosoft.com'; IsInitial = $true }) } }
@@ -1148,6 +1174,23 @@ Describe 'Exchange DLP from the collector to the remediation plan' {
         } else {
             $card[0].Text | Should -Not -BeLike '*data loss prevention*'
         }
+    }
+    It 'reads a <Read> premium location as tenant-wide <Wide>, and 260 writes <Cards> review card(s)' -ForEach @(
+        @{ Read = 'teams-all'; Wide = $true; Cards = 0; Sentence = '' }
+        @{ Read = 'teams-some'; Wide = $false; Cards = 1; Sentence = 'A DLP policy targets Teams chat for some users.' }
+        @{ Read = 'endpoint-all'; Wide = $true; Cards = 0; Sentence = '' }
+        @{ Read = 'endpoint-some'; Wide = $false; Cards = 1; Sentence = 'A DLP policy targets Endpoint DLP for some users.' }
+    ) {
+        $posture = script:Get-CollectedPosture $Read
+        $posture.DlpHasE5Any | Should -BeTrue
+        $posture.DlpHasE5Coverage | Should -Be $Wide
+        $ctx = script:New-DlpCtx -Skus @('SPB', 'M365_PURVIEW_SUITE_BUSINESS')
+        $ctx.MatchedScopedCaPolicy = $false; $ctx.ManagedDeviceCount = 0
+        $tenant = script:New-DlpTenant -Compliance $posture; $tenant.ManagedDevicesLoaded = $true
+        $s260 = $script:all | Where-Object Tag -eq 'BIZ_PREMIUM_WASTE'
+        $review = @(Invoke-Scenarios @($s260) $ctx $tenant | Where-Object Tag -eq 'BIZ_PURVIEW_REVIEW')
+        $review.Count | Should -Be $Cards
+        if ($Sentence) { $review[0].Text | Should -BeLikeExactly "*$Sentence*" }
     }
 }
 

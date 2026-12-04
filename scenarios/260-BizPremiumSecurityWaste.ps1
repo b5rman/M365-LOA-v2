@@ -585,18 +585,23 @@
             if ($purviewDeployed) {
                 # A real signal was found (DLP, labels, or retention) -- this reading is
                 # trustworthy regardless of whether some OTHER sub-collection failed.
-                # Audit finding 37: on a partly read list, a policy that was read and targets Teams or Endpoint DLP
-                # shows the premium deployment, so there is nothing left to confirm.
-                $premiumDlpShown = $compData.DlpHasE5Coverage -or (-not $dlpLoaded -and $compData.DlpHasE5Any)
-                if (-not $premiumDlpShown) {
+                if (-not $compData.DlpHasE5Coverage) {
                     # CodeRabbit (PR #47): "-not DlpHasE5Coverage" is true both when DLP
                     # genuinely has only E3-tier coverage AND when DLP itself never loaded
                     # (defaults false) -- the OLD text asserted "basic DLP exists" in both
                     # cases, a confirmed-positive claim about DLP this run may never have
                     # actually checked (exactly the bug class this PR exists to fix).
-                    # Audit finding 37: a policy list that was not read whole cannot show that premium
-                    # DLP is missing either, so that arm states no deployment fact at all.
-                    $dlpClaim = if ($dlpLoaded) {
+                    # Audit finding 37: a policy that was read and targets a premium location for some users is
+                    # named, on a whole list or a partly read one. A partly read list cannot show that premium
+                    # DLP is missing either, so without such a policy that arm states no deployment fact.
+                    $limitedTargets = @(
+                        if ("$($compData.DlpE5ScopedWorkloads)" -match 'Teams Chat') { 'Teams chat' }
+                        if ("$($compData.DlpE5ScopedWorkloads)" -match 'Endpoint DLP') { 'Endpoint DLP' }
+                    )
+                    $dlpClaim = if ($limitedTargets.Count -gt 0) {
+                        $named = @($limitedTargets | ForEach-Object { "A DLP policy targets $_ for some users." }) -join ' '
+                        if ($dlpLoaded) { $named } else { "$named The audit read only part of the policy list, so additional coverage is unknown." }
+                    } elseif ($dlpLoaded) {
                         "While basic DLP exists, premium Teams/Endpoint DLP is not deployed."
                     } elseif ($compData.DlpPolicyCount -gt 0) {
                         "The audit read only part of the DLP policy list and could not confirm whether premium Teams or Endpoint DLP is deployed."

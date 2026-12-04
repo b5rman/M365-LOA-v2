@@ -258,7 +258,8 @@ function Get-CompliancePosture {
         if ($p.TeamsLocation -and $p.TeamsLocation.Count -gt 0) {
             $dlpHasE5Any = $true
             if ('Teams Chat' -notin $dlpE5ScopedWorkloads) { [void]$dlpE5ScopedWorkloads.Add('Teams Chat') }
-            if ($p.TeamsLocation -contains 'All') {
+            # The service hands the All entry back as an object, which -contains does not match: compare its text.
+            if (@($p.TeamsLocation | ForEach-Object { "$_".Trim() }) -icontains 'All') {
                 $dlpHasE5Coverage = $true
                 if ('Teams Chat' -notin $dlpE5Workloads) { [void]$dlpE5Workloads.Add('Teams Chat') }
             }
@@ -266,7 +267,7 @@ function Get-CompliancePosture {
         if ($p.EndpointDlpLocation -and $p.EndpointDlpLocation.Count -gt 0) {
             $dlpHasE5Any = $true
             if ('Endpoint DLP' -notin $dlpE5ScopedWorkloads) { [void]$dlpE5ScopedWorkloads.Add('Endpoint DLP') }
-            if ($p.EndpointDlpLocation -contains 'All') {
+            if (@($p.EndpointDlpLocation | ForEach-Object { "$_".Trim() }) -icontains 'All') {
                 $dlpHasE5Coverage = $true
                 if ('Endpoint DLP' -notin $dlpE5Workloads) { [void]$dlpE5Workloads.Add('Endpoint DLP') }
             }
