@@ -344,7 +344,7 @@
                 $rec.Savings = $ctx.AnnualCost; $rec.Confidence = if ($hold050bg.Demote) { 'Review' } else { 'Medium' }; $rec.Tier = 1
                 # Tier-1 stamping convention (tracker
                 # 2026-09-01-tier1-supersede-vs-partial-claim, written down at OutputWriter's
-                # Tier-1 override): whole AnnualCost, so the whole PAID stack. The two sibling
+                # Tier-1 override): whole AnnualCost, so the whole PAID stack. The three sibling
                 # BACKGROUND_SYNC arms above are Tier 2 / Savings 0 and stay unstamped. NO
                 # RIGHT-SIZE ARM IN THIS FILE MAY EVER BE STAMPED: those carry
                 # Metadata.NoActRightsizeSave, an exact PARTIAL figure that names a delta and
