@@ -240,8 +240,18 @@
             }
         }
 
+        # Audit finding 37: removing a standalone Plan 2 removes its Purview DLP right. A standalone
+        # Plan 1 carries none, so the gate is asked about Plan 2 alone. A blocked card is Tier 2:
+        # a Tier-1 zero would be read as unset and booked at the whole account cost.
+        $dlpGate275 = if ($userExo -eq 'EXCHANGEENTERPRISE') {
+            Get-LoaExchangeDlpGate -Ctx $ctx -Tenant $tenant -PriorResults $priorResults -RemovedSkus @($userExo)
+        } else { @{ Blocked = $false; Note = '' } }
+        if ($dlpGate275.Blocked) { $tier = 2; $confidence = 'Review' }
+
         $rpDays = if ($tenant -and $tenant.ContainsKey('ReportPeriod')) { $tenant.ReportPeriod -replace '\D','' } else { '90' }
-        $savingsLine = if ($exoPrice -gt 0 -and -not $archiveRetentionRequired) { " Potential annual savings: $eur$($exoAnnual.ToString('N2', [cultureinfo]::InvariantCulture))" } else { "" }
+        $savingsLine = if ($exoPrice -le 0 -or $archiveRetentionRequired) { "" }
+            elseif ($dlpGate275.Blocked) { " Removal would otherwise reduce annual spend by about $eur$($exoAnnual.ToString('N2', [cultureinfo]::InvariantCulture))/yr; no savings are booked now." }
+            else { " Potential annual savings: $eur$($exoAnnual.ToString('N2', [cultureinfo]::InvariantCulture))" }
         # BF-046: the /mo parenthetical was unconditional, so an unpriced SKU opened the card
         # with a fabricated "(EUR 0.00/mo)" and then said, in the same sentence, that the SKU is
         # "not in the current price list" ($priceGuardNote). Omit the figure when there is none
@@ -254,9 +264,10 @@
         # test the SKU rather than the bare EXO_SHELFWARE tag. Stamped on the single rec exit
         # -- only a positive final saving carries the claim; retention and price-guarded zero
         # variants leave the SKU available to downstream scenarios.
-        $rec.Text = "Standalone $exoName$exoPriceParen with zero email activity (no sends, receives, or reads) in the last $rpDays days. As this is a standalone email license with no other workloads, the license may no longer be needed. $considerSentence Removing the license outright starts Microsoft's 30-day grace period, after which the mailbox content is permanently deleted and cannot be recovered.$policyWarning$otherSkuNote$priceGuardNote$exoUnverifiedNote$archiveNote$savingsLine"
-        $rec.Savings = if ($archiveRetentionRequired) { 0 } else { $exoAnnual }
+        $rec.Text = "Standalone $exoName$exoPriceParen with zero email activity (no sends, receives, or reads) in the last $rpDays days. As this is a standalone email license with no other workloads, the license may no longer be needed. $considerSentence Removing the license outright starts Microsoft's 30-day grace period, after which the mailbox content is permanently deleted and cannot be recovered.$policyWarning$otherSkuNote$priceGuardNote$exoUnverifiedNote$archiveNote$($dlpGate275.Note)$savingsLine"
+        $rec.Savings = if ($archiveRetentionRequired -or $dlpGate275.Blocked) { 0 } else { $exoAnnual }
         if ($rec.Savings -gt 0) { $rec.Metadata.FlaggedSkus = [string[]]@($userExo) }
+        if ($dlpGate275.Blocked) { $rec.Metadata['RemediationIneligible'] = $true }
         $rec.Confidence = $confidence; $rec.Tier = $tier
         return $rec
     }

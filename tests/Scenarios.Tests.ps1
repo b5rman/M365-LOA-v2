@@ -104,6 +104,12 @@ BeforeAll {
     }
 
     # -- Shared helper functions for behavioral tests --
+    # Audit finding 37: the test tenant read every DLP policy and found none, so no Exchange DLP right is at
+    # stake. Labels and retention stay unread, which every other reader treats as it treats no ComplianceData.
+    function script:New-ClearDlpRead {
+        @{ Loaded = $true; DlpPoliciesLoaded = $true; DlpReadState = 'Complete'; DlpPolicies = @(); DlpPolicyCount = 0
+           DlpUserScope = @{}; DlpSenderGroups = @{}; SensitivityLabelsLoaded = $false; RetentionPoliciesLoaded = $false }
+    }
     function script:New-TestTenantContext {
         return @{
             SkuData              = $script:minimalSkuData
@@ -132,6 +138,7 @@ BeforeAll {
             BusinessFamilyProvisioned = 0
             UserDisabledPlansMap = @{}
             Lookups              = @{ Activations = @{} }
+            ComplianceData       = (New-ClearDlpRead)
         }
     }
 
@@ -8522,6 +8529,7 @@ Describe 'Scenario evaluation -- 285-PurviewUnderutilized' {
     It 'Returns null when ComplianceData key is absent from tenant context' {
         $ctx = New-E5ComplianceContext
         $tenant = New-TestTenantContext
+        $tenant.Remove('ComplianceData')
         $results = Invoke-Scenarios -Scenarios @($script:scenario285) -Context $ctx -TenantContext $tenant
         $results.Count | Should -Be 0
     }
@@ -9864,6 +9872,7 @@ Describe 'Scenario evaluation -- 260-BizPremiumSecurityWaste' {
             $ctx = New-Biz260PurviewCtx
             $tenant = New-Biz260Tenant
             # No .ComplianceData key at all -- matches a -SkipCompliance run exactly.
+            $tenant.Remove('ComplianceData')
             $results = Invoke-Scenarios -Scenarios @($script:scenario260) -Context $ctx -TenantContext $tenant
             $purview = $results | Where-Object { $_.Tag -eq 'BIZ_PURVIEW_WASTE' }
             $purview | Should -Not -BeNullOrEmpty
@@ -10844,23 +10853,35 @@ Describe 'Scenario evaluation -- 120-ExoRightSizing' {
             $ctx.HasArchiveMailbox = $false
             return $ctx
         }
+        # Audit finding 37: the guard reads the policies themselves. One enforced synthetic policy, every
+        # Exchange selector present and an unused one empty.
+        function script:New-Exo120DlpRead($Exchange = @(), $SharePoint = @()) {
+            $read = New-ClearDlpRead
+            $read.DlpPolicies = @([pscustomobject]@{
+                Name = 'Synthetic policy'; Mode = 'Enable'; Enabled = $true
+                ExchangeLocation = @($Exchange); SharePointLocation = @($SharePoint)
+                ExchangeSenderMemberOf = @(); ExchangeSenderMemberOfException = @()
+                ExchangeAdaptiveScopes = @(); ExchangeAdaptiveScopesException = @() })
+            $read.DlpPolicyCount = 1
+            $read
+        }
 
         It 'Demotes to Review with a DLP note when the user is in an Exchange-workload DLP scope' {
             $ctx = New-Exo120DlpCtx
             $workloads = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
             [void]$workloads.Add('Exchange')
             $tenantDlp = New-TestTenantContext
-            $tenantDlp.ComplianceData = @{
-                Loaded = $true
-                DlpUserScope = @{
-                    ($ctx.UPN) = @{ Policies = @('Test Exchange DLP'); Workloads = $workloads }
-                }
+            $tenantDlp.ComplianceData = New-Exo120DlpRead -Exchange 'All'
+            $tenantDlp.ComplianceData.DlpUserScope = @{
+                ($ctx.UPN) = @{ Policies = @('Test Exchange DLP'); Workloads = $workloads }
             }
             $results = Invoke-Scenarios -Scenarios @($script:scenario120) -Context $ctx -TenantContext $tenantDlp
             $rec = $results | Where-Object { $_.Tag -eq 'EXO_RIGHTSIZE' }
             $rec | Should -Not -BeNullOrEmpty
             $rec.Confidence | Should -Be 'Review'
+            $rec.Savings | Should -Be 0
             $rec.Text | Should -Match 'DLP'
+            $rec.Text | Should -MatchExactly 'An Exchange data loss prevention policy covers this mailbox\.'
         }
 
         It 'Stays Confidence=Medium with no DLP note when the user is only in a SharePoint-workload DLP scope' {
@@ -10868,16 +10889,15 @@ Describe 'Scenario evaluation -- 120-ExoRightSizing' {
             $workloads = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
             [void]$workloads.Add('SharePoint')
             $tenantDlp = New-TestTenantContext
-            $tenantDlp.ComplianceData = @{
-                Loaded = $true
-                DlpUserScope = @{
-                    ($ctx.UPN) = @{ Policies = @('Test SharePoint DLP'); Workloads = $workloads }
-                }
+            $tenantDlp.ComplianceData = New-Exo120DlpRead -SharePoint 'All'
+            $tenantDlp.ComplianceData.DlpUserScope = @{
+                ($ctx.UPN) = @{ Policies = @('Test SharePoint DLP'); Workloads = $workloads }
             }
             $results = Invoke-Scenarios -Scenarios @($script:scenario120) -Context $ctx -TenantContext $tenantDlp
             $rec = $results | Where-Object { $_.Tag -eq 'EXO_RIGHTSIZE' }
             $rec | Should -Not -BeNullOrEmpty
             $rec.Confidence | Should -Be 'Medium'
+            $rec.Savings | Should -BeGreaterThan 0
             $rec.Text | Should -Not -Match 'DLP'
         }
     }
@@ -11051,10 +11071,13 @@ Describe '120-ExoRightSizing: org-wide retention licensing disclosure' {
             param($Policies = @(), $RetentionLoaded = $true, $ComplianceLoaded = $true, [switch]$NoComplianceData)
             $t = New-TestTenantContext
             $t.ExoConnected = $true
-            if (-not $NoComplianceData) {
+            if ($NoComplianceData) {
+                $t.Remove('ComplianceData')
+            } else {
                 $t.ComplianceData = @{
                     Loaded                  = $ComplianceLoaded
                     DlpPoliciesLoaded       = $true
+                    DlpPolicies             = @()
                     SensitivityLabelsLoaded = $true
                     RetentionPoliciesLoaded = $RetentionLoaded
                     DlpUserScope            = @{}
@@ -11121,8 +11144,11 @@ Describe '120-ExoRightSizing: org-wide retention licensing disclosure' {
         # shape) lands on the same arm.
         $rec2 = Get-Rl120Rec -Ctx (New-Rl120Ctx) -Tenant (New-Rl120Tenant -NoComplianceData)
         $rec2[0].Text | Should -Match 'could not be checked this run'
-        $rec2[0].Confidence | Should -Be 'Medium'
-        $rec2[0].Savings | Should -Be $script:rl120Expected
+        # Audit finding 37: the same unread run cannot show that no Exchange data loss prevention policy
+        # covers the mailbox, so the downgrade is held for that reason, not for the retention one.
+        $rec2[0].Text | Should -Match 'Exchange data loss prevention coverage was not checked in this run\.'
+        $rec2[0].Confidence | Should -Be 'Review'
+        $rec2[0].Savings | Should -Be 0
     }
 
     It 'The EXO-unverified arm carries the note too, and still books nothing' {
@@ -74070,7 +74096,6 @@ Describe 'Same-seat sweep 2026-09-03 -- 125-GuestReview owns the licensed guest,
             $t.ExoConnected = $true
             $t.CaDataLoaded = $true
             $t.ManagedDevicesLoaded = $true
-            $t.ComplianceData = @{}
             $t.TenantFamily = if ($Business) { 'Business' } else { 'Enterprise' }
             $t.E1ToBasicEligible = $true
             $t.E3ToBpEligible = $true
@@ -74944,7 +74969,6 @@ Describe 'Same-seat sweep 2026-09-03 -- THE MATRIX GUARD: no removal claim co-fi
             $t.ExoConnected = $true
             $t.CaDataLoaded = $true
             $t.ManagedDevicesLoaded = $true
-            $t.ComplianceData = @{}
             $t.TenantFamily = $Family
             $t.E1ToBasicEligible = $true
             $t.E3ToBpEligible = $true

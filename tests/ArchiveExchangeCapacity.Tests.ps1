@@ -22,6 +22,8 @@ BeforeAll {
             ExoDataPopulated = $true
             Lookups = @{ Activations = @{} }
             ArchiveSizeLoaded = $true
+            # Audit finding 37: the test tenant read every DLP policy and found none, so no Exchange DLP right is at stake.
+            ComplianceData = @{ Loaded = $true; DlpPoliciesLoaded = $true; DlpReadState = 'Complete'; DlpPolicies = @(); DlpUserScope = @{}; DlpSenderGroups = @{} }
         }
         if (-not $NoDisabledMap) { $tenant.UserDisabledPlansMap = @{ 'archive@example.com' = [string[]]$Disabled } }
         return $tenant
@@ -251,7 +253,7 @@ Describe 'Issue 274 retained modern EOA proof and real 070 provenance' {
             $ctx = New-AecCtx -Skus @('EXCHANGEENTERPRISE','EXCHANGEARCHIVE_ADDON') -Archive
             $tenant = New-AecTenant
             $tenant.ComplianceData = @{
-                Loaded = $true; RetentionPoliciesLoaded = $true
+                Loaded = $true; RetentionPoliciesLoaded = $true; DlpPoliciesLoaded = $true; DlpPolicies = @()
                 RetentionPolicies = @([PSCustomObject]@{ Name='Keep mail'; Mode='Enforce'; Enabled=$true; Workload='Exchange' })
             }
             $results = @(Invoke-Scenarios -Scenarios @($script:aec070,$script:aec120) -Context $ctx -TenantContext $tenant)

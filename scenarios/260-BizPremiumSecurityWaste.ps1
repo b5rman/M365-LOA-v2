@@ -591,15 +591,17 @@
                     # (defaults false) -- the OLD text asserted "basic DLP exists" in both
                     # cases, a confirmed-positive claim about DLP this run may never have
                     # actually checked (exactly the bug class this PR exists to fix).
+                    # Audit finding 37: a policy list that was not read whole cannot show that premium
+                    # DLP is missing either, so that arm states no deployment fact at all.
                     $dlpClaim = if (-not $dlpLoaded) {
-                        "DLP policies could not be measured this run"
+                        "DLP policies could not be measured this run, so premium Teams/Endpoint DLP deployment is not established."
                     } else {
-                        "basic DLP exists"
+                        "While basic DLP exists, premium Teams/Endpoint DLP is not deployed."
                     }
                     $rec3 = [Recommendation]::new()
                     $rec3.Tag = 'BIZ_PURVIEW_REVIEW'
                     $rec3.Category = 'Business Premium Review'
-                    $rec3.Text = "User has Purview Suite for Business ($([char]0x20AC)$($purviewPrice.ToString('N2', [cultureinfo]::InvariantCulture))/mo). While $dlpClaim, premium Teams/Endpoint DLP is not deployed. Before removing to save costs, verify active use of other premium features (Insider Risk, advanced labels) or reactive forensic tools (eDiscovery Premium, Audit Premium)."
+                    $rec3.Text = "User has Purview Suite for Business ($([char]0x20AC)$($purviewPrice.ToString('N2', [cultureinfo]::InvariantCulture))/mo). $dlpClaim Before removing to save costs, verify active use of other premium features (Insider Risk, advanced labels) or reactive forensic tools (eDiscovery Premium, Audit Premium)."
                     $rec3.Savings = 0; $rec3.Confidence = 'Review'; $rec3.Tier = 2
                     $rec3.Priority = 261
                     $results.Add($rec3)

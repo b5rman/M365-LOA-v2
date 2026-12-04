@@ -1567,6 +1567,51 @@ BeforeAll {
     New-CwCase 'gd-178-with1' '178-PowerBiPpuActivityReview.ps1' (New-GdSeat @('SPE_E3', 'PBI_PREMIUM_PER_USER_ADDON', 'POWER_BI_PRO') @{ PBI_PREMIUM_PER_USER_ADDON = 5; POWER_BI_PRO = $gdMature } @{ TeamsTotal = 45 }) (New-GdPbiTenant)
     New-CwCase 'gd-178-with2' '178-PowerBiPpuActivityReview.ps1' (New-GdSeat @('SPE_E3', 'PBI_PREMIUM_PER_USER', 'PBI_PREMIUM_PER_USER_ADDON', 'POWER_BI_PRO') @{ PBI_PREMIUM_PER_USER = $gdMature; PBI_PREMIUM_PER_USER_ADDON = 5; POWER_BI_PRO = $gdMature } @{ TeamsTotal = 45 }) (New-GdPbiTenant)
 
+    # -- Audit finding 37: the Exchange data loss prevention sentences, on the real 120 / 275 / 130 / 260 cards --
+    function script:New-CwDlpData {
+        param([string]$State = 'clear')
+        $policy = [pscustomobject]@{ Name = 'Synthetic policy'; Mode = 'Enable'; Enabled = $true
+            ExchangeLocation = @('All'); ExchangeSender = @(); ExchangeSenderException = @(); ExchangeSenderMemberOf = @()
+            ExchangeSenderMemberOfException = @(); ExchangeAdaptiveScopes = @(); ExchangeAdaptiveScopesException = @() }
+        if ($State -eq 'simulation') { $policy.Mode = 'TestWithNotifications' }
+        if ($State -eq 'unresolved') { $policy.ExchangeLocation = @('someone@contoso.com') }
+        $read = ($State -ne 'denied')
+        @{ Loaded = $true; DlpPoliciesLoaded = $read; DlpReadState = $(if ($read) { 'Complete' } else { 'AccessDenied' })
+           DlpPolicies = @($(if ($State -in 'covered', 'simulation', 'unresolved') { $policy })); DlpUserScope = @{}; DlpSenderGroups = @{} }
+    }
+    function script:New-CwDlpCtx {
+        param([string[]]$Skus = @('EXCHANGEENTERPRISE'), [switch]$Silent, [switch]$Legacy)
+        $c = New-CwCtx $Skus
+        $c.MailboxSizeMB = 5120; $c.HasArchiveMailbox = $false; $c.HoldEvidenceState = ''; $c.HoldEvidenceKinds = [string[]]@()
+        $c.Mailbox = [pscustomobject]@{ x = 1 }; $c.Email = [pscustomobject]@{ x = 1 }; $c.EmailIntensity = 'Low'
+        if (-not $Silent) { $c.EmailTotal = 10; $c.EmailSend = 5; $c.EmailReceive = 5 }
+        if ($Legacy) { $c.EmailApp = [pscustomobject]@{ 'POP3 App' = 'True' } }
+        return $c
+    }
+    function script:New-CwDlpTenant {
+        param([string]$State = 'clear')
+        $t = New-CwTenant
+        $t.UserLicenseOffTokensMap = @{}
+        if ($State -ne 'skipped') { $t.ComplianceData = New-CwDlpData $State }
+        return $t
+    }
+    foreach ($state in 'clear', 'covered', 'denied', 'skipped', 'simulation', 'unresolved') {
+        New-CwCase "dlp-120-$state" '120-ExoRightSizing.ps1' (New-CwDlpCtx) (New-CwDlpTenant $state)
+    }
+    New-CwCase 'dlp-120-survivor' '120-ExoRightSizing.ps1' (New-CwDlpCtx @('EXCHANGEENTERPRISE', 'SHAREPOINTENTERPRISE')) (New-CwDlpTenant 'covered')
+    New-CwCase 'dlp-120-survivors' '120-ExoRightSizing.ps1' (New-CwDlpCtx @('EXCHANGEENTERPRISE', 'SHAREPOINTENTERPRISE', 'WACONEDRIVEENTERPRISE')) (New-CwDlpTenant 'covered')
+    foreach ($state in 'clear', 'covered') {
+        New-CwCase "dlp-275-$state" '275-StandaloneExoShelfware.ps1' (New-CwDlpCtx -Silent) (New-CwDlpTenant $state)
+        New-CwCase "dlp-130-$state" '130-LegacyServiceAccount.ps1' (New-CwDlpCtx -Legacy) (New-CwDlpTenant $state)
+    }
+    foreach ($read in @($true, $false)) {
+        $c = New-CwCtx @('SPB', 'M365_PURVIEW_SUITE_BUSINESS'); $c.MatchedScopedCaPolicy = $false; $c.ManagedDeviceCount = 0
+        $t = New-CwTenant; $t.ManagedDevicesLoaded = $true
+        $t.ComplianceData = @{ Loaded = $true; HasAnyPurviewConfig = $true; DlpPoliciesLoaded = $read; SensitivityLabelsLoaded = $true; RetentionPoliciesLoaded = $true
+            DlpPolicyCount = 1; DlpHasE3Coverage = $true; DlpHasE5Coverage = $false; DlpHasE3Any = $true; DlpHasE5Any = $false; DlpUserScope = @{}; DlpGroupScopeCount = 0 }
+        New-CwCase "dlp-260-$(if ($read) { 'whole' } else { 'partial' })" '260-BizPremiumSecurityWaste.ps1' $c $t
+    }
+
     # Synthetic texts that prove the checks below can FAIL (the vacuous-guard class), carried through the
     # same node run as rows of their own. syn-hold-standalone is the real plain Business Premium hold card with
     # its disclosure moved out of the money sentence into a sentence of its own: the shape cubic found at eight bullets.
@@ -4665,5 +4710,59 @@ Describe 'Audit finding 27 -- the stored OneDrive sentences of the E3 to E1 card
         @(Get-CwChips $script:cwCards[$Case]).Count | Should -Be 1 -Because 'the money sentence still trails the card'
         $script:cwRecs[$Case][0].Savings | Should -BeGreaterThan 0
         Assert-CwWholeBullets $Case
+    }
+}
+
+Describe 'Audit finding 37 -- the Exchange data loss prevention sentences through the real dashboard chain' {
+    BeforeAll {
+        $script:cwDlpCovered = 'An Exchange data loss prevention policy covers this mailbox.'
+        $script:cwDlpVerify = 'Verify the remaining Exchange DLP licence before downgrading.'
+    }
+    It '<Case>: the blocked card is whole bullets with the cause and the verify sentence each one bullet, no chip, within seven' -Skip:(-not $script:cwHasNode) -ForEach @(
+        @{ Case = 'dlp-120-covered';    Cause = 'An Exchange data loss prevention policy covers this mailbox.' }
+        @{ Case = 'dlp-120-denied';     Cause = 'The audit could not verify Exchange data loss prevention coverage because access to the policy read was denied.' }
+        @{ Case = 'dlp-120-skipped';    Cause = 'Exchange data loss prevention coverage was not checked in this run.' }
+        @{ Case = 'dlp-120-simulation'; Cause = 'An Exchange data loss prevention policy in simulation mode may apply to this mailbox.' }
+        @{ Case = 'dlp-120-unresolved'; Cause = 'The audit could not determine whether an Exchange data loss prevention policy covers this mailbox.' }
+        @{ Case = 'dlp-275-covered';    Cause = 'An Exchange data loss prevention policy covers this mailbox.' }
+        @{ Case = 'dlp-130-covered';    Cause = 'An Exchange data loss prevention policy covers this mailbox.' }
+    ) {
+        Assert-CwWholeBullets $Case
+        Assert-CwBulletBudget -Case $Case -Limit 7
+        $bullets = Get-CwBullets $script:cwCards[$Case]
+        @($bullets | Where-Object { $_ -ceq $Cause }).Count | Should -Be 1
+        @($bullets | Where-Object { $_ -ceq $script:cwDlpVerify }).Count | Should -Be 1
+        @($bullets | Where-Object { $_ -match 'booked (now|here)\.$' }).Count | Should -Be 1 -Because 'the figure is shown for comparison in a bullet of its own'
+        @(Get-CwChips $script:cwCards[$Case]).Count | Should -Be 0 -Because 'a card that books nothing chips no figure'
+    }
+    It 'the clear twins carry no data loss prevention wording, and the 275 clear card keeps the chip the covered one loses' -Skip:(-not $script:cwHasNode) {
+        foreach ($case in 'dlp-120-clear', 'dlp-275-clear', 'dlp-130-clear') {
+            Assert-CwWholeBullets $case
+            $script:cwCards[$case] | Should -Not -Match 'data loss prevention'
+        }
+        @(Get-CwChips $script:cwCards['dlp-275-clear']).Count | Should -Be 1
+    }
+    It '<Case>: a surviving licence keeps the money bullet and names who carries the right, in two bullets of their own' -Skip:(-not $script:cwHasNode) -ForEach @(
+        @{ Case = 'dlp-120-survivor';  Keeper = 'SharePoint Online (Plan 2) stays on the account and carries the Exchange data loss prevention right after this change.' }
+        @{ Case = 'dlp-120-survivors'; Keeper = 'SharePoint Online (Plan 2) and OneDrive for Business (Plan 2) stay on the account and carry the Exchange data loss prevention right after this change.' }
+    ) {
+        Assert-CwWholeBullets $Case
+        Assert-CwBulletBudget -Case $Case -Limit 7
+        $bullets = Get-CwBullets $script:cwCards[$Case]
+        $clear = Get-CwBullets $script:cwCards['dlp-120-clear']
+        @($bullets | Where-Object { $_ -ceq $clear[1] }).Count | Should -Be 1 -Because 'the booked sentence is the one the clear card writes'
+        @($bullets | Where-Object { $_ -ceq $script:cwDlpCovered }).Count | Should -Be 1
+        @($bullets | Where-Object { $_ -ceq $Keeper }).Count | Should -Be 1
+        @($bullets | Where-Object { $_ -ceq $script:cwDlpVerify }).Count | Should -Be 0
+        (Get-CwChips $script:cwCards[$Case]) | Should -Be (Get-CwChips $script:cwCards['dlp-120-clear'])
+    }
+    It '260 on a partly read policy list renders the unestablished sentence as one bullet and keeps the card''s count and chip' -Skip:(-not $script:cwHasNode) {
+        Assert-CwWholeBullets 'dlp-260-partial'
+        $partial = Get-CwBullets $script:cwCards['dlp-260-partial']
+        $whole = Get-CwBullets $script:cwCards['dlp-260-whole']
+        @($partial | Where-Object { $_ -ceq 'DLP policies could not be measured this run, so premium Teams/Endpoint DLP deployment is not established.' }).Count | Should -Be 1
+        @($whole | Where-Object { $_ -ceq 'While basic DLP exists, premium Teams/Endpoint DLP is not deployed.' }).Count | Should -Be 1
+        $partial.Count | Should -Be $whole.Count
+        (Get-CwChips $script:cwCards['dlp-260-partial']) | Should -Be (Get-CwChips $script:cwCards['dlp-260-whole'])
     }
 }

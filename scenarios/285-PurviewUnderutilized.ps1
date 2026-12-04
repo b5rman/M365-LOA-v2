@@ -297,6 +297,10 @@
             # E5 Teams/Endpoint DLP deployed tenant-wide -- E5 justified, no finding
             if ($compData.DlpHasE5Coverage) { return $null }
 
+            # Audit finding 37: a policy list that was not read whole proves what it holds, never what
+            # it lacks, and every arm below states an absence. Back-compat: no flag reads as loaded.
+            if ($compData.ContainsKey('DlpPoliciesLoaded') -and -not $compData.DlpPoliciesLoaded) { return $null }
+
             # E3-level DLP deployed tenant-wide, but no E5-exclusive workloads
             if ($compData.DlpHasE3Coverage -and -not $compData.DlpHasE5Coverage) {
                 # If user is directly in a scoped DLP policy, mention their specific coverage

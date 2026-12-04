@@ -338,7 +338,13 @@
         # guest review either: there, as on the contradicted path, the card books nothing and shows its
         # figure for comparison only, and the right-sizing sentence at the end says part of THAT
         # figure is claimed by 120 -- true only while 120's delta is still inside it.
-        $lsaExoNets130 = $lsaSameMoveAs120 -and -not $lsaActivityContradicts -and -not $lsaGuestReviewClaimed130
+        # Audit finding 37: Exchange Online Plan 1 and Kiosk carry no Purview DLP right, and this route
+        # removes the whole stack, so no held licence can keep it. Asked only where Plan 2 is held and
+        # the route does not itself keep Plan 2. Decided here, before any sentence quotes a figure.
+        $lsaDlpGate130 = if (-not $plan1Blocked -and @($ctx.SkuList | Where-Object { $_ -in 'EXCHANGEENTERPRISE', 'EXCHANGE_S_ENTERPRISE' }).Count -gt 0) {
+            Get-LoaExchangeDlpGate -Ctx $ctx -Tenant $tenant -PriorResults $priorResults -RemovedSkus @($ctx.SkuList)
+        } else { @{ Blocked = $false; Note = '' } }
+        $lsaExoNets130 = $lsaSameMoveAs120 -and -not $lsaActivityContradicts -and -not $lsaGuestReviewClaimed130 -and -not $lsaDlpGate130.Blocked
 
         # Exchange Kiosk supports POP but not IMAP, has NO archive support at all (bounded or
         # unbounded) and no hold support, and a 2 GB cap. A mailbox size that could not be
@@ -504,6 +510,7 @@
                     if ($lsaActivityContradicts) { " Moving to Exchange Plan 1 would otherwise save about $([char]0x20AC)$($lsaSavings.ToString('N2', [cultureinfo]::InvariantCulture))/yr -- shown for comparison only and not booked here: the non-email activity named below contradicts the Exchange-only premise." }
                     elseif ($lsaGuestReviewClaimed130) { " Moving to Exchange Plan 1 would otherwise save about $([char]0x20AC)$($lsaSavings.ToString('N2', [cultureinfo]::InvariantCulture))/yr -- shown for comparison only and not booked here: a separate guest account review already puts this account's licenses forward." }
                     elseif ($lsaArchiveTargetDiverges) { " The $([char]0x20AC)$($lsaSavings.ToString('N2', [cultureinfo]::InvariantCulture))/yr whole-stack difference is shown for comparison only and is not booked here." }
+                    elseif ($lsaDlpGate130.Blocked) { " Moving to Exchange Plan 1 would otherwise save about $([char]0x20AC)$($lsaSavings.ToString('N2', [cultureinfo]::InvariantCulture))/yr -- shown for comparison only and not booked here." }
                     else { " Potential savings: $([char]0x20AC)$($lsaSavings.ToString('N2', [cultureinfo]::InvariantCulture))/yr." }
                 } else { "" }
             }
@@ -570,6 +577,12 @@
             if (-not ($lsaQuoted130 -gt 0 -and -not $lsaActivityContradicts)) {
                 $lsaGuestNote130 = " A separate guest account review already puts this account's licenses forward, so the two are alternatives rather than additions."
             }
+        }
+
+        # The DLP right (see $lsaDlpGate130 at the top): one zeroing site, after both branches.
+        if ($lsaDlpGate130.Blocked) {
+            $lsaSavings = 0
+            $lsaConfidence = 'Review'
         }
 
         # Batch 2 (co-held disclosure): $lsaSavings compares the account's ENTIRE stack
@@ -710,10 +723,11 @@
         # method, is what's "legacy" here. SMTP AUTH's own Basic-Auth retirement is on a
         # separate, still-in-progress Microsoft timeline, so no retirement date is claimed for
         # it -- OAuth-based SMTP AUTH remains a real, current channel regardless.
-        $rec.Text = "$lsaLead130 $targetNote$lsaClaimNote130$lsaTargetClaimNote130$lsaGuestNote130$lsaStackNote$lsaWorkloadNote$lsaForwardNote130 Note: legacy protocols are historically paired with basic authentication; since Basic Auth for POP3/IMAP4 is permanently retired in Exchange Online (and SMTP AUTH's Basic Auth is separately retiring), verify this client authenticates via OAuth -- Microsoft recommends blocking legacy authentication via Conditional Access as a safeguard.$lsaCompNote"
+        $rec.Text = "$lsaLead130 $targetNote$($lsaDlpGate130.Note)$lsaClaimNote130$lsaTargetClaimNote130$lsaGuestNote130$lsaStackNote$lsaWorkloadNote$lsaForwardNote130 Note: legacy protocols are historically paired with basic authentication; since Basic Auth for POP3/IMAP4 is permanently retired in Exchange Online (and SMTP AUTH's Basic Auth is separately retiring), verify this client authenticates via OAuth -- Microsoft recommends blocking legacy authentication via Conditional Access as a safeguard.$lsaCompNote"
         # NOTE: zero MUST be [decimal] -- a bare int 0 lets the .NET binder pick
         # Math.Max(int, int) and silently truncate the decimal result to a whole euro.
         $rec.Savings = [math]::Max([decimal]0, $lsaSavings); $rec.Confidence = $lsaConfidence; $rec.Tier = 2
+        if ($lsaDlpGate130.Blocked) { $rec.Metadata['RemediationIneligible'] = $true }
 
         # BF-065 zero-and-demote (see the $lsaExoRightsizeClaimed comment above for why this
         # is a demotion and not a suppression). Applied AFTER the Savings/Confidence
@@ -788,7 +802,7 @@
             } else {
                 $rec.Text += " A separate assessment on this account already proposes Exchange Plan 1 while keeping the Exchange Online Archiving add-on. Replacing this account's whole licensing stack with a single Exchange plan would remove that add-on, so the two are alternatives rather than additions."
             }
-        } elseif ($lsaSameMoveAs120 -and -not $lsaActivityContradicts -and -not $lsaGuestReviewClaimed130) {
+        } elseif ($lsaSameMoveAs120 -and -not $lsaActivityContradicts -and -not $lsaGuestReviewClaimed130 -and -not $lsaDlpGate130.Blocked) {
             # RESIDUAL, not a flat zero (cubic PR #165). $lsaSavings compares the account's
             # WHOLE stack against the single Exchange target, while 120 books only the Plan 2
             # -> Plan 1 delta. On a standalone Plan 2 seat the two are the same number and the
