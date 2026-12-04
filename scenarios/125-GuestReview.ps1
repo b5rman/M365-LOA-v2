@@ -427,7 +427,7 @@
         # whole paid stack is what may not carry the right afterwards; the one exception, a route that buys Plan 2 back, is read beside the route below. A held card
         # books nothing, claims nothing and is Tier 2 (OutputWriter re-inflates a Tier-1 zero). An account SHOWN to have no Exchange Online mailbox is not asked.
         $guestDlpGate125 = @{ Blocked = $false; Note = '' }
-        # A free Plan 2 is not in the paid stack: no route takes it away, so the right stays with it.
+        # A free Plan 2 is not in the paid stack: no route takes it away, so the question is not asked for it.
         $guestDlpStack125 = Get-PaidSkuStack -Ctx $ctx -Tenant $tenant
         if (@($guestDlpStack125 | Where-Object { $_ -in 'EXCHANGEENTERPRISE', 'EXCHANGE_S_ENTERPRISE' }).Count -gt 0 -and -not (Test-NoCloudMailbox -Ctx $ctx)) {
             $guestDlpGate125 = Get-LoaExchangeDlpGate -Ctx $ctx -Tenant $tenant -PriorResults $priorResults -RemovedSkus @($guestDlpStack125)
@@ -1797,6 +1797,9 @@
         if ($guestDlpGate125.Blocked) {
             if (-not $rec.Text.Contains($guestDlpGate125.Note.Trim())) { $rec.Text = $rec.Text.TrimEnd() + $guestDlpGate125.Note }
             $rec.Metadata['RemediationIneligible'] = $true
+        } elseif ($guestDlpGate125.Note -and $rec.Savings -gt 0) {
+            # A card that books because a free licence stays names the licence that carries the right.
+            $rec.Text = $rec.Text.TrimEnd() + $guestDlpGate125.Note
         }
         return (& $guestFinish125 $rec)
     }

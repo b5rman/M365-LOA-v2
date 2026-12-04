@@ -468,6 +468,23 @@ Describe '130 keeps the only Exchange DLP right' {
     }
 }
 
+Describe 'Get-LoaExchangeDlpGate says a policy covers the mailbox only where the run saw one' {
+    It 'says <Sentence> for location "<Location>", type "<Type>" and a usage row of <Row>' -ForEach @(
+        @{ Location = 'Unknown'; Type = ''; Row = $false; Sentence = 'unresolved' }
+        @{ Location = 'OnPremises'; Type = ''; Row = $false; Sentence = 'unresolved' }
+        @{ Location = 'Cloud'; Type = ''; Row = $false; Sentence = 'covered' }
+        @{ Location = 'Unknown'; Type = 'UserMailbox'; Row = $false; Sentence = 'covered' }
+        @{ Location = 'Unknown'; Type = ''; Row = $true; Sentence = 'covered' }
+    ) {
+        $c = script:New-DlpCtx; $c.MailboxLocation = $Location; $c.MailboxType = $Type; if (-not $Row) { $c.Mailbox = $null }
+        $gate = Get-LoaExchangeDlpGate -Ctx $c -Tenant (script:New-DlpTenant -Compliance (script:New-CoveredData)) -PriorResults @{} -RemovedSkus @('EXCHANGEENTERPRISE')
+        $gate.Blocked | Should -BeTrue
+        $expected = if ($Sentence -eq 'covered') { $script:sCovered } else { $script:sUnresolved }
+        $gate.Note | Should -BeExactly " $expected $($script:verify)"
+        $gate.State | Should -Be $(if ($Sentence -eq 'covered') { 'Covered' } else { 'Unknown' })
+    }
+}
+
 Describe '125 keeps the only Exchange DLP right (guest accounts)' {
     BeforeAll {
         $script:s125 = $script:all | Where-Object Tag -eq 'GUEST_REVIEW'
@@ -514,7 +531,32 @@ Describe '125 keeps the only Exchange DLP right (guest accounts)' {
         $clear[0].Savings | Should -Be 82.80d; $clear[0].Tier | Should -Be 1
         $r = script:Invoke-DlpScenario $script:s125 (& $make) (script:New-DlpTenant -Compliance (script:New-CoveredData) -ExoConnected $false)
         script:Assert-Held $r[0]
-        $r[0].Text | Should -BeLikeExactly "*$($script:sCovered) $($script:verify) The proposed change would otherwise save about $([char]0x20AC)82.80/yr*"
+        $r[0].Text | Should -Not -BeLikeExactly "*$($script:sCovered)*"
+        $r[0].Text | Should -BeLikeExactly "*$($script:sUnresolved) $($script:verify) The proposed change would otherwise save about $([char]0x20AC)82.80/yr*"
+    }
+    It 'says a policy covers the mailbox where the usage report shows one, although the Exchange sweep did not run' {
+        $c = script:New-DlpGuestCtx; $c.MailboxType = ''; $c.MailboxLocation = 'Unknown'
+        $r = script:Invoke-DlpScenario $script:s125 $c (script:New-DlpTenant -Compliance (script:New-CoveredData) -ExoConnected $false)
+        script:Assert-Held $r[0]
+        $r[0].Text | Should -BeLike "*$($script:sCovered) $($script:verify)*"
+    }
+    It 'marks a guest with no dependency found, already claimed by an earlier removal' {
+        $make = { $c = script:New-DlpGuestCtx; $c.MailboxType = ''; $c.Mailbox = $null; $c.MailboxLocation = 'Unknown'; $c }
+        $prior = [Recommendation]::new(); $prior.Tag = 'DORMANT'; $prior.Tier = 1; $prior.Savings = 82.80d
+        $prior.Metadata.FlaggedSkus = [string[]]@('EXCHANGEENTERPRISE')
+        $t = script:New-DlpTenant -Compliance (script:New-CoveredData) -ExoConnected $false
+        $r = @(& $script:s125.Evaluate (& $make) @{ DORMANT = @($prior) } $t)
+        $r[0].Savings | Should -Be 0; $r[0].Metadata['RemediationIneligible'] | Should -BeTrue
+        $r[0].Text | Should -BeLikeExactly "*already covered by a separate assessment that proposes removing them*$($script:sUnresolved) $($script:verify)"
+    }
+    It 'holds a no-dependency guest at Review where nothing else would demote it' {
+        # No mailbox record, no Exchange entitlement or activity to expect one from, and a location that does not show there is none.
+        $make = { $c = script:New-DlpGuestCtx -Silent; $c.MailboxType = ''; $c.Mailbox = $null; $c.Email = $null; $c.MailboxSizeMB = 0; $c.MailboxLocation = 'Unknown'; $c }
+        $clear = script:Invoke-DlpScenario $script:s125 (& $make) (script:New-DlpTenant)
+        $clear[0].Confidence | Should -Be 'High'; $clear[0].Tier | Should -Be 1
+        $clear[0].Text | Should -BeLikeExactly '*No mailbox, Conditional Access, or Defender for Office 365 dependencies detected.*'
+        $r = script:Invoke-DlpScenario $script:s125 (& $make) (script:New-DlpTenant -Compliance (script:New-CoveredData))
+        script:Assert-Held $r[0]
     }
     It 'does not hold a guest shown to have no Exchange Online mailbox' {
         $c = script:New-DlpGuestCtx; $c.MailboxType = ''; $c.Mailbox = $null; $c.MailboxLocation = 'None'
@@ -579,6 +621,42 @@ Describe '125 keeps the only Exchange DLP right (guest accounts)' {
         } finally {
             $script:sku = Initialize-SkuData -ScriptRoot "$PSScriptRoot\.." -WarningAction SilentlyContinue 6>$null
         }
+    }
+    It 'holds a guest on the other standalone Plan 2 part number' {
+        $skus = @('EXCHANGE_S_ENTERPRISE', 'AAD_PREMIUM')
+        $clear = script:Invoke-DlpScenario $script:s125 (script:New-DlpGuestCtx -Skus $skus) (script:New-DlpTenant)
+        $clear[0].Savings | Should -BeGreaterThan 0
+        $r = script:Invoke-DlpScenario $script:s125 (script:New-DlpGuestCtx -Skus $skus) (script:New-DlpTenant -Compliance (script:New-CoveredData))
+        script:Assert-Held $r[0]
+    }
+    It 'names the free licence that stays and keeps the right on a card that books' {
+        $csvPath = Join-Path $TestDrive 'dlp-free-spo.csv'
+        $rows = @(Import-Csv (Join-Path $PSScriptRoot '..\data\M365SkuPricing.csv'))
+        $free = @($rows | Where-Object SkuPartNumber -eq 'SHAREPOINTENTERPRISE'); $free.Count | Should -Be 1
+        $free[0].MonthlyPriceEUR = '0'
+        $rows | Export-Csv -LiteralPath $csvPath -NoTypeInformation -Encoding utf8
+        try {
+            $loaded = Initialize-SkuData -ScriptRoot "$PSScriptRoot\.." -PricingCsvPath $csvPath -WarningAction SilentlyContinue 6>$null
+            $skus = @('EXCHANGEENTERPRISE', 'SHAREPOINTENTERPRISE')
+            $clearTenant = script:New-DlpTenant; $clearTenant.SkuData = $loaded
+            $coveredTenant = script:New-DlpTenant -Compliance (script:New-CoveredData); $coveredTenant.SkuData = $loaded
+            $clear = script:Invoke-DlpScenario $script:s125 (script:New-DlpGuestCtx -Skus $skus) $clearTenant
+            $r = script:Invoke-DlpScenario $script:s125 (script:New-DlpGuestCtx -Skus $skus) $coveredTenant
+            $r[0].Savings | Should -BeGreaterThan 0
+            $r[0].Savings | Should -Be $clear[0].Savings
+            $r[0].Confidence | Should -Be $clear[0].Confidence
+            $r[0].Metadata.ContainsKey('RemediationIneligible') | Should -BeFalse
+            $r[0].Text | Should -BeExactly "$($clear[0].Text.TrimEnd()) $($script:sCovered) SharePoint Online (Plan 2) stays on the account and carries the Exchange data loss prevention right after this change."
+        } finally {
+            $script:sku = Initialize-SkuData -ScriptRoot "$PSScriptRoot\.." -WarningAction SilentlyContinue 6>$null
+        }
+    }
+    It 'does not count a removed licence as a survivor because its part number carries a zero-width character' {
+        $ctx = script:New-DlpCtx -Skus @('EXCHANGEENTERPRISE', 'SHAREPOINTENTERPRISE')
+        $t = script:New-DlpTenant -Compliance (script:New-CoveredData)
+        $removed = @('EXCHANGEENTERPRISE', "SHAREPOINTENTERPRISE$([char]0x200B)")
+        (Get-LoaExchangeDlpGate -Ctx $ctx -Tenant $t -PriorResults @{} -RemovedSkus $removed).Blocked | Should -BeTrue
+        (Get-LoaExchangeDlpGate -Ctx $ctx -Tenant $t -PriorResults @{} -RemovedSkus @('EXCHANGEENTERPRISE')).Blocked | Should -BeFalse
     }
     It 'leaves a guest on Exchange Online Plan 1 as it was' {
         $r = script:Invoke-DlpScenario $script:s125 (script:New-DlpGuestCtx -Skus @('EXCHANGESTANDARD')) (script:New-DlpTenant -Compliance (script:New-CoveredData))

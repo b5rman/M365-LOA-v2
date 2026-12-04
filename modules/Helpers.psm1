@@ -2131,9 +2131,16 @@ function Get-LoaExchangeDlpGate {
     if ($cover.State -in 'NotCovered', 'Excluded') {
         return @{ Blocked = $false; State = $cover.State; Survivors = [string[]]@(); Note = '' }
     }
+    $state = $cover.State
+    $conditions = $cover.Conditions
+    # A policy on every mailbox says nothing about a mailbox this run never saw: no cloud location, no mailbox type, no usage-report row.
+    if ($state -eq 'Covered' -and $Ctx.MailboxLocation -ne 'Cloud' -and [string]::IsNullOrWhiteSpace($Ctx.MailboxType) -and $null -eq $Ctx.Mailbox) {
+        $state = 'Unknown'
+        $conditions = [string[]]@('Unresolved')
+    }
     $sentences = [System.Collections.Generic.List[string]]::new()
-    if ($cover.State -eq 'Covered') { $sentences.Add('An Exchange data loss prevention policy covers this mailbox.') }
-    foreach ($condition in $cover.Conditions) {
+    if ($state -eq 'Covered') { $sentences.Add('An Exchange data loss prevention policy covers this mailbox.') }
+    foreach ($condition in $conditions) {
         $sentences.Add($(switch ($condition) {
             'AccessDenied' { 'The audit could not verify Exchange data loss prevention coverage because access to the policy read was denied.' }
             'Skipped'      { 'Exchange data loss prevention coverage was not checked in this run.' }
@@ -2165,7 +2172,7 @@ function Get-LoaExchangeDlpGate {
     }
     return @{
         Blocked   = ($survivors.Count -eq 0)
-        State     = $cover.State
+        State     = $state
         Survivors = [string[]]$survivors.ToArray()
         Note      = ' ' + ($sentences -join ' ')
     }
