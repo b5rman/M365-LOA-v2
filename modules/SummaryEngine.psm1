@@ -1721,6 +1721,7 @@ function Build-ExecutiveSummary {
     & $addRow "Risk" "Viral/Exploratory SKU Alongside Paid Suite" (& $tagCount @('VIRAL_CLEANUP')) "" ""
     & $addRow "Risk" "Room/Equipment on Premium Suite" (& $tagCount @('ROOM_EQUIPMENT')) "" ""
     & $addRow "Risk" "Unlicensed Data Risk (orphaned mailbox/OneDrive)" (& $tagCount @('UNLICENSED_DATA','UNLICENSED_OD_DATA','INACTIVE_MAILBOX_FREE')) "" ""
+    & $addRow "Risk" "Workload Data Risk (licensed, no right to keep mailbox/OneDrive data)" (& $tagCount @('WORKLOAD_DATA_RISK')) "" ""
 
     # -- Admin/Compliance --
     # Tag-based: 110's tags survive whatever category override the rec carries (e.g.
@@ -2175,6 +2176,7 @@ function Export-OptimizationSummaryText {
     $archiveStorageWarn  = & $tagCount @('ARCHIVE_STORAGE')
     $oneDriveStorageWarn = & $tagCount @('ONEDRIVE_STORAGE')
     $unlicensedWithData  = & $tagCount @('UNLICENSED_DATA','UNLICENSED_OD_DATA','INACTIVE_MAILBOX_FREE')
+    $workloadDataRisk    = & $tagCount @('WORKLOAD_DATA_RISK')
     $seededVisioOverlap  = & $tagCount @('VISIO_SEEDED')
     $e5DataHoarder       = 0   # 'inactive hold with license' was a text variant of INACTIVE_HOLD
     $inactiveHold        = & $tagCount @('INACTIVE_HOLD')
@@ -2828,6 +2830,7 @@ function Export-OptimizationSummaryText {
     [void]$sb.AppendLine("  Archive storage warnings     : $archiveStorageWarn <- measured archive capacity and entitlement review")
     [void]$sb.AppendLine("  OneDrive storage warnings    : $oneDriveStorageWarn <- Business/E1 OneDrive approaching 1 TB limit")
     [void]$sb.AppendLine("  Unlicensed with data         : $unlicensedWithData <- unlicensed user with mailbox/OneDrive data at risk of deletion")
+    [void]$sb.AppendLine("  Workload data risk           : $workloadDataRisk <- licensed account without the license right to keep its mailbox/OneDrive data")
     [void]$sb.AppendLine("  Seeded Visio overlap          : $seededVisioOverlap <- Visio Plan 1 redundant with built-in Visio web app in E3/E5")
     [void]$sb.AppendLine("  E5 data hoarder               : $e5DataHoarder <- expensive license retained needlessly for litigation hold (free Inactive Mailbox)")
     [void]$sb.AppendLine("  Inactive hold (cheap SKU)    : $inactiveHold <- cheaper license on held mailbox; review whether account deletion would trigger free Inactive Mailbox conversion")
@@ -3083,6 +3086,8 @@ function Export-OptimizationSummaryText {
     [void]$sb.AppendLine("    E3/E5 suites provide up to 5 TB (requires minimum 5 licensed users).")
     [void]$sb.AppendLine("  - Unlicensed With Data: users without a license but with existing mailbox or OneDrive")
     [void]$sb.AppendLine("    data. Mailbox data is deleted 30 days after license removal; OneDrive is archived after 93 days (read-only at 60) -- back up or convert to shared mailbox.")
+    [void]$sb.AppendLine("  - Workload Data Risk: licensed accounts holding mailbox or OneDrive data without an enabled")
+    [void]$sb.AppendLine("    license plan for that store, or where that could not be established -- verify, then license or move the data.")
     [void]$sb.AppendLine("  - Disabled Accounts: accounts with sign-in blocked but still holding a license are")
     [void]$sb.AppendLine("    candidates for license removal. If the mailbox is on Litigation Hold,")
     [void]$sb.AppendLine("    deleting the user account while the hold is active converts it to a free")

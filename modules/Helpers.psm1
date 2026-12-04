@@ -10796,6 +10796,121 @@ function Get-LoaOneDriveSupplier {
     return $result
 }
 
+# Audit finding 24 (owner decision 6, 2026-12-03): on a partly licensed account, stored bytes alone warn only ABOVE
+# this many raw bytes (100 MB). A positive file count warns whatever the size.
+$script:LoaWorkloadDataByteThreshold = [long]104857600
+
+function Get-LoaWorkloadOneDriveEvidence {
+    <#
+    .SYNOPSIS
+        What a partly licensed account's OneDrive usage row shows for the workload-data advisory:
+        @{ Kind = 'Count' | 'Bytes' | 'None'; CountUnmeasured = [bool] }.
+    .DESCRIPTION
+        Audit finding 24. Read from the raw ctx.ODFileCount and ctx.ODUsedBytes, never the rounded
+        ODStorageMB (104,857,600 and 104,857,601 bytes both display as 100 MB).
+          Count -- a positive file count. It warns even when the size reads 0 or was not read.
+          Bytes -- no positive file count, and MORE than 104,857,600 stored bytes.
+          None  -- anything else. CountUnmeasured is $true when a usage row matched, its file
+                   count could not be read and the bytes did not warn: files cannot be ruled out,
+                   and nothing shows an empty drive. No usage row is never unmeasured.
+        Get-LoaOneDriveStorageState stays the reading for a decision that takes OneDrive away (256);
+        its Occupied covers any positive byte, which this advisory deliberately does not.
+        Never throws.
+    #>
+    param([AllowNull()] $Ctx)
+    $result = @{ Kind = 'None'; CountUnmeasured = $false }
+    if ($null -eq $Ctx) { return $result }
+    $files = $Ctx.ODFileCount
+    $bytes = $Ctx.ODUsedBytes
+    if ($null -ne $files -and $files -gt 0) { $result.Kind = 'Count'; return $result }
+    if ($null -ne $bytes -and $bytes -gt $script:LoaWorkloadDataByteThreshold) { $result.Kind = 'Bytes'; return $result }
+    if ($Ctx.ODUsage -and $null -eq $files) { $result.CountUnmeasured = $true }
+    return $result
+}
+
+function Get-LoaExchangeMailboxRight {
+    <#
+    .SYNOPSIS
+        Whether one of the account's licences gives it an Exchange Online mailbox, read per
+        licence: 'Entitled', 'Absent' or 'Unknown'.
+    .DESCRIPTION
+        Audit finding 24 (owner decision 3, 2026-12-03). ctx.HasExchangeEntitlement is
+        account-wide and is left as it is (170, 210 and 280 read it): it reads a standalone
+        Exchange plan as entitled even with its own plan switched off, because a held part
+        number always stays in the effective set.
+          Entitled -- ONE licence both grants a mailbox (Test-SkuGrantsMailbox) and has a mailbox
+                      plan live on its own slice and not in its own switched-off set. A second
+                      licence with a live plan counts, whatever is off on the first.
+          Absent   -- every held licence is understood and none gives a mailbox. The archive
+                      add-ons give no primary mailbox.
+          Unknown  -- no licence is Entitled and something cannot be placed: no catalogue, a
+                      licence the catalogue holds no data about, or plans switched off without
+                      the per-licence map that says on which licence.
+        Without a per-licence entry (nothing switched off, or an inventory from before the map)
+        the account-wide flag is the reading, as every other caller keeps its flat reading.
+        Never throws.
+    #>
+    param(
+        [Parameter(Mandatory)] [AllowNull()] $Ctx,
+        [Parameter(Mandatory)] [AllowNull()] $Tenant
+    )
+    if ($null -eq $Ctx -or -not ($Tenant -is [System.Collections.IDictionary])) { return 'Unknown' }
+    $skuData = if ($Tenant.Contains('SkuData')) { $Tenant['SkuData'] } else { $null }
+    if (-not ($skuData -is [System.Collections.IDictionary])) { return 'Unknown' }
+    $mailboxTokens = @('EXCHANGESTANDARD', 'EXCHANGEENTERPRISE', 'EXCHANGEDESKLESS', 'EXCHANGE_S_DESKLESS')
+    $archiveOnlySkus = @('EXCHANGEARCHIVE', 'EXCHANGEARCHIVE_ADDON')
+    $entry = Get-LoaUserLicenseOffEntry -Ctx $Ctx -Tenant $Tenant
+    $unknown = $false
+    $grants = $false
+    foreach ($held in @($Ctx.SkuList)) {
+        if ([string]::IsNullOrWhiteSpace([string]$held)) { continue }
+        $sku = "$held".Trim()
+        if ($archiveOnlySkus -contains $sku) { continue }
+        if (-not (Test-SkuGrantsMailbox -Sku $sku -SkuData $skuData)) {
+            if (-not (Test-SkuUnderstood -Sku $sku -SkuData $skuData) -and -not (Test-SkuRecognisedFree -Sku $sku -SkuData $skuData)) { $unknown = $true }
+            continue
+        }
+        $grants = $true
+        if ($null -eq $entry) { continue }
+        $slice = Get-LoaLicenseEffectiveSet -Ctx $Ctx -Tenant $Tenant -Sku $sku -SkuData $skuData
+        $off = if ($entry.Contains($sku)) { @($entry[$sku]) } else { @() }
+        foreach ($token in $mailboxTokens) {
+            if ($null -ne $slice -and $slice.Contains($token) -and $off -notcontains $token) { return 'Entitled' }
+        }
+    }
+    if ($null -eq $entry -and $grants) {
+        if ($Ctx.HasExchangeEntitlement) { return 'Entitled' }
+        # A granting licence whose mailbox plan the flat set took away, and no map to say on which licence.
+        return 'Unknown'
+    }
+    if ($unknown) { return 'Unknown' }
+    return 'Absent'
+}
+
+# Audit finding 24: run-level counts the orchestrator logs once after the per-user loop. Module state, like
+# ScenarioEngine's error total: scenarios run one user at a time.
+$script:LoaWorkloadDataDiagnostics = @{ OneDriveCountUnmeasured = 0; SharedResourceOneDriveWarnings = 0 }
+
+function Clear-LoaWorkloadDataDiagnostic {
+    param()
+    $script:LoaWorkloadDataDiagnostics = @{ OneDriveCountUnmeasured = 0; SharedResourceOneDriveWarnings = 0 }
+}
+
+function Add-LoaWorkloadDataDiagnostic {
+    # OneDriveCountUnmeasured: a partly licensed account without the OneDrive right whose file count could not be
+    # read and whose bytes did not warn. SharedResourceOneDriveWarnings: an unlicensed shared mailbox or room that
+    # now gets the OneDrive-only warning (owner decision 1: counted apart, these were silent before).
+    param([Parameter(Mandatory)][ValidateSet('OneDriveCountUnmeasured', 'SharedResourceOneDriveWarnings')][string]$Name)
+    $script:LoaWorkloadDataDiagnostics[$Name] = [int]$script:LoaWorkloadDataDiagnostics[$Name] + 1
+}
+
+function Get-LoaWorkloadDataDiagnostic {
+    return @{
+        OneDriveCountUnmeasured        = [int]$script:LoaWorkloadDataDiagnostics.OneDriveCountUnmeasured
+        SharedResourceOneDriveWarnings = [int]$script:LoaWorkloadDataDiagnostics.SharedResourceOneDriveWarnings
+    }
+}
+
 function Get-LoaOneDriveFitAfterSwap {
     <#
     .SYNOPSIS
@@ -12349,6 +12464,11 @@ Export-ModuleMember -Function @(
     'Get-LoaOneDriveStorageState',
     'Get-LoaOneDriveSupplier',
     'Get-LoaOneDriveFitAfterSwap',
+    'Get-LoaWorkloadOneDriveEvidence',
+    'Get-LoaExchangeMailboxRight',
+    'Clear-LoaWorkloadDataDiagnostic',
+    'Add-LoaWorkloadDataDiagnostic',
+    'Get-LoaWorkloadDataDiagnostic',
     'Get-ExoRetentionLicenseNote',
     'Test-HasMailboxEvidence',
     'Get-DuplicateNameLookup',

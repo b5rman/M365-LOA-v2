@@ -975,6 +975,8 @@ if ($TenantContext.PbiActivityLoaded) {
 # on the module having just been imported (see ScenarioEngine.psm1's own note). Rolled up after
 # the loop below, alongside $userFailCount.
 Reset-ScenarioErrorTotal
+# Finding 24: scenario 155's two run-level counts restart with every run, like the error total above.
+Clear-LoaWorkloadDataDiagnostic
 $sw = [System.Diagnostics.Stopwatch]::StartNew()
 # UTC to match Build-UserContext's RoundtripKind (Kind=Utc) parse of Graph timestamps --
 # a local 'now' would inflate DaysSinceSignIn/etc. by the machine's UTC offset.
@@ -1338,6 +1340,11 @@ if ($scenarioErrorTotal -gt 0) {
     Write-Log "Scenario evaluation: $scenarioErrorTotal scenario evaluation(s) threw across $userCount user(s) and were skipped -- see ERROR entries above. Affected users kept their remaining findings." -Level WARN
     Write-Host "  WARNING: $scenarioErrorTotal scenario evaluation(s) failed and were skipped (details in log)." -ForegroundColor Yellow
 }
+# Finding 24: two counts scenario 155 keeps for the operator. Neither is a finding on its own: a licensed
+# account whose OneDrive file count was not reported got no warning from the count, and a shared or resource
+# mailbox was warned about its OneDrive only (its mailbox needs no license).
+$workloadDataDiagnostics = Get-LoaWorkloadDataDiagnostic
+Write-Log "Workload data warnings: $($workloadDataDiagnostics.OneDriveCountUnmeasured) licensed account(s) had no OneDrive file count reported and no stored size above the warning threshold, so no OneDrive warning was written for them; $($workloadDataDiagnostics.SharedResourceOneDriveWarnings) unlicensed shared or resource mailbox account(s) were warned about OneDrive data only."
 # Catastrophic-failure guard: if EVERY user threw (e.g. a renamed Build-UserContext
 # param or a missing UserContext property), the per-user catch would silently swallow
 # all of them and we would write an empty report. Abort loudly instead.
