@@ -710,7 +710,9 @@ Describe 'Scenario 070 -- the legacy Teams Rooms Premium beside a current Teams 
             $note.Metadata.ContainsKey('FlaggedSkus') | Should -BeFalse -Because "$where : the note claims no licence, so no later card stands down for it"
             if ($mode -eq 'set') {
                 $run.Row.'Assessment Category' | Should -BeExactly 'Duplicate Review' -Because "$where : alone, the note is the row's primary category, and it is not Duplicate Coverage"
-                (@(Get-Rf70RowTags $run.Row) -join ',') | Should -BeExactly 'DUPLICATE_NOTE'
+                # Audit finding 24: a user mailbox with data on an account whose only licenses are Teams Rooms licenses also takes the EUR 0 workload-data advisory. It never names the row.
+                $expectedRowTags = if ($Kind -eq 'UserMailbox') { 'DUPLICATE_NOTE,WORKLOAD_DATA_RISK' } else { 'DUPLICATE_NOTE' }
+                (@(Get-Rf70RowTags $run.Row) -join ',') | Should -BeExactly $expectedRowTags
                 Assert-Rf70Row -Row $run.Row -Amount ([decimal]0) -Where $where
                 "$($run.Row.'Savings Breakdown')" | Should -BeExactly '' -Because "$where : nothing is booked"
             }
@@ -960,7 +962,7 @@ Describe 'Scenario 070 -- the transition note on the dashboard: the Duplicate Re
 
     It 'the two rows are what the tiles are asked about: the note alone under Duplicate Review, the genuine duplicate under Duplicate Coverage' {
         $script:rf70TileNote.Row.'Assessment Category' | Should -BeExactly 'Duplicate Review'
-        (@(Get-Rf70RowTags $script:rf70TileNote.Row) -join ',') | Should -BeExactly 'DUPLICATE_NOTE'
+        (@(Get-Rf70RowTags $script:rf70TileNote.Row) -join ',') | Should -BeExactly 'DUPLICATE_NOTE,WORKLOAD_DATA_RISK' -Because 'audit finding 24: the user mailbox holds data and no held license carries a mailbox plan; the advisory never names the row'
         $script:rf70TileDup.Row.'Assessment Category' | Should -BeExactly 'Duplicate Coverage'
         @(Get-Rf70RowTags $script:rf70TileDup.Row) | Should -Contain 'DUPLICATE'
     }

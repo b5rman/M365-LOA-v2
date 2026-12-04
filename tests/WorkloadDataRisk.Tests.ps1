@@ -16,6 +16,7 @@ BeforeAll {
     Import-Module "$script:wdRoot\modules\Helpers.psm1" -Force
     Import-Module "$script:wdRoot\modules\GraphCollection.psm1" -Force
     Import-Module "$script:wdRoot\modules\UserContext.psm1" -Force
+    Import-Module "$script:wdRoot\modules\SkuInventory.psm1" -Force
     Import-Module "$script:wdRoot\modules\ScenarioEngine.psm1" -Force
     Import-Module "$script:wdRoot\modules\OutputWriter.psm1" -Force
     Import-Module "$script:wdRoot\modules\RemediationEngine.psm1" -Force
@@ -175,13 +176,30 @@ Describe 'Finding 24 -- the mailbox right is read per licence' {
     It 'reads <Skus> as <Expected>' -ForEach @(
         @{ Skus = 'EXCHANGESTANDARD'; Off = $null; Expected = 'Entitled' }
         @{ Skus = 'SPE_E3'; Off = $null; Expected = 'Entitled' }
-        @{ Skus = 'AAD_PREMIUM'; Off = $null; Expected = 'Absent' }
+        @{ Skus = 'EMS'; Off = $null; Expected = 'Absent' }
+        @{ Skus = 'O365_BUSINESS'; Off = $null; Expected = 'Absent' }
+        @{ Skus = 'M365_F1'; Off = $null; Expected = 'Absent' }
+        # A price row says what a licence costs, not what it contains: no suite row, no capability profile.
+        @{ Skus = 'AAD_PREMIUM'; Off = $null; Expected = 'Unknown' }
+        @{ Skus = 'POWER_BI_PRO'; Off = $null; Expected = 'Unknown' }
+        @{ Skus = 'TEAMS_COMMERCIAL_TRIAL'; Off = $null; Expected = 'Unknown' }
+        @{ Skus = 'FLOW_FREE'; Off = $null; Expected = 'Unknown' }
+        @{ Skus = 'EMS;AAD_PREMIUM'; Off = $null; Expected = 'Unknown' }
         @{ Skus = 'EXCHANGEARCHIVE_ADDON'; Off = $null; Expected = 'Absent' }
         @{ Skus = 'ZZ_NOT_IN_CATALOGUE'; Off = $null; Expected = 'Unknown' }
         @{ Skus = 'EXCHANGESTANDARD'; Off = @{ EXCHANGESTANDARD = @('EXCHANGE_S_STANDARD', 'EXCHANGESTANDARD') }; Expected = 'Absent' }
         @{ Skus = 'SPE_E3'; Off = @{ SPE_E3 = @('EXCHANGE_S_ENTERPRISE', 'EXCHANGEENTERPRISE', 'EXCHANGESTANDARD') }; Expected = 'Absent' }
         @{ Skus = 'SPE_E3;EXCHANGESTANDARD'; Off = @{ SPE_E3 = @('EXCHANGE_S_ENTERPRISE', 'EXCHANGEENTERPRISE', 'EXCHANGESTANDARD') }; Expected = 'Entitled' }
         @{ Skus = 'SPE_E3;ZZ_NOT_IN_CATALOGUE'; Off = @{ SPE_E3 = @('EXCHANGE_S_ENTERPRISE', 'EXCHANGEENTERPRISE', 'EXCHANGESTANDARD') }; Expected = 'Unknown' }
+        # The service-plan spelling alone switches the plan off: the part number always stays in the licence's slice.
+        @{ Skus = 'EXCHANGESTANDARD'; Off = @{ EXCHANGESTANDARD = @('EXCHANGE_S_STANDARD') }; Expected = 'Absent' }
+        @{ Skus = 'EXCHANGEENTERPRISE'; Off = @{ EXCHANGEENTERPRISE = @('EXCHANGE_S_ENTERPRISE') }; Expected = 'Absent' }
+        @{ Skus = 'EXCHANGEDESKLESS'; Off = @{ EXCHANGEDESKLESS = @('EXCHANGE_S_DESKLESS') }; Expected = 'Absent' }
+        @{ Skus = 'SPE_E3'; Off = @{ SPE_E3 = @('EXCHANGE_S_ENTERPRISE') }; Expected = 'Absent' }
+        @{ Skus = 'EXCHANGESTANDARD'; Off = @{ EXCHANGESTANDARD = @('EXCHANGE_S_FOUNDATION') }; Expected = 'Entitled' }
+        # A mailbox licence under a spelling outside the token list, with only an unrelated plan off elsewhere.
+        @{ Skus = 'EXCHANGEENTERPRISE_FACULTY;VISIOCLIENT'; Off = @{ VISIOCLIENT = @('VISIO_CLIENT_SUBSCRIPTION') }; Expected = 'Unknown' }
+        @{ Skus = 'EXCHANGEENTERPRISE_FACULTY'; Off = @{ EXCHANGEENTERPRISE_FACULTY = @('EXCHANGE_S_ENTERPRISE') }; Expected = 'Absent' }
     ) {
         $seat = Invoke-WdSeat -Skus $Skus -LicenseOff $Off -MailboxBytes $null
         $tenant = @{ SkuData = $script:wdSkuData; UserLicenseOffTokensMap = @{ $script:wdUpn = @{} }; UserDisabledPlansMap = @{} }
@@ -192,8 +210,54 @@ Describe 'Finding 24 -- the mailbox right is read per licence' {
     It 'reads the archive add-on beside an identity license as Absent without a per-licence map' {
         # The add-on reads as mailbox-granting elsewhere on purpose; it gives no primary mailbox, so it must
         # not turn a plain Absent into an Unknown where no map says which plans are off.
-        $seat = Invoke-WdSeat -Skus 'AAD_PREMIUM;EXCHANGEARCHIVE_ADDON' -NoLicenseOffMap -MailboxBytes $null
+        $seat = Invoke-WdSeat -Skus 'EMS;EXCHANGEARCHIVE_ADDON' -NoLicenseOffMap -MailboxBytes $null
         Get-LoaExchangeMailboxRight -Ctx $seat.Ctx -Tenant @{ SkuData = $script:wdSkuData } | Should -BeExactly 'Absent'
+    }
+
+    It 'reads <Skus> without a per-licence entry as <Expected>' -ForEach @(
+        @{ Skus = 'EXCHANGESTANDARD'; Expected = 'Entitled' }
+        @{ Skus = 'SPE_E3'; Expected = 'Entitled' }
+        @{ Skus = 'EMS'; Expected = 'Absent' }
+        @{ Skus = 'AAD_PREMIUM'; Expected = 'Unknown' }
+        @{ Skus = 'EXCHANGEENTERPRISE_FACULTY'; Expected = 'Unknown' }
+    ) {
+        # The shape of the commonest account: nothing switched off, so the inventory holds no entry for it.
+        $seat = Invoke-WdSeat -Skus $Skus -NoLicenseOffMap -MailboxBytes $null
+        Get-LoaExchangeMailboxRight -Ctx $seat.Ctx -Tenant @{ SkuData = $script:wdSkuData; UserLicenseOffTokensMap = @{}; UserDisabledPlansMap = @{} } | Should -BeExactly $Expected
+    }
+
+    It 'does not let the account-wide flag speak when the flat set has a mailbox plan off and no map says where' {
+        # An inventory from before the map: Microsoft 365 F1's calendar-only token keeps the flag true while the
+        # E3's mailbox plan is off. The flag is carried by the wrong licence, so the answer is unestablished.
+        $seat = Invoke-WdSeat -Skus 'SPE_E3;M365_F1' -NoLicenseOffMap -MailboxBytes $null
+        $seat.Ctx.HasExchangeEntitlement = $true
+        $flat = [System.Collections.Generic.HashSet[string]]::new([string[]]@('EXCHANGE_S_ENTERPRISE'), [StringComparer]::OrdinalIgnoreCase)
+        Get-LoaExchangeMailboxRight -Ctx $seat.Ctx -Tenant @{ SkuData = $script:wdSkuData; UserDisabledPlansMap = @{ $script:wdUpn = $flat } } | Should -BeExactly 'Unknown'
+        $other = [System.Collections.Generic.HashSet[string]]::new([string[]]@('SWAY'), [StringComparer]::OrdinalIgnoreCase)
+        Get-LoaExchangeMailboxRight -Ctx $seat.Ctx -Tenant @{ SkuData = $script:wdSkuData; UserDisabledPlansMap = @{ $script:wdUpn = $other } } | Should -BeExactly 'Entitled' -Because 'the control: an unrelated plan off leaves the flag as the reading'
+    }
+
+    It 'reads standalone <Sku> as Absent from the entry the real inventory code writes when <Plan> is switched off' -ForEach @(
+        @{ Sku = 'EXCHANGESTANDARD'; Plan = 'EXCHANGE_S_STANDARD' }
+        @{ Sku = 'EXCHANGEENTERPRISE'; Plan = 'EXCHANGE_S_ENTERPRISE' }
+        @{ Sku = 'EXCHANGEDESKLESS'; Plan = 'EXCHANGE_S_DESKLESS' }
+    ) {
+        $skuId = 'aaaaaaaa-0000-0000-0000-000000000001'
+        $planId = 'bbbbbbbb-0000-0000-0000-000000000001'
+        $suiteIncludes = $script:wdSkuData.SuiteIncludes
+        $entry = & (Get-Module SkuInventory) {
+            param($skuId, $planId, $sku, $plan, $suiteIncludes)
+            $names = Get-LoaPlanNameToStringIdMap -ServicePlanNames @($plan) -SuiteIncludes $suiteIncludes
+            Get-LoaUserLicenseOffTokenMap -AssignedLicenses @(@{ skuId = $skuId; disabledPlans = @($planId) }) `
+                -SkuIdToServicePlans @{ $skuId = @([PSCustomObject]@{ ServicePlanId = $planId; ServicePlanName = $plan }) } `
+                -PlanNameToStringId $names -SkuIdToPartNumber @{ $skuId = $sku } -SuiteIncludes $suiteIncludes
+        } $skuId $planId $Sku $Plan $suiteIncludes
+        $entry.Contains($Sku) | Should -BeTrue -Because 'the inventory must record the switched-off plan on its licence'
+        $seat = Invoke-WdSeat -Skus $Sku -MailboxBytes $null
+        $tenant = @{ SkuData = $script:wdSkuData; UserLicenseOffTokensMap = @{ $script:wdUpn = $entry }; UserDisabledPlansMap = @{} }
+        Get-LoaExchangeMailboxRight -Ctx $seat.Ctx -Tenant $tenant | Should -BeExactly 'Absent'
+        $tenant.UserLicenseOffTokensMap[$script:wdUpn] = @{}
+        Get-LoaExchangeMailboxRight -Ctx $seat.Ctx -Tenant $tenant | Should -BeExactly 'Entitled' -Because 'the control: the same licence with nothing switched off'
     }
 
     It 'reads a suite whose mailbox plan is off as Unknown when no per-licence map says on which licence' {
@@ -215,12 +279,37 @@ Describe 'Finding 24 -- the mailbox right is read per licence' {
 }
 
 Describe 'Finding 24 -- mailbox data on a licensed account without the mailbox right' {
-    It 'warns on an identity-only account with a 1 GB mailbox' {
-        $seat = Invoke-WdSeat
+    It 'warns on an account whose only license is listed without a mailbox plan (<Shape>)' -ForEach @(
+        @{ Shape = 'an empty per-licence entry'; NoMap = $false }
+        @{ Shape = 'no per-licence entry'; NoMap = $true }
+    ) {
+        $seat = Invoke-WdSeat -Skus 'EMS' -NoLicenseOffMap:$NoMap
         Assert-WdAdvisory -Seat $seat
         $seat.Card[0].Text | Should -Match "^Mailbox: 1 GB of data $($script:wdNoMailboxPlan)"
         $seat.Card[0].Text | Should -Not -Match 'OneDrive'
         $seat.Card[0].Text | Should -Not -Match 'hold'
+    }
+
+    It 'never says "no plan" for a license the catalogue only prices (<Shape>)' -ForEach @(
+        @{ Shape = 'an empty per-licence entry'; NoMap = $false }
+        @{ Shape = 'no per-licence entry'; NoMap = $true }
+    ) {
+        $seat = Invoke-WdSeat -Skus 'AAD_PREMIUM' -NoLicenseOffMap:$NoMap
+        Assert-WdAdvisory -Seat $seat
+        $seat.Card[0].Text | Should -Match '^Mailbox: 1 GB of data on an account whose Exchange Online mailbox right could not be established from its licenses\.'
+        $seat.Card[0].Text | Should -Not -Match 'no enabled Exchange Online mailbox plan'
+    }
+
+    It 'writes a mailbox under 1 MB as "under 1 MB", never as 0 MB' {
+        $seat = Invoke-WdSeat -Skus 'EMS' -MailboxBytes '300000'
+        $seat.Card.Count | Should -Be 1
+        $seat.Card[0].Text | Should -Match '^Mailbox: under 1 MB of data on an account'
+        $seat.Card[0].Text | Should -Not -Match '\b0 MB'
+    }
+
+    It 'stays silent without a per-licence entry when a held licence supplies the mailbox' {
+        (Invoke-WdSeat -Skus 'EXCHANGESTANDARD' -NoLicenseOffMap).From155.Count | Should -Be 0
+        (Invoke-WdSeat -Skus 'SPE_E3' -NoLicenseOffMap).From155.Count | Should -Be 0
     }
 
     It 'stays silent when a held licence supplies an enabled mailbox plan' {
@@ -281,6 +370,26 @@ Describe 'Finding 24 -- mailbox data on a licensed account without the mailbox r
         $seat.Card[0].Text | Should -Match '^OneDrive: 3 files'
     }
 
+    It 'asks to verify the mailbox type when it was not read, and says nothing of it when it was' {
+        $unread = Invoke-WdSeat -Skus 'EMS' -MailboxType ''
+        [string]::IsNullOrWhiteSpace([string]$unread.Ctx.MailboxType) | Should -BeTrue -Because 'the fixture must leave the type unread'
+        Assert-WdAdvisory -Seat $unread
+        $unread.Card[0].Text | Should -Match 'The mailbox type was not read, so verify that it is a user mailbox, because a shared, room or equipment mailbox needs no license\.'
+        (Invoke-WdSeat -Skus 'EMS').Card[0].Text | Should -Not -Match 'mailbox type'
+    }
+
+    It 'leaves the mailbox of a Teams Rooms account alone when its type was not read, and still checks OneDrive' {
+        # The mailbox may be a device's room mailbox, which needs no license; 125 already asks what the account is.
+        (Invoke-WdSeat -Skus 'Microsoft_Teams_Rooms_Pro' -MailboxType '').Card.Count | Should -Be 0
+        $withFiles = Invoke-WdSeat -Skus 'Microsoft_Teams_Rooms_Pro' -MailboxType '' -UsageRow (New-WdUsageRow -Bytes '2048' -Files '3')
+        $withFiles.Card.Count | Should -Be 1
+        $withFiles.Card[0].Text | Should -Match '^OneDrive: 3 files'
+        $withFiles.Card[0].Text | Should -Not -Match 'Mailbox'
+        # The controls: a read user mailbox on the same license warns, and so does an unread type without a Rooms license.
+        (Invoke-WdSeat -Skus 'Microsoft_Teams_Rooms_Pro').Card.Count | Should -Be 1
+        (Invoke-WdSeat -Skus 'EMS' -MailboxType '').Card.Count | Should -Be 1
+    }
+
     It 'asks to verify the host when the mailbox location was not read' {
         $seat = Invoke-WdSeat -Mutate { param($c) $c.MailboxLocation = 'Unknown' }
         Assert-WdAdvisory -Seat $seat
@@ -308,7 +417,7 @@ Describe 'Finding 24 -- mailbox data on a licensed account without the mailbox r
         @{ Label = 'disabled account'; Enabled = $false; UserType = 'Member' }
         @{ Label = 'guest'; Enabled = $true; UserType = 'Guest' }
     ) {
-        $seat = Invoke-WdSeat -Enabled $Enabled -UserType $UserType
+        $seat = Invoke-WdSeat -Skus 'EMS' -Enabled $Enabled -UserType $UserType
         $seat.Card.Count | Should -Be 1
         $seat.Card[0].Text | Should -Match $script:wdNoMailboxPlan
         $seat.Card[0].Tier | Should -Be 2
@@ -348,7 +457,6 @@ Describe 'Finding 24 -- OneDrive data on a licensed account without the OneDrive
         $seat.From155.Count | Should -Be 0
         $seat.Diagnostics.OneDriveCountUnmeasured | Should -BeOfType ([int])
         $seat.Diagnostics.OneDriveCountUnmeasured | Should -Be $Diag
-        @($seat.Recs | Where-Object { $_.Text -match 'empty' -and $_.Tag -eq $script:wdTag }).Count | Should -Be 0
     }
 
     It 'no usage row gives no warning and no diagnostic' {
@@ -411,7 +519,7 @@ Describe 'Finding 24 -- one card for an account with both stores affected' {
     It 'names the mailbox and OneDrive on a single card' {
         $seat = Invoke-WdSeat -UsageRow (New-WdUsageRow -Bytes '5368709120' -Files '1200')
         Assert-WdAdvisory -Seat $seat
-        $seat.Card[0].Text | Should -Match "^Mailbox: 1 GB of data $($script:wdNoMailboxPlan) OneDrive: 1200 files \(5 GB\) on an account whose OneDrive right could not be established from its licenses\."
+        $seat.Card[0].Text | Should -Match '^Mailbox: 1 GB of data on an account whose Exchange Online mailbox right could not be established from its licenses\. OneDrive: 1200 files \(5 GB\) on an account whose OneDrive right could not be established from its licenses\.'
     }
 
     It 'every sentence is capitalised, ends in a period and stays within 40 words' {
@@ -520,10 +628,36 @@ Describe 'Finding 24 -- the advisory moves no money and reaches no remediation p
             $name | Should -Not -Match '(?i)saving|EUR|tier|confidence|primary|category|cost' -Because "the advisory may add its own text and tag, never change '$name'"
         }
         $differing | Should -Contain 'Remediation Ineligible Tags'
-        @((Get-WdPlan -Rows @($with.Row)).Actions) | Should -Be @((Get-WdPlan -Rows @($without.Row)).Actions)
+        $controlActions = @((Get-WdPlan -Rows @($without.Row)).Actions)
+        $controlActions | Should -Not -BeNullOrEmpty -Because 'the control must reach a package, or the comparison proves nothing'
+        @((Get-WdPlan -Rows @($with.Row)).Actions) | Should -Be $controlActions
         $earner = Get-WinningRecommendation -Recommendations $with.Recs
         $earner.Tag | Should -Not -Be $script:wdTag
         $earner.Tag | Should -BeExactly (Get-WinningRecommendation -Recommendations $without.Recs).Tag
+    }
+}
+
+Describe 'Finding 24 -- what keeps the advisory out of the plan and off the row' {
+    It 'the ineligible mark alone keeps a tag that has an action out of every package' {
+        # WORKLOAD_DATA_RISK has no action of its own, so its absence from the plan would prove nothing about
+        # the mark. This takes a row whose earner does reach a package and lists that tag as ineligible.
+        $seat = Invoke-WdSeat -Skus 'SPE_E3' -LicenseOff @{ SPE_E3 = $script:wdExchangeOff } -Enabled $false -Without155
+        $earnerTag = (Get-WinningRecommendation -Recommendations $seat.Recs).Tag
+        @((Get-WdPlan -Rows @($seat.Row)).Actions) | Should -Not -BeNullOrEmpty
+        $marked = $seat.Row.PSObject.Copy()
+        $marked.'Remediation Ineligible Tags' = $earnerTag
+        @((Get-WdPlan -Rows @($marked)).Actions).Count | Should -Be 0
+    }
+
+    It 'names the row when its only companion is the archive storage note: both sit at 9999 and 155 is read first' {
+        # Disclosed in the PR: a row that read "Archive Storage" alone reads "Workload Data Risk" when both fire.
+        $order = @($script:wdScenarios | ForEach-Object { $_.Tag })
+        $order.IndexOf('UNLICENSED_DATA') | Should -BeGreaterThan -1
+        $order.IndexOf('STORAGE_WARNING') | Should -BeGreaterThan -1 -Because 'scenario 170 writes the archive storage note'
+        $order.IndexOf('UNLICENSED_DATA') | Should -BeLessThan $order.IndexOf('STORAGE_WARNING')
+        $advisory = [Recommendation]::new(); $advisory.Tag = $script:wdTag; $advisory.Category = 'Workload Data Risk'; $advisory.Priority = 9999; $advisory.Tier = 2
+        $archive = [Recommendation]::new(); $archive.Tag = 'ARCHIVE_STORAGE'; $archive.Category = 'Archive Storage'; $archive.Priority = 9999; $archive.Tier = 2
+        (Get-WinningRecommendation -Recommendations ([Recommendation[]]@($advisory, $archive))).Tag | Should -BeExactly $script:wdTag
     }
 }
 
@@ -538,6 +672,18 @@ Describe 'Finding 24 -- the tag has its own bucket on every surface' {
         @(Get-LoaNeverPrimaryWithPeersTags) | Should -Contain 'WORKLOAD_DATA_RISK' -Because 'its only priority is the deferred one, so it never names the row beside another card'
     }
 
+    It 'the dashboard tile and its subtitle cover the unestablished accounts they count, within 55 characters' {
+        $heatmap = Get-Content -LiteralPath (Join-Path $script:wdRoot 'postprocess\M365-Heatmap.ps1') -Raw -Encoding UTF8
+        $tile = [regex]::Match($heatmap, "Label='Workload Data Risk';\s+Desc='([^']*)'")
+        $tile.Success | Should -BeTrue
+        $subtitle = [regex]::Match($heatmap, "'Workload Data Risk'\s+= '([^']*)'")
+        $subtitle.Success | Should -BeTrue
+        foreach ($text in @($tile.Groups[1].Value, $subtitle.Groups[1].Value)) {
+            $text | Should -Match 'absent or not established'
+            $text.Length | Should -BeLessOrEqual 55
+        }
+    }
+
     It 'the summary counts a partly licensed account once under its own row, apart from the unlicensed row' {
         Import-Module "$script:wdRoot\modules\SummaryEngine.psm1" -Force
         $both = Invoke-WdSeat -UsageRow (New-WdUsageRow -Bytes '5368709120' -Files '1200')
@@ -549,6 +695,9 @@ Describe 'Finding 24 -- the tag has its own bucket on every surface' {
         $risk = @($summary | Where-Object { $_.Category -like 'Workload Data Risk*' })
         $risk.Count | Should -Be 1
         "$($risk[0].Users)" | Should -BeExactly '1'
+        # The counted account is one whose right could not be established: the label must not call that "no right".
+        $both.Card[0].Text | Should -Match 'could not be established'
+        $risk[0].Category | Should -Match 'absent or not established'
         $old = @($summary | Where-Object { $_.Category -like 'Unlicensed Data Risk*' })
         $old.Count | Should -Be 1
         "$($old[0].Users)" | Should -BeExactly '1'
@@ -556,7 +705,7 @@ Describe 'Finding 24 -- the tag has its own bucket on every surface' {
         New-Item -ItemType Directory -Path $folder -Force | Out-Null
         $text = Export-OptimizationSummaryText -UserRows $rows -SummaryRows $summary -SubscribedSkus @() -OutputFolder $folder -Timestamp '20261204_000000' -SkuInventoryData $inventory 6> $null
         $body = Get-Content -LiteralPath $text -Raw -Encoding UTF8
-        $body | Should -Match 'Workload data risk\s*: 1 '
+        $body | Should -Match 'Workload data risk\s*: 1 <- .*absent or not established'
         $body | Should -Match 'Unlicensed with data\s*: 1 '
     }
 }

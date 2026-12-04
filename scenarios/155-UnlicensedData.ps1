@@ -13,8 +13,8 @@
         # An account can hold a license and still lack the plan its mailbox or its OneDrive needs: an identity
         # license alone beside a mailbox, a standalone Exchange plan beside OneDrive files, a suite with that plan
         # switched off. ONE advisory names each affected store. It is Tier 2 on purpose: a Tier-1 card at EUR 0
-        # makes the row builder book the account's whole annual cost. Priority 9999 keeps it from winning the
-        # row, and the ineligible mark keeps it out of the remediation plan. No deletion advice and no countdown:
+        # makes the row builder book the account's whole annual cost. The never-primary list in TagDisplay keeps it from naming the
+        # row beside a real finding (priority 9999 alone would not), and the ineligible mark keeps it out of the remediation plan. No deletion advice and no countdown:
         # what happens to the data, and when, is not established here.
         if ($ctx.IsLicensed) {
             $parts155 = [System.Collections.Generic.List[string]]::new()
@@ -22,13 +22,18 @@
             # MAILBOX: positive measured size (activity alone never shows stored data), not confirmed outside
             # Exchange Online, and no license that both grants a mailbox and has its mailbox plan enabled.
             $mbSizeLic = $ctx.MailboxSizeMB
-            if (-not $mailboxExempt -and -not (Test-NoCloudMailbox -Ctx $ctx) -and $null -ne $mbSizeLic -and $mbSizeLic -gt 0) {
+            # The mailbox type was not read and the account holds a Teams Rooms license: the mailbox may be the
+            # room mailbox of a device, which needs no license, and 125 already asks what the account is.
+            $mbTypeUnread155 = [string]::IsNullOrWhiteSpace([string]$ctx.MailboxType)
+            $mbUnreadRoom155 = ($mbTypeUnread155 -and @($ctx.SkuList | Where-Object { Test-SkuIsTeamsRoomsLicense -Sku $_ }).Count -gt 0)
+            if (-not $mailboxExempt -and -not $mbUnreadRoom155 -and -not (Test-NoCloudMailbox -Ctx $ctx) -and $null -ne $mbSizeLic -and $mbSizeLic -gt 0) {
                 $mbRight155 = Get-LoaExchangeMailboxRight -Ctx $ctx -Tenant $tenant
                 if ($mbRight155 -ne 'Entitled') {
-                    $mbSizeLicText = if ([decimal]$mbSizeLic -ge 1024) { "$([math]::Round([decimal]$mbSizeLic / 1024, 1)) GB" } else { "$([int]$mbSizeLic) MB" }
+                    $mbSizeLicText = if ([decimal]$mbSizeLic -ge 1024) { "$([math]::Round([decimal]$mbSizeLic / 1024, 1)) GB" } elseif ([decimal]$mbSizeLic -lt 1) { 'under 1 MB' } else { "$([int][math]::Floor([decimal]$mbSizeLic)) MB" }
                     $mbTail155 = if ($mbRight155 -eq 'Absent') { 'whose licenses include no enabled Exchange Online mailbox plan' } else { 'whose Exchange Online mailbox right could not be established from its licenses' }
                     $parts155.Add("Mailbox: $mbSizeLicText of data on an account $mbTail155.")
                     if ("$($ctx.MailboxLocation)" -ne 'Cloud') { $parts155.Add('Where the mailbox is hosted was not read, so verify that it is an Exchange Online mailbox.') }
+                    if ($mbTypeUnread155) { $parts155.Add('The mailbox type was not read, so verify that it is a user mailbox, because a shared, room or equipment mailbox needs no license.') }
                     # A hold is named only on affirmative evidence; every other marker is worded as a marker.
                     $holdWording155 = Get-LoaHoldWording -Ctx $ctx
                     if ($null -ne $holdWording155) { $parts155.Add("The mailbox $($holdWording155.Predicate).") }
@@ -40,7 +45,7 @@
             $odEvidence155 = Get-LoaWorkloadOneDriveEvidence -Ctx $ctx
             if ($odEvidence155.Kind -ne 'None' -or $odEvidence155.CountUnmeasured) {
                 $odFlatOff155 = if ($tenant -and $tenant.ContainsKey('UserDisabledPlansMap') -and $tenant.UserDisabledPlansMap -and
-                                    $tenant.UserDisabledPlansMap.ContainsKey($ctx.UPN)) { $tenant.UserDisabledPlansMap[$ctx.UPN] } else { $null }
+                                    -not [string]::IsNullOrWhiteSpace([string]$ctx.UPN) -and $tenant.UserDisabledPlansMap.ContainsKey($ctx.UPN)) { $tenant.UserDisabledPlansMap[$ctx.UPN] } else { $null }
                 $odSupplier155 = Get-LoaOneDriveSupplier -SkuList ([string[]]@($ctx.SkuList)) -SkuData $tenant.SkuData -DisabledPlans $odFlatOff155 -LicenseOffTokens (Get-LoaUserLicenseOffEntry -Ctx $ctx -Tenant $tenant)
                 if ($odSupplier155.State -ne 'Entitled') {
                     if ($odEvidence155.Kind -eq 'None') {

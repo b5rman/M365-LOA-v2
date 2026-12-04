@@ -585,7 +585,7 @@ $tileDefs = @(
     [PSCustomObject]@{ Label='Mailbox Storage Warning'; Desc='Mailbox near capacity limit';     CatKey='mailbox.storage';                  TagKey=@('MAILBOX_STORAGE');        Color='#ff9f80'; Tier=3 }
     [PSCustomObject]@{ Label='Archive Storage Warning'; Desc='Measured archive capacity and entitlement review'; CatKey='archive.storage'; TagKey=@('ARCHIVE_STORAGE'); Color='#ff9f80'; Tier=3 }
     [PSCustomObject]@{ Label='Unlicensed With Data';   Desc='No license but has mailbox data';  CatKey='^unlicensed.data.risk$|^inactive.mailbox$'; TagKey=@('UNLICENSED_DATA','UNLICENSED_OD_DATA','INACTIVE_MAILBOX_FREE'); Color='#ff9f80'; Tier=3 }
-    [PSCustomObject]@{ Label='Workload Data Risk';     Desc='Licensed, no right to keep stored data'; CatKey='^workload.data.risk$'; TagKey=@('WORKLOAD_DATA_RISK'); Color='#ffb899'; Tier=3 }
+    [PSCustomObject]@{ Label='Workload Data Risk';     Desc='Licensed, data right absent or not established'; CatKey='^workload.data.risk$'; TagKey=@('WORKLOAD_DATA_RISK'); Color='#ffb899'; Tier=3 }
     [PSCustomObject]@{ Label='Free License Overlap';    Desc='Self-service trial or free license'; CatKey='^viral.cleanup$';                 TagKey=@('VIRAL_CLEANUP');          Color='#ff9f80'; Tier=3 }
     [PSCustomObject]@{ Label='Windows License Review';  Desc='Windows E3/E5 with no activation';    CatKey='^windows.license.waste$';      TagKey=@('WINDOWS_WASTE');          Color='#ff9f80'; Tier=3 }
 )
@@ -718,7 +718,7 @@ $_autoTileDesc = @{
     'SharePoint Underutilization'      = 'E3/E5 user, zero SharePoint activity'
     'Stale App Activation'             = 'App activated long ago, zero usage'
     'Unlicensed Data Risk'             = 'Unlicensed user with mailbox or OneDrive data'
-    'Workload Data Risk'               = 'Licensed account without the right to its stored data'
+    'Workload Data Risk'               = 'Licensed, data right absent or not established'
     'Usage Observation'                = 'Per-workload usage observation'
     'Teams Standalone Shelfware'       = 'Standalone Teams SKU, zero Teams usage'
     'Duplicate Person Review'          = 'Display name matches another licensed user'

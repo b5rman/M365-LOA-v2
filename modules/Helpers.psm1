@@ -10838,16 +10838,23 @@ function Get-LoaExchangeMailboxRight {
         account-wide and is left as it is (170, 210 and 280 read it): it reads a standalone
         Exchange plan as entitled even with its own plan switched off, because a held part
         number always stays in the effective set.
-          Entitled -- ONE licence both grants a mailbox (Test-SkuGrantsMailbox) and has a mailbox
-                      plan live on its own slice and not in its own switched-off set. A second
+          Entitled -- ONE licence gives a mailbox (Get-SkuMailboxGrant 'Yes'), has a mailbox plan
+                      live on its own slice and has no mailbox plan in its own switched-off set,
+                      under either spelling (EXCHANGESTANDARD or EXCHANGE_S_STANDARD). A second
                       licence with a live plan counts, whatever is off on the first.
-          Absent   -- every held licence is understood and none gives a mailbox. The archive
-                      add-ons give no primary mailbox.
-          Unknown  -- no licence is Entitled and something cannot be placed: no catalogue, a
-                      licence the catalogue holds no data about, or plans switched off without
-                      the per-licence map that says on which licence.
+          Absent   -- every held licence is DETERMINED: the catalogue shows it carries no mailbox
+                      plan (Get-SkuMailboxGrant 'No': a suite row or capability profile without
+                      one), or its own mailbox plan is switched off on it. A price row or a
+                      "free" classification alone determines nothing. The archive add-ons give
+                      no primary mailbox.
+          Unknown  -- no licence is Entitled and something is not determined: no catalogue, a
+                      licence whose contents the catalogue does not list, a mailbox licence whose
+                      plan is under a spelling this function does not know and is not switched
+                      off, or plans switched off without the per-licence map that says on which
+                      licence.
         Without a per-licence entry (nothing switched off, or an inventory from before the map)
-        the account-wide flag is the reading, as every other caller keeps its flat reading.
+        the account-wide flag is the reading, except when the flat switched-off set carries a
+        mailbox plan: then nothing says which licence lost it, and the answer is Unknown.
         Never throws.
     #>
     param(
@@ -10858,7 +10865,11 @@ function Get-LoaExchangeMailboxRight {
     $skuData = if ($Tenant.Contains('SkuData')) { $Tenant['SkuData'] } else { $null }
     if (-not ($skuData -is [System.Collections.IDictionary])) { return 'Unknown' }
     $mailboxTokens = @('EXCHANGESTANDARD', 'EXCHANGEENTERPRISE', 'EXCHANGEDESKLESS', 'EXCHANGE_S_DESKLESS')
+    # The service-plan spelling of a mailbox plan, as a tenant reports it (EXCHANGE_S_STANDARD_GOV included).
+    # EXCHANGE_S_FOUNDATION and EXCHANGE_S_ARCHIVE are not mailbox plans.
+    $mailboxPlanNamePattern = '^EXCHANGE_S_(STANDARD|ENTERPRISE|DESKLESS)'
     $archiveOnlySkus = @('EXCHANGEARCHIVE', 'EXCHANGEARCHIVE_ADDON')
+    $isMailboxPlan = { param($name) ($mailboxTokens -contains "$name") -or ("$name" -match $mailboxPlanNamePattern) }
     $entry = Get-LoaUserLicenseOffEntry -Ctx $Ctx -Tenant $Tenant
     $unknown = $false
     $grants = $false
@@ -10866,21 +10877,29 @@ function Get-LoaExchangeMailboxRight {
         if ([string]::IsNullOrWhiteSpace([string]$held)) { continue }
         $sku = "$held".Trim()
         if ($archiveOnlySkus -contains $sku) { continue }
-        if (-not (Test-SkuGrantsMailbox -Sku $sku -SkuData $skuData)) {
-            if (-not (Test-SkuUnderstood -Sku $sku -SkuData $skuData) -and -not (Test-SkuRecognisedFree -Sku $sku -SkuData $skuData)) { $unknown = $true }
-            continue
-        }
+        $grant = Get-SkuMailboxGrant -Sku $sku -SkuData $skuData
+        if ($grant -eq 'No') { continue }
+        if ($grant -ne 'Yes') { $unknown = $true; continue }
         $grants = $true
         if ($null -eq $entry) { continue }
-        $slice = Get-LoaLicenseEffectiveSet -Ctx $Ctx -Tenant $Tenant -Sku $sku -SkuData $skuData
         $off = if ($entry.Contains($sku)) { @($entry[$sku]) } else { @() }
+        if (@($off | Where-Object { & $isMailboxPlan $_ }).Count -gt 0) { continue }
+        $slice = Get-LoaLicenseEffectiveSet -Ctx $Ctx -Tenant $Tenant -Sku $sku -SkuData $skuData
         foreach ($token in $mailboxTokens) {
-            if ($null -ne $slice -and $slice.Contains($token) -and $off -notcontains $token) { return 'Entitled' }
+            if ($null -ne $slice -and $slice.Contains($token)) { return 'Entitled' }
         }
+        # A mailbox licence with nothing of its own mailbox plan switched off, whose plan is not under a known token.
+        $unknown = $true
     }
     if ($null -eq $entry -and $grants) {
+        $upn = [string]$Ctx.UPN
+        $flatOff = if (-not [string]::IsNullOrWhiteSpace($upn) -and $Tenant.Contains('UserDisabledPlansMap') -and
+                       ($Tenant['UserDisabledPlansMap'] -is [System.Collections.IDictionary]) -and
+                       $Tenant['UserDisabledPlansMap'].Contains($upn)) { @($Tenant['UserDisabledPlansMap'][$upn]) } else { @() }
+        # A mailbox plan is off somewhere and no map says on which licence: the account-wide flag can be
+        # carried by another licence's calendar-only token, so it settles nothing here.
+        if (@($flatOff | Where-Object { & $isMailboxPlan $_ }).Count -gt 0) { return 'Unknown' }
         if ($Ctx.HasExchangeEntitlement) { return 'Entitled' }
-        # A granting licence whose mailbox plan the flat set took away, and no map to say on which licence.
         return 'Unknown'
     }
     if ($unknown) { return 'Unknown' }

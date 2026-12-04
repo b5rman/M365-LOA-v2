@@ -1721,7 +1721,7 @@ function Build-ExecutiveSummary {
     & $addRow "Risk" "Viral/Exploratory SKU Alongside Paid Suite" (& $tagCount @('VIRAL_CLEANUP')) "" ""
     & $addRow "Risk" "Room/Equipment on Premium Suite" (& $tagCount @('ROOM_EQUIPMENT')) "" ""
     & $addRow "Risk" "Unlicensed Data Risk (orphaned mailbox/OneDrive)" (& $tagCount @('UNLICENSED_DATA','UNLICENSED_OD_DATA','INACTIVE_MAILBOX_FREE')) "" ""
-    & $addRow "Risk" "Workload Data Risk (licensed, no right to keep mailbox/OneDrive data)" (& $tagCount @('WORKLOAD_DATA_RISK')) "" ""
+    & $addRow "Risk" "Workload Data Risk (licensed, right to keep mailbox/OneDrive data absent or not established)" (& $tagCount @('WORKLOAD_DATA_RISK')) "" ""
 
     # -- Admin/Compliance --
     # Tag-based: 110's tags survive whatever category override the rec carries (e.g.
@@ -2830,7 +2830,7 @@ function Export-OptimizationSummaryText {
     [void]$sb.AppendLine("  Archive storage warnings     : $archiveStorageWarn <- measured archive capacity and entitlement review")
     [void]$sb.AppendLine("  OneDrive storage warnings    : $oneDriveStorageWarn <- Business/E1 OneDrive approaching 1 TB limit")
     [void]$sb.AppendLine("  Unlicensed with data         : $unlicensedWithData <- unlicensed user with mailbox/OneDrive data at risk of deletion")
-    [void]$sb.AppendLine("  Workload data risk           : $workloadDataRisk <- licensed account without the license right to keep its mailbox/OneDrive data")
+    [void]$sb.AppendLine("  Workload data risk           : $workloadDataRisk <- licensed account whose license right to keep its mailbox/OneDrive data is absent or not established")
     [void]$sb.AppendLine("  Seeded Visio overlap          : $seededVisioOverlap <- Visio Plan 1 redundant with built-in Visio web app in E3/E5")
     [void]$sb.AppendLine("  E5 data hoarder               : $e5DataHoarder <- expensive license retained needlessly for litigation hold (free Inactive Mailbox)")
     [void]$sb.AppendLine("  Inactive hold (cheap SKU)    : $inactiveHold <- cheaper license on held mailbox; review whether account deletion would trigger free Inactive Mailbox conversion")

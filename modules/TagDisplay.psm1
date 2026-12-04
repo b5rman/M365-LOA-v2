@@ -238,7 +238,7 @@ function Get-LoaTagDisplay {
         'POWER_APPS_REVIEW'='gold'
         # 125's guest-typed room classification card: Savings 0, a review, the same colour.
         'GUEST_ROOM_REVIEW'='gold'
-        'WORKLOAD_DATA_RISK'='teal'
+        'WORKLOAD_DATA_RISK'='gold'
         'USAGE_OBSERVATION'='gold'; 'NO_APP_CLIENT'='gold'; 'WEB_MOBILE_ONLY'='gold'
         'LOW_EXCHANGE'='gold'; 'LOW_TEAMS'='gold'; 'EXTERNAL_SHARING'='gold'
         'DUPLICATE_PERSON'='gold'

@@ -1344,7 +1344,7 @@ if ($scenarioErrorTotal -gt 0) {
 # account whose OneDrive file count was not reported got no warning from the count, and a shared or resource
 # mailbox was warned about its OneDrive only (its mailbox needs no license).
 $workloadDataDiagnostics = Get-LoaWorkloadDataDiagnostic
-Write-Log "Workload data warnings: $($workloadDataDiagnostics.OneDriveCountUnmeasured) licensed account(s) had no OneDrive file count reported and no stored size above the warning threshold, so no OneDrive warning was written for them; $($workloadDataDiagnostics.SharedResourceOneDriveWarnings) unlicensed shared or resource mailbox account(s) were warned about OneDrive data only."
+Write-Log "Workload data warnings: $($workloadDataDiagnostics.OneDriveCountUnmeasured) licensed account(s) without an established OneDrive right had no OneDrive file count reported and no stored size above the warning threshold, so no OneDrive warning was written for them; $($workloadDataDiagnostics.SharedResourceOneDriveWarnings) unlicensed shared or resource mailbox account(s) were warned about OneDrive data only."
 # Catastrophic-failure guard: if EVERY user threw (e.g. a renamed Build-UserContext
 # param or a missing UserContext property), the per-user catch would silently swallow
 # all of them and we would write an empty report. Abort loudly instead.
