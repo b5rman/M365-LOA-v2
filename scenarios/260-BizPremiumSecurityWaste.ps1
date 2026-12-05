@@ -38,9 +38,10 @@
         if (@($ctx.SkuList | Where-Object { $_ -in $standaloneSecurityAddOns }).Count -gt 0) { return $null }
 
         # 070-DuplicateDetection (Priority 70, runs first) puts a licence forward for removal when another held licence already covers it -- Business Premium beside the Business Premium
-        # donation licence -- and stamps it. A Standard downgrade of a licence on its way out is void advice. 090's no-Teams card on that licence used to hold this one back on a seat with
-        # no Teams use; 090 now stands down on the same stamp, so this card reads it itself. SKU-PRECISE, a claim whatever it books.
-        if (Test-SkuClaimedByPrior -PriorResults $priorResults -Tags @('DUPLICATE', 'DUPLICATE_REVIEW') -Sku $userBizPrem) { return $null }
+        # donation licence -- and stamps it. A Standard downgrade of a licence on its way out is void advice, whether or not the account uses Teams (without Teams use 090's no-Teams card
+        # used to hold this one back, until 090 stood down on the same stamp). SKU-PRECISE, and a claim whatever it books: 070 stamps only a licence it advises removing.
+        # THE DOWNGRADE ONLY, read at the base card's gate below: the Defender Suite and Purview Suite findings are about add-ons this stamp does not name, and still report.
+        $baseRemoved260 = Test-SkuClaimedByPrior -PriorResults $priorResults -Tags @('DUPLICATE', 'DUPLICATE_REVIEW') -Sku $userBizPrem
 
         # Suppress if already flagged. EXO_ONLY_DOWNGRADE (256, Priority 256, runs before this
         # scenario's Priority 260) added 2026-07-05: an email-only Business Premium user was
@@ -486,7 +487,7 @@
         # keeps the card at Savings 0 / Review: the figure is decided HERE, before the sentence
         # that quotes it, so the voice and the booking agree (the zero-fork rule). The money
         # sentence then carries no label the euro badge matches.
-        if ($netAnnualSave -gt 0 -and -not $needsArchiving260) {
+        if ($netAnnualSave -gt 0 -and -not $needsArchiving260 -and -not $baseRemoved260) {
             $archiveHedged260 = ($holdUnverified260 -or $archiveSizeOpen260)
             $archiveNote260 = if ($holdUnverified260) {
                 " Hold and archive state could not be verified this run (Exchange Online mailbox data is not available for this account). Before downgrading, check other holds and retention policies, and confirm the mailbox has no litigation hold, no auto-expanding archive and no archive of 50 GB or more, since $stdName260 supports none of these."

@@ -558,14 +558,41 @@ Describe 'P4 -- 090 stands down beside 070''s removal claim on the suite it woul
         @(Invoke-DcpScenario -File '090-TeamsUnbundling.ps1' -Seat $seat -Prior $prior).Count | Should -Be $Cards
     }
 
-    It 'Business Premium beside the Business Premium donation license: 070 removes the SPB, and neither 090 nor 260 books on it' {
-        $run = Invoke-DcpSet -Seat (New-DcpSeat -Skus @('SPB', 'Microsoft_365_Business_Premium_Donation_(Non_Profit_Pricing)') @script:dcpP4Seat)
+    It 'Business Premium beside the Business Premium donation license, <Teams> Teams use: 070 removes the SPB, and neither 090 nor 260''s downgrade books on it' -ForEach @(
+        @{ Teams = 'without'; NoTeams = $true }
+        @{ Teams = 'with'; NoTeams = $false }
+    ) {
+        $run = Invoke-DcpSet -Seat (New-DcpSeat -Skus @('SPB', 'Microsoft_365_Business_Premium_Donation_(Non_Profit_Pricing)') -Mailbox UserMailbox -Active -NoTeams:$NoTeams)
         $card070 = @(Get-DcpCards $run 'DUPLICATE')[0]
         Assert-DcpSaving -Rec $card070 -Amount 229.20d -Where 'SPB beside the donation license'
         @(Get-DcpFlagged $card070) | Should -Contain 'SPB'
         @(Get-DcpCards $run 'TEAMS_UNBUNDLING').Count | Should -Be 0
         @(Get-DcpCards $run 'BIZ_PREMIUM_WASTE').Count | Should -Be 0 -Because 'a Standard downgrade of the removed Business Premium is void'
         Assert-DcpRowMoney $run.Row 229.20d 'SPB beside the donation license'
+    }
+
+    It 'the same pair with Purview Suite for Business and nothing deployed, <Teams> Teams use: the downgrade is withheld and the unused add-on is still booked' -ForEach @(
+        @{ Teams = 'without'; NoTeams = $true }
+        @{ Teams = 'with'; NoTeams = $false }
+    ) {
+        $seat = New-DcpSeat -Skus @('SPB', 'Microsoft_365_Business_Premium_Donation_(Non_Profit_Pricing)', 'M365_PURVIEW_SUITE_BUSINESS') -Mailbox UserMailbox -Active -NoTeams:$NoTeams
+        $seat.Tenant.ComplianceData = @{ Loaded = $true; HasAnyPurviewConfig = $false; DlpPoliciesLoaded = $true; SensitivityLabelsLoaded = $true; RetentionPoliciesLoaded = $true }
+        $run = Invoke-DcpSet -Seat $seat
+        @(Get-DcpFlagged (@(Get-DcpCards $run 'DUPLICATE')[0])) | Should -Contain 'SPB'
+        @(Get-DcpCards $run 'BIZ_PREMIUM_WASTE').Count | Should -Be 0
+        $purview = @(Get-DcpCards $run 'BIZ_PURVIEW_WASTE')
+        $purview.Count | Should -Be 1
+        $yearly = [math]::Round([decimal](Get-SkuMonthlyPrice 'M365_PURVIEW_SUITE_BUSINESS') * 12, 2)
+        $yearly | Should -BeGreaterThan 0
+        Assert-DcpSaving -Rec $purview[0] -Amount ([decimal]$yearly) -Where 'the unused Purview Suite beside the removed Business Premium'
+    }
+
+    It 'the same pair with Defender Suite for Business: its note, which books nothing, still reports' {
+        $run = Invoke-DcpSet -Seat (New-DcpSeat -Skus @('SPB', 'Microsoft_365_Business_Premium_Donation_(Non_Profit_Pricing)', 'M365_DEFENDER_SUITE_BUSINESS') @script:dcpP4Seat)
+        $notes = @(Get-DcpCards $run 'BIZ_PREMIUM_WASTE')
+        $notes.Count | Should -Be 1
+        $notes[0].Savings | Should -Be 0
+        $notes[0].Text | Should -BeLike '*Defender Suite for Business*'
     }
 
     It '260''s own Evaluate on a Business Premium seat beside a <Tag> card stamping <Flagged> at <Savings>: <Cards> card(s)' -ForEach @(
@@ -576,14 +603,34 @@ Describe 'P4 -- 090 stands down beside 070''s removal claim on the suite it woul
     ) {
         $seat = New-DcpSeat -Skus @('SPB') @script:dcpP4Seat
         $prior = @{ $Tag = New-DcpPrior -Tag $Tag -Savings ([decimal]::Parse($Savings, [cultureinfo]::InvariantCulture)) -Flagged @($Flagged) }
-        @(Invoke-DcpScenario -File '260-BizPremiumSecurityWaste.ps1' -Seat $seat -Prior $prior).Count | Should -Be $Cards
+        $found = @(Invoke-DcpScenario -File '260-BizPremiumSecurityWaste.ps1' -Seat $seat -Prior $prior | Where-Object { $_ })
+        $found.Count | Should -Be $Cards
+        if ($Cards) { $found[0].Savings | Should -BeGreaterThan 0 }
     }
 
-    It 'Office 365 E3 beside Office 365 E5 with EMS E3 and Windows E3: 185, which 090''s swap used to hold back, nets the removed E3 and books no consolidation' {
+    It 'Office 365 E3 beside Office 365 E5 with EMS E3 and Windows E3: 185 takes the removed E3 out of its stack, says so, and books nothing' {
         $run = Invoke-DcpSet -Seat (New-DcpSeat -Skus @('ENTERPRISEPACK', 'ENTERPRISEPREMIUM', 'EMS', 'WIN10_PRO_ENT_SUB') @script:dcpP4Seat)
         @(Get-DcpFlagged (@(Get-DcpCards $run 'DUPLICATE')[0])) | Should -Contain 'ENTERPRISEPACK'
         @(Get-DcpCards $run 'TEAMS_UNBUNDLING').Count | Should -Be 0
-        @(Get-DcpCards $run 'BUNDLE' | Where-Object { $_.Savings -gt 0 }).Count | Should -Be 0
+        $bundle = @(Get-DcpCards $run 'BUNDLE')
+        $bundle.Count | Should -Be 1
+        $bundle[0].Savings | Should -Be 0
+        $bundle[0].Text | Should -BeLike '*The figures here exclude Office 365 E3, whose cost is already carried*'
+    }
+
+    It '(control) the E3 stack without Office 365 E5, on an account that uses Teams: 185 books the consolidation' {
+        $run = Invoke-DcpSet -Seat (New-DcpSeat -Skus @('ENTERPRISEPACK', 'EMS', 'WIN10_PRO_ENT_SUB') -Mailbox UserMailbox -Active)
+        Assert-DcpSaving -Rec (@(Get-DcpCards $run 'BUNDLE')[0]) -Amount 69.12d -Where 'the whole E3 stack'
+    }
+
+    It 'Office 365 E5 without audio conferencing listed before Office 365 E5, with EMS E5 and Windows E5: 090 books nothing and 185 consolidates the stack that stays' {
+        $run = Invoke-DcpSet -Seat (New-DcpSeat -Skus @('ENTERPRISEPREMIUM_NOPSTNCONF', 'ENTERPRISEPREMIUM', 'EMSPREMIUM', 'WIN10_VDA_E5') @script:dcpP4Seat)
+        @(Get-DcpFlagged (@(Get-DcpCards $run 'DUPLICATE')[0])) | Should -Be @('ENTERPRISEPREMIUM_NOPSTNCONF')
+        @(Get-DcpCards $run 'TEAMS_UNBUNDLING').Count | Should -Be 0
+        $bundle = @(Get-DcpCards $run 'BUNDLE')[0]
+        Assert-DcpSaving -Rec $bundle -Amount 148.56d -Where 'the stack that stays'
+        @(Get-DcpFlagged $bundle) | Should -Contain 'ENTERPRISEPREMIUM'
+        @(Get-DcpFlagged $bundle) | Should -Not -Contain 'ENTERPRISEPREMIUM_NOPSTNCONF'
     }
 
     It '(released reader) legacy mail protocols only, E3 beside E5: with the swap of the removed E3 gone, 130 books its route net of the E3, and the row stays under the account''s cost' {
@@ -595,6 +642,18 @@ Describe 'P4 -- 090 stands down beside 070''s removal claim on the suite it woul
         Assert-DcpSaving -Rec (@(Get-DcpCards $run 'LEGACY_SERVICE')[0]) -Amount 690.48d -Where 'the E5 moved to an Exchange plan'
         Assert-DcpRowMoney $run.Row 1166.52d 'legacy-only E3 beside E5'
         [decimal]$run.Seat.Ctx.AnnualCost | Should -Be 1208.52d
+    }
+
+    It '(released reader) legacy mail protocols only, E5 beside E5 with Calling Minutes: 130 is live at 0 and says the removal covers the difference' {
+        $seat = New-DcpSeat -Skus @('SPE_E5', 'SPE_E5_CALLINGMINUTES') @script:dcpP4Seat
+        $seat.Ctx.EmailApp = [pscustomobject]@{ 'POP3 App' = 'True' }
+        $run = Invoke-DcpSet -Seat $seat
+        @(Get-DcpCards $run 'TEAMS_UNBUNDLING').Count | Should -Be 0
+        $legacy = @(Get-DcpCards $run 'LEGACY_SERVICE')
+        $legacy.Count | Should -Be 1
+        $legacy[0].Savings | Should -Be 0
+        $legacy[0].Text | Should -BeLike '*already put forward by a separate assessment and covers the whole difference, so no savings are counted here.*'
+        Assert-DcpRowMoney $run.Row 732.48d 'legacy-only E5 beside E5 with Calling Minutes'
     }
 
     It '(known limit) Microsoft 365 E3 listed before E5: 070 removes the E3, 090 read the E3 and so proposes no swap of the E5 that stays' {
