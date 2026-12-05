@@ -1143,9 +1143,23 @@ Describe 'Exchange DLP from the collector to the remediation plan' {
                 # Exchange on one named recipient, with no All entry at all.
                 if ($Read -eq 'exchange-some') { $raw.ExchangeLocation.Clear(); [void]$raw.ExchangeLocation.Add('other@test.invalid') }
                 # SharePoint or OneDrive on All, as the same object entry.
-                if ($Read -in 'sp-all', 'od-all') { $raw.ExchangeLocation.Clear() }
+                if ($Read -eq 'sp-all' -or $Read -like 'od-*') { $raw.ExchangeLocation.Clear() }
                 if ($Read -in 'sp-all', 'sender-sp') { $raw | Add-Member -NotePropertyName SharePointLocation -NotePropertyValue ([System.Collections.ArrayList]@($all)) }
-                if ($Read -eq 'od-all') { $raw | Add-Member -NotePropertyName OneDriveLocation -NotePropertyValue ([System.Collections.ArrayList]@($all)) }
+                # A OneDrive All entry can still be narrowed to named accounts or groups: the selectors say so.
+                if ($Read -like 'od-*') {
+                    $raw | Add-Member -NotePropertyName OneDriveLocation -NotePropertyValue ([System.Collections.ArrayList]@($all))
+                    foreach ($name in 'OneDriveSharedBy', 'OneDriveSharedByMemberOf', 'ExceptIfOneDriveSharedBy',
+                                      'ExceptIfOneDriveSharedByMemberOf', 'OneDriveAdaptiveScopes', 'OneDriveAdaptiveScopesException') {
+                        $raw | Add-Member -NotePropertyName $name -NotePropertyValue ([System.Collections.ArrayList]@())
+                    }
+                    $narrowed = @{ 'od-shared-by' = 'OneDriveSharedBy'; 'od-shared-by-me' = 'OneDriveSharedBy'
+                        'od-shared-group' = 'OneDriveSharedByMemberOf'; 'od-except' = 'ExceptIfOneDriveSharedBy'
+                        'od-except-group' = 'ExceptIfOneDriveSharedByMemberOf'; 'od-adaptive' = 'OneDriveAdaptiveScopes'
+                        'od-adaptive-except' = 'OneDriveAdaptiveScopesException' }[$Read]
+                    if ($narrowed) { [void]$raw.$narrowed.Add($(if ($Read -eq 'od-shared-by-me') { $Upn } else { 'other@test.invalid' })) }
+                    if ($Read -eq 'od-no-selector') { $raw.PSObject.Properties.Remove('OneDriveSharedBy') }
+                    if ($Read -eq 'od-two-entries') { [void]$raw.OneDriveLocation.Add('other@test.invalid') }
+                }
                 $accountId = 'u-1'
                 $memberId = if ($Read -eq 'group-other') { 'u-2' } else { 'u-1' }
                 Mock Get-MgOrganization { [pscustomobject]@{ VerifiedDomains = @([pscustomobject]@{ Name = 'contoso.onmicrosoft.com'; IsInitial = $true }) } }
@@ -1254,6 +1268,15 @@ Describe 'Exchange DLP from the collector to the remediation plan' {
         @{ Read = 'no-selector';       Wide = $false; Named = '' }
         @{ Read = 'two-entries';       Wide = $false; Named = '' }
         @{ Read = 'exchange-some';     Wide = $false; Named = '' }
+        @{ Read = 'od-shared-by';     Wide = $false; Named = '' }
+        @{ Read = 'od-shared-by-me';  Wide = $false; Named = '' }
+        @{ Read = 'od-shared-group';  Wide = $false; Named = '' }
+        @{ Read = 'od-except';        Wide = $false; Named = '' }
+        @{ Read = 'od-except-group';  Wide = $false; Named = '' }
+        @{ Read = 'od-adaptive';      Wide = $false; Named = '' }
+        @{ Read = 'od-adaptive-except'; Wide = $false; Named = '' }
+        @{ Read = 'od-no-selector';   Wide = $false; Named = '' }
+        @{ Read = 'od-two-entries';   Wide = $false; Named = '' }
     ) {
         $posture = script:Get-CollectedPosture $Read
         $posture.DlpPolicyCount | Should -Be 1
@@ -1266,7 +1289,8 @@ Describe 'Exchange DLP from the collector to the remediation plan' {
         @{ Read = 'sp-all';            Tags = 'PURVIEW_DLP_OVERLAP' }
         @{ Read = 'od-all';            Tags = 'PURVIEW_DLP_OVERLAP' }
         @{ Read = 'sender-sp';         Tags = 'PURVIEW_DLP_OVERLAP' }
-        # The account is shown to be outside the narrowed policy: it is reported as not found.
+        # The account is shown to be outside the narrowed policy, or the policy names another recipient and
+        # no All entry: it is reported as not found.
         @{ Read = 'group-other';       Tags = 'PURVIEW_DLP_EXCLUDED' }
         @{ Read = 'except-group-self'; Tags = 'PURVIEW_DLP_EXCLUDED' }
         @{ Read = 'exchange-some';     Tags = 'PURVIEW_DLP_EXCLUDED' }
@@ -1278,10 +1302,30 @@ Describe 'Exchange DLP from the collector to the remediation plan' {
         @{ Read = 'adaptive-except';   Tags = '' }
         @{ Read = 'no-selector';       Tags = '' }
         @{ Read = 'two-entries';       Tags = '' }
+        # A narrowed OneDrive All is not resolved per account: it may cover this one.
+        @{ Read = 'od-shared-by';     Tags = '' }
+        @{ Read = 'od-shared-by-me';  Tags = '' }
+        @{ Read = 'od-shared-group';  Tags = '' }
+        @{ Read = 'od-except';        Tags = '' }
+        @{ Read = 'od-except-group';  Tags = '' }
+        @{ Read = 'od-adaptive';      Tags = '' }
+        @{ Read = 'od-adaptive-except'; Tags = '' }
+        @{ Read = 'od-no-selector';   Tags = '' }
+        @{ Read = 'od-two-entries';   Tags = '' }
     ) {
         $cards = @(script:Get-Collected285 (script:Get-CollectedPosture $Read))
         (@($cards | ForEach-Object Tag) -join ',') | Should -BeExactly $Tags
         foreach ($card in $cards) { $card.Savings | Should -Be 0; $card.Confidence | Should -Be 'Review' }
+    }
+    It '285 reads a narrowed OneDrive All as possibly covering the account only while the policy is on (<Mode>)' -ForEach @(
+        @{ Mode = 'Enable';                   Reach = $true }
+        @{ Mode = 'TestWithoutNotifications'; Reach = $true }
+        @{ Mode = 'Disable';                  Reach = $false }
+        @{ Mode = 'PendingDeletion';          Reach = $false }
+    ) {
+        $policy = [pscustomobject]@{ Name = 'Synthetic policy'; Mode = $Mode; OneDriveLocation = @('All'); ExchangeLocation = @() }
+        $tenant = script:New-DlpTenant -Compliance @{ DlpPolicies = @($policy) }
+        Test-LoaDlpAllMayReach -Ctx (script:New-DlpCtx) -Tenant $tenant | Should -Be $Reach
     }
     It '285 names only the workload that is tenant-wide beside a narrowed Exchange policy' {
         $text = (script:Get-Collected285 (script:Get-CollectedPosture 'sender-sp'))[0].Text

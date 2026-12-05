@@ -223,7 +223,10 @@ function Get-CompliancePosture {
                 TeamsLocation, EndpointDlpLocation, ThirdPartyAppDlpLocation,
                 ExchangeSender, ExchangeSenderException,
                 ExchangeSenderMemberOf, ExchangeSenderMemberOfException,
-                ExchangeAdaptiveScopes, ExchangeAdaptiveScopesException |
+                ExchangeAdaptiveScopes, ExchangeAdaptiveScopesException,
+                OneDriveSharedBy, OneDriveSharedByMemberOf,
+                ExceptIfOneDriveSharedBy, ExceptIfOneDriveSharedByMemberOf,
+                OneDriveAdaptiveScopes, OneDriveAdaptiveScopesException |
             ForEach-Object { $dlpStream.Add($_) }
         if (@($dlpErrors).Count -gt 0) { $dlpFailure = @($dlpErrors)[0] }
     } catch {
@@ -293,7 +296,8 @@ function Get-CompliancePosture {
         if ($p.OneDriveLocation -and $p.OneDriveLocation.Count -gt 0) {
             $dlpHasE3Any = $true
             if ('OneDrive' -notin $dlpE3ScopedWorkloads) { [void]$dlpE3ScopedWorkloads.Add('OneDrive') }
-            if (@($p.OneDriveLocation | ForEach-Object { "$_".Trim() }) -icontains 'All') {
+            # A OneDrive All entry that is narrowed to accounts or groups, or may be, is not tenant-wide either.
+            if (Test-LoaDlpOneDriveAllAccounts -Policy $p) {
                 $dlpHasE3Coverage = $true
                 if ('OneDrive' -notin $dlpE3Workloads) { [void]$dlpE3Workloads.Add('OneDrive') }
             }

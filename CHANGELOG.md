@@ -74,9 +74,11 @@ Pester test count the change was gated on. The current release is summarised in
 
 - Exchange counts as tenant-wide only where nothing narrows the All entry on the sender side. A named sender, a sender group, an adaptive scope, an exception, or a sender setting the audit could not read keeps it from counting.
 
+- OneDrive counts as tenant-wide only where nothing narrows its All entry either. Named accounts, groups, an adaptive scope, an exception, or one of those settings the audit could not read keeps it from counting.
+
 - Beside tenant-wide E3-level DLP, where a premium policy for some users was read, 285 says "A DLP policy targets Teams chat for some users." (or the same for Endpoint DLP), the words 260 uses, in place of saying that neither is detected. Its Teams chat line then no longer says that Teams chat DLP is not deployed, and an account named by a premium policy reads as justified for the premium.
 
-- 285 no longer writes its card saying the account was found in no policy where an Exchange policy on All with sender restrictions covers, or may cover, that account. Every 285 card books EUR 0, as before.
+- 285 no longer writes its card saying the account was found in no policy where an Exchange policy on All with sender restrictions covers, or may cover, that account, or where a narrowed OneDrive policy on All is on. Every 285 card books EUR 0, as before.
 
 - Not covered: removals of Office 365 E3 and other suites, and whole-account removals (for example the forwarding mailbox conversion in assessment 135 and the dormant or disabled account removals). The check follows the shape of one captured sample of test policies; any other shape is read as unknown, the same as an unchecked policy. Not tried against a live tenant.
 

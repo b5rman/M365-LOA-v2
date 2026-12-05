@@ -323,11 +323,9 @@
                     $rec = [Recommendation]::new()
                     $rec.Tag        = 'PURVIEW_DLP_SCOPE'
                     $rec.Category   = 'Compliance Posture Review'
-                    # RC7 ordinal 94: the old sentence ("these E5-exclusive workloads justify
-                    # the compliance premium") parses, read naturally right after naming
-                    # policies the user IS covered by, as a POSITIVE claim that the premium IS
-                    # justified -- the opposite of this branch's actual finding (E5-exclusive
-                    # DLP is NOT deployed). Reworded to the explicit counterfactual form.
+                    # RC7 ordinal 94: "these E5-exclusive workloads justify the compliance premium", read right
+                    # after naming policies the user IS covered by, parses as a positive claim that the premium
+                    # is justified. Each claim above states the premium scope that was read instead.
                     $rec.Text       = "User is in scope of DLP policies ($userPolicies) covering $userWorkloads. $scopeClaim$profileNote$e5WorkloadNote"
                     $rec.Savings    = 0
                     $rec.Confidence = 'Review'
@@ -413,7 +411,7 @@
 
                 # Audit finding 37: the scope lookup does not read the sender selectors that narrow an All
                 # entry. Where such a policy covers or may cover this mailbox, nothing below is shown.
-                if (Test-LoaDlpExchangeAllMayReach -Ctx $ctx -Tenant $tenant) { return $null }
+                if (Test-LoaDlpAllMayReach -Ctx $ctx -Tenant $tenant) { return $null }
 
                 # User NOT in any detected DLP scope AND no other E5 justification --
                 # genuine per-user finding worth flagging with an actionable savings figure.
