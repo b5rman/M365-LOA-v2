@@ -2072,6 +2072,71 @@ function Get-LoaDlpPolicyVerdict {
     return 'Enforced'
 }
 
+function Test-LoaDlpExchangeAllSenders {
+    <#
+    .SYNOPSIS
+        Whether one policy's Exchange side is the entry All with nothing on the sender side narrowing it.
+    .DESCRIPTION
+        Every sender and adaptive-scope selector must be present as a list and empty: a missing or filled
+        selector is not shown to reach every mailbox. Mode and Enabled are the caller's question.
+    #>
+    param([AllowNull()] $Policy)
+    $location = Get-LoaDlpSelector -Policy $Policy -Name 'ExchangeLocation'
+    # The service hands the All entry back as an object: compare its text.
+    if ($null -eq $location -or $location.Count -ne 1 -or "$($location[0])".Trim() -ine 'All') { return $false }
+    foreach ($name in 'ExchangeSender', 'ExchangeSenderException', 'ExchangeSenderMemberOf',
+                      'ExchangeSenderMemberOfException', 'ExchangeAdaptiveScopes', 'ExchangeAdaptiveScopesException') {
+        $entries = Get-LoaDlpSelector -Policy $Policy -Name $name
+        if ($null -eq $entries -or $entries.Count -gt 0) { return $false }
+    }
+    return $true
+}
+
+function Test-LoaDlpExchangeAllMayReach {
+    <#
+    .SYNOPSIS
+        Whether a policy with an All entry on Exchange covers, or may cover, this mailbox.
+    .DESCRIPTION
+        For a card that wants to say the account was found in no policy: sender selectors narrow an All
+        entry, and the per-user scope lookup does not read them. $false only where every such policy is
+        shown to leave this mailbox out.
+    #>
+    param(
+        [Parameter(Mandatory)] $Ctx,
+        [AllowNull()] $Tenant
+    )
+    $data = Get-LoaDlpValue -Source $Tenant -Name 'ComplianceData'
+    $policies = Get-LoaDlpValue -Source $data -Name 'DlpPolicies'
+    $groups = Get-LoaDlpValue -Source $data -Name 'DlpSenderGroups'
+    $identities = Get-LoaDlpValue -Source $data -Name 'DlpIdentityUpns'
+    $upn = "$($Ctx.UPN)".Trim().ToLowerInvariant()
+    $identityKnown = ($null -ne $identities) -and $identities.Contains($upn)
+    foreach ($policy in @($policies)) {
+        if ($null -eq $policy) { continue }
+        $location = Get-LoaDlpValue -Source $policy -Name 'ExchangeLocation'
+        if (@(@($location) | ForEach-Object { "$_".Trim() }) -inotcontains 'All') { continue }
+        $verdict = Get-LoaDlpPolicyVerdict -Policy $policy -Upn $upn -Groups $groups -IdentityKnown $identityKnown
+        if ($verdict -notin 'None', 'Excluded') { return $true }
+    }
+    return $false
+}
+
+function Get-LoaDlpLimitedPremiumNote {
+    <#
+    .SYNOPSIS
+        One sentence for each premium DLP workload a read policy targets for some users; '' for none.
+    .DESCRIPTION
+        The one wording of 260 and 285. The caller has already ruled out a tenant-wide premium policy.
+    #>
+    param([AllowNull()] $ComplianceData)
+    $scoped = "$(Get-LoaDlpValue -Source $ComplianceData -Name 'DlpE5ScopedWorkloads')"
+    $targets = @(
+        if ($scoped -match 'Teams Chat') { 'Teams chat' }
+        if ($scoped -match 'Endpoint DLP') { 'Endpoint DLP' }
+    )
+    return (@($targets | ForEach-Object { "A DLP policy targets $_ for some users." }) -join ' ')
+}
+
 function Get-LoaExchangeDlpCover {
     <#
     .SYNOPSIS
@@ -12707,6 +12772,7 @@ Export-ModuleMember -Function @(
     'Get-LoaWorkloadDataDiagnostic',
     'Get-ExoRetentionLicenseNote',
     'ConvertFrom-LoaDlpSenderGroupEntry', 'Get-LoaExchangeDlpCover', 'Get-LoaExchangeDlpGate',
+    'Test-LoaDlpExchangeAllSenders', 'Test-LoaDlpExchangeAllMayReach', 'Get-LoaDlpLimitedPremiumNote',
     'Test-HasMailboxEvidence',
     'Get-DuplicateNameLookup',
     'Get-LoaCountPhrase',

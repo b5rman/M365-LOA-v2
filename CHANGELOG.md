@@ -70,7 +70,13 @@ Pester test count the change was gated on. The current release is summarised in
 
 - Where a policy that was read targets Teams chat or Endpoint DLP for some users only, 260 keeps its EUR 0 review card and says "A DLP policy targets Teams chat for some users." (or the same for Endpoint DLP). On a partly read list it adds "The audit read only part of the policy list, so additional coverage is unknown." Before, a fully read list of that kind said premium DLP was not deployed.
 
-- A Teams chat or Endpoint DLP policy on all locations is now recognised as covering the whole tenant when the service hands the All entry back as an object, so 260 and 285 write no premium review there. Exchange, SharePoint and OneDrive coverage is read as before.
+- A DLP location of All is now recognised when the service hands the All entry back as an object, for Teams chat, Endpoint DLP, Exchange, SharePoint and OneDrive. A tenant-wide Teams chat or Endpoint DLP policy therefore gets no premium review from 260 or 285, and 285 reads a tenant-wide Exchange, SharePoint or OneDrive policy as tenant-wide where it read it as limited to some users.
+
+- Exchange counts as tenant-wide only where nothing narrows the All entry on the sender side. A named sender, a sender group, an adaptive scope, an exception, or a sender setting the audit could not read keeps it from counting.
+
+- Beside tenant-wide E3-level DLP, where a premium policy for some users was read, 285 says "A DLP policy targets Teams chat for some users." (or the same for Endpoint DLP), the words 260 uses, in place of saying that neither is detected. Its Teams chat line then no longer says that Teams chat DLP is not deployed, and an account named by a premium policy reads as justified for the premium.
+
+- 285 no longer writes its card saying the account was found in no policy where an Exchange policy on All with sender restrictions covers, or may cover, that account. Every 285 card books EUR 0, as before.
 
 - Not covered: removals of Office 365 E3 and other suites, and whole-account removals (for example the forwarding mailbox conversion in assessment 135 and the dormant or disabled account removals). The check follows the shape of one captured sample of test policies; any other shape is read as unknown, the same as an unchecked policy. Not tried against a live tenant.
 

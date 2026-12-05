@@ -276,7 +276,8 @@ function Get-CompliancePosture {
         if ($p.ExchangeLocation -and $p.ExchangeLocation.Count -gt 0) {
             $dlpHasE3Any = $true
             if ('Exchange' -notin $dlpE3ScopedWorkloads) { [void]$dlpE3ScopedWorkloads.Add('Exchange') }
-            if ($p.ExchangeLocation -contains 'All') {
+            # An All entry that a sender selector narrows, or may narrow, is not tenant-wide Exchange coverage.
+            if (Test-LoaDlpExchangeAllSenders -Policy $p) {
                 $dlpHasE3Coverage = $true
                 if ('Exchange' -notin $dlpE3Workloads) { [void]$dlpE3Workloads.Add('Exchange') }
             }
@@ -284,7 +285,7 @@ function Get-CompliancePosture {
         if ($p.SharePointLocation -and $p.SharePointLocation.Count -gt 0) {
             $dlpHasE3Any = $true
             if ('SharePoint' -notin $dlpE3ScopedWorkloads) { [void]$dlpE3ScopedWorkloads.Add('SharePoint') }
-            if ($p.SharePointLocation -contains 'All') {
+            if (@($p.SharePointLocation | ForEach-Object { "$_".Trim() }) -icontains 'All') {
                 $dlpHasE3Coverage = $true
                 if ('SharePoint' -notin $dlpE3Workloads) { [void]$dlpE3Workloads.Add('SharePoint') }
             }
@@ -292,7 +293,7 @@ function Get-CompliancePosture {
         if ($p.OneDriveLocation -and $p.OneDriveLocation.Count -gt 0) {
             $dlpHasE3Any = $true
             if ('OneDrive' -notin $dlpE3ScopedWorkloads) { [void]$dlpE3ScopedWorkloads.Add('OneDrive') }
-            if ($p.OneDriveLocation -contains 'All') {
+            if (@($p.OneDriveLocation | ForEach-Object { "$_".Trim() }) -icontains 'All') {
                 $dlpHasE3Coverage = $true
                 if ('OneDrive' -notin $dlpE3Workloads) { [void]$dlpE3Workloads.Add('OneDrive') }
             }

@@ -1614,6 +1614,25 @@ BeforeAll {
             New-CwCase "dlp-260-$(if ($teams) { 'teams-' })$(if ($read) { 'whole' } else { 'partial' })" '260-BizPremiumSecurityWaste.ps1' $c $t
         }
     }
+    # 285 beside tenant-wide E3-level DLP: no premium policy read, one for some users, and an account in a scoped policy.
+    foreach ($case in @(
+        @{ Name = 'dlp-285-overlap-none'; Scoped = ''; Held = '' }
+        @{ Name = 'dlp-285-overlap-both'; Scoped = 'Endpoint DLP, Teams Chat'; Held = '' }
+        @{ Name = 'dlp-285-scope-both'; Scoped = 'Endpoint DLP, Teams Chat'; Held = 'OneDrive' }
+        @{ Name = 'dlp-285-scope-premium'; Scoped = 'Teams Chat'; Held = 'Teams Chat' }
+    )) {
+        $c = New-CwCtx @('SPE_E5'); $c.Capabilities = @{ eDiscoveryPremium = $true; AuditPremium = $true; InsiderRisk = $true }; $c.TeamsChatMsg = 12
+        $scope = @{}
+        if ($case.Held) {
+            $held = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase); [void]$held.Add($case.Held)
+            $scope[$c.UPN] = @{ Policies = @('Synthetic policy'); Workloads = $held }
+        }
+        $t = New-CwTenant
+        $t.ComplianceData = @{ Loaded = $true; HasAnyPurviewConfig = $true; DlpPoliciesLoaded = $true; SensitivityLabelsLoaded = $true; RetentionPoliciesLoaded = $true
+            DlpPolicyCount = 2; DlpHasE3Coverage = $true; DlpHasE5Coverage = $false; DlpHasE3Any = $true; DlpHasE5Any = [bool]$case.Scoped
+            DlpE3Workloads = 'Exchange'; DlpE5ScopedWorkloads = $case.Scoped; DlpUserScope = $scope; DlpGroupScopeCount = 0 }
+        New-CwCase $case.Name '285-PurviewUnderutilized.ps1' $c $t
+    }
 
     # Synthetic texts that prove the checks below can FAIL (the vacuous-guard class), carried through the
     # same node run as rows of their own. syn-hold-standalone is the real plain Business Premium hold card with
@@ -4767,6 +4786,24 @@ Describe 'Audit finding 37 -- the Exchange data loss prevention sentences throug
         @($whole | Where-Object { $_ -ceq 'While basic DLP exists, premium Teams/Endpoint DLP is not deployed.' }).Count | Should -Be 1
         $partial.Count | Should -Be $whole.Count
         (Get-CwChips $script:cwCards['dlp-260-partial']) | Should -Be (Get-CwChips $script:cwCards['dlp-260-whole'])
+    }
+    It '285 renders each observed premium workload as one bullet, without the statement that none is detected' -Skip:(-not $script:cwHasNode) {
+        $teams = 'A DLP policy targets Teams chat for some users.'
+        $endpoint = 'A DLP policy targets Endpoint DLP for some users.'
+        foreach ($case in 'dlp-285-overlap-both', 'dlp-285-scope-both') {
+            # 'This user sent ...' belongs to the no-premium card only.
+            Assert-CwWholeBullets $case
+            $bullets = Get-CwBullets $script:cwCards[$case]
+            @($bullets | Where-Object { $_ -ceq $teams }).Count | Should -Be 1 -Because $case
+            @($bullets | Where-Object { $_ -ceq $endpoint }).Count | Should -Be 1 -Because $case
+            @($bullets | Where-Object { $_ -match 'currently detected' }).Count | Should -Be 0 -Because $case
+            $bullets.Count | Should -BeLessOrEqual 7 -Because $case
+        }
+        @(Get-CwBullets $script:cwCards['dlp-285-overlap-both'] | Where-Object { $_ -ceq 'The user sent 12 Teams Chat messages.' }).Count | Should -Be 1
+        @(Get-CwBullets $script:cwCards['dlp-285-overlap-none'] | Where-Object { $_ -match 'neither is currently detected\.$' }).Count | Should -Be 1
+        Assert-CwWholeBullets 'dlp-285-scope-premium'
+        @(Get-CwBullets $script:cwCards['dlp-285-scope-premium'] | Where-Object { $_ -ceq 'Includes Teams Chat (E5-exclusive), E5 compliance entitlement is justified for this user.' }).Count | Should -Be 1
+        (Get-CwChips $script:cwCards['dlp-285-overlap-both']) | Should -Be (Get-CwChips $script:cwCards['dlp-285-overlap-none'])
     }
     It '260 on a limited Teams chat policy renders the scope as one bullet and the unknown coverage on a partly read list only' -Skip:(-not $script:cwHasNode) {
         Assert-CwWholeBullets 'dlp-260-teams-whole'

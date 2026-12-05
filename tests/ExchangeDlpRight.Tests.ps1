@@ -1008,6 +1008,28 @@ Describe '260 and 285 on the corrected DLP read flag' {
         $denied | Should -BeLike '*(DLP unmeasured, 0 labels, 0 retention)*'
         $denied | Should -Not -BeLike '*0 DLP,*'
     }
+    It '285 names the observed premium scope beside an account in an E3-level policy: <Scope>' -ForEach @(
+        @{ Scope = 'none'; Workloads = ''
+            Tail = '; neither is currently detected.' }
+        @{ Scope = 'Teams chat'; Workloads = 'Teams Chat'
+            Tail = ' tenant-wide is what would justify the E5 Compliance premium. A DLP policy targets Teams chat for some users.' }
+        @{ Scope = 'endpoints'; Workloads = 'Endpoint DLP'
+            Tail = ' tenant-wide is what would justify the E5 Compliance premium. A DLP policy targets Endpoint DLP for some users.' }
+        @{ Scope = 'both'; Workloads = 'Endpoint DLP, Teams Chat'
+            Tail = ' tenant-wide is what would justify the E5 Compliance premium. A DLP policy targets Teams chat for some users. A DLP policy targets Endpoint DLP for some users.' }
+    ) {
+        $data = script:New-PostureData -Count 2 -Loaded $true -E3 $true
+        $data.DlpE5ScopedWorkloads = $Workloads; $data.DlpHasE5Any = [bool]$Workloads
+        $held = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+        [void]$held.Add('OneDrive')
+        $data.DlpUserScope = @{ $script:upn = @{ Policies = @('Synthetic policy'); Workloads = $held } }
+        $cards = @(script:Get-285Cards $data)
+        $cards.Count | Should -Be 1
+        $cards[0].Tag | Should -Be 'PURVIEW_DLP_SCOPE'
+        $lead = 'User is in scope of DLP policies (Synthetic policy) covering OneDrive. Tenant-wide DLP covers only E3-level workloads (Exchange/SharePoint/OneDrive) -- deploying Teams Chat or Endpoint DLP (E5-exclusive)'
+        $middle = if ($Workloads) { '' } else { ' is what would justify the E5 Compliance premium' }
+        $cards[0].Text | Should -BeLikeExactly "$lead$middle$Tail*"
+    }
     It '285 states no absence from a partly read policy list (<Shape>)' -ForEach @(
         @{ Shape = 'tenant-wide E3'; E3 = $true }
         @{ Shape = 'scoped only'; E3 = $false }
@@ -1103,13 +1125,27 @@ Describe 'Exchange DLP from the collector to the remediation plan' {
                 }
                 if ($Read -like 'group*') { [void]$raw.ExchangeSenderMemberOf.Add($member) }
                 # A premium location beside the Exchange one: the All entry is an object, as the service hands it back.
-                if ($Read -match '^(teams|endpoint)-(all|some)$') {
+                if ($Read -match '^(teams|endpoint)-(all|some|me)$') {
                     $location = @{ teams = 'TeamsLocation'; endpoint = 'EndpointDlpLocation' }[$Matches[1]]
                     $named = [pscustomobject]@{ Name = 'Finance' }
                     $named | Add-Member -MemberType ScriptMethod -Name ToString -Value { 'Finance' } -Force
-                    $entry = if ($Matches[2] -eq 'all') { $all } else { $named }
+                    $entry = switch ($Matches[2]) { 'all' { $all } 'some' { $named } 'me' { $Upn } }
                     $raw | Add-Member -NotePropertyName $location -NotePropertyValue ([System.Collections.ArrayList]@($entry))
                 }
+                # An All entry narrowed, or left unresolved, on the sender side.
+                if ($Read -match '^sender(-sp)?$') { [void]$raw.ExchangeSender.Add('other@test.invalid') }
+                if ($Read -eq 'sender-except') { [void]$raw.ExchangeSenderException.Add('other@test.invalid') }
+                if ($Read -eq 'except-group-self') { [void]$raw.ExchangeSenderMemberOfException.Add($member) }
+                if ($Read -eq 'adaptive') { [void]$raw.ExchangeAdaptiveScopes.Add('Synthetic scope') }
+                if ($Read -eq 'adaptive-except') { [void]$raw.ExchangeAdaptiveScopesException.Add('Synthetic scope') }
+                if ($Read -eq 'no-selector') { $raw.PSObject.Properties.Remove('ExchangeSender') }
+                if ($Read -eq 'two-entries') { [void]$raw.ExchangeLocation.Add('other@test.invalid') }
+                # Exchange on one named recipient, with no All entry at all.
+                if ($Read -eq 'exchange-some') { $raw.ExchangeLocation.Clear(); [void]$raw.ExchangeLocation.Add('other@test.invalid') }
+                # SharePoint or OneDrive on All, as the same object entry.
+                if ($Read -in 'sp-all', 'od-all') { $raw.ExchangeLocation.Clear() }
+                if ($Read -in 'sp-all', 'sender-sp') { $raw | Add-Member -NotePropertyName SharePointLocation -NotePropertyValue ([System.Collections.ArrayList]@($all)) }
+                if ($Read -eq 'od-all') { $raw | Add-Member -NotePropertyName OneDriveLocation -NotePropertyValue ([System.Collections.ArrayList]@($all)) }
                 $accountId = 'u-1'
                 $memberId = if ($Read -eq 'group-other') { 'u-2' } else { 'u-1' }
                 Mock Get-MgOrganization { [pscustomobject]@{ VerifiedDomains = @([pscustomobject]@{ Name = 'contoso.onmicrosoft.com'; IsInitial = $true }) } }
@@ -1150,6 +1186,20 @@ Describe 'Exchange DLP from the collector to the remediation plan' {
             $recs = @(Invoke-Scenarios $script:all $Ctx $Tenant)
             @{ Recs = $recs; Row = (script:Get-DlpRow $Ctx $recs) }
         }
+        # An active Microsoft 365 E5 account with chat use, through the whole scenario set.
+        function script:Get-Collected285($Posture) {
+            $ctx = script:New-DlpCtx -Skus @('SPE_E5')
+            $ctx.Capabilities = @{ eDiscoveryPremium = $true; AuditPremium = $true; InsiderRisk = $true }
+            $ctx.TeamsChatMsg = 12; $ctx.TeamsTotal = 12
+            @(Invoke-Scenarios $script:all $ctx (script:New-DlpTenant -Compliance $Posture) | Where-Object Tag -like 'PURVIEW*')
+        }
+        function script:Get-Collected260($Posture) {
+            $ctx = script:New-DlpCtx -Skus @('SPB', 'M365_PURVIEW_SUITE_BUSINESS')
+            $ctx.MatchedScopedCaPolicy = $false; $ctx.ManagedDeviceCount = 0
+            $tenant = script:New-DlpTenant -Compliance $Posture; $tenant.ManagedDevicesLoaded = $true
+            $s260 = $script:all | Where-Object Tag -eq 'BIZ_PREMIUM_WASTE'
+            @(Invoke-Scenarios @($s260) $ctx $tenant | Where-Object Tag -eq 'BIZ_PURVIEW_REVIEW')
+        }
     }
     It '<ProfileName> output: a <Read> read books <Money> and files <Packages> package(s)' -ForEach @(
         foreach ($profileName in 'Standard', 'Secure') {
@@ -1184,13 +1234,86 @@ Describe 'Exchange DLP from the collector to the remediation plan' {
         $posture = script:Get-CollectedPosture $Read
         $posture.DlpHasE5Any | Should -BeTrue
         $posture.DlpHasE5Coverage | Should -Be $Wide
-        $ctx = script:New-DlpCtx -Skus @('SPB', 'M365_PURVIEW_SUITE_BUSINESS')
-        $ctx.MatchedScopedCaPolicy = $false; $ctx.ManagedDeviceCount = 0
-        $tenant = script:New-DlpTenant -Compliance $posture; $tenant.ManagedDevicesLoaded = $true
-        $s260 = $script:all | Where-Object Tag -eq 'BIZ_PREMIUM_WASTE'
-        $review = @(Invoke-Scenarios @($s260) $ctx $tenant | Where-Object Tag -eq 'BIZ_PURVIEW_REVIEW')
+        $review = @(script:Get-Collected260 $posture)
         $review.Count | Should -Be $Cards
         if ($Sentence) { $review[0].Text | Should -BeLikeExactly "*$Sentence*" }
+    }
+    It 'reads a <Read> read as tenant-wide E3 coverage <Wide> for "<Named>"' -ForEach @(
+        @{ Read = 'all';               Wide = $true;  Named = 'Exchange' }
+        @{ Read = 'teams-some';        Wide = $true;  Named = 'Exchange' }
+        @{ Read = 'sp-all';            Wide = $true;  Named = 'SharePoint' }
+        @{ Read = 'od-all';            Wide = $true;  Named = 'OneDrive' }
+        @{ Read = 'sender-sp';         Wide = $true;  Named = 'SharePoint' }
+        @{ Read = 'sender';            Wide = $false; Named = '' }
+        @{ Read = 'sender-except';     Wide = $false; Named = '' }
+        @{ Read = 'group-member';      Wide = $false; Named = '' }
+        @{ Read = 'group-other';       Wide = $false; Named = '' }
+        @{ Read = 'except-group-self'; Wide = $false; Named = '' }
+        @{ Read = 'adaptive';          Wide = $false; Named = '' }
+        @{ Read = 'adaptive-except';   Wide = $false; Named = '' }
+        @{ Read = 'no-selector';       Wide = $false; Named = '' }
+        @{ Read = 'two-entries';       Wide = $false; Named = '' }
+        @{ Read = 'exchange-some';     Wide = $false; Named = '' }
+    ) {
+        $posture = script:Get-CollectedPosture $Read
+        $posture.DlpPolicyCount | Should -Be 1
+        $posture.DlpHasE3Any | Should -BeTrue
+        $posture.DlpHasE3Coverage | Should -Be $Wide
+        $posture.DlpE3Workloads | Should -BeExactly $Named
+    }
+    It '285 on a collected <Read> read writes <Tags>' -ForEach @(
+        @{ Read = 'all';               Tags = 'PURVIEW_DLP_OVERLAP' }
+        @{ Read = 'sp-all';            Tags = 'PURVIEW_DLP_OVERLAP' }
+        @{ Read = 'od-all';            Tags = 'PURVIEW_DLP_OVERLAP' }
+        @{ Read = 'sender-sp';         Tags = 'PURVIEW_DLP_OVERLAP' }
+        # The account is shown to be outside the narrowed policy: it is reported as not found.
+        @{ Read = 'group-other';       Tags = 'PURVIEW_DLP_EXCLUDED' }
+        @{ Read = 'except-group-self'; Tags = 'PURVIEW_DLP_EXCLUDED' }
+        @{ Read = 'exchange-some';     Tags = 'PURVIEW_DLP_EXCLUDED' }
+        # The narrowed or unresolved policy covers, or may cover, the account: no card says it was not found.
+        @{ Read = 'group-member';      Tags = '' }
+        @{ Read = 'sender';            Tags = '' }
+        @{ Read = 'sender-except';     Tags = '' }
+        @{ Read = 'adaptive';          Tags = '' }
+        @{ Read = 'adaptive-except';   Tags = '' }
+        @{ Read = 'no-selector';       Tags = '' }
+        @{ Read = 'two-entries';       Tags = '' }
+    ) {
+        $cards = @(script:Get-Collected285 (script:Get-CollectedPosture $Read))
+        (@($cards | ForEach-Object Tag) -join ',') | Should -BeExactly $Tags
+        foreach ($card in $cards) { $card.Savings | Should -Be 0; $card.Confidence | Should -Be 'Review' }
+    }
+    It '285 names only the workload that is tenant-wide beside a narrowed Exchange policy' {
+        $text = (script:Get-Collected285 (script:Get-CollectedPosture 'sender-sp'))[0].Text
+        $text | Should -BeLikeExactly 'Tenant-wide DLP policies are active for SharePoint, but *'
+    }
+    It '285 and 260 describe a premium policy for some users with the same sentence (<Read>)' -ForEach @(
+        @{ Read = 'teams-some';    Sentence = 'A DLP policy targets Teams chat for some users.'
+            Chat = 'The user sent 12 Teams Chat messages.' }
+        @{ Read = 'endpoint-some'; Sentence = 'A DLP policy targets Endpoint DLP for some users.'
+            Chat = 'This user sent 12 Teams Chat messages -- Teams Chat DLP (E5-exclusive) is not deployed.' }
+    ) {
+        $posture = script:Get-CollectedPosture $Read
+        $review = @(script:Get-Collected260 $posture)
+        $review.Count | Should -Be 1
+        $review[0].Text | Should -BeLikeExactly "*$Sentence*"
+        $cards = @(script:Get-Collected285 $posture)
+        (@($cards | ForEach-Object Tag) -join ',') | Should -BeExactly 'PURVIEW_DLP_OVERLAP'
+        $cards[0].Text | Should -BeLikeExactly "Tenant-wide DLP policies are active for Exchange, but these workloads are included in E3 licenses -- deploying Teams Chat or Endpoint DLP (E5-exclusive) tenant-wide is what would justify the E5 Compliance premium. $Sentence $Chat*"
+        $cards[0].Text | Should -Not -BeLike '*neither is currently detected*'
+    }
+    It '285 keeps its wording where no premium policy was read' {
+        $text = (script:Get-Collected285 (script:Get-CollectedPosture 'all'))[0].Text
+        $text | Should -BeLikeExactly 'Tenant-wide DLP policies are active for Exchange, but these workloads are included in E3 licenses -- deploying Teams Chat or Endpoint DLP (E5-exclusive) tenant-wide is what would justify the E5 Compliance premium; neither is currently detected. This user sent 12 Teams Chat messages -- Teams Chat DLP (E5-exclusive) is not deployed.*'
+    }
+    It '285 reads an account named by a <Workload> policy as justified' -ForEach @(
+        @{ Read = 'teams-me';    Workload = 'Teams Chat' }
+        @{ Read = 'endpoint-me'; Workload = 'Endpoint DLP' }
+    ) {
+        $cards = @(script:Get-Collected285 (script:Get-CollectedPosture $Read))
+        (@($cards | ForEach-Object Tag) -join ',') | Should -BeExactly 'PURVIEW_DLP_SCOPE'
+        $cards[0].Text | Should -BeLikeExactly "User is in scope of DLP policies (Synthetic policy) covering $Workload. Includes $Workload (E5-exclusive) -- E5 compliance entitlement is justified for this user.*"
+        $cards[0].Text | Should -Not -BeLike '*neither is currently detected*'
     }
 }
 

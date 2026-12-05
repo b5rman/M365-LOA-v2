@@ -594,12 +594,8 @@
                     # Audit finding 37: a policy that was read and targets a premium location for some users is
                     # named, on a whole list or a partly read one. A partly read list cannot show that premium
                     # DLP is missing either, so without such a policy that arm states no deployment fact.
-                    $limitedTargets = @(
-                        if ("$($compData.DlpE5ScopedWorkloads)" -match 'Teams Chat') { 'Teams chat' }
-                        if ("$($compData.DlpE5ScopedWorkloads)" -match 'Endpoint DLP') { 'Endpoint DLP' }
-                    )
-                    $dlpClaim = if ($limitedTargets.Count -gt 0) {
-                        $named = @($limitedTargets | ForEach-Object { "A DLP policy targets $_ for some users." }) -join ' '
+                    $named = Get-LoaDlpLimitedPremiumNote -ComplianceData $compData
+                    $dlpClaim = if ($named) {
                         if ($dlpLoaded) { $named } else { "$named The audit read only part of the policy list, so additional coverage is unknown." }
                     } elseif ($dlpLoaded) {
                         "While basic DLP exists, premium Teams/Endpoint DLP is not deployed."
