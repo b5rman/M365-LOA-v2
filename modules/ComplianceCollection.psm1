@@ -7,6 +7,77 @@
 
 Set-StrictMode -Version Latest
 
+# Why a Security & Compliance read failed, for the DLP right guard: access denied only where the
+# service said so; anything else is a failed read whose cause the audit does not assert.
+function Get-LoaDlpFailureState {
+    param($ErrorRecord)
+    if ($ErrorRecord -is [System.Management.Automation.ErrorRecord] -and "$($ErrorRecord.CategoryInfo.Category)" -eq 'PermissionDenied') {
+        return 'AccessDenied'
+    }
+    if ("$ErrorRecord" -match '(?i)access\s+(is\s+)?denied|unauthorized|forbidden|\(40[13]\)|isn''t assigned to you|not assigned to you') {
+        return 'AccessDenied'
+    }
+    return 'Failed'
+}
+
+# Membership of every sender group an Exchange DLP selector names. A direct member is positive
+# evidence. A group is Complete only when the directory index and both member reads ended without
+# error; only then can an indexed account be shown not to be a member.
+function Get-LoaDlpSenderMembership {
+    param([AllowEmptyCollection()][object[]]$Policies)
+    $groups = @{}
+    $identities = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    $groupIds = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    foreach ($policy in @($Policies)) {
+        if ($null -eq $policy -or "$($policy.Mode)" -in 'Disable', 'PendingDeletion') { continue }
+        foreach ($selector in 'ExchangeSenderMemberOf', 'ExchangeSenderMemberOfException') {
+            if (-not $policy.PSObject.Properties[$selector]) { continue }
+            foreach ($entry in @($policy.PSObject.Properties[$selector].Value)) {
+                $id = ConvertFrom-LoaDlpSenderGroupEntry -Entry $entry
+                if ($id) { [void]$groupIds.Add($id) }
+            }
+        }
+    }
+    if ($groupIds.Count -eq 0) { return @{ Groups = $groups; Identities = $identities } }
+
+    $idToUpn = @{}
+    $indexComplete = $false
+    try {
+        Get-MgUser -All -Property Id,UserPrincipalName -ErrorAction Stop | ForEach-Object {
+            if ($_.Id -and $_.UserPrincipalName) {
+                $upn = "$($_.UserPrincipalName)".Trim().ToLowerInvariant()
+                $idToUpn["$($_.Id)"] = $upn
+                [void]$identities.Add($upn)
+            }
+        }
+        $indexComplete = $true
+    } catch {
+        Write-Log "DLP sender groups: the directory index could not be read completely: $($_.Exception.Message)" -Level WARN
+    }
+
+    $completeCount = 0
+    foreach ($groupId in $groupIds) {
+        $direct = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+        $all = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+        $complete = $false
+        try {
+            Get-MgGroupMember -GroupId $groupId -All -ErrorAction Stop | ForEach-Object {
+                if ($_.Id -and $idToUpn.ContainsKey("$($_.Id)")) { [void]$direct.Add($idToUpn["$($_.Id)"]); [void]$all.Add($idToUpn["$($_.Id)"]) }
+            }
+            Get-MgGroupTransitiveMember -GroupId $groupId -All -ErrorAction Stop | ForEach-Object {
+                if ($_.Id -and $idToUpn.ContainsKey("$($_.Id)")) { [void]$all.Add($idToUpn["$($_.Id)"]) }
+            }
+            $complete = $indexComplete
+        } catch {
+            Write-Log "DLP sender groups: a member read failed: $($_.Exception.Message)" -Level WARN
+        }
+        if ($complete) { $completeCount++ }
+        $groups[$groupId] = @{ Complete = $complete; DirectUpns = $direct; AllUpns = $all }
+    }
+    Write-Log "DLP sender groups: $($groups.Count) referenced, $completeCount read completely"
+    return @{ Groups = $groups; Identities = $identities }
+}
+
 function Get-CompliancePosture {
 <#
 .SYNOPSIS
@@ -67,6 +138,9 @@ function Get-CompliancePosture {
         DlpE3ScopedWorkloads  = ''
         DlpE5ScopedWorkloads  = ''
         DlpUserScope          = @{}
+        DlpReadState          = 'NotRun'
+        DlpSenderGroups       = @{}
+        DlpIdentityUpns       = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
         DlpGroupScopeCount    = 0
         DlpGroupsResolved     = 0
         SensitivityLabels     = @()
@@ -87,6 +161,7 @@ function Get-CompliancePosture {
     $certThumb = $ConnectionState.CertificateThumbprint
     if (-not $appId -or -not $tenantId -or -not $certThumb) {
         Write-Log "Compliance collection skipped: missing ClientId/TenantId/CertificateThumbprint" -Level WARN
+        $emptyResult['DlpReadState'] = 'Failed'
         return $emptyResult
     }
 
@@ -110,6 +185,7 @@ function Get-CompliancePosture {
     }
     if (-not $orgDomain) {
         Write-Log "Compliance collection skipped: no initial domain found" -Level WARN
+        $emptyResult['DlpReadState'] = 'Failed'
         return $emptyResult
     }
 
@@ -129,41 +205,68 @@ function Get-CompliancePosture {
     } catch {
         Write-Log "Security & Compliance connection failed (optional): $($_.Exception.Message)" -Level WARN
         Write-Warning "  S&C connection failed -- compliance posture data unavailable: $($_.Exception.Message)"
+        $emptyResult['DlpReadState'] = Get-LoaDlpFailureState -ErrorRecord $_
         return $emptyResult
     }
 
-    # Collect DLP policies
-    $dlpPolicies = @()
-    $dlpPoliciesLoaded = $true
+    # Collect DLP policies. The read counts as complete only when it ends with no error of either
+    # kind: policies emitted before a failure are kept as positive evidence, never as the whole list.
+    $dlpStream = [System.Collections.Generic.List[object]]::new()
+    $dlpPoliciesLoaded = $false
+    $dlpReadState = 'Failed'
+    $dlpErrors = @()
+    $dlpFailure = $null
     try {
-        $dlpPolicies = @(Get-DlpCompliancePolicy -ErrorAction SilentlyContinue |
+        Get-DlpCompliancePolicy -ErrorAction SilentlyContinue -ErrorVariable dlpErrors |
             Select-Object Name, Mode, Priority, Workload, Enabled,
                 ExchangeLocation, SharePointLocation, OneDriveLocation,
-                TeamsLocation, EndpointDlpLocation, ThirdPartyAppDlpLocation)
-        Write-Log "DLP policies: $($dlpPolicies.Count) found"
+                TeamsLocation, EndpointDlpLocation, ThirdPartyAppDlpLocation,
+                ExchangeSender, ExchangeSenderException,
+                ExchangeSenderMemberOf, ExchangeSenderMemberOfException,
+                ExchangeAdaptiveScopes, ExchangeAdaptiveScopesException,
+                SharePointLocationException, SharePointAdaptiveScopes, SharePointAdaptiveScopesException,
+                OneDriveLocationException, OneDriveAdaptiveScopes, OneDriveAdaptiveScopesException,
+                OneDriveSharedBy, OneDriveSharedByMemberOf,
+                ExceptIfOneDriveSharedBy, ExceptIfOneDriveSharedByMemberOf,
+                TeamsLocationException, TeamsAdaptiveScopes, TeamsAdaptiveScopesException,
+                EndpointDlpLocationException, EndpointDlpAdaptiveScopes, EndpointDlpAdaptiveScopesException,
+                PolicyRBACScopes |
+            ForEach-Object { $dlpStream.Add($_) }
+        if (@($dlpErrors).Count -gt 0) { $dlpFailure = @($dlpErrors)[0] }
     } catch {
-        Write-Log "Get-DlpCompliancePolicy failed: $($_.Exception.Message)" -Level WARN
-        $dlpPoliciesLoaded = $false
-        if ($null -ne $SkippedWarnings) { [void]$SkippedWarnings.Add("Compliance: DLP policies - $($_.Exception.Message)") }
+        $dlpFailure = $_
     }
+    $dlpPolicies = @($dlpStream.ToArray())
+    if ($null -eq $dlpFailure) {
+        $dlpPoliciesLoaded = $true
+        $dlpReadState = 'Complete'
+        Write-Log "DLP policies: $($dlpPolicies.Count) found"
+    } else {
+        $dlpReadState = Get-LoaDlpFailureState -ErrorRecord $dlpFailure
+        Write-Log "Get-DlpCompliancePolicy failed: $dlpFailure" -Level WARN
+        if ($null -ne $SkippedWarnings) { [void]$SkippedWarnings.Add("Compliance: DLP policies - $dlpFailure") }
+    }
+
+    $senderMembership = Get-LoaDlpSenderMembership -Policies $dlpPolicies
 
     # Analyze DLP workload coverage tiers
     # "Coverage" = tenant-wide ("All"), "Any" = at least one policy targets the workload (even scoped)
-    $dlpHasE3Coverage = $false    # Exchange/SharePoint/OneDrive = "All"
-    $dlpHasE5Coverage = $false    # Teams or Endpoint = "All"
+    $dlpHasE3Coverage = $false    # Exchange/SharePoint/OneDrive on All with nothing narrowing it
+    $dlpHasE5Coverage = $false    # Teams or Endpoint on All with nothing narrowing it
     $dlpHasE5Any      = $false    # Teams or Endpoint targeted at all (even scoped)
     $dlpHasE3Any      = $false    # Exchange/SharePoint/OneDrive targeted at all (even scoped)
     $dlpE5Workloads = [System.Collections.Generic.List[string]]::new()
     $dlpE3Workloads = [System.Collections.Generic.List[string]]::new()
     $dlpE5ScopedWorkloads = [System.Collections.Generic.List[string]]::new()
     $dlpE3ScopedWorkloads = [System.Collections.Generic.List[string]]::new()
+    # An All entry is tenant-wide only where nothing read from the policy narrows it, or may.
     foreach ($p in $dlpPolicies) {
         if ($p.Mode -eq 'Disable' -or $p.Mode -eq 'PendingDeletion') { continue }
         # E5-exclusive workloads
         if ($p.TeamsLocation -and $p.TeamsLocation.Count -gt 0) {
             $dlpHasE5Any = $true
             if ('Teams Chat' -notin $dlpE5ScopedWorkloads) { [void]$dlpE5ScopedWorkloads.Add('Teams Chat') }
-            if ($p.TeamsLocation -contains 'All') {
+            if ((Get-LoaDlpAllScope -Policy $p -Location 'TeamsLocation') -eq 'Wide') {
                 $dlpHasE5Coverage = $true
                 if ('Teams Chat' -notin $dlpE5Workloads) { [void]$dlpE5Workloads.Add('Teams Chat') }
             }
@@ -171,7 +274,7 @@ function Get-CompliancePosture {
         if ($p.EndpointDlpLocation -and $p.EndpointDlpLocation.Count -gt 0) {
             $dlpHasE5Any = $true
             if ('Endpoint DLP' -notin $dlpE5ScopedWorkloads) { [void]$dlpE5ScopedWorkloads.Add('Endpoint DLP') }
-            if ($p.EndpointDlpLocation -contains 'All') {
+            if ((Get-LoaDlpAllScope -Policy $p -Location 'EndpointDlpLocation') -eq 'Wide') {
                 $dlpHasE5Coverage = $true
                 if ('Endpoint DLP' -notin $dlpE5Workloads) { [void]$dlpE5Workloads.Add('Endpoint DLP') }
             }
@@ -180,7 +283,7 @@ function Get-CompliancePosture {
         if ($p.ExchangeLocation -and $p.ExchangeLocation.Count -gt 0) {
             $dlpHasE3Any = $true
             if ('Exchange' -notin $dlpE3ScopedWorkloads) { [void]$dlpE3ScopedWorkloads.Add('Exchange') }
-            if ($p.ExchangeLocation -contains 'All') {
+            if ((Get-LoaDlpAllScope -Policy $p -Location 'ExchangeLocation') -eq 'Wide') {
                 $dlpHasE3Coverage = $true
                 if ('Exchange' -notin $dlpE3Workloads) { [void]$dlpE3Workloads.Add('Exchange') }
             }
@@ -188,7 +291,7 @@ function Get-CompliancePosture {
         if ($p.SharePointLocation -and $p.SharePointLocation.Count -gt 0) {
             $dlpHasE3Any = $true
             if ('SharePoint' -notin $dlpE3ScopedWorkloads) { [void]$dlpE3ScopedWorkloads.Add('SharePoint') }
-            if ($p.SharePointLocation -contains 'All') {
+            if ((Get-LoaDlpAllScope -Policy $p -Location 'SharePointLocation') -eq 'Wide') {
                 $dlpHasE3Coverage = $true
                 if ('SharePoint' -notin $dlpE3Workloads) { [void]$dlpE3Workloads.Add('SharePoint') }
             }
@@ -196,7 +299,7 @@ function Get-CompliancePosture {
         if ($p.OneDriveLocation -and $p.OneDriveLocation.Count -gt 0) {
             $dlpHasE3Any = $true
             if ('OneDrive' -notin $dlpE3ScopedWorkloads) { [void]$dlpE3ScopedWorkloads.Add('OneDrive') }
-            if ($p.OneDriveLocation -contains 'All') {
+            if ((Get-LoaDlpAllScope -Policy $p -Location 'OneDriveLocation') -eq 'Wide') {
                 $dlpHasE3Coverage = $true
                 if ('OneDrive' -notin $dlpE3Workloads) { [void]$dlpE3Workloads.Add('OneDrive') }
             }
@@ -225,7 +328,7 @@ function Get-CompliancePosture {
         )) {
             $locValues = $p.($locProp.Prop)
             if (-not $locValues -or $locValues.Count -eq 0) { continue }
-            if (@($locValues | ForEach-Object { "$_".Trim() }) -icontains 'All') { continue }  # tenant-wide -- handled by existing coverage flags
+            if (@($locValues | ForEach-Object { "$_".Trim() }) -icontains 'All') { continue }  # names nobody; 285 reads an All entry from the policies
             [void]$policyWorkloads.Add($locProp.Workload)
             foreach ($entry in $locValues) {
                 $entryStr = "$entry".Trim().ToLower()
@@ -331,9 +434,9 @@ function Get-CompliancePosture {
             }
         }
         foreach ($entryName in $dlpGroupScope) {
-            # Skip literal "all" entries (case-insensitive) -- already handled by tenant-wide flags
+            # Skip literal "all" entries (case-insensitive): they name no group
             if ($entryName -ieq 'all') {
-                Write-Log "  DLP scope entry 'all': skipped (treated as tenant-wide)" -Level DEBUG
+                Write-Log "  DLP scope entry 'all': skipped (names no group)" -Level DEBUG
                 continue
             }
             # Leading comma forces the empty-array else-branch to stay a real array rather than
@@ -517,6 +620,9 @@ function Get-CompliancePosture {
         RetentionPolicyCount  = $retentionPolicies.Count
         HasAnyPurviewConfig   = $hasAnyPurview
         DlpUserScope          = $dlpUserScope
+        DlpReadState          = $dlpReadState
+        DlpSenderGroups       = $senderMembership.Groups
+        DlpIdentityUpns       = $senderMembership.Identities
         DlpGroupScopeCount    = $dlpGroupsFailed
         DlpGroupsResolved     = $dlpGroupsResolved
     }

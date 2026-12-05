@@ -1,0 +1,1487 @@
+using module ..\modules\Classes.psm1
+
+# Audit finding 37: a licence change that removes an account's only Exchange data loss prevention right is
+# not booked. Policy shapes follow the redacted Get-DlpCompliancePolicy capture (property names and types);
+# every name and identifier here is synthetic.
+
+BeforeDiscovery {
+    $script:dlpVerifySentence = 'Verify the remaining Exchange DLP licence before downgrading.'
+}
+
+BeforeAll {
+    Import-Module "$PSScriptRoot\..\modules\Helpers.psm1" -Force
+    Import-Module "$PSScriptRoot\..\modules\ScenarioEngine.psm1" -Force
+    Import-Module "$PSScriptRoot\..\modules\OutputWriter.psm1" -Force
+    Import-Module "$PSScriptRoot\..\modules\TargetLicense.psm1" -Force -DisableNameChecking
+    Import-Module "$PSScriptRoot\..\modules\RemediationEngine.psm1" -Force -DisableNameChecking
+    $script:sku = Initialize-SkuData -ScriptRoot "$PSScriptRoot\.." -WarningAction SilentlyContinue 6>$null
+    $script:all = @(Import-Scenarios -Path "$PSScriptRoot\..\scenarios")
+    $script:s120 = $script:all | Where-Object Tag -eq 'EXO_RIGHTSIZE'
+    $script:s130 = $script:all | Where-Object Tag -eq 'LEGACY_SERVICE'
+    $script:s275 = $script:all | Where-Object Tag -eq 'EXO_SHELFWARE'
+    $script:actions = Import-RemediationActions -Path (Join-Path $PSScriptRoot '..\remediation\RemediationActions.json')
+    $script:upn = 'dlp@test.invalid'
+    $script:groupA = 'aaaaaaaa-0000-4000-8000-000000000001'
+    $script:groupB = 'bbbbbbbb-0000-4000-8000-000000000002'
+    $script:verify = 'Verify the remaining Exchange DLP licence before downgrading.'
+    $script:sCovered = 'An Exchange data loss prevention policy covers this mailbox.'
+    $script:sDenied = 'The audit could not verify Exchange data loss prevention coverage because access to the policy read was denied.'
+    $script:sSkipped = 'Exchange data loss prevention coverage was not checked in this run.'
+    $script:sSimulation = 'An Exchange data loss prevention policy in simulation mode may apply to this mailbox.'
+    $script:sUnresolved = 'The audit could not determine whether an Exchange data loss prevention policy covers this mailbox.'
+
+    function script:New-DlpAllEntry {
+        $o = [pscustomobject]@{ DisplayName = 'All'; Name = 'All' }
+        $o | Add-Member -MemberType ScriptMethod -Name ToString -Value { 'All' } -Force
+        $o
+    }
+    function script:New-DlpGroupEntry([string]$Id, [string]$TypeDetails = 'MailUniversalDistributionGroup') {
+        [ordered]@{ PrimarySmtpAddress = 'group@test.invalid'; Id = $Id; ExchangeObjectId = $Id; ExternalDirectoryObjectId = $Id
+            DisplayName = 'Synthetic group'; RecipientType = $TypeDetails; RecipientTypeDetails = $TypeDetails; AdministrativeUnits = @() } | ConvertTo-Json -Compress
+    }
+    function script:New-DlpPolicy {
+        param(
+            [string]$Mode = 'Enable', $Enabled = $true, $Exchange = $null, $MemberOf = @(), $MemberOfException = @(),
+            $Sender = @(), $SenderException = @(), $Adaptive = @(), $AdaptiveException = @(), [string[]]$Omit = @(), [hashtable]$Replace = @{}
+        )
+        if ($null -eq $Exchange) { $Exchange = @(script:New-DlpAllEntry) }
+        $h = [ordered]@{
+            Name = 'Synthetic policy'; Mode = $Mode; Enabled = $Enabled; Priority = 0
+            Workload = 'Exchange, SharePoint, OneDriveForBusiness'
+            ExchangeLocation = [System.Collections.ArrayList]@($Exchange)
+            ExchangeSender = [System.Collections.ArrayList]@($Sender)
+            ExchangeSenderException = [System.Collections.ArrayList]@($SenderException)
+            ExchangeSenderMemberOf = [System.Collections.ArrayList]@($MemberOf)
+            ExchangeSenderMemberOfException = [System.Collections.ArrayList]@($MemberOfException)
+            ExchangeAdaptiveScopes = [System.Collections.ArrayList]@($Adaptive)
+            ExchangeAdaptiveScopesException = [System.Collections.ArrayList]@($AdaptiveException)
+        }
+        foreach ($name in $Omit) { $h.Remove($name) }
+        foreach ($name in $Replace.Keys) { $h[$name] = $Replace[$name] }
+        [pscustomobject]$h
+    }
+    function script:New-DlpGroup([string[]]$Direct = @(), [string[]]$All = @(), [bool]$Complete = $true) {
+        @{ Complete = $Complete
+           DirectUpns = [System.Collections.Generic.HashSet[string]]::new([string[]]@($Direct), [StringComparer]::OrdinalIgnoreCase)
+           AllUpns = [System.Collections.Generic.HashSet[string]]::new([string[]]@(@($Direct) + @($All)), [StringComparer]::OrdinalIgnoreCase) }
+    }
+    function script:New-DlpData {
+        param($Policies = @(), [bool]$Loaded = $true, [bool]$DlpLoaded = $true, [string]$ReadState = 'Complete',
+              [hashtable]$Groups = @{}, [string[]]$Identities = @('dlp@test.invalid'))
+        @{ Loaded = $Loaded; DlpPoliciesLoaded = $DlpLoaded; DlpReadState = $ReadState; DlpPolicies = @($Policies)
+           DlpPolicyCount = @($Policies).Count; DlpUserScope = @{}; DlpSenderGroups = $Groups
+           DlpIdentityUpns = [System.Collections.Generic.HashSet[string]]::new([string[]]@($Identities), [StringComparer]::OrdinalIgnoreCase) }
+    }
+    function script:New-DlpTenant {
+        param($Compliance, [switch]$NoComplianceKey, [switch]$NoOffMaps, [hashtable]$OffTokens = @{}, [bool]$ExoConnected = $true)
+        $t = @{ SkuData = $script:sku; AvailableData = @('ActivityData', 'EmailAppUsageData'); Lookups = @{ Activations = @{} }
+                BusinessFamilyProvisioned = 0; ExoConnected = $ExoConnected }
+        if (-not $NoComplianceKey) { $t.ComplianceData = if ($null -ne $Compliance) { $Compliance } else { script:New-DlpData } }
+        if (-not $NoOffMaps) { $t.UserDisabledPlansMap = @{}; $t.UserLicenseOffTokensMap = $OffTokens }
+        $t
+    }
+    function script:New-DlpCtx {
+        param([string[]]$Skus = @('EXCHANGEENTERPRISE'), [switch]$Silent, [switch]$Legacy)
+        $c = [UserContext]::new(); $c.UPN = $script:upn; $c.IsLicensed = $true; $c.IsAccountEnabled = $true
+        $c.CaPolicies = ''; $c.RiskPolicies = ''; $c.MdoPolicyCoverage = ''; $c.MailboxType = 'UserMailbox'; $c.MailboxLocation = 'Cloud'
+        $c.MailboxSizeMB = 5120; $c.HasArchiveMailbox = $false; $c.AutoExpandingArchive = $false; $c.IsLitigationHold = $false
+        $c.IsSharedMailbox = $false; $c.IsRoomOrEquipment = $false; $c.IsDormant = $false; $c.IsAdmin = $false
+        $c.SkuList = $Skus; $c.ForwardingTarget = ''
+        [decimal]$monthly = 0; foreach ($s in $Skus) { $monthly += (ConvertTo-StableDecimal (Get-SkuMonthlyPrice $s)) }
+        $c.MonthlyCost = $monthly; $c.AnnualCost = [math]::Round($monthly * 12, 2)
+        $c.Mailbox = [pscustomobject]@{ x = 1 }; $c.Email = [pscustomobject]@{ x = 1 }; $c.EmailIntensity = 'Low'
+        if ($Silent) { $c.EmailTotal = 0; $c.EmailRead = 0; $c.EmailSend = 0; $c.EmailReceive = 0 }
+        else { $c.EmailTotal = 10; $c.EmailRead = 0; $c.EmailSend = 5; $c.EmailReceive = 5 }
+        if ($Legacy) { $c.EmailApp = [pscustomobject]@{ 'POP3 App' = 'True' }; $c.TeamsTotal = 0; $c.ODTotal = 0; $c.SPTotal = 0 }
+        $c
+    }
+    function script:Invoke-DlpScenario($Scenario, $Ctx, $Tenant) {
+        $recs = @(Invoke-Scenarios @($Scenario) $Ctx $Tenant)
+        @($recs | Where-Object Tag -eq $Scenario.Tag)
+    }
+    function script:Get-DlpCover($Compliance) {
+        Get-LoaExchangeDlpCover -Ctx (script:New-DlpCtx) -Tenant (script:New-DlpTenant -Compliance $Compliance)
+    }
+    function script:Get-DlpRow($Ctx, $Recs) {
+        Build-UserRow -Context $Ctx -Recommendations $Recs -PrimaryCategory (Get-PrimaryCategory $Recs) -SkuInventoryData @{}
+    }
+    function script:New-CoveredData { script:New-DlpData -Policies @(script:New-DlpPolicy) }
+}
+
+Describe 'Get-LoaExchangeDlpCover: one policy' {
+    It '<Name> reads <State>' -ForEach @(
+        @{ Name = 'a complete read with no policy'; Policy = $null; State = 'NotCovered'; Condition = '' }
+        @{ Name = 'an enforced All policy'; Policy = @{}; State = 'Covered'; Condition = '' }
+        @{ Name = 'a disabled policy'; Policy = @{ Mode = 'Disable' }; State = 'NotCovered'; Condition = '' }
+        @{ Name = 'a policy pending deletion'; Policy = @{ Mode = 'PendingDeletion' }; State = 'NotCovered'; Condition = '' }
+        @{ Name = 'a policy with an empty Exchange location'; Policy = @{ Exchange = @() }; State = 'NotCovered'; Condition = '' }
+        @{ Name = 'simulation with notifications'; Policy = @{ Mode = 'TestWithNotifications' }; State = 'Unknown'; Condition = 'Simulation' }
+        @{ Name = 'simulation without notifications'; Policy = @{ Mode = 'TestWithoutNotifications' }; State = 'Unknown'; Condition = 'Simulation' }
+        @{ Name = 'an unrecognized mode'; Policy = @{ Mode = 'SomethingNew' }; State = 'Unknown'; Condition = 'Unresolved' }
+        @{ Name = 'Mode Enable with Enabled false'; Policy = @{ Enabled = $false }; State = 'Unknown'; Condition = 'Unresolved' }
+        @{ Name = 'an omitted Exchange location'; Policy = @{ Omit = @('ExchangeLocation') }; State = 'Unknown'; Condition = 'Unresolved' }
+        @{ Name = 'an omitted sender-group selector'; Policy = @{ Omit = @('ExchangeSenderMemberOf') }; State = 'Unknown'; Condition = 'Unresolved' }
+        @{ Name = 'an omitted exception selector'; Policy = @{ Omit = @('ExchangeSenderMemberOfException') }; State = 'Unknown'; Condition = 'Unresolved' }
+        @{ Name = 'an omitted adaptive selector'; Policy = @{ Omit = @('ExchangeAdaptiveScopes') }; State = 'Unknown'; Condition = 'Unresolved' }
+        @{ Name = 'an omitted adaptive exception selector'; Policy = @{ Omit = @('ExchangeAdaptiveScopesException') }; State = 'Unknown'; Condition = 'Unresolved' }
+        @{ Name = 'an omitted sender selector'; Policy = @{ Omit = @('ExchangeSender') }; State = 'Unknown'; Condition = 'Unresolved' }
+        @{ Name = 'an omitted sender exception selector'; Policy = @{ Omit = @('ExchangeSenderException') }; State = 'Unknown'; Condition = 'Unresolved' }
+        @{ Name = 'an omitted sender selector beside an empty Exchange location'; Policy = @{ Exchange = @(); Omit = @('ExchangeSender') }; State = 'Unknown'; Condition = 'Unresolved' }
+        @{ Name = 'an omitted sender exception selector beside an empty Exchange location'; Policy = @{ Exchange = @(); Omit = @('ExchangeSenderException') }; State = 'Unknown'; Condition = 'Unresolved' }
+        @{ Name = 'a null sender selector beside an empty Exchange location'; Policy = @{ Exchange = @(); Replace = @{ ExchangeSender = $null } }; State = 'Unknown'; Condition = 'Unresolved' }
+        @{ Name = 'a sender selector that is empty text, not a list'; Policy = @{ Exchange = @(); Replace = @{ ExchangeSender = '' } }; State = 'Unknown'; Condition = 'Unresolved' }
+        @{ Name = 'a sender exception selector that is empty text, not a list'; Policy = @{ Replace = @{ ExchangeSenderException = '' } }; State = 'Unknown'; Condition = 'Unresolved' }
+        @{ Name = 'a blank sender entry beside an empty Exchange location'; Policy = @{ Exchange = @(); Sender = @('') }; State = 'Unknown'; Condition = 'Unresolved' }
+        @{ Name = 'a blank sender exception entry beside an empty Exchange location'; Policy = @{ Exchange = @(); SenderException = @(' ') }; State = 'Unknown'; Condition = 'Unresolved' }
+        @{ Name = 'a null sender entry on an All policy'; Policy = @{ Sender = @($null) }; State = 'Unknown'; Condition = 'Unresolved' }
+        @{ Name = 'a blank sender exception entry on an All policy'; Policy = @{ SenderException = @('') }; State = 'Unknown'; Condition = 'Unresolved' }
+        @{ Name = 'a named Exchange location'; Policy = @{ Exchange = @('someone@test.invalid') }; State = 'Unknown'; Condition = 'Unresolved' }
+        @{ Name = 'an adaptive scope'; Policy = @{ Adaptive = @('scope') }; State = 'Unknown'; Condition = 'Unresolved' }
+        @{ Name = 'an adaptive scope beside an empty Exchange location'; Policy = @{ Exchange = @(); Adaptive = @('scope') }; State = 'Unknown'; Condition = 'Unresolved' }
+        @{ Name = 'an adaptive exception'; Policy = @{ AdaptiveException = @('scope') }; State = 'Unknown'; Condition = 'Unresolved' }
+        @{ Name = 'an individual sender'; Policy = @{ Sender = @('someone@test.invalid') }; State = 'Unknown'; Condition = 'Unresolved' }
+        @{ Name = 'an individual sender exception'; Policy = @{ SenderException = @('someone@test.invalid') }; State = 'Unknown'; Condition = 'Unresolved' }
+        @{ Name = 'a sender group written as plain text'; Policy = @{ MemberOf = @('group@test.invalid') }; State = 'Unknown'; Condition = 'Unresolved' }
+    ) {
+        $policies = @()
+        if ($null -ne $Policy) { $splat = $Policy; $policies = @(script:New-DlpPolicy @splat) }
+        $cover = script:Get-DlpCover (script:New-DlpData -Policies $policies)
+        $cover.State | Should -Be $State
+        ($cover.Conditions -join ',') | Should -Be $Condition
+    }
+}
+
+Describe 'Get-LoaExchangeDlpCover: sender groups' {
+    It '<Name> reads <State>' -ForEach @(
+        @{ Name = 'a direct member of the included group'; Side = 'In'; Direct = $true; Nested = $false; Complete = $true; Known = $true; State = 'Covered' }
+        @{ Name = 'a direct member of a partly read included group'; Side = 'In'; Direct = $true; Nested = $false; Complete = $false; Known = $true; State = 'Covered' }
+        @{ Name = 'a nested member of the included group'; Side = 'In'; Direct = $false; Nested = $true; Complete = $true; Known = $true; State = 'Unknown' }
+        @{ Name = 'no member of the completely read included group'; Side = 'In'; Direct = $false; Nested = $false; Complete = $true; Known = $true; State = 'NotCovered' }
+        @{ Name = 'no listed member of a partly read included group'; Side = 'In'; Direct = $false; Nested = $false; Complete = $false; Known = $true; State = 'Unknown' }
+        @{ Name = 'an account the directory index does not hold, included side'; Side = 'In'; Direct = $false; Nested = $false; Complete = $true; Known = $false; State = 'Unknown' }
+        @{ Name = 'a direct member of the excluded group'; Side = 'Ex'; Direct = $true; Nested = $false; Complete = $true; Known = $true; State = 'Excluded' }
+        @{ Name = 'a nested member of the excluded group'; Side = 'Ex'; Direct = $false; Nested = $true; Complete = $true; Known = $true; State = 'Unknown' }
+        @{ Name = 'no member of the completely read excluded group'; Side = 'Ex'; Direct = $false; Nested = $false; Complete = $true; Known = $true; State = 'Covered' }
+        @{ Name = 'no listed member of a partly read excluded group'; Side = 'Ex'; Direct = $false; Nested = $false; Complete = $false; Known = $true; State = 'Unknown' }
+        @{ Name = 'an account the directory index does not hold, excluded side'; Side = 'Ex'; Direct = $false; Nested = $false; Complete = $true; Known = $false; State = 'Unknown' }
+    ) {
+        $direct = if ($Direct) { @($script:upn) } else { @() }
+        $nested = if ($Nested) { @($script:upn) } else { @() }
+        $groups = @{ $script:groupA = (script:New-DlpGroup -Direct $direct -All $nested -Complete $Complete) }
+        $entry = script:New-DlpGroupEntry $script:groupA
+        $policy = if ($Side -eq 'In') { script:New-DlpPolicy -MemberOf @($entry) } else { script:New-DlpPolicy -MemberOfException @($entry) }
+        $ids = if ($Known) { @($script:upn) } else { @('other@test.invalid') }
+        (script:Get-DlpCover (script:New-DlpData -Policies @($policy) -Groups $groups -Identities $ids)).State | Should -Be $State
+    }
+    It 'reads a group the collector never resolved as Unknown' {
+        $policy = script:New-DlpPolicy -MemberOf @(script:New-DlpGroupEntry $script:groupB)
+        (script:Get-DlpCover (script:New-DlpData -Policies @($policy))).State | Should -Be 'Unknown'
+    }
+    It 'reads a dynamic distribution group as Unknown even when a listing says the account is no member' {
+        $groups = @{ $script:groupA = (script:New-DlpGroup) }
+        $policy = script:New-DlpPolicy -MemberOf @(script:New-DlpGroupEntry $script:groupA 'DynamicDistributionGroup')
+        (script:Get-DlpCover (script:New-DlpData -Policies @($policy) -Groups $groups)).State | Should -Be 'Unknown'
+    }
+    It 'lets a definite exclusion win over a definite inclusion in one policy' {
+        $groups = @{ $script:groupA = (script:New-DlpGroup -Direct @($script:upn)); $script:groupB = (script:New-DlpGroup -Direct @($script:upn)) }
+        $policy = script:New-DlpPolicy -MemberOf @(script:New-DlpGroupEntry $script:groupA) -MemberOfException @(script:New-DlpGroupEntry $script:groupB)
+        (script:Get-DlpCover (script:New-DlpData -Policies @($policy) -Groups $groups)).State | Should -Be 'Excluded'
+    }
+}
+
+Describe 'Get-LoaExchangeDlpCover: across policies and reads' {
+    It 'enforced cover beats an exclusion in another policy' {
+        $groups = @{ $script:groupA = (script:New-DlpGroup -Direct @($script:upn)) }
+        $excluded = script:New-DlpPolicy -MemberOfException @(script:New-DlpGroupEntry $script:groupA)
+        (script:Get-DlpCover (script:New-DlpData -Policies @($excluded, (script:New-DlpPolicy)) -Groups $groups)).State | Should -Be 'Covered'
+    }
+    It 'a simulation policy beats an exclusion in another policy' {
+        $groups = @{ $script:groupA = (script:New-DlpGroup -Direct @($script:upn)) }
+        $excluded = script:New-DlpPolicy -MemberOfException @(script:New-DlpGroupEntry $script:groupA)
+        $sim = script:New-DlpPolicy -Mode 'TestWithoutNotifications'
+        (script:Get-DlpCover (script:New-DlpData -Policies @($excluded, $sim) -Groups $groups)).State | Should -Be 'Unknown'
+    }
+    It 'an exclusion beside a disabled policy stays Excluded' {
+        $groups = @{ $script:groupA = (script:New-DlpGroup -Direct @($script:upn)) }
+        $excluded = script:New-DlpPolicy -MemberOfException @(script:New-DlpGroupEntry $script:groupA)
+        (script:Get-DlpCover (script:New-DlpData -Policies @($excluded, (script:New-DlpPolicy -Mode 'Disable')) -Groups $groups)).State | Should -Be 'Excluded'
+    }
+    It 'a partial read keeps an enforced cover it did see' {
+        (script:Get-DlpCover (script:New-DlpData -Policies @(script:New-DlpPolicy) -DlpLoaded $false -ReadState 'AccessDenied')).State | Should -Be 'Covered'
+    }
+    It '<Name> reads Unknown with <Condition>' -ForEach @(
+        @{ Name = 'a partial read'; Mode = $null; ReadState = 'Failed'; Loaded = $true; Condition = 'Unresolved' }
+        @{ Name = 'a denied read'; Mode = $null; ReadState = 'AccessDenied'; Loaded = $true; Condition = 'AccessDenied' }
+        @{ Name = 'a denied read that emitted a simulation policy'; Mode = 'TestWithoutNotifications'; ReadState = 'AccessDenied'; Loaded = $true; Condition = 'AccessDenied,Simulation' }
+        @{ Name = 'a skipped collection'; Mode = $null; ReadState = 'NotRun'; Loaded = $false; Condition = 'Skipped' }
+        @{ Name = 'a denied connection'; Mode = $null; ReadState = 'AccessDenied'; Loaded = $false; Condition = 'AccessDenied' }
+        @{ Name = 'a failed connection'; Mode = $null; ReadState = 'Failed'; Loaded = $false; Condition = 'Unresolved' }
+    ) {
+        $policies = if ($Mode) { @(script:New-DlpPolicy -Mode $Mode) } else { @() }
+        $cover = script:Get-DlpCover (script:New-DlpData -Policies $policies -Loaded $Loaded -DlpLoaded $false -ReadState $ReadState)
+        $cover.State | Should -Be 'Unknown'
+        ($cover.Conditions -join ',') | Should -Be $Condition
+    }
+    It 'reads an absent ComplianceData as Unknown and skipped' {
+        $cover = Get-LoaExchangeDlpCover -Ctx (script:New-DlpCtx) -Tenant (script:New-DlpTenant -NoComplianceKey)
+        $cover.State | Should -Be 'Unknown'; ($cover.Conditions -join ',') | Should -Be 'Skipped'
+    }
+    It 'reads an empty ComplianceData as Unknown and skipped' {
+        $cover = script:Get-DlpCover @{}
+        $cover.State | Should -Be 'Unknown'; ($cover.Conditions -join ',') | Should -Be 'Skipped'
+    }
+    It 'never reads NotCovered from a loaded hashtable that lacks the read flag' {
+        (script:Get-DlpCover @{ Loaded = $true; DlpPolicies = @() }).State | Should -Be 'Unknown'
+    }
+    It 'never reads NotCovered from a loaded hashtable that lacks the policy list' {
+        (script:Get-DlpCover @{ Loaded = $true; DlpPoliciesLoaded = $true }).State | Should -Be 'Unknown'
+    }
+}
+
+Describe 'Get-LoaExchangeDlpGate: surviving rights' {
+    BeforeAll {
+        function script:Get-Gate {
+            param([string[]]$Skus, $Tenant, $Priors = @{}, [string[]]$Removed = @('EXCHANGEENTERPRISE'))
+            if ($null -eq $Tenant) { $Tenant = script:New-DlpTenant -Compliance (script:New-CoveredData) }
+            Get-LoaExchangeDlpGate -Ctx (script:New-DlpCtx -Skus $Skus) -Tenant $Tenant -PriorResults $Priors -RemovedSkus $Removed
+        }
+    }
+    It 'blocks a covered Plan 2 account with no other right and says what to verify' {
+        $g = script:Get-Gate -Skus @('EXCHANGEENTERPRISE')
+        $g.Blocked | Should -BeTrue
+        $g.Note | Should -Be " $($script:sCovered) $($script:verify)"
+    }
+    It 'says nothing for a confirmed clear account' {
+        $g = script:Get-Gate -Skus @('EXCHANGEENTERPRISE') -Tenant (script:New-DlpTenant)
+        $g.Blocked | Should -BeFalse; $g.Note | Should -Be ''
+    }
+    It 'renders the approved sentence for <Name>' -ForEach @(
+        @{ Name = 'a denied read'; Data = @{ Loaded = $true; DlpLoaded = $false; ReadState = 'AccessDenied' }; Key = 'sDenied' }
+        @{ Name = 'a skipped run'; Data = @{ Loaded = $false; DlpLoaded = $false; ReadState = 'NotRun' }; Key = 'sSkipped' }
+        @{ Name = 'a failed read'; Data = @{ Loaded = $true; DlpLoaded = $false; ReadState = 'Failed' }; Key = 'sUnresolved' }
+    ) {
+        $splat = $Data
+        $g = script:Get-Gate -Skus @('EXCHANGEENTERPRISE') -Tenant (script:New-DlpTenant -Compliance (script:New-DlpData @splat))
+        $g.Note | Should -Be " $((Get-Variable -Name $Key -Scope Script).Value) $($script:verify)"
+    }
+    It 'renders the simulation sentence' {
+        $t = script:New-DlpTenant -Compliance (script:New-DlpData -Policies @(script:New-DlpPolicy -Mode 'TestWithNotifications'))
+        (script:Get-Gate -Skus @('EXCHANGEENTERPRISE') -Tenant $t).Note | Should -Be " $($script:sSimulation) $($script:verify)"
+    }
+    It 'lets <Sku> keep the right and names it' -ForEach @(
+        @{ Sku = 'SHAREPOINTENTERPRISE'; Product = 'SharePoint Online (Plan 2)' }
+        @{ Sku = 'WACONEDRIVEENTERPRISE'; Product = 'OneDrive for Business (Plan 2)' }
+    ) {
+        $g = script:Get-Gate -Skus @('EXCHANGEENTERPRISE', $Sku)
+        $g.Blocked | Should -BeFalse
+        $g.Note | Should -Be " $($script:sCovered) $Product stays on the account and carries the Exchange data loss prevention right after this change."
+    }
+    It 'names the survivor beside an uncertain scope without claiming cover' {
+        $t = script:New-DlpTenant -Compliance (script:New-DlpData -Loaded $false -DlpLoaded $false -ReadState 'NotRun')
+        $g = script:Get-Gate -Skus @('EXCHANGEENTERPRISE', 'SHAREPOINTENTERPRISE') -Tenant $t
+        $g.Blocked | Should -BeFalse
+        $g.Note | Should -BeLike " $($script:sSkipped) SharePoint Online (Plan 2) stays*"
+        $g.Note | Should -Not -BeLike "*$($script:sCovered)*"
+    }
+    It 'does not count a licence that is not on the survivor list' {
+        (script:Get-Gate -Skus @('EXCHANGEENTERPRISE', 'SHAREPOINTSTANDARD')).Blocked | Should -BeTrue
+    }
+    It 'does not count a survivor with a plan switched off on its assignment' {
+        $off = @{ $script:upn = @{ 'SHAREPOINTENTERPRISE' = @('SHAREPOINTENTERPRISE') } }
+        $t = script:New-DlpTenant -Compliance (script:New-CoveredData) -OffTokens $off
+        (script:Get-Gate -Skus @('EXCHANGEENTERPRISE', 'SHAREPOINTENTERPRISE') -Tenant $t).Blocked | Should -BeTrue
+    }
+    It 'counts a survivor beside a plan switched off on another licence' {
+        $off = @{ $script:upn = @{ 'EXCHANGEENTERPRISE' = @('SOMETHING') } }
+        $t = script:New-DlpTenant -Compliance (script:New-CoveredData) -OffTokens $off
+        (script:Get-Gate -Skus @('EXCHANGEENTERPRISE', 'SHAREPOINTENTERPRISE') -Tenant $t).Blocked | Should -BeFalse
+    }
+    It 'does not count a survivor without the switched-off-plan maps' {
+        $t = script:New-DlpTenant -Compliance (script:New-CoveredData) -NoOffMaps
+        (script:Get-Gate -Skus @('EXCHANGEENTERPRISE', 'SHAREPOINTENTERPRISE') -Tenant $t).Blocked | Should -BeTrue
+    }
+    It 'does not count a survivor an earlier priced card claims' {
+        $rec = [Recommendation]::new(); $rec.Tag = 'DUPLICATE'; $rec.Savings = 1; $rec.Metadata.FlaggedSkus = [string[]]@('SHAREPOINTENTERPRISE')
+        (script:Get-Gate -Skus @('EXCHANGEENTERPRISE', 'SHAREPOINTENTERPRISE') -Priors @{ DUPLICATE = @($rec) }).Blocked | Should -BeTrue
+    }
+    It 'counts a survivor that only a zero card names' {
+        $rec = [Recommendation]::new(); $rec.Tag = 'DUPLICATE_REVIEW'; $rec.Savings = 0; $rec.Metadata.FlaggedSkus = [string[]]@('SHAREPOINTENTERPRISE')
+        (script:Get-Gate -Skus @('EXCHANGEENTERPRISE', 'SHAREPOINTENTERPRISE') -Priors @{ DUPLICATE_REVIEW = @($rec) }).Blocked | Should -BeFalse
+    }
+    It 'does not count a survivor the change itself removes' {
+        (script:Get-Gate -Skus @('EXCHANGEENTERPRISE', 'SHAREPOINTENTERPRISE') -Removed @('EXCHANGEENTERPRISE', 'SHAREPOINTENTERPRISE')).Blocked | Should -BeTrue
+    }
+}
+
+Describe '120 keeps the only Exchange DLP right' {
+    BeforeAll {
+        function script:Get-120($Tenant, [string[]]$Skus = @('EXCHANGEENTERPRISE'), $Ctx) {
+            if ($null -eq $Ctx) { $Ctx = script:New-DlpCtx -Skus $Skus }
+            $r = script:Invoke-DlpScenario $script:s120 $Ctx $Tenant
+            $r.Count | Should -Be 1
+            $r[0]
+        }
+        function script:Assert-Blocked($Rec, [switch]$HoldConditional) {
+            $Rec.Savings | Should -Be 0
+            $Rec.Confidence | Should -Be 'Review'
+            $Rec.Tier | Should -Be 2
+            $Rec.Metadata['RemediationIneligible'] | Should -BeTrue
+            $Rec.Metadata.ContainsKey('FlaggedSkus') | Should -BeFalse
+            $Rec.Metadata.ContainsKey('ExchangeTargetSkus') | Should -BeFalse
+            $Rec.Text | Should -BeLike "*$($script:verify)*"
+            $Rec.Text | Should -Not -Match 'potential savings'
+            if (-not $HoldConditional) { $Rec.Text | Should -Not -Match 'would free approximately' }
+        }
+    }
+    It 'books 40.80 at Medium on a complete empty read and says nothing about DLP' {
+        $r = script:Get-120 (script:New-DlpTenant)
+        $r.Savings | Should -Be 40.80d; $r.Confidence | Should -Be 'Medium'
+        $r.Text | Should -Not -Match 'DLP|data loss'
+        $r.Metadata.ContainsKey('RemediationIneligible') | Should -BeFalse
+    }
+    It 'books nothing on tenant-wide enforced cover with an empty user map' {
+        $r = script:Get-120 (script:New-DlpTenant -Compliance (script:New-CoveredData))
+        script:Assert-Blocked $r
+        $r.Text | Should -BeLikeExactly "*$($script:sCovered) $($script:verify)*"
+        $r.Text | Should -BeLike '*no savings are booked now*'
+    }
+    It 'books nothing when compliance was not collected' {
+        $r = script:Get-120 (script:New-DlpTenant -NoComplianceKey)
+        script:Assert-Blocked $r
+        $r.Text | Should -BeLike "*$($script:sSkipped)*"
+    }
+    It 'keeps the amount and Medium where SharePoint Online Plan 2 survives' {
+        $r = script:Get-120 (script:New-DlpTenant -Compliance (script:New-CoveredData)) -Skus @('EXCHANGEENTERPRISE', 'SHAREPOINTENTERPRISE')
+        $r.Savings | Should -Be 40.80d; $r.Confidence | Should -Be 'Medium'
+        $r.Text | Should -BeLike '*SharePoint Online (Plan 2) stays on the account*'
+        @($r.Metadata.FlaggedSkus) | Should -Contain 'EXCHANGEENTERPRISE'
+        $r.Metadata.ContainsKey('RemediationIneligible') | Should -BeFalse
+    }
+    It 'books for an account a sender-group exception names directly' {
+        $groups = @{ $script:groupA = (script:New-DlpGroup -Direct @($script:upn)) }
+        $data = script:New-DlpData -Policies @(script:New-DlpPolicy -MemberOfException @(script:New-DlpGroupEntry $script:groupA)) -Groups $groups
+        (script:Get-120 (script:New-DlpTenant -Compliance $data)).Savings | Should -Be 40.80d
+    }
+    It 'marks the unverified-Exchange zero card too' {
+        $r = script:Get-120 (script:New-DlpTenant -Compliance (script:New-CoveredData) -ExoConnected $false)
+        # The hold arm keeps its own conditional sentence; the DLP sentences follow it.
+        script:Assert-Blocked $r -HoldConditional
+        $r.Text | Should -BeLike '*Hold and archive state could not be verified*'
+    }
+    It 'leaves the unverified-Exchange zero card unmarked on a clear read' {
+        (script:Get-120 (script:New-DlpTenant -ExoConnected $false)).Metadata.ContainsKey('RemediationIneligible') | Should -BeFalse
+    }
+    It 'marks the unmeasured-archive zero card too and keeps its archive sentence' {
+        $ctx = script:New-DlpCtx; $ctx.HasArchiveMailbox = $true
+        $r = script:Get-120 (script:New-DlpTenant -Compliance (script:New-CoveredData)) -Ctx $ctx
+        script:Assert-Blocked $r
+        $r.Text | Should -BeLike '*archive size was not measured*'
+    }
+    It 'marks the missing-price zero card too and keeps its price sentence' {
+        $p = $script:sku.MonthlyPrices; $had = $p.ContainsKey('EXCHANGESTANDARD'); $old = $p['EXCHANGESTANDARD']
+        try {
+            [void]$p.Remove('EXCHANGESTANDARD')
+            $r = script:Get-120 (script:New-DlpTenant -Compliance (script:New-CoveredData))
+            script:Assert-Blocked $r
+            $r.Text | Should -BeLike '*not in the current price list*'
+        } finally { if ($had) { $p['EXCHANGESTANDARD'] = $old } }
+    }
+    It 'marks the missing-report-row review too' {
+        $ctx = script:New-DlpCtx; $ctx.Email = $null
+        $r = script:Get-120 (script:New-DlpTenant -Compliance (script:New-CoveredData)) -Ctx $ctx
+        $r.Savings | Should -Be 0; $r.Metadata['RemediationIneligible'] | Should -BeTrue
+        $r.Text | Should -BeLikeExactly "*$($script:sCovered) $($script:verify)*"
+    }
+    It 'leaves the missing-report-row review as it was on a clear read' {
+        $ctx = script:New-DlpCtx; $ctx.Email = $null
+        $r = script:Get-120 (script:New-DlpTenant) -Ctx $ctx
+        $r.Metadata.ContainsKey('RemediationIneligible') | Should -BeFalse
+        $r.Text | Should -Be 'Exchange Online Plan 2 assigned but mailbox size and/or activity data is missing from reports. Review size and hold requirements before considering a downgrade to Plan 1.'
+    }
+}
+
+Describe '275 keeps the only Exchange DLP right' {
+    It 'removes a silent Plan 2 mailbox on a complete empty read' {
+        $r = script:Invoke-DlpScenario $script:s275 (script:New-DlpCtx -Silent) (script:New-DlpTenant)
+        $r[0].Savings | Should -Be 82.80d; $r[0].Metadata.ContainsKey('RemediationIneligible') | Should -BeFalse
+    }
+    It 'books nothing under <Name>' -ForEach @(
+        @{ Name = 'enforced cover'; Skipped = $false }
+        @{ Name = 'a skipped collection'; Skipped = $true }
+    ) {
+        $t = if ($Skipped) { script:New-DlpTenant -NoComplianceKey } else { script:New-DlpTenant -Compliance (script:New-CoveredData) }
+        $ctx = script:New-DlpCtx -Silent
+        $r = script:Invoke-DlpScenario $script:s275 $ctx $t
+        $r.Count | Should -Be 1
+        $r[0].Savings | Should -Be 0; $r[0].Tier | Should -Be 2; $r[0].Confidence | Should -Be 'Review'
+        $r[0].Metadata['RemediationIneligible'] | Should -BeTrue
+        $r[0].Metadata.ContainsKey('FlaggedSkus') | Should -BeFalse
+        $r[0].Text | Should -BeLike "*$($script:verify)*"
+        $r[0].Text | Should -Not -Match 'Potential annual savings'
+        $r[0].Text | Should -Match '82\.80/yr; no savings are booked now'
+        $row = script:Get-DlpRow $ctx $r
+        $row.'Estimated Annual Savings (EUR)' | Should -Not -BeNullOrEmpty
+        (ConvertTo-StableDecimal $row.'Estimated Annual Savings (EUR)') | Should -Be ([decimal]0)
+    }
+    It 'removes a standalone Plan 1, which carries no DLP right, under enforced cover' {
+        $r = script:Invoke-DlpScenario $script:s275 (script:New-DlpCtx -Skus @('EXCHANGESTANDARD') -Silent) (script:New-DlpTenant -Compliance (script:New-CoveredData))
+        $r[0].Savings | Should -BeGreaterThan 0; $r[0].Text | Should -Not -Match 'data loss'
+    }
+    It 'removes Plan 2 under enforced cover where OneDrive for Business Plan 2 survives' {
+        $r = script:Invoke-DlpScenario $script:s275 (script:New-DlpCtx -Skus @('EXCHANGEENTERPRISE', 'WACONEDRIVEENTERPRISE') -Silent) (script:New-DlpTenant -Compliance (script:New-CoveredData))
+        $r[0].Savings | Should -Be 82.80d; $r[0].Text | Should -BeLike '*OneDrive for Business (Plan 2) stays on the account*'
+    }
+}
+
+Describe '130 keeps the only Exchange DLP right' {
+    It 'books the Plan 1 move on a complete empty read' {
+        $r = script:Invoke-DlpScenario $script:s130 (script:New-DlpCtx -Legacy) (script:New-DlpTenant)
+        $r[0].Savings | Should -Be 40.80d; $r[0].Text | Should -Not -Match 'data loss'
+    }
+    It 'books nothing under enforced cover and keeps the protocol finding' {
+        $r = script:Invoke-DlpScenario $script:s130 (script:New-DlpCtx -Legacy) (script:New-DlpTenant -Compliance (script:New-CoveredData))
+        $r.Count | Should -Be 1
+        $r[0].Savings | Should -Be 0; $r[0].Confidence | Should -Be 'Review'
+        $r[0].Metadata['RemediationIneligible'] | Should -BeTrue
+        $r[0].Metadata.ContainsKey('WholeStackRemovedSkus') | Should -BeFalse
+        $r[0].Text | Should -BeLike 'Email activity via legacy protocols only*'
+        $r[0].Text | Should -BeLikeExactly "*$($script:sCovered) $($script:verify)*"
+        $r[0].Text | Should -BeLike '*shown for comparison only and not booked here*'
+        $r[0].Text | Should -Not -Match 'Potential savings'
+    }
+    It 'does not count SharePoint Online Plan 2, which the whole-stack move removes' {
+        $ctx = script:New-DlpCtx -Skus @('EXCHANGEENTERPRISE', 'SHAREPOINTENTERPRISE') -Legacy
+        $r = script:Invoke-DlpScenario $script:s130 $ctx (script:New-DlpTenant -Compliance (script:New-CoveredData))
+        $r[0].Savings | Should -Be 0; $r[0].Metadata['RemediationIneligible'] | Should -BeTrue
+        $r[0].Text | Should -Not -Match 'stays on the account'
+    }
+    It 'says part of the comparison figure is claimed where 120 books the move a surviving licence allows' {
+        # 120 keeps SharePoint Online (Plan 2); 130 would remove it too, so 130 is held and 120 is not.
+        $ctx = script:New-DlpCtx -Skus @('EXCHANGEENTERPRISE', 'SHAREPOINTENTERPRISE') -Legacy
+        $recs = @(Invoke-Scenarios $script:all $ctx (script:New-DlpTenant -Compliance (script:New-CoveredData)))
+        $r120 = @($recs | Where-Object Tag -eq 'EXO_RIGHTSIZE'); $r130 = @($recs | Where-Object Tag -eq 'LEGACY_SERVICE')
+        $r120[0].Savings | Should -Be 40.80d
+        $r130[0].Savings | Should -Be 0
+        $r130[0].Text | Should -BeLike '*would otherwise save about*shown for comparison only and not booked here*'
+        $r130[0].Text | Should -BeLikeExactly "*A separate Exchange right-sizing assessment also carries this license's move to Exchange Online Plan 1, so part of the comparison figure above is already claimed there."
+        (ConvertTo-StableDecimal (script:Get-DlpRow $ctx $recs).'Estimated Annual Savings (EUR)') | Should -Be 40.80d
+    }
+    It 'is not blocked when it already targets Plan 2' {
+        $ctx = script:New-DlpCtx -Legacy; $ctx.IsLitigationHold = $true; $ctx.HoldEvidenceState = 'Affirmative'; $ctx.HoldEvidenceKinds = [string[]]@('LitigationHold')
+        $r = script:Invoke-DlpScenario $script:s130 $ctx (script:New-DlpTenant -Compliance (script:New-CoveredData))
+        $r[0].Text | Should -Not -Match 'data loss'; $r[0].Metadata.ContainsKey('RemediationIneligible') | Should -BeFalse
+    }
+    It 'is not blocked on a stack without Exchange Online Plan 2' {
+        $ctx = script:New-DlpCtx -Skus @('EXCHANGESTANDARD', 'AAD_PREMIUM_P2') -Legacy
+        $r = script:Invoke-DlpScenario $script:s130 $ctx (script:New-DlpTenant -Compliance (script:New-CoveredData))
+        $r[0].Text | Should -Not -Match 'data loss'
+    }
+    It 'keeps the amount 120 booked inside its comparison figure when only 120 has a surviving right' {
+        # 120 removes Plan 2 alone, so SharePoint Online (Plan 2) stays and 120 books; this route removes the
+        # whole stack and is held back. Nothing of 120's amount is netted out of a figure that is not booked.
+        $ctx = script:New-DlpCtx -Skus @('EXCHANGEENTERPRISE', 'SHAREPOINTENTERPRISE') -Legacy
+        $recs = @(Invoke-Scenarios @($script:s120, $script:s130) $ctx (script:New-DlpTenant -Compliance (script:New-CoveredData)))
+        @($recs | Where-Object Tag -eq 'EXO_RIGHTSIZE')[0].Savings | Should -Be 40.80d
+        $r = @($recs | Where-Object Tag -eq 'LEGACY_SERVICE')[0]
+        $r.Savings | Should -Be 0
+        $whole = ($ctx.AnnualCost - [math]::Round(12 * (ConvertTo-StableDecimal (Get-SkuMonthlyPrice 'EXCHANGESTANDARD')), 2)).ToString('N2', [cultureinfo]::InvariantCulture)
+        $r.Text | Should -BeLikeExactly "*would otherwise save about $([char]0x20AC)$whole/yr -- shown for comparison only and not booked here.*"
+        $r.Text | Should -BeLikeExactly '*also carries this license''s move to Exchange Online Plan 1, so part of the comparison figure above is already claimed there.*'
+        $r.Text | Should -Not -Match 'is not counted twice|the two describe one change'
+    }
+}
+
+Describe 'Get-LoaExchangeDlpGate says a policy covers the mailbox only where the run saw one' {
+    It 'says <Sentence> for location "<Location>", type "<Type>" and a usage row of <Row>' -ForEach @(
+        @{ Location = 'Unknown'; Type = ''; Row = $false; Sentence = 'unresolved' }
+        @{ Location = ''; Type = ''; Row = $false; Sentence = 'unresolved' }
+        @{ Location = 'Cloud'; Type = ''; Row = $false; Sentence = 'covered' }
+        @{ Location = 'Unknown'; Type = 'UserMailbox'; Row = $false; Sentence = 'covered' }
+        @{ Location = 'Unknown'; Type = ''; Row = $true; Sentence = 'covered' }
+    ) {
+        $c = script:New-DlpCtx; $c.MailboxLocation = $Location; $c.MailboxType = $Type; if (-not $Row) { $c.Mailbox = $null }
+        $gate = Get-LoaExchangeDlpGate -Ctx $c -Tenant (script:New-DlpTenant -Compliance (script:New-CoveredData)) -PriorResults @{} -RemovedSkus @('EXCHANGEENTERPRISE')
+        $gate.Blocked | Should -BeTrue
+        $expected = if ($Sentence -eq 'covered') { $script:sCovered } else { $script:sUnresolved }
+        $gate.Note | Should -BeExactly " $expected $($script:verify)"
+        $gate.State | Should -Be $(if ($Sentence -eq 'covered') { 'Covered' } else { 'Unknown' })
+    }
+}
+
+Describe 'An account shown to have no Exchange Online mailbox is not asked about Exchange DLP' {
+    BeforeAll {
+        function script:New-NoMailboxCtx([string]$Location, [switch]$Legacy) {
+            $c = script:New-DlpCtx -Silent:(-not $Legacy) -Legacy:$Legacy
+            $c.MailboxType = ''; $c.MailboxLocation = $Location; $c.Mailbox = $null
+            if (-not $Legacy) { $c.Email = $null; $c.MailboxSizeMB = 0 }
+            $c
+        }
+    }
+    It 'the gate asks nothing for location <Location> under <Name>' -ForEach @(
+        @{ Location = 'OnPremises'; Name = 'enforced cover'; Skipped = $false }
+        @{ Location = 'None'; Name = 'enforced cover'; Skipped = $false }
+        @{ Location = 'OnPremises'; Name = 'a skipped collection'; Skipped = $true }
+        @{ Location = 'None'; Name = 'a skipped collection'; Skipped = $true }
+    ) {
+        $t = if ($Skipped) { script:New-DlpTenant -NoComplianceKey } else { script:New-DlpTenant -Compliance (script:New-CoveredData) }
+        $gate = Get-LoaExchangeDlpGate -Ctx (script:New-NoMailboxCtx $Location) -Tenant $t -PriorResults @{} -RemovedSkus @('EXCHANGEENTERPRISE')
+        $gate.Blocked | Should -BeFalse
+        $gate.Note | Should -BeExactly ''
+    }
+    It 'the gate still asks where the location is "<Location>", which does not show there is no mailbox' -ForEach @(
+        @{ Location = 'Unknown' }
+        @{ Location = '' }
+        @{ Location = 'Cloud' }
+    ) {
+        $gate = Get-LoaExchangeDlpGate -Ctx (script:New-NoMailboxCtx $Location) -Tenant (script:New-DlpTenant -NoComplianceKey) -PriorResults @{} -RemovedSkus @('EXCHANGEENTERPRISE')
+        $gate.Blocked | Should -BeTrue
+    }
+    It '275 books the removal of an idle account with location <Location> as it does on a clear read' -ForEach @(
+        @{ Location = 'OnPremises' }
+        @{ Location = 'None' }
+    ) {
+        $clear = script:Invoke-DlpScenario $script:s275 (script:New-NoMailboxCtx $Location) (script:New-DlpTenant)
+        $r = script:Invoke-DlpScenario $script:s275 (script:New-NoMailboxCtx $Location) (script:New-DlpTenant -Compliance (script:New-CoveredData))
+        $r[0].Savings | Should -Be 82.80d
+        $r[0].Text | Should -BeExactly $clear[0].Text
+        $r[0].Metadata.ContainsKey('RemediationIneligible') | Should -BeFalse
+    }
+    It '275 keeps its own archive guard for an on-premises mailbox with a cloud archive' {
+        $c = script:New-NoMailboxCtx 'OnPremises'; $c.HasCrossPremisesArchive = $true
+        $r = script:Invoke-DlpScenario $script:s275 $c (script:New-DlpTenant -Compliance (script:New-CoveredData))
+        $r[0].Savings | Should -Be 0
+        $r[0].Text | Should -Not -Match 'data loss'
+    }
+    It '120 writes the same card for location <Location> under enforced cover as on a clear read' -ForEach @(
+        @{ Location = 'OnPremises' }
+        @{ Location = 'None' }
+    ) {
+        $clear = script:Invoke-DlpScenario $script:s120 (script:New-NoMailboxCtx $Location) (script:New-DlpTenant)
+        $r = script:Invoke-DlpScenario $script:s120 (script:New-NoMailboxCtx $Location) (script:New-DlpTenant -Compliance (script:New-CoveredData))
+        $r.Count | Should -Be 1
+        $r[0].Savings | Should -Be $clear[0].Savings
+        $r[0].Text | Should -BeExactly $clear[0].Text
+    }
+    It '130 books the legacy move for location <Location> under enforced cover as on a clear read' -ForEach @(
+        @{ Location = 'OnPremises' }
+        @{ Location = 'None' }
+    ) {
+        $clear = script:Invoke-DlpScenario $script:s130 (script:New-NoMailboxCtx $Location -Legacy) (script:New-DlpTenant)
+        $r = script:Invoke-DlpScenario $script:s130 (script:New-NoMailboxCtx $Location -Legacy) (script:New-DlpTenant -Compliance (script:New-CoveredData))
+        $clear[0].Savings | Should -BeGreaterThan 0
+        $r[0].Savings | Should -Be $clear[0].Savings
+        $r[0].Text | Should -BeExactly $clear[0].Text
+    }
+}
+
+Describe '125 keeps the only Exchange DLP right (guest accounts)' {
+    BeforeAll {
+        $script:s125 = $script:all | Where-Object Tag -eq 'GUEST_REVIEW'
+        function script:New-DlpGuestCtx {
+            param([string[]]$Skus = @('EXCHANGEENTERPRISE'), [switch]$Silent, [switch]$Invited)
+            $c = script:New-DlpCtx -Skus $Skus -Silent:$Silent
+            $c.IsGuest = $true; $c.UserType = 'Guest'; $c.IsGuestWithLicense = $true; $c.IsB2BInvitedGuest = [bool]$Invited
+            $c
+        }
+        function script:Get-Annual($Ctx) { $Ctx.AnnualCost.ToString('N2', [cultureinfo]::InvariantCulture) }
+        function script:Assert-Held($Rec) {
+            $Rec.Savings | Should -Be 0; $Rec.Tier | Should -Be 2; $Rec.Confidence | Should -Be 'Review'
+            $Rec.Metadata['RemediationIneligible'] | Should -BeTrue
+            $Rec.Metadata.ContainsKey('FlaggedSkus') | Should -BeFalse
+            $Rec.Text | Should -Not -Match 'Potential savings'
+        }
+    }
+    It 'books the Plan 1 swap of a guest mailbox on a complete empty read' {
+        $r = script:Invoke-DlpScenario $script:s125 (script:New-DlpGuestCtx) (script:New-DlpTenant)
+        $r.Count | Should -Be 1; $r[0].Savings | Should -Be 40.80d
+        $r[0].Text | Should -Not -Match 'data loss'; $r[0].Metadata.ContainsKey('RemediationIneligible') | Should -BeFalse
+    }
+    It 'holds the swap under <Name>' -ForEach @(
+        @{ Name = 'enforced cover'; Skipped = $false }
+        @{ Name = 'a skipped collection'; Skipped = $true }
+    ) {
+        $t = if ($Skipped) { script:New-DlpTenant -NoComplianceKey } else { script:New-DlpTenant -Compliance (script:New-CoveredData) }
+        $r = script:Invoke-DlpScenario $script:s125 (script:New-DlpGuestCtx) $t
+        $r.Count | Should -Be 1
+        script:Assert-Held $r[0]
+        $sentence = if ($Skipped) { $script:sSkipped } else { $script:sCovered }
+        $r[0].Text | Should -BeLikeExactly "*$sentence $($script:verify) The proposed change would otherwise save about $([char]0x20AC)40.80/yr -- shown for comparison only and not booked here.*"
+    }
+    It 'holds the full removal of an idle invited guest mailbox, and books it on a clear read' {
+        $clear = script:Invoke-DlpScenario $script:s125 (script:New-DlpGuestCtx -Silent -Invited) (script:New-DlpTenant)
+        $clear[0].Savings | Should -Be 82.80d; $clear[0].Tier | Should -Be 1
+        $r = script:Invoke-DlpScenario $script:s125 (script:New-DlpGuestCtx -Silent -Invited) (script:New-DlpTenant -Compliance (script:New-CoveredData))
+        script:Assert-Held $r[0]
+        $r[0].Text | Should -BeLikeExactly "*$($script:sCovered) $($script:verify) The proposed change would otherwise save about $([char]0x20AC)82.80/yr*"
+    }
+    It 'holds the removal of a guest whose mailbox was not read, and books it on a clear read' {
+        $make = { $c = script:New-DlpGuestCtx; $c.MailboxType = ''; $c.Mailbox = $null; $c.MailboxLocation = 'Unknown'; $c }
+        $clear = script:Invoke-DlpScenario $script:s125 (& $make) (script:New-DlpTenant -ExoConnected $false)
+        $clear[0].Savings | Should -Be 82.80d; $clear[0].Tier | Should -Be 1
+        $r = script:Invoke-DlpScenario $script:s125 (& $make) (script:New-DlpTenant -Compliance (script:New-CoveredData) -ExoConnected $false)
+        script:Assert-Held $r[0]
+        $r[0].Text | Should -Not -BeLikeExactly "*$($script:sCovered)*"
+        $r[0].Text | Should -BeLikeExactly "*$($script:sUnresolved) $($script:verify) The proposed change would otherwise save about $([char]0x20AC)82.80/yr*"
+    }
+    It 'says a policy covers the mailbox where the usage report shows one, although the Exchange sweep did not run' {
+        $c = script:New-DlpGuestCtx; $c.MailboxType = ''; $c.MailboxLocation = 'Unknown'
+        $r = script:Invoke-DlpScenario $script:s125 $c (script:New-DlpTenant -Compliance (script:New-CoveredData) -ExoConnected $false)
+        script:Assert-Held $r[0]
+        $r[0].Text | Should -BeLike "*$($script:sCovered) $($script:verify)*"
+    }
+    It 'marks a guest with no dependency found, already claimed by an earlier removal' {
+        $make = { $c = script:New-DlpGuestCtx; $c.MailboxType = ''; $c.Mailbox = $null; $c.MailboxLocation = 'Unknown'; $c }
+        $prior = [Recommendation]::new(); $prior.Tag = 'DORMANT'; $prior.Tier = 1; $prior.Savings = 82.80d
+        $prior.Metadata.FlaggedSkus = [string[]]@('EXCHANGEENTERPRISE')
+        $t = script:New-DlpTenant -Compliance (script:New-CoveredData) -ExoConnected $false
+        $r = @(& $script:s125.Evaluate (& $make) @{ DORMANT = @($prior) } $t)
+        $r[0].Savings | Should -Be 0; $r[0].Metadata['RemediationIneligible'] | Should -BeTrue
+        $r[0].Text | Should -BeLikeExactly "*already covered by a separate assessment that proposes removing them*$($script:sUnresolved) $($script:verify)"
+    }
+    It 'holds a no-dependency guest at Review where nothing else would demote it' {
+        # No mailbox record, no Exchange entitlement or activity to expect one from, and a location that does not show there is none.
+        $make = { $c = script:New-DlpGuestCtx -Silent; $c.MailboxType = ''; $c.Mailbox = $null; $c.Email = $null; $c.MailboxSizeMB = 0; $c.MailboxLocation = 'Unknown'; $c }
+        $clear = script:Invoke-DlpScenario $script:s125 (& $make) (script:New-DlpTenant)
+        $clear[0].Confidence | Should -Be 'High'; $clear[0].Tier | Should -Be 1
+        $clear[0].Text | Should -BeLikeExactly '*No mailbox, Conditional Access, or Defender for Office 365 dependencies detected.*'
+        $r = script:Invoke-DlpScenario $script:s125 (& $make) (script:New-DlpTenant -Compliance (script:New-CoveredData))
+        script:Assert-Held $r[0]
+    }
+    It 'does not hold a guest shown to have no Exchange Online mailbox' {
+        $c = script:New-DlpGuestCtx; $c.MailboxType = ''; $c.Mailbox = $null; $c.MailboxLocation = 'None'
+        $r = script:Invoke-DlpScenario $script:s125 $c (script:New-DlpTenant -Compliance (script:New-CoveredData))
+        $r[0].Savings | Should -Be 82.80d; $r[0].Text | Should -Not -Match 'data loss'
+    }
+    It 'books the same figure, covered or clear, where the replacement plan is Plan 2 (a mailbox past 45 GB)' {
+        $make = { $c = script:New-DlpGuestCtx -Skus @('EXCHANGEENTERPRISE', 'SHAREPOINTENTERPRISE'); $c.MailboxSizeMB = 47000; $c }
+        $clear = script:Invoke-DlpScenario $script:s125 (& $make) (script:New-DlpTenant)
+        $covered = script:Invoke-DlpScenario $script:s125 (& $make) (script:New-DlpTenant -Compliance (script:New-CoveredData))
+        $clear[0].Text | Should -BeLike '*review whether replacing with: Exchange Online Plan 2 (*'
+        $clear[0].Savings | Should -BeGreaterThan 0
+        $covered[0].Savings | Should -Be $clear[0].Savings
+        $covered[0].Text | Should -BeExactly $clear[0].Text
+        $covered[0].Metadata.ContainsKey('RemediationIneligible') | Should -BeFalse
+    }
+    It 'holds a mailbox on hold whose replacement is Plan 1 with the archiving add-on, which carries no DLP right' {
+        $c = script:New-DlpGuestCtx -Skus @('EXCHANGEENTERPRISE', 'SHAREPOINTENTERPRISE'); $c.IsLitigationHold = $true
+        $c.HoldEvidenceState = 'Affirmative'; $c.HoldEvidenceKinds = [string[]]@('LitigationHold')
+        $r = script:Invoke-DlpScenario $script:s125 $c (script:New-DlpTenant -Compliance (script:New-CoveredData))
+        script:Assert-Held $r[0]
+        $r[0].Text | Should -BeLike '*Exchange Online Archiving*'
+    }
+    It 'does not hold a guest whose Exchange Online Plan 2 costs nothing and stays on the account' {
+        $csvPath = Join-Path $TestDrive 'dlp-free-plan2.csv'
+        $rows = @(Import-Csv (Join-Path $PSScriptRoot '..\data\M365SkuPricing.csv'))
+        $free = @($rows | Where-Object SkuPartNumber -eq 'EXCHANGEENTERPRISE'); $free.Count | Should -Be 1
+        $free[0].MonthlyPriceEUR = '0'
+        $rows | Export-Csv -LiteralPath $csvPath -NoTypeInformation -Encoding utf8
+        $skus = @('EXCHANGEENTERPRISE', 'AAD_PREMIUM')
+        # Control: while the Plan 2 is paid, the card takes it away and is held.
+        $paid = script:Invoke-DlpScenario $script:s125 (script:New-DlpGuestCtx -Skus $skus) (script:New-DlpTenant -Compliance (script:New-CoveredData))
+        script:Assert-Held $paid[0]
+        try {
+            $loaded = Initialize-SkuData -ScriptRoot "$PSScriptRoot\.." -PricingCsvPath $csvPath -WarningAction SilentlyContinue 6>$null
+            $tenant = script:New-DlpTenant -Compliance (script:New-CoveredData); $tenant.SkuData = $loaded
+            $ctx = script:New-DlpGuestCtx -Skus $skus
+            Get-PaidSkuStack -Ctx $ctx -Tenant $tenant | Should -Be @('AAD_PREMIUM')
+            $r = script:Invoke-DlpScenario $script:s125 $ctx $tenant
+            $r[0].Savings | Should -Be 76.92d
+            $r[0].Text | Should -Not -Match 'data loss'
+            $r[0].Metadata.ContainsKey('RemediationIneligible') | Should -BeFalse
+        } finally {
+            $script:sku = Initialize-SkuData -ScriptRoot "$PSScriptRoot\.." -WarningAction SilentlyContinue 6>$null
+        }
+    }
+    It 'holds a paid Plan 2 whose replacement is covered by a free Plan 2 that stays: only the named surviving licences keep the right' {
+        $csvPath = Join-Path $TestDrive 'dlp-free-s-plan2.csv'
+        $rows = @(Import-Csv (Join-Path $PSScriptRoot '..\data\M365SkuPricing.csv') | Where-Object SkuPartNumber -ne 'EXCHANGE_S_ENTERPRISE')
+        $row = $rows[0].PSObject.Copy(); $row.SkuPartNumber = 'EXCHANGE_S_ENTERPRISE'; $row.MonthlyPriceEUR = '0'
+        @($rows + $row) | Export-Csv -LiteralPath $csvPath -NoTypeInformation -Encoding utf8
+        try {
+            $loaded = Initialize-SkuData -ScriptRoot "$PSScriptRoot\.." -PricingCsvPath $csvPath -WarningAction SilentlyContinue 6>$null
+            $make = { $c = script:New-DlpGuestCtx -Skus @('EXCHANGEENTERPRISE', 'EXCHANGE_S_ENTERPRISE', 'AAD_PREMIUM'); $c.MailboxSizeMB = 47000; $c }
+            $clearTenant = script:New-DlpTenant; $clearTenant.SkuData = $loaded
+            $coveredTenant = script:New-DlpTenant -Compliance (script:New-CoveredData); $coveredTenant.SkuData = $loaded
+            $clear = script:Invoke-DlpScenario $script:s125 (& $make) $clearTenant
+            $clear[0].Savings | Should -BeGreaterThan 0
+            $clear[0].Text | Should -Not -BeLike '*replacing with: Exchange Online Plan 2 (*'
+            $covered = script:Invoke-DlpScenario $script:s125 (& $make) $coveredTenant
+            script:Assert-Held $covered[0]
+        } finally {
+            $script:sku = Initialize-SkuData -ScriptRoot "$PSScriptRoot\.." -WarningAction SilentlyContinue 6>$null
+        }
+    }
+    It 'holds a guest on the other standalone Plan 2 part number' {
+        $skus = @('EXCHANGE_S_ENTERPRISE', 'AAD_PREMIUM')
+        $clear = script:Invoke-DlpScenario $script:s125 (script:New-DlpGuestCtx -Skus $skus) (script:New-DlpTenant)
+        $clear[0].Savings | Should -BeGreaterThan 0
+        $r = script:Invoke-DlpScenario $script:s125 (script:New-DlpGuestCtx -Skus $skus) (script:New-DlpTenant -Compliance (script:New-CoveredData))
+        script:Assert-Held $r[0]
+    }
+    It 'names the free licence that stays and keeps the right on a card that books' {
+        $csvPath = Join-Path $TestDrive 'dlp-free-spo.csv'
+        $rows = @(Import-Csv (Join-Path $PSScriptRoot '..\data\M365SkuPricing.csv'))
+        $free = @($rows | Where-Object SkuPartNumber -eq 'SHAREPOINTENTERPRISE'); $free.Count | Should -Be 1
+        $free[0].MonthlyPriceEUR = '0'
+        $rows | Export-Csv -LiteralPath $csvPath -NoTypeInformation -Encoding utf8
+        try {
+            $loaded = Initialize-SkuData -ScriptRoot "$PSScriptRoot\.." -PricingCsvPath $csvPath -WarningAction SilentlyContinue 6>$null
+            $skus = @('EXCHANGEENTERPRISE', 'SHAREPOINTENTERPRISE')
+            $clearTenant = script:New-DlpTenant; $clearTenant.SkuData = $loaded
+            $coveredTenant = script:New-DlpTenant -Compliance (script:New-CoveredData); $coveredTenant.SkuData = $loaded
+            $clear = script:Invoke-DlpScenario $script:s125 (script:New-DlpGuestCtx -Skus $skus) $clearTenant
+            $r = script:Invoke-DlpScenario $script:s125 (script:New-DlpGuestCtx -Skus $skus) $coveredTenant
+            $r[0].Savings | Should -BeGreaterThan 0
+            $r[0].Savings | Should -Be $clear[0].Savings
+            $r[0].Confidence | Should -Be $clear[0].Confidence
+            $r[0].Metadata.ContainsKey('RemediationIneligible') | Should -BeFalse
+            $r[0].Text | Should -BeExactly "$($clear[0].Text.TrimEnd()) $($script:sCovered) SharePoint Online (Plan 2) stays on the account and carries the Exchange data loss prevention right after this change."
+        } finally {
+            $script:sku = Initialize-SkuData -ScriptRoot "$PSScriptRoot\.." -WarningAction SilentlyContinue 6>$null
+        }
+    }
+    It 'does not count a removed licence as a survivor because its part number carries a zero-width character' {
+        $ctx = script:New-DlpCtx -Skus @('EXCHANGEENTERPRISE', 'SHAREPOINTENTERPRISE')
+        $t = script:New-DlpTenant -Compliance (script:New-CoveredData)
+        $removed = @('EXCHANGEENTERPRISE', "SHAREPOINTENTERPRISE$([char]0x200B)")
+        (Get-LoaExchangeDlpGate -Ctx $ctx -Tenant $t -PriorResults @{} -RemovedSkus $removed).Blocked | Should -BeTrue
+        (Get-LoaExchangeDlpGate -Ctx $ctx -Tenant $t -PriorResults @{} -RemovedSkus @('EXCHANGEENTERPRISE')).Blocked | Should -BeFalse
+    }
+    It 'leaves a guest on Exchange Online Plan 1 as it was' {
+        $r = script:Invoke-DlpScenario $script:s125 (script:New-DlpGuestCtx -Skus @('EXCHANGESTANDARD')) (script:New-DlpTenant -Compliance (script:New-CoveredData))
+        $r[0].Text | Should -Not -Match 'data loss'; $r[0].Metadata.ContainsKey('RemediationIneligible') | Should -BeFalse
+    }
+    It 'marks a guest card that books nothing beside an earlier removal, and keeps its words' {
+        $prior = [Recommendation]::new(); $prior.Tag = 'DORMANT'; $prior.Tier = 1; $prior.Savings = 82.80d
+        $prior.Metadata.FlaggedSkus = [string[]]@('EXCHANGEENTERPRISE')
+        $r = @(& $script:s125.Evaluate (script:New-DlpGuestCtx) @{ DORMANT = @($prior) } (script:New-DlpTenant -Compliance (script:New-CoveredData)))
+        $r[0].Savings | Should -Be 0; $r[0].Metadata['RemediationIneligible'] | Should -BeTrue
+        $r[0].Text | Should -BeLikeExactly "*already covered by separate assessments*$($script:sCovered) $($script:verify)"
+    }
+    It 'books 40.80 clear and 0 covered through the whole set, with no package for the covered guest' {
+        $clearCtx = script:New-DlpGuestCtx; $coveredCtx = script:New-DlpGuestCtx
+        $clear = @(Invoke-Scenarios $script:all $clearCtx (script:New-DlpTenant))
+        $covered = @(Invoke-Scenarios $script:all $coveredCtx (script:New-DlpTenant -Compliance (script:New-CoveredData)))
+        (ConvertTo-StableDecimal (script:Get-DlpRow $clearCtx $clear).'Estimated Annual Savings (EUR)') | Should -Be 40.80d
+        $row = script:Get-DlpRow $coveredCtx $covered
+        $row.'Estimated Annual Savings (EUR)' | Should -Not -BeNullOrEmpty
+        (ConvertTo-StableDecimal $row.'Estimated Annual Savings (EUR)') | Should -Be ([decimal]0)
+        $row.'Remediation Ineligible Tags' | Should -Match 'GUEST_REVIEW'
+        $csv = @(@($row) | ConvertTo-Csv -NoTypeInformation | ConvertFrom-Csv)
+        $plan = Build-RemediationPlan -UserRows $csv -ActionData $script:actions -Config @{ HourlyRateEUR = [decimal]125 } -SkuData $script:sku
+        @($plan.Phases | ForEach-Object { $_.Packages } | Where-Object { $_ }).Count | Should -Be 0
+    }
+    It 'ends the overlap clause on a held card beside another assessment, and states the figure after overlap once' {
+        $skus = @('EXCHANGEENTERPRISE', 'POWER_BI_PRO')
+        # Without 120, which books the Plan 1 swap itself on a clear read and leaves this card nothing.
+        $set = @($script:all | Where-Object Tag -ne 'EXO_RIGHTSIZE')
+        $clear = @(Invoke-Scenarios $set (script:New-DlpGuestCtx -Skus $skus) (script:New-DlpTenant)) | Where-Object Tag -eq 'GUEST_REVIEW'
+        $clear.Text | Should -BeLikeExactly "*is already put forward by a separate assessment of Power BI Pro, so this assessment books the remaining $([char]0x20AC)40.80/yr. *"
+        $held = @(Invoke-Scenarios $script:all (script:New-DlpGuestCtx -Skus $skus) (script:New-DlpTenant -Compliance (script:New-CoveredData))) | Where-Object Tag -eq 'GUEST_REVIEW'
+        script:Assert-Held $held
+        $held.Text | Should -BeLikeExactly "*is already put forward by a separate assessment of Power BI Pro. *"
+        $held.Text | Should -BeLikeExactly "*$($script:sCovered) $($script:verify) The proposed change would otherwise save about $([char]0x20AC)40.80/yr -- shown for comparison only and not booked here.*"
+        [regex]::Matches($held.Text, '40\.80').Count | Should -Be 1
+    }
+    It 'keeps the surviving SharePoint licence 120 relies on: the guest card books nothing beside it' {
+        $ctx = script:New-DlpGuestCtx -Skus @('EXCHANGEENTERPRISE', 'SHAREPOINTENTERPRISE')
+        $recs = @(Invoke-Scenarios $script:all $ctx (script:New-DlpTenant -Compliance (script:New-CoveredData)))
+        $swap = @($recs | Where-Object Tag -eq 'EXO_RIGHTSIZE')[0]
+        $swap.Savings | Should -Be 40.80d
+        $swap.Text | Should -BeLike '*SharePoint Online (Plan 2) stays on the account*'
+        $guest = @($recs | Where-Object Tag -eq 'GUEST_REVIEW')[0]
+        script:Assert-Held $guest
+        $guest.Text | Should -Not -Match 'books the remaining|stays on the account'
+        $rest = ($ctx.AnnualCost - [math]::Round(12 * (ConvertTo-StableDecimal (Get-SkuMonthlyPrice 'EXCHANGESTANDARD')), 2) - 40.80d).ToString('N2', [cultureinfo]::InvariantCulture)
+        $guest.Text | Should -BeLikeExactly "*$($script:sCovered) $($script:verify) The proposed change would otherwise save about $([char]0x20AC)$rest/yr -- shown for comparison only and not booked here. The figure above excludes the $([char]0x20AC)40.80/yr*"
+        (ConvertTo-StableDecimal (script:Get-DlpRow $ctx $recs).'Estimated Annual Savings (EUR)') | Should -Be 40.80d
+        # Control: on a clear read the guest card does book beside the swap.
+        $clearRecs = @(Invoke-Scenarios $script:all (script:New-DlpGuestCtx -Skus @('EXCHANGEENTERPRISE', 'SHAREPOINTENTERPRISE')) (script:New-DlpTenant))
+        @($clearRecs | Where-Object Tag -eq 'GUEST_REVIEW')[0].Savings | Should -BeGreaterThan 0
+    }
+}
+
+Describe 'Exchange DLP right through the whole scenario set, the row and the plan' {
+    BeforeAll {
+        function script:Get-Chain($Ctx, $Tenant) {
+            $recs = @(Invoke-Scenarios $script:all $Ctx $Tenant)
+            @{ Recs = $recs; Row = (script:Get-DlpRow $Ctx $recs) }
+        }
+        function script:Get-ChainPlan($Row) {
+            $csv = @(@($Row) | ConvertTo-Csv -NoTypeInformation | ConvertFrom-Csv)
+            Build-RemediationPlan -UserRows $csv -ActionData $script:actions -Config @{ HourlyRateEUR = [decimal]125 } -SkuData $script:sku
+        }
+        function script:Get-Money($Chain) {
+            $Chain.Row.'Estimated Annual Savings (EUR)' | Should -Not -BeNullOrEmpty
+            ConvertTo-StableDecimal $Chain.Row.'Estimated Annual Savings (EUR)'
+        }
+    }
+    It 'books <Clear> clear and 0 under enforced cover for the <Name> mailbox' -ForEach @(
+        @{ Name = 'active'; Silent = $false; Legacy = $false; Clear = 40.80d }
+        @{ Name = 'silent'; Silent = $true; Legacy = $false; Clear = 40.80d }
+        @{ Name = 'legacy-protocol'; Silent = $false; Legacy = $true; Clear = 40.80d }
+    ) {
+        $clearChain = script:Get-Chain (script:New-DlpCtx -Silent:$Silent -Legacy:$Legacy) (script:New-DlpTenant)
+        $covered = script:Get-Chain (script:New-DlpCtx -Silent:$Silent -Legacy:$Legacy) (script:New-DlpTenant -Compliance (script:New-CoveredData))
+        script:Get-Money $clearChain | Should -Be $Clear
+        script:Get-Money $covered | Should -Be ([decimal]0)
+        @($covered.Recs | Where-Object { $_.Savings -gt 0 }).Count | Should -Be 0
+        @($covered.Recs | Where-Object { $_.Tag -in 'EXO_RIGHTSIZE', 'EXO_SHELFWARE', 'LEGACY_SERVICE' -and $_.Metadata['RemediationIneligible'] -ne $true }).Count | Should -Be 0
+    }
+    It 'files no package for the blocked <Name> mailbox after the CSV round trip' -ForEach @(
+        @{ Name = 'active'; Silent = $false; Legacy = $false }
+        @{ Name = 'silent'; Silent = $true; Legacy = $false }
+        @{ Name = 'legacy-protocol'; Silent = $false; Legacy = $true }
+    ) {
+        $covered = script:Get-Chain (script:New-DlpCtx -Silent:$Silent -Legacy:$Legacy) (script:New-DlpTenant -Compliance (script:New-CoveredData))
+        $plan = script:Get-ChainPlan $covered.Row
+        @($plan.Phases | ForEach-Object { $_.Packages } | Where-Object { $_ }).Count | Should -Be 0
+        # Control: the same mailbox on a confirmed clear read does file a package.
+        $clearChain = script:Get-Chain (script:New-DlpCtx -Silent:$Silent -Legacy:$Legacy) (script:New-DlpTenant)
+        @((script:Get-ChainPlan $clearChain.Row).Phases | ForEach-Object { $_.Packages } | Where-Object { $_ }).Count | Should -Be 1
+    }
+    It 'keeps the silent mailbox removal when only the Plan 1 price is missing and DLP is clear' {
+        $p = $script:sku.MonthlyPrices; $had = $p.ContainsKey('EXCHANGESTANDARD'); $old = $p['EXCHANGESTANDARD']
+        try {
+            [void]$p.Remove('EXCHANGESTANDARD')
+            script:Get-Money (script:Get-Chain (script:New-DlpCtx -Silent) (script:New-DlpTenant)) | Should -Be 82.80d
+        } finally { if ($had) { $p['EXCHANGESTANDARD'] = $old } }
+    }
+}
+
+Describe '120 with each surviving licence, in each state of its assignment' {
+    It 'reads <Sku> with <State> as <Money>' -ForEach @(
+        foreach ($sku in 'SHAREPOINTENTERPRISE', 'WACONEDRIVEENTERPRISE') {
+            @{ Sku = $sku; State = 'every plan on'; Money = 40.80d }
+            @{ Sku = $sku; State = 'a plan switched off'; Money = 0d }
+            @{ Sku = $sku; State = 'no switched-off-plan evidence'; Money = 0d }
+            @{ Sku = $sku; State = 'only the per-user plan map'; Money = 0d }
+            @{ Sku = $sku; State = 'only the per-licence plan map'; Money = 0d }
+            @{ Sku = $sku; State = 'an earlier priced claim'; Money = 0d }
+        }
+    ) {
+        $off = @{}
+        if ($State -eq 'a plan switched off') { $off = @{ $script:upn = @{ $Sku = @($Sku) } } }
+        $t = script:New-DlpTenant -Compliance (script:New-CoveredData) -OffTokens $off -NoOffMaps:($State -eq 'no switched-off-plan evidence')
+        if ($State -eq 'only the per-user plan map') { $t.Remove('UserLicenseOffTokensMap') }
+        if ($State -eq 'only the per-licence plan map') { $t.Remove('UserDisabledPlansMap') }
+        $priors = @{}
+        if ($State -eq 'an earlier priced claim') {
+            $rec = [Recommendation]::new(); $rec.Tag = 'DUPLICATE'; $rec.Savings = 1; $rec.Metadata.FlaggedSkus = [string[]]@($Sku)
+            $priors = @{ DUPLICATE = @($rec) }
+        }
+        $ctx = script:New-DlpCtx -Skus @('EXCHANGEENTERPRISE', $Sku)
+        $r = @(& $script:s120.Evaluate $ctx $priors $t)
+        $r.Count | Should -Be 1
+        $r[0].Savings | Should -Be $Money
+        [bool]$r[0].Metadata['RemediationIneligible'] | Should -Be ($Money -eq 0)
+    }
+    It 'still exits for a suite holder, whatever the DLP read says' {
+        $t = script:New-DlpTenant -Compliance (script:New-CoveredData)
+        @(script:Invoke-DlpScenario $script:s120 (script:New-DlpCtx -Skus @('SPE_E3', 'EXCHANGEENTERPRISE')) $t).Count | Should -Be 0
+    }
+}
+
+Describe 'Scenario 256 in the ordered set (reachability control)' {
+    BeforeAll {
+        # 256 needs an email-only seat on a run whose Teams device and apps reports were read.
+        function script:Get-256($Skus, $Data) {
+            $ctx = script:New-DlpCtx -Skus $Skus
+            $ctx.ActiveUser = 'row'; $ctx.HasAnyActivity = $true; $ctx.EmailTotal = 20; $ctx.EmailSend = 10; $ctx.EmailReceive = 10
+            $ctx.TeamsTotal = 0; $ctx.UsesDesktop = $false; $ctx.SPTotal = 0; $ctx.ODTotal = 0
+            $t = script:New-DlpTenant -Compliance $Data
+            $t.AvailableData = @('ActivityData', 'EmailAppUsageData', 'TeamsDeviceData', 'M365AppUsageData', 'ActivationsData')
+            @(Invoke-Scenarios $script:all $ctx $t)
+        }
+    }
+    It 'books an email-only <Sku> seat the same, clear or covered (suite moves are outside finding 37)' -ForEach @(
+        @{ Sku = 'STANDARDPACK' }
+        @{ Sku = 'ENTERPRISEPREMIUM' }
+    ) {
+        $money = foreach ($data in @((script:New-DlpData), (script:New-CoveredData))) {
+            (script:Get-256 @($Sku) $data | Where-Object Tag -eq 'EXO_ONLY_DOWNGRADE' | ForEach-Object { "$($_.Tag)=$($_.Savings)" }) -join ';'
+        }
+        $money[0] | Should -Match '^EXO_ONLY_DOWNGRADE=[1-9]'
+        $money[1] | Should -BeExactly $money[0]
+    }
+    It 'does not reach a standalone Plan 2 mailbox on the same run, clear or covered' {
+        foreach ($data in @((script:New-DlpData), (script:New-CoveredData))) {
+            @(script:Get-256 @('EXCHANGEENTERPRISE') $data | Where-Object Tag -eq 'EXO_ONLY_DOWNGRADE').Count | Should -Be 0
+        }
+    }
+}
+
+Describe 'A blocked Exchange DLP card after a CSV export and re-import' {
+    BeforeAll {
+        function script:Get-ExportedRows($Row, [string]$ProfileName) {
+            $old = $env:LOA_OUTPUT_PROFILE
+            try {
+                if ($ProfileName -eq 'Secure') { $env:LOA_OUTPUT_PROFILE = 'Secure' } else { Remove-Item Env:LOA_OUTPUT_PROFILE -ErrorAction Ignore }
+                $folder = Join-Path $TestDrive ([guid]::NewGuid().ToString('N'))
+                $path = Export-LicenseOptimizationCsv -Rows @($Row) -OutputFolder $folder -Timestamp '20260101_000000' 6>$null
+                @(Import-Csv -LiteralPath $path)
+            } finally {
+                if ($null -eq $old) { Remove-Item Env:LOA_OUTPUT_PROFILE -ErrorAction Ignore } else { $env:LOA_OUTPUT_PROFILE = $old }
+            }
+        }
+        function script:Get-ExportPlan($Rows) {
+            Build-RemediationPlan -UserRows $Rows -ActionData $script:actions -Config @{ HourlyRateEUR = [decimal]125 } -SkuData $script:sku
+        }
+    }
+    It '<ProfileName> output: the independent <Kind> earner is filed alone and the blocked downgrade is not' -ForEach @(
+        @{ ProfileName = 'Standard'; Kind = 'mapped' }
+        @{ ProfileName = 'Secure'; Kind = 'mapped' }
+        @{ ProfileName = 'Standard'; Kind = 'unmapped' }
+        @{ ProfileName = 'Secure'; Kind = 'unmapped' }
+    ) {
+        $ctx = script:New-DlpCtx
+        $blocked = @(script:Invoke-DlpScenario $script:s120 $ctx (script:New-DlpTenant -Compliance (script:New-CoveredData)))
+        $other = [Recommendation]::new()
+        $other.Tag = if ($Kind -eq 'mapped') { 'DUPLICATE' } else { 'ZZ_SYNTHETIC_UNMAPPED' }
+        $other.Category = 'Synthetic'; $other.Text = 'Synthetic independent finding.'; $other.Savings = 12; $other.Tier = 2; $other.Confidence = 'High'; $other.Priority = 70
+        $row = script:Get-DlpRow $ctx (@($other) + $blocked)
+        $rows = script:Get-ExportedRows $row $ProfileName
+        $rows[0].'Remediation Ineligible Tags' | Should -BeExactly 'EXO_RIGHTSIZE'
+        $rows[0].'Estimated Annual Savings (EUR)' | Should -BeExactly '12'
+        $plan = script:Get-ExportPlan $rows
+        $packages = @($plan.Phases | ForEach-Object { $_.Packages } | Where-Object { $_ })
+        $unplanned = @($plan.Unplanned | Where-Object { $_ })
+        @($packages | Where-Object { $_.Tags -contains 'EXO_RIGHTSIZE' }).Count | Should -Be 0
+        @($unplanned | Where-Object { $_.Tag -eq 'EXO_RIGHTSIZE' }).Count | Should -Be 0
+        if ($Kind -eq 'mapped') {
+            $packages.Count | Should -Be 1
+            ($packages[0].Tags -join ',') | Should -BeExactly 'DUPLICATE'
+            $packages[0].SavingsEUR | Should -Be 12d
+        } else {
+            $packages.Count | Should -Be 0
+            $unplanned.Count | Should -Be 1
+            $unplanned[0].Tag | Should -BeExactly 'ZZ_SYNTHETIC_UNMAPPED'
+            $unplanned[0].SavingsEUR | Should -Be 12d
+        }
+    }
+}
+
+Describe 'Exchange DLP identity joins' {
+    It 'reads a concealed account name as unknown membership, never as excluded or not covered' -ForEach @(
+        @{ Side = 'In' }
+        @{ Side = 'Ex' }
+    ) {
+        $groups = @{ $script:groupA = (script:New-DlpGroup -Direct @($script:upn)) }
+        $entry = script:New-DlpGroupEntry $script:groupA
+        $policy = if ($Side -eq 'In') { script:New-DlpPolicy -MemberOf @($entry) } else { script:New-DlpPolicy -MemberOfException @($entry) }
+        $ctx = script:New-DlpCtx; $ctx.UPN = '0123456789ABCDEF0123456789ABCDEF'
+        $cover = Get-LoaExchangeDlpCover -Ctx $ctx -Tenant (script:New-DlpTenant -Compliance (script:New-DlpData -Policies @($policy) -Groups $groups))
+        $cover.State | Should -Be 'Unknown'
+    }
+}
+
+Describe '260 and 285 on the corrected DLP read flag' {
+    BeforeAll {
+        $script:s260 = $script:all | Where-Object Tag -eq 'BIZ_PREMIUM_WASTE'
+        $script:s285 = $script:all | Where-Object Tag -eq 'PURVIEW_UNDERUTILIZED'
+        function script:New-PostureData {
+            param([int]$Count, [bool]$Loaded, [bool]$E3 = $false)
+            @{ Loaded = $true; HasAnyPurviewConfig = ($Count -gt 0); DlpPoliciesLoaded = $Loaded; SensitivityLabelsLoaded = $true; RetentionPoliciesLoaded = $true
+               DlpPolicyCount = $Count; DlpHasE3Coverage = $E3; DlpHasE5Coverage = $false; DlpHasE3Any = ($Count -gt 0); DlpHasE5Any = $false
+               DlpE3Workloads = 'Exchange'; DlpE5ScopedWorkloads = ''; DlpE3ScopedWorkloads = 'Exchange'; DlpUserScope = @{}; DlpGroupScopeCount = 0 }
+        }
+        function script:Get-285($Data) {
+            $ctx = script:New-DlpCtx -Skus @('SPE_E5')
+            $ctx.Capabilities = @{ eDiscoveryPremium = $true; AuditPremium = $true; InsiderRisk = $true }
+            @(script:Invoke-DlpScenario $script:s285 $ctx (script:New-DlpTenant -Compliance $Data) ) + @()
+        }
+        function script:Get-285Cards($Data) {
+            $ctx = script:New-DlpCtx -Skus @('SPE_E5')
+            $ctx.Capabilities = @{ eDiscoveryPremium = $true; AuditPremium = $true; InsiderRisk = $true }
+            @(Invoke-Scenarios @($script:s285) $ctx (script:New-DlpTenant -Compliance $Data))
+        }
+        function script:Get-260Purview($Data) {
+            $ctx = script:New-DlpCtx -Skus @('SPB', 'M365_PURVIEW_SUITE_BUSINESS')
+            $ctx.MatchedScopedCaPolicy = $false; $ctx.ManagedDeviceCount = 0
+            $t = script:New-DlpTenant -Compliance $Data; $t.ManagedDevicesLoaded = $true
+            @(Invoke-Scenarios @($script:s260) $ctx $t | Where-Object { $_.Tag -like 'BIZ_PURVIEW*' })
+        }
+    }
+    It '285 names a complete empty read as 0 DLP and a refused read as unmeasured' {
+        (script:Get-285Cards (script:New-PostureData -Count 0 -Loaded $true))[0].Text | Should -BeLike '*(0 DLP, 0 labels, 0 retention)*'
+        $denied = (script:Get-285Cards (script:New-PostureData -Count 0 -Loaded $false))[0].Text
+        $denied | Should -BeLike '*(DLP unmeasured, 0 labels, 0 retention)*'
+        $denied | Should -Not -BeLike '*0 DLP,*'
+    }
+    It '285 names the observed premium scope beside an account in an E3-level policy: <Scope>' -ForEach @(
+        @{ Scope = 'none'; Workloads = ''
+            Tail = '; neither is currently detected.' }
+        @{ Scope = 'Teams chat'; Workloads = 'Teams Chat'
+            Tail = ' tenant-wide is what would justify the E5 Compliance premium. A DLP policy targets Teams chat for some users.' }
+        @{ Scope = 'endpoints'; Workloads = 'Endpoint DLP'
+            Tail = ' tenant-wide is what would justify the E5 Compliance premium. A DLP policy targets Endpoint DLP for some users.' }
+        @{ Scope = 'both'; Workloads = 'Endpoint DLP, Teams Chat'
+            Tail = ' tenant-wide is what would justify the E5 Compliance premium. A DLP policy targets Teams chat for some users. A DLP policy targets Endpoint DLP for some users.' }
+    ) {
+        $data = script:New-PostureData -Count 2 -Loaded $true -E3 $true
+        $data.DlpE5ScopedWorkloads = $Workloads; $data.DlpHasE5Any = [bool]$Workloads
+        $held = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+        [void]$held.Add('OneDrive')
+        $data.DlpUserScope = @{ $script:upn = @{ Policies = @('Synthetic policy'); Workloads = $held } }
+        $cards = @(script:Get-285Cards $data)
+        $cards.Count | Should -Be 1
+        $cards[0].Tag | Should -Be 'PURVIEW_DLP_SCOPE'
+        $lead = 'User is in scope of DLP policies (Synthetic policy) covering OneDrive. Tenant-wide DLP covers only E3-level workloads (Exchange/SharePoint/OneDrive) -- deploying Teams Chat or Endpoint DLP (E5-exclusive)'
+        $middle = if ($Workloads) { '' } else { ' is what would justify the E5 Compliance premium' }
+        $cards[0].Text | Should -BeLikeExactly "$lead$middle$Tail*"
+    }
+    It '285 states no absence from a partly read policy list (<Shape>)' -ForEach @(
+        @{ Shape = 'tenant-wide E3'; E3 = $true }
+        @{ Shape = 'scoped only'; E3 = $false }
+    ) {
+        # Control: the same list read whole still reports it.
+        (script:Get-285Cards (script:New-PostureData -Count 1 -Loaded $true -E3 $E3)).Count | Should -Be 1
+        (script:Get-285Cards (script:New-PostureData -Count 1 -Loaded $false -E3 $E3)).Count | Should -Be 0
+    }
+    It '260 books the unused add-on only on a complete empty read' {
+        $whole = script:Get-260Purview (script:New-PostureData -Count 0 -Loaded $true)
+        $whole[0].Tag | Should -Be 'BIZ_PURVIEW_WASTE'; $whole[0].Savings | Should -BeGreaterThan 0
+        $denied = script:Get-260Purview (script:New-PostureData -Count 0 -Loaded $false)
+        $denied[0].Savings | Should -Be 0; $denied[0].Confidence | Should -Be 'Review'
+        $denied[0].Text | Should -Not -Match '0 DLP policies'
+    }
+    It '260 does not say premium DLP is missing when the list was only partly read' {
+        $whole = (script:Get-260Purview (script:New-PostureData -Count 1 -Loaded $true -E3 $true))[0].Text
+        $whole | Should -BeLike '*While basic DLP exists, premium Teams/Endpoint DLP is not deployed.*'
+        $partial = (script:Get-260Purview (script:New-PostureData -Count 1 -Loaded $false -E3 $true))[0].Text
+        $partial | Should -BeLikeExactly '*The audit read only part of the DLP policy list and could not confirm whether premium Teams or Endpoint DLP is deployed.*'
+        $partial | Should -Not -BeLike '*is not deployed*'
+        $partial | Should -Not -BeLike '*could not be measured*'
+    }
+    It '260 says DLP policies could not be measured only where no policy was read' {
+        $data = script:New-PostureData -Count 0 -Loaded $false; $data.HasAnyPurviewConfig = $true
+        $text = (script:Get-260Purview $data)[0].Text
+        $text | Should -BeLikeExactly '*DLP policies could not be measured this run, so premium Teams/Endpoint DLP deployment is not established.*'
+        $text | Should -Not -BeLike '*read only part*'
+    }
+    It '260 writes no premium DLP review where the list shows a tenant-wide premium policy (<Read> list)' -ForEach @(
+        @{ Read = 'whole'; Loaded = $true }
+        @{ Read = 'partly read'; Loaded = $false }
+    ) {
+        $data = script:New-PostureData -Count 1 -Loaded $Loaded -E3 $true
+        $data.DlpHasE5Any = $true; $data.DlpHasE5Coverage = $true; $data.DlpE5ScopedWorkloads = 'Teams Chat'
+        @(script:Get-260Purview $data).Count | Should -Be 0
+    }
+    It '260 reports the observed scope of a limited premium policy: <Scope> on a <Read> list' -ForEach @(
+        foreach ($list in @(@{ Read = 'whole'; Loaded = $true }, @{ Read = 'partly read'; Loaded = $false })) {
+            @{ Read = $list.Read; Loaded = $list.Loaded; Scope = 'Teams chat'; Workloads = 'Teams Chat'
+                Sentences = 'A DLP policy targets Teams chat for some users.' }
+            @{ Read = $list.Read; Loaded = $list.Loaded; Scope = 'endpoints'; Workloads = 'Endpoint DLP'
+                Sentences = 'A DLP policy targets Endpoint DLP for some users.' }
+            @{ Read = $list.Read; Loaded = $list.Loaded; Scope = 'both'; Workloads = 'Endpoint DLP, Teams Chat'
+                Sentences = 'A DLP policy targets Teams chat for some users. A DLP policy targets Endpoint DLP for some users.' }
+        }
+    ) {
+        $data = script:New-PostureData -Count 1 -Loaded $Loaded -E3 $true
+        $data.DlpHasE5Any = $true; $data.DlpE5ScopedWorkloads = $Workloads
+        $cards = @(script:Get-260Purview $data)
+        $cards.Count | Should -Be 1
+        $cards[0].Tag | Should -Be 'BIZ_PURVIEW_REVIEW'
+        $cards[0].Savings | Should -Be 0
+        $cards[0].Confidence | Should -Be 'Review'
+        $cards[0].Tier | Should -Be 2
+        $unknown = if ($Loaded) { '' } else { ' The audit read only part of the policy list, so additional coverage is unknown.' }
+        # Pinned from the price to the advice, so no other deployment sentence can sit between them.
+        $cards[0].Text | Should -BeLikeExactly "*/mo). $Sentences$unknown Before removing to save costs, *"
+    }
+}
+
+Describe 'Exchange DLP from the collector to the remediation plan' {
+    # The seat sweep hands every scenario a ready-made context, so it never runs the collector. Here the
+    # production collector reads synthetic service objects and its result travels the whole way: scenarios,
+    # row, CSV export, re-import, remediation plan.
+    BeforeAll {
+        Import-Module "$PSScriptRoot\..\modules\ComplianceCollection.psm1" -Force -DisableNameChecking
+        function script:Get-CollectedPosture([string]$Read) {
+            InModuleScope ComplianceCollection -Parameters @{ Read = $Read; GroupId = $script:groupA; Upn = $script:upn } {
+                param($Read, $GroupId, $Upn)
+                # Advanced-function stubs, so -ErrorAction and -ErrorVariable reach the mocks.
+                function Get-MgOrganization { [CmdletBinding()] param() }
+                function Get-MgUser { [CmdletBinding()] param([switch]$All, $Property) }
+                function Get-MgGroup { [CmdletBinding()] param($Filter, $Search, $Top, $Property, $ConsistencyLevel) }
+                function Get-MgGroupMember { [CmdletBinding()] param($GroupId, [switch]$All, $Property) }
+                function Get-MgGroupTransitiveMember { [CmdletBinding()] param($GroupId, [switch]$All) }
+                function Connect-IPPSSession { [CmdletBinding()] param($AppId, $CertificateThumbPrint, $Organization, [switch]$ShowBanner) }
+                function Get-DlpCompliancePolicy { [CmdletBinding()] param() }
+                function Get-Label { [CmdletBinding()] param() }
+                function Get-RetentionCompliancePolicy { [CmdletBinding()] param() }
+
+                $all = [pscustomobject]@{ Name = 'All' }
+                $all | Add-Member -MemberType ScriptMethod -Name ToString -Value { 'All' } -Force
+                $member = @{ ExternalDirectoryObjectId = $GroupId; RecipientTypeDetails = 'MailUniversalDistributionGroup' } | ConvertTo-Json -Compress
+                # Assigned one by one: an empty list handed back by a scriptblock or an if expression arrives as nothing.
+                $raw = [pscustomobject]@{
+                    Name = 'Synthetic policy'; Mode = 'Enable'; Priority = 0; Enabled = $true; Workload = 'Exchange'
+                    ExchangeLocation = [System.Collections.ArrayList]@($all)
+                    ExchangeSender = [System.Collections.ArrayList]@(); ExchangeSenderException = [System.Collections.ArrayList]@()
+                    ExchangeSenderMemberOf = [System.Collections.ArrayList]@()
+                    ExchangeSenderMemberOfException = [System.Collections.ArrayList]@()
+                    ExchangeAdaptiveScopes = [System.Collections.ArrayList]@(); ExchangeAdaptiveScopesException = [System.Collections.ArrayList]@()
+                    PolicyRBACScopes = [System.Collections.ArrayList]@()
+                }
+                if ($Read -like 'group*') { [void]$raw.ExchangeSenderMemberOf.Add($member) }
+                # An All entry narrowed, or left unresolved, on the sender side.
+                if ($Read -match '^sender(-sp)?$') { [void]$raw.ExchangeSender.Add('other@test.invalid') }
+                if ($Read -eq 'sender-except') { [void]$raw.ExchangeSenderException.Add('other@test.invalid') }
+                if ($Read -eq 'except-group-self') { [void]$raw.ExchangeSenderMemberOfException.Add($member) }
+                if ($Read -eq 'adaptive') { [void]$raw.ExchangeAdaptiveScopes.Add('Synthetic scope') }
+                if ($Read -eq 'adaptive-except') { [void]$raw.ExchangeAdaptiveScopesException.Add('Synthetic scope') }
+                if ($Read -eq 'no-selector') { $raw.PSObject.Properties.Remove('ExchangeSender') }
+                if ($Read -eq 'two-entries') { [void]$raw.ExchangeLocation.Add('other@test.invalid') }
+                # Exchange on one named recipient, with no All entry at all.
+                if ($Read -eq 'exchange-some') { $raw.ExchangeLocation.Clear(); [void]$raw.ExchangeLocation.Add('other@test.invalid') }
+                if ($Read -eq 'rbac') { [void]$raw.PolicyRBACScopes.Add('Synthetic unit') }
+                # Another workload's location, with every setting that can narrow it. An All entry is an object, as
+                # the service hands it back. SharePoint and OneDrive reads carry no Exchange location of their own.
+                $prefixes = @{ sp = 'SharePoint'; od = 'OneDrive'; teams = 'Teams'; endpoint = 'EndpointDlp' }
+                # An account read as "me", alone or beside another location, is named by the Exchange location.
+                if ($Read -match '^me($|\+)') { $raw.ExchangeLocation.Clear(); [void]$raw.ExchangeLocation.Add($Upn) }
+                $spec = $Read -replace '^me\+', ''
+                $other = if ($Read -eq 'sender-sp') { 'sp', 'all' } elseif ($spec -match '^(sp|od|teams|endpoint)-(.+)$') { $Matches[1], $Matches[2] }
+                if ($other) {
+                    $short, $kind = $other
+                    $prefix = $prefixes[$short]
+                    if ($short -in 'sp', 'od' -and $Read -ne 'sender-sp') { $raw.ExchangeLocation.Clear() }
+                    $named = [pscustomobject]@{ Name = 'Finance' }
+                    $named | Add-Member -MemberType ScriptMethod -Name ToString -Value { 'Finance' } -Force
+                    $entry = switch ($kind) { 'some' { $named } 'me' { $Upn } default { $all } }
+                    $raw | Add-Member -NotePropertyName "${prefix}Location" -NotePropertyValue ([System.Collections.ArrayList]@($entry))
+                    $selectors = @("${prefix}LocationException", "${prefix}AdaptiveScopes", "${prefix}AdaptiveScopesException")
+                    if ($short -eq 'od') { $selectors += 'OneDriveSharedBy', 'OneDriveSharedByMemberOf', 'ExceptIfOneDriveSharedBy', 'ExceptIfOneDriveSharedByMemberOf' }
+                    foreach ($name in $selectors) { $raw | Add-Member -NotePropertyName $name -NotePropertyValue ([System.Collections.ArrayList]@()) }
+                    $narrowed = @{ 'except' = "${prefix}LocationException"; 'adaptive' = "${prefix}AdaptiveScopes"
+                        'adaptive-except' = "${prefix}AdaptiveScopesException"; 'rbac' = 'PolicyRBACScopes'
+                        'shared-by' = 'OneDriveSharedBy'; 'shared-by-me' = 'OneDriveSharedBy'
+                        'shared-group' = 'OneDriveSharedByMemberOf'; 'not-shared-by' = 'ExceptIfOneDriveSharedBy'
+                        'not-shared-group' = 'ExceptIfOneDriveSharedByMemberOf' }[$kind]
+                    if ($narrowed) { [void]$raw.$narrowed.Add($(if ($kind -eq 'shared-by-me') { $Upn } else { 'other@test.invalid' })) }
+                    if ($kind -eq 'no-selector') { $raw.PSObject.Properties.Remove("${prefix}LocationException") }
+                    if ($kind -eq 'two-entries') { [void]$raw."${prefix}Location".Add('other@test.invalid') }
+                }
+                $accountId = 'u-1'
+                $memberId = if ($Read -eq 'group-other') { 'u-2' } else { 'u-1' }
+                Mock Get-MgOrganization { [pscustomobject]@{ VerifiedDomains = @([pscustomobject]@{ Name = 'contoso.onmicrosoft.com'; IsInitial = $true }) } }
+                Mock Connect-IPPSSession { }
+                Mock Get-Label { }
+                Mock Get-RetentionCompliancePolicy { }
+                Mock Get-MgUser { [pscustomobject]@{ Id = $accountId; UserPrincipalName = $Upn; DisplayName = 'One' }
+                    [pscustomobject]@{ Id = 'u-2'; UserPrincipalName = 'two@test.invalid'; DisplayName = 'Two' } }
+                Mock Get-MgGroupMember { [pscustomobject]@{ Id = $memberId } }
+                Mock Get-MgGroupTransitiveMember { [pscustomobject]@{ Id = $memberId } }
+                switch ($Read) {
+                    'empty'   { Mock Get-DlpCompliancePolicy { } }
+                    'broken'  { Mock Get-DlpCompliancePolicy { Write-Error 'the service returned nothing' } }
+                    'denied'  { Mock Get-DlpCompliancePolicy { Write-Error -Message 'no' -Category PermissionDenied } }
+                    default   { Mock Get-DlpCompliancePolicy { $raw } }
+                }
+                $cs = @{ ClientId = 'c'; TenantId = 't'; CertificateThumbprint = 'x' }
+                if ($Read -eq 'skipped') { Get-CompliancePosture -ConnectionState $cs -SkipCompliance -WarningAction SilentlyContinue 6>$null }
+                else { Get-CompliancePosture -ConnectionState $cs -WarningAction SilentlyContinue 6>$null }
+            }
+        }
+        function script:Get-Pipeline([string]$Read, [string]$ProfileName) {
+            $ctx = script:New-DlpCtx
+            $chain = script:Get-PipelineChain $ctx (script:New-DlpTenant -Compliance (script:Get-CollectedPosture $Read))
+            $old = $env:LOA_OUTPUT_PROFILE
+            try {
+                if ($ProfileName -eq 'Secure') { $env:LOA_OUTPUT_PROFILE = 'Secure' } else { Remove-Item Env:LOA_OUTPUT_PROFILE -ErrorAction Ignore }
+                $folder = Join-Path $TestDrive ([guid]::NewGuid().ToString('N'))
+                $path = Export-LicenseOptimizationCsv -Rows @($chain.Row) -OutputFolder $folder -Timestamp '20260101_000000' 6>$null
+                $rows = @(Import-Csv -LiteralPath $path)
+            } finally {
+                if ($null -eq $old) { Remove-Item Env:LOA_OUTPUT_PROFILE -ErrorAction Ignore } else { $env:LOA_OUTPUT_PROFILE = $old }
+            }
+            $plan = Build-RemediationPlan -UserRows $rows -ActionData $script:actions -Config @{ HourlyRateEUR = [decimal]125 } -SkuData $script:sku
+            @{ Recs = $chain.Recs; Rows = $rows; Packages = @($plan.Phases | ForEach-Object { $_.Packages } | Where-Object { $_ }) }
+        }
+        function script:Get-PipelineChain($Ctx, $Tenant) {
+            $recs = @(Invoke-Scenarios $script:all $Ctx $Tenant)
+            @{ Recs = $recs; Row = (script:Get-DlpRow $Ctx $recs) }
+        }
+        # An active Microsoft 365 E5 account with chat use, through the whole scenario set.
+        function script:Get-Collected285($Posture) {
+            $ctx = script:New-DlpCtx -Skus @('SPE_E5')
+            $ctx.Capabilities = @{ eDiscoveryPremium = $true; AuditPremium = $true; InsiderRisk = $true }
+            $ctx.TeamsChatMsg = 12; $ctx.TeamsTotal = 12
+            @(Invoke-Scenarios $script:all $ctx (script:New-DlpTenant -Compliance $Posture) | Where-Object Tag -like 'PURVIEW*')
+        }
+        function script:Get-Collected260($Posture) {
+            $ctx = script:New-DlpCtx -Skus @('SPB', 'M365_PURVIEW_SUITE_BUSINESS')
+            $ctx.MatchedScopedCaPolicy = $false; $ctx.ManagedDeviceCount = 0
+            $tenant = script:New-DlpTenant -Compliance $Posture; $tenant.ManagedDevicesLoaded = $true
+            $s260 = $script:all | Where-Object Tag -eq 'BIZ_PREMIUM_WASTE'
+            @(Invoke-Scenarios @($s260) $ctx $tenant | Where-Object Tag -eq 'BIZ_PURVIEW_REVIEW')
+        }
+    }
+    It '<ProfileName> output: a <Read> read books <Money> and files <Packages> package(s)' -ForEach @(
+        foreach ($profileName in 'Standard', 'Secure') {
+            @{ ProfileName = $profileName; Read = 'empty'; Money = '40.80'; Packages = 1; Sentence = '' }
+            @{ ProfileName = $profileName; Read = 'group-other'; Money = '40.80'; Packages = 1; Sentence = '' }
+            @{ ProfileName = $profileName; Read = 'all'; Money = '0'; Packages = 0; Sentence = 'An Exchange data loss prevention policy covers this mailbox.' }
+            @{ ProfileName = $profileName; Read = 'group-member'; Money = '0'; Packages = 0; Sentence = 'An Exchange data loss prevention policy covers this mailbox.' }
+            @{ ProfileName = $profileName; Read = 'broken'; Money = '0'; Packages = 0; Sentence = 'The audit could not determine whether an Exchange data loss prevention policy covers this mailbox.' }
+            @{ ProfileName = $profileName; Read = 'denied'; Money = '0'; Packages = 0; Sentence = 'The audit could not verify Exchange data loss prevention coverage because access to the policy read was denied.' }
+            @{ ProfileName = $profileName; Read = 'skipped'; Money = '0'; Packages = 0; Sentence = 'Exchange data loss prevention coverage was not checked in this run.' }
+        }
+    ) {
+        $r = script:Get-Pipeline $Read $ProfileName
+        $r.Rows.Count | Should -Be 1
+        $r.Rows[0].'Estimated Annual Savings (EUR)' | Should -BeExactly $Money
+        $r.Packages.Count | Should -Be $Packages
+        $card = @($r.Recs | Where-Object Tag -eq 'EXO_RIGHTSIZE')
+        $card.Count | Should -Be 1
+        if ($Sentence) {
+            $card[0].Text | Should -BeLikeExactly "*$Sentence*"
+            $card[0].Text | Should -BeLikeExactly "*$($script:verify)*"
+        } else {
+            $card[0].Text | Should -Not -BeLike '*data loss prevention*'
+        }
+    }
+    It 'reads a <Read> premium location as tenant-wide <Wide>, and 260 writes <Cards> review card(s)' -ForEach @(
+        @{ Read = 'teams-all'; Wide = $true; Cards = 0; Sentence = '' }
+        @{ Read = 'teams-some'; Wide = $false; Cards = 1; Sentence = 'A DLP policy targets Teams chat for some users.' }
+        @{ Read = 'endpoint-all'; Wide = $true; Cards = 0; Sentence = '' }
+        @{ Read = 'endpoint-some'; Wide = $false; Cards = 1; Sentence = 'A DLP policy targets Endpoint DLP for some users.' }
+        @{ Read = 'teams-except'; Wide = $false; Cards = 1; Sentence = 'A DLP policy targets Teams chat for some users.' }
+        @{ Read = 'teams-adaptive'; Wide = $false; Cards = 1; Sentence = 'A DLP policy targets Teams chat for some users.' }
+        @{ Read = 'teams-adaptive-except'; Wide = $false; Cards = 1; Sentence = 'A DLP policy targets Teams chat for some users.' }
+        @{ Read = 'teams-rbac'; Wide = $false; Cards = 1; Sentence = 'A DLP policy targets Teams chat for some users.' }
+        @{ Read = 'teams-no-selector'; Wide = $false; Cards = 1; Sentence = 'A DLP policy targets Teams chat, but the audit could not read whether it covers all users.' }
+        @{ Read = 'teams-two-entries'; Wide = $false; Cards = 1; Sentence = 'A DLP policy targets Teams chat, but the audit could not read whether it covers all users.' }
+        @{ Read = 'endpoint-except'; Wide = $false; Cards = 1; Sentence = 'A DLP policy targets Endpoint DLP for some users.' }
+        @{ Read = 'endpoint-adaptive'; Wide = $false; Cards = 1; Sentence = 'A DLP policy targets Endpoint DLP for some users.' }
+        @{ Read = 'endpoint-adaptive-except'; Wide = $false; Cards = 1; Sentence = 'A DLP policy targets Endpoint DLP for some users.' }
+        @{ Read = 'endpoint-rbac'; Wide = $false; Cards = 1; Sentence = 'A DLP policy targets Endpoint DLP for some users.' }
+        @{ Read = 'endpoint-no-selector'; Wide = $false; Cards = 1; Sentence = 'A DLP policy targets Endpoint DLP, but the audit could not read whether it covers all users.' }
+        @{ Read = 'endpoint-two-entries'; Wide = $false; Cards = 1; Sentence = 'A DLP policy targets Endpoint DLP, but the audit could not read whether it covers all users.' }
+    ) {
+        $posture = script:Get-CollectedPosture $Read
+        $posture.DlpHasE5Any | Should -BeTrue
+        $posture.DlpHasE5Coverage | Should -Be $Wide
+        $review = @(script:Get-Collected260 $posture)
+        $review.Count | Should -Be $Cards
+        if ($Sentence) { $review[0].Text | Should -BeLikeExactly "*$Sentence*" }
+    }
+    It 'reads a <Read> read as tenant-wide E3 coverage <Wide> for "<Named>"' -ForEach @(
+        @{ Read = 'all';               Wide = $true;  Named = 'Exchange' }
+        @{ Read = 'teams-some';        Wide = $true;  Named = 'Exchange' }
+        @{ Read = 'sp-all';            Wide = $true;  Named = 'SharePoint' }
+        @{ Read = 'od-all';            Wide = $true;  Named = 'OneDrive' }
+        @{ Read = 'sender-sp';         Wide = $true;  Named = 'SharePoint' }
+        @{ Read = 'sender';            Wide = $false; Named = '' }
+        @{ Read = 'sender-except';     Wide = $false; Named = '' }
+        @{ Read = 'group-member';      Wide = $false; Named = '' }
+        @{ Read = 'group-other';       Wide = $false; Named = '' }
+        @{ Read = 'except-group-self'; Wide = $false; Named = '' }
+        @{ Read = 'adaptive';          Wide = $false; Named = '' }
+        @{ Read = 'adaptive-except';   Wide = $false; Named = '' }
+        @{ Read = 'no-selector';       Wide = $false; Named = '' }
+        @{ Read = 'two-entries';       Wide = $false; Named = '' }
+        @{ Read = 'exchange-some';     Wide = $false; Named = '' }
+        @{ Read = 'rbac';                Wide = $false; Named = '' }
+        @{ Read = 'od-shared-by';        Wide = $false; Named = '' }
+        @{ Read = 'od-shared-by-me';     Wide = $false; Named = '' }
+        @{ Read = 'od-shared-group';     Wide = $false; Named = '' }
+        @{ Read = 'od-not-shared-by';    Wide = $false; Named = '' }
+        @{ Read = 'od-not-shared-group'; Wide = $false; Named = '' }
+        @{ Read = 'od-except';           Wide = $false; Named = '' }
+        @{ Read = 'od-adaptive';         Wide = $false; Named = '' }
+        @{ Read = 'od-adaptive-except';  Wide = $false; Named = '' }
+        @{ Read = 'od-rbac';             Wide = $false; Named = '' }
+        @{ Read = 'od-no-selector';      Wide = $false; Named = '' }
+        @{ Read = 'od-two-entries';      Wide = $false; Named = '' }
+        @{ Read = 'sp-except';           Wide = $false; Named = '' }
+        @{ Read = 'sp-adaptive';         Wide = $false; Named = '' }
+        @{ Read = 'sp-adaptive-except';  Wide = $false; Named = '' }
+        @{ Read = 'sp-rbac';             Wide = $false; Named = '' }
+        @{ Read = 'sp-no-selector';      Wide = $false; Named = '' }
+        @{ Read = 'sp-two-entries';      Wide = $false; Named = '' }
+    ) {
+        $posture = script:Get-CollectedPosture $Read
+        $posture.DlpPolicyCount | Should -Be 1
+        $posture.DlpHasE3Any | Should -BeTrue
+        $posture.DlpHasE3Coverage | Should -Be $Wide
+        $posture.DlpE3Workloads | Should -BeExactly $Named
+    }
+    It '285 on a collected <Read> read writes <Tags>' -ForEach @(
+        @{ Read = 'all';               Tags = 'PURVIEW_DLP_OVERLAP' }
+        @{ Read = 'sp-all';            Tags = 'PURVIEW_DLP_OVERLAP' }
+        @{ Read = 'od-all';            Tags = 'PURVIEW_DLP_OVERLAP' }
+        @{ Read = 'sender-sp';         Tags = 'PURVIEW_DLP_OVERLAP' }
+        # The account is shown to be outside the narrowed policy, or the policy names another recipient and
+        # no All entry: it is reported as not found.
+        @{ Read = 'group-other';       Tags = 'PURVIEW_DLP_EXCLUDED' }
+        @{ Read = 'except-group-self'; Tags = 'PURVIEW_DLP_EXCLUDED' }
+        @{ Read = 'exchange-some';     Tags = 'PURVIEW_DLP_EXCLUDED' }
+        # The narrowed or unresolved policy covers, or may cover, the account: no card says it was not found.
+        @{ Read = 'group-member';      Tags = '' }
+        @{ Read = 'sender';            Tags = '' }
+        @{ Read = 'sender-except';     Tags = '' }
+        @{ Read = 'adaptive';          Tags = '' }
+        @{ Read = 'adaptive-except';   Tags = '' }
+        @{ Read = 'no-selector';       Tags = '' }
+        @{ Read = 'two-entries';       Tags = '' }
+        # Administrative units narrow the Exchange All itself: the sender verdict still reads it as reaching the account.
+        @{ Read = 'rbac';                Tags = '' }
+        # A narrowed All on another workload is not resolved per account: it may cover this one.
+        @{ Read = 'od-shared-by';        Tags = '' }
+        @{ Read = 'od-shared-by-me';     Tags = '' }
+        @{ Read = 'od-shared-group';     Tags = '' }
+        @{ Read = 'od-not-shared-by';    Tags = '' }
+        @{ Read = 'od-not-shared-group'; Tags = '' }
+        @{ Read = 'od-except';           Tags = '' }
+        @{ Read = 'od-adaptive';         Tags = '' }
+        @{ Read = 'od-adaptive-except';  Tags = '' }
+        @{ Read = 'od-rbac';             Tags = '' }
+        @{ Read = 'od-no-selector';      Tags = '' }
+        @{ Read = 'od-two-entries';      Tags = '' }
+        @{ Read = 'sp-except';           Tags = '' }
+        @{ Read = 'sp-adaptive';         Tags = '' }
+        @{ Read = 'sp-adaptive-except';  Tags = '' }
+        @{ Read = 'sp-rbac';             Tags = '' }
+        @{ Read = 'sp-no-selector';      Tags = '' }
+        @{ Read = 'sp-two-entries';      Tags = '' }
+        # A narrowed premium All beside tenant-wide Exchange reads as a premium policy for some users.
+        @{ Read = 'teams-except';        Tags = 'PURVIEW_DLP_OVERLAP' }
+        @{ Read = 'endpoint-except';     Tags = 'PURVIEW_DLP_OVERLAP' }
+        # A premium All whose settings were not read may be tenant-wide: no card says it is not.
+        @{ Read = 'teams-no-selector';    Tags = '' }
+        @{ Read = 'teams-two-entries';    Tags = '' }
+        @{ Read = 'endpoint-no-selector'; Tags = '' }
+        @{ Read = 'endpoint-two-entries'; Tags = '' }
+    ) {
+        $cards = @(script:Get-Collected285 (script:Get-CollectedPosture $Read))
+        (@($cards | ForEach-Object Tag) -join ',') | Should -BeExactly $Tags
+        foreach ($card in $cards) { $card.Savings | Should -Be 0; $card.Confidence | Should -Be 'Review' }
+    }
+    It '285 reads an All entry on <Location> as possibly covering the account only while the policy is on (<Mode>)' -ForEach @(
+        foreach ($location in 'SharePointLocation', 'OneDriveLocation', 'TeamsLocation', 'EndpointDlpLocation') {
+            @{ Location = $location; Mode = 'Enable';                   Reach = $true }
+            @{ Location = $location; Mode = 'TestWithoutNotifications'; Reach = $true }
+            @{ Location = $location; Mode = 'Disable';                  Reach = $false }
+            @{ Location = $location; Mode = 'PendingDeletion';          Reach = $false }
+        }
+    ) {
+        $policy = [pscustomobject]@{ Name = 'Synthetic policy'; Mode = $Mode; ExchangeLocation = @(); $Location = @('All') }
+        $tenant = script:New-DlpTenant -Compliance @{ DlpPolicies = @($policy) }
+        Test-LoaDlpAllMayReach -Ctx (script:New-DlpCtx) -Tenant $tenant | Should -Be $Reach
+    }
+    It '285 does not read a policy on named <Location> entries as possibly covering everyone' -ForEach @(
+        @{ Location = 'SharePointLocation' }, @{ Location = 'OneDriveLocation' }, @{ Location = 'TeamsLocation' }, @{ Location = 'EndpointDlpLocation' }
+    ) {
+        $policy = [pscustomobject]@{ Name = 'Synthetic policy'; Mode = 'Enable'; ExchangeLocation = @(); $Location = @('other@test.invalid') }
+        $tenant = script:New-DlpTenant -Compliance @{ DlpPolicies = @($policy) }
+        Test-LoaDlpAllMayReach -Ctx (script:New-DlpCtx) -Tenant $tenant | Should -BeFalse
+    }
+    It '285 names only the workload that is tenant-wide beside a narrowed Exchange policy' {
+        $text = (script:Get-Collected285 (script:Get-CollectedPosture 'sender-sp'))[0].Text
+        $text | Should -BeLikeExactly 'Tenant-wide DLP policies are active for SharePoint, but *'
+    }
+    It '285 and 260 describe a premium policy for some users with the same sentence (<Read>)' -ForEach @(
+        @{ Read = 'teams-some';    Sentence = 'A DLP policy targets Teams chat for some users.'
+            Chat = 'The user sent 12 Teams Chat messages.' }
+        @{ Read = 'endpoint-some'; Sentence = 'A DLP policy targets Endpoint DLP for some users.'
+            Chat = 'This user sent 12 Teams Chat messages -- Teams Chat DLP (E5-exclusive) is not deployed.' }
+        @{ Read = 'teams-except';  Sentence = 'A DLP policy targets Teams chat for some users.'
+            Chat = 'The user sent 12 Teams Chat messages.' }
+        @{ Read = 'endpoint-except'; Sentence = 'A DLP policy targets Endpoint DLP for some users.'
+            Chat = 'This user sent 12 Teams Chat messages -- Teams Chat DLP (E5-exclusive) is not deployed.' }
+    ) {
+        $posture = script:Get-CollectedPosture $Read
+        $review = @(script:Get-Collected260 $posture)
+        $review.Count | Should -Be 1
+        $review[0].Text | Should -BeLikeExactly "*$Sentence*"
+        $cards = @(script:Get-Collected285 $posture)
+        (@($cards | ForEach-Object Tag) -join ',') | Should -BeExactly 'PURVIEW_DLP_OVERLAP'
+        $cards[0].Text | Should -BeLikeExactly "Tenant-wide DLP policies are active for Exchange, but these workloads are included in E3 licenses -- deploying Teams Chat or Endpoint DLP (E5-exclusive) tenant-wide is what would justify the E5 Compliance premium. $Sentence $Chat*"
+        $cards[0].Text | Should -Not -BeLike '*neither is currently detected*'
+    }
+    It '285 on an account an Exchange policy names, read as <Read>, writes "<Tags>"' -ForEach @(
+        @{ Read = 'me';                  Tags = 'PURVIEW_DLP_SCOPE'; Claim = 'Coverage is limited to E3-level workloads (Exchange) -- E5 premium may not be warranted for this user.' }
+        @{ Read = 'me+teams-except';     Tags = 'PURVIEW_DLP_SCOPE'; Claim = 'A DLP policy targets Teams chat for some users.' }
+        @{ Read = 'me+endpoint-rbac';    Tags = 'PURVIEW_DLP_SCOPE'; Claim = 'A DLP policy targets Endpoint DLP for some users.' }
+        @{ Read = 'me+teams-no-selector'; Tags = ''; Claim = '' }
+    ) {
+        $cards = @(script:Get-Collected285 (script:Get-CollectedPosture $Read))
+        (@($cards | ForEach-Object Tag) -join ',') | Should -BeExactly $Tags
+        if ($Claim) {
+            $cards[0].Text | Should -BeLikeExactly "User is in scope of DLP policies (Synthetic policy) covering Exchange. $Claim*"
+            if ($Read -ne 'me') { $cards[0].Text | Should -Not -BeLike '*limited to E3-level*' }
+        }
+    }
+    It 'reads a premium All with unread settings as <Expected> where the policy mode is <Mode>' -ForEach @(
+        @{ Mode = 'Enable';                   Expected = 'Unread' }
+        @{ Mode = 'TestWithoutNotifications'; Expected = 'Unread' }
+        @{ Mode = 'Disable';                  Expected = '' }
+        @{ Mode = 'PendingDeletion';          Expected = '' }
+    ) {
+        $policy = [pscustomobject]@{ Name = 'Synthetic policy'; Mode = $Mode; TeamsLocation = @('All') }
+        $scopes = Get-LoaDlpPremiumAllScope -ComplianceData @{ DlpPolicies = @($policy) }
+        "$($scopes['Teams chat'])" | Should -BeExactly $Expected
+    }
+    It 'keeps a workload unread where a second policy shows a narrowed All (unread first: <UnreadFirst>)' -ForEach @(
+        @{ UnreadFirst = $true }, @{ UnreadFirst = $false }
+    ) {
+        $unread = [pscustomobject]@{ Name = 'Unread'; Mode = 'Enable'; EndpointDlpLocation = @('All') }
+        $narrowed = [pscustomobject]@{ Name = 'Narrowed'; Mode = 'Enable'; EndpointDlpLocation = @('All'); EndpointDlpLocationException = @('other@test.invalid') }
+        $policies = if ($UnreadFirst) { $unread, $narrowed } else { $narrowed, $unread }
+        $data = @{ DlpPolicies = @($policies); DlpE5ScopedWorkloads = 'Endpoint DLP' }
+        (Get-LoaDlpPremiumAllScope -ComplianceData $data)['Endpoint DLP'] | Should -BeExactly 'Unread'
+        Get-LoaDlpLimitedPremiumNote -ComplianceData $data | Should -BeExactly 'A DLP policy targets Endpoint DLP, but the audit could not read whether it covers all users.'
+    }
+    It '285 keeps its wording where no premium policy was read' {
+        $text = (script:Get-Collected285 (script:Get-CollectedPosture 'all'))[0].Text
+        $text | Should -BeLikeExactly 'Tenant-wide DLP policies are active for Exchange, but these workloads are included in E3 licenses -- deploying Teams Chat or Endpoint DLP (E5-exclusive) tenant-wide is what would justify the E5 Compliance premium; neither is currently detected. This user sent 12 Teams Chat messages -- Teams Chat DLP (E5-exclusive) is not deployed.*'
+    }
+    It '285 reads an account named by a <Workload> policy as justified' -ForEach @(
+        @{ Read = 'teams-me';    Workload = 'Teams Chat' }
+        @{ Read = 'endpoint-me'; Workload = 'Endpoint DLP' }
+    ) {
+        $cards = @(script:Get-Collected285 (script:Get-CollectedPosture $Read))
+        (@($cards | ForEach-Object Tag) -join ',') | Should -BeExactly 'PURVIEW_DLP_SCOPE'
+        $cards[0].Text | Should -BeLikeExactly "User is in scope of DLP policies (Synthetic policy) covering $Workload. Includes $Workload (E5-exclusive) -- E5 compliance entitlement is justified for this user.*"
+        $cards[0].Text | Should -Not -BeLike '*neither is currently detected*'
+    }
+}
+
+Describe 'The seat sweep grid reaches every Exchange DLP state it names' {
+    BeforeAll {
+        $script:dlpGrid = Import-PowerShellDataFile -SkipLimitCheck -Path "$PSScriptRoot\..\tools\SeatSweep.Grid.psd1"
+    }
+    It 'reads the <Trait> evidence as <State> <Condition> for the base account' -ForEach @(
+        @{ Trait = 'dlpClear';      State = 'NotCovered'; Condition = '' }
+        @{ Trait = 'dlpCovered';    State = 'Covered';    Condition = '' }
+        @{ Trait = 'dlpExcluded';   State = 'Excluded';   Condition = '' }
+        @{ Trait = 'dlpSimulation'; State = 'Unknown';    Condition = 'Simulation' }
+        @{ Trait = 'dlpDenied';     State = 'Unknown';    Condition = 'AccessDenied' }
+    ) {
+        $ctx = [UserContext]::new(); $ctx.UPN = $script:dlpGrid.Base.UPN
+        $cover = Get-LoaExchangeDlpCover -Ctx $ctx -Tenant $script:dlpGrid.Traits[$Trait]._Tenant
+        $cover.State | Should -BeExactly $State
+        (@($cover.Conditions) -join ',') | Should -BeExactly $Condition
+    }
+    It 'leaves the base tenant not checked, so every seat without a DLP trait measures the unloaded case' {
+        $ctx = [UserContext]::new(); $ctx.UPN = $script:dlpGrid.Base.UPN
+        $cover = Get-LoaExchangeDlpCover -Ctx $ctx -Tenant $script:dlpGrid.Tenant
+        $cover.State | Should -BeExactly 'Unknown'
+        (@($cover.Conditions) -join ',') | Should -BeExactly 'Skipped'
+    }
+    It 'crosses each state with the seats of 120, 130 and 275, and holds Exchange Online (Plan 2) beside each surviving licence' {
+        $shapes = $script:dlpGrid.Shapes
+        foreach ($state in 'Clear', 'Covered', 'Excluded', 'Simulation', 'Denied') {
+            $shapes["exMeasuredWebDlp$state"] | Should -Be @('exchangeRows', 'webOnly', "dlp$state")
+            $shapes["exMeasuredLegacyDlp$state"] | Should -Be @('exchangeRows', 'emailOnly', 'legacyPop', "dlp$state")
+            $shapes["nonGuestNoActDlp$state"] | Should -Be @("dlp$state")
+        }
+        $shapes['exMeasuredWebDlpCoveredDisSpo'] | Should -Be @('exchangeRows', 'webOnly', 'dlpCovered', 'disSpoDlpSurvivor')
+        $shapes['nonGuestNoActSizeUnmeasuredDlpCovered'] | Should -Be @('sizeUnmeasured', 'dlpCovered')
+        $keys = @($script:dlpGrid.Stacks | ForEach-Object { $_ -join '+' })
+        $keys | Should -Contain 'EXCHANGEENTERPRISE+SHAREPOINTENTERPRISE'
+        $keys | Should -Contain 'EXCHANGEENTERPRISE+WACONEDRIVEENTERPRISE'
+    }
+}

@@ -6,9 +6,9 @@ Newest first. Every entry records what changed for the assessments a customer se
 Pester test count the change was gated on. The current release is summarised in
 [README.md](README.md#version); everything else lives here.
 
-### Unreleased -- The Office E3 to E1 downgrade is booked only when stored OneDrive data is shown to fit; a licensed account without the license right to keep its mailbox or OneDrive data gets a warning
+### Unreleased -- The Office E3 to E1 downgrade is booked only when stored OneDrive data is shown to fit; a licensed account without the license right to keep its mailbox or OneDrive data gets a warning; four Exchange Online Plan 2 changes are held back for review where they would take away an account's only Exchange data loss prevention right; the background-sync card counts SharePoint shares and page visits as activity, and two cards stand down beside a duplicate-license removal
 
-- Amounts are EUR per year, retail excluding VAT, on synthetic data. No new permission and no new data collection.
+- Amounts are EUR per year, retail excluding VAT, on synthetic data. No new permission. Only the Exchange data loss prevention check reads more than before (see its entry below).
 
 - Assessments 190 and 255 book the Office E3 to E1 downgrade only when the account's stored OneDrive data fits E1's standard 1 TB allowance (1,099,511,627,776 bytes; exactly equal fits), or a verified OneDrive entitlement that stays after the move. Allowances are never added together.
 
@@ -55,6 +55,54 @@ Pester test count the change was gated on. The current release is summarised in
 - Known limits: when this card and the archive storage note are the only two cards on an account, the row's category reads "Workload Data Risk" (it read "Archive Storage Warning" before). A standalone OneDrive or SharePoint plan is read as "could not be established". How many accounts get the card on a real tenant has not been measured.
 
 - **Verified (workload data warning).** Tests: the test suite in CI, 19,011 passed, 0 failed, 2 skipped of 19,013 across 110 containers. The analyzer check passed. The seat sweep in CI over 458,584 synthetic cases passed: 112,552 cases differ, each by the one added card; no row higher, no row lower. tests/WorkloadDataRisk.Tests.ps1 (120 tests) covers the paths the sweep does not read (usage report rows, the summary, the remediation plan). 54 of 54 named mutants were caught by the tests. Not tried against a live tenant.
+
+- Exchange data loss prevention right (assessments 120, 125, 130, 275). Before this change, a change could take away an account's only Exchange data loss prevention (DLP) right: Exchange Online Plan 2 to Plan 1 (120), a standalone Exchange Online Plan 2 removal (275), a legacy-protocol account moved to Plan 1 (130), and a guest account whose paid standalone Exchange Online Plan 2 is removed without a replacement that includes Plan 2 (125).
+
+- Now the change is held back for review, as Tier 2, Review, EUR 0, with no license claimed and not in a remediation package, where an Exchange DLP policy covers the mailbox, may cover it (including a policy in simulation mode), or coverage could not be checked. The card names the case and, where nothing else keeps the right, says "Verify the remaining Exchange DLP licence before downgrading."
+
+- The change stays booked where SharePoint Online (Plan 2) or OneDrive for Business (Plan 2) stays on the account with all its plans switched on; the card names the license that carries the right. On a guest card (125), a license that the same card takes away does not count. None of the four asks the question for an account shown to have no Exchange Online mailbox (an on-premises mailbox or none); an unknown mailbox location does not show that. The other checks of each assessment still apply.
+
+- Where a policy is scoped to all mailboxes but the run saw no mailbox for the account, the card says the audit could not determine coverage. On a run without a completed Exchange DLP policy read (compliance collection skipped, failed or refused), these four changes are held back unless one of the two licenses above stays on the account or the account is shown to have no Exchange Online mailbox.
+
+- The DLP read now includes who each Exchange policy includes and excludes, including sender groups and their members.
+
+- Assessments 260 and 285 no longer state that DLP is missing when the policy list was only partly read. Where no premium policy was read there, 260 says it "could not confirm whether premium Teams or Endpoint DLP is deployed".
+
+- Where a policy that was read targets Teams chat or Endpoint DLP for some users only, 260 keeps its EUR 0 review card and says "A DLP policy targets Teams chat for some users." (or the same for Endpoint DLP). On a partly read list it adds "The audit read only part of the policy list, so additional coverage is unknown." Before, a fully read list of that kind said premium DLP was not deployed.
+
+- A DLP location of All is now recognised when the service hands the All entry back as an object, for Teams chat, Endpoint DLP, Exchange, SharePoint and OneDrive. A tenant-wide Teams chat or Endpoint DLP policy therefore gets no premium review from 260 or 285, and 285 reads a tenant-wide Exchange, SharePoint or OneDrive policy as tenant-wide where it read it as limited to some users.
+
+- An All location counts as tenant-wide only where none of the settings that can narrow it is filled in: named senders, accounts or groups, exceptions, adaptive scopes and administrative units. A setting the audit could not read keeps it from counting too.
+
+- Where those settings could not be read on a Teams chat or Endpoint DLP policy on All, 260 says "A DLP policy targets Teams chat, but the audit could not read whether it covers all users." (or the same for Endpoint DLP), and 285 writes no card. For an account that an E3-level policy names, beside a narrowed premium policy on All, 285 names the premium policy in place of calling the coverage E3-only.
+
+- Beside tenant-wide E3-level DLP, where a premium policy for some users was read, 285 says "A DLP policy targets Teams chat for some users." (or the same for Endpoint DLP), the words 260 uses, in place of saying that neither is detected. Its Teams chat line then no longer says that Teams chat DLP is not deployed, and an account named by a premium policy reads as justified for the premium.
+
+- 285 no longer writes its card saying the account was found in no policy where an Exchange policy on All with sender restrictions covers, or may cover, that account, or where a narrowed policy on All for SharePoint, OneDrive, Teams or endpoints is on. Every 285 card books EUR 0, as before.
+
+- Not covered: removals of Office 365 E3 and other suites, and whole-account removals (for example the forwarding mailbox conversion in assessment 135 and the dormant or disabled account removals). The check follows the shape of one captured sample of test policies; any other shape is read as unknown, the same as an unchecked policy. Not tried against a live tenant.
+
+- Background-sync card (assessment 050). SharePoint files shared internally or externally, and SharePoint pages visited, now count as activity; before, only files viewed or edited did. An account with such SharePoint activity beside its OneDrive sync gets no background-sync card and no whole-license reclaim from it.
+
+- Synthetic example: a Microsoft 365 E3 account with 3 synced files, 75 SharePoint page visits and 8 shares had EUR 476.04 per year booked with a license-removal action. That claim and action are gone. The account's total is now EUR 38.88 per year, from the Teams unbundling assessment, the same as for the same account with files viewed.
+
+- Other assessments that stood aside because of the background-sync card can now apply to such an account, so a total that held only the zero-saving recent-sign-in review can now carry a saving.
+
+- Where no SharePoint count is above 0 and the SharePoint activity report holds no row for the account, or lacks an activity count column, the card's tier and figure stay as before. The card now says "0 recorded interactive" and "OneDrive files viewed/shared", and adds "SharePoint use could not be verified: the SharePoint activity report holds no row for this account." or "SharePoint use could not be verified: the SharePoint activity report lacks an activity count column."
+
+- Where no SharePoint count is above 0 and a count in the account's row is blank or cannot be read, the card is Tier 2, Review, EUR 0, with "SharePoint use could not be verified: an activity count in the SharePoint report row for this account could not be read." No remediation package acts on it, and the same holds for the two background-sync review cards that already booked EUR 0 (recent sign-in, and Microsoft 365 Apps usage not measured).
+
+- Where all four SharePoint counts are present and 0, the card and its figure are unchanged.
+
+- Teams unbundling (assessment 090) no longer proposes a no-Teams swap on a suite that duplicate coverage already puts forward for removal because another license on the account includes it. Before, both cards booked on that license. Synthetic example: with Microsoft 365 E5, E5 with Calling Minutes and Visio, the two cards booked EUR 825.96 on the EUR 732.48 Microsoft 365 E5; the swap card is gone. Where the first Teams suite on the account is the duplicate, no swap is proposed for the one that stays.
+
+- The Business Premium downgrade (assessment 260) is likewise not offered on a Business Premium license that duplicate coverage puts forward for removal, and its Purview Suite finding is not repeated where that coverage removes the Purview Suite itself. The findings about other add-ons still report.
+
+- With the Teams unbundling card gone from a removed suite, the legacy mail protocol assessment can apply to the account. Synthetic examples, legacy protocols only and no Teams use: Microsoft 365 E3 beside E5 totals EUR 1166.52 of EUR 1208.52, where it totalled EUR 592.20; Office 365 E1 beside E3 totals EUR 393.36, where it totalled EUR 364.80.
+
+- **Known limit (Exchange data loss prevention).** The legacy mail protocol assessment (130) can propose moving a suite to an Exchange Online plan, and the Office E3 to E1 downgrade (190, 255) is proposed, without asking about Exchange data loss prevention; assessment 130 asks only where the account holds a standalone Exchange Online Plan 2 license. Both raised totals in the previous bullet include such a move. The next release waits for the fix.
+
+- **Verified (background-sync card and duplicate-license stand-downs).** Tests: before the finding 37 change was merged in, the test suite in CI on this change passed (19,130 passed, 0 failed, 2 skipped of 19,132 across 111 containers), its analyzer check passed, and its seat sweep against 9532751 over 462,840 synthetic cases passed. With finding 37 merged in, the 36 test files that the merge and the two assessment changes touch passed locally (12,417 passed, 0 failed, 0 skipped), and the analyzer reported 0 errors. The full test suite and the seat sweep were not run locally on the merged state; they run as checks on the pull request. The new tests are in tests/BackgroundSyncSharePointUse.Tests.ps1 and tests/DoubleClaimPairs.Tests.ps1. Named mutants were caught by the tests. Not tried against a live tenant.
 
 ### v0.9.240 -- PowerShell 7.7 is required to run the LOA, and older versions stop with a message; an Exchange-only move is not booked over stored OneDrive data that no license that stays is shown to hold
 

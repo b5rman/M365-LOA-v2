@@ -84,6 +84,8 @@ BeforeAll {
             -ExoData @{ MdoCoverageByUpn = @{}; MdoPolicyDomains = @{}; MdoAllTenantSources = @{} } -SkuData $script:heSkuData -Thresholds $thresholds
         foreach ($key in $Overrides.Keys) { $ctx.$key = $Overrides[$key] }
         $tenant = @{ SkuData = $script:heSkuData; AvailableData = @('ActivityData'); UserDisabledPlansMap = @{}; ExoConnected = $ExoConnected; ExoDataPopulated = $ExoConnected }
+        # Audit finding 37: the test tenant read every DLP policy and found none, so no Exchange DLP right is at stake.
+        $tenant.ComplianceData = @{ Loaded = $true; RetentionPoliciesLoaded = $false; SensitivityLabelsLoaded = $false; DlpPoliciesLoaded = $true; DlpReadState = 'Complete'; DlpPolicies = @(); DlpUserScope = @{}; DlpSenderGroups = @{} }
         $recs = @(Invoke-Scenarios -Scenarios $script:heScenarios -Context $ctx -TenantContext $tenant)
         $row = Build-UserRow -Context $ctx -Recommendations $recs -PrimaryCategory (Get-PrimaryCategory -Results $recs) -SkuInventoryData $inv
         @{ Ctx = $ctx; Recs = $recs; Row = $row; Inventory = $inv; Tenant = $tenant }

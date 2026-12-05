@@ -196,25 +196,12 @@
                     $exoConfidence = 'Medium'
                 }
 
-                # Guard: Exchange Online Plan 1 does NOT include Microsoft Purview DLP (Plan 2
-                # does). A user directly in scope of an Exchange-workload DLP policy would
-                # silently lose that coverage on downgrade -- a compliance regression, not a
-                # clean savings win. ComplianceData/DlpUserScope is built by
-                # ComplianceCollection.psm1 (see 285-PurviewUnderutilized.ps1 for the identical
-                # lookup pattern); hashtable keys are case-insensitive so $ctx.UPN matches
-                # directly against the lowercase-email keys populated there.
-                $dlpNote = ""
-                if ($tenant -and $tenant.ContainsKey('ComplianceData') -and $tenant.ComplianceData.Loaded) {
-                    $dlpUserScope = if ($tenant.ComplianceData.ContainsKey('DlpUserScope')) { $tenant.ComplianceData.DlpUserScope } else { @{} }
-                    if ($dlpUserScope.ContainsKey($ctx.UPN)) {
-                        $userDlpInfo = $dlpUserScope[$ctx.UPN]
-                        if ($userDlpInfo.Workloads.Contains('Exchange')) {
-                            $exoConfidence = 'Review'
-                            $userPolicies = $userDlpInfo.Policies -join ', '
-                            $dlpNote = " NOTE: user is in scope of an Exchange-workload DLP policy ($userPolicies) -- Exchange Online Plan 1 does not include Microsoft Purview DLP (Plan 2 does); verify this coverage is not still required before downgrading."
-                        }
-                    }
-                }
+                # Guard (audit finding 37): Exchange Online Plan 1 does NOT include Microsoft
+                # Purview DLP (Plan 2 does). Where a policy covers the mailbox, or coverage
+                # cannot be shown to be absent, and no other held licence keeps the right, the
+                # move is not booked. A confirmed clear mailbox gets an empty note.
+                $dlpGate120 = Get-LoaExchangeDlpGate -Ctx $ctx -Tenant $tenant -PriorResults $priorResults -RemovedSkus $exoPlan2Held
+                $dlpNote = $dlpGate120.Note
 
                 # Guard: Exchange Online Plan 1 is ABSENT from Microsoft's license list for
                 # ORGANIZATION-WIDE Purview retention policies (Purview service description:
@@ -278,6 +265,10 @@
                         $rec.Text = "Exchange Online Plan 2 ($([char]0x20AC)$($exo2Price.ToString('N2', [cultureinfo]::InvariantCulture))/mo) $mbSizeLead120 $emailNote$archiveNote. If archive capacity is later confirmed, Plan 1 ($([char]0x20AC)$($exo1Price.ToString('N2', [cultureinfo]::InvariantCulture))/mo, 50 GB mailbox) would be $([char]0x20AC)$($exoSavings.ToString('N2', [cultureinfo]::InvariantCulture))/mo cheaper ($([char]0x20AC)$($exoAnnualSavings.ToString('N2', [cultureinfo]::InvariantCulture))/yr), but no savings are booked now.$dlpNote$($retentionInfo120.Note)"
                         $rec.Savings = 0
                         $exoConfidence = 'Review'
+                    } elseif ($dlpGate120.Blocked -and ($exoDataVerified -or $holdAnswered120)) {
+                        $rec.Text = "Exchange Online Plan 2 ($([char]0x20AC)$($exo2Price.ToString('N2', [cultureinfo]::InvariantCulture))/mo) $mbSizeLead120 $emailNote$archiveNote.$holdNote120 Plan 1 ($([char]0x20AC)$($exo1Price.ToString('N2', [cultureinfo]::InvariantCulture))/mo, 50 GB mailbox) would be $([char]0x20AC)$($exoSavings.ToString('N2', [cultureinfo]::InvariantCulture))/mo cheaper ($([char]0x20AC)$($exoAnnualSavings.ToString('N2', [cultureinfo]::InvariantCulture))/yr), but no savings are booked now.$dlpNote$($retentionInfo120.Note)"
+                        $rec.Savings = 0
+                        $exoConfidence = 'Review'
                     } elseif ($exoDataVerified -or $holdAnswered120) {
                         # Coordinator catch (mirrors Task 2's fix in 255's $mbxNote three-way
                         # branch): the determined state must drop the mailbox-size clause
@@ -306,15 +297,20 @@
                     $rec.Metadata['ArchiveCapacityBasis'] = $archiveCapacityBasis120
                 }
                 if ($rec.Savings -gt 0) { $rec.Metadata.FlaggedSkus = [string[]]$exoPlan2Held }
+                # A move the DLP right blocks is no work for a remediation package, whatever else
+                # also holds it at zero.
+                if ($dlpGate120.Blocked) { $rec.Metadata['RemediationIneligible'] = $true; $exoConfidence = 'Review' }
                 $rec.Confidence = $exoConfidence; $rec.Tier = 2
                 return $rec
             }
         } else {
             # Data-absent fallback: review recommendation
+            $dlpGate120 = Get-LoaExchangeDlpGate -Ctx $ctx -Tenant $tenant -PriorResults $priorResults -RemovedSkus $exoPlan2Held
             $rec = [Recommendation]::new()
             $rec.Tag = 'EXO_RIGHTSIZE'
-            $rec.Text = "Exchange Online Plan 2 assigned but mailbox size and/or activity data is missing from reports. Review size and hold requirements before considering a downgrade to Plan 1."
+            $rec.Text = "Exchange Online Plan 2 assigned but mailbox size and/or activity data is missing from reports. Review size and hold requirements before considering a downgrade to Plan 1.$($dlpGate120.Note)"
             $rec.Savings = 0; $rec.Confidence = 'Review'; $rec.Tier = 2
+            if ($dlpGate120.Blocked) { $rec.Metadata['RemediationIneligible'] = $true }
             return $rec
         }
 

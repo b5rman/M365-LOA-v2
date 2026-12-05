@@ -704,10 +704,10 @@ Describe 'SeatSweep.Grid.psd1 -- the default grid' {
         }
     }
     It 'covers the expanded Exchange review matrix without removing an existing axis' {
-        $script:grid.Shapes.Count | Should -Be 435 -Because '431 before the four SharePoint-row shapes of the background-sync seat (audit finding 30); 418 before the thirteen shapes of audit finding 27 (six email-only and seven web-only seats on the 1 TB boundary and the unmeasured states); 411 before the seven OneDrive storage shapes of audit finding 26; 401 before the ten hold-evidence shapes of audit finding 01 (eDiscovery, exclusion and unresolved markers); 348 before Lane B (24 Intune evidence shapes), Lane D (12 licence-state shapes) and Lane C (10 governance evidence shapes); 394 before the four room shapes and the three guest shapes (two shared-mailbox, one without Exchange) of the room provider rule and the guest netting (2026-11-22)'
-        $script:grid.Stacks.Count | Should -Be 266 -Because '265 before the Office 365 E1 + Office 365 F3 stack of audit finding 26; 245 before the two Teams Rooms stacks of 2026-11-21, 247 before the seven Teams Rooms follow-up stacks of 2026-11-22, 254 before the four stacks of the guest Teams Phone netting and the room provider rule, 258 before the two stacks of 085 beside a whole-account shared-mailbox route, 260 before the two stacks of 180 and 250 beside 070''s removal of the E5, 262 before the three stacks of 085''s consolidation beside 105''s Teams Phone swap (2026-11-23)'
+        $script:grid.Shapes.Count | Should -Be 457 -Because '453 before the four SharePoint-row shapes of the background-sync seat (audit finding 30); 431 before the twenty-two Exchange data loss prevention shapes of audit finding 37; 418 before the thirteen shapes of audit finding 27 (six email-only and seven web-only seats on the 1 TB boundary and the unmeasured states); 411 before the seven OneDrive storage shapes of audit finding 26; 401 before the ten hold-evidence shapes of audit finding 01 (eDiscovery, exclusion and unresolved markers); 348 before Lane B (24 Intune evidence shapes), Lane D (12 licence-state shapes) and Lane C (10 governance evidence shapes); 394 before the four room shapes and the three guest shapes (two shared-mailbox, one without Exchange) of the room provider rule and the guest netting (2026-11-22)'
+        $script:grid.Stacks.Count | Should -Be 268 -Because '266 before the two Exchange Online (Plan 2) stacks beside a licence that keeps the Exchange DLP right (audit finding 37); 265 before the Office 365 E1 + Office 365 F3 stack of audit finding 26; 245 before the two Teams Rooms stacks of 2026-11-21, 247 before the seven Teams Rooms follow-up stacks of 2026-11-22, 254 before the four stacks of the guest Teams Phone netting and the room provider rule, 258 before the two stacks of 085 beside a whole-account shared-mailbox route, 260 before the two stacks of 180 and 250 beside 070''s removal of the E5, 262 before the three stacks of 085''s consolidation beside 105''s Teams Phone swap (2026-11-23)'
         (@($script:grid.Families).Count * @($script:grid.PstnData).Count *
-            $script:grid.Shapes.Count * $script:grid.Stacks.Count) | Should -Be 462840
+            $script:grid.Shapes.Count * $script:grid.Stacks.Count) | Should -Be 489904
         $script:grid.Shapes.ContainsKey('exConfirmedArchiveAbsent') | Should -BeTrue
         @($script:grid.Shapes['exConfirmedArchiveAbsent']) | Should -Contain 'archiveConfirmedAbsent'
         $confirmedAbsent = $script:grid.Traits['archiveConfirmedAbsent']
@@ -1748,8 +1748,8 @@ Describe 'SeatSweep.Grid.psd1 -- a switched-off service plan is stated on a lice
         $script:dpHeld = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
         foreach ($st in $script:dpGrid.Stacks) { foreach ($s in @($st)) { [void]$script:dpHeld.Add($s) } }
     }
-    It 'declares the four archive-plan traits, the two Plan 1 ones, the four per-licence ones, the three both-off ones, the archive add-on base one, the six plans two licences carry, the two Power BI Pro ones, the Power Virtual Agents one, the Power Apps Premium flow one and the F3 Kiosk one, and no other trait switches a plan off' {
-        $script:dpTraits | Should -Be @('disAddonArchive', 'disArchiveAddOnBase', 'disArchiveBoth', 'disBpArchive', 'disBpDefender', 'disBpEntraP1', 'disBpExchange', 'disE3Defender', 'disE3EntraP1', 'disE3Exchange', 'disE3SharePoint', 'disE5Exchange', 'disE5PowerBi', 'disE5Teams', 'disEmsEntraP1', 'disF3Kiosk', 'disF5Archive', 'disP1Both', 'disP2Both', 'disPaFlow', 'disPowerBiBoth', 'disPvaO365', 'disServerArchive', 'disStandaloneP1', 'disStandaloneP2')
+    It 'declares the four archive-plan traits, the two Plan 1 ones, the four per-licence ones, the three both-off ones, the archive add-on base one, the six plans two licences carry, the two Power BI Pro ones, the Power Virtual Agents one, the Power Apps Premium flow one, the F3 Kiosk one and the standalone SharePoint one, and no other trait switches a plan off' {
+        $script:dpTraits | Should -Be @('disAddonArchive', 'disArchiveAddOnBase', 'disArchiveBoth', 'disBpArchive', 'disBpDefender', 'disBpEntraP1', 'disBpExchange', 'disE3Defender', 'disE3EntraP1', 'disE3Exchange', 'disE3SharePoint', 'disE5Exchange', 'disE5PowerBi', 'disE5Teams', 'disEmsEntraP1', 'disF3Kiosk', 'disF5Archive', 'disP1Both', 'disP2Both', 'disPaFlow', 'disPowerBiBoth', 'disPvaO365', 'disServerArchive', 'disSpoDlpSurvivor', 'disStandaloneP1', 'disStandaloneP2')
     }
     It 'switches the Power Virtual Agents for Office 365 plan off on each of the fourteen licences the F1 cards move a seat from, and the ServicePlans table lists it on each, so the worker''s validator accepts it (2026-10-24; the EEA F3 spellings 2026-11-02; Microsoft 365 E3 no Teams 2026-11-23)' {
         # Copilot Studio for Teams is the service plan Power Virtual Agents for Office 365: the F3 editions carry the F1 plan, Office 365 E1 and Business Basic
@@ -1905,7 +1905,9 @@ Describe 'SeatSweep.Grid.psd1 -- a switched-off service plan is stated on a lice
         # the source licence's Power Virtual Agents plan switched off (twin: nonGuestF1FitAlAgentAuthorC). 72 since 2026-10-25:
         # nonGuestActiveDisPaFlow, Power Apps Premium's in-app Power Automate plan off (twin: nonGuestActive). 74 since 2026-11-01:
         # exMeasuredWebDisF3Kiosk and exMeasuredArchiveWeb0DisF3Kiosk, the Kiosk plan of an F3 off (twins: exMeasuredWeb, exMeasuredArchiveWeb0).
-        $withPlanOff.Count | Should -Be 74
+        # 75 since audit finding 37: exMeasuredWebDlpCoveredDisSpo, the standalone SharePoint plan off beside an enforced Exchange DLP
+        # policy (twin: exMeasuredWebDlpCovered).
+        $withPlanOff.Count | Should -Be 75
         foreach ($s in $withPlanOff) {
             @(@($script:dpGrid.Shapes[$s]) | Where-Object { $_ -in $script:dpTraits }).Count | Should -Be 1 -Because "$s switches one plan off"
             $twin = @(@($script:dpGrid.Shapes[$s]) | Where-Object { $_ -notin $script:dpTraits }) -join ','
@@ -1924,7 +1926,7 @@ Describe 'SeatSweep.Grid.psd1 -- tenant data for the scenarios that read it per 
         $script:tdGrid = Import-PowerShellDataFile -Path (Join-Path $script:toolsDir 'SeatSweep.Grid.psd1') -SkipLimitCheck
         $script:tdUpn = $script:tdGrid.Base.UPN
     }
-    It 'declares the five Cloud PC and Power BI tenant-data traits, the thirty audit-log ones and the stale-sign-in sync one (2026-10-22; the eight Copilot-intensity audit-log traits, the two first-party-agent ones and the two Power Apps review controls 2026-10-24), and no other' {
+    It 'declares the five Cloud PC and Power BI tenant-data traits, the thirty audit-log ones and the stale-sign-in sync one (2026-10-22; the eight Copilot-intensity audit-log traits, the two first-party-agent ones and the two Power Apps review controls 2026-10-24; the five Exchange DLP ones of audit finding 37), and no other' {
         # The audit-log traits (al*) put the AuditLog* keys on the seat's tenant for the worker's Set-AuditLogContextFields; their own structure is
         # pinned in the default-grid Describe above, so this list only says which traits carry tenant data at all. syncStaleSignIn carries the seat's
         # own -InactiveSignInDays (its pin is in the same Describe). disPvaO365 carries no tenant data (a plan switched off is the seat's own).
@@ -1934,7 +1936,7 @@ Describe 'SeatSweep.Grid.psd1 -- tenant data for the scenarios that read it per 
                             'alCopilotPrompt', 'alCopilotPromptC', 'alCopilotTeams', 'alCopilotTeamsC', 'alCopilotWord', 'alCopilotWordC',
                             'alCopilotPromptPartialC', 'alCopilotUndatedC', 'alMsAgent', 'alMsAgentC', 'alZeroMeasuredCopilot', 'alZeroMeasuredMsAgent')
         @($script:tdGrid.Traits.Keys | Where-Object { $script:tdGrid.Traits[$_].ContainsKey('_Tenant') -or $script:tdGrid.Traits[$_].ContainsKey('_TenantData') } | Sort-Object) |
-            Should -Be @(@('cpcIdle', 'cpcLowUse', 'exoUnverified', 'pbiLogAuthor', 'pbiLogViewer', 'pbiNoEvents', 'syncStaleSignIn') + $auditLogTraits | Sort-Object)
+            Should -Be @(@('cpcIdle', 'cpcLowUse', 'dlpClear', 'dlpCovered', 'dlpDenied', 'dlpExcluded', 'dlpSimulation', 'exoUnverified', 'pbiLogAuthor', 'pbiLogViewer', 'pbiNoEvents', 'syncStaleSignIn') + $auditLogTraits | Sort-Object)
     }
     It 'gives each Cloud PC trait usage data in the collector''s shape, keyed by the Base UPN, and context fields that agree with it' {
         foreach ($case in @(@{ Trait = 'cpcIdle'; Hours = 0.0 }, @{ Trait = 'cpcLowUse'; Hours = 5.0 })) {
