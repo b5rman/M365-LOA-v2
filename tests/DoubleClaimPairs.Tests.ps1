@@ -593,6 +593,34 @@ Describe 'P4 -- 090 stands down beside 070''s removal claim on the suite it woul
         $notes.Count | Should -Be 1
         $notes[0].Savings | Should -Be 0
         $notes[0].Text | Should -BeLike '*Defender Suite for Business*'
+        $packages = Get-DcpPackages (Get-DcpPlan @($run.Row))
+        @($packages | Where-Object { $_.Action -eq 'Remove suite-covered standalone licenses' }).Count | Should -Be 1 -Because 'non-vacuity: the plan holds the removal'
+        @($packages | Where-Object { $_.Action -eq 'Downgrade Business Premium to Standard' }).Count | Should -Be 0 -Because 'a note that books nothing must not list the account for the downgrade'
+    }
+
+    It 'the same pair beside Microsoft 365 E5 and Purview Suite for Business, <Teams> Teams use: 070 removes the Purview Suite and 260 does not book it again' -ForEach @(
+        @{ Teams = 'without'; NoTeams = $true }
+        @{ Teams = 'with'; NoTeams = $false }
+    ) {
+        $seat = New-DcpSeat -Skus @('SPB', 'Microsoft_365_Business_Premium_Donation_(Non_Profit_Pricing)', 'SPE_E5', 'M365_PURVIEW_SUITE_BUSINESS') -Mailbox UserMailbox -Active -NoTeams:$NoTeams
+        $seat.Tenant.ComplianceData = @{ Loaded = $true; HasAnyPurviewConfig = $false; DlpPoliciesLoaded = $true; SensitivityLabelsLoaded = $true; RetentionPoliciesLoaded = $true }
+        $run = Invoke-DcpSet -Seat $seat
+        $removed = @($run.Recs | Where-Object { $_.Tag -in 'DUPLICATE', 'DUPLICATE_REVIEW' } | ForEach-Object { Get-DcpFlagged $_ })
+        $removed | Should -Contain 'M365_PURVIEW_SUITE_BUSINESS'
+        $removed | Should -Contain 'SPB'
+        @(Get-DcpCards $run 'BIZ_PURVIEW_WASTE').Count | Should -Be 0
+        @($run.Recs | Where-Object { $_.Savings -gt 0 -and @(Get-DcpFlagged $_) -contains 'M365_PURVIEW_SUITE_BUSINESS' }).Count | Should -Be 1
+    }
+
+    It '260''s Purview finding beside a <Tag> card stamping <Flagged>: <Cards> card(s)' -ForEach @(
+        @{ Tag = 'DUPLICATE'; Flagged = 'M365_PURVIEW_SUITE_BUSINESS'; Cards = 0 }
+        @{ Tag = 'DUPLICATE_REVIEW'; Flagged = 'M365_PURVIEW_SUITE_BUSINESS'; Cards = 0 }
+        @{ Tag = 'DUPLICATE'; Flagged = 'MCOEV'; Cards = 1 }
+    ) {
+        $seat = New-DcpSeat -Skus @('SPB', 'M365_PURVIEW_SUITE_BUSINESS') @script:dcpP4Seat
+        $seat.Tenant.ComplianceData = @{ Loaded = $true; HasAnyPurviewConfig = $false; DlpPoliciesLoaded = $true; SensitivityLabelsLoaded = $true; RetentionPoliciesLoaded = $true }
+        $prior = @{ $Tag = New-DcpPrior -Tag $Tag -Savings 120d -Flagged @($Flagged) }
+        @(Invoke-DcpScenario -File '260-BizPremiumSecurityWaste.ps1' -Seat $seat -Prior $prior | Where-Object { $_.Tag -eq 'BIZ_PURVIEW_WASTE' }).Count | Should -Be $Cards
     }
 
     It '260''s own Evaluate on a Business Premium seat beside a <Tag> card stamping <Flagged> at <Savings>: <Cards> card(s)' -ForEach @(

@@ -61489,8 +61489,8 @@ Describe 'Owner decision 2026-08-28 -- 260 suppresses the netted-to-zero downgra
             Should -BeGreaterThan 0 -Because 'non-vacuity: the booked money label is still the card''s money sentence'
         # 2026-10-02: the predicate gained the hold-and-archive term (the Describe below); the
         # netted figure is still its first operand, so a netted-to-zero seat is suppressed by the
-        # figure itself, as before.
-        @($lines | Where-Object { $_ -match '^\s*if \(\$netAnnualSave -gt 0 -and -not \$needsArchiving260\) \{' }).Count |
+        # figure itself, as before. 2026-12-05: and the term for a Business Premium that duplicate coverage removes (DoubleClaimPairs, P4).
+        @($lines | Where-Object { $_ -match '^\s*if \(\$netAnnualSave -gt 0 -and -not \$needsArchiving260 -and -not \$baseRemoved260\) \{' }).Count |
             Should -Be 1 -Because 'the netted figure itself is the suppression predicate'
     }
 }

@@ -40,7 +40,7 @@
         # 070-DuplicateDetection (Priority 70, runs first) puts a licence forward for removal when another held licence already covers it -- Business Premium beside the Business Premium
         # donation licence -- and stamps it. A Standard downgrade of a licence on its way out is void advice, whether or not the account uses Teams (without Teams use 090's no-Teams card
         # used to hold this one back, until 090 stood down on the same stamp). SKU-PRECISE, and a claim whatever it books: 070 stamps only a licence it advises removing.
-        # THE DOWNGRADE ONLY, read at the base card's gate below: the Defender Suite and Purview Suite findings are about add-ons this stamp does not name, and still report.
+        # THE DOWNGRADE ONLY, read at the base card's gate below: the add-on findings are about other licences and still report; the Purview Suite one reads the stamp for its own licence.
         $baseRemoved260 = Test-SkuClaimedByPrior -PriorResults $priorResults -Tags @('DUPLICATE', 'DUPLICATE_REVIEW') -Sku $userBizPrem
 
         # Suppress if already flagged. EXO_ONLY_DOWNGRADE (256, Priority 256, runs before this
@@ -554,8 +554,9 @@
             $results.Add($rec2)
         }
 
-        # Purview Suite for Business add-on -- check if Purview features are actually deployed
-        if ($hasPurviewSuite) {
+        # Purview Suite for Business add-on -- check if Purview features are actually deployed. Not on an add-on 070 already puts forward for removal (a held Microsoft 365 E5 covers its
+        # service plan): its price is claimed there, and booking it here as well would claim it twice.
+        if ($hasPurviewSuite -and -not (Test-SkuClaimedByPrior -PriorResults $priorResults -Tags @('DUPLICATE', 'DUPLICATE_REVIEW') -Sku 'M365_PURVIEW_SUITE_BUSINESS')) {
             $purviewPrice = Get-SkuMonthlyPrice 'M365_PURVIEW_SUITE_BUSINESS'
             $purviewAnnual = [math]::Round($purviewPrice * 12, 2)
             $compData = if ($tenant.ContainsKey('ComplianceData')) { $tenant.ComplianceData } else { $null }
