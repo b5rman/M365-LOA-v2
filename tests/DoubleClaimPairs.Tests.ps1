@@ -34,7 +34,7 @@ BeforeAll {
     $script:dcpMoney = 'Estimated Annual Savings (EUR)'
     $script:dcpRuns = @{}
 
-    # One seat as the audit builds it: the REAL Build-UserContext over synthetic lookups (contoso.com). -Active gives a person at work (mail sent and read, Teams chats and meetings, no calls); without it
+    # One seat as the audit builds it: the REAL Build-UserContext over synthetic lookups (contoso.com). -Active gives a person at work (mail sent and read, Teams chats and meetings unless -NoTeams, no calls); without it
     # the seat receives mail and reads none (a shared mailbox's usual shape).
     function script:New-DcpSeat {
         param(
@@ -515,7 +515,7 @@ Describe 'P4 -- 090 stands down beside 070''s removal claim on the suite it woul
         $script:dcpP4Seat = @{ Mailbox = 'UserMailbox'; Active = $true; NoTeams = $true }
     }
 
-    It 'E5 beside E5 with Calling Minutes + <AddOn>: 070 removes the E5, 090 books nothing on it, and the row is <Row>' -ForEach @(
+    It 'E5 beside E5 with Calling Minutes + <AddOn>: 070 books <Duplicate> and 090 books nothing on that E5' -ForEach @(
         @{ AddOn = 'VISIOCLIENT'; Duplicate = '732.48' }
         @{ AddOn = 'MCOEV'; Duplicate = '836.88' }
         @{ AddOn = 'AAD_PREMIUM_P2'; Duplicate = '842.16' }
@@ -556,6 +556,45 @@ Describe 'P4 -- 090 stands down beside 070''s removal claim on the suite it woul
         $seat = New-DcpSeat -Skus @('SPE_E5') @script:dcpP4Seat
         $prior = @{ $Tag = New-DcpPrior -Tag $Tag -Savings ([decimal]::Parse($Savings, [cultureinfo]::InvariantCulture)) -Flagged @($Flagged) }
         @(Invoke-DcpScenario -File '090-TeamsUnbundling.ps1' -Seat $seat -Prior $prior).Count | Should -Be $Cards
+    }
+
+    It 'Business Premium beside the Business Premium donation license: 070 removes the SPB, and neither 090 nor 260 books on it' {
+        $run = Invoke-DcpSet -Seat (New-DcpSeat -Skus @('SPB', 'Microsoft_365_Business_Premium_Donation_(Non_Profit_Pricing)') @script:dcpP4Seat)
+        $card070 = @(Get-DcpCards $run 'DUPLICATE')[0]
+        Assert-DcpSaving -Rec $card070 -Amount 229.20d -Where 'SPB beside the donation license'
+        @(Get-DcpFlagged $card070) | Should -Contain 'SPB'
+        @(Get-DcpCards $run 'TEAMS_UNBUNDLING').Count | Should -Be 0
+        @(Get-DcpCards $run 'BIZ_PREMIUM_WASTE').Count | Should -Be 0 -Because 'a Standard downgrade of the removed Business Premium is void'
+        Assert-DcpRowMoney $run.Row 229.20d 'SPB beside the donation license'
+    }
+
+    It '260''s own Evaluate on a Business Premium seat beside a <Tag> card stamping <Flagged> at <Savings>: <Cards> card(s)' -ForEach @(
+        @{ Tag = 'DUPLICATE'; Flagged = 'SPB'; Savings = '229.20'; Cards = 0 }
+        @{ Tag = 'DUPLICATE_REVIEW'; Flagged = 'SPB'; Savings = '229.20'; Cards = 0 }
+        @{ Tag = 'DUPLICATE'; Flagged = 'SPB'; Savings = '0'; Cards = 0 }
+        @{ Tag = 'DUPLICATE'; Flagged = 'MCOEV'; Savings = '104.40'; Cards = 1 }
+    ) {
+        $seat = New-DcpSeat -Skus @('SPB') @script:dcpP4Seat
+        $prior = @{ $Tag = New-DcpPrior -Tag $Tag -Savings ([decimal]::Parse($Savings, [cultureinfo]::InvariantCulture)) -Flagged @($Flagged) }
+        @(Invoke-DcpScenario -File '260-BizPremiumSecurityWaste.ps1' -Seat $seat -Prior $prior).Count | Should -Be $Cards
+    }
+
+    It 'Office 365 E3 beside Office 365 E5 with EMS E3 and Windows E3: 185, which 090''s swap used to hold back, nets the removed E3 and books no consolidation' {
+        $run = Invoke-DcpSet -Seat (New-DcpSeat -Skus @('ENTERPRISEPACK', 'ENTERPRISEPREMIUM', 'EMS', 'WIN10_PRO_ENT_SUB') @script:dcpP4Seat)
+        @(Get-DcpFlagged (@(Get-DcpCards $run 'DUPLICATE')[0])) | Should -Contain 'ENTERPRISEPACK'
+        @(Get-DcpCards $run 'TEAMS_UNBUNDLING').Count | Should -Be 0
+        @(Get-DcpCards $run 'BUNDLE' | Where-Object { $_.Savings -gt 0 }).Count | Should -Be 0
+    }
+
+    It '(released reader) legacy mail protocols only, E3 beside E5: with the swap of the removed E3 gone, 130 books its route net of the E3, and the row stays under the account''s cost' {
+        $seat = New-DcpSeat -Skus @('SPE_E3', 'SPE_E5') @script:dcpP4Seat
+        $seat.Ctx.EmailApp = [pscustomobject]@{ 'POP3 App' = 'True' }
+        $run = Invoke-DcpSet -Seat $seat
+        @(Get-DcpCards $run 'TEAMS_UNBUNDLING').Count | Should -Be 0
+        Assert-DcpSaving -Rec (@(Get-DcpCards $run 'DUPLICATE')[0]) -Amount 476.04d -Where 'the E3 070 removes'
+        Assert-DcpSaving -Rec (@(Get-DcpCards $run 'LEGACY_SERVICE')[0]) -Amount 690.48d -Where 'the E5 moved to an Exchange plan'
+        Assert-DcpRowMoney $run.Row 1166.52d 'legacy-only E3 beside E5'
+        [decimal]$run.Seat.Ctx.AnnualCost | Should -Be 1208.52d
     }
 
     It '(known limit) Microsoft 365 E3 listed before E5: 070 removes the E3, 090 read the E3 and so proposes no swap of the E5 that stays' {

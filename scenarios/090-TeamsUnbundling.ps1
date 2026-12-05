@@ -247,7 +247,7 @@
         # Minutes, which carries everything E5 does -- and stamps it. A no-Teams swap of a licence on its way out is void advice, and both cards are Tier 2, so OutputWriter SUMS them:
         # E5 + E5 with Calling Minutes + Visio booked 825.96 on the 732.48 E5. SKU-PRECISE against the pick, the guard 180 and 250 carry on the same stamp: a claim on ANOTHER licence
         # leaves this finding live. The pick is the first Teams-bundled licence in SkuList order, so on a co-hold whose first suite is the duplicate, no swap of the one that stays is
-        # proposed. -HoldSafe as on every claim read in this file (no 070 card carries the hold stamp today).
+        # proposed. -HoldSafe as on the dormancy read above and on 180's and 250's guard for this stamp (no 070 card carries the hold stamp today).
         if (Test-SkuClaimedByPrior -PriorResults $priorResults -Tags @('DUPLICATE', 'DUPLICATE_REVIEW') -Sku $tuSku -HoldSafe) { return $null }
 
         # RC6 ord 30: TeamsTotal (chat + private chat + 1:1 VoIP/video calls + meetings)

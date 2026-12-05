@@ -37,6 +37,11 @@
         )
         if (@($ctx.SkuList | Where-Object { $_ -in $standaloneSecurityAddOns }).Count -gt 0) { return $null }
 
+        # 070-DuplicateDetection (Priority 70, runs first) puts a licence forward for removal when another held licence already covers it -- Business Premium beside the Business Premium
+        # donation licence -- and stamps it. A Standard downgrade of a licence on its way out is void advice. 090's no-Teams card on that licence used to hold this one back on a seat with
+        # no Teams use; 090 now stands down on the same stamp, so this card reads it itself. SKU-PRECISE, a claim whatever it books.
+        if (Test-SkuClaimedByPrior -PriorResults $priorResults -Tags @('DUPLICATE', 'DUPLICATE_REVIEW') -Sku $userBizPrem) { return $null }
+
         # Suppress if already flagged. EXO_ONLY_DOWNGRADE (256, Priority 256, runs before this
         # scenario's Priority 260) added 2026-07-05: an email-only Business Premium user was
         # claimed by 256 (SPB -> Exchange Plan 1) and then again by this scenario (SPB ->
