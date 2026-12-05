@@ -554,8 +554,8 @@
             $results.Add($rec2)
         }
 
-        # Purview Suite for Business add-on -- check if Purview features are actually deployed. Not on an add-on 070 already puts forward for removal (a held Microsoft 365 E5 covers its
-        # service plan): its price is claimed there, and booking it here as well would claim it twice.
+        # Purview Suite for Business add-on -- check if Purview features are actually deployed. Not on an add-on 070 already puts forward for removal (an E5-class licence covers its
+        # service plan): its price is claimed there, so booking it here would claim it twice, and every other arm below asks about a removal that card already proposes.
         if ($hasPurviewSuite -and -not (Test-SkuClaimedByPrior -PriorResults $priorResults -Tags @('DUPLICATE', 'DUPLICATE_REVIEW') -Sku 'M365_PURVIEW_SUITE_BUSINESS')) {
             $purviewPrice = Get-SkuMonthlyPrice 'M365_PURVIEW_SUITE_BUSINESS'
             $purviewAnnual = [math]::Round($purviewPrice * 12, 2)

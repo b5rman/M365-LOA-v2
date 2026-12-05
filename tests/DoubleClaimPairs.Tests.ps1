@@ -596,6 +596,8 @@ Describe 'P4 -- 090 stands down beside 070''s removal claim on the suite it woul
         $packages = Get-DcpPackages (Get-DcpPlan @($run.Row))
         @($packages | Where-Object { $_.Action -eq 'Remove suite-covered standalone licenses' }).Count | Should -Be 1 -Because 'non-vacuity: the plan holds the removal'
         @($packages | Where-Object { $_.Action -eq 'Downgrade Business Premium to Standard' }).Count | Should -Be 0 -Because 'a note that books nothing must not list the account for the downgrade'
+        $control = Invoke-DcpSet -Seat (New-DcpSeat -Skus @('SPB') -Mailbox UserMailbox -Active)
+        @(Get-DcpPackages (Get-DcpPlan @($control.Row)) | Where-Object { $_.Action -eq 'Downgrade Business Premium to Standard' }).Count | Should -Be 1 -Because 'control: the downgrade package carries that name'
     }
 
     It 'the same pair beside Microsoft 365 E5 and Purview Suite for Business, <Teams> Teams use: 070 removes the Purview Suite and 260 does not book it again' -ForEach @(
@@ -609,18 +611,30 @@ Describe 'P4 -- 090 stands down beside 070''s removal claim on the suite it woul
         $removed | Should -Contain 'M365_PURVIEW_SUITE_BUSINESS'
         $removed | Should -Contain 'SPB'
         @(Get-DcpCards $run 'BIZ_PURVIEW_WASTE').Count | Should -Be 0
-        @($run.Recs | Where-Object { $_.Savings -gt 0 -and @(Get-DcpFlagged $_) -contains 'M365_PURVIEW_SUITE_BUSINESS' }).Count | Should -Be 1
+        Assert-DcpSaving -Rec (@(Get-DcpCards $run 'DUPLICATE')[0]) -Amount 301.20d -Where 'the removal of the Business Premium and the Purview Suite'
+        (Get-DcpBreakdown $run.Row).Contains('BIZ_PURVIEW_WASTE') | Should -BeFalse
+        Assert-DcpRowMoney $run.Row 378.48d 'the removal once, beside 180''s swap of the E5 that stays'
     }
 
-    It '260''s Purview finding beside a <Tag> card stamping <Flagged>: <Cards> card(s)' -ForEach @(
-        @{ Tag = 'DUPLICATE'; Flagged = 'M365_PURVIEW_SUITE_BUSINESS'; Cards = 0 }
-        @{ Tag = 'DUPLICATE_REVIEW'; Flagged = 'M365_PURVIEW_SUITE_BUSINESS'; Cards = 0 }
-        @{ Tag = 'DUPLICATE'; Flagged = 'MCOEV'; Cards = 1 }
+    It '260''s Purview finding, compliance <State>, beside a <Tag> card stamping <Flagged>: <Cards> card(s)' -ForEach @(
+        @{ Tag = 'DUPLICATE'; Flagged = 'M365_PURVIEW_SUITE_BUSINESS'; State = 'measured empty'; Cards = 0 }
+        @{ Tag = 'DUPLICATE_REVIEW'; Flagged = 'M365_PURVIEW_SUITE_BUSINESS'; State = 'measured empty'; Cards = 0 }
+        @{ Tag = 'DUPLICATE'; Flagged = 'M365_PURVIEW_SUITE_BUSINESS'; State = 'not collected'; Cards = 0 }
+        @{ Tag = 'DUPLICATE'; Flagged = 'M365_PURVIEW_SUITE_BUSINESS'; State = 'deployed without E5 DLP'; Cards = 0 }
+        @{ Tag = 'DUPLICATE'; Flagged = 'MCOEV'; State = 'measured empty'; Cards = 1 }
+        @{ Tag = 'DUPLICATE'; Flagged = 'MCOEV'; State = 'not collected'; Cards = 1 }
+        @{ Tag = 'DUPLICATE'; Flagged = 'MCOEV'; State = 'deployed without E5 DLP'; Cards = 1 }
     ) {
+        $loaded = @{ DlpPoliciesLoaded = $true; SensitivityLabelsLoaded = $true; RetentionPoliciesLoaded = $true }
+        $compliance = switch ($State) {
+            'measured empty' { $loaded + @{ Loaded = $true; HasAnyPurviewConfig = $false } }
+            'not collected' { @{} }
+            'deployed without E5 DLP' { $loaded + @{ Loaded = $true; HasAnyPurviewConfig = $true; DlpHasE5Coverage = $false } }
+        }
         $seat = New-DcpSeat -Skus @('SPB', 'M365_PURVIEW_SUITE_BUSINESS') @script:dcpP4Seat
-        $seat.Tenant.ComplianceData = @{ Loaded = $true; HasAnyPurviewConfig = $false; DlpPoliciesLoaded = $true; SensitivityLabelsLoaded = $true; RetentionPoliciesLoaded = $true }
+        $seat.Tenant.ComplianceData = $compliance
         $prior = @{ $Tag = New-DcpPrior -Tag $Tag -Savings 120d -Flagged @($Flagged) }
-        @(Invoke-DcpScenario -File '260-BizPremiumSecurityWaste.ps1' -Seat $seat -Prior $prior | Where-Object { $_.Tag -eq 'BIZ_PURVIEW_WASTE' }).Count | Should -Be $Cards
+        @(Invoke-DcpScenario -File '260-BizPremiumSecurityWaste.ps1' -Seat $seat -Prior $prior | Where-Object { $_.Tag -like 'BIZ_PURVIEW_*' }).Count | Should -Be $Cards
     }
 
     It '260''s own Evaluate on a Business Premium seat beside a <Tag> card stamping <Flagged> at <Savings>: <Cards> card(s)' -ForEach @(
