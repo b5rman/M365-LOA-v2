@@ -1969,6 +1969,340 @@ function Get-ExoRetentionLicenseNote {
     return @{ State = 'Positive'; Note = $note; Demote = $true }
 }
 
+# -- Exchange data loss prevention right (audit finding 37) -------------------------------------
+# Exchange Online Plan 2 carries Microsoft Purview DLP for Exchange; Plan 1 does not. One reader says
+# whether a DLP policy covers the mailbox and one gate says whether a licence change may be booked.
+# Policy shapes follow a redacted Get-DlpCompliancePolicy capture: every Exchange selector is a
+# collection, empty when unused. Anything else reads as Unknown, never as "not covered".
+
+# Licences Microsoft lists for the standard DLP service (Exchange, SharePoint, OneDrive) that can sit
+# beside an Exchange plan. Owner decision for finding 37: these two only.
+$script:LoaExchangeDlpSurvivorSkus = @('SHAREPOINTENTERPRISE', 'WACONEDRIVEENTERPRISE')
+
+function ConvertFrom-LoaDlpSenderGroupEntry {
+    <#
+    .SYNOPSIS
+        The Entra object ID of one ExchangeSenderMemberOf / ...Exception entry, or $null.
+    .DESCRIPTION
+        The observed entry is a JSON string carrying ExternalDirectoryObjectId and
+        RecipientTypeDetails. Any other shape gives $null, and so does a dynamic group, whose
+        membership a directory listing does not show.
+    #>
+    param([AllowNull()] $Entry)
+    if ($Entry -isnot [string] -or -not $Entry.TrimStart().StartsWith('{')) { return $null }
+    try { $parsed = ConvertFrom-Json -InputObject $Entry -ErrorAction Stop } catch { return $null }
+    if ($null -eq $parsed -or -not $parsed.PSObject.Properties['ExternalDirectoryObjectId'] -or
+        -not $parsed.PSObject.Properties['RecipientTypeDetails']) { return $null }
+    $details = "$($parsed.RecipientTypeDetails)".Trim()
+    if (-not $details -or $details -match 'Dynamic') { return $null }
+    $guid = [guid]::Empty
+    if (-not [guid]::TryParse("$($parsed.ExternalDirectoryObjectId)", [ref]$guid) -or $guid -eq [guid]::Empty) { return $null }
+    return $guid.ToString()
+}
+
+function Get-LoaDlpValue {
+    param([AllowNull()] $Source, [string]$Name)
+    if ($Source -is [System.Collections.IDictionary]) {
+        if ($Source.Contains($Name)) { return , $Source[$Name] }
+        return $null
+    }
+    if ($null -ne $Source -and $Source.PSObject.Properties[$Name]) { return , $Source.PSObject.Properties[$Name].Value }
+    return $null
+}
+
+# A selector that must be present: its entries, or $null when the value is not a collection.
+function Get-LoaDlpSelector {
+    param($Policy, [string]$Name)
+    $value = Get-LoaDlpValue -Source $Policy -Name $Name
+    if ($null -eq $value -or $value -is [string] -or $value -is [System.Collections.IDictionary] -or
+        $value -isnot [System.Collections.IEnumerable]) { return $null }
+    return , @($value)
+}
+
+# 'In' (a direct member of one group), 'Out' (shown to be a member of none) or 'Maybe'.
+function Get-LoaDlpMembership {
+    param([object[]]$Entries, [string]$Upn, [AllowNull()] $Groups, [bool]$IdentityKnown)
+    $allOut = $true
+    foreach ($entry in $Entries) {
+        $id = ConvertFrom-LoaDlpSenderGroupEntry -Entry $entry
+        $group = if ($id -and $Groups -is [System.Collections.IDictionary] -and $Groups.Contains($id)) { $Groups[$id] } else { $null }
+        if ($null -eq $group) { $allOut = $false; continue }
+        if ($group['DirectUpns'].Contains($Upn)) { return 'In' }
+        # A nested member is only a possible member: whether the policy expands nesting is not established.
+        if ($group['AllUpns'].Contains($Upn) -or $group['Complete'] -ne $true -or -not $IdentityKnown) { $allOut = $false }
+    }
+    if ($allOut) { return 'Out' }
+    return 'Maybe'
+}
+
+# One policy for one mailbox: 'Enforced', 'Simulation', 'Unresolved', 'Excluded' or 'None'.
+function Get-LoaDlpPolicyVerdict {
+    param($Policy, [string]$Upn, [AllowNull()] $Groups, [bool]$IdentityKnown)
+    $mode = "$(Get-LoaDlpValue -Source $Policy -Name 'Mode')".Trim()
+    if ($mode -in 'Disable', 'PendingDeletion') { return 'None' }
+
+    $location      = Get-LoaDlpSelector -Policy $Policy -Name 'ExchangeLocation'
+    $memberOf      = Get-LoaDlpSelector -Policy $Policy -Name 'ExchangeSenderMemberOf'
+    $memberExcept  = Get-LoaDlpSelector -Policy $Policy -Name 'ExchangeSenderMemberOfException'
+    $adaptive      = Get-LoaDlpSelector -Policy $Policy -Name 'ExchangeAdaptiveScopes'
+    $adaptExcept   = Get-LoaDlpSelector -Policy $Policy -Name 'ExchangeAdaptiveScopesException'
+    $directSender  = Get-LoaDlpSelector -Policy $Policy -Name 'ExchangeSender'
+    $senderExcept  = Get-LoaDlpSelector -Policy $Policy -Name 'ExchangeSenderException'
+    foreach ($required in @(, $location) + @(, $memberOf) + @(, $memberExcept) + @(, $adaptive) + @(, $adaptExcept) + @(, $directSender) + @(, $senderExcept)) {
+        if ($null -eq $required) { return 'Unresolved' }
+    }
+    # No Exchange selector filled at all: the policy gives no Exchange cover (the Workload text cannot say so).
+    if (($location.Count + $memberOf.Count + $adaptive.Count + $directSender.Count +
+         $memberExcept.Count + $adaptExcept.Count + $senderExcept.Count) -eq 0) { return 'None' }
+
+    $excluded = if ($memberExcept.Count -gt 0) {
+        Get-LoaDlpMembership -Entries $memberExcept -Upn $Upn -Groups $Groups -IdentityKnown $IdentityKnown
+    } else { 'Out' }
+    if ($excluded -eq 'In') { return 'Excluded' }
+    if ($adaptExcept.Count -gt 0 -or $senderExcept.Count -gt 0) { $excluded = 'Maybe' }
+
+    $included = if ($adaptive.Count -gt 0 -or $directSender.Count -gt 0 -or
+                    $location.Count -ne 1 -or "$($location[0])".Trim() -ine 'All') { 'Maybe' }
+                elseif ($memberOf.Count -eq 0) { 'In' }
+                else { Get-LoaDlpMembership -Entries $memberOf -Upn $Upn -Groups $Groups -IdentityKnown $IdentityKnown }
+    if ($included -eq 'Out') { return 'None' }
+    if ($mode -in 'TestWithNotifications', 'TestWithoutNotifications') { return 'Simulation' }
+    if ($included -ne 'In' -or $excluded -ne 'Out' -or $mode -ne 'Enable' -or
+        (Get-LoaDlpValue -Source $Policy -Name 'Enabled') -ne $true) { return 'Unresolved' }
+    return 'Enforced'
+}
+
+function Get-LoaDlpAllScope {
+    <#
+    .SYNOPSIS
+        What an All entry on one policy location reaches: 'None', 'Wide', 'Narrowed' or 'Unread'.
+    .DESCRIPTION
+        Sender selectors, shared-by selectors, location exceptions, adaptive scopes and administrative units
+        narrow a location that still reads All. 'Wide' is the single entry All with each of them present as a
+        list and empty. 'Narrowed' is a filled one. 'Unread' is neither shown: a setting or the entry is not
+        the list expected. 'None' is no All entry. Mode and Enabled are the caller's question.
+    #>
+    param(
+        [AllowNull()] $Policy,
+        [Parameter(Mandatory)]
+        [ValidateSet('ExchangeLocation', 'SharePointLocation', 'OneDriveLocation', 'TeamsLocation', 'EndpointDlpLocation')]
+        [string] $Location
+    )
+    # The service hands the All entry back as an object: compare its text.
+    $value = Get-LoaDlpValue -Source $Policy -Name $Location
+    if (@(@($value) | ForEach-Object { "$_".Trim() }) -inotcontains 'All') { return 'None' }
+    $selectors = switch ($Location) {
+        'ExchangeLocation'    { 'ExchangeSender', 'ExchangeSenderException', 'ExchangeSenderMemberOf',
+                                'ExchangeSenderMemberOfException', 'ExchangeAdaptiveScopes', 'ExchangeAdaptiveScopesException' }
+        'SharePointLocation'  { 'SharePointLocationException', 'SharePointAdaptiveScopes', 'SharePointAdaptiveScopesException' }
+        'OneDriveLocation'    { 'OneDriveLocationException', 'OneDriveSharedBy', 'OneDriveSharedByMemberOf', 'ExceptIfOneDriveSharedBy',
+                                'ExceptIfOneDriveSharedByMemberOf', 'OneDriveAdaptiveScopes', 'OneDriveAdaptiveScopesException' }
+        'TeamsLocation'       { 'TeamsLocationException', 'TeamsAdaptiveScopes', 'TeamsAdaptiveScopesException' }
+        'EndpointDlpLocation' { 'EndpointDlpLocationException', 'EndpointDlpAdaptiveScopes', 'EndpointDlpAdaptiveScopesException' }
+    }
+    $unread = $false
+    foreach ($name in @($selectors) + 'PolicyRBACScopes') {
+        $entries = Get-LoaDlpSelector -Policy $Policy -Name $name
+        if ($null -eq $entries) { $unread = $true }
+        elseif ($entries.Count -gt 0) { return 'Narrowed' }
+    }
+    $entry = Get-LoaDlpSelector -Policy $Policy -Name $Location
+    if ($unread -or $null -eq $entry -or $entry.Count -ne 1) { return 'Unread' }
+    return 'Wide'
+}
+
+function Get-LoaDlpPremiumAllScope {
+    <#
+    .SYNOPSIS
+        For each premium DLP workload a policy that is on puts on All, what those entries reach.
+    .DESCRIPTION
+        A hashtable keyed 'Teams chat' / 'Endpoint DLP'; a workload no such policy puts on All has no key.
+        'Unread' wins over any other reading: one entry that may reach everyone leaves the question open.
+    #>
+    param([AllowNull()] $ComplianceData)
+    $found = @{}
+    $policies = Get-LoaDlpValue -Source $ComplianceData -Name 'DlpPolicies'
+    foreach ($policy in @($policies)) {
+        if ($null -eq $policy -or "$(Get-LoaDlpValue -Source $policy -Name 'Mode')" -in 'Disable', 'PendingDeletion') { continue }
+        foreach ($premium in @(@{ Name = 'Teams chat'; Location = 'TeamsLocation' }, @{ Name = 'Endpoint DLP'; Location = 'EndpointDlpLocation' })) {
+            $scope = Get-LoaDlpAllScope -Policy $policy -Location $premium.Location
+            if ($scope -ne 'None' -and $found[$premium.Name] -ne 'Unread') { $found[$premium.Name] = $scope }
+        }
+    }
+    return $found
+}
+
+function Test-LoaDlpAllMayReach {
+    <#
+    .SYNOPSIS
+        Whether a policy with an All entry covers, or may cover, this account.
+    .DESCRIPTION
+        For a card that wants to say the account was found in no policy: other settings narrow an All
+        entry, and the per-user scope lookup does not read them. Only the Exchange sender selectors are
+        resolved per account; an All entry on any other location of a policy that is on may cover anyone.
+        $false only where every Exchange All policy is shown to leave this mailbox out and no policy that
+        is on has an All entry elsewhere.
+    #>
+    param(
+        [Parameter(Mandatory)] $Ctx,
+        [AllowNull()] $Tenant
+    )
+    $data = Get-LoaDlpValue -Source $Tenant -Name 'ComplianceData'
+    $policies = Get-LoaDlpValue -Source $data -Name 'DlpPolicies'
+    $groups = Get-LoaDlpValue -Source $data -Name 'DlpSenderGroups'
+    $identities = Get-LoaDlpValue -Source $data -Name 'DlpIdentityUpns'
+    $upn = "$($Ctx.UPN)".Trim().ToLowerInvariant()
+    $identityKnown = ($null -ne $identities) -and $identities.Contains($upn)
+    foreach ($policy in @($policies)) {
+        if ($null -eq $policy) { continue }
+        if ("$(Get-LoaDlpValue -Source $policy -Name 'Mode')" -notin 'Disable', 'PendingDeletion') {
+            foreach ($name in 'SharePointLocation', 'OneDriveLocation', 'TeamsLocation', 'EndpointDlpLocation') {
+                $elsewhere = Get-LoaDlpValue -Source $policy -Name $name
+                if (@(@($elsewhere) | ForEach-Object { "$_".Trim() }) -icontains 'All') { return $true }
+            }
+        }
+        $location = Get-LoaDlpValue -Source $policy -Name 'ExchangeLocation'
+        if (@(@($location) | ForEach-Object { "$_".Trim() }) -inotcontains 'All') { continue }
+        $verdict = Get-LoaDlpPolicyVerdict -Policy $policy -Upn $upn -Groups $groups -IdentityKnown $identityKnown
+        if ($verdict -notin 'None', 'Excluded') { return $true }
+    }
+    return $false
+}
+
+function Get-LoaDlpLimitedPremiumNote {
+    <#
+    .SYNOPSIS
+        One sentence for each premium DLP workload a read policy targets and is not shown to reach everyone
+        with; '' for none.
+    .DESCRIPTION
+        The one wording of 260 and 285. The caller has already ruled out a tenant-wide premium policy. An
+        All entry whose narrowing settings were not read is stated as that, not as a limit.
+    #>
+    param([AllowNull()] $ComplianceData)
+    $scoped = "$(Get-LoaDlpValue -Source $ComplianceData -Name 'DlpE5ScopedWorkloads')"
+    $targets = @(
+        if ($scoped -match 'Teams Chat') { 'Teams chat' }
+        if ($scoped -match 'Endpoint DLP') { 'Endpoint DLP' }
+    )
+    $onAll = Get-LoaDlpPremiumAllScope -ComplianceData $ComplianceData
+    return (@($targets | ForEach-Object {
+                if ($onAll[$_] -eq 'Unread') { "A DLP policy targets $_, but the audit could not read whether it covers all users." }
+                else { "A DLP policy targets $_ for some users." }
+            }) -join ' ')
+}
+
+function Get-LoaExchangeDlpCover {
+    <#
+    .SYNOPSIS
+        Whether an Exchange DLP policy covers one mailbox: Covered, Excluded, NotCovered or Unknown.
+    .DESCRIPTION
+        Reads TenantContext.ComplianceData. NotCovered and Excluded need a complete policy read.
+        Across policies: enforced cover, then anything uncertain, then an exclusion, then nothing.
+        Conditions names why a state is Unknown: AccessDenied, Skipped, Simulation, Unresolved.
+    #>
+    param(
+        [Parameter(Mandatory)] $Ctx,
+        [AllowNull()] $Tenant
+    )
+    $data = Get-LoaDlpValue -Source $Tenant -Name 'ComplianceData'
+    if ($data -isnot [System.Collections.IDictionary] -or $data.Count -eq 0) {
+        return @{ State = 'Unknown'; Conditions = [string[]]@('Skipped') }
+    }
+    $readState = "$($data['DlpReadState'])"
+    if ($data['Loaded'] -ne $true) {
+        $why = switch ($readState) { 'AccessDenied' { 'AccessDenied' } 'Failed' { 'Unresolved' } default { 'Skipped' } }
+        return @{ State = 'Unknown'; Conditions = [string[]]@($why) }
+    }
+    $complete = ($data['DlpPoliciesLoaded'] -is [bool]) -and $data['DlpPoliciesLoaded'] -and $data.Contains('DlpPolicies')
+    $upn = "$($Ctx.UPN)".Trim().ToLowerInvariant()
+    $identities = $data['DlpIdentityUpns']
+    $identityKnown = ($null -ne $identities) -and $identities.Contains($upn)
+    $verdicts = @(foreach ($policy in @($data['DlpPolicies'] | Where-Object { $null -ne $_ })) {
+        Get-LoaDlpPolicyVerdict -Policy $policy -Upn $upn -Groups $data['DlpSenderGroups'] -IdentityKnown $identityKnown
+    })
+    if ($verdicts -contains 'Enforced') { return @{ State = 'Covered'; Conditions = [string[]]@() } }
+    $conditions = [System.Collections.Generic.List[string]]::new()
+    if (-not $complete) { $conditions.Add($(if ($readState -eq 'AccessDenied') { 'AccessDenied' } else { 'Unresolved' })) }
+    if ($verdicts -contains 'Simulation') { $conditions.Add('Simulation') }
+    if ($verdicts -contains 'Unresolved' -and -not $conditions.Contains('Unresolved')) { $conditions.Add('Unresolved') }
+    if ($conditions.Count -gt 0) { return @{ State = 'Unknown'; Conditions = [string[]]$conditions.ToArray() } }
+    $state = if ($verdicts -contains 'Excluded') { 'Excluded' } else { 'NotCovered' }
+    return @{ State = $state; Conditions = [string[]]@() }
+}
+
+function Get-LoaExchangeDlpGate {
+    <#
+    .SYNOPSIS
+        Whether a change that removes an Exchange Online Plan 2 licence may be booked, and the words.
+    .DESCRIPTION
+        Not asked, and never blocked, for an account shown to have no Exchange Online mailbox
+        (Test-NoCloudMailbox: on-premises or none; an unknown location is not shown).
+        Otherwise blocked when the mailbox is Covered or Unknown and no other held licence is shown to keep the
+        right: a survivor is held, is not removed by this change or claimed by an earlier priced card,
+        and has no service plan switched off on its own assignment. RemovedSkus is what the caller's
+        change removes. Note starts with a space and is '' for a confirmed clear mailbox.
+    #>
+    param(
+        [Parameter(Mandatory)] $Ctx,
+        [AllowNull()] $Tenant,
+        [AllowNull()] $PriorResults,
+        [AllowEmptyCollection()][string[]]$RemovedSkus = @()
+    )
+    # An Exchange Online policy has no mailbox to act on where there is shown to be none.
+    if (Test-NoCloudMailbox -Ctx $Ctx) {
+        return @{ Blocked = $false; State = 'NoCloudMailbox'; Survivors = [string[]]@(); Note = '' }
+    }
+    $cover = Get-LoaExchangeDlpCover -Ctx $Ctx -Tenant $Tenant
+    if ($cover.State -in 'NotCovered', 'Excluded') {
+        return @{ Blocked = $false; State = $cover.State; Survivors = [string[]]@(); Note = '' }
+    }
+    $state = $cover.State
+    $conditions = $cover.Conditions
+    # A policy on every mailbox says nothing about a mailbox this run never saw: no cloud location, no mailbox type, no usage-report row.
+    if ($state -eq 'Covered' -and $Ctx.MailboxLocation -ne 'Cloud' -and [string]::IsNullOrWhiteSpace($Ctx.MailboxType) -and $null -eq $Ctx.Mailbox) {
+        $state = 'Unknown'
+        $conditions = [string[]]@('Unresolved')
+    }
+    $sentences = [System.Collections.Generic.List[string]]::new()
+    if ($state -eq 'Covered') { $sentences.Add('An Exchange data loss prevention policy covers this mailbox.') }
+    foreach ($condition in $conditions) {
+        $sentences.Add($(switch ($condition) {
+            'AccessDenied' { 'The audit could not verify Exchange data loss prevention coverage because access to the policy read was denied.' }
+            'Skipped'      { 'Exchange data loss prevention coverage was not checked in this run.' }
+            'Simulation'   { 'An Exchange data loss prevention policy in simulation mode may apply to this mailbox.' }
+            default        { 'The audit could not determine whether an Exchange data loss prevention policy covers this mailbox.' }
+        }))
+    }
+
+    $survivors = [System.Collections.Generic.List[string]]::new()
+    # Without both switched-off-plan maps no assignment can be shown to be fully on.
+    if ((Get-LoaDlpValue -Source $Tenant -Name 'UserDisabledPlansMap') -is [System.Collections.IDictionary] -and
+        (Get-LoaDlpValue -Source $Tenant -Name 'UserLicenseOffTokensMap') -is [System.Collections.IDictionary]) {
+        $offEntry = Get-LoaUserLicenseOffEntry -Ctx $Ctx -Tenant $Tenant
+        # Assigned before use: the helper returns the set behind a unary comma.
+        $claimed = Get-PriorClaimedSkus -PriorResults $PriorResults
+        $held = @($Ctx.SkuList | ForEach-Object { ("$_" -replace '[\u200B\uFEFF]', '').Trim() })
+        foreach ($sku in $script:LoaExchangeDlpSurvivorSkus) {
+            if ($held -notcontains $sku -or $RemovedSkus -contains $sku -or $claimed -contains $sku) { continue }
+            if ($offEntry -and $offEntry.Contains($sku)) { continue }
+            $survivors.Add($sku)
+        }
+    }
+    if ($survivors.Count -gt 0) {
+        $names = @($survivors | ForEach-Object { Resolve-SkuFriendlyName $_ }) -join ' and '
+        $verbs = if ($survivors.Count -gt 1) { 'stay on the account and carry' } else { 'stays on the account and carries' }
+        $sentences.Add("$names $verbs the Exchange data loss prevention right after this change.")
+    } else {
+        $sentences.Add('Verify the remaining Exchange DLP licence before downgrading.')
+    }
+    return @{
+        Blocked   = ($survivors.Count -eq 0)
+        State     = $state
+        Survivors = [string[]]$survivors.ToArray()
+        Note      = ' ' + ($sentences -join ' ')
+    }
+}
+
 function Get-StandaloneEntraP1Note {
     <#
     .SYNOPSIS
@@ -12491,6 +12825,8 @@ Export-ModuleMember -Function @(
     'Add-LoaWorkloadDataDiagnostic',
     'Get-LoaWorkloadDataDiagnostic',
     'Get-ExoRetentionLicenseNote',
+    'ConvertFrom-LoaDlpSenderGroupEntry', 'Get-LoaExchangeDlpCover', 'Get-LoaExchangeDlpGate',
+    'Get-LoaDlpAllScope', 'Get-LoaDlpPremiumAllScope', 'Test-LoaDlpAllMayReach', 'Get-LoaDlpLimitedPremiumNote',
     'Test-HasMailboxEvidence',
     'Get-DuplicateNameLookup',
     'Get-LoaCountPhrase',

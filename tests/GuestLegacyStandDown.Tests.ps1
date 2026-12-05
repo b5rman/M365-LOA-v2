@@ -64,6 +64,8 @@ BeforeAll {
         }
         $tenant.SkuData = $script:glSkuData; $tenant.TenantFamily = 'Enterprise'
         $tenant.Lookups = @{ Activations = @{} }; $tenant.UserLicenseOffTokensMap = @{}
+        # Audit finding 37: the test tenant read every DLP policy and found none, so no Exchange DLP right is at stake.
+        $tenant.ComplianceData = @{ Loaded = $true; RetentionPoliciesLoaded = $false; SensitivityLabelsLoaded = $false; DlpPoliciesLoaded = $true; DlpReadState = 'Complete'; DlpPolicies = @(); DlpUserScope = @{}; DlpSenderGroups = @{} }
         return @{ Ctx = $ctx; Tenant = $tenant }
     }
     # Every scenario on the seat, and the row Build-UserRow books from what they return.

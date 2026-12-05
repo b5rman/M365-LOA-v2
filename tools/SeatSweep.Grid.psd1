@@ -34,8 +34,9 @@
 #
 # The grid started as the PR #255 review sweep (laneE-adv7, 16,168 seats), ported verbatim except
 # for two shape names (gNoMbxOd5g / gNoMbxCaOd5g, which the prototype called *BigOd* while
-# setting 5 GB), and has been extended since. CURRENT TOTAL: 458,584 seats
-# (431 shapes x 266 stacks x 2 families x 2 PstnData states) -- audit finding 27 (the Base seat's measured-zero OneDrive row, six storage traits and thirteen
+# setting 5 GB), and has been extended since. CURRENT TOTAL: 485,616 seats
+# (453 shapes x 268 stacks x 2 families x 2 PstnData states) -- audit finding 37 (the Exchange data loss prevention evidence: six traits, twenty-two shapes and the
+# stacks Exchange Online (Plan 2) beside SharePoint (Plan 2) and beside OneDrive for Business (Plan 2); 458,584 seats before it) -- audit finding 27(the Base seat's measured-zero OneDrive row, six storage traits and thirteen
 # shapes: six email-only seats and seven web-only seats on the 1 TB boundary and the unmeasured states; no stack; 444,752 seats before it) -- audit finding 26 (seven OneDrive storage traits on seven email-only shapes, and the stack
 # Office 365 E1 + Office 365 F3; 435,660 seats before it) -- audit finding 01 (ten hold-evidence shapes: eDiscovery, exclusion and unresolved markers; no stack; 425,060 seats before it) -- 2026-11-23 (085's consolidation and 105's Teams Phone swap on one licence: three stacks, Microsoft 365 E3 (no Teams)
 # + Teams Phone beside the Defender and Purview Suites, alone, and beside Entra ID P2; no trait and no shape; 420,248 seats before it) -- 2026-11-23 (180 and 250 beside 070's removal of the E5 they would swap: two stacks, Microsoft 365 E5 + E5 with
@@ -1170,6 +1171,24 @@
         govNamed = @{ _EntraGovernance = @{ Loaded = $true; Complete = $false; FeatureReasons = @{ PimGroups = 'Partial'; Approvers = ''; AccessReviews = ''; AccessPackages = '' }
             UnresolvedUpns = @{ PimGroups = @('testuser@contoso.com') }
             UnresolvedAllExcept = @( @{ Feature = 'PimGroups'; Except = @('testuser@contoso.com') } ) } }
+        # Audit finding 37: the Exchange data loss prevention evidence scenarios 120, 130 and 275 read before a change takes Exchange Online Plan 2 away
+        # (TenantContext.ComplianceData in the collector's shape). A seat without one of these traits keeps the tenant's empty ComplianceData: not checked in this run.
+        #   dlpClear      -- a complete read with no policy: confirmed not covered, every figure as before the change
+        #   dlpCovered    -- one enforced policy on every Exchange mailbox
+        #   dlpExcluded   -- the same policy with a sender-group exception that names the account as a direct member
+        #   dlpSimulation -- the same policy in simulation mode
+        #   dlpDenied     -- the policy read was refused
+        # disSpoDlpSurvivor switches the SharePoint plan off on the standalone SharePoint (Plan 2) licence, so it no longer keeps the DLP right.
+        dlpClear = @{ _Tenant = @{ ComplianceData = @{ Loaded = $true; DlpPoliciesLoaded = $true; DlpReadState = 'Complete'; DlpPolicyCount = 0; DlpPolicies = @(); DlpUserScope = @{}; DlpSenderGroups = @{}; DlpIdentityUpns = @('testuser@contoso.com') } } }
+        dlpCovered = @{ _Tenant = @{ ComplianceData = @{ Loaded = $true; DlpPoliciesLoaded = $true; DlpReadState = 'Complete'; DlpPolicyCount = 1; DlpUserScope = @{}; DlpSenderGroups = @{}; DlpIdentityUpns = @('testuser@contoso.com')
+            DlpPolicies = @( @{ Name = 'Synthetic policy'; Mode = 'Enable'; Enabled = $true; ExchangeLocation = @('All'); ExchangeSender = @(); ExchangeSenderException = @(); ExchangeSenderMemberOf = @(); ExchangeSenderMemberOfException = @(); ExchangeAdaptiveScopes = @(); ExchangeAdaptiveScopesException = @() } ) } } }
+        dlpExcluded = @{ _Tenant = @{ ComplianceData = @{ Loaded = $true; DlpPoliciesLoaded = $true; DlpReadState = 'Complete'; DlpPolicyCount = 1; DlpUserScope = @{}; DlpIdentityUpns = @('testuser@contoso.com')
+            DlpSenderGroups = @{ '11111111-1111-1111-1111-111111111111' = @{ Complete = $true; DirectUpns = @('testuser@contoso.com'); AllUpns = @('testuser@contoso.com') } }
+            DlpPolicies = @( @{ Name = 'Synthetic policy'; Mode = 'Enable'; Enabled = $true; ExchangeLocation = @('All'); ExchangeSender = @(); ExchangeSenderException = @(); ExchangeSenderMemberOf = @(); ExchangeSenderMemberOfException = @('{"ExternalDirectoryObjectId":"11111111-1111-1111-1111-111111111111","RecipientTypeDetails":"MailUniversalDistributionGroup"}'); ExchangeAdaptiveScopes = @(); ExchangeAdaptiveScopesException = @() } ) } } }
+        dlpSimulation = @{ _Tenant = @{ ComplianceData = @{ Loaded = $true; DlpPoliciesLoaded = $true; DlpReadState = 'Complete'; DlpPolicyCount = 1; DlpUserScope = @{}; DlpSenderGroups = @{}; DlpIdentityUpns = @('testuser@contoso.com')
+            DlpPolicies = @( @{ Name = 'Synthetic policy'; Mode = 'TestWithNotifications'; Enabled = $true; ExchangeLocation = @('All'); ExchangeSender = @(); ExchangeSenderException = @(); ExchangeSenderMemberOf = @(); ExchangeSenderMemberOfException = @(); ExchangeAdaptiveScopes = @(); ExchangeAdaptiveScopesException = @() } ) } } }
+        dlpDenied = @{ _Tenant = @{ ComplianceData = @{ Loaded = $true; DlpPoliciesLoaded = $false; DlpReadState = 'AccessDenied'; DlpPolicyCount = 0; DlpPolicies = @(); DlpUserScope = @{}; DlpSenderGroups = @{}; DlpIdentityUpns = @() } } }
+        disSpoDlpSurvivor = @{ _DisabledPlans = @{ 'SHAREPOINTENTERPRISE' = @('SHAREPOINTENTERPRISE') } }
     }
 
     # -- shapes: an ordered list of traits each (the worker sorts shape names for a stable seat
@@ -1848,6 +1867,33 @@
         nonGuestDormantGovUnknownScope    = @('dormant', 'govUnknownScope')
         # Review F1: a dormant member on a confirmed litigation hold (040's removal is hold-blocked: a route for 200, not a stand-down for 232) beside Unknown.
         nonGuestDormantHoldGovUnknownScope = @('dormant', 'hold', 'govUnknownScope')
+        # Audit finding 37: the five Exchange DLP states on the three seats that reach a route taking Exchange Online Plan 2 away -- the measured web-only
+        # mailbox (120), the measured POP3-only mailbox (130) and the member with no activity, with its mailbox size measured and not (275 books only
+        # where 120 does not) -- and one enforced-cover seat with the standalone SharePoint plan off, where that licence no longer keeps the right.
+        exMeasuredWebDlpClear              = @('exchangeRows', 'webOnly', 'dlpClear')
+        exMeasuredWebDlpCovered            = @('exchangeRows', 'webOnly', 'dlpCovered')
+        exMeasuredWebDlpExcluded           = @('exchangeRows', 'webOnly', 'dlpExcluded')
+        exMeasuredWebDlpSimulation         = @('exchangeRows', 'webOnly', 'dlpSimulation')
+        exMeasuredWebDlpDenied             = @('exchangeRows', 'webOnly', 'dlpDenied')
+        exMeasuredWebDlpCoveredDisSpo      = @('exchangeRows', 'webOnly', 'dlpCovered', 'disSpoDlpSurvivor')
+        exMeasuredLegacyDlpClear           = @('exchangeRows', 'emailOnly', 'legacyPop', 'dlpClear')
+        exMeasuredLegacyDlpCovered         = @('exchangeRows', 'emailOnly', 'legacyPop', 'dlpCovered')
+        exMeasuredLegacyDlpExcluded        = @('exchangeRows', 'emailOnly', 'legacyPop', 'dlpExcluded')
+        exMeasuredLegacyDlpSimulation      = @('exchangeRows', 'emailOnly', 'legacyPop', 'dlpSimulation')
+        exMeasuredLegacyDlpDenied          = @('exchangeRows', 'emailOnly', 'legacyPop', 'dlpDenied')
+        nonGuestNoActDlpClear              = @('dlpClear')
+        nonGuestNoActDlpCovered            = @('dlpCovered')
+        nonGuestNoActDlpExcluded           = @('dlpExcluded')
+        nonGuestNoActDlpSimulation         = @('dlpSimulation')
+        nonGuestNoActDlpDenied             = @('dlpDenied')
+        nonGuestNoActSizeUnmeasuredDlpClear   = @('sizeUnmeasured', 'dlpClear')
+        nonGuestNoActSizeUnmeasuredDlpCovered = @('sizeUnmeasured', 'dlpCovered')
+        # The same finding's guest routes (125 replaces or removes the whole stack): the licensed guest with a mailbox and the invited guest
+        # whose mailbox is idle, on a clear read and under enforced cover.
+        gMbxDlpClear                       = @('guest', 'dlpClear')
+        gMbxDlpCovered                     = @('guest', 'dlpCovered')
+        gMbxB2bDlpClear                    = @('guest', 'b2bInvited', 'dlpClear')
+        gMbxB2bDlpCovered                  = @('guest', 'b2bInvited', 'dlpCovered')
     }
 
     # -- stacks: held partnumbers per seat, in the prototype's order --
@@ -2452,7 +2498,10 @@
         # 74.40); Entra ID P2 beside it is the guest seat the brief measured, where 125's route nets both cards.
         @('Microsoft_365_E3_(no_Teams)', 'MCOEV', 'IDENTITY_THREAT_PROTECTION', 'INFORMATION_PROTECTION_COMPLIANCE'),
         @('Microsoft_365_E3_(no_Teams)', 'MCOEV'),
-        @('Microsoft_365_E3_(no_Teams)', 'MCOEV', 'AAD_PREMIUM_P2')
+        @('Microsoft_365_E3_(no_Teams)', 'MCOEV', 'AAD_PREMIUM_P2'),
+        # Audit finding 37: Exchange Online (Plan 2) beside each standalone licence that keeps the Exchange data loss prevention right after the change.
+        @('EXCHANGEENTERPRISE', 'SHAREPOINTENTERPRISE'),
+        @('EXCHANGEENTERPRISE', 'WACONEDRIVEENTERPRISE')
     )
 
     # -- the service plans each licence carries, for the _DisabledPlans traits (2026-10-01) --
@@ -2520,6 +2569,8 @@
         'SPE_E5'                                       = @('EXCHANGE_S_ENTERPRISE', 'TEAMS1', 'BI_AZURE_P2', 'POWER_VIRTUAL_AGENTS_O365_P3')
         'EXCHANGEENTERPRISE'                           = @('EXCHANGE_S_ENTERPRISE')
         'POWER_BI_PRO'                                 = @('BI_AZURE_P2')
+        # Audit finding 37: the SharePoint plan of the standalone SharePoint (Plan 2) licence, for disSpoDlpSurvivor.
+        'SHAREPOINTENTERPRISE'                         = @('SHAREPOINTENTERPRISE')
         # 2026-10-25: Power Apps Premium's plans on Learn's service-plan reference (four of its seven; the AI Builder and Power Pages plans
         # no trait switches off).
         'POWERAPPS_PER_USER'                           = @('POWERAPPS_PER_USER', 'Flow_PowerApps_PerUser', 'DYN365_CDS_P2', 'EXCHANGE_S_FOUNDATION')

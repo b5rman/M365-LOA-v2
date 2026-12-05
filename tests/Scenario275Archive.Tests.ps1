@@ -17,6 +17,8 @@ BeforeAll {
             ExoConnected = $true; ExoDataPopulated = $true
             TenantFamily = 'Business'; BusinessFamilyConsumed = 50
             BusinessFamilyProvisioned = 0; UserDisabledPlansMap = @{}; Lookups = @{ Activations = @{} }
+            # Audit finding 37: the test tenant read every DLP policy and found none, so no Exchange DLP right is at stake.
+            ComplianceData = @{ Loaded = $true; RetentionPoliciesLoaded = $false; SensitivityLabelsLoaded = $false; DlpPoliciesLoaded = $true; DlpReadState = 'Complete'; DlpPolicies = @(); DlpUserScope = @{}; DlpSenderGroups = @{} }
         }
     }
     function script:New-ArCtx {
