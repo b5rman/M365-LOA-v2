@@ -1122,16 +1122,9 @@ Describe 'Exchange DLP from the collector to the remediation plan' {
                     ExchangeSenderMemberOf = [System.Collections.ArrayList]@()
                     ExchangeSenderMemberOfException = [System.Collections.ArrayList]@()
                     ExchangeAdaptiveScopes = [System.Collections.ArrayList]@(); ExchangeAdaptiveScopesException = [System.Collections.ArrayList]@()
+                    PolicyRBACScopes = [System.Collections.ArrayList]@()
                 }
                 if ($Read -like 'group*') { [void]$raw.ExchangeSenderMemberOf.Add($member) }
-                # A premium location beside the Exchange one: the All entry is an object, as the service hands it back.
-                if ($Read -match '^(teams|endpoint)-(all|some|me)$') {
-                    $location = @{ teams = 'TeamsLocation'; endpoint = 'EndpointDlpLocation' }[$Matches[1]]
-                    $named = [pscustomobject]@{ Name = 'Finance' }
-                    $named | Add-Member -MemberType ScriptMethod -Name ToString -Value { 'Finance' } -Force
-                    $entry = switch ($Matches[2]) { 'all' { $all } 'some' { $named } 'me' { $Upn } }
-                    $raw | Add-Member -NotePropertyName $location -NotePropertyValue ([System.Collections.ArrayList]@($entry))
-                }
                 # An All entry narrowed, or left unresolved, on the sender side.
                 if ($Read -match '^sender(-sp)?$') { [void]$raw.ExchangeSender.Add('other@test.invalid') }
                 if ($Read -eq 'sender-except') { [void]$raw.ExchangeSenderException.Add('other@test.invalid') }
@@ -1142,23 +1135,30 @@ Describe 'Exchange DLP from the collector to the remediation plan' {
                 if ($Read -eq 'two-entries') { [void]$raw.ExchangeLocation.Add('other@test.invalid') }
                 # Exchange on one named recipient, with no All entry at all.
                 if ($Read -eq 'exchange-some') { $raw.ExchangeLocation.Clear(); [void]$raw.ExchangeLocation.Add('other@test.invalid') }
-                # SharePoint or OneDrive on All, as the same object entry.
-                if ($Read -eq 'sp-all' -or $Read -like 'od-*') { $raw.ExchangeLocation.Clear() }
-                if ($Read -in 'sp-all', 'sender-sp') { $raw | Add-Member -NotePropertyName SharePointLocation -NotePropertyValue ([System.Collections.ArrayList]@($all)) }
-                # A OneDrive All entry can still be narrowed to named accounts or groups: the selectors say so.
-                if ($Read -like 'od-*') {
-                    $raw | Add-Member -NotePropertyName OneDriveLocation -NotePropertyValue ([System.Collections.ArrayList]@($all))
-                    foreach ($name in 'OneDriveSharedBy', 'OneDriveSharedByMemberOf', 'ExceptIfOneDriveSharedBy',
-                                      'ExceptIfOneDriveSharedByMemberOf', 'OneDriveAdaptiveScopes', 'OneDriveAdaptiveScopesException') {
-                        $raw | Add-Member -NotePropertyName $name -NotePropertyValue ([System.Collections.ArrayList]@())
-                    }
-                    $narrowed = @{ 'od-shared-by' = 'OneDriveSharedBy'; 'od-shared-by-me' = 'OneDriveSharedBy'
-                        'od-shared-group' = 'OneDriveSharedByMemberOf'; 'od-except' = 'ExceptIfOneDriveSharedBy'
-                        'od-except-group' = 'ExceptIfOneDriveSharedByMemberOf'; 'od-adaptive' = 'OneDriveAdaptiveScopes'
-                        'od-adaptive-except' = 'OneDriveAdaptiveScopesException' }[$Read]
-                    if ($narrowed) { [void]$raw.$narrowed.Add($(if ($Read -eq 'od-shared-by-me') { $Upn } else { 'other@test.invalid' })) }
-                    if ($Read -eq 'od-no-selector') { $raw.PSObject.Properties.Remove('OneDriveSharedBy') }
-                    if ($Read -eq 'od-two-entries') { [void]$raw.OneDriveLocation.Add('other@test.invalid') }
+                if ($Read -eq 'rbac') { [void]$raw.PolicyRBACScopes.Add('Synthetic unit') }
+                # Another workload's location, with every setting that can narrow it. An All entry is an object, as
+                # the service hands it back. SharePoint and OneDrive reads carry no Exchange location of their own.
+                $prefixes = @{ sp = 'SharePoint'; od = 'OneDrive'; teams = 'Teams'; endpoint = 'EndpointDlp' }
+                $other = if ($Read -eq 'sender-sp') { 'sp', 'all' } elseif ($Read -match '^(sp|od|teams|endpoint)-(.+)$') { $Matches[1], $Matches[2] }
+                if ($other) {
+                    $short, $kind = $other
+                    $prefix = $prefixes[$short]
+                    if ($short -in 'sp', 'od' -and $Read -ne 'sender-sp') { $raw.ExchangeLocation.Clear() }
+                    $named = [pscustomobject]@{ Name = 'Finance' }
+                    $named | Add-Member -MemberType ScriptMethod -Name ToString -Value { 'Finance' } -Force
+                    $entry = switch ($kind) { 'some' { $named } 'me' { $Upn } default { $all } }
+                    $raw | Add-Member -NotePropertyName "${prefix}Location" -NotePropertyValue ([System.Collections.ArrayList]@($entry))
+                    $selectors = @("${prefix}LocationException", "${prefix}AdaptiveScopes", "${prefix}AdaptiveScopesException")
+                    if ($short -eq 'od') { $selectors += 'OneDriveSharedBy', 'OneDriveSharedByMemberOf', 'ExceptIfOneDriveSharedBy', 'ExceptIfOneDriveSharedByMemberOf' }
+                    foreach ($name in $selectors) { $raw | Add-Member -NotePropertyName $name -NotePropertyValue ([System.Collections.ArrayList]@()) }
+                    $narrowed = @{ 'except' = "${prefix}LocationException"; 'adaptive' = "${prefix}AdaptiveScopes"
+                        'adaptive-except' = "${prefix}AdaptiveScopesException"; 'rbac' = 'PolicyRBACScopes'
+                        'shared-by' = 'OneDriveSharedBy'; 'shared-by-me' = 'OneDriveSharedBy'
+                        'shared-group' = 'OneDriveSharedByMemberOf'; 'not-shared-by' = 'ExceptIfOneDriveSharedBy'
+                        'not-shared-group' = 'ExceptIfOneDriveSharedByMemberOf' }[$kind]
+                    if ($narrowed) { [void]$raw.$narrowed.Add($(if ($kind -eq 'shared-by-me') { $Upn } else { 'other@test.invalid' })) }
+                    if ($kind -eq 'no-selector') { $raw.PSObject.Properties.Remove("${prefix}LocationException") }
+                    if ($kind -eq 'two-entries') { [void]$raw."${prefix}Location".Add('other@test.invalid') }
                 }
                 $accountId = 'u-1'
                 $memberId = if ($Read -eq 'group-other') { 'u-2' } else { 'u-1' }
@@ -1244,6 +1244,18 @@ Describe 'Exchange DLP from the collector to the remediation plan' {
         @{ Read = 'teams-some'; Wide = $false; Cards = 1; Sentence = 'A DLP policy targets Teams chat for some users.' }
         @{ Read = 'endpoint-all'; Wide = $true; Cards = 0; Sentence = '' }
         @{ Read = 'endpoint-some'; Wide = $false; Cards = 1; Sentence = 'A DLP policy targets Endpoint DLP for some users.' }
+        @{ Read = 'teams-except'; Wide = $false; Cards = 1; Sentence = 'A DLP policy targets Teams chat for some users.' }
+        @{ Read = 'teams-adaptive'; Wide = $false; Cards = 1; Sentence = 'A DLP policy targets Teams chat for some users.' }
+        @{ Read = 'teams-adaptive-except'; Wide = $false; Cards = 1; Sentence = 'A DLP policy targets Teams chat for some users.' }
+        @{ Read = 'teams-rbac'; Wide = $false; Cards = 1; Sentence = 'A DLP policy targets Teams chat for some users.' }
+        @{ Read = 'teams-no-selector'; Wide = $false; Cards = 1; Sentence = 'A DLP policy targets Teams chat for some users.' }
+        @{ Read = 'teams-two-entries'; Wide = $false; Cards = 1; Sentence = 'A DLP policy targets Teams chat for some users.' }
+        @{ Read = 'endpoint-except'; Wide = $false; Cards = 1; Sentence = 'A DLP policy targets Endpoint DLP for some users.' }
+        @{ Read = 'endpoint-adaptive'; Wide = $false; Cards = 1; Sentence = 'A DLP policy targets Endpoint DLP for some users.' }
+        @{ Read = 'endpoint-adaptive-except'; Wide = $false; Cards = 1; Sentence = 'A DLP policy targets Endpoint DLP for some users.' }
+        @{ Read = 'endpoint-rbac'; Wide = $false; Cards = 1; Sentence = 'A DLP policy targets Endpoint DLP for some users.' }
+        @{ Read = 'endpoint-no-selector'; Wide = $false; Cards = 1; Sentence = 'A DLP policy targets Endpoint DLP for some users.' }
+        @{ Read = 'endpoint-two-entries'; Wide = $false; Cards = 1; Sentence = 'A DLP policy targets Endpoint DLP for some users.' }
     ) {
         $posture = script:Get-CollectedPosture $Read
         $posture.DlpHasE5Any | Should -BeTrue
@@ -1268,15 +1280,24 @@ Describe 'Exchange DLP from the collector to the remediation plan' {
         @{ Read = 'no-selector';       Wide = $false; Named = '' }
         @{ Read = 'two-entries';       Wide = $false; Named = '' }
         @{ Read = 'exchange-some';     Wide = $false; Named = '' }
-        @{ Read = 'od-shared-by';     Wide = $false; Named = '' }
-        @{ Read = 'od-shared-by-me';  Wide = $false; Named = '' }
-        @{ Read = 'od-shared-group';  Wide = $false; Named = '' }
-        @{ Read = 'od-except';        Wide = $false; Named = '' }
-        @{ Read = 'od-except-group';  Wide = $false; Named = '' }
-        @{ Read = 'od-adaptive';      Wide = $false; Named = '' }
-        @{ Read = 'od-adaptive-except'; Wide = $false; Named = '' }
-        @{ Read = 'od-no-selector';   Wide = $false; Named = '' }
-        @{ Read = 'od-two-entries';   Wide = $false; Named = '' }
+        @{ Read = 'rbac';                Wide = $false; Named = '' }
+        @{ Read = 'od-shared-by';        Wide = $false; Named = '' }
+        @{ Read = 'od-shared-by-me';     Wide = $false; Named = '' }
+        @{ Read = 'od-shared-group';     Wide = $false; Named = '' }
+        @{ Read = 'od-not-shared-by';    Wide = $false; Named = '' }
+        @{ Read = 'od-not-shared-group'; Wide = $false; Named = '' }
+        @{ Read = 'od-except';           Wide = $false; Named = '' }
+        @{ Read = 'od-adaptive';         Wide = $false; Named = '' }
+        @{ Read = 'od-adaptive-except';  Wide = $false; Named = '' }
+        @{ Read = 'od-rbac';             Wide = $false; Named = '' }
+        @{ Read = 'od-no-selector';      Wide = $false; Named = '' }
+        @{ Read = 'od-two-entries';      Wide = $false; Named = '' }
+        @{ Read = 'sp-except';           Wide = $false; Named = '' }
+        @{ Read = 'sp-adaptive';         Wide = $false; Named = '' }
+        @{ Read = 'sp-adaptive-except';  Wide = $false; Named = '' }
+        @{ Read = 'sp-rbac';             Wide = $false; Named = '' }
+        @{ Read = 'sp-no-selector';      Wide = $false; Named = '' }
+        @{ Read = 'sp-two-entries';      Wide = $false; Named = '' }
     ) {
         $posture = script:Get-CollectedPosture $Read
         $posture.DlpPolicyCount | Should -Be 1
@@ -1302,30 +1323,51 @@ Describe 'Exchange DLP from the collector to the remediation plan' {
         @{ Read = 'adaptive-except';   Tags = '' }
         @{ Read = 'no-selector';       Tags = '' }
         @{ Read = 'two-entries';       Tags = '' }
-        # A narrowed OneDrive All is not resolved per account: it may cover this one.
-        @{ Read = 'od-shared-by';     Tags = '' }
-        @{ Read = 'od-shared-by-me';  Tags = '' }
-        @{ Read = 'od-shared-group';  Tags = '' }
-        @{ Read = 'od-except';        Tags = '' }
-        @{ Read = 'od-except-group';  Tags = '' }
-        @{ Read = 'od-adaptive';      Tags = '' }
-        @{ Read = 'od-adaptive-except'; Tags = '' }
-        @{ Read = 'od-no-selector';   Tags = '' }
-        @{ Read = 'od-two-entries';   Tags = '' }
+        # A narrowed All on another workload is not resolved per account: it may cover this one.
+        @{ Read = 'rbac';                Tags = '' }
+        @{ Read = 'od-shared-by';        Tags = '' }
+        @{ Read = 'od-shared-by-me';     Tags = '' }
+        @{ Read = 'od-shared-group';     Tags = '' }
+        @{ Read = 'od-not-shared-by';    Tags = '' }
+        @{ Read = 'od-not-shared-group'; Tags = '' }
+        @{ Read = 'od-except';           Tags = '' }
+        @{ Read = 'od-adaptive';         Tags = '' }
+        @{ Read = 'od-adaptive-except';  Tags = '' }
+        @{ Read = 'od-rbac';             Tags = '' }
+        @{ Read = 'od-no-selector';      Tags = '' }
+        @{ Read = 'od-two-entries';      Tags = '' }
+        @{ Read = 'sp-except';           Tags = '' }
+        @{ Read = 'sp-adaptive';         Tags = '' }
+        @{ Read = 'sp-adaptive-except';  Tags = '' }
+        @{ Read = 'sp-rbac';             Tags = '' }
+        @{ Read = 'sp-no-selector';      Tags = '' }
+        @{ Read = 'sp-two-entries';      Tags = '' }
+        # A narrowed premium All beside tenant-wide Exchange reads as a premium policy for some users.
+        @{ Read = 'teams-except';        Tags = 'PURVIEW_DLP_OVERLAP' }
+        @{ Read = 'endpoint-except';     Tags = 'PURVIEW_DLP_OVERLAP' }
     ) {
         $cards = @(script:Get-Collected285 (script:Get-CollectedPosture $Read))
         (@($cards | ForEach-Object Tag) -join ',') | Should -BeExactly $Tags
         foreach ($card in $cards) { $card.Savings | Should -Be 0; $card.Confidence | Should -Be 'Review' }
     }
-    It '285 reads a narrowed OneDrive All as possibly covering the account only while the policy is on (<Mode>)' -ForEach @(
-        @{ Mode = 'Enable';                   Reach = $true }
-        @{ Mode = 'TestWithoutNotifications'; Reach = $true }
-        @{ Mode = 'Disable';                  Reach = $false }
-        @{ Mode = 'PendingDeletion';          Reach = $false }
+    It '285 reads an All entry on <Location> as possibly covering the account only while the policy is on (<Mode>)' -ForEach @(
+        foreach ($location in 'SharePointLocation', 'OneDriveLocation', 'TeamsLocation', 'EndpointDlpLocation') {
+            @{ Location = $location; Mode = 'Enable';                   Reach = $true }
+            @{ Location = $location; Mode = 'TestWithoutNotifications'; Reach = $true }
+            @{ Location = $location; Mode = 'Disable';                  Reach = $false }
+            @{ Location = $location; Mode = 'PendingDeletion';          Reach = $false }
+        }
     ) {
-        $policy = [pscustomobject]@{ Name = 'Synthetic policy'; Mode = $Mode; OneDriveLocation = @('All'); ExchangeLocation = @() }
+        $policy = [pscustomobject]@{ Name = 'Synthetic policy'; Mode = $Mode; ExchangeLocation = @(); $Location = @('All') }
         $tenant = script:New-DlpTenant -Compliance @{ DlpPolicies = @($policy) }
         Test-LoaDlpAllMayReach -Ctx (script:New-DlpCtx) -Tenant $tenant | Should -Be $Reach
+    }
+    It '285 does not read a policy on named <Location> entries as possibly covering everyone' -ForEach @(
+        @{ Location = 'SharePointLocation' }, @{ Location = 'OneDriveLocation' }, @{ Location = 'TeamsLocation' }, @{ Location = 'EndpointDlpLocation' }
+    ) {
+        $policy = [pscustomobject]@{ Name = 'Synthetic policy'; Mode = 'Enable'; ExchangeLocation = @(); $Location = @('other@test.invalid') }
+        $tenant = script:New-DlpTenant -Compliance @{ DlpPolicies = @($policy) }
+        Test-LoaDlpAllMayReach -Ctx (script:New-DlpCtx) -Tenant $tenant | Should -BeFalse
     }
     It '285 names only the workload that is tenant-wide beside a narrowed Exchange policy' {
         $text = (script:Get-Collected285 (script:Get-CollectedPosture 'sender-sp'))[0].Text

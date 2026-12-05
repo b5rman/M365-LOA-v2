@@ -409,8 +409,8 @@
                 # unreachable for most E5 suite users.
                 if ($e5Workloads.Count -gt 0) { return $null }
 
-                # Audit finding 37: the scope lookup does not read the sender selectors that narrow an All
-                # entry. Where such a policy covers or may cover this mailbox, nothing below is shown.
+                # Audit finding 37: the scope lookup does not read the settings that narrow an All entry. Where
+                # such a policy covers or may cover this account, nothing below is shown.
                 if (Test-LoaDlpAllMayReach -Ctx $ctx -Tenant $tenant) { return $null }
 
                 # User NOT in any detected DLP scope AND no other E5 justification --

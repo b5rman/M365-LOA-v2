@@ -224,9 +224,13 @@ function Get-CompliancePosture {
                 ExchangeSender, ExchangeSenderException,
                 ExchangeSenderMemberOf, ExchangeSenderMemberOfException,
                 ExchangeAdaptiveScopes, ExchangeAdaptiveScopesException,
+                SharePointLocationException, SharePointAdaptiveScopes, SharePointAdaptiveScopesException,
+                OneDriveLocationException, OneDriveAdaptiveScopes, OneDriveAdaptiveScopesException,
                 OneDriveSharedBy, OneDriveSharedByMemberOf,
                 ExceptIfOneDriveSharedBy, ExceptIfOneDriveSharedByMemberOf,
-                OneDriveAdaptiveScopes, OneDriveAdaptiveScopesException |
+                TeamsLocationException, TeamsAdaptiveScopes, TeamsAdaptiveScopesException,
+                EndpointDlpLocationException, EndpointDlpAdaptiveScopes, EndpointDlpAdaptiveScopesException,
+                PolicyRBACScopes |
             ForEach-Object { $dlpStream.Add($_) }
         if (@($dlpErrors).Count -gt 0) { $dlpFailure = @($dlpErrors)[0] }
     } catch {
@@ -255,14 +259,14 @@ function Get-CompliancePosture {
     $dlpE3Workloads = [System.Collections.Generic.List[string]]::new()
     $dlpE5ScopedWorkloads = [System.Collections.Generic.List[string]]::new()
     $dlpE3ScopedWorkloads = [System.Collections.Generic.List[string]]::new()
+    # An All entry is tenant-wide only where nothing read from the policy narrows it, or may.
     foreach ($p in $dlpPolicies) {
         if ($p.Mode -eq 'Disable' -or $p.Mode -eq 'PendingDeletion') { continue }
         # E5-exclusive workloads
         if ($p.TeamsLocation -and $p.TeamsLocation.Count -gt 0) {
             $dlpHasE5Any = $true
             if ('Teams Chat' -notin $dlpE5ScopedWorkloads) { [void]$dlpE5ScopedWorkloads.Add('Teams Chat') }
-            # The service hands the All entry back as an object, which -contains does not match: compare its text.
-            if (@($p.TeamsLocation | ForEach-Object { "$_".Trim() }) -icontains 'All') {
+            if (Test-LoaDlpAllUnnarrowed -Policy $p -Location 'TeamsLocation') {
                 $dlpHasE5Coverage = $true
                 if ('Teams Chat' -notin $dlpE5Workloads) { [void]$dlpE5Workloads.Add('Teams Chat') }
             }
@@ -270,7 +274,7 @@ function Get-CompliancePosture {
         if ($p.EndpointDlpLocation -and $p.EndpointDlpLocation.Count -gt 0) {
             $dlpHasE5Any = $true
             if ('Endpoint DLP' -notin $dlpE5ScopedWorkloads) { [void]$dlpE5ScopedWorkloads.Add('Endpoint DLP') }
-            if (@($p.EndpointDlpLocation | ForEach-Object { "$_".Trim() }) -icontains 'All') {
+            if (Test-LoaDlpAllUnnarrowed -Policy $p -Location 'EndpointDlpLocation') {
                 $dlpHasE5Coverage = $true
                 if ('Endpoint DLP' -notin $dlpE5Workloads) { [void]$dlpE5Workloads.Add('Endpoint DLP') }
             }
@@ -279,8 +283,7 @@ function Get-CompliancePosture {
         if ($p.ExchangeLocation -and $p.ExchangeLocation.Count -gt 0) {
             $dlpHasE3Any = $true
             if ('Exchange' -notin $dlpE3ScopedWorkloads) { [void]$dlpE3ScopedWorkloads.Add('Exchange') }
-            # An All entry that a sender selector narrows, or may narrow, is not tenant-wide Exchange coverage.
-            if (Test-LoaDlpExchangeAllSenders -Policy $p) {
+            if (Test-LoaDlpAllUnnarrowed -Policy $p -Location 'ExchangeLocation') {
                 $dlpHasE3Coverage = $true
                 if ('Exchange' -notin $dlpE3Workloads) { [void]$dlpE3Workloads.Add('Exchange') }
             }
@@ -288,7 +291,7 @@ function Get-CompliancePosture {
         if ($p.SharePointLocation -and $p.SharePointLocation.Count -gt 0) {
             $dlpHasE3Any = $true
             if ('SharePoint' -notin $dlpE3ScopedWorkloads) { [void]$dlpE3ScopedWorkloads.Add('SharePoint') }
-            if (@($p.SharePointLocation | ForEach-Object { "$_".Trim() }) -icontains 'All') {
+            if (Test-LoaDlpAllUnnarrowed -Policy $p -Location 'SharePointLocation') {
                 $dlpHasE3Coverage = $true
                 if ('SharePoint' -notin $dlpE3Workloads) { [void]$dlpE3Workloads.Add('SharePoint') }
             }
@@ -296,8 +299,7 @@ function Get-CompliancePosture {
         if ($p.OneDriveLocation -and $p.OneDriveLocation.Count -gt 0) {
             $dlpHasE3Any = $true
             if ('OneDrive' -notin $dlpE3ScopedWorkloads) { [void]$dlpE3ScopedWorkloads.Add('OneDrive') }
-            # A OneDrive All entry that is narrowed to accounts or groups, or may be, is not tenant-wide either.
-            if (Test-LoaDlpOneDriveAllAccounts -Policy $p) {
+            if (Test-LoaDlpAllUnnarrowed -Policy $p -Location 'OneDriveLocation') {
                 $dlpHasE3Coverage = $true
                 if ('OneDrive' -notin $dlpE3Workloads) { [void]$dlpE3Workloads.Add('OneDrive') }
             }

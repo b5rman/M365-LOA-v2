@@ -2072,65 +2072,50 @@ function Get-LoaDlpPolicyVerdict {
     return 'Enforced'
 }
 
-function Test-LoaDlpBareAllEntry {
+function Test-LoaDlpAllUnnarrowed {
     <#
     .SYNOPSIS
-        Whether a policy location is the single entry All and every selector that narrows it is empty.
+        Whether one policy location is the single entry All with nothing read from the policy narrowing it.
     .DESCRIPTION
-        Every selector must be present as a list and empty: a missing or filled selector is not shown to
-        reach everyone.
+        Sender selectors, shared-by selectors, location exceptions, adaptive scopes and administrative units
+        narrow a location that still reads All. Each must be present as a list and empty: a missing or filled
+        one is not shown to reach everyone. Mode and Enabled are the caller's question.
     #>
     param(
         [AllowNull()] $Policy,
-        [Parameter(Mandatory)] [string] $Location,
-        [Parameter(Mandatory)] [string[]] $Selectors
+        [Parameter(Mandatory)]
+        [ValidateSet('ExchangeLocation', 'SharePointLocation', 'OneDriveLocation', 'TeamsLocation', 'EndpointDlpLocation')]
+        [string] $Location
     )
     $entry = Get-LoaDlpSelector -Policy $Policy -Name $Location
     # The service hands the All entry back as an object: compare its text.
     if ($null -eq $entry -or $entry.Count -ne 1 -or "$($entry[0])".Trim() -ine 'All') { return $false }
-    foreach ($name in $Selectors) {
+    $selectors = switch ($Location) {
+        'ExchangeLocation'    { 'ExchangeSender', 'ExchangeSenderException', 'ExchangeSenderMemberOf',
+                                'ExchangeSenderMemberOfException', 'ExchangeAdaptiveScopes', 'ExchangeAdaptiveScopesException' }
+        'SharePointLocation'  { 'SharePointLocationException', 'SharePointAdaptiveScopes', 'SharePointAdaptiveScopesException' }
+        'OneDriveLocation'    { 'OneDriveLocationException', 'OneDriveSharedBy', 'OneDriveSharedByMemberOf', 'ExceptIfOneDriveSharedBy',
+                                'ExceptIfOneDriveSharedByMemberOf', 'OneDriveAdaptiveScopes', 'OneDriveAdaptiveScopesException' }
+        'TeamsLocation'       { 'TeamsLocationException', 'TeamsAdaptiveScopes', 'TeamsAdaptiveScopesException' }
+        'EndpointDlpLocation' { 'EndpointDlpLocationException', 'EndpointDlpAdaptiveScopes', 'EndpointDlpAdaptiveScopesException' }
+    }
+    foreach ($name in @($selectors) + 'PolicyRBACScopes') {
         $entries = Get-LoaDlpSelector -Policy $Policy -Name $name
         if ($null -eq $entries -or $entries.Count -gt 0) { return $false }
     }
     return $true
 }
 
-function Test-LoaDlpExchangeAllSenders {
-    <#
-    .SYNOPSIS
-        Whether one policy's Exchange side is the entry All with nothing on the sender side narrowing it.
-    .DESCRIPTION
-        Sender and adaptive-scope selectors narrow the entry. Mode and Enabled are the caller's question.
-    #>
-    param([AllowNull()] $Policy)
-    return (Test-LoaDlpBareAllEntry -Policy $Policy -Location 'ExchangeLocation' -Selectors @(
-            'ExchangeSender', 'ExchangeSenderException', 'ExchangeSenderMemberOf',
-            'ExchangeSenderMemberOfException', 'ExchangeAdaptiveScopes', 'ExchangeAdaptiveScopesException'))
-}
-
-function Test-LoaDlpOneDriveAllAccounts {
-    <#
-    .SYNOPSIS
-        Whether one policy's OneDrive side is the entry All with no account or group selector narrowing it.
-    .DESCRIPTION
-        The shared-by selectors and adaptive scopes narrow a location that still reads All. Mode and
-        Enabled are the caller's question.
-    #>
-    param([AllowNull()] $Policy)
-    return (Test-LoaDlpBareAllEntry -Policy $Policy -Location 'OneDriveLocation' -Selectors @(
-            'OneDriveSharedBy', 'OneDriveSharedByMemberOf', 'ExceptIfOneDriveSharedBy',
-            'ExceptIfOneDriveSharedByMemberOf', 'OneDriveAdaptiveScopes', 'OneDriveAdaptiveScopesException'))
-}
-
 function Test-LoaDlpAllMayReach {
     <#
     .SYNOPSIS
-        Whether a policy with an All entry on Exchange or OneDrive covers, or may cover, this account.
+        Whether a policy with an All entry covers, or may cover, this account.
     .DESCRIPTION
-        For a card that wants to say the account was found in no policy: other selectors narrow an All
-        entry, and the per-user scope lookup does not read them. The OneDrive selectors are not resolved,
-        so a OneDrive All policy that is on may cover any account. $false only where every Exchange All
-        policy is shown to leave this mailbox out and no OneDrive All policy is on.
+        For a card that wants to say the account was found in no policy: other settings narrow an All
+        entry, and the per-user scope lookup does not read them. Only the Exchange sender selectors are
+        resolved per account; an All entry on any other location of a policy that is on may cover anyone.
+        $false only where every Exchange All policy is shown to leave this mailbox out and no policy that
+        is on has an All entry elsewhere.
     #>
     param(
         [Parameter(Mandatory)] $Ctx,
@@ -2144,9 +2129,12 @@ function Test-LoaDlpAllMayReach {
     $identityKnown = ($null -ne $identities) -and $identities.Contains($upn)
     foreach ($policy in @($policies)) {
         if ($null -eq $policy) { continue }
-        $oneDrive = Get-LoaDlpValue -Source $policy -Name 'OneDriveLocation'
-        if (@(@($oneDrive) | ForEach-Object { "$_".Trim() }) -icontains 'All' -and
-            "$(Get-LoaDlpValue -Source $policy -Name 'Mode')" -notin 'Disable', 'PendingDeletion') { return $true }
+        if ("$(Get-LoaDlpValue -Source $policy -Name 'Mode')" -notin 'Disable', 'PendingDeletion') {
+            foreach ($name in 'SharePointLocation', 'OneDriveLocation', 'TeamsLocation', 'EndpointDlpLocation') {
+                $elsewhere = Get-LoaDlpValue -Source $policy -Name $name
+                if (@(@($elsewhere) | ForEach-Object { "$_".Trim() }) -icontains 'All') { return $true }
+            }
+        }
         $location = Get-LoaDlpValue -Source $policy -Name 'ExchangeLocation'
         if (@(@($location) | ForEach-Object { "$_".Trim() }) -inotcontains 'All') { continue }
         $verdict = Get-LoaDlpPolicyVerdict -Policy $policy -Upn $upn -Groups $groups -IdentityKnown $identityKnown
@@ -12806,7 +12794,7 @@ Export-ModuleMember -Function @(
     'Get-LoaWorkloadDataDiagnostic',
     'Get-ExoRetentionLicenseNote',
     'ConvertFrom-LoaDlpSenderGroupEntry', 'Get-LoaExchangeDlpCover', 'Get-LoaExchangeDlpGate',
-    'Test-LoaDlpExchangeAllSenders', 'Test-LoaDlpOneDriveAllAccounts', 'Test-LoaDlpAllMayReach', 'Get-LoaDlpLimitedPremiumNote',
+    'Test-LoaDlpAllUnnarrowed', 'Test-LoaDlpAllMayReach', 'Get-LoaDlpLimitedPremiumNote',
     'Test-HasMailboxEvidence',
     'Get-DuplicateNameLookup',
     'Get-LoaCountPhrase',
