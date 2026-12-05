@@ -301,6 +301,11 @@
             # it lacks, and every arm below states an absence. Back-compat: no flag reads as loaded.
             if ($compData.ContainsKey('DlpPoliciesLoaded') -and -not $compData.DlpPoliciesLoaded) { return $null }
 
+            # Audit finding 37: a premium All whose narrowing settings were not read may be tenant-wide, so no
+            # arm below can say that it is not.
+            $premiumOnAll = Get-LoaDlpPremiumAllScope -ComplianceData $compData
+            if ($premiumOnAll.Values -contains 'Unread') { return $null }
+
             # E3-level DLP deployed tenant-wide, but no E5-exclusive workload tenant-wide
             if ($compData.DlpHasE3Coverage -and -not $compData.DlpHasE5Coverage) {
                 # Audit finding 37: a premium policy for some users is named, in the words 260 uses, in
@@ -380,6 +385,10 @@
                     $e5WorkloadNames = @(@('Teams Chat','Endpoint DLP') | Where-Object { $userDlpInfo.Workloads.Contains($_) }) -join ' and '
                     $scopeNote = if ($hasE5Workload) {
                         "Includes $e5WorkloadNames (E5-exclusive) -- E5 compliance entitlement is justified for this user."
+                    } elseif ($premiumOnAll.Count -gt 0) {
+                        # Audit finding 37: a narrowed premium All may cover this account, so its coverage is
+                        # not called E3-only; the card names the policy in 260's words.
+                        Get-LoaDlpLimitedPremiumNote -ComplianceData $compData
                     } else {
                         "Coverage is limited to E3-level workloads ($userWorkloads) -- E5 premium may not be warranted for this user."
                     }

@@ -1139,7 +1139,10 @@ Describe 'Exchange DLP from the collector to the remediation plan' {
                 # Another workload's location, with every setting that can narrow it. An All entry is an object, as
                 # the service hands it back. SharePoint and OneDrive reads carry no Exchange location of their own.
                 $prefixes = @{ sp = 'SharePoint'; od = 'OneDrive'; teams = 'Teams'; endpoint = 'EndpointDlp' }
-                $other = if ($Read -eq 'sender-sp') { 'sp', 'all' } elseif ($Read -match '^(sp|od|teams|endpoint)-(.+)$') { $Matches[1], $Matches[2] }
+                # An account read as "me", alone or beside another location, is named by the Exchange location.
+                if ($Read -match '^me($|\+)') { $raw.ExchangeLocation.Clear(); [void]$raw.ExchangeLocation.Add($Upn) }
+                $spec = $Read -replace '^me\+', ''
+                $other = if ($Read -eq 'sender-sp') { 'sp', 'all' } elseif ($spec -match '^(sp|od|teams|endpoint)-(.+)$') { $Matches[1], $Matches[2] }
                 if ($other) {
                     $short, $kind = $other
                     $prefix = $prefixes[$short]
@@ -1248,14 +1251,14 @@ Describe 'Exchange DLP from the collector to the remediation plan' {
         @{ Read = 'teams-adaptive'; Wide = $false; Cards = 1; Sentence = 'A DLP policy targets Teams chat for some users.' }
         @{ Read = 'teams-adaptive-except'; Wide = $false; Cards = 1; Sentence = 'A DLP policy targets Teams chat for some users.' }
         @{ Read = 'teams-rbac'; Wide = $false; Cards = 1; Sentence = 'A DLP policy targets Teams chat for some users.' }
-        @{ Read = 'teams-no-selector'; Wide = $false; Cards = 1; Sentence = 'A DLP policy targets Teams chat for some users.' }
-        @{ Read = 'teams-two-entries'; Wide = $false; Cards = 1; Sentence = 'A DLP policy targets Teams chat for some users.' }
+        @{ Read = 'teams-no-selector'; Wide = $false; Cards = 1; Sentence = 'A DLP policy targets Teams chat, but the audit could not read whether it covers all users.' }
+        @{ Read = 'teams-two-entries'; Wide = $false; Cards = 1; Sentence = 'A DLP policy targets Teams chat, but the audit could not read whether it covers all users.' }
         @{ Read = 'endpoint-except'; Wide = $false; Cards = 1; Sentence = 'A DLP policy targets Endpoint DLP for some users.' }
         @{ Read = 'endpoint-adaptive'; Wide = $false; Cards = 1; Sentence = 'A DLP policy targets Endpoint DLP for some users.' }
         @{ Read = 'endpoint-adaptive-except'; Wide = $false; Cards = 1; Sentence = 'A DLP policy targets Endpoint DLP for some users.' }
         @{ Read = 'endpoint-rbac'; Wide = $false; Cards = 1; Sentence = 'A DLP policy targets Endpoint DLP for some users.' }
-        @{ Read = 'endpoint-no-selector'; Wide = $false; Cards = 1; Sentence = 'A DLP policy targets Endpoint DLP for some users.' }
-        @{ Read = 'endpoint-two-entries'; Wide = $false; Cards = 1; Sentence = 'A DLP policy targets Endpoint DLP for some users.' }
+        @{ Read = 'endpoint-no-selector'; Wide = $false; Cards = 1; Sentence = 'A DLP policy targets Endpoint DLP, but the audit could not read whether it covers all users.' }
+        @{ Read = 'endpoint-two-entries'; Wide = $false; Cards = 1; Sentence = 'A DLP policy targets Endpoint DLP, but the audit could not read whether it covers all users.' }
     ) {
         $posture = script:Get-CollectedPosture $Read
         $posture.DlpHasE5Any | Should -BeTrue
@@ -1323,8 +1326,9 @@ Describe 'Exchange DLP from the collector to the remediation plan' {
         @{ Read = 'adaptive-except';   Tags = '' }
         @{ Read = 'no-selector';       Tags = '' }
         @{ Read = 'two-entries';       Tags = '' }
-        # A narrowed All on another workload is not resolved per account: it may cover this one.
+        # Administrative units narrow the Exchange All itself: the sender verdict still reads it as reaching the account.
         @{ Read = 'rbac';                Tags = '' }
+        # A narrowed All on another workload is not resolved per account: it may cover this one.
         @{ Read = 'od-shared-by';        Tags = '' }
         @{ Read = 'od-shared-by-me';     Tags = '' }
         @{ Read = 'od-shared-group';     Tags = '' }
@@ -1345,6 +1349,11 @@ Describe 'Exchange DLP from the collector to the remediation plan' {
         # A narrowed premium All beside tenant-wide Exchange reads as a premium policy for some users.
         @{ Read = 'teams-except';        Tags = 'PURVIEW_DLP_OVERLAP' }
         @{ Read = 'endpoint-except';     Tags = 'PURVIEW_DLP_OVERLAP' }
+        # A premium All whose settings were not read may be tenant-wide: no card says it is not.
+        @{ Read = 'teams-no-selector';    Tags = '' }
+        @{ Read = 'teams-two-entries';    Tags = '' }
+        @{ Read = 'endpoint-no-selector'; Tags = '' }
+        @{ Read = 'endpoint-two-entries'; Tags = '' }
     ) {
         $cards = @(script:Get-Collected285 (script:Get-CollectedPosture $Read))
         (@($cards | ForEach-Object Tag) -join ',') | Should -BeExactly $Tags
@@ -1378,6 +1387,10 @@ Describe 'Exchange DLP from the collector to the remediation plan' {
             Chat = 'The user sent 12 Teams Chat messages.' }
         @{ Read = 'endpoint-some'; Sentence = 'A DLP policy targets Endpoint DLP for some users.'
             Chat = 'This user sent 12 Teams Chat messages -- Teams Chat DLP (E5-exclusive) is not deployed.' }
+        @{ Read = 'teams-except';  Sentence = 'A DLP policy targets Teams chat for some users.'
+            Chat = 'The user sent 12 Teams Chat messages.' }
+        @{ Read = 'endpoint-except'; Sentence = 'A DLP policy targets Endpoint DLP for some users.'
+            Chat = 'This user sent 12 Teams Chat messages -- Teams Chat DLP (E5-exclusive) is not deployed.' }
     ) {
         $posture = script:Get-CollectedPosture $Read
         $review = @(script:Get-Collected260 $posture)
@@ -1387,6 +1400,39 @@ Describe 'Exchange DLP from the collector to the remediation plan' {
         (@($cards | ForEach-Object Tag) -join ',') | Should -BeExactly 'PURVIEW_DLP_OVERLAP'
         $cards[0].Text | Should -BeLikeExactly "Tenant-wide DLP policies are active for Exchange, but these workloads are included in E3 licenses -- deploying Teams Chat or Endpoint DLP (E5-exclusive) tenant-wide is what would justify the E5 Compliance premium. $Sentence $Chat*"
         $cards[0].Text | Should -Not -BeLike '*neither is currently detected*'
+    }
+    It '285 on an account an Exchange policy names, read as <Read>, writes "<Tags>"' -ForEach @(
+        @{ Read = 'me';                  Tags = 'PURVIEW_DLP_SCOPE'; Claim = 'Coverage is limited to E3-level workloads (Exchange) -- E5 premium may not be warranted for this user.' }
+        @{ Read = 'me+teams-except';     Tags = 'PURVIEW_DLP_SCOPE'; Claim = 'A DLP policy targets Teams chat for some users.' }
+        @{ Read = 'me+endpoint-rbac';    Tags = 'PURVIEW_DLP_SCOPE'; Claim = 'A DLP policy targets Endpoint DLP for some users.' }
+        @{ Read = 'me+teams-no-selector'; Tags = ''; Claim = '' }
+    ) {
+        $cards = @(script:Get-Collected285 (script:Get-CollectedPosture $Read))
+        (@($cards | ForEach-Object Tag) -join ',') | Should -BeExactly $Tags
+        if ($Claim) {
+            $cards[0].Text | Should -BeLikeExactly "User is in scope of DLP policies (Synthetic policy) covering Exchange. $Claim*"
+            if ($Read -ne 'me') { $cards[0].Text | Should -Not -BeLike '*limited to E3-level*' }
+        }
+    }
+    It 'reads a premium All with unread settings as <Expected> where the policy mode is <Mode>' -ForEach @(
+        @{ Mode = 'Enable';                   Expected = 'Unread' }
+        @{ Mode = 'TestWithoutNotifications'; Expected = 'Unread' }
+        @{ Mode = 'Disable';                  Expected = '' }
+        @{ Mode = 'PendingDeletion';          Expected = '' }
+    ) {
+        $policy = [pscustomobject]@{ Name = 'Synthetic policy'; Mode = $Mode; TeamsLocation = @('All') }
+        $scopes = Get-LoaDlpPremiumAllScope -ComplianceData @{ DlpPolicies = @($policy) }
+        "$($scopes['Teams chat'])" | Should -BeExactly $Expected
+    }
+    It 'keeps a workload unread where a second policy shows a narrowed All (unread first: <UnreadFirst>)' -ForEach @(
+        @{ UnreadFirst = $true }, @{ UnreadFirst = $false }
+    ) {
+        $unread = [pscustomobject]@{ Name = 'Unread'; Mode = 'Enable'; EndpointDlpLocation = @('All') }
+        $narrowed = [pscustomobject]@{ Name = 'Narrowed'; Mode = 'Enable'; EndpointDlpLocation = @('All'); EndpointDlpLocationException = @('other@test.invalid') }
+        $policies = if ($UnreadFirst) { $unread, $narrowed } else { $narrowed, $unread }
+        $data = @{ DlpPolicies = @($policies); DlpE5ScopedWorkloads = 'Endpoint DLP' }
+        (Get-LoaDlpPremiumAllScope -ComplianceData $data)['Endpoint DLP'] | Should -BeExactly 'Unread'
+        Get-LoaDlpLimitedPremiumNote -ComplianceData $data | Should -BeExactly 'A DLP policy targets Endpoint DLP, but the audit could not read whether it covers all users.'
     }
     It '285 keeps its wording where no premium policy was read' {
         $text = (script:Get-Collected285 (script:Get-CollectedPosture 'all'))[0].Text

@@ -74,6 +74,8 @@ Pester test count the change was gated on. The current release is summarised in
 
 - An All location counts as tenant-wide only where none of the settings that can narrow it is filled in: named senders, accounts or groups, exceptions, adaptive scopes and administrative units. A setting the audit could not read keeps it from counting too.
 
+- Where those settings could not be read on a Teams chat or Endpoint DLP policy on All, 260 says "A DLP policy targets Teams chat, but the audit could not read whether it covers all users." (or the same for Endpoint DLP), and 285 writes no card. For an account that an E3-level policy names, beside a narrowed premium policy on All, 285 names the premium policy in place of calling the coverage E3-only.
+
 - Beside tenant-wide E3-level DLP, where a premium policy for some users was read, 285 says "A DLP policy targets Teams chat for some users." (or the same for Endpoint DLP), the words 260 uses, in place of saying that neither is detected. Its Teams chat line then no longer says that Teams chat DLP is not deployed, and an account named by a premium policy reads as justified for the premium.
 
 - 285 no longer writes its card saying the account was found in no policy where an Exchange policy on All with sender restrictions covers, or may cover, that account, or where a narrowed policy on All for SharePoint, OneDrive, Teams or endpoints is on. Every 285 card books EUR 0, as before.

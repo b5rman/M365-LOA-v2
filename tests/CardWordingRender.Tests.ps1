@@ -1614,6 +1614,14 @@ BeforeAll {
             New-CwCase "dlp-260-$(if ($teams) { 'teams-' })$(if ($read) { 'whole' } else { 'partial' })" '260-BizPremiumSecurityWaste.ps1' $c $t
         }
     }
+    # A premium All whose narrowing settings the audit did not read.
+    $c = New-CwCtx @('SPB', 'M365_PURVIEW_SUITE_BUSINESS'); $c.MatchedScopedCaPolicy = $false; $c.ManagedDeviceCount = 0
+    $t = New-CwTenant; $t.ManagedDevicesLoaded = $true
+    $t.ComplianceData = @{ Loaded = $true; HasAnyPurviewConfig = $true; DlpPoliciesLoaded = $true; SensitivityLabelsLoaded = $true; RetentionPoliciesLoaded = $true
+        DlpPolicyCount = 1; DlpHasE3Coverage = $true; DlpHasE5Coverage = $false; DlpHasE3Any = $true; DlpHasE5Any = $true
+        DlpE5ScopedWorkloads = 'Teams Chat'; DlpUserScope = @{}; DlpGroupScopeCount = 0
+        DlpPolicies = @([pscustomobject]@{ Name = 'Synthetic policy'; Mode = 'Enable'; TeamsLocation = @('All') }) }
+    New-CwCase 'dlp-260-teams-unread' '260-BizPremiumSecurityWaste.ps1' $c $t
     # 285 beside tenant-wide E3-level DLP: no premium policy read, one for some users, and an account in a scoped policy.
     foreach ($case in @(
         @{ Name = 'dlp-285-overlap-none'; Scoped = ''; Held = '' }
@@ -4818,5 +4826,11 @@ Describe 'Audit finding 37 -- the Exchange data loss prevention sentences throug
         @($partial | Where-Object { $_ -ceq $unknown }).Count | Should -Be 1
         $partial.Count | Should -Be ($whole.Count + 1)
         (Get-CwChips $script:cwCards['dlp-260-teams-partial']) | Should -Be (Get-CwChips $script:cwCards['dlp-260-teams-whole'])
+    }
+    It '260 on a premium All with unread settings renders the open question as one bullet' -Skip:(-not $script:cwHasNode) {
+        Assert-CwWholeBullets 'dlp-260-teams-unread'
+        $bullets = Get-CwBullets $script:cwCards['dlp-260-teams-unread']
+        @($bullets | Where-Object { $_ -ceq 'A DLP policy targets Teams chat, but the audit could not read whether it covers all users.' }).Count | Should -Be 1
+        @($bullets | Where-Object { $_ -like '*for some users*' }).Count | Should -Be 0
     }
 }

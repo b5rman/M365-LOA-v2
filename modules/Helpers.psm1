@@ -2072,14 +2072,15 @@ function Get-LoaDlpPolicyVerdict {
     return 'Enforced'
 }
 
-function Test-LoaDlpAllUnnarrowed {
+function Get-LoaDlpAllScope {
     <#
     .SYNOPSIS
-        Whether one policy location is the single entry All with nothing read from the policy narrowing it.
+        What an All entry on one policy location reaches: 'None', 'Wide', 'Narrowed' or 'Unread'.
     .DESCRIPTION
         Sender selectors, shared-by selectors, location exceptions, adaptive scopes and administrative units
-        narrow a location that still reads All. Each must be present as a list and empty: a missing or filled
-        one is not shown to reach everyone. Mode and Enabled are the caller's question.
+        narrow a location that still reads All. 'Wide' is the single entry All with each of them present as a
+        list and empty. 'Narrowed' is a filled one. 'Unread' is neither shown: a setting or the entry is not
+        the list expected. 'None' is no All entry. Mode and Enabled are the caller's question.
     #>
     param(
         [AllowNull()] $Policy,
@@ -2087,9 +2088,9 @@ function Test-LoaDlpAllUnnarrowed {
         [ValidateSet('ExchangeLocation', 'SharePointLocation', 'OneDriveLocation', 'TeamsLocation', 'EndpointDlpLocation')]
         [string] $Location
     )
-    $entry = Get-LoaDlpSelector -Policy $Policy -Name $Location
     # The service hands the All entry back as an object: compare its text.
-    if ($null -eq $entry -or $entry.Count -ne 1 -or "$($entry[0])".Trim() -ine 'All') { return $false }
+    $value = Get-LoaDlpValue -Source $Policy -Name $Location
+    if (@(@($value) | ForEach-Object { "$_".Trim() }) -inotcontains 'All') { return 'None' }
     $selectors = switch ($Location) {
         'ExchangeLocation'    { 'ExchangeSender', 'ExchangeSenderException', 'ExchangeSenderMemberOf',
                                 'ExchangeSenderMemberOfException', 'ExchangeAdaptiveScopes', 'ExchangeAdaptiveScopesException' }
@@ -2099,11 +2100,36 @@ function Test-LoaDlpAllUnnarrowed {
         'TeamsLocation'       { 'TeamsLocationException', 'TeamsAdaptiveScopes', 'TeamsAdaptiveScopesException' }
         'EndpointDlpLocation' { 'EndpointDlpLocationException', 'EndpointDlpAdaptiveScopes', 'EndpointDlpAdaptiveScopesException' }
     }
+    $unread = $false
     foreach ($name in @($selectors) + 'PolicyRBACScopes') {
         $entries = Get-LoaDlpSelector -Policy $Policy -Name $name
-        if ($null -eq $entries -or $entries.Count -gt 0) { return $false }
+        if ($null -eq $entries) { $unread = $true }
+        elseif ($entries.Count -gt 0) { return 'Narrowed' }
     }
-    return $true
+    $entry = Get-LoaDlpSelector -Policy $Policy -Name $Location
+    if ($unread -or $null -eq $entry -or $entry.Count -ne 1) { return 'Unread' }
+    return 'Wide'
+}
+
+function Get-LoaDlpPremiumAllScope {
+    <#
+    .SYNOPSIS
+        For each premium DLP workload a policy that is on puts on All, what those entries reach.
+    .DESCRIPTION
+        A hashtable keyed 'Teams chat' / 'Endpoint DLP'; a workload no such policy puts on All has no key.
+        'Unread' wins over any other reading: one entry that may reach everyone leaves the question open.
+    #>
+    param([AllowNull()] $ComplianceData)
+    $found = @{}
+    $policies = Get-LoaDlpValue -Source $ComplianceData -Name 'DlpPolicies'
+    foreach ($policy in @($policies)) {
+        if ($null -eq $policy -or "$(Get-LoaDlpValue -Source $policy -Name 'Mode')" -in 'Disable', 'PendingDeletion') { continue }
+        foreach ($premium in @(@{ Name = 'Teams chat'; Location = 'TeamsLocation' }, @{ Name = 'Endpoint DLP'; Location = 'EndpointDlpLocation' })) {
+            $scope = Get-LoaDlpAllScope -Policy $policy -Location $premium.Location
+            if ($scope -ne 'None' -and $found[$premium.Name] -ne 'Unread') { $found[$premium.Name] = $scope }
+        }
+    }
+    return $found
 }
 
 function Test-LoaDlpAllMayReach {
@@ -2146,9 +2172,11 @@ function Test-LoaDlpAllMayReach {
 function Get-LoaDlpLimitedPremiumNote {
     <#
     .SYNOPSIS
-        One sentence for each premium DLP workload a read policy targets for some users; '' for none.
+        One sentence for each premium DLP workload a read policy targets and is not shown to reach everyone
+        with; '' for none.
     .DESCRIPTION
-        The one wording of 260 and 285. The caller has already ruled out a tenant-wide premium policy.
+        The one wording of 260 and 285. The caller has already ruled out a tenant-wide premium policy. An
+        All entry whose narrowing settings were not read is stated as that, not as a limit.
     #>
     param([AllowNull()] $ComplianceData)
     $scoped = "$(Get-LoaDlpValue -Source $ComplianceData -Name 'DlpE5ScopedWorkloads')"
@@ -2156,7 +2184,11 @@ function Get-LoaDlpLimitedPremiumNote {
         if ($scoped -match 'Teams Chat') { 'Teams chat' }
         if ($scoped -match 'Endpoint DLP') { 'Endpoint DLP' }
     )
-    return (@($targets | ForEach-Object { "A DLP policy targets $_ for some users." }) -join ' ')
+    $onAll = Get-LoaDlpPremiumAllScope -ComplianceData $ComplianceData
+    return (@($targets | ForEach-Object {
+                if ($onAll[$_] -eq 'Unread') { "A DLP policy targets $_, but the audit could not read whether it covers all users." }
+                else { "A DLP policy targets $_ for some users." }
+            }) -join ' ')
 }
 
 function Get-LoaExchangeDlpCover {
@@ -12794,7 +12826,7 @@ Export-ModuleMember -Function @(
     'Get-LoaWorkloadDataDiagnostic',
     'Get-ExoRetentionLicenseNote',
     'ConvertFrom-LoaDlpSenderGroupEntry', 'Get-LoaExchangeDlpCover', 'Get-LoaExchangeDlpGate',
-    'Test-LoaDlpAllUnnarrowed', 'Test-LoaDlpAllMayReach', 'Get-LoaDlpLimitedPremiumNote',
+    'Get-LoaDlpAllScope', 'Get-LoaDlpPremiumAllScope', 'Test-LoaDlpAllMayReach', 'Get-LoaDlpLimitedPremiumNote',
     'Test-HasMailboxEvidence',
     'Get-DuplicateNameLookup',
     'Get-LoaCountPhrase',

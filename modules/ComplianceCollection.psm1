@@ -251,8 +251,8 @@ function Get-CompliancePosture {
 
     # Analyze DLP workload coverage tiers
     # "Coverage" = tenant-wide ("All"), "Any" = at least one policy targets the workload (even scoped)
-    $dlpHasE3Coverage = $false    # Exchange/SharePoint/OneDrive = "All"
-    $dlpHasE5Coverage = $false    # Teams or Endpoint = "All"
+    $dlpHasE3Coverage = $false    # Exchange/SharePoint/OneDrive on All with nothing narrowing it
+    $dlpHasE5Coverage = $false    # Teams or Endpoint on All with nothing narrowing it
     $dlpHasE5Any      = $false    # Teams or Endpoint targeted at all (even scoped)
     $dlpHasE3Any      = $false    # Exchange/SharePoint/OneDrive targeted at all (even scoped)
     $dlpE5Workloads = [System.Collections.Generic.List[string]]::new()
@@ -266,7 +266,7 @@ function Get-CompliancePosture {
         if ($p.TeamsLocation -and $p.TeamsLocation.Count -gt 0) {
             $dlpHasE5Any = $true
             if ('Teams Chat' -notin $dlpE5ScopedWorkloads) { [void]$dlpE5ScopedWorkloads.Add('Teams Chat') }
-            if (Test-LoaDlpAllUnnarrowed -Policy $p -Location 'TeamsLocation') {
+            if ((Get-LoaDlpAllScope -Policy $p -Location 'TeamsLocation') -eq 'Wide') {
                 $dlpHasE5Coverage = $true
                 if ('Teams Chat' -notin $dlpE5Workloads) { [void]$dlpE5Workloads.Add('Teams Chat') }
             }
@@ -274,7 +274,7 @@ function Get-CompliancePosture {
         if ($p.EndpointDlpLocation -and $p.EndpointDlpLocation.Count -gt 0) {
             $dlpHasE5Any = $true
             if ('Endpoint DLP' -notin $dlpE5ScopedWorkloads) { [void]$dlpE5ScopedWorkloads.Add('Endpoint DLP') }
-            if (Test-LoaDlpAllUnnarrowed -Policy $p -Location 'EndpointDlpLocation') {
+            if ((Get-LoaDlpAllScope -Policy $p -Location 'EndpointDlpLocation') -eq 'Wide') {
                 $dlpHasE5Coverage = $true
                 if ('Endpoint DLP' -notin $dlpE5Workloads) { [void]$dlpE5Workloads.Add('Endpoint DLP') }
             }
@@ -283,7 +283,7 @@ function Get-CompliancePosture {
         if ($p.ExchangeLocation -and $p.ExchangeLocation.Count -gt 0) {
             $dlpHasE3Any = $true
             if ('Exchange' -notin $dlpE3ScopedWorkloads) { [void]$dlpE3ScopedWorkloads.Add('Exchange') }
-            if (Test-LoaDlpAllUnnarrowed -Policy $p -Location 'ExchangeLocation') {
+            if ((Get-LoaDlpAllScope -Policy $p -Location 'ExchangeLocation') -eq 'Wide') {
                 $dlpHasE3Coverage = $true
                 if ('Exchange' -notin $dlpE3Workloads) { [void]$dlpE3Workloads.Add('Exchange') }
             }
@@ -291,7 +291,7 @@ function Get-CompliancePosture {
         if ($p.SharePointLocation -and $p.SharePointLocation.Count -gt 0) {
             $dlpHasE3Any = $true
             if ('SharePoint' -notin $dlpE3ScopedWorkloads) { [void]$dlpE3ScopedWorkloads.Add('SharePoint') }
-            if (Test-LoaDlpAllUnnarrowed -Policy $p -Location 'SharePointLocation') {
+            if ((Get-LoaDlpAllScope -Policy $p -Location 'SharePointLocation') -eq 'Wide') {
                 $dlpHasE3Coverage = $true
                 if ('SharePoint' -notin $dlpE3Workloads) { [void]$dlpE3Workloads.Add('SharePoint') }
             }
@@ -299,7 +299,7 @@ function Get-CompliancePosture {
         if ($p.OneDriveLocation -and $p.OneDriveLocation.Count -gt 0) {
             $dlpHasE3Any = $true
             if ('OneDrive' -notin $dlpE3ScopedWorkloads) { [void]$dlpE3ScopedWorkloads.Add('OneDrive') }
-            if (Test-LoaDlpAllUnnarrowed -Policy $p -Location 'OneDriveLocation') {
+            if ((Get-LoaDlpAllScope -Policy $p -Location 'OneDriveLocation') -eq 'Wide') {
                 $dlpHasE3Coverage = $true
                 if ('OneDrive' -notin $dlpE3Workloads) { [void]$dlpE3Workloads.Add('OneDrive') }
             }
@@ -328,7 +328,7 @@ function Get-CompliancePosture {
         )) {
             $locValues = $p.($locProp.Prop)
             if (-not $locValues -or $locValues.Count -eq 0) { continue }
-            if (@($locValues | ForEach-Object { "$_".Trim() }) -icontains 'All') { continue }  # tenant-wide -- handled by existing coverage flags
+            if (@($locValues | ForEach-Object { "$_".Trim() }) -icontains 'All') { continue }  # names nobody; 285 reads an All entry from the policies
             [void]$policyWorkloads.Add($locProp.Workload)
             foreach ($entry in $locValues) {
                 $entryStr = "$entry".Trim().ToLower()
@@ -434,9 +434,9 @@ function Get-CompliancePosture {
             }
         }
         foreach ($entryName in $dlpGroupScope) {
-            # Skip literal "all" entries (case-insensitive) -- already handled by tenant-wide flags
+            # Skip literal "all" entries (case-insensitive): they name no group
             if ($entryName -ieq 'all') {
-                Write-Log "  DLP scope entry 'all': skipped (treated as tenant-wide)" -Level DEBUG
+                Write-Log "  DLP scope entry 'all': skipped (names no group)" -Level DEBUG
                 continue
             }
             # Leading comma forces the empty-array else-branch to stay a real array rather than
