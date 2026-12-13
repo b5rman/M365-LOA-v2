@@ -1,7 +1,7 @@
 name: Seat Sweep
 
-# The differential seat sweep (tools/Invoke-SeatSweep.ps1) on every pull request that can move a euro figure: the
-# pull request's tree against its base branch, over the whole grid. The check fails on what must be fixed before the
+# The differential seat sweep (tools/Invoke-SeatSweep.ps1) on every pull request that touches what it reads (the
+# paths below): the pull request's tree against its base branch, over the whole grid. The check fails on what must be fixed before the
 # merge -- an invariant failure, a new licence over-claim, a card newly naming a licence the seat does not hold -- and
 # annotates what must be fixed or explained in the pull request (review items, advisories, new shared claims, rows
 # moved); tools/Invoke-SeatSweepGate.ps1 applies those rules (Get-SeatSweepGate in tools/SeatSweep.Compare.psm1).
@@ -11,9 +11,9 @@ on:
   # No base-branch filter, as in pester.yml: a stacked pull request targets the branch below it, and is swept against it.
   pull_request:
     # Only what the sweep reads: the scenarios, the modules its worker loads (and the ones those import), the catalogue
-    # files they price from, and the sweep's own code. A pull request that touches none of them cannot change a seat,
-    # and gets no sweep. tests/CiChangeScope.Tests.ps1 derives the module and data lists from the worker and fails when
-    # one is missing or left over.
+    # files they price from, and the sweep's own code. A pull request that touches none of them cannot change a swept
+    # seat, and gets no sweep: a module the worker does not load is covered by the Pester suite only.
+    # tests/CiChangeScope.Tests.ps1 fails when a module or data file named in that code is missing here or left over.
     paths:
       - 'scenarios/**'
       - 'modules/AuditLogCollection.psm1'
