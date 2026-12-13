@@ -210,8 +210,12 @@
             # Audit-log PR 2 (spec 6.2): the audit exclusion is load-bearing here for the same reason. A person launching
             # Power Apps or authoring a flow or an agent is not an abandoned device, whatever else the OneDrive client syncs; the term sits beside
             # the other two human-evidence exclusions, and it widens the gate above by the very same call.
+            # Audit finding 30: SharePoint use is files viewed or edited, internal and external shares and page visits, not files
+            # viewed alone. A person visiting pages or sharing a file is not an abandoned device. SPTotal sums those counts and
+            # keeps a minus sign, so a malformed negative cell can cancel a positive one: the row's own cells are read beside it.
+            $spReading050 = Get-LoaSharePointCountReading -Ctx $ctx
             $isPassiveSyncOnly = ($ctx.ODSynced -gt 0 -and $ctx.ODViewed -eq 0 -and $ctx.ODShared -eq 0 -and
-                $ctx.EmailTotal -eq 0 -and $ctx.TeamsTotal -eq 0 -and $ctx.SPViewed -eq 0 -and
+                $ctx.EmailTotal -eq 0 -and $ctx.TeamsTotal -eq 0 -and $ctx.SPTotal -le 0 -and $spReading050 -ne 'Used' -and
                 -not $hasHumanTeams050 -and -not $hasMailReads050 -and -not $hasAuditHumanUse050 -and
                 -not $ctx.UsesDesktop -and -not $ctx.UsesWeb -and -not $ctx.UsesMobile)
             if ($isPassiveSyncOnly -and $ctx.AnnualCost -gt 0 -and $ctx.ActiveUser) {
@@ -233,6 +237,21 @@
                 # Cloud PC is unaffected, since UserContext.psm1:489 derives HasCpcEnterprise
                 # from the very SkuList this reads.
                 if ($hasCpcSku050) { return $null }
+
+                # Audit finding 30: no SharePoint use shows here, which covers a measured zero, an account the SharePoint report
+                # holds no row for, and a cell that is blank or unreadable. The card says which it is. No row or no count column
+                # keeps the outcome below and discloses the gap; a cell that is present and cannot be read withholds the reclaim
+                # for this account (the finding 26 and 27 convention for stored OneDrive data).
+                $spNote050 = switch ($spReading050) {
+                    'RowAbsent'    { " SharePoint use could not be verified: the SharePoint activity report holds no row for this account." }
+                    'ColumnAbsent' { " SharePoint use could not be verified: the SharePoint activity report lacks an activity count column." }
+                    'ValueUnread'  { " SharePoint use could not be verified: an activity count in the SharePoint report row for this account could not be read." }
+                    default        { "" }
+                }
+                # "0 interactive" and "no files viewed/shared" are measurement claims. Without a SharePoint row of four zeros the
+                # first is only what was recorded, and the second speaks for OneDrive alone.
+                $spZeroWord050 = if ($spReading050 -eq 'Measured') { '0 interactive' } else { '0 recorded interactive' }
+                $spFiles050 = if ($spReading050 -eq 'Measured') { 'files viewed/shared' } else { 'OneDrive files viewed/shared' }
 
                 # BF-133 (b): a sign-in inside the last 30 days is measured evidence that
                 # somebody is still using this account, which is the opposite of what the
@@ -264,8 +283,10 @@
                 if ($hasRecentSignIn) {
                     $rec = [Recommendation]::new()
                     $rec.Tag = 'BACKGROUND_SYNC'; $rec.Category = 'Background Sync Only'
-                    $rec.Text = "User shows 0 interactive M365 activity (no emails, chats, or files viewed/shared), but OneDrive synced $(Get-LoaCountPhrase -Count $ctx.ODSynced -Singular 'file') in the background. The last Entra sign-in was $(Get-LoaCountPhrase -Count $ctx.DaysSinceSignIn -Singular 'day') ago, which contradicts the abandoned-device reading this pattern usually indicates. Review device status and whether the account is actively used -- no saving is claimed on this evidence."
+                    $rec.Text = "User shows $spZeroWord050 M365 activity (no emails, chats, or $spFiles050), but OneDrive synced $(Get-LoaCountPhrase -Count $ctx.ODSynced -Singular 'file') in the background. The last Entra sign-in was $(Get-LoaCountPhrase -Count $ctx.DaysSinceSignIn -Singular 'day') ago, which contradicts the abandoned-device reading this pattern usually indicates.$spNote050 Review device status and whether the account is actively used -- no saving is claimed on this evidence."
                     $rec.Savings = 0; $rec.Confidence = 'Review'; $rec.Tier = 2
+                    # Audit finding 30: with an unreadable SharePoint count no card under this tag takes a package.
+                    if ($spReading050 -eq 'ValueUnread') { $rec.Metadata['RemediationIneligible'] = $true }
                     return $rec
                 }
 
@@ -294,8 +315,21 @@
                 if (-not $m365AppMeasured050) {
                     $rec = [Recommendation]::new()
                     $rec.Tag = 'BACKGROUND_SYNC'; $rec.Category = 'Background Sync Only'
-                    $rec.Text = "User shows 0 recorded interactive M365 activity (no emails, chats, or files viewed/shared), but OneDrive synced $(Get-LoaCountPhrase -Count $ctx.ODSynced -Singular 'file') in the background. Microsoft 365 desktop, web and mobile app usage could not be measured this run (the Microsoft 365 Apps usage report was not collected), so an active Office web or mobile session cannot be ruled out -- and one would contradict the abandoned-device reading this pattern usually indicates. Review device status and whether the account is actively used -- no saving is claimed on this evidence."
+                    $rec.Text = "User shows 0 recorded interactive M365 activity (no emails, chats, or $spFiles050), but OneDrive synced $(Get-LoaCountPhrase -Count $ctx.ODSynced -Singular 'file') in the background. Microsoft 365 desktop, web and mobile app usage could not be measured this run (the Microsoft 365 Apps usage report was not collected), so an active Office web or mobile session cannot be ruled out -- and one would contradict the abandoned-device reading this pattern usually indicates.$spNote050 Review device status and whether the account is actively used -- no saving is claimed on this evidence."
                     $rec.Savings = 0; $rec.Confidence = 'Review'; $rec.Tier = 2
+                    if ($spReading050 -eq 'ValueUnread') { $rec.Metadata['RemediationIneligible'] = $true }
+                    return $rec
+                }
+
+                # Audit finding 30: a SharePoint count that is in the row and cannot be read is not a zero, so the reclaim is
+                # not booked. The card stays at Tier 2 (a Tier-1 zero would be re-booked at the full AnnualCost) and takes no
+                # remediation package: the only packaged action under this tag reclaims the licence.
+                if ($spReading050 -eq 'ValueUnread') {
+                    $rec = [Recommendation]::new()
+                    $rec.Tag = 'BACKGROUND_SYNC'; $rec.Category = 'Background Sync Only'
+                    $rec.Text = "User shows $spZeroWord050 M365 activity (no emails, chats, or $spFiles050), but OneDrive synced $(Get-LoaCountPhrase -Count $ctx.ODSynced -Singular 'file') in the background.$spNote050 Review device status and whether the account is actively used -- no saving is claimed on this evidence."
+                    $rec.Savings = 0; $rec.Confidence = 'Review'; $rec.Tier = 2
+                    $rec.Metadata['RemediationIneligible'] = $true
                     return $rec
                 }
 
@@ -306,11 +340,11 @@
                 $hold050bg = Get-HoldDisclosure -Ctx $ctx -Tenant $tenant
                 $rec = [Recommendation]::new()
                 $rec.Tag = 'BACKGROUND_SYNC'; $rec.Category = 'Background Sync Only'
-                $rec.Text = "User shows 0 interactive M365 activity (no emails, chats, or files viewed/shared), but OneDrive synced $(Get-LoaCountPhrase -Count $ctx.ODSynced -Singular 'file') in the background. This usually indicates an abandoned, powered-on device. Review device status and whether the account is actively used before considering license removal.$($hold050bg.Suffix)"
+                $rec.Text = "User shows $spZeroWord050 M365 activity (no emails, chats, or $spFiles050), but OneDrive synced $(Get-LoaCountPhrase -Count $ctx.ODSynced -Singular 'file') in the background. This usually indicates an abandoned, powered-on device.$spNote050 Review device status and whether the account is actively used before considering license removal.$($hold050bg.Suffix)"
                 $rec.Savings = $ctx.AnnualCost; $rec.Confidence = if ($hold050bg.Demote) { 'Review' } else { 'Medium' }; $rec.Tier = 1
                 # Tier-1 stamping convention (tracker
                 # 2026-09-01-tier1-supersede-vs-partial-claim, written down at OutputWriter's
-                # Tier-1 override): whole AnnualCost, so the whole PAID stack. The two sibling
+                # Tier-1 override): whole AnnualCost, so the whole PAID stack. The three sibling
                 # BACKGROUND_SYNC arms above are Tier 2 / Savings 0 and stay unstamped. NO
                 # RIGHT-SIZE ARM IN THIS FILE MAY EVER BE STAMPED: those carry
                 # Metadata.NoActRightsizeSave, an exact PARTIAL figure that names a delta and

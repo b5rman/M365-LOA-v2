@@ -9128,6 +9128,57 @@ function Test-ActivityReportRowAbsent {
     return ($missing -contains "${Source}Activity")
 }
 
+function Get-LoaSharePointCountReading {
+    <#
+    .SYNOPSIS
+        What one account's SharePoint report row says about use: Used, Measured, RowAbsent,
+        ColumnAbsent or ValueUnread.
+    .DESCRIPTION
+        Audit finding 30. UserContext sums the SharePoint report's four activity counts with
+        ConvertTo-NumericField. That sum reads a missing row, a missing column and a blank cell
+        as 0, strips every other non-digit ('1.0' reads 10), reads a number above 2147483647 as
+        0 and keeps a minus sign, so a negative cell can cancel a positive one. A decision that
+        rests on "no SharePoint use" asks here.
+
+        RowAbsent     no row for the account (Test-ActivityReportRowAbsent). Says nothing about
+                      why: a sparse report, an unjoined identity and an empty report look alike.
+        Used          at least one of the four cells reads above 0, as a whole number or through
+                      the sum's own reader, whatever the other cells hold.
+        ValueUnread   no such cell, and at least one count that is present is blank or does not
+                      read as a nonnegative whole number. Wins over a missing column.
+        ColumnAbsent  every count that is present is 0, and at least one of the four columns is
+                      not in the report.
+        Measured      all four counts are there and are 0.
+
+        It reads the four cells only; a failed download is the tenant-level 'ActivityData' token.
+    .PARAMETER Ctx
+        The [UserContext] (untyped -- Helpers.psm1 carries no using-module for Classes.psm1).
+        The row may be an object or a dictionary; a $null context is an absent row.
+    #>
+    param([AllowNull()] $Ctx)
+    if (Test-ActivityReportRowAbsent -Ctx $Ctx -Source SharePoint) { return 'RowAbsent' }
+    $row = $Ctx.SharePoint
+    $columnAbsent = $false
+    $valueUnread = $false
+    foreach ($column in 'Viewed Or Edited File Count', 'Shared Internally File Count', 'Shared Externally File Count', 'Visited Page Count') {
+        if ($row -is [System.Collections.IDictionary]) {
+            if (-not $row.Contains($column)) { $columnAbsent = $true; continue }
+            $cell = $row[$column]
+        } else {
+            $property = $row.PSObject.Properties[$column]
+            if ($null -eq $property) { $columnAbsent = $true; continue }
+            $cell = $property.Value
+        }
+        $count = ConvertTo-LoaWholeNumber $cell
+        # Either reader above 0 is use: the sum's reader takes '1.0' as 10, so a negative cell could cancel it there.
+        if (($null -ne $count -and $count -gt 0) -or (ConvertTo-NumericField $cell) -gt 0) { return 'Used' }
+        if ($null -eq $count) { $valueUnread = $true }
+    }
+    if ($valueUnread) { return 'ValueUnread' }
+    if ($columnAbsent) { return 'ColumnAbsent' }
+    return 'Measured'
+}
+
 function Test-SkuIsArchiveAddOn {
     <#
     .SYNOPSIS
@@ -12774,6 +12825,7 @@ Export-ModuleMember -Function @(
     'Get-MailboxSizeReading',
     'Get-ArchiveSizeReading',
     'Test-ActivityReportRowAbsent',
+    'Get-LoaSharePointCountReading',
     'Test-SkuIsArchiveAddOn',
     'Get-RetainedArchiveEntitlement',
     'Get-SwitchedOffArchiveLicenses',

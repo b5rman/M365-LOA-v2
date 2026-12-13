@@ -37,6 +37,12 @@
         )
         if (@($ctx.SkuList | Where-Object { $_ -in $standaloneSecurityAddOns }).Count -gt 0) { return $null }
 
+        # 070-DuplicateDetection (Priority 70, runs first) puts a licence forward for removal when another held licence already covers it -- Business Premium beside the Business Premium
+        # donation licence -- and stamps it. A Standard downgrade of a licence on its way out is void advice, whether or not the account uses Teams (without Teams use 090's no-Teams card
+        # used to hold this one back, until 090 stood down on the same stamp). SKU-PRECISE, and a claim whatever it books: 070 stamps only a licence it advises removing.
+        # THE DOWNGRADE ONLY, read at the base card's gate below: the add-on findings are about other licences and still report; the Purview Suite one reads the stamp for its own licence.
+        $baseRemoved260 = Test-SkuClaimedByPrior -PriorResults $priorResults -Tags @('DUPLICATE', 'DUPLICATE_REVIEW') -Sku $userBizPrem
+
         # Suppress if already flagged. EXO_ONLY_DOWNGRADE (256, Priority 256, runs before this
         # scenario's Priority 260) added 2026-07-05: an email-only Business Premium user was
         # claimed by 256 (SPB -> Exchange Plan 1) and then again by this scenario (SPB ->
@@ -481,7 +487,7 @@
         # keeps the card at Savings 0 / Review: the figure is decided HERE, before the sentence
         # that quotes it, so the voice and the booking agree (the zero-fork rule). The money
         # sentence then carries no label the euro badge matches.
-        if ($netAnnualSave -gt 0 -and -not $needsArchiving260) {
+        if ($netAnnualSave -gt 0 -and -not $needsArchiving260 -and -not $baseRemoved260) {
             $archiveHedged260 = ($holdUnverified260 -or $archiveSizeOpen260)
             $archiveNote260 = if ($holdUnverified260) {
                 " Hold and archive state could not be verified this run (Exchange Online mailbox data is not available for this account). Before downgrading, check other holds and retention policies, and confirm the mailbox has no litigation hold, no auto-expanding archive and no archive of 50 GB or more, since $stdName260 supports none of these."
@@ -548,8 +554,9 @@
             $results.Add($rec2)
         }
 
-        # Purview Suite for Business add-on -- check if Purview features are actually deployed
-        if ($hasPurviewSuite) {
+        # Purview Suite for Business add-on -- check if Purview features are actually deployed. Not on an add-on 070 already puts forward for removal (an E5-class licence covers its
+        # service plan): its price is claimed there, so booking it here would claim it twice, and every other arm below asks about a removal that card already proposes.
+        if ($hasPurviewSuite -and -not (Test-SkuClaimedByPrior -PriorResults $priorResults -Tags @('DUPLICATE', 'DUPLICATE_REVIEW') -Sku 'M365_PURVIEW_SUITE_BUSINESS')) {
             $purviewPrice = Get-SkuMonthlyPrice 'M365_PURVIEW_SUITE_BUSINESS'
             $purviewAnnual = [math]::Round($purviewPrice * 12, 2)
             $compData = if ($tenant.ContainsKey('ComplianceData')) { $tenant.ComplianceData } else { $null }

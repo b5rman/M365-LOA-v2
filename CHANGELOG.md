@@ -6,7 +6,7 @@ Newest first. Every entry records what changed for the assessments a customer se
 Pester test count the change was gated on. The current release is summarised in
 [README.md](README.md#version); everything else lives here.
 
-### Unreleased -- The Office E3 to E1 downgrade is booked only when stored OneDrive data is shown to fit; a licensed account without the license right to keep its mailbox or OneDrive data gets a warning; four Exchange Online Plan 2 changes are held back for review where they would take away an account's only Exchange data loss prevention right
+### Unreleased -- The Office E3 to E1 downgrade is booked only when stored OneDrive data is shown to fit; a licensed account without the license right to keep its mailbox or OneDrive data gets a warning; four Exchange Online Plan 2 changes are held back for review where they would take away an account's only Exchange data loss prevention right; the background-sync card counts SharePoint shares and page visits as activity, and two cards stand down beside a duplicate-license removal
 
 - Amounts are EUR per year, retail excluding VAT, on synthetic data. No new permission. Only the Exchange data loss prevention check reads more than before (see its entry below).
 
@@ -81,6 +81,28 @@ Pester test count the change was gated on. The current release is summarised in
 - 285 no longer writes its card saying the account was found in no policy where an Exchange policy on All with sender restrictions covers, or may cover, that account, or where a narrowed policy on All for SharePoint, OneDrive, Teams or endpoints is on. Every 285 card books EUR 0, as before.
 
 - Not covered: removals of Office 365 E3 and other suites, and whole-account removals (for example the forwarding mailbox conversion in assessment 135 and the dormant or disabled account removals). The check follows the shape of one captured sample of test policies; any other shape is read as unknown, the same as an unchecked policy. Not tried against a live tenant.
+
+- Background-sync card (assessment 050). SharePoint files shared internally or externally, and SharePoint pages visited, now count as activity; before, only files viewed or edited did. An account with such SharePoint activity beside its OneDrive sync gets no background-sync card and no whole-license reclaim from it.
+
+- Synthetic example: a Microsoft 365 E3 account with 3 synced files, 75 SharePoint page visits and 8 shares had EUR 476.04 per year booked with a license-removal action. That claim and action are gone. The account's total is now EUR 38.88 per year, from the Teams unbundling assessment, the same as for the same account with files viewed.
+
+- Other assessments that stood aside because of the background-sync card can now apply to such an account, so a total that held only the zero-saving recent-sign-in review can now carry a saving.
+
+- Where no SharePoint count is above 0 and the SharePoint activity report holds no row for the account, or lacks an activity count column, the card's tier and figure stay as before. The card now says "0 recorded interactive" and "OneDrive files viewed/shared", and adds "SharePoint use could not be verified: the SharePoint activity report holds no row for this account." or "SharePoint use could not be verified: the SharePoint activity report lacks an activity count column."
+
+- Where no SharePoint count is above 0 and a count in the account's row is blank or cannot be read, the card is Tier 2, Review, EUR 0, with "SharePoint use could not be verified: an activity count in the SharePoint report row for this account could not be read." No remediation package acts on it, and the same holds for the two background-sync review cards that already booked EUR 0 (recent sign-in, and Microsoft 365 Apps usage not measured).
+
+- Where all four SharePoint counts are present and 0, the card and its figure are unchanged.
+
+- Teams unbundling (assessment 090) no longer proposes a no-Teams swap on a suite that duplicate coverage already puts forward for removal because another license on the account includes it. Before, both cards booked on that license. Synthetic example: with Microsoft 365 E5, E5 with Calling Minutes and Visio, the two cards booked EUR 825.96 on the EUR 732.48 Microsoft 365 E5; the swap card is gone. Where the first Teams suite on the account is the duplicate, no swap is proposed for the one that stays.
+
+- The Business Premium downgrade (assessment 260) is likewise not offered on a Business Premium license that duplicate coverage puts forward for removal, and its Purview Suite finding is not repeated where that coverage removes the Purview Suite itself. The findings about other add-ons still report.
+
+- With the Teams unbundling card gone from a removed suite, the legacy mail protocol assessment can apply to the account. Synthetic examples, legacy protocols only and no Teams use: Microsoft 365 E3 beside E5 totals EUR 1166.52 of EUR 1208.52, where it totalled EUR 592.20; Office 365 E1 beside E3 totals EUR 393.36, where it totalled EUR 364.80.
+
+- **Known limit (Exchange data loss prevention).** The legacy mail protocol assessment (130) can propose moving a suite to an Exchange Online plan, and the Office E3 to E1 downgrade (190, 255) is proposed, without asking about Exchange data loss prevention; assessment 130 asks only where the account holds a standalone Exchange Online Plan 2 license. Both raised totals in the previous bullet include such a move. The next release waits for the fix.
+
+- **Verified (background-sync card and duplicate-license stand-downs).** Tests: before the finding 37 change was merged in, the test suite in CI on this change passed (19,130 passed, 0 failed, 2 skipped of 19,132 across 111 containers), its analyzer check passed, and its seat sweep against 9532751 over 462,840 synthetic cases passed. With finding 37 merged in, the 36 test files that the merge and the two assessment changes touch passed locally (12,417 passed, 0 failed, 0 skipped), and the analyzer reported 0 errors. The full test suite and the seat sweep were not run locally on the merged state; they run as checks on the pull request. The new tests are in tests/BackgroundSyncSharePointUse.Tests.ps1 and tests/DoubleClaimPairs.Tests.ps1. Named mutants were caught by the tests. Not tried against a live tenant.
 
 ### v0.9.240 -- PowerShell 7.7 is required to run the LOA, and older versions stop with a message; an Exchange-only move is not booked over stored OneDrive data that no license that stays is shown to hold
 

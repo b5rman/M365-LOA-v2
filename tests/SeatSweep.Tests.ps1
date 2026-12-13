@@ -704,10 +704,10 @@ Describe 'SeatSweep.Grid.psd1 -- the default grid' {
         }
     }
     It 'covers the expanded Exchange review matrix without removing an existing axis' {
-        $script:grid.Shapes.Count | Should -Be 453 -Because '431 before the twenty-two Exchange data loss prevention shapes of audit finding 37; 418 before the thirteen shapes of audit finding 27 (six email-only and seven web-only seats on the 1 TB boundary and the unmeasured states); 411 before the seven OneDrive storage shapes of audit finding 26; 401 before the ten hold-evidence shapes of audit finding 01 (eDiscovery, exclusion and unresolved markers); 348 before Lane B (24 Intune evidence shapes), Lane D (12 licence-state shapes) and Lane C (10 governance evidence shapes); 394 before the four room shapes and the three guest shapes (two shared-mailbox, one without Exchange) of the room provider rule and the guest netting (2026-11-22)'
+        $script:grid.Shapes.Count | Should -Be 457 -Because '453 before the four SharePoint-row shapes of the background-sync seat (audit finding 30); 431 before the twenty-two Exchange data loss prevention shapes of audit finding 37; 418 before the thirteen shapes of audit finding 27 (six email-only and seven web-only seats on the 1 TB boundary and the unmeasured states); 411 before the seven OneDrive storage shapes of audit finding 26; 401 before the ten hold-evidence shapes of audit finding 01 (eDiscovery, exclusion and unresolved markers); 348 before Lane B (24 Intune evidence shapes), Lane D (12 licence-state shapes) and Lane C (10 governance evidence shapes); 394 before the four room shapes and the three guest shapes (two shared-mailbox, one without Exchange) of the room provider rule and the guest netting (2026-11-22)'
         $script:grid.Stacks.Count | Should -Be 268 -Because '266 before the two Exchange Online (Plan 2) stacks beside a licence that keeps the Exchange DLP right (audit finding 37); 265 before the Office 365 E1 + Office 365 F3 stack of audit finding 26; 245 before the two Teams Rooms stacks of 2026-11-21, 247 before the seven Teams Rooms follow-up stacks of 2026-11-22, 254 before the four stacks of the guest Teams Phone netting and the room provider rule, 258 before the two stacks of 085 beside a whole-account shared-mailbox route, 260 before the two stacks of 180 and 250 beside 070''s removal of the E5, 262 before the three stacks of 085''s consolidation beside 105''s Teams Phone swap (2026-11-23)'
         (@($script:grid.Families).Count * @($script:grid.PstnData).Count *
-            $script:grid.Shapes.Count * $script:grid.Stacks.Count) | Should -Be 485616
+            $script:grid.Shapes.Count * $script:grid.Stacks.Count) | Should -Be 489904
         $script:grid.Shapes.ContainsKey('exConfirmedArchiveAbsent') | Should -BeTrue
         @($script:grid.Shapes['exConfirmedArchiveAbsent']) | Should -Contain 'archiveConfirmedAbsent'
         $confirmedAbsent = $script:grid.Traits['archiveConfirmedAbsent']
@@ -4983,16 +4983,17 @@ Describe 'Invoke-SeatSweep.ps1 -- the default grid reaches 050''s Tier-1 BACKGRO
         $script:bsStacks = @('SPE_E3', 'SPE_E5', 'ENTERPRISEPACK', 'SPB')
         $script:bsDiff = & (Join-Path $script:toolsDir 'Invoke-SeatSweep.ps1') -BaselinePath $script:repoRoot -CandidatePath $script:repoRoot `
             -Families 'Enterprise' -PstnData $false `
-            -Shapes @('nonGuestOdSync', 'nonGuestOdSyncStale', 'nonGuestOdSyncStaleAlLaunch') -Stacks $script:bsStacks -OutputDirectory $script:bsOut -PassThru
+            -Shapes @('nonGuestOdSync', 'nonGuestOdSyncStale', 'nonGuestOdSyncStaleAlLaunch', 'nonGuestOdSyncStaleSpZero', 'nonGuestOdSyncStaleSpVisits',
+                'nonGuestOdSyncStaleSpUnread', 'nonGuestOdSyncSpVisits') -Stacks $script:bsStacks -OutputDirectory $script:bsOut -PassThru
         $script:bsRun = Get-Content (Join-Path $script:bsOut 'run-candidate.json') -Raw | ConvertFrom-Json
         function script:Get-BsSeat { param([string]$Shape, [string]$Stack) @($script:bsRun.seats | Where-Object { $_.shape -eq $Shape -and $_.stack -eq $Stack })[0] }
     }
     It 'sweeps clean: every seat present, no scenario error, the larger threshold applied to the stale-sign-in seats alone' {
         $script:bsDiff.invariants.verdict | Should -Be 'PASS'
-        $script:bsDiff.seatsCompared | Should -Be 12
+        $script:bsDiff.seatsCompared | Should -Be 28
         $script:bsDiff.seatsDiffering | Should -Be 0
         $script:bsRun.scenarioErrors | Should -Be 0
-        $script:bsRun.grid.tenantDataSeats | Should -Be 8 -Because 'two shapes x four stacks carry the seat''s own threshold; the 10-day control carries no tenant data'
+        $script:bsRun.grid.tenantDataSeats | Should -Be 20 -Because 'five stale-sign-in shapes x four stacks carry the seat''s own threshold; the two 10-day shapes carry no tenant data'
     }
     It 'books the abandoned-device claim at the whole AnnualCost, Tier 1, stamped with the licence it claims: <Stack>' -ForEach @(
         @{ Stack = 'SPE_E3' }
@@ -5020,6 +5021,47 @@ Describe 'Invoke-SeatSweep.ps1 -- the default grid reaches 050''s Tier-1 BACKGRO
         $rec[0].tier | Should -Be 2
         (ConvertTo-StableDecimal $rec[0].savings) | Should -Be 0
         $rec[0].confidence | Should -Be 'Review'
+    }
+    It 'books a measured-zero SharePoint row at the whole AnnualCost, as it books the seat with no SharePoint row, in different words (audit finding 30): <Stack>' -ForEach @(
+        @{ Stack = 'SPE_E3' }
+        @{ Stack = 'SPE_E5' }
+        @{ Stack = 'ENTERPRISEPACK' }
+        @{ Stack = 'SPB' }
+    ) {
+        $noRow = @((Get-BsSeat 'nonGuestOdSyncStale' $Stack).recs | Where-Object { $_.tag -eq 'BACKGROUND_SYNC' })[0]
+        $seat = Get-BsSeat 'nonGuestOdSyncStaleSpZero' $Stack
+        $rec = @($seat.recs | Where-Object { $_.tag -eq 'BACKGROUND_SYNC' })
+        $rec.Count | Should -Be 1
+        $rec[0].tier | Should -Be 1
+        (ConvertTo-StableDecimal $rec[0].savings) | Should -Be ((ConvertTo-StableDecimal $seat.annual))
+        (ConvertTo-StableDecimal $seat.rowSav) | Should -Be ((ConvertTo-StableDecimal $seat.annual))
+        $rec[0].textHash | Should -Not -BeNullOrEmpty
+        $rec[0].textHash | Should -Not -BeExactly $noRow.textHash -Because 'the seat with no SharePoint row says SharePoint use could not be verified; the measured zero does not'
+    }
+    It 'drops the reclaim and books no substitute no-activity removal where the SharePoint row shows visits and shares (audit finding 30): <Stack>' -ForEach @(
+        @{ Stack = 'SPE_E3' }
+        @{ Stack = 'SPE_E5' }
+        @{ Stack = 'ENTERPRISEPACK' }
+        @{ Stack = 'SPB' }
+    ) {
+        foreach ($shape in 'nonGuestOdSyncStaleSpVisits', 'nonGuestOdSyncSpVisits') {
+            $seat = Get-BsSeat $shape $Stack
+            $seat | Should -Not -BeNullOrEmpty -Because $shape
+            @($seat.recs | Where-Object { $_.tag -in 'BACKGROUND_SYNC', 'NO_ACTIVITY' }).Count | Should -Be 0 -Because "$shape on $Stack"
+            (ConvertTo-StableDecimal $seat.rowSav) | Should -BeLessThan ((ConvertTo-StableDecimal $seat.annual)) -Because "$shape on $Stack"
+        }
+    }
+    It 'claims nothing where a SharePoint count in the row cannot be read (audit finding 30): <Stack>' -ForEach @(
+        @{ Stack = 'SPE_E3' }
+        @{ Stack = 'SPE_E5' }
+        @{ Stack = 'ENTERPRISEPACK' }
+        @{ Stack = 'SPB' }
+    ) {
+        $rec = @((Get-BsSeat 'nonGuestOdSyncStaleSpUnread' $Stack).recs | Where-Object { $_.tag -eq 'BACKGROUND_SYNC' })
+        $rec.Count | Should -Be 1
+        $rec[0].tier | Should -Be 2
+        $rec[0].confidence | Should -Be 'Review'
+        (ConvertTo-StableDecimal $rec[0].savings) | Should -Be 0
     }
     It 'sweeps the unconfirmed audit-log twin exactly as the plain stale seat: stamping a launch no family is confirmed for moves no card (strict D1)' {
         foreach ($stack in $script:bsStacks) {
