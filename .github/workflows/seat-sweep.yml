@@ -10,12 +10,21 @@ name: Seat Sweep
 on:
   # No base-branch filter, as in pester.yml: a stacked pull request targets the branch below it, and is swept against it.
   pull_request:
-    # Only what the sweep reads: the scenarios, the modules and the catalogue files they price from, and the sweep's
-    # own code. A pull request that touches none of them cannot change a seat, and gets no sweep.
+    # Only what the sweep reads: the scenarios, the modules its worker loads (and the ones those import), the catalogue
+    # files they price from, and the sweep's own code. A pull request that touches none of them cannot change a seat,
+    # and gets no sweep. tests/CiChangeScope.Tests.ps1 derives the module and data lists from the worker and fails when
+    # one is missing or left over.
     paths:
       - 'scenarios/**'
-      - 'modules/**'
-      - 'data/**'
+      - 'modules/AuditLogCollection.psm1'
+      - 'modules/Classes.psm1'
+      - 'modules/Helpers.psm1'
+      - 'modules/OutputWriter.psm1'
+      - 'modules/PbiActivityCollection.psm1'
+      - 'modules/ScenarioEngine.psm1'
+      - 'modules/SkuInventory.psm1'
+      - 'data/M365SkuData.json'
+      - 'data/M365SkuPricing.csv'
       - 'tools/Invoke-SeatSweep.ps1'
       - 'tools/Invoke-SeatSweepGate.ps1'
       - 'tools/SeatSweep.*'

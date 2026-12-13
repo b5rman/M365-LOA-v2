@@ -851,11 +851,39 @@ Describe 'The seat-sweep workflow holds a money pull request to its sweep' {
         $script:uploadPin = [regex]::Match($pesterText, 'actions/upload-artifact@[0-9a-f]{40}').Value
     }
     It 'runs on a pull request that touches what the sweep reads: <Path>' -ForEach @(
-        @{ Path = 'scenarios/**' }, @{ Path = 'modules/**' }, @{ Path = 'data/**' }, @{ Path = 'tools/Invoke-SeatSweep.ps1' },
+        @{ Path = 'scenarios/**' }, @{ Path = 'tools/Invoke-SeatSweep.ps1' },
         @{ Path = 'tools/Invoke-SeatSweepGate.ps1' }, @{ Path = 'tools/SeatSweep.*' }, @{ Path = 'tests/ScenarioTagScanner.psm1' }, @{ Path = '.github/workflows/seat-sweep.yml' }
     ) {
         $script:ssCode | Should -Match '(?m)^  pull_request:'
         $script:ssCode.Contains("      - '$Path'") | Should -BeTrue -Because "$Path changes what a seat books or how it is compared"
+    }
+    It 'names every module the sweep worker loads, the ones those import, and no other' {
+        # A module left out of the list is swept by nobody: the pull request that changes it gets no sweep and stays green.
+        $queue = [System.Collections.Generic.Queue[string]]::new()
+        $workerCode = @(Get-Content -LiteralPath (Join-Path $script:repoRoot 'tools/SeatSweep.Worker.ps1') | Where-Object { $_ -notmatch '^\s*#' }) -join "`n"
+        foreach ($m in [regex]::Matches($workerCode, "Join-Path \`$Root 'modules\\(\w+)\.psm1'")) { $queue.Enqueue($m.Groups[1].Value) }
+        $loaded = [System.Collections.Generic.SortedSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+        while ($queue.Count -gt 0) {
+            $name = $queue.Dequeue()
+            if (-not $loaded.Add($name)) { continue }
+            foreach ($line in Get-Content -LiteralPath (Join-Path $script:repoRoot "modules/$name.psm1")) {
+                if ($line -match '^\s*using module\s+\.\\(\w+)\.psm1' -or $line -match '^\s*Import-Module\s+"\$PSScriptRoot\\(\w+)\.psm1"') { $queue.Enqueue($Matches[1]) }
+            }
+        }
+        $loaded.Count | Should -BeGreaterThan 4 -Because 'non-vacuity: the worker loads Classes, Helpers, ScenarioEngine and more'
+        $listed = @([regex]::Matches($script:ssCode, "(?m)^      - 'modules/([^']+)'") | ForEach-Object { $_.Groups[1].Value } | Sort-Object)
+        $listed | Should -Be @($loaded | ForEach-Object { "$_.psm1" } | Sort-Object)
+    }
+    It 'names every data file the worker and what it loads read, and no other' {
+        $files = @(Join-Path $script:repoRoot 'tools/SeatSweep.Worker.ps1') +
+            @([regex]::Matches($script:ssCode, "(?m)^      - 'modules/([^'*]+)'") | ForEach-Object { Join-Path $script:repoRoot "modules/$($_.Groups[1].Value)" }) +
+            @(Get-ChildItem -LiteralPath (Join-Path $script:repoRoot 'scenarios') -Filter *.ps1 | ForEach-Object FullName)
+        $code = @(Get-Content -LiteralPath $files | Where-Object { $_ -notmatch '^\s*#' }) -join "`n"
+        $read = @([regex]::Matches($code, "(?:data\\|')(M365Sku\w+\.(?:json|csv))'|data\\(\w[\w.-]*\.(?:json|csv))'") |
+                ForEach-Object { "$($_.Groups[1].Value)$($_.Groups[2].Value)" } | Sort-Object -Unique)
+        $read.Count | Should -BeGreaterThan 1 -Because 'non-vacuity: the catalogue and the price list are read'
+        $listed = @([regex]::Matches($script:ssCode, "(?m)^      - 'data/([^']+)'") | ForEach-Object { $_.Groups[1].Value } | Sort-Object)
+        $listed | Should -Be $read
     }
     It 'checks out the full history with the pinned checkout of the Pester workflow, and never a fork''s pull request' {
         $script:checkoutPin | Should -Not -BeNullOrEmpty -Because 'non-vacuity: pester.yml pins its checkout'
