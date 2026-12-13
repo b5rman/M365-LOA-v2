@@ -2303,6 +2303,33 @@ function Get-LoaExchangeDlpGate {
     }
 }
 
+function Test-LoaHoldsExchangeDlpRight {
+    <#
+    .SYNOPSIS
+        Whether any of these licences carries the Exchange data loss prevention right.
+    .DESCRIPTION
+        For a change that replaces suites, not only a standalone Plan 2: where none of the licences carries the
+        right there is nothing to lose and Get-LoaExchangeDlpGate is not asked. A licence carries it when the
+        catalogue marks its plan profile DlpEmailFiles, its bundle row names Exchange Online (Plan 2), or it is
+        Exchange Online Plan 2 itself or one of the two licences that can stay beside an Exchange plan.
+    #>
+    param(
+        [AllowEmptyCollection()][string[]]$Skus = @(),
+        [AllowNull()] $Tenant
+    )
+    $skuData = Get-LoaDlpValue -Source $Tenant -Name 'SkuData'
+    $bundles = Get-LoaDlpValue -Source $skuData -Name 'SuiteIncludes'
+    foreach ($raw in $Skus) {
+        $sku = ("$raw" -replace '[​﻿]', '').Trim()
+        if (-not $sku) { continue }
+        if ($sku -in 'EXCHANGEENTERPRISE', 'EXCHANGE_S_ENTERPRISE' -or $script:LoaExchangeDlpSurvivorSkus -contains $sku) { return $true }
+        $caps = Get-PlanCapabilities $sku
+        if ($caps -and $caps['DlpEmailFiles'] -eq $true) { return $true }
+        if ($bundles -and $bundles.ContainsKey($sku) -and $bundles[$sku] -contains 'EXCHANGE_S_ENTERPRISE') { return $true }
+    }
+    return $false
+}
+
 function Get-StandaloneEntraP1Note {
     <#
     .SYNOPSIS
@@ -12877,7 +12904,7 @@ Export-ModuleMember -Function @(
     'Add-LoaWorkloadDataDiagnostic',
     'Get-LoaWorkloadDataDiagnostic',
     'Get-ExoRetentionLicenseNote',
-    'ConvertFrom-LoaDlpSenderGroupEntry', 'Get-LoaExchangeDlpCover', 'Get-LoaExchangeDlpGate',
+    'ConvertFrom-LoaDlpSenderGroupEntry', 'Get-LoaExchangeDlpCover', 'Get-LoaExchangeDlpGate', 'Test-LoaHoldsExchangeDlpRight',
     'Get-LoaDlpAllScope', 'Get-LoaDlpPremiumAllScope', 'Test-LoaDlpAllMayReach', 'Get-LoaDlpLimitedPremiumNote',
     'Test-HasMailboxEvidence',
     'Get-DuplicateNameLookup',

@@ -132,6 +132,11 @@
         # findings below would book euros that replacement already counts. A whole-scenario
         # return, unlike the base-card-only gates further down. Savings-aware.
         if (Test-LegacyServiceReplacementBooked $priorResults) { return $null }
+        # Audit finding 37: a replacement 130 held back over the Exchange DLP right leaves this stack in place for that
+        # reason, and Business Premium -> Business Standard would remove the same right. The card stands down as it does
+        # beside a booked replacement.
+        if ($priorResults.ContainsKey('LEGACY_SERVICE') -and
+            @($priorResults['LEGACY_SERVICE'] | Where-Object { $_.Metadata -and $_.Metadata.ContainsKey('ExchangeDlpBlockedSkus') }).Count -gt 0) { return $null }
         # FORWARDING_MAILBOX (2026-10-05, the downgrades beside the forward-only reclaim): 135's Mail
         # Contact conversion frees this whole stack, Business Premium and its add-ons included, so the
         # downgrade and the add-on findings below would book euros the conversion already counts. A

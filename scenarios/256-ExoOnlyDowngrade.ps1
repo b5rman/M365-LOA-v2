@@ -394,6 +394,12 @@
             @($priorResults['E3_TO_E1'] | ForEach-Object { if ($_.Metadata -and $_.Metadata.ContainsKey('OneDriveFitBlockedSku')) { [string]$_.Metadata['OneDriveFitBlockedSku'] } })
         } else { @() }
         if ($e3ToE1StorageBlockedSkus256 -contains $userSuite) { return $null }
+        # Audit finding 37: an E3 to E1 card held back over the Exchange DLP right names its suite the same way. A standalone
+        # Exchange plan is that downgrade again, so this scenario stands down rather than book what the card held back.
+        $e3ToE1DlpBlockedSkus256 = if ($priorResults.ContainsKey('E3_TO_E1')) {
+            @($priorResults['E3_TO_E1'] | ForEach-Object { if ($_.Metadata -and $_.Metadata.ContainsKey('ExchangeDlpBlockedSkus')) { $_.Metadata['ExchangeDlpBlockedSkus'] } })
+        } else { @() }
+        if ($e3ToE1DlpBlockedSkus256 -contains $userSuite) { return $null }
         if ($audioConfClaimedSkus256 -contains $userSuite) { return $null }
         # BF-158 / BF-160, same placement rule and same reason: 090 and 085 each price ONE
         # licence and stamp it, so each claim is tested against the suite THIS scenario

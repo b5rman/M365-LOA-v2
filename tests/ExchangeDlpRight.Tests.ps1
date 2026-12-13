@@ -1485,3 +1485,166 @@ Describe 'The seat sweep grid reaches every Exchange DLP state it names' {
         $keys | Should -Contain 'EXCHANGEENTERPRISE+WACONEDRIVEENTERPRISE'
     }
 }
+
+# Card 130 suite follow-up (release gate): the Exchange DLP right also comes with a suite, not only with a
+# standalone Plan 2, and the E3 to E1 downgrade (190, 255) removes it.
+Describe 'A downgrade that removes a suite''s only Exchange DLP right' {
+    BeforeAll {
+        $script:s190 = $script:all | Where-Object Tag -eq 'ARBITRAGE'
+        $script:s255 = $script:all | Where-Object Tag -eq 'E3_TO_E1'
+        $script:tokens = @('ActivityData', 'EmailAppUsageData', 'M365AppUsageData', 'TeamsDeviceData', 'ActivationsData', 'PstnData')
+
+        function script:New-SuiteCtx([string[]]$Skus, [switch]$NotLegacy) {
+            $c = script:New-DlpCtx -Skus $Skus -Legacy:(-not $NotLegacy)
+            $c.ActiveUser = 'row'; $c.HasAnyActivity = $true; $c.UsesDesktop = $false
+            $c
+        }
+        function script:New-SuiteTenant($Data) {
+            $t = script:New-DlpTenant -Compliance $Data
+            $t.AvailableData = $script:tokens
+            $t.PstnCallProfile = @{}; $t.PstnDataComplete = $true; $t.PstnWindowDays = 90; $t.ReportPeriod = 'D90'
+            $t
+        }
+        function script:Get-SuiteChain([string[]]$Skus, $Data, $Ctx) {
+            if (-not $Ctx) { $Ctx = script:New-SuiteCtx $Skus }
+            $recs = @(Invoke-Scenarios $script:all $Ctx (script:New-SuiteTenant $Data))
+            @{ Recs = $recs; Row = (script:Get-DlpRow $Ctx $recs) }
+        }
+        function script:Get-Total($Chain) {
+            $Chain.Row.'Estimated Annual Savings (EUR)' | Should -Not -BeNullOrEmpty
+            ConvertTo-StableDecimal $Chain.Row.'Estimated Annual Savings (EUR)'
+        }
+        function script:Get-SuitePlan($Row) {
+            $csv = @(@($Row) | ConvertTo-Csv -NoTypeInformation | ConvertFrom-Csv)
+            Build-RemediationPlan -UserRows $csv -ActionData $script:actions -Config @{ HourlyRateEUR = [decimal]125 } -SkuData $script:sku
+        }
+        $script:unread = script:New-DlpData -Loaded $false -DlpLoaded $false -ReadState 'Failed'
+    }
+
+    It 'books <Clear> clear and <Held> where coverage is confirmed or unread, for <Name>' -ForEach @(
+        @{ Name = 'Microsoft 365 E3 + E5'; Skus = @('SPE_E3', 'SPE_E5'); Clear = 1166.52d; Held = 553.32d }
+        @{ Name = 'Office 365 E1 + E3'; Skus = @('STANDARDPACK', 'ENTERPRISEPACK'); Clear = 393.36d; Held = 104.40d }
+        @{ Name = 'Microsoft 365 E5 without Teams alone'; Skus = @('Microsoft_365_E5_(no_Teams)'); Clear = 597.00d; Held = 0d }
+        @{ Name = 'Microsoft 365 E3 without Teams alone'; Skus = @('Microsoft_365_E3_(no_Teams)'); Clear = 395.16d; Held = 0d }
+        @{ Name = 'E3 + E5 + SharePoint Online Plan 2'; Skus = @('SPE_E3', 'SPE_E5', 'SHAREPOINTENTERPRISE'); Clear = 1315.68d; Held = 702.48d }
+    ) {
+        script:Get-Total (script:Get-SuiteChain $Skus (script:New-DlpData)) | Should -Be $Clear
+        foreach ($data in @((script:New-CoveredData), $script:unread)) {
+            $blocked = script:Get-SuiteChain $Skus $data
+            script:Get-Total $blocked | Should -Be $Held
+            $legacy = @($blocked.Recs | Where-Object Tag -eq 'LEGACY_SERVICE')
+            $legacy.Count | Should -Be 1
+            $legacy[0].Savings | Should -Be 0
+            $legacy[0].Confidence | Should -Be 'Review'
+            $legacy[0].Metadata['RemediationIneligible'] | Should -BeTrue
+            $legacy[0].Text | Should -BeLike "*$($script:verify)*"
+            $legacy[0].Text | Should -Not -Match 'Potential savings'
+            @($blocked.Recs | Where-Object { $_.Tag -in 'E3_TO_E1', 'EXO_ONLY_DOWNGRADE' -and $_.Savings -gt 0 }).Count | Should -Be 0
+            $titles = @((script:Get-SuitePlan $blocked.Row).Actions | ForEach-Object { $_.Tag })
+            $titles | Should -Not -Contain 'LEGACY_SERVICE'
+            $titles | Should -Not -Contain 'E3_TO_E1'
+        }
+    }
+
+    It 'leaves a stack that never held the right alone: <Sku>' -ForEach @(
+        @{ Sku = 'STANDARDPACK' }
+        @{ Sku = 'O365_BUSINESS_PREMIUM' }
+    ) {
+        $clear = script:Get-SuiteChain @($Sku) (script:New-DlpData)
+        $covered = script:Get-SuiteChain @($Sku) (script:New-CoveredData)
+        script:Get-Total $clear | Should -BeGreaterThan 0
+        script:Get-Total $covered | Should -Be (script:Get-Total $clear)
+        @($covered.Recs | Where-Object { $_.Text -match 'data loss' }).Count | Should -Be 0
+    }
+
+    It 'holds an Office 365 E1 account whose only right is standalone SharePoint Online Plan 2' {
+        $covered = script:Get-SuiteChain @('STANDARDPACK', 'SHAREPOINTENTERPRISE') (script:New-CoveredData)
+        @($covered.Recs | Where-Object Tag -eq 'LEGACY_SERVICE')[0].Savings | Should -Be 0
+    }
+
+    It 'does not let 260 take the Business Premium move 130 held back' {
+        $clear = script:Get-SuiteChain @('SPB') (script:New-DlpData)
+        @($clear.Recs | Where-Object Tag -eq 'LEGACY_SERVICE')[0].Savings | Should -BeGreaterThan 0
+        $covered = script:Get-SuiteChain @('SPB') (script:New-CoveredData)
+        script:Get-Total $covered | Should -Be 0
+        @($covered.Recs | Where-Object Tag -eq 'BIZ_PREMIUM_WASTE').Count | Should -Be 0
+    }
+
+    Context '255, the E3 to E1 downgrade' {
+        BeforeAll {
+            function script:Get-255([string[]]$Skus, $Data, [string[]]$Tokens, [switch]$Cpc) {
+                $ctx = script:New-SuiteCtx $Skus -NotLegacy
+                if ($Cpc) { $ctx.HasCpcEnterprise = $true }
+                $t = script:New-SuiteTenant $Data
+                if ($Tokens) { $t.AvailableData = $Tokens }
+                @(script:Invoke-DlpScenario $script:s255 $ctx $t)
+            }
+        }
+        It 'books the <Sku> move on a complete empty read' -ForEach @(@{ Sku = 'SPE_E3' }, @{ Sku = 'ENTERPRISEPACK' }) {
+            $r = script:Get-255 @($Sku) (script:New-DlpData)
+            $r[0].Savings | Should -BeGreaterThan 0
+            $r[0].Text | Should -Not -Match 'data loss'
+            $r[0].Metadata.ContainsKey('ExchangeDlpBlockedSkus') | Should -BeFalse
+        }
+        It 'books nothing and quotes no saving for <Sku> under enforced cover' -ForEach @(@{ Sku = 'SPE_E3' }, @{ Sku = 'ENTERPRISEPACK' }) {
+            $r = script:Get-255 @($Sku) (script:New-CoveredData)
+            $r.Count | Should -Be 1
+            $r[0].Savings | Should -Be 0; $r[0].Confidence | Should -Be 'Review'
+            $r[0].Metadata['RemediationIneligible'] | Should -BeTrue
+            @($r[0].Metadata['ExchangeDlpBlockedSkus']) | Should -Be @($Sku)
+            $r[0].Metadata.ContainsKey('FlaggedSkus') | Should -BeFalse
+            $r[0].Text | Should -BeLikeExactly "*$($script:sCovered) $($script:verify)*"
+            $r[0].Text | Should -Not -Match 'Potential|/yr|freeing|netted out'
+        }
+        It 'keeps the booking and names a surviving SharePoint Online Plan 2' {
+            $r = script:Get-255 @('SPE_E3', 'SHAREPOINTENTERPRISE') (script:New-CoveredData)
+            $r[0].Savings | Should -BeGreaterThan 0
+            $r[0].Text | Should -BeLike '*stays on the account and carries the Exchange data loss prevention right*'
+            $r[0].Metadata.ContainsKey('RemediationIneligible') | Should -BeFalse
+        }
+        It 'marks the <Name> card too' -ForEach @(
+            @{ Name = 'apps-report-unmeasured'; Tokens = @('ActivityData', 'ActivationsData'); Cpc = $false }
+            @{ Name = 'Cloud PC'; Tokens = @('ActivityData', 'M365AppUsageData'); Cpc = $true }
+        ) {
+            $r = script:Get-255 @('SPE_E3') (script:New-CoveredData) -Tokens $Tokens -Cpc:$Cpc
+            $r[0].Savings | Should -Be 0
+            $r[0].Metadata['RemediationIneligible'] | Should -BeTrue
+            $r[0].Text | Should -BeLike "*$($script:verify)*"
+        }
+    }
+
+    Context '190, the Office 365 E3 to E1 arm' {
+        BeforeAll {
+            function script:Get-190($Data) {
+                $ctx = script:New-SuiteCtx @('ENTERPRISEPACK') -NotLegacy
+                $ctx.UsesWeb = $true; $ctx.M365App = [pscustomobject]@{ x = 1 }
+                $t = script:New-SuiteTenant $Data
+                $t.TenantFamily = 'Enterprise'
+                @(Invoke-Scenarios @($script:s190) $ctx $t) | Where-Object Tag -eq 'E3_TO_E1'
+            }
+        }
+        It 'books clear and holds under enforced cover' {
+            $clear = @(script:Get-190 (script:New-DlpData))
+            $clear[0].Savings | Should -BeGreaterThan 0
+            $held = @(script:Get-190 (script:New-CoveredData))
+            $held[0].Savings | Should -Be 0; $held[0].Confidence | Should -Be 'Review'
+            $held[0].Metadata['RemediationIneligible'] | Should -BeTrue
+            @($held[0].Metadata['ExchangeDlpBlockedSkus']) | Should -Be @('ENTERPRISEPACK')
+            $held[0].Text | Should -BeLikeExactly "*$($script:sCovered) $($script:verify)*"
+            $held[0].Text | Should -Not -Match 'Potential|/yr|would free'
+        }
+    }
+
+    It 'does not let 256 take the suite move 255 held back' {
+        $data = @((script:New-DlpData), (script:New-CoveredData))
+        $money = foreach ($d in $data) {
+            $ctx = script:New-SuiteCtx @('SPE_E3') -NotLegacy
+            $ctx.EmailTotal = 20; $ctx.EmailSend = 10; $ctx.EmailReceive = 10; $ctx.TeamsTotal = 0; $ctx.SPTotal = 0; $ctx.ODTotal = 0
+            $chain = script:Get-SuiteChain @('SPE_E3') $d $ctx
+            @($chain.Recs | Where-Object Tag -eq 'EXO_ONLY_DOWNGRADE').Count | Should -Be 0
+            script:Get-Total $chain
+        }
+        $money[0] | Should -BeGreaterThan 0
+        $money[1] | Should -Be 0
+    }
+}
