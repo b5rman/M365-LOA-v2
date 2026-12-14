@@ -1625,7 +1625,8 @@ Describe 'A downgrade that removes a suite''s only Exchange DLP right' {
         BeforeAll {
             function script:Get-271([string[]]$Skus, $Data) {
                 $ctx = script:New-SuiteCtx $Skus -NotLegacy
-                $ctx.LastSignIn = '2026-01-01'; $ctx.ActivatedPlatforms = ''
+                # A license older than the settling-in period, so an unblocked card is Medium.
+                $ctx.LastSignIn = '2026-01-01'; $ctx.ActivatedPlatforms = ''; $ctx.LastLicenseChange = '2025-01-01'
                 $recs = @(Invoke-Scenarios @($script:all | Where-Object Tag -eq 'NEVER_ACTIVATED') $ctx (script:New-SuiteTenant $Data))
                 @{ Ctx = $ctx; Recs = $recs; Card = $recs[0] }
             }
@@ -1651,6 +1652,7 @@ Describe 'A downgrade that removes a suite''s only Exchange DLP right' {
         It 'names the targets and stays packaged on a completed empty read' {
             $r = script:Get-271 @('SPE_E3') (script:New-DlpData)
             $r.Card.Text | Should -Match 'Right-size candidates'
+            $r.Card.Confidence | Should -Be 'Medium'
             $r.Card.Metadata.ContainsKey('RemediationIneligible') | Should -BeFalse
             @(script:Get-271Members $r).Count | Should -Be 1
         }
