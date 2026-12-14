@@ -83,6 +83,8 @@ BeforeAll {
             ReportPeriod = 'D90'; InactiveSignInDays = 30; MdoCoverageChecked = $true; BusinessFamilyProvisioned = 0; TenantFamily = 'Enterprise'
             UserDisabledPlansMap = @{}; UserLicenseOffTokensMap = @{ $Upn = $offMap }; CaDataLoaded = $true; ExoConnected = $true; ExoDataPopulated = $true
             Lookups = @{ Activations = @{} }
+            # A complete, empty DLP read: without one a move that removes the Exchange DLP right is held (audit finding 37).
+            ComplianceData = @{ Loaded = $true; DlpPoliciesLoaded = $true; DlpReadState = 'Complete'; DlpPolicies = @() }
         }
         if ($TenantExtra) { foreach ($key in $TenantExtra.Keys) { $tenant[$key] = $TenantExtra[$key] } }
         # -Only256: scenario 256 with no earlier card, for a stack whose second suite 070 would otherwise book for removal.

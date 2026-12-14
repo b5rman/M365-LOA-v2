@@ -2294,7 +2294,9 @@ function Get-LoaExchangeDlpGate {
         [Parameter(Mandatory)] $Ctx,
         [AllowNull()] $Tenant,
         [AllowNull()] $PriorResults,
-        [AllowEmptyCollection()][string[]]$RemovedSkus = @()
+        [AllowEmptyCollection()][string[]]$RemovedSkus = @(),
+        # What the closing check comes before: a card that removes the licence rather than downgrades it says so.
+        [string]$Before = 'downgrading'
     )
     # An Exchange Online policy has no mailbox to act on where there is shown to be none.
     if (Test-NoCloudMailbox -Ctx $Ctx) {
@@ -2341,7 +2343,7 @@ function Get-LoaExchangeDlpGate {
         $verbs = if ($survivors.Count -gt 1) { 'stay on the account and carry' } else { 'stays on the account and carries' }
         $sentences.Add("$names $verbs the Exchange data loss prevention right after this change.")
     } else {
-        $sentences.Add('Verify the remaining Exchange DLP licence before downgrading.')
+        $sentences.Add("Verify the remaining Exchange DLP licence before $Before.")
     }
     return @{
         Blocked   = ($survivors.Count -eq 0)
@@ -2385,6 +2387,32 @@ function Test-LoaHoldsExchangeDlpRight {
             -not ($names -and $names.ContainsKey($sku)) -and -not ($prices -and $prices.ContainsKey($sku))) { return $true }
     }
     return $false
+}
+
+function Get-LoaExchangeDlpMoveGate {
+    <#
+    .SYNOPSIS
+        Get-LoaExchangeDlpGate, asked only where a move takes the Exchange data loss prevention right away.
+    .DESCRIPTION
+        The before/after rule in one place: blocked only where a removed licence carries the right, no
+        destination licence does, and the gate blocks. TargetSkus is what the change buys or moves to; pass
+        fixed part numbers from a card's own target map, never a held or unknown one, because a part number
+        in no catalogue table counts as carrying the right. A licence that merely stays is the gate's
+        question (only SharePoint Online (Plan 2) and OneDrive for Business (Plan 2) count), not this one's.
+    #>
+    param(
+        [Parameter(Mandatory)] $Ctx,
+        [AllowNull()] $Tenant,
+        [AllowNull()] $PriorResults,
+        [AllowEmptyCollection()][string[]]$RemovedSkus = @(),
+        [AllowEmptyCollection()][string[]]$TargetSkus = @(),
+        [string]$Before = 'downgrading'
+    )
+    if (-not (Test-LoaHoldsExchangeDlpRight -Skus $RemovedSkus -Tenant $Tenant) -or
+        (Test-LoaHoldsExchangeDlpRight -Skus $TargetSkus -Tenant $Tenant)) {
+        return @{ Blocked = $false; State = 'NotAsked'; Survivors = [string[]]@(); Note = '' }
+    }
+    return Get-LoaExchangeDlpGate -Ctx $Ctx -Tenant $Tenant -PriorResults $PriorResults -RemovedSkus $RemovedSkus -Before $Before
 }
 
 function Get-StandaloneEntraP1Note {
@@ -12961,7 +12989,7 @@ Export-ModuleMember -Function @(
     'Add-LoaWorkloadDataDiagnostic',
     'Get-LoaWorkloadDataDiagnostic',
     'Get-ExoRetentionLicenseNote',
-    'ConvertFrom-LoaDlpSenderGroupEntry', 'Get-LoaExchangeDlpCover', 'Get-LoaExchangeDlpGate', 'Test-LoaHoldsExchangeDlpRight',
+    'ConvertFrom-LoaDlpSenderGroupEntry', 'Get-LoaExchangeDlpCover', 'Get-LoaExchangeDlpGate', 'Get-LoaExchangeDlpMoveGate', 'Test-LoaHoldsExchangeDlpRight',
     'Get-LoaDlpAllScope', 'Get-LoaDlpPremiumAllScope', 'Get-LoaDlpSimulationOnlyWorkload', 'Test-LoaDlpAllMayReach', 'Get-LoaDlpLimitedPremiumNote',
     'Test-HasMailboxEvidence',
     'Get-DuplicateNameLookup',

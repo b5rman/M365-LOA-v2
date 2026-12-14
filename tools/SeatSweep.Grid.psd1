@@ -34,8 +34,9 @@
 #
 # The grid started as the PR #255 review sweep (laneE-adv7, 16,168 seats), ported verbatim except
 # for two shape names (gNoMbxOd5g / gNoMbxCaOd5g, which the prototype called *BigOd* while
-# setting 5 GB), and has been extended since. CURRENT TOTAL: 489,904 seats
-# (457 shapes x 268 stacks x 2 families x 2 PstnData states) -- audit finding 30 (the background-sync seat's SharePoint activity row: three traits and four
+# setting 5 GB), and has been extended since. CURRENT TOTAL: 498,480 seats
+# (465 shapes x 268 stacks x 2 families x 2 PstnData states) -- audit finding 37, the remaining routes (eight clear and enforced-cover DLP shapes for scenarios 135, 256,
+# 260 and 080; no trait and no stack; 489,904 seats before it) -- audit finding 30 (the background-sync seat's SharePoint activity row: three traits and four
 # shapes, a measured zero, page visits and shares at the stale and at the recent sign-in, and an unreadable page count; no stack; 485,616 seats before it) -- audit finding 37 (the Exchange data loss prevention evidence: six traits, twenty-two shapes and the
 # stacks Exchange Online (Plan 2) beside SharePoint (Plan 2) and beside OneDrive for Business (Plan 2); 458,584 seats before it) -- audit finding 27(the Base seat's measured-zero OneDrive row, six storage traits and thirteen
 # shapes: six email-only seats and seven web-only seats on the 1 TB boundary and the unmeasured states; no stack; 444,752 seats before it) -- audit finding 26 (seven OneDrive storage traits on seven email-only shapes, and the stack
@@ -1906,6 +1907,17 @@
         gMbxDlpCovered                     = @('guest', 'dlpCovered')
         gMbxB2bDlpClear                    = @('guest', 'b2bInvited', 'dlpClear')
         gMbxB2bDlpCovered                  = @('guest', 'b2bInvited', 'dlpCovered')
+        # The routes closed after #455, each as a clear and an enforced-cover twin: the free Mail Contact conversion (135, the
+        # forward with no activity row and the dormant forward), the Exchange-only and Business Standard moves (256, 260) and the
+        # Frontline move (080). Without the clear twin these cards are only swept on a tenant that never read its DLP policies.
+        exForwardNoRowDlpClear             = @('emailNoRow', 'b2bFwd', 'dlpClear')
+        exForwardNoRowDlpCovered           = @('emailNoRow', 'b2bFwd', 'dlpCovered')
+        exForwardDormantDlpClear           = @('exchangeRows', 'b2bFwd', 'dormant', 'dlpClear')
+        exForwardDormantDlpCovered         = @('exchangeRows', 'b2bFwd', 'dormant', 'dlpCovered')
+        nonGuestEmailOnlyDlpClear          = @('emailOnly', 'dlpClear')
+        nonGuestEmailOnlyDlpCovered        = @('emailOnly', 'dlpCovered')
+        nonGuestF1FitDlpClear              = @('f1Fit', 'dlpClear')
+        nonGuestF1FitDlpCovered            = @('f1Fit', 'dlpCovered')
     }
 
     # -- stacks: held partnumbers per seat, in the prototype's order --

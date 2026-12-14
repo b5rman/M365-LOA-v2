@@ -152,6 +152,15 @@
         # rec the customer will reject. Internal -> Review, Savings 0, corrected action wording.
         $reclaimSavings = if ($isExternalFwd) { $ctx.AnnualCost } else { [decimal]0 }
         if (-not $isExternalFwd) { $recConfidence = 'Review' }
+
+        # Audit finding 37: the conversion removes the mailbox and every license, so no held license keeps the
+        # Exchange DLP right. Asked only for an external forward: an internal one is not proposed. Held, neither arm
+        # quotes a figure or offers the conversion, and no later card stands down on this one (it books 0).
+        $dlpGate135 = if ($isExternalFwd) {
+            Get-LoaExchangeDlpMoveGate -Ctx $ctx -Tenant $tenant -PriorResults $priorResults -RemovedSkus @($ctx.SkuList) -Before 'removing the license'
+        } else { @{ Blocked = $false; Note = '' } }
+        $dlpBlocked135 = [bool]$dlpGate135.Blocked
+        $dlpHeld135 = "A free Mail Contact would remove the mailbox and the license, so that conversion is not proposed while this is open.$($dlpGate135.Note)"
         $internalFwdClause = 'The target is another recipient inside your tenant, so the free Mail Contact conversion does not apply -- review whether this mailbox is still needed rather than treating it as a direct reclaim.'
 
         # BF-074: TeamsMeetingsOrganized is NOT one of TeamsTotal's four summands
@@ -247,6 +256,11 @@
                 $actionClause = "This account also shows $($evidenceClauses135 -join ' and '), which an interactive sign-in record does not capture. The license is serving more than the forwarding mailbox, so its full cost is not booked as reclaimable. $inUseAction135 Review whether the forwarding rule itself is still needed and whether the activity profile suggests right-sizing instead."
                 if ($legacyFired135 -and $isExternalFwd) { $actionClause = "$actionClause $legacyActivityCaveat135" }
             }
+            if ($dlpBlocked135) {
+                $actionClause = if ($dormantSavings135 -gt 0) { $dlpHeld135 } else { "$actionClause$($dlpGate135.Note)" }
+                $dormantSavings135 = [decimal]0
+                $dormantConfidence135 = 'Review'
+            }
             if ($legacyFired135) {
                 # The legacy-protocol use is itself evidence the mailbox does more than forward, so the
                 # "exists only to forward" sentence goes whatever the figure (an internal forward books 0
@@ -278,6 +292,7 @@
             # the earlier cards books nothing and stamps nothing. Helpers' claim helpers (-HoldSafe) read the
             # stamp for the later cards that stay actionable under the hold.
             if ($rec.Savings -gt 0 -and $ctx.IsLitigationHold) { $rec.Metadata['HoldBlocked'] = $true }
+            if ($dlpBlocked135) { $rec.Metadata['RemediationIneligible'] = $true; $rec.Metadata['ExchangeDlpBlockedSkus'] = [string[]]@($ctx.SkuList) }
             return $rec
         }
 
@@ -330,6 +345,11 @@
             } else {
                 'Converting to a free Mail Contact is an option.'
             }
+            if ($dlpBlocked135) {
+                $actionClause = if ($branchSavings -gt 0) { $dlpHeld135 } else { "$actionClause$($dlpGate135.Note)" }
+                $branchSavings = [decimal]0
+                $branchConfidence = 'Review'
+            }
             if ($legacyFired135 -and $branchSavings -gt 0) {
                 $increment135 = [math]::Max([decimal]0, [decimal]$branchSavings - $priorBooked135)
                 $actionClause = & $legacyForkClause135 'Converting to a free Mail Contact' ([decimal]$branchSavings) $priorBooked135 $increment135 $legacyReplacementBooked135 $priorCount135
@@ -374,6 +394,7 @@
             # the earlier cards books nothing and stamps nothing. Helpers' claim helpers (-HoldSafe) read the
             # stamp for the later cards that stay actionable under the hold.
             if ($rec.Savings -gt 0 -and $ctx.IsLitigationHold) { $rec.Metadata['HoldBlocked'] = $true }
+            if ($dlpBlocked135) { $rec.Metadata['RemediationIneligible'] = $true; $rec.Metadata['ExchangeDlpBlockedSkus'] = [string[]]@($ctx.SkuList) }
             return $rec
         }
 

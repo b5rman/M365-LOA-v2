@@ -210,6 +210,8 @@ BeforeAll {
         if ($CopilotUnmeasured) { $available = @($available | Where-Object { $_ -ne 'CopilotData' }) }
         $tenant = @{
             SkuData                   = $script:ksNaSku
+            # A complete, empty DLP read: without one a move that removes the Exchange DLP right is held (audit finding 37).
+            ComplianceData = @{ Loaded = $true; DlpPoliciesLoaded = $true; DlpReadState = 'Complete'; DlpPolicies = @() }
             AvailableData             = $available
             ReportPeriod              = 'D90'
             InactiveSignInDays        = $InactiveSignInDays

@@ -92,6 +92,8 @@ BeforeAll {
             $Families = @{ powerapps = (& $block); flow = (& $block); copilot = (& $block) }
         }
         $tenant = @{
+            # A complete, empty DLP read: without one a move that removes the Exchange DLP right is held (audit finding 37).
+            ComplianceData = @{ Loaded = $true; DlpPoliciesLoaded = $true; DlpReadState = 'Complete'; DlpPolicies = @() }
             AuditLogLoaded            = $Loaded
             AuditLogComplete          = $Complete
             AuditLogWindowDays        = $WindowDays
@@ -2499,6 +2501,8 @@ Describe 'Task 4 -- 125 and 095 name what the CONFIRMED audit log shows: 125 the
             $base = @{
                 SkuData = $script:t4Sku; AvailableData = $available; ReportPeriod = 'D90'; InactiveSignInDays = 30; MdoCoverageChecked = $true; BusinessFamilyProvisioned = 0
                 UserDisabledPlansMap = @{ $script:ciUpn = @() }; Lookups = @{ Activations = @{} }; ExoConnected = $true; ExoDataPopulated = $true
+                # A complete, empty DLP read: without one a move that removes the Exchange DLP right is held (audit finding 37).
+                ComplianceData = @{ Loaded = $true; DlpPoliciesLoaded = $true; DlpReadState = 'Complete'; DlpPolicies = @() }
             }
             foreach ($key in $Extra.Keys) { $base[$key] = $Extra[$key] }
             if ($NoAudit) { return $base }
@@ -2795,6 +2799,8 @@ Describe 'Task 4 -- D1: a confirmed agent AUTHORING event keeps the seat off Mic
             $base = @{
                 SkuData = $script:t4fSku; AvailableData = $available; ReportPeriod = 'D90'; InactiveSignInDays = 30; MdoCoverageChecked = $true; BusinessFamilyProvisioned = 0
                 UserDisabledPlansMap = @{ $script:ciUpn = @() }; Lookups = @{ Activations = @{} }; ExoConnected = (-not $ExoUnverified)
+                # A complete, empty DLP read, also on the -NoAudit tenant: without one the Frontline move is held (audit finding 37).
+                ComplianceData = @{ Loaded = $true; DlpPoliciesLoaded = $true; DlpReadState = 'Complete'; DlpPolicies = @() }
             }
             if (-not $ExoUnverified) { $base['ExoDataPopulated'] = $true }
             if ($NoAudit) { return $base }

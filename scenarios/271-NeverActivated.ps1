@@ -336,7 +336,7 @@
             @($priorResults['E3_TO_E1'] | Where-Object { $_.Metadata -and $_.Metadata.ContainsKey('OneDriveFitBlockedSku') }).Count -gt 0) { $naPriorTarget = $true }
         # Audit finding 37: a card held back over the Exchange DLP right is in the same position -- the generic closing would
         # name a plan without that right beside it.
-        foreach ($naDlpTag in @('E3_TO_E1', 'LEGACY_SERVICE')) {
+        foreach ($naDlpTag in @('E3_TO_E1', 'LEGACY_SERVICE', 'FORWARDING_MAILBOX', 'EXO_ONLY_DOWNGRADE', 'BIZ_PREMIUM_WASTE')) {
             if (-not $naPriorTarget -and $priorResults.ContainsKey($naDlpTag) -and
                 @($priorResults[$naDlpTag] | Where-Object { $_.Metadata -and $_.Metadata.ContainsKey('ExchangeDlpBlockedSkus') }).Count -gt 0) { $naPriorTarget = $true }
         }

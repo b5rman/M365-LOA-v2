@@ -6503,6 +6503,8 @@ Describe 'Build-ExecutiveSummary -- the Intune app-protection leg of the 256 car
                 AvailableData = @('SignInData', 'ActivityData', 'ActivationsData', 'CopilotData', 'M365AppUsageData', 'EmailAppUsageData', 'TeamsDeviceData')
                 ReportPeriod = 'D90'; InactiveSignInDays = 30; MdoCoverageChecked = $true; BusinessFamilyProvisioned = 0
                 UserDisabledPlansMap = @{}; Lookups = @{ Activations = @{} }
+                # A complete, empty DLP read: without one a move that removes the Exchange DLP right is held (audit finding 37).
+                ComplianceData = @{ Loaded = $true; DlpPoliciesLoaded = $true; DlpReadState = 'Complete'; DlpPolicies = @() }
             }
             if ($Evidence) { $tenant.IntuneAppProtection = New-LbtEvidence -Shape $Evidence -Upn $Upn }
             $recs = @(Invoke-Scenarios -Scenarios @($script:lbtScenarios | Where-Object { $_.Tag -eq 'EXO_ONLY_DOWNGRADE' }) -Context $ctx -TenantContext $tenant)

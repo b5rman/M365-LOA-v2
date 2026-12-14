@@ -144,6 +144,8 @@ BeforeAll {
         }
         $tenant.AvailableData = @($tenant.AvailableData | Where-Object { $_ -notin $DropToken })
         $tenant.SkuData = $script:khSkuData; $tenant.TenantFamily = 'Enterprise'
+        # A complete, empty DLP read: without one a move that removes the Exchange DLP right is held (audit finding 37).
+        $tenant.ComplianceData = @{ Loaded = $true; DlpPoliciesLoaded = $true; DlpReadState = 'Complete'; DlpPolicies = @() }
         $tenant.Lookups = @{ Activations = @{} }
         # Both maps are always present in the inventory's output (empty for a user with nothing switched off).
         $tenant.UserDisabledPlansMap = @{}; $tenant.UserLicenseOffTokensMap = @{}

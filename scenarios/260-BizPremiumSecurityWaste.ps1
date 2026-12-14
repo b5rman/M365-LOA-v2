@@ -211,6 +211,10 @@
         # makes $delta equal $premPrice, so the card would book the ENTIRE Business Premium
         # cost as a saving. Every variant target is priced today, so this is defensive.
         $stdName260 = Resolve-SkuFriendlyName $stdSku260
+        # Audit finding 37: Business Standard carries no Exchange DLP right, so the downgrade removes the one Business
+        # Premium supplies unless a license that stays keeps it. Held, the base card quotes no figure.
+        $dlpGate260 = Get-LoaExchangeDlpMoveGate -Ctx $ctx -Tenant $tenant -PriorResults $priorResults -RemovedSkus @($userBizPrem) -TargetSkus @($stdSku260)
+        $dlpBlocked260 = [bool]$dlpGate260.Blocked
         # Never on a mailbox that needs Business Premium's archiving: this card suggests the very
         # downgrade the hold and archive check above rules out. Such a seat falls through to the
         # base card's gate below, which drops the downgrade and keeps the add-on findings.
@@ -218,6 +222,11 @@
             $rec = [Recommendation]::new()
             $rec.Text = "Holds $(Resolve-SkuFriendlyName $userBizPrem) ($([char]0x20AC)$($premPrice.ToString('N2', [cultureinfo]::InvariantCulture))/mo) which includes Intune, Defender for Business, Entra ID P1, and Defender for Office 365 (MDO P1). No managed devices were found. A downgrade to $stdName260 may be worth considering, but that edition is not in the current price catalogue, so the saving could not be quantified. Review once current pricing is confirmed."
             $rec.Savings = 0; $rec.Confidence = 'Review'; $rec.Tier = 2
+            if ($dlpBlocked260) {
+                $rec.Text = "Holds $(Resolve-SkuFriendlyName $userBizPrem) and no managed devices were found. A downgrade to $stdName260 is not proposed while the Exchange data loss prevention right is open.$($dlpGate260.Note)"
+                $rec.Metadata['RemediationIneligible'] = $true
+                $rec.Metadata['ExchangeDlpBlockedSkus'] = [string[]]@($userBizPrem)
+            }
             return $rec
         }
         $delta = $premPrice - $stdPrice
@@ -379,6 +388,10 @@
         $complianceNote = if ($compAddonMeasured260 -gt 0) {
             " This user appears to depend on $($netInfoMeasured260.DepParts -join ' and '), which $stdName260 does not include; the replacement add-on cost ($([char]0x20AC)$($compAddonMeasured260.ToString('N2', [cultureinfo]::InvariantCulture))/mo) has been netted out of $nettedOutOf260."
         } else { "" }
+        # A held card prints no figure, so nothing was netted out of one.
+        if ($dlpBlocked260 -and $complianceNote) {
+            $complianceNote = " This user appears to depend on $($netInfoMeasured260.DepParts -join ' and '), which $stdName260 does not include, so a replacement add-on would be needed to keep that."
+        }
         # Derived from the amount ACTUALLY netted, never from the branch alone (256's rule, and
         # 050's BF-102 / 080's BF-135 narration rule verbatim): an unpriced ATP_ENTERPRISE row
         # moves no money, and narrating a precaution that changed no figure is the same class of
@@ -388,6 +401,9 @@
         $mdoPrecautionNote260 = if ($mdoPrecautionAmount260 -gt 0) {
             " Defender for Office 365 policy coverage could not be evaluated this run, so the MDO P1 replacement cost ($([char]0x20AC)$($mdoPrecautionAmount260.ToString('N2', [cultureinfo]::InvariantCulture))/mo) has been netted out as a precaution rather than on confirmed coverage."
         } else { "" }
+        if ($dlpBlocked260 -and $mdoPrecautionNote260) {
+            $mdoPrecautionNote260 = " Defender for Office 365 policy coverage could not be evaluated this run, so whether a replacement MDO P1 add-on is needed is open."
+        }
 
         # BF-162: when a co-held licence is what released a netting, say so. Without this the
         # card states the dependency ("a tenant-wide Conditional Access policy applies to this
@@ -427,6 +443,10 @@
             # consequence carries it.
             " Note: the co-held $($spbBaseDependents -join ' and ') $spbReqVerb the Business Premium base license and cannot remain on $stdName260, so decide whether to remove or replace $spbAddonRef before this downgrade."
         } else { "" }
+        # Held over the DLP right, there is no downgrade to decide the add-ons for.
+        if ($dlpBlocked260 -and $spbBaseNote) {
+            $spbBaseNote = " Note: the co-held $($spbBaseDependents -join ' and ') $spbReqVerb the Business Premium base license and cannot remain on $stdName260."
+        }
 
         $results = [System.Collections.Generic.List[Recommendation]]::new()
 
@@ -514,12 +534,15 @@
             #   UNKNOWN: Savings 0 at Review, no deduction on a guess, the pre-leg figure only as a comparison, and the reason named; a licence that
             #            keeps Intune leaves the route's own result standing (UnknownSurvivor).
             # THE ZERO-FORK RULE: the figure is decided HERE, before the sentence that quotes it, so the voice and the booking agree.
-            $mamNote260 = Get-IntuneAppProtectionSentence -Leg $mamLeg260 -TargetName $stdName260
+            # Held over the DLP right, a netted Intune leg reads its figure-free form (255's idiom).
+            $mamLegShown260 = $mamLeg260
+            if ($dlpBlocked260 -and $mamLeg260.Kind -eq 'Netted') { $mamLegShown260 = $mamLeg260.Clone(); $mamLegShown260.Kind = 'NeedsPlan1' }
+            $mamNote260 = Get-IntuneAppProtectionSentence -Leg $mamLegShown260 -TargetName $stdName260
             $mamWithhold260 = [bool]$mamLeg260.Withhold
             $quotedAnnual260 = $netAnnualSave
             if ($mamLeg260.Kind -eq 'Netted') { $quotedAnnual260 = [decimal]$mamLeg260.NetAnnual }
             elseif ($mamNoFigure260) { $quotedAnnual260 = [decimal]0 }
-            $moneyLine260 = if ($mamNoFigure260) {
+            $moneyLine260 = if ($mamNoFigure260 -or $dlpBlocked260) {
                 ""
             } elseif ($mamWithhold260 -and -not $archiveHedged260) {
                 # Unknown on a card that would book: it books nothing, and its figure is the comparison sentence (no label the euro badge matches).
@@ -531,8 +554,17 @@
             } else {
                 " Potential annual savings: $([char]0x20AC)$($quotedAnnual260.ToString('N2', [cultureinfo]::InvariantCulture))"
             }
+            $moveLine260 = if ($dlpBlocked260) {
+                " $stdName260 carries no Exchange data loss prevention right, so the downgrade is not proposed while this is open.$($dlpGate260.Note)"
+            } else { " If the security and device management features are not planned, $stdName260 may provide sufficient functionality." }
+            # A booked card names the license that keeps the right; a held one has said why above.
+            $dlpKept260 = if ($dlpBlocked260) { '' } else { $dlpGate260.Note }
             $rec = [Recommendation]::new()
-            $rec.Text = "Holds $(Resolve-SkuFriendlyName $userBizPrem) ($([char]0x20AC)$($premPrice.ToString('N2', [cultureinfo]::InvariantCulture))/mo) which includes Intune, Defender for Business, Entra ID P1, and Defender for Office 365 (MDO P1). No managed devices were found.$caStatusNote$mamNote260 If the security and device management features are not planned, $stdName260 may provide sufficient functionality.$complianceNote$mdoPrecautionNote260$survivorNote260$spbBaseNote$archiveNote260$moneyLine260"
+            $rec.Text = "Holds $(Resolve-SkuFriendlyName $userBizPrem) ($([char]0x20AC)$($premPrice.ToString('N2', [cultureinfo]::InvariantCulture))/mo) which includes Intune, Defender for Business, Entra ID P1, and Defender for Office 365 (MDO P1). No managed devices were found.$caStatusNote$mamNote260$moveLine260$complianceNote$mdoPrecautionNote260$survivorNote260$spbBaseNote$archiveNote260$dlpKept260$moneyLine260"
+            if ($dlpBlocked260) {
+                $rec.Metadata['RemediationIneligible'] = $true
+                $rec.Metadata['ExchangeDlpBlockedSkus'] = [string[]]@($userBizPrem)
+            }
             # Batch 2 judgment call (flagged in the PR body): a downgrade that would break a
             # co-held add-on's licensing prerequisite needs a human decision on the pair.
             # BF-140: this reads the TOTAL amount on purpose, so a precautionary netting demotes
@@ -543,8 +575,8 @@
             # Lane B (B2): an Intune Plan 1 deduction, a policy whose reach to this account is open, and an UNKNOWN read are each evidence of less strength
             # than the figure alone, so the card is at Review ($mamLeg260.Review covers the first two); the quoted figure is the net after the deduction,
             # and a withheld or fully consumed saving books nothing.
-            $rec.Savings = if ($archiveHedged260 -or $mamWithhold260 -or $mamNoFigure260) { 0 } else { $quotedAnnual260 }
-            $rec.Confidence = if ($archiveHedged260 -or $compAddon -gt 0 -or $spbBaseDependents.Count -gt 0 -or $mamLeg260.Review -or $mamWithhold260) { 'Review' } else { 'Medium' }
+            $rec.Savings = if ($archiveHedged260 -or $mamWithhold260 -or $mamNoFigure260 -or $dlpBlocked260) { 0 } else { $quotedAnnual260 }
+            $rec.Confidence = if ($archiveHedged260 -or $compAddon -gt 0 -or $spbBaseDependents.Count -gt 0 -or $mamLeg260.Review -or $mamWithhold260 -or $dlpBlocked260) { 'Review' } else { 'Medium' }
             $rec.Tier = 2
             $results.Add($rec)
         }
