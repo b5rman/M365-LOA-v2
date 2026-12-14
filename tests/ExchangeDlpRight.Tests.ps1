@@ -1525,6 +1525,9 @@ Describe 'A downgrade that removes a suite''s only Exchange DLP right' {
         @{ Name = 'Microsoft 365 E3 + E5'; Skus = @('SPE_E3', 'SPE_E5'); Clear = 1166.52d; Held = 553.32d; HeldTags = 'DUPLICATE,E5_VOICE'; Packaged = 'DUPLICATE' }
         @{ Name = 'Office 365 E1 + E3'; Skus = @('STANDARDPACK', 'ENTERPRISEPACK'); Clear = 393.36d; Held = 104.40d; HeldTags = 'DUPLICATE'; Packaged = 'DUPLICATE' }
         @{ Name = 'Microsoft 365 E5 without Teams alone'; Skus = @('Microsoft_365_E5_(no_Teams)'); Clear = 597.00d; Held = 0d; HeldTags = ''; Packaged = 'LEGACY_SERVICE' }
+        @{ Name = 'Microsoft 365 E7 alone'; Skus = @('MICROSOFT_365_E7'); Clear = 1061.04d; Held = 0d; HeldTags = ''; Packaged = 'LEGACY_SERVICE' }
+        @{ Name = 'Microsoft 365 E3 unattended alone'; Skus = @('SPE_E3_RPA1'); Clear = 966.00d; Held = 0d; HeldTags = ''; Packaged = 'LEGACY_SERVICE' }
+        @{ Name = 'Office 365 E4 alone'; Skus = @('ENTERPRISEWITHSCAL'); Clear = 234.00d; Held = 0d; HeldTags = ''; Packaged = 'LEGACY_SERVICE' }
         @{ Name = 'Microsoft 365 E3 without Teams alone'; Skus = @('Microsoft_365_E3_(no_Teams)'); Clear = 395.16d; Held = 0d; HeldTags = ''; Packaged = 'LEGACY_SERVICE' }
         @{ Name = 'E3 + E5 + SharePoint Online Plan 2'; Skus = @('SPE_E3', 'SPE_E5', 'SHAREPOINTENTERPRISE'); Clear = 1315.68d; Held = 702.48d; HeldTags = 'DUPLICATE,E5_VOICE'; Packaged = 'DUPLICATE' }
     ) {
@@ -1819,7 +1822,8 @@ Describe 'Test-LoaHoldsExchangeDlpRight reads each way a licence carries the rig
         @{ Why = 'Exchange Online (Plan 1)'; Sku = 'EXCHANGESTANDARD'; Expected = $false }
         @{ Why = 'a bundle row without the right'; Sku = 'SYNTHETIC_PLAIN'; Expected = $false }
     ) {
-        $data = @{ SuiteIncludes = @{ SYNTHETIC_SUITE = @('EXCHANGEENTERPRISE'); SYNTHETIC_PLANROW = @('EXCHANGE_S_ENTERPRISE'); SYNTHETIC_PLAIN = @('EXCHANGESTANDARD') } }
+        $data = @{ SuiteIncludes = @{ SYNTHETIC_SUITE = @('EXCHANGEENTERPRISE'); SYNTHETIC_PLANROW = @('EXCHANGE_S_ENTERPRISE'); SYNTHETIC_PLAIN = @('EXCHANGESTANDARD') }
+            FriendlyNames = $script:sku.FriendlyNames; MonthlyPrices = $script:sku.MonthlyPrices }
         Test-LoaHoldsExchangeDlpRight -Skus @($Sku) -Tenant @{ SkuData = $data } | Should -Be $Expected
     }
     It 'reads every catalogue bundle row that names Exchange Online (Plan 2) as carrying the right, profile or not' {
@@ -1829,6 +1833,44 @@ Describe 'Test-LoaHoldsExchangeDlpRight reads each way a licence carries the rig
             $data = @{ SuiteIncludes = @{ SYNTHETIC_SUITE = @($script:sku.SuiteIncludes[$row]) } }
             Test-LoaHoldsExchangeDlpRight -Skus @('SYNTHETIC_SUITE') -Tenant @{ SkuData = $data } | Should -BeTrue -Because $row
         }
+    }
+    It 'holds a part number the catalogue does not know at all' {
+        $tenant = @{ SkuData = $script:sku }
+        Test-LoaHoldsExchangeDlpRight -Skus @('MICROSOFT_365_E7_(no_Teams)') -Tenant $tenant | Should -BeTrue
+        Test-LoaHoldsExchangeDlpRight -Skus @('SYNTHETIC_UNLISTED') -Tenant $tenant | Should -BeTrue
+    }
+    It 'does not ask over an add-on the catalogue knows by name or price only: <Sku>' -ForEach @(
+        @{ Sku = 'VISIOCLIENT' }
+        @{ Sku = 'Microsoft_365_Copilot' }
+        @{ Sku = 'EXCHANGEARCHIVE_ADDON' }
+        @{ Sku = 'CPC_E_2C_4GB_64GB' }
+    ) {
+        Test-LoaHoldsExchangeDlpRight -Skus @($Sku) -Tenant @{ SkuData = $script:sku } | Should -BeFalse
+    }
+    # The gap that let Microsoft 365 E7 through: a licence with a price or a name and no plan data read as "no right".
+    It 'answers for every catalogued licence that is named like a plan with the right and has no plan data' {
+        $noRight = @(
+            'CMPA_addon', 'CMPA_addon_GCC', 'Compliance_Program_for_Microsoft_Cloud', 'COMPLIANCE_AUDIT_10YEAR', 'M365_COMPLIANCE_AUDIT_10YEAR'
+            'EQUIVIO_ANALYTICS', 'EQUIVIO_ANALYTICS_GOV', 'LITEPACK_P2', 'E3_VDA_only', 'EMSPREMIUM_GOV', 'EMS_EDU_FACULTY', 'EMS_GOV', 'Microsoft_365_E3_Extra_Features'
+            'WIN10_ENT_A3_FAC', 'WIN10_ENT_A3_STU', 'WIN10_ENT_A5_FAC', 'WIN10_PRO_ENT_SUB', 'WIN10_VDA_E3', 'WIN10_VDA_E5', 'WIN_ENT_E5', 'WINE5_GCC_COMPAT'
+        )
+        $data = $script:sku
+        $known = @($data.FriendlyNames.Keys) + @($data.MonthlyPrices.Keys) | Sort-Object -Unique
+        $checked = 0
+        foreach ($part in $known) {
+            $name = "$($data.FriendlyNames[$part])"
+            $likely = $name -match '\b(E3|E4|E5|E7|A3|A5|A7|G3|G5|G7)\b|Business Premium|Exchange Online \(Plan 2\)|Purview|Compliance' -or
+                $part -match '(^|_)(E[3457]|A[357]|G[357])(_|$)'
+            if (-not $likely -or (Get-PlanCapabilities $part) -or $data.SuiteIncludes.ContainsKey($part)) { continue }
+            $checked++
+            Test-LoaHoldsExchangeDlpRight -Skus @($part) -Tenant @{ SkuData = $data } | Should -Be ($noRight -notcontains $part) -Because "$part ($name)"
+        }
+        $checked | Should -BeGreaterThan 40
+        # A part number on the reviewed list that left the catalogue would pass as unknown and hide nothing: it must still exist.
+        @($noRight | Where-Object { $known -notcontains $_ }).Count | Should -Be 0
+    }
+    It 'answers true for F5 Security and Compliance under its older part number, whose plan data omits the right' {
+        Test-LoaHoldsExchangeDlpRight -Skus @('M365_SECURITY_COMPLIANCE_FOR_FLW') -Tenant @{ SkuData = $script:sku } | Should -BeTrue
     }
     It 'answers false for no licence at all' {
         Test-LoaHoldsExchangeDlpRight -Skus @() -Tenant @{ SkuData = @{ SuiteIncludes = @{} } } | Should -BeFalse

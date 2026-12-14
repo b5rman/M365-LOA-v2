@@ -1979,6 +1979,24 @@ function Get-ExoRetentionLicenseNote {
 # beside an Exchange plan. Owner decision for finding 37: these two only.
 $script:LoaExchangeDlpSurvivorSkus = @('SHAREPOINTENTERPRISE', 'WACONEDRIVEENTERPRISE')
 
+# Licences that carry the right and whose catalogue entry does not say so: most have a price or a name only, and the F5
+# Security and Compliance part number has plan data without it. Source: Microsoft's subscription suites table (it lists
+# Exchange Online Plan 2 and Purview DLP under E3, E5 and E7, A3, A5 and A7, G3, G5 and G7) and the Purview service
+# description (read 2026-12-14). Office 365 E4 and the unattended, developer and hub editions are on neither page: they
+# are held as the plans they are editions of, because holding books nothing unsupported.
+$script:LoaExchangeDlpUncataloguedCarrierSkus = @(
+    'MICROSOFT_365_E7'
+    'SPE_E3_RPA1', 'SPE_E3_USGOV_DOD', 'SPE_E3_USGOV_GCCHIGH', 'SPE_E5_USGOV_GCCHIGH', 'Microsoft_365_E3', 'Microsoft_365_E5'
+    'M365_G3_GOV', 'M365_G3_RPA1_GOV', 'M365_G5_GCC', 'M365_G5_GOV'
+    'M365EDU_A3_STUUSEBNFT', 'M365EDU_A3_STUUSEBNFT_RPA1', 'M365EDU_A5_NOPSTNCONF_STUUSEBNFT'
+    'M365_A5_SUITE_COMPONENTS_FACULTY', 'Microsoft 365 A3 Suite features for faculty'
+    'DEVELOPERPACK', 'ENTERPRISEWITHSCAL', 'ENTERPRISEPACKPLUS_FACULTY', 'ENTERPRISEPACKPLUS_STUDENT'
+    'ENTERPRISEPACKWITHOUTPROPLUS_GOV', 'ENTERPRISEPACK_GOV', 'ENTERPRISEPREMIUM_FACULTY', 'ENTERPRISEPREMIUM_GOV'
+    'ENTERPRISEPREMIUM_NOPBIPBX_GOV', 'ENTERPRISEPREMIUM_NOPSTNCONF_NOPBI_GOV', 'ENTERPRISEPREMIUM_STUDENT'
+    'EXCHANGEENTERPRISE_FACULTY', 'EXCHANGEENTERPRISE_GOV', 'EOP_ENTERPRISE_PREMIUM'
+    'SPE_F5_COMP_AR_D_USGOV_DOD', 'SPE_F5_COMP_AR_USGOV_GCCHIGH', 'SPE_F5_COMP_GCC', 'M365_SECURITY_COMPLIANCE_FOR_FLW'
+)
+
 function ConvertFrom-LoaDlpSenderGroupEntry {
     <#
     .SYNOPSIS
@@ -2338,8 +2356,10 @@ function Test-LoaHoldsExchangeDlpRight {
     .DESCRIPTION
         For a change that replaces suites, not only a standalone Plan 2: where none of the licences carries the
         right there is nothing to lose and Get-LoaExchangeDlpGate is not asked. A licence carries it when the
-        catalogue marks its plan profile DlpEmailFiles, its bundle row names Exchange Online (Plan 2), or it is
-        Exchange Online Plan 2 itself or one of the two licences that can stay beside an Exchange plan.
+        catalogue marks its plan profile DlpEmailFiles, its bundle row names Exchange Online (Plan 2), it is
+        Exchange Online Plan 2 itself or one of the two licences that can stay beside an Exchange plan, or it is
+        on the list of carriers the catalogue has no such data for. A part number the catalogue does not know at
+        all answers yes: missing data is never read as "no right".
     #>
     param(
         [AllowEmptyCollection()][string[]]$Skus = @(),
@@ -2347,15 +2367,20 @@ function Test-LoaHoldsExchangeDlpRight {
     )
     $skuData = Get-LoaDlpValue -Source $Tenant -Name 'SkuData'
     $bundles = Get-LoaDlpValue -Source $skuData -Name 'SuiteIncludes'
+    $names = Get-LoaDlpValue -Source $skuData -Name 'FriendlyNames'
+    $prices = Get-LoaDlpValue -Source $skuData -Name 'MonthlyPrices'
     foreach ($raw in $Skus) {
         $sku = ("$raw" -replace '[\u200B\uFEFF]', '').Trim()
         if (-not $sku) { continue }
         if ($sku -in 'EXCHANGEENTERPRISE', 'EXCHANGE_S_ENTERPRISE' -or $script:LoaExchangeDlpSurvivorSkus -contains $sku) { return $true }
+        if ($script:LoaExchangeDlpUncataloguedCarrierSkus -contains $sku) { return $true }
         $caps = Get-PlanCapabilities $sku
         if ($caps -and $caps['DlpEmailFiles'] -eq $true) { return $true }
         # A bundle row names Exchange Online (Plan 2) by its part number; the service plan name is accepted too.
         if ($bundles -and $bundles.ContainsKey($sku) -and
             ($bundles[$sku] -contains 'EXCHANGEENTERPRISE' -or $bundles[$sku] -contains 'EXCHANGE_S_ENTERPRISE')) { return $true }
+        if (-not $caps -and -not ($bundles -and $bundles.ContainsKey($sku)) -and
+            -not ($names -and $names.ContainsKey($sku)) -and -not ($prices -and $prices.ContainsKey($sku))) { return $true }
     }
     return $false
 }
