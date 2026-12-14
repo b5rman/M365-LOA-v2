@@ -382,8 +382,14 @@
         }
         $tradeoffNote = if ($tradeoffSentences.Count -gt 0) { ' ' + ($tradeoffSentences -join ' ') } else { '' }
 
+        # Audit finding 37: neither named target carries the Exchange data loss prevention right, so this card's own
+        # right-size can take the only one away -- asked whether or not another card on the account is held.
+        $naDlpGate = Get-LoaExchangeDlpMoveGate -Ctx $ctx -Tenant $tenant -PriorResults $priorResults -RemovedSkus $naMatchedAppsSkus -Before 'right-sizing'
+
         $closingText = if ($naPriorTarget) {
             " A specific right-size target for this user is assessed separately on this user's card -- the no-activation evidence above supports that assessment; review the two together rather than choosing a target from this finding alone.$verifyClause$naCoHeldNote"
+        } elseif ($naDlpGate.Blocked) {
+            " No right-size target is named while this is open: $naE1Label and $naBasicLabel carry no Exchange data loss prevention right.$($naDlpGate.Note)"
         } elseif ($tradeoffs.Count -gt 0) {
             " Right-size candidates: $naE1Label or $naBasicLabel -- web apps only; the two differ in price and family, so compare both against current cost.$tradeoffNote$verifyClause$naCoHeldNote"
         } else {
@@ -395,12 +401,8 @@
         $rec.Category   = 'Never Activated'
         $rec.Text       = "No desktop Office activations on any tracked platform.$webMobileStatement$licenseAge$naAgeUnknownNote$closingText"
         $rec.Savings    = 0
-        # Audit finding 37: this tag's remediation step right-sizes to Office 365 E1 or Business Basic, so an account with any
-        # card held over the Exchange DLP right is left out of that package.
-        if (@($priorResults.Values | ForEach-Object { $_ } |
-                Where-Object { $_.Metadata -and $_.Metadata.ContainsKey('ExchangeDlpBlockedSkus') }).Count -gt 0) {
-            $rec.Metadata['RemediationIneligible'] = $true
-        }
+        # Audit finding 37: this tag's remediation step right-sizes to one of those two plans.
+        if ($naDlpGate.Blocked) { $rec.Metadata['RemediationIneligible'] = $true }
         # BF-032: an unmeasured assignment age is an evidence gap, which is what Confidence
         # measures in this repo -- the finding may simply be premature.
         $rec.Confidence = if ($naAgeUnknown) { 'Review' } else { 'Medium' }

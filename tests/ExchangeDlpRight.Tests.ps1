@@ -1614,10 +1614,49 @@ Describe 'A downgrade that removes a suite''s only Exchange DLP right' {
         $never[0].Text | Should -Not -Match 'Right-size candidates'
         # Its package step moves the account to Office 365 E1 or Business Basic, so it takes no held account.
         $never[0].Metadata['RemediationIneligible'] | Should -BeTrue
-        # Control: alone on the same seat the card names them.
-        $alone = @(Invoke-Scenarios @($script:all | Where-Object Tag -eq $never[0].Tag) $ctx $tenant)
+        # Control: alone on the same seat, under a completed empty read, the card names them.
+        $alone = @(Invoke-Scenarios @($script:all | Where-Object Tag -eq $never[0].Tag) $ctx (script:New-SuiteTenant (script:New-DlpData)))
         $alone[0].Text | Should -Match 'Right-size candidates'
         $alone[0].Metadata.ContainsKey('RemediationIneligible') | Should -BeFalse
+    }
+
+    Context '271 alone: its own right-size can take the only right away' {
+        BeforeAll {
+            function script:Get-271([string[]]$Skus, $Data) {
+                $ctx = script:New-SuiteCtx $Skus -NotLegacy
+                $ctx.LastSignIn = '2026-01-01'; $ctx.ActivatedPlatforms = ''
+                $recs = @(Invoke-Scenarios @($script:all | Where-Object Tag -eq 'NEVER_ACTIVATED') $ctx (script:New-SuiteTenant $Data))
+                @{ Ctx = $ctx; Recs = $recs; Card = $recs[0] }
+            }
+            function script:Get-271Members($Run) {
+                $actions = Import-RemediationActions -Path "$PSScriptRoot\..\remediation\RemediationActions.json"
+                $plan = Build-RemediationPlan -UserRows @(script:Get-DlpRow $Run.Ctx $Run.Recs) -ActionData $actions
+                @($plan.Phases | ForEach-Object { $_.Packages } | Where-Object { @($_.Tags) -contains 'NEVER_ACTIVATED' } | ForEach-Object { $_.Users })
+            }
+        }
+        It 'names no target and takes no package where the read is <Read>' -ForEach @(
+            @{ Read = 'Covered' }
+            @{ Read = 'Unread' }
+        ) {
+            $data = if ($Read -eq 'Covered') { script:New-CoveredData } else { @{} }
+            $r = script:Get-271 @('SPE_E3') $data
+            $r.Card.Text | Should -Match 'No right-size target is named while this is open'
+            $r.Card.Text | Should -Match 'Verify the remaining Exchange DLP licence before right-sizing'
+            $r.Card.Text | Should -Not -Match 'Right-size candidates'
+            $r.Card.Metadata['RemediationIneligible'] | Should -BeTrue
+            @(script:Get-271Members $r).Count | Should -Be 0
+        }
+        It 'names the targets and stays packaged on a completed empty read' {
+            $r = script:Get-271 @('SPE_E3') (script:New-DlpData)
+            $r.Card.Text | Should -Match 'Right-size candidates'
+            $r.Card.Metadata.ContainsKey('RemediationIneligible') | Should -BeFalse
+            @(script:Get-271Members $r).Count | Should -Be 1
+        }
+        It 'does not ask for an Office licence that carries no right' {
+            $r = script:Get-271 @('OFFICESUBSCRIPTION') (script:New-CoveredData)
+            $r.Card.Text | Should -Match 'Right-size candidates'
+            $r.Card.Metadata.ContainsKey('RemediationIneligible') | Should -BeFalse
+        }
     }
 
     Context '255, the E3 to E1 downgrade' {
@@ -2559,8 +2598,8 @@ Describe 'The remaining routes that remove the Exchange DLP right' {
             $beside.Count | Should -Be 1
             $beside[0].Text | Should -Not -Match 'Right-size candidates'
             $beside[0].Metadata['RemediationIneligible'] | Should -BeTrue
-            # Control: alone on the same seat the card names them.
-            $alone = @(Invoke-Scenarios @($never) $ctx $tenant)[0]
+            # Control: alone on the same seat, under a completed empty read, the card names them.
+            $alone = @(Invoke-Scenarios @($never) $ctx (script:New-RouteTenant 'Clear'))[0]
             $alone.Text | Should -Match 'Right-size candidates'
             $alone.Metadata.ContainsKey('RemediationIneligible') | Should -BeFalse
         }
