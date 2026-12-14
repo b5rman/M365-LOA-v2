@@ -29,7 +29,7 @@ Describe 'Get-CompliancePosture' {
             $result = Get-CompliancePosture -ConnectionState $cs -SkipCompliance
             foreach ($k in @('DlpHasE3Coverage','DlpHasE5Coverage','DlpHasE3Any','DlpHasE5Any',
                              'DlpE3Workloads','DlpE5Workloads','DlpE3ScopedWorkloads','DlpE5ScopedWorkloads',
-                             'DlpUserScope','DlpGroupScopeCount','DlpGroupsResolved',
+                             'DlpUserScope','DlpGroupScopeCount','DlpUnresolvedEntries','DlpGroupsResolved',
                              'DlpPoliciesLoaded','SensitivityLabelsLoaded','RetentionPoliciesLoaded')) {
                 $result.ContainsKey($k) | Should -BeTrue -Because "$k must be present on the empty result"
             }
