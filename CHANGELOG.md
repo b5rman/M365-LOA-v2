@@ -24,7 +24,7 @@ Pester test count the change was gated on. The current release is summarised in
 
 - The dashboard shows the semicolon in the second sentence as a comma; the card text and CSV keep the semicolon.
 
-- Beside a downgrade held back this way, the never-activated assessment (271) refers to that assessment and names no right-size candidate of its own.
+- Where a right-size would take that only right away, the never-activated assessment (271) names no right-size candidate and says why.
 
 - One card's figure can rise while the account's total falls. In the sweep, on accounts holding Business Premium and Office 365 E3 with a blank OneDrive size, the Exchange-only assessment (256) now books the Business Premium move (EUR 187.20, before Review at EUR 0), because Office 365 E3 stays with at least as much OneDrive storage, and the Business Premium review (EUR 76.32) stands down. Those accounts fall from EUR 302.88 to EUR 187.20.
 
