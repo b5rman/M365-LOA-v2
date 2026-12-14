@@ -437,7 +437,11 @@
             $hedgeMbxNote255 = if ($hedgeMbxUnknown255) {
                 " The mailbox size could not be measured this run, so the fit against $e1Name's quota is unverified."
             } else { "" }
-            $rec.Text = "Holds $e3Name ($([char]0x20AC)$($e3Price.ToString('N2', [cultureinfo]::InvariantCulture))/mo), but the Microsoft 365 Apps usage report was not collected this run, so desktop app usage could not be measured. A move to $e1Name rests on this account using only web and mobile apps -- verify desktop app usage before considering it. ${staleXref255}${e5Xref255}If desktop apps are confirmed unused$hedgeCondClause255, the change would free up to approximately $([char]0x20AC)$($annualSave.ToString('N2', [cultureinfo]::InvariantCulture))/yr (before any compliance add-on netting).$hedgeExoNote255$hedgeMbxNote255$hedgeCpcNote255$($dlpGate255.Note)"
+            $rec.Text = "Holds $e3Name ($([char]0x20AC)$($e3Price.ToString('N2', [cultureinfo]::InvariantCulture))/mo), but the Microsoft 365 Apps usage report was not collected this run, so desktop app usage could not be measured. A move to $e1Name rests on this account using only web and mobile apps -- verify desktop app usage before considering it. ${staleXref255}${e5Xref255}"
+            # No figure beside a held DLP right: desktop usage is not then the only open question.
+            if ($dlpBlocked255) { $rec.Text = $rec.Text.TrimEnd() }
+            else { $rec.Text += "If desktop apps are confirmed unused$hedgeCondClause255, the change would free up to approximately $([char]0x20AC)$($annualSave.ToString('N2', [cultureinfo]::InvariantCulture))/yr (before any compliance add-on netting)." }
+            $rec.Text += "$hedgeExoNote255$hedgeMbxNote255$hedgeCpcNote255$($dlpGate255.Note)"
             if ($dlpBlocked255) { $rec.Metadata['RemediationIneligible'] = $true; $rec.Metadata['ExchangeDlpBlockedSkus'] = [string[]]@($userE3) }
             $rec.Savings = 0
             $rec.Confidence = 'Review'
@@ -522,7 +526,10 @@
             # fact and the consequence are separate facts and now read as separate bullets.
             # The hedged $cpcSupplyVerb and the conditional $cpcPrereqList are untouched --
             # both carry the RC2 fail-closed contract this card's comments above record.
-            $rec.Text = "Holds $e3Name ($([char]0x20AC)$($e3Price.ToString('N2', [cultureinfo]::InvariantCulture))/mo) but uses only web/mobile apps (no desktop). This account also holds $cpcProductName255, and $e3Name $cpcSupplyVerb its $cpcPrereqList. $e1Name does not include them, so acting on this downgrade would break the Cloud PC assignment.$cpcUnknownNote Review whether the Cloud PC is still required, or whether its prerequisites would be sourced separately. ${staleXref255}${e5Xref255}If the Cloud PC dependency is ruled out, the downgrade would free up to approximately $([char]0x20AC)$($annualSave.ToString('N2', [cultureinfo]::InvariantCulture))/yr (before any compliance add-on netting).$actNote255$($dlpGate255.Note)"
+            $rec.Text = "Holds $e3Name ($([char]0x20AC)$($e3Price.ToString('N2', [cultureinfo]::InvariantCulture))/mo) but uses only web/mobile apps (no desktop). This account also holds $cpcProductName255, and $e3Name $cpcSupplyVerb its $cpcPrereqList. $e1Name does not include them, so acting on this downgrade would break the Cloud PC assignment.$cpcUnknownNote Review whether the Cloud PC is still required, or whether its prerequisites would be sourced separately. ${staleXref255}${e5Xref255}"
+            if ($dlpBlocked255) { $rec.Text = $rec.Text.TrimEnd() }
+            else { $rec.Text += "If the Cloud PC dependency is ruled out, the downgrade would free up to approximately $([char]0x20AC)$($annualSave.ToString('N2', [cultureinfo]::InvariantCulture))/yr (before any compliance add-on netting)." }
+            $rec.Text += "$actNote255$($dlpGate255.Note)"
             if ($dlpBlocked255) { $rec.Metadata['RemediationIneligible'] = $true; $rec.Metadata['ExchangeDlpBlockedSkus'] = [string[]]@($userE3) }
             $rec.Savings = 0
             $rec.Confidence = 'Review'
@@ -1005,7 +1012,7 @@
         if ($rec.Savings -gt 0) { $rec.Metadata.FlaggedSkus = [string[]]@($userE3) }
         # Finding 27: a storage-blocked card is an advisory no remediation package acts on (R1), and names the suite it priced so 256 stands down on that suite.
         if ($odBlocked255) { $rec.Metadata['RemediationIneligible'] = $true; $rec.Metadata['OneDriveFitBlockedSku'] = [string]$userE3 }
-        # The DLP right: the same advisory shape, and the suite named so 256 and 271 stand down on it.
+        # The DLP right: the same advisory shape. 256 stands down on the named suite, and 271 drops its generic closing.
         if ($dlpBlocked255) { $rec.Metadata['RemediationIneligible'] = $true; $rec.Metadata['ExchangeDlpBlockedSkus'] = [string[]]@($userE3) }
         return $rec
     }

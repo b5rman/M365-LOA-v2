@@ -2261,7 +2261,7 @@ function Get-LoaExchangeDlpCover {
 function Get-LoaExchangeDlpGate {
     <#
     .SYNOPSIS
-        Whether a change that removes an Exchange Online Plan 2 licence may be booked, and the words.
+        Whether a change that removes an Exchange Online Plan 2 licence, or a suite carrying its right, may be booked, and the words.
     .DESCRIPTION
         Not asked, and never blocked, for an account shown to have no Exchange Online mailbox
         (Test-NoCloudMailbox: on-premises or none; an unknown location is not shown).
@@ -2353,7 +2353,9 @@ function Test-LoaHoldsExchangeDlpRight {
         if ($sku -in 'EXCHANGEENTERPRISE', 'EXCHANGE_S_ENTERPRISE' -or $script:LoaExchangeDlpSurvivorSkus -contains $sku) { return $true }
         $caps = Get-PlanCapabilities $sku
         if ($caps -and $caps['DlpEmailFiles'] -eq $true) { return $true }
-        if ($bundles -and $bundles.ContainsKey($sku) -and $bundles[$sku] -contains 'EXCHANGE_S_ENTERPRISE') { return $true }
+        # A bundle row names Exchange Online (Plan 2) by its part number; the service plan name is accepted too.
+        if ($bundles -and $bundles.ContainsKey($sku) -and
+            ($bundles[$sku] -contains 'EXCHANGEENTERPRISE' -or $bundles[$sku] -contains 'EXCHANGE_S_ENTERPRISE')) { return $true }
     }
     return $false
 }

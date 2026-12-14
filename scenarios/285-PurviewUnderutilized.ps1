@@ -322,8 +322,9 @@
                     $userPolicies = $userDlpInfo.Policies -join ', '
                     $userWorkloads = ($userDlpInfo.Workloads | Sort-Object) -join ', '
                     $userPremium = @(@('Teams Chat','Endpoint DLP') | Where-Object { $userDlpInfo.Workloads.Contains($_) }) -join ' and '
-                    $tenantWideClaim = if ($enforced.Count -eq 0) { "Tenant-wide DLP targets only E3-level workloads (Exchange/SharePoint/OneDrive), in simulation mode only" }
-                                       else { "Tenant-wide DLP covers only E3-level workloads (Exchange/SharePoint/OneDrive)" }
+                    $tenantWideClaim = if ($simulated.Count -eq 0) { "Tenant-wide DLP covers only E3-level workloads (Exchange/SharePoint/OneDrive)" }
+                                       elseif ($enforced.Count -eq 0) { "Tenant-wide DLP targets only E3-level workloads (Exchange/SharePoint/OneDrive), in simulation mode only" }
+                                       else { "Tenant-wide DLP targets only E3-level workloads (Exchange/SharePoint/OneDrive), in simulation mode only for $($simulated -join ', ')" }
                     $tenantWideNote = "$tenantWideClaim -- deploying Teams Chat or Endpoint DLP (E5-exclusive)"
                     $scopeClaim = if ($userPremium) {
                         "Includes $userPremium (E5-exclusive) -- E5 compliance entitlement is justified for this user."

@@ -1522,13 +1522,18 @@ Describe 'A downgrade that removes a suite''s only Exchange DLP right' {
     }
 
     It 'books <Clear> clear and <Held> where coverage is confirmed or unread, for <Name>' -ForEach @(
-        @{ Name = 'Microsoft 365 E3 + E5'; Skus = @('SPE_E3', 'SPE_E5'); Clear = 1166.52d; Held = 553.32d }
-        @{ Name = 'Office 365 E1 + E3'; Skus = @('STANDARDPACK', 'ENTERPRISEPACK'); Clear = 393.36d; Held = 104.40d }
-        @{ Name = 'Microsoft 365 E5 without Teams alone'; Skus = @('Microsoft_365_E5_(no_Teams)'); Clear = 597.00d; Held = 0d }
-        @{ Name = 'Microsoft 365 E3 without Teams alone'; Skus = @('Microsoft_365_E3_(no_Teams)'); Clear = 395.16d; Held = 0d }
-        @{ Name = 'E3 + E5 + SharePoint Online Plan 2'; Skus = @('SPE_E3', 'SPE_E5', 'SHAREPOINTENTERPRISE'); Clear = 1315.68d; Held = 702.48d }
+        @{ Name = 'Microsoft 365 E3 + E5'; Skus = @('SPE_E3', 'SPE_E5'); Clear = 1166.52d; Held = 553.32d; HeldTags = 'DUPLICATE,E5_VOICE'; Packaged = 'DUPLICATE' }
+        @{ Name = 'Office 365 E1 + E3'; Skus = @('STANDARDPACK', 'ENTERPRISEPACK'); Clear = 393.36d; Held = 104.40d; HeldTags = 'DUPLICATE'; Packaged = 'DUPLICATE' }
+        @{ Name = 'Microsoft 365 E5 without Teams alone'; Skus = @('Microsoft_365_E5_(no_Teams)'); Clear = 597.00d; Held = 0d; HeldTags = ''; Packaged = 'LEGACY_SERVICE' }
+        @{ Name = 'Microsoft 365 E3 without Teams alone'; Skus = @('Microsoft_365_E3_(no_Teams)'); Clear = 395.16d; Held = 0d; HeldTags = ''; Packaged = 'LEGACY_SERVICE' }
+        @{ Name = 'E3 + E5 + SharePoint Online Plan 2'; Skus = @('SPE_E3', 'SPE_E5', 'SHAREPOINTENTERPRISE'); Clear = 1315.68d; Held = 702.48d; HeldTags = 'DUPLICATE,E5_VOICE'; Packaged = 'DUPLICATE' }
     ) {
-        script:Get-Total (script:Get-SuiteChain $Skus (script:New-DlpData)) | Should -Be $Clear
+        $open = script:Get-SuiteChain $Skus (script:New-DlpData)
+        script:Get-Total $open | Should -Be $Clear
+        # Controls for the plan checks below. The plan takes one action per account, so a row with a duplicate or a second
+        # suite packages that one; the ineligible column is what names a held card on every row.
+        "$($open.Row.'Remediation Ineligible Tags')" | Should -Not -Match 'LEGACY_SERVICE'
+        @((script:Get-SuitePlan $open.Row).Phases | ForEach-Object { $_.Packages } | ForEach-Object { $_.Tags }) | Should -Contain $Packaged
         foreach ($data in @((script:New-CoveredData), $script:unread)) {
             $blocked = script:Get-SuiteChain $Skus $data
             script:Get-Total $blocked | Should -Be $Held
@@ -1539,10 +1544,13 @@ Describe 'A downgrade that removes a suite''s only Exchange DLP right' {
             $legacy[0].Metadata['RemediationIneligible'] | Should -BeTrue
             $legacy[0].Text | Should -BeLike "*$($script:verify)*"
             $legacy[0].Text | Should -Not -Match 'Potential savings'
+            # What is still booked beside the held move: the duplicate and, beside E5, the voice review. Neither touches the mail plan.
+            (@($blocked.Recs | Where-Object { $_.Savings -gt 0 } | ForEach-Object Tag | Sort-Object) -join ',') | Should -Be $HeldTags
             @($blocked.Recs | Where-Object { $_.Tag -in 'E3_TO_E1', 'EXO_ONLY_DOWNGRADE' -and $_.Savings -gt 0 }).Count | Should -Be 0
-            $titles = @((script:Get-SuitePlan $blocked.Row).Actions | ForEach-Object { $_.Tag })
-            $titles | Should -Not -Contain 'LEGACY_SERVICE'
-            $titles | Should -Not -Contain 'E3_TO_E1'
+            @("$($blocked.Row.'Remediation Ineligible Tags')" -split ';\s*') | Should -Contain 'LEGACY_SERVICE'
+            $packaged = @((script:Get-SuitePlan $blocked.Row).Phases | ForEach-Object { $_.Packages } | ForEach-Object { $_.Tags })
+            $packaged | Should -Not -Contain 'LEGACY_SERVICE'
+            $packaged | Should -Not -Contain 'E3_TO_E1'
         }
     }
 
@@ -1632,10 +1640,13 @@ Describe 'A downgrade that removes a suite''s only Exchange DLP right' {
             @{ Name = 'apps-report-unmeasured'; Tokens = @('ActivityData', 'ActivationsData'); Cpc = $false }
             @{ Name = 'Cloud PC'; Tokens = @('ActivityData', 'M365AppUsageData'); Cpc = $true }
         ) {
+            # Control: with DLP clear the same card quotes the figure, so the assertions below can fail.
+            (script:Get-255 @('SPE_E3') (script:New-DlpData) -Tokens $Tokens -Cpc:$Cpc)[0].Text | Should -Match 'free up to approximately .+/yr'
             $r = script:Get-255 @('SPE_E3') (script:New-CoveredData) -Tokens $Tokens -Cpc:$Cpc
             $r[0].Savings | Should -Be 0
             $r[0].Metadata['RemediationIneligible'] | Should -BeTrue
             $r[0].Text | Should -BeLike "*$($script:verify)*"
+            $r[0].Text | Should -Not -Match 'free up|/yr|netting|  '
         }
     }
 
@@ -1779,8 +1790,13 @@ Describe '260 and 285 word a policy that is blank-narrowed, off, simulated or mi
     It '285 tells an account in a scoped policy that the tenant-wide policy is in <Shape>' -ForEach @(
         @{ Shape = 'enforcement'; Mode = 'Enable'; Lead = 'Tenant-wide DLP covers only E3-level workloads (Exchange/SharePoint/OneDrive) -- deploying' }
         @{ Shape = 'simulation'; Mode = 'TestWithNotifications'; Lead = 'Tenant-wide DLP targets only E3-level workloads (Exchange/SharePoint/OneDrive), in simulation mode only -- deploying' }
+        @{ Shape = 'enforcement on one workload and simulation on another'; Mode = 'Enable'; Also = 'TestWithNotifications'
+            Lead = 'Tenant-wide DLP targets only E3-level workloads (Exchange/SharePoint/OneDrive), in simulation mode only for SharePoint -- deploying' }
     ) {
-        $data = script:New-WordingData @(script:New-WordingPolicy -Mode $Mode) -E3 $true -E3Any $true -Workloads 'Exchange'
+        $policies = @(script:New-WordingPolicy -Mode $Mode)
+        $workloads = 'Exchange'
+        if ($Also) { $policies += script:New-WordingPolicy -Mode $Also -Location 'SharePointLocation'; $workloads = 'Exchange, SharePoint' }
+        $data = script:New-WordingData $policies -E3 $true -E3Any $true -Workloads $workloads
         $held = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
         [void]$held.Add('OneDrive')
         $data.DlpUserScope = @{ $script:upn = @{ Policies = @('Synthetic policy'); Workloads = $held } }
@@ -1797,13 +1813,22 @@ Describe 'Test-LoaHoldsExchangeDlpRight reads each way a licence carries the rig
         @{ Why = 'SharePoint Online (Plan 2)'; Sku = 'SHAREPOINTENTERPRISE'; Expected = $true }
         @{ Why = 'OneDrive for Business (Plan 2)'; Sku = 'WACONEDRIVEENTERPRISE'; Expected = $true }
         @{ Why = 'a plan profile marked for DLP, with no bundle row'; Sku = 'SPB'; Expected = $true }
-        @{ Why = 'a bundle row naming Exchange Online (Plan 2), with no plan profile'; Sku = 'SYNTHETIC_SUITE'; Expected = $true }
+        @{ Why = 'a bundle row naming Exchange Online (Plan 2) as the catalogue does, with no plan profile'; Sku = 'SYNTHETIC_SUITE'; Expected = $true }
+        @{ Why = 'a bundle row naming the service plan instead'; Sku = 'SYNTHETIC_PLANROW'; Expected = $true }
         @{ Why = 'a zero-width character inside the part number'; Sku = "SYNTHETIC$([char]0x200B)_SUITE"; Expected = $true }
         @{ Why = 'Exchange Online (Plan 1)'; Sku = 'EXCHANGESTANDARD'; Expected = $false }
         @{ Why = 'a bundle row without the right'; Sku = 'SYNTHETIC_PLAIN'; Expected = $false }
     ) {
-        $data = @{ SuiteIncludes = @{ SYNTHETIC_SUITE = @('EXCHANGE_S_ENTERPRISE'); SYNTHETIC_PLAIN = @('EXCHANGE_S_STANDARD') } }
+        $data = @{ SuiteIncludes = @{ SYNTHETIC_SUITE = @('EXCHANGEENTERPRISE'); SYNTHETIC_PLANROW = @('EXCHANGE_S_ENTERPRISE'); SYNTHETIC_PLAIN = @('EXCHANGESTANDARD') } }
         Test-LoaHoldsExchangeDlpRight -Skus @($Sku) -Tenant @{ SkuData = $data } | Should -Be $Expected
+    }
+    It 'reads every catalogue bundle row that names Exchange Online (Plan 2) as carrying the right, profile or not' {
+        $rows = @($script:sku.SuiteIncludes.Keys | Where-Object { @($script:sku.SuiteIncludes[$_]) -contains 'EXCHANGEENTERPRISE' })
+        $rows.Count | Should -BeGreaterThan 20
+        foreach ($row in $rows) {
+            $data = @{ SuiteIncludes = @{ SYNTHETIC_SUITE = @($script:sku.SuiteIncludes[$row]) } }
+            Test-LoaHoldsExchangeDlpRight -Skus @('SYNTHETIC_SUITE') -Tenant @{ SkuData = $data } | Should -BeTrue -Because $row
+        }
     }
     It 'answers false for no licence at all' {
         Test-LoaHoldsExchangeDlpRight -Skus @() -Tenant @{ SkuData = @{ SuiteIncludes = @{} } } | Should -BeFalse
