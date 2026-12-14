@@ -1686,7 +1686,7 @@ BeforeAll {
         }
         $t = New-CwTenant; $t.ManagedDevicesLoaded = $true
         $t.ComplianceData = @{ Loaded = $true; HasAnyPurviewConfig = $true; DlpPoliciesLoaded = $true; SensitivityLabelsLoaded = $true; RetentionPoliciesLoaded = $true
-            DlpPolicies = @($case.Policy | Where-Object { $_ }); DlpPolicyCount = 3; DlpHasE3Coverage = $case.E3; DlpHasE5Coverage = [bool]($case.Policy -eq $cwTeamsSim)
+            DlpPolicies = @($case.Policy | Where-Object { $_ }); DlpPolicyCount = 2; DlpHasE3Coverage = $case.E3; DlpHasE5Coverage = [bool]($case.Policy -eq $cwTeamsSim)
             DlpHasE3Any = $true; DlpHasE5Any = [bool]$case.Policy; DlpE3Workloads = $(if ($case.E3) { 'Exchange' } else { '' })
             DlpE5ScopedWorkloads = $(if ($case.Policy) { 'Teams Chat' } else { '' }); DlpUserScope = $scope
             DlpGroupScopeCount = $(if ($case.Name -eq 'dlp-285-entries') { 3 } else { 0 }) }
