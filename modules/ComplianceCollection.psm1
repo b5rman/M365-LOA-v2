@@ -153,6 +153,7 @@ function Get-CompliancePosture {
         DlpSenderGroups       = @{}
         DlpIdentityUpns       = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
         DlpGroupScopeCount    = 0
+        DlpUnresolvedEntries  = @()
         DlpGroupsResolved     = 0
         SensitivityLabels     = @()
         SensitivityLabelCount = 0
@@ -400,6 +401,8 @@ function Get-CompliancePosture {
     # Uses Get-MgGroup (read-only, Group.Read.All) -- already connected via Connect-MgGraph.
     $dlpGroupsResolved = 0
     $dlpGroupsFailed   = 0
+    # Which entries did not resolve: a card may only suppose an account is covered through the policy that holds one.
+    $dlpUnresolved     = [System.Collections.Generic.List[string]]::new()
     $dlpMembersAdded   = 0
     if ($dlpGroupScope.Count -gt 0) {
         Write-Host "  Resolving $($dlpGroupScope.Count) DLP scoped entries via Graph ..." -ForegroundColor DarkCyan
@@ -553,6 +556,7 @@ function Get-CompliancePosture {
             if (-not $resolved) {
                 Write-Log "  DLP scope '$entryName': not found as user or group in Entra ID" -Level WARN
                 $dlpGroupsFailed++
+                [void]$dlpUnresolved.Add($entryName)
             }
         }
         if ($env:LOA_OUTPUT_PROFILE -eq 'Secure') {
@@ -630,6 +634,7 @@ function Get-CompliancePosture {
         DlpSenderGroups       = $senderMembership.Groups
         DlpIdentityUpns       = $senderMembership.Identities
         DlpGroupScopeCount    = $dlpGroupsFailed
+        DlpUnresolvedEntries  = @($dlpUnresolved)
         DlpGroupsResolved     = $dlpGroupsResolved
     }
 }

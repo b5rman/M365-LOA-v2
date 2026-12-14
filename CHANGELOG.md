@@ -120,7 +120,7 @@ Pester test count the change was gated on. The current release is summarised in
 
 - For an account named by a premium policy, assessment 285 no longer says the E5 Compliance premium is justified by the workload when every policy that names the account for it runs in simulation mode. The card says "The DLP policies that name this user for Teams Chat run in simulation mode, which enforces nothing."
 
-- Where a policy not in simulation mode may still cover the account, through an All location that other settings narrow or a scope entry that could not be resolved to accounts, the card says "A DLP policy that is not in simulation mode targets Teams Chat for some users and may cover this user." It does not ask for enforcement.
+- Where a policy not in simulation mode may still cover the account, through an All location that other settings narrow or a scope entry of that policy that could not be resolved to accounts, the card says "A DLP policy that is not in simulation mode targets Teams Chat for some users and may cover this user." It does not ask for enforcement.
 
 - A premium policy for some users that runs only in simulation mode is described as "in simulation mode". A policy for some users that is not in simulation mode, beside a simulated tenant-wide policy, is named apart: "Another DLP policy, not in simulation mode, targets Teams chat for some users."
 

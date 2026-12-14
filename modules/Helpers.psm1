@@ -2245,14 +2245,16 @@ function Test-LoaDlpEnforcedMayReach {
         Whether a policy outside simulation mode may cover an account that no such policy names for a premium workload.
     .DESCRIPTION
         'Teams chat' or 'Endpoint DLP'. An All entry that other settings narrow may reach anyone. A named entry
-        may reach the account only where -UnresolvedEntries says the scope lookup left entries unresolved.
+        may reach the account only where the scope lookup could not resolve that entry: one that did not resolve
+        on another location or another policy says nothing about this one.
     #>
     param(
         [AllowNull()] $ComplianceData,
-        [Parameter(Mandatory)][ValidateSet('Teams chat', 'Endpoint DLP')] [string] $Workload,
-        [switch] $UnresolvedEntries
+        [Parameter(Mandatory)][ValidateSet('Teams chat', 'Endpoint DLP')] [string] $Workload
     )
     $location = if ($Workload -eq 'Teams chat') { 'TeamsLocation' } else { 'EndpointDlpLocation' }
+    $unread = Get-LoaDlpValue -Source $ComplianceData -Name 'DlpUnresolvedEntries'
+    $unresolved = @(@($unread) | ForEach-Object { "$_".Trim() } | Where-Object { $_ })
     $policies = Get-LoaDlpValue -Source $ComplianceData -Name 'DlpPolicies'
     foreach ($policy in @($policies)) {
         if ($null -eq $policy) { continue }
@@ -2260,8 +2262,7 @@ function Test-LoaDlpEnforcedMayReach {
         if ($mode -in 'Disable', 'PendingDeletion' -or $mode -in $script:LoaDlpSimulationModes) { continue }
         $entries = Get-LoaDlpValue -Source $policy -Name $location
         $named = @(@($entries) | ForEach-Object { "$_".Trim() } | Where-Object { $_ })
-        if ($named.Count -eq 0) { continue }
-        if ($UnresolvedEntries -or $named -icontains 'All') { return $true }
+        if ($named -icontains 'All' -or @($named | Where-Object { $unresolved -icontains $_ }).Count -gt 0) { return $true }
     }
     return $false
 }

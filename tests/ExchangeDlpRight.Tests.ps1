@@ -2027,6 +2027,22 @@ Describe '260 and 285 keep premium DLP in simulation mode apart from enforced pr
         $text | Should -BeLikeExactly '*which enforces nothing. A DLP policy that is not in simulation mode targets Teams Chat for some users and may cover this user.*'
         $text | Should -Not -BeLike '*would justify*'
     }
+    It '285 control: an entry that did not resolve elsewhere does not make an enforced Teams chat policy cover the account (<Shape>)' -ForEach @(
+        @{ Shape = 'on a simulated Teams policy'; Mode = 'TestWithoutNotifications'; Location = 'TeamsLocation' }
+        @{ Shape = 'on an enforced Endpoint policy'; Mode = 'Enable'; Location = 'EndpointDlpLocation' }
+        @{ Shape = 'on an enforced Exchange policy'; Mode = 'Enable'; Location = 'ExchangeLocation' }
+    ) {
+        $stray = if ($Location -eq 'ExchangeLocation') { script:New-NamedExchange 'Nowhere group' }
+                 else { script:New-PremiumPolicy -Mode $Mode -Location $Location -Entry 'Nowhere group' -Name 'Stray policy' }
+        $data = script:Get-PremiumPosture @(
+            (script:New-PremiumPolicy -Mode 'TestWithNotifications' -Entry $script:upn)
+            (script:New-PremiumPolicy -Entry 'other@test.invalid' -Name 'Other policy')
+            $stray)
+        $data.DlpGroupScopeCount | Should -Be 1 -Because 'the case needs one unresolved entry'
+        $text = @(script:Get-Premium285 $data)[0].Text
+        $text | Should -BeLikeExactly '*which enforces nothing. Enforcing premium DLP would justify the E5 Compliance premium.*'
+        $text | Should -Not -BeLike '*may cover this user*'
+    }
     It '285 control: it still asks for enforcement where no policy outside simulation may cover the account (<Shape>)' -ForEach @(
         @{ Shape = 'the narrowed All policy is simulated too'; Mode = 'TestWithoutNotifications'; Entry = 'All'; Location = 'TeamsLocation' }
         @{ Shape = 'the unresolved entry belongs to a simulated policy'; Mode = 'TestWithoutNotifications'; Entry = 'Nowhere group'; Location = 'TeamsLocation' }

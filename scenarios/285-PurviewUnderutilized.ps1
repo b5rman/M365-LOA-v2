@@ -219,7 +219,7 @@
                 Test-LoaDlpTargetSimulationOnly -ComplianceData $compData -Workload $_ -PolicyName $naming
             })
         # An enforced policy the scope lookup cannot place may still cover the account: then nothing asks for enforcement.
-        $userMayBeEnforced = @($userSimulated | Where-Object { Test-LoaDlpEnforcedMayReach -ComplianceData $compData -Workload $_ -UnresolvedEntries:($dlpGroupScopeCount -gt 0) })
+        $userMayBeEnforced = @($userSimulated | Where-Object { Test-LoaDlpEnforcedMayReach -ComplianceData $compData -Workload $_ })
         $userEnforced = @($userPremium | Where-Object { $userSimulated -notcontains $_ })
         $userScopeVerb = if ($userSimulated.Count) { 'targeting' } else { 'covering' }
         $userPremiumClaim = @(
