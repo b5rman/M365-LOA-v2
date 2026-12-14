@@ -2501,8 +2501,8 @@ function Test-LoaServiceAccount {
 
 # The activity counts the dead-account test reads, per usage report. All must read 0.
 $script:LoaDeadAccountZeroColumns = [ordered]@{
-    Email      = 'Send Count', 'Read Count'
-    Teams      = 'Team Chat Message Count', 'Private Chat Message Count', 'Call Count', 'Meeting Count'
+    Email      = 'Send Count', 'Read Count', 'Meeting Created Count', 'Meeting Interacted Count'
+    Teams      = 'Team Chat Message Count', 'Private Chat Message Count', 'Call Count', 'Meeting Count', 'Meetings Organized Count'
     OneDrive   = 'Viewed Or Edited File Count', 'Synced File Count', 'Shared Internally File Count', 'Shared Externally File Count'
     SharePoint = 'Viewed Or Edited File Count', 'Synced File Count', 'Shared Internally File Count', 'Shared Externally File Count', 'Visited Page Count'
 }
@@ -2522,7 +2522,8 @@ function Test-LoaMailboxRetired {
         - sign-in data was read and holds no recent non-interactive sign-in;
         - the Microsoft 365 Apps and Teams device reports were collected;
         - the Email, Teams, OneDrive and SharePoint reports each hold a row for the account;
-        - every count named in LoaDeadAccountZeroColumns reads 0 (sent and read mail, Teams, OneDrive, SharePoint), no
+        - every count named in LoaDeadAccountZeroColumns reads 0 (mail sent and read,
+          meeting requests sent and answered, Teams, OneDrive, SharePoint), no
           app use, and no Cloud PC, Power BI or audit-log use. Received mail alone is not use.
         A disabled, dormant or never-signed-in account says nothing by itself. The caller does not ask this where the
         proposal keeps the mailbox or its function running (a conversion, an automation account).
@@ -2543,9 +2544,6 @@ function Test-LoaMailboxRetired {
             if ($null -eq $count -or $count -ne 0) { return $false }
         }
     }
-    # Older Teams reports have no organized-meetings column; where it is there it must read 0 as well.
-    $organized = Get-LoaDlpValue -Source $Ctx.Teams -Name 'Meetings Organized Count'
-    if ($null -ne $organized -and (ConvertTo-LoaWholeNumber $organized) -ne 0) { return $false }
     if ($Ctx.TeamsMeetingsOrganized -gt 0 -or $Ctx.TeamsTotal -gt 0 -or $Ctx.ODTotal -gt 0 -or $Ctx.SPTotal -gt 0) { return $false }
     foreach ($used in 'UsesDesktop', 'UsesWeb', 'UsesMobile', 'TeamsUsesDesktop', 'TeamsUsesWeb', 'TeamsUsesMobile') {
         if ($Ctx.$used) { return $false }

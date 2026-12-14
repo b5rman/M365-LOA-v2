@@ -2606,7 +2606,7 @@ Describe 'Removals and conversions follow the mailbox outcome' {
             $c.ForwardingTarget = $Forward
             $c.SignInDataLoaded = $true
             $c.EffectiveSkuSet = Get-LoaEffectiveSkuSet -SkuList $Skus -SuiteIncludes $script:sku.SuiteIncludes -DisabledPlans @() -LicenseOffTokens $null
-            $c.Email = [pscustomobject]@{ 'Send Count' = $Send; 'Receive Count' = $Received; 'Read Count' = $Opened }
+            $c.Email = [pscustomobject]@{ 'Send Count' = $Send; 'Receive Count' = $Received; 'Read Count' = $Opened; 'Meeting Created Count' = '0'; 'Meeting Interacted Count' = '0' }
             $c.Teams = [pscustomobject]@{ 'Team Chat Message Count' = '0'; 'Private Chat Message Count' = '0'; 'Call Count' = '0'; 'Meeting Count' = '0'; 'Meetings Organized Count' = '0' }
             $c.OneDrive = [pscustomobject]@{ 'Viewed Or Edited File Count' = '0'; 'Synced File Count' = '0'; 'Shared Internally File Count' = '0'; 'Shared Externally File Count' = '0' }
             $c.SharePoint = [pscustomobject]@{ 'Viewed Or Edited File Count' = '0'; 'Synced File Count' = '0'; 'Shared Internally File Count' = '0'; 'Shared Externally File Count' = '0'; 'Visited Page Count' = '0' }
@@ -2658,6 +2658,7 @@ Describe 'Removals and conversions follow the mailbox outcome' {
         }
         It 'counts an account as in use when the <Source> count <Column> is <Cell>' -ForEach @(
             foreach ($entry in @(
+                @{ Source = 'Email'; Columns = 'Meeting Created Count', 'Meeting Interacted Count' }
                 @{ Source = 'Teams'; Columns = 'Team Chat Message Count', 'Private Chat Message Count', 'Call Count', 'Meeting Count', 'Meetings Organized Count' }
                 @{ Source = 'OneDrive'; Columns = 'Viewed Or Edited File Count', 'Synced File Count', 'Shared Internally File Count', 'Shared Externally File Count' }
                 @{ Source = 'SharePoint'; Columns = 'Viewed Or Edited File Count', 'Synced File Count', 'Shared Internally File Count', 'Shared Externally File Count', 'Visited Page Count' }
@@ -2672,18 +2673,15 @@ Describe 'Removals and conversions follow the mailbox outcome' {
             Test-LoaMailboxRetired -Ctx $c -Tenant (script:New-LifeTenant 'Clear') | Should -BeFalse
         }
         It 'counts an account as in use when the <Source> report row lacks a count column' -ForEach @(
+            @{ Source = 'Email'; Column = 'Meeting Interacted Count' }
             @{ Source = 'Teams'; Column = 'Call Count' }
+            @{ Source = 'Teams'; Column = 'Meetings Organized Count' }
             @{ Source = 'OneDrive'; Column = 'Synced File Count' }
             @{ Source = 'SharePoint'; Column = 'Visited Page Count' }
         ) {
             $c = script:New-LifeCtx
             $c.$Source.PSObject.Properties.Remove($Column)
             Test-LoaMailboxRetired -Ctx $c -Tenant (script:New-LifeTenant 'Clear') | Should -BeFalse
-        }
-        It 'reads a Teams report without the organized-meetings column' {
-            $c = script:New-LifeCtx
-            $c.Teams.PSObject.Properties.Remove('Meetings Organized Count')
-            Test-LoaMailboxRetired -Ctx $c -Tenant (script:New-LifeTenant 'Clear') | Should -BeTrue
         }
         It 'books a dead administrator account that is only named like one: <Upn>' -ForEach @(
             @{ Upn = 'jdoe_admin@test.invalid' }
