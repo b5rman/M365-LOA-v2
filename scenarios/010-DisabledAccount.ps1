@@ -173,8 +173,8 @@
         # or whose outcome is not established, keeps the Exchange DLP right (Get-LoaExchangeDlpRemovalGate).
         $dlpGate010 = Get-LoaExchangeDlpRemovalGate -Ctx $ctx -Tenant $tenant -PriorResults $priorResults -RemovedSkus @($ctx.SkuList)
         # Plan 1 carries no Exchange DLP right, so it is not offered while the mailbox may need one.
-        $plan1Hold010 = if ($dlpGate010.Blocked) { '' } else { ' (or Plan 1 + Archive add-on)' }
-        $plan1Also010 = if ($dlpGate010.Blocked) { '' } else { ' or Plan 1 + Archiving add-on' }
+        $holdLicence010 = if ($dlpGate010.Blocked) { 'an active license, such as Exchange Online Plan 2,' } else { 'an active Exchange Online Plan 2 (or Plan 1 + Archive add-on) license' }
+        $keepArchive010 = if ($dlpGate010.Blocked) { 'a license that keeps the archive, such as Exchange Online Plan 2,' } else { 'an Exchange Online Plan 2 or Plan 1 + Archiving add-on' }
         
         if ($ctx.IsLitigationHold) {
             if ($ctx.IsSharedMailbox) {
@@ -182,7 +182,7 @@
                 $rec = [Recommendation]::new()
                 $rec.Tag        = 'SHARED_MAILBOX_HOLD'
                 $rec.Text       = if ($holdKind010) {
-                    "Shared mailbox is on $holdKind010 and requires an active Exchange Online Plan 2$plan1Hold010 license to maintain the hold. Shared mailboxes on hold cannot be unlicensed or deleted -- doing so may result in data loss."
+                    "Shared mailbox is on $holdKind010 and requires $holdLicence010 to maintain the hold. Shared mailboxes on hold cannot be unlicensed or deleted -- doing so may result in data loss."
                 } else {
                     "Shared mailbox has hold information from Exchange Online that does not establish what is preserved. Review with the records owner which holds apply, and keep the license until that is established."
                 }
@@ -211,7 +211,6 @@
                 $rec.Priority   = 9999
                 $rec.Savings    = 0
                 $rec.Metadata['RemediationIneligible'] = $true
-                if ($dlpGate010.Blocked) { $rec.Text = $rec.Text.TrimEnd() + $dlpGate010.Note; $rec.Metadata['RemediationIneligible'] = $true }
                 $results.Add($rec)
             } else {
                 # Inactive-Mailbox conversion eligibility: qualifying base SKUs include
@@ -723,7 +722,7 @@
             # that needs its own accommodation once size is confirmed under 50 GB.
             $blockers010 = [System.Collections.Generic.List[string]]::new()
             if ($ctx.ArchiveStatus -eq 'Active') {
-                [void]$blockers010.Add("this mailbox also has an active in-place archive -- if size is confirmed under 50 GB, an Exchange Online Plan 2$plan1Also010 is still needed to keep the archive")
+                [void]$blockers010.Add("this mailbox also has an active in-place archive -- if size is confirmed under 50 GB, $keepArchive010 is still needed to keep the archive")
             }
             # Archive-precedence exclusion (independent review follow-up, cubic round 3):
             # once size is confirmed, the real MDO branch below is never reached on an
@@ -753,7 +752,6 @@
             $rec.Savings    = 0
             $rec.Confidence = 'Review'
             $rec.Tier       = 2
-            if ($dlpGate010.Blocked) { $rec.Text = $rec.Text.TrimEnd() + $dlpGate010.Note; $rec.Metadata['RemediationIneligible'] = $true }
             $results.Add($rec)
             return $results.ToArray()
         }
@@ -771,7 +769,6 @@
             $rec.Savings    = 0
             $rec.Confidence = 'High'
             $rec.Tier       = 2
-            if ($dlpGate010.Blocked) { $rec.Text = $rec.Text.TrimEnd() + $dlpGate010.Note; $rec.Metadata['RemediationIneligible'] = $true }
             $results.Add($rec)
             return $results.ToArray()
         }
@@ -1036,7 +1033,6 @@
             $rec.Savings    = 0
             $rec.Confidence = if ($arcHedged010) { 'Review' } else { 'High' }
             $rec.Tier       = 2
-            if ($dlpGate010.Blocked) { $rec.Text = $rec.Text.TrimEnd() + $dlpGate010.Note; $rec.Metadata['RemediationIneligible'] = $true }
             $results.Add($rec)
             return $results.ToArray()
         }

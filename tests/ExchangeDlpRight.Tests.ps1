@@ -2654,6 +2654,18 @@ Describe 'Removals and conversions follow the mailbox outcome' {
         ) {
             Test-LoaMailboxRetired -Ctx (script:New-LifeCtx @Mail) -Tenant (script:New-LifeTenant 'Clear') | Should -Be $Retired
         }
+        It 'books a dead administrator account that is only named like one: <Upn>' -ForEach @(
+            @{ Upn = 'jdoe_admin@test.invalid' }
+            @{ Upn = 'admin_jdoe@test.invalid' }
+        ) {
+            $ctx = script:New-LifeCtx
+            $ctx.UPN = $Upn; $ctx.IsAdmin = $true; $ctx.AdminRoles = 'Global Administrator'
+            $ctx.IsDormant = $true; $ctx.DaysSinceSignIn = 200; $ctx.LastSignIn = '2026-01-01'
+            Test-LoaMailboxRetired -Ctx $ctx -Tenant (script:New-LifeTenant 'Covered') | Should -BeTrue
+            $r = @(script:Invoke-Life 'DORMANT' $ctx 'Covered' | Where-Object Tag -eq 'DORMANT_ADMIN')
+            $r.Count | Should -Be 1
+            $r[0].Savings | Should -BeGreaterThan 0
+        }
         It 'counts an account as in use when the <Token> report was not collected' -ForEach @(
             @{ Token = 'M365AppUsageData' }
             @{ Token = 'TeamsDeviceData' }
@@ -2681,9 +2693,12 @@ Describe 'Removals and conversions follow the mailbox outcome' {
             @{ Name = 'an organized Teams meeting'; Set = { param($c) $c.TeamsMeetingsOrganized = 1 } }
             @{ Name = 'a guest'; Set = { param($c) $c.IsGuest = $true } }
             @{ Name = 'a service account by name'; Set = { param($c) $c.UPN = 'svc_mail@test.invalid' } }
-            @{ Name = 'the directory synchronization account'; Set = { param($c) $c.AdminRoles = 'Directory Synchronization Accounts' } }
+            @{ Name = 'the directory synchronization account'; Set = { param($c) $c.IsAdmin = $true; $c.AdminRoles = 'Directory Synchronization Accounts' } }
             @{ Name = 'Cloud PC hours'; Set = { param($c) $c.CpcUsageHours = '2' } }
             @{ Name = 'Office on the web with no app named'; Set = { param($c) $c.UsesWeb = $true; $c.WebApps = @() } }
+            @{ Name = 'Outlook on the web alone'; Set = { param($c) $c.UsesWeb = $true; $c.WebApps = @('Outlook') } }
+            @{ Name = 'an account named like an admin that holds no role'; Set = { param($c) $c.UPN = 'mail_admin@test.invalid' } }
+            @{ Name = 'an administrator with a service name'; Set = { param($c) $c.UPN = 'svc_mail@test.invalid'; $c.IsAdmin = $true; $c.AdminRoles = 'Global Administrator' } }
         ) {
             $c = script:New-LifeCtx
             & $Set $c
@@ -2971,7 +2986,7 @@ Describe 'Removals and conversions follow the mailbox outcome' {
                 $c
             }
             $covered = @(script:Invoke-Life $Tag (& $make) 'Covered')[0].Text
-            $covered | Should -Match 'Exchange Online Plan 2'
+            $covered | Should -Match 'such as Exchange Online Plan 2,'
             $covered | Should -Not -Match 'Plan 1 \+ Archiv'
             @(script:Invoke-Life $Tag (& $make) 'Clear')[0].Text | Should -Match 'Plan 1 \+ Archiv'
         }
@@ -3000,16 +3015,32 @@ Describe 'Removals and conversions follow the mailbox outcome' {
             $inUse.UPN = 'held@test.invalid'
             $dead = script:New-DisabledCtx
             $dead.UPN = 'dead@test.invalid'
-            $rows = @((script:Get-LifeRow $inUse 'Covered').Row, (script:Get-LifeRow $dead 'Covered').Row)
+            # Exchange data unavailable: the held card is also the hold-review tag, so the row is in both review sets.
+            $noExo = script:New-DisabledCtx @{ Send = '4' }
+            $noExo.UPN = 'noexo@test.invalid'
+            $tenant = script:New-LifeTenant 'Covered'
+            $tenant.ExoConnected = $false
+            $noExoRow = script:Get-DlpRow $noExo @(Invoke-Scenarios $script:all $noExo $tenant)
+            $noExoRow.'Remediation Ineligible Tags' | Should -Match 'DISABLED_ACCOUNT_REVIEW'
+            $rows = @((script:Get-LifeRow $inUse 'Covered').Row, (script:Get-LifeRow $dead 'Covered').Row, $noExoRow)
             $folder = Join-Path $TestDrive "dlp-summary-$([guid]::NewGuid().ToString('N'))"
             New-Item -ItemType Directory -Path $folder -Force | Out-Null
             $summary = Build-ExecutiveSummary -UserRows $rows -SkuInventoryData @{} -SubscribedSkus @()
             $file = Export-OptimizationSummaryText -UserRows $rows -SummaryRows $summary -SubscribedSkus @() -OutputFolder $folder -Timestamp '20261214_000000' -SkuInventoryData @{} 6> $null
             $text = Get-Content -LiteralPath $file -Raw -Encoding UTF8
             $text | Should -Match 'Disabled accounts \(paid SKU\) : 1 '
-            $text | Should -Match 'Disabled accounts \(DLP review\)\s+: 1 '
-            $text | Should -Match '1 in data loss prevention review\)'
+            $text | Should -Match 'Disabled accounts \(DLP review\)\s+: 2 '
+            $text | Should -Match '2 in data loss prevention review\)'
             $text | Should -Not -Match 'Disabled accounts \(hold review\)'
+            # A free SKU that carries the right (an unpriced trial) does not move a held account into the free count.
+            $free = [System.Collections.Generic.HashSet[string]]::new()
+            [void]$free.Add('SPE_E3')
+            foreach ($row in $rows) { $row.'Assigned Licenses' = 'SPE_E3' }
+            $inventory = @{ SkuData = @{ MonthlyPrices = @{ SPE_E3 = [decimal]0 } }; FreeSkuSet = $free }
+            $file = Export-OptimizationSummaryText -UserRows $rows -SummaryRows $summary -SubscribedSkus @() -OutputFolder $folder -Timestamp '20261214_000001' -SkuInventoryData $inventory 6> $null
+            $text = Get-Content -LiteralPath $file -Raw -Encoding UTF8
+            $text | Should -Match 'Disabled accounts \(free SKU\) : 1 '
+            $text | Should -Match 'Disabled accounts \(DLP review\)\s+: 2 '
         }
     }
 

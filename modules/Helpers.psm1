@@ -2489,10 +2489,14 @@ function Test-LoaServiceAccount {
     <#
     .SYNOPSIS
         A service account by its sign-in name or by the Directory Synchronization role (030, 040 and the dead-account test).
+    .PARAMETER IgnoreAdminNames
+        admin_ and _admin@ also name human administrators (BF-103), so for an account that holds an admin role those two
+        do not count.
     #>
-    param([Parameter(Mandatory)] $Ctx)
-    return [bool]($Ctx.UPN -match '(svc_|_svc@|sync_|_sync@|admin_|_admin@|noreply@|do-?not-?reply@|scanner@|printer@|fax@|room_|conf_)' -or
-        $Ctx.AdminRoles -match 'Directory Synchronization Accounts')
+    param([Parameter(Mandatory)] $Ctx, [switch]$IgnoreAdminNames)
+    $names = 'svc_|_svc@|sync_|_sync@|noreply@|do-?not-?reply@|scanner@|printer@|fax@|room_|conf_'
+    if (-not $IgnoreAdminNames) { $names += '|admin_|_admin@' }
+    return [bool]($Ctx.UPN -match "($names)" -or $Ctx.AdminRoles -match 'Directory Synchronization Accounts')
 }
 
 function Test-LoaMailboxRetired {
@@ -2501,7 +2505,9 @@ function Test-LoaMailboxRetired {
         Collected data shows the account is dead, so removing its licences ends a mailbox nobody operates.
     .DESCRIPTION
         OWNER RULING 2026-12-14, an exception to the Exchange DLP gate (audit finding 37): a dead account stays booked.
-        Anything missing or unread counts as in use. $true only when all of these hold:
+        A missing or unread report or column named below counts as in use. Cloud PC, Power BI and audit-log use are extra
+        evidence: they count where those were read, and their absence alone does not make an account in use.
+        $true only when all of these hold:
         - a user mailbox of an account that is neither a guest nor a service account;
         - nothing goes out from it: no mailbox forwarding is set (inbox RULES that forward are not read, a limit the
           owner accepted 2026-12-14);
@@ -2514,7 +2520,7 @@ function Test-LoaMailboxRetired {
         proposal keeps the mailbox or its function running (a conversion, an automation account).
     #>
     param([Parameter(Mandatory)] $Ctx, [AllowNull()] $Tenant)
-    if ($Ctx.IsGuest -or (Test-LoaServiceAccount -Ctx $Ctx)) { return $false }
+    if ($Ctx.IsGuest -or (Test-LoaServiceAccount -Ctx $Ctx -IgnoreAdminNames:([bool]$Ctx.IsAdmin))) { return $false }
     if ($Ctx.MailboxType -ne 'UserMailbox') { return $false }
     if (-not [string]::IsNullOrWhiteSpace($Ctx.ForwardingTarget)) { return $false }
     if (-not $Ctx.SignInDataLoaded -or $Ctx.HasRecentNonInteractive) { return $false }
@@ -2601,8 +2607,8 @@ function Add-LoaExchangeDlpRemovalNote {
     .SYNOPSIS
         A removal card that books nothing still says to check the Exchange DLP right, and no remediation package acts on it.
     .DESCRIPTION
-        The booked arms are held by their own scenarios. A card that already books nothing still proposes the removal or
-        conversion, so where that would take the only right away it gets the gate's sentence (once) and
+        The booked arms are held by their own scenarios. A card with one of the removal tags that books nothing (its keep and
+        review cards included), where removing or converting would take the only right away, gets the gate's sentence and
         Metadata.RemediationIneligible. A Tier-1 zero becomes Tier 2: the row builder would fill in the annual cost.
         A right-size card (it carries a target or the 050 hatch) is left to its own gate. Called by Invoke-Scenarios for
         every card, so a new zero arm is covered without a call of its own.
@@ -2614,7 +2620,7 @@ function Add-LoaExchangeDlpRemovalNote {
     $gate = Get-LoaExchangeDlpRemovalGate -Ctx $Ctx -Tenant $Tenant -PriorResults $PriorResults -RemovedSkus @($Ctx.SkuList) `
         -StaysInUse:$script:LoaExchangeDlpRemovalCardTags["$($Rec.Tag)"]
     if (-not $gate.Blocked) { return }
-    if ($Rec.Text -notmatch 'Verify the remaining Exchange DLP licence') { $Rec.Text = $Rec.Text.TrimEnd() + $gate.Note }
+    $Rec.Text = $Rec.Text.TrimEnd() + $gate.Note
     $Rec.Metadata['RemediationIneligible'] = $true
     if ($Rec.Tier -eq 1) { $Rec.Tier = 2 }
 }
