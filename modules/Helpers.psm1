@@ -2239,6 +2239,33 @@ function Test-LoaDlpTargetSimulationOnly {
     return $found
 }
 
+function Test-LoaDlpEnforcedMayReach {
+    <#
+    .SYNOPSIS
+        Whether a policy outside simulation mode may cover an account that no such policy names for a premium workload.
+    .DESCRIPTION
+        'Teams chat' or 'Endpoint DLP'. An All entry that other settings narrow may reach anyone. A named entry
+        may reach the account only where -UnresolvedEntries says the scope lookup left entries unresolved.
+    #>
+    param(
+        [AllowNull()] $ComplianceData,
+        [Parameter(Mandatory)][ValidateSet('Teams chat', 'Endpoint DLP')] [string] $Workload,
+        [switch] $UnresolvedEntries
+    )
+    $location = if ($Workload -eq 'Teams chat') { 'TeamsLocation' } else { 'EndpointDlpLocation' }
+    $policies = Get-LoaDlpValue -Source $ComplianceData -Name 'DlpPolicies'
+    foreach ($policy in @($policies)) {
+        if ($null -eq $policy) { continue }
+        $mode = "$(Get-LoaDlpValue -Source $policy -Name 'Mode')"
+        if ($mode -in 'Disable', 'PendingDeletion' -or $mode -in $script:LoaDlpSimulationModes) { continue }
+        $entries = Get-LoaDlpValue -Source $policy -Name $location
+        $named = @(@($entries) | ForEach-Object { "$_".Trim() } | Where-Object { $_ })
+        if ($named.Count -eq 0) { continue }
+        if ($UnresolvedEntries -or $named -icontains 'All') { return $true }
+    }
+    return $false
+}
+
 function Test-LoaDlpAllMayReach {
     <#
     .SYNOPSIS
@@ -2299,7 +2326,7 @@ function Get-LoaDlpLimitedPremiumNote {
                 $mode = if ($simulatedOnly) { ' in simulation mode' } else { '' }
                 if ($simulatedOnAll -contains $_) {
                     "A tenant-wide DLP policy for $_ is in simulation mode and enforces nothing."
-                    if (-not $simulatedOnly) { "A second DLP policy, not in simulation mode, targets $_ for some users." }
+                    if (-not $simulatedOnly) { "Another DLP policy, not in simulation mode, targets $_ for some users." }
                 }
                 elseif ($onAll[$_] -eq 'Unread') { "A DLP policy is configured to target $_$mode. The audit could not establish its full scope." }
                 else { "A DLP policy targets $_ for some users$mode." }
@@ -13030,7 +13057,7 @@ Export-ModuleMember -Function @(
     'Get-ExoRetentionLicenseNote',
     'ConvertFrom-LoaDlpSenderGroupEntry', 'Get-LoaExchangeDlpCover', 'Get-LoaExchangeDlpGate', 'Test-LoaHoldsExchangeDlpRight',
     'Get-LoaDlpAllScope', 'Get-LoaDlpPremiumAllScope', 'Get-LoaDlpSimulationOnlyWorkload', 'Test-LoaDlpAllMayReach', 'Get-LoaDlpLimitedPremiumNote',
-    'Test-LoaDlpPremiumSimulationOnly', 'Test-LoaDlpTargetSimulationOnly',
+    'Test-LoaDlpPremiumSimulationOnly', 'Test-LoaDlpTargetSimulationOnly', 'Test-LoaDlpEnforcedMayReach',
     'Test-HasMailboxEvidence',
     'Get-DuplicateNameLookup',
     'Get-LoaCountPhrase',

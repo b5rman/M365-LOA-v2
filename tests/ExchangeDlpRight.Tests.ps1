@@ -1839,6 +1839,7 @@ Describe '260 and 285 keep premium DLP in simulation mode apart from enforced pr
                 function Get-MgOrganization { [CmdletBinding()] param() }
                 function Get-MgUser { [CmdletBinding()] param([switch]$All, $Property) }
                 function Get-MgGroup { [CmdletBinding()] param($Filter, $Search, $Top, $Property, $ConsistencyLevel) }
+                function Get-MgGroupMember { [CmdletBinding()] param($GroupId, [switch]$All, $Property) }
                 function Connect-IPPSSession { [CmdletBinding()] param($AppId, $CertificateThumbPrint, $Organization, [switch]$ShowBanner) }
                 function Get-DlpCompliancePolicy { [CmdletBinding()] param() }
                 function Get-Label { [CmdletBinding()] param() }
@@ -1848,7 +1849,8 @@ Describe '260 and 285 keep premium DLP in simulation mode apart from enforced pr
                 Mock Get-Label { }
                 Mock Get-RetentionCompliancePolicy { }
                 Mock Get-MgUser { [pscustomobject]@{ Id = 'u-1'; UserPrincipalName = $Upn; DisplayName = 'One' } }
-                Mock Get-MgGroup { }
+                Mock Get-MgGroup { if ("$Filter" -like "*'Pilot group'*") { [pscustomobject]@{ Id = 'g-1'; DisplayName = 'Pilot group' } } }
+                Mock Get-MgGroupMember { [pscustomobject]@{ AdditionalProperties = @{ userPrincipalName = $Upn } } }
                 Mock Get-DlpCompliancePolicy { $Policies; if ($PartlyRead) { Write-Error 'the service stopped answering' } }
                 Get-CompliancePosture -ConnectionState @{ ClientId = 'c'; TenantId = 't'; CertificateThumbprint = 'h' }
             }
@@ -1940,7 +1942,7 @@ Describe '260 and 285 keep premium DLP in simulation mode apart from enforced pr
         $data = script:Get-PremiumPosture @(
             (script:New-PremiumPolicy -Mode 'TestWithNotifications')
             (script:New-PremiumPolicy -Entry $Entry -Except $Except -Name 'Limited policy'))
-        $both = "$($script:simTeams) A second DLP policy, not in simulation mode, targets Teams chat for some users."
+        $both = "$($script:simTeams) Another DLP policy, not in simulation mode, targets Teams chat for some users."
         @(script:Get-Premium260 $data)[0].Text | Should -BeLikeExactly "*/mo). $both Before removing *"
         @(script:Get-Premium285 $data)[0].Text | Should -BeLikeExactly "$both $($script:enforcingAlone)*"
     }
@@ -2000,7 +2002,70 @@ Describe '260 and 285 keep premium DLP in simulation mode apart from enforced pr
             (script:New-PremiumPolicy -Mode 'TestWithNotifications' -Entry $script:upn)
             (script:New-PremiumPolicy -Entry 'other@test.invalid' -Name 'Other policy'))
         @(script:Get-Premium285 $data)[0].Text |
-            Should -BeLikeExactly 'User is in scope of DLP policies (Premium policy) targeting Teams Chat. The DLP policies that name this user for Teams Chat run in simulation mode, which enforces nothing.*'
+            Should -BeLikeExactly 'User is in scope of DLP policies (Premium policy) targeting Teams Chat. The DLP policies that name this user for Teams Chat run in simulation mode, which enforces nothing. Enforcing premium DLP would justify the E5 Compliance premium.*'
+    }
+    It '285 does not ask for enforcement where a narrowed All policy outside simulation may cover the account (<Workload>, E3 <E3>)' -ForEach @(
+        @{ Workload = 'Teams Chat'; Location = 'TeamsLocation'; E3 = $true }
+        @{ Workload = 'Teams Chat'; Location = 'TeamsLocation'; E3 = $false }
+        @{ Workload = 'Endpoint DLP'; Location = 'EndpointDlpLocation'; E3 = $false }
+    ) {
+        $policies = @(
+            (script:New-PremiumPolicy -Mode 'TestWithNotifications' -Location $Location -Entry $script:upn)
+            (script:New-PremiumPolicy -Location $Location -Except 'other@test.invalid' -Name 'Narrowed policy'))
+        if ($E3) { $policies += script:New-TenantWideExchange }
+        $text = @(script:Get-Premium285 (script:Get-PremiumPosture $policies))[0].Text
+        $text | Should -BeLikeExactly "User is in scope of DLP policies (Premium policy) targeting $Workload. The DLP policies that name this user for $Workload run in simulation mode, which enforces nothing. A DLP policy that is not in simulation mode targets $Workload for some users and may cover this user.*"
+        $text | Should -Not -BeLike '*would justify*'
+        $text | Should -Not -BeLike '*is justified*'
+    }
+    It '285 does not ask for enforcement where an enforced policy has a scope entry that did not resolve' {
+        $data = script:Get-PremiumPosture @(
+            (script:New-PremiumPolicy -Mode 'TestWithNotifications' -Entry $script:upn)
+            (script:New-PremiumPolicy -Entry 'Nowhere group' -Name 'Group policy'))
+        $data.DlpGroupScopeCount | Should -Be 1 -Because 'the case needs one unresolved entry'
+        $text = @(script:Get-Premium285 $data)[0].Text
+        $text | Should -BeLikeExactly '*which enforces nothing. A DLP policy that is not in simulation mode targets Teams Chat for some users and may cover this user.*'
+        $text | Should -Not -BeLike '*would justify*'
+    }
+    It '285 control: it still asks for enforcement where no policy outside simulation may cover the account (<Shape>)' -ForEach @(
+        @{ Shape = 'the narrowed All policy is simulated too'; Mode = 'TestWithoutNotifications'; Entry = 'All'; Location = 'TeamsLocation' }
+        @{ Shape = 'the unresolved entry belongs to a simulated policy'; Mode = 'TestWithoutNotifications'; Entry = 'Nowhere group'; Location = 'TeamsLocation' }
+        @{ Shape = 'the narrowed All policy is for the other workload'; Mode = 'Enable'; Entry = 'All'; Location = 'EndpointDlpLocation' }
+        @{ Shape = 'the narrowed All policy is off'; Mode = 'Disable'; Entry = 'All'; Location = 'TeamsLocation' }
+    ) {
+        $except = @(); if ($Entry -eq 'All') { $except = @('other@test.invalid') }
+        $data = script:Get-PremiumPosture @(
+            (script:New-PremiumPolicy -Mode 'TestWithNotifications' -Entry $script:upn)
+            (script:New-PremiumPolicy -Mode $Mode -Location $Location -Entry $Entry -Except $except -Name 'Second policy'))
+        $text = @(script:Get-Premium285 $data)[0].Text
+        $text | Should -BeLikeExactly '*which enforces nothing. Enforcing premium DLP would justify the E5 Compliance premium.*'
+        $text | Should -Not -BeLike '*may cover this user*'
+    }
+    It '285 does not read an enforced policy that names the account for Exchange as enforcing Teams chat for it (named by <Route>)' -ForEach @(
+        @{ Route = 'address' }
+        @{ Route = 'display name' }
+        @{ Route = 'group' }
+    ) {
+        $entry = @{ 'address' = $script:upn; 'display name' = 'One'; 'group' = 'Pilot group' }[$Route]
+        $mixed = script:New-PremiumPolicy -Entry 'other@test.invalid' -Name 'Mixed policy'
+        $mixed | Add-Member -NotePropertyName ExchangeLocation -NotePropertyValue @($entry)
+        $data = script:Get-PremiumPosture @((script:New-PremiumPolicy -Mode 'TestWithNotifications' -Entry $entry), $mixed)
+        $data.DlpUserScope[$script:upn].Policies | Should -Contain 'Mixed policy' -Because 'the case needs the enforced policy to name the account for Exchange'
+        $text = @(script:Get-Premium285 $data)[0].Text
+        $text | Should -BeLikeExactly 'User is in scope of DLP policies (*) targeting Exchange, Teams Chat. The DLP policies that name this user for Teams Chat run in simulation mode, which enforces nothing. Enforcing premium DLP would justify the E5 Compliance premium.*'
+        $text | Should -Not -BeLike '*is justified*'
+    }
+    It '285 control: an enforced policy that names the account for Teams chat justifies it (named by <Route>)' -ForEach @(
+        @{ Route = 'address' }
+        @{ Route = 'display name' }
+        @{ Route = 'group' }
+    ) {
+        $entry = @{ 'address' = $script:upn; 'display name' = 'One'; 'group' = 'Pilot group' }[$Route]
+        $data = script:Get-PremiumPosture @(
+            (script:New-PremiumPolicy -Mode 'TestWithNotifications' -Entry $entry)
+            (script:New-PremiumPolicy -Entry $entry -Name 'Enforced policy'))
+        @(script:Get-Premium285 $data)[0].Text |
+            Should -BeLikeExactly 'User is in scope of DLP policies (*) covering Teams Chat. Includes Teams Chat (E5-exclusive) -- E5 compliance entitlement is justified for this user.*'
     }
     It '285 control: an enforced policy beside a simulated one for the same workload stays justified' {
         $data = script:Get-PremiumPosture @(

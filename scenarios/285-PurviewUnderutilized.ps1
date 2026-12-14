@@ -210,17 +210,24 @@
         $userDlpInfo = if ($userInDlpScope) { $dlpUserScope[$ctx.UPN] } else { $null }
         $dlpGroupScopeCount = if ($compData.ContainsKey('DlpGroupScopeCount')) { $compData.DlpGroupScopeCount } else { 0 }
 
-        # The premium workloads of the policies that name this account. Where every such policy for a workload runs
-        # in simulation mode, the workload is configured there, not enforced: it justifies nothing.
+        # The premium workloads of the policies that name this account. Where every policy that names it FOR a workload
+        # runs in simulation mode, the workload is configured there, not enforced: it justifies nothing.
         $userPremium = @(if ($userInDlpScope) { @('Teams Chat','Endpoint DLP') | Where-Object { $userDlpInfo.Workloads.Contains($_) } })
-        $userSimulated = @($userPremium | Where-Object { Test-LoaDlpTargetSimulationOnly -ComplianceData $compData -Workload $_ -PolicyName $userDlpInfo.Policies })
+        $userSimulated = @($userPremium | Where-Object {
+                # A policy that names the account for another workload says nothing about this one.
+                $naming = if ($userDlpInfo.ContainsKey('WorkloadPolicies')) { $userDlpInfo.WorkloadPolicies[$_] } else { $userDlpInfo.Policies }
+                Test-LoaDlpTargetSimulationOnly -ComplianceData $compData -Workload $_ -PolicyName $naming
+            })
+        # An enforced policy the scope lookup cannot place may still cover the account: then nothing asks for enforcement.
+        $userMayBeEnforced = @($userSimulated | Where-Object { Test-LoaDlpEnforcedMayReach -ComplianceData $compData -Workload $_ -UnresolvedEntries:($dlpGroupScopeCount -gt 0) })
         $userEnforced = @($userPremium | Where-Object { $userSimulated -notcontains $_ })
         $userScopeVerb = if ($userSimulated.Count) { 'targeting' } else { 'covering' }
         $userPremiumClaim = @(
             if ($userEnforced.Count) { "Includes $($userEnforced -join ' and ') (E5-exclusive) -- E5 compliance entitlement is justified for this user." }
             if ($userSimulated.Count) {
                 "The DLP policies that name this user for $($userSimulated -join ' and ') run in simulation mode, which enforces nothing."
-                if (-not $userEnforced.Count) { 'Enforcing premium DLP would justify the E5 Compliance premium.' }
+                if ($userMayBeEnforced.Count) { "A DLP policy that is not in simulation mode targets $($userMayBeEnforced -join ' and ') for some users and may cover this user." }
+                elseif (-not $userEnforced.Count) { 'Enforcing premium DLP would justify the E5 Compliance premium.' }
             }
         ) -join ' '
 

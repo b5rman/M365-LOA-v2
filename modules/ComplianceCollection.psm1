@@ -78,6 +78,17 @@ function Get-LoaDlpSenderMembership {
     return @{ Groups = $groups; Identities = $identities }
 }
 
+# What one policy says about one scoped account. The workload a policy names it for is kept per policy: a policy
+# that names it for Exchange says nothing about Teams chat.
+function Add-LoaDlpScopeMembership {
+    param([hashtable]$Info, [string]$Policy, [string]$Workload)
+    if ($Policy -notin $Info.Policies) { [void]$Info.Policies.Add($Policy) }
+    [void]$Info.Workloads.Add($Workload)
+    if (-not $Info.ContainsKey('WorkloadPolicies')) { $Info.WorkloadPolicies = @{} }
+    if (-not $Info.WorkloadPolicies.ContainsKey($Workload)) { $Info.WorkloadPolicies[$Workload] = [System.Collections.Generic.List[string]]::new() }
+    if ($Policy -notin $Info.WorkloadPolicies[$Workload]) { [void]$Info.WorkloadPolicies[$Workload].Add($Policy) }
+}
+
 function Get-CompliancePosture {
 <#
 .SYNOPSIS
@@ -375,10 +386,7 @@ function Get-CompliancePosture {
                     Workloads = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
                 }
             }
-            if ($p.Name -notin $dlpUserScope[$key].Policies) {
-                [void]$dlpUserScope[$key].Policies.Add($p.Name)
-            }
-            [void]$dlpUserScope[$key].Workloads.Add($se.Workload)
+            Add-LoaDlpScopeMembership -Info $dlpUserScope[$key] -Policy $p.Name -Workload $se.Workload
         }
     }
     if ($dlpGroupScope.Count -gt 0) {
@@ -466,8 +474,7 @@ function Get-CompliancePosture {
                         }
                     }
                     foreach ($pe in $policyEntries) {
-                        if ($pe.Policy -notin $dlpUserScope[$upn].Policies) { [void]$dlpUserScope[$upn].Policies.Add($pe.Policy) }
-                        [void]$dlpUserScope[$upn].Workloads.Add($pe.Workload)
+                        Add-LoaDlpScopeMembership -Info $dlpUserScope[$upn] -Policy $pe.Policy -Workload $pe.Workload
                     }
                     $dlpGroupsResolved++
                     $dlpMembersAdded++
@@ -531,8 +538,7 @@ function Get-CompliancePosture {
                             }
                         }
                         foreach ($pe in $policyEntries) {
-                            if ($pe.Policy -notin $dlpUserScope[$memberUpn].Policies) { [void]$dlpUserScope[$memberUpn].Policies.Add($pe.Policy) }
-                            [void]$dlpUserScope[$memberUpn].Workloads.Add($pe.Workload)
+                            Add-LoaDlpScopeMembership -Info $dlpUserScope[$memberUpn] -Policy $pe.Policy -Workload $pe.Workload
                         }
                         $memberCount++
                     }

@@ -1668,12 +1668,14 @@ BeforeAll {
     $cwTeamsSim = [pscustomobject]@{ Name = 'Synthetic policy'; Mode = 'TestWithNotifications'; TeamsLocation = @('All'); TeamsLocationException = @()
         TeamsAdaptiveScopes = @(); TeamsAdaptiveScopesException = @(); PolicyRBACScopes = @() }
     $cwTeamsNamedSim = [pscustomobject]@{ Name = 'Synthetic policy'; Mode = 'TestWithNotifications'; TeamsLocation = @($script:cwUpn) }
+    $cwTeamsNarrowed = [pscustomobject]@{ Name = 'Narrowed policy'; Mode = 'Enable'; TeamsLocation = @('All'); TeamsLocationException = @('other@test.invalid') }
     foreach ($case in @(
         @{ Name = 'dlp-260-premium-sim'; Skus = @('SPB', 'M365_PURVIEW_SUITE_BUSINESS'); File = '260-BizPremiumSecurityWaste.ps1'; Policy = $cwTeamsSim; E3 = $true; Held = '' }
         @{ Name = 'dlp-285-premium-sim'; Skus = @('SPE_E5'); File = '285-PurviewUnderutilized.ps1'; Policy = $cwTeamsSim; E3 = $true; Held = '' }
         @{ Name = 'dlp-285-premium-sim-alone'; Skus = @('SPE_E5'); File = '285-PurviewUnderutilized.ps1'; Policy = $cwTeamsSim; E3 = $false; Held = '' }
         @{ Name = 'dlp-285-named-sim'; Skus = @('SPE_E5'); File = '285-PurviewUnderutilized.ps1'; Policy = $cwTeamsNamedSim; E3 = $false; Held = 'Teams Chat' }
         @{ Name = 'dlp-285-entries'; Skus = @('SPE_E5'); File = '285-PurviewUnderutilized.ps1'; Policy = $null; E3 = $false; Held = '' }
+        @{ Name = 'dlp-285-named-sim-reach'; Skus = @('SPE_E5'); File = '285-PurviewUnderutilized.ps1'; Policy = @($cwTeamsNamedSim, $cwTeamsNarrowed); E3 = $false; Held = 'Teams Chat' }
     )) {
         $c = New-CwCtx $case.Skus; $c.MatchedScopedCaPolicy = $false; $c.ManagedDeviceCount = 0; $c.TeamsChatMsg = 12
         $c.Capabilities = @{ eDiscoveryPremium = $true; AuditPremium = $true; InsiderRisk = $true }
@@ -4892,6 +4894,7 @@ Describe 'Audit finding 37 -- the Exchange data loss prevention sentences throug
         @{ Case = 'dlp-285-premium-sim-alone'; Sentence = 'Enforcing Teams Chat or Endpoint DLP (E5-exclusive) tenant-wide is what would justify the E5 Compliance premium.' }
         @{ Case = 'dlp-285-named-sim';         Sentence = 'The DLP policies that name this user for Teams Chat run in simulation mode, which enforces nothing.' }
         @{ Case = 'dlp-285-named-sim';         Sentence = 'Enforcing premium DLP would justify the E5 Compliance premium.' }
+        @{ Case = 'dlp-285-named-sim-reach';   Sentence = 'A DLP policy that is not in simulation mode targets Teams Chat for some users and may cover this user.' }
     ) {
         # The excluded card's second sentence opens on "This" since before the premium DLP change.
         Assert-CwWholeBullets $Case -KnownPronounLed @('This user was not found in any directly scoped policy.')
