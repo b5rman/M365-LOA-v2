@@ -1664,6 +1664,33 @@ BeforeAll {
         New-CwCase $case.Name $case.File $c $t
     }
 
+    # Premium DLP on All in simulation mode (260, 285), a policy that names the account in simulation mode, and the unresolved-entry note.
+    $cwTeamsSim = [pscustomobject]@{ Name = 'Synthetic policy'; Mode = 'TestWithNotifications'; TeamsLocation = @('All'); TeamsLocationException = @()
+        TeamsAdaptiveScopes = @(); TeamsAdaptiveScopesException = @(); PolicyRBACScopes = @() }
+    $cwTeamsNamedSim = [pscustomobject]@{ Name = 'Synthetic policy'; Mode = 'TestWithNotifications'; TeamsLocation = @($script:cwUpn) }
+    foreach ($case in @(
+        @{ Name = 'dlp-260-premium-sim'; Skus = @('SPB', 'M365_PURVIEW_SUITE_BUSINESS'); File = '260-BizPremiumSecurityWaste.ps1'; Policy = $cwTeamsSim; E3 = $true; Held = '' }
+        @{ Name = 'dlp-285-premium-sim'; Skus = @('SPE_E5'); File = '285-PurviewUnderutilized.ps1'; Policy = $cwTeamsSim; E3 = $true; Held = '' }
+        @{ Name = 'dlp-285-premium-sim-alone'; Skus = @('SPE_E5'); File = '285-PurviewUnderutilized.ps1'; Policy = $cwTeamsSim; E3 = $false; Held = '' }
+        @{ Name = 'dlp-285-named-sim'; Skus = @('SPE_E5'); File = '285-PurviewUnderutilized.ps1'; Policy = $cwTeamsNamedSim; E3 = $false; Held = 'Teams Chat' }
+        @{ Name = 'dlp-285-entries'; Skus = @('SPE_E5'); File = '285-PurviewUnderutilized.ps1'; Policy = $null; E3 = $false; Held = '' }
+    )) {
+        $c = New-CwCtx $case.Skus; $c.MatchedScopedCaPolicy = $false; $c.ManagedDeviceCount = 0; $c.TeamsChatMsg = 12
+        $c.Capabilities = @{ eDiscoveryPremium = $true; AuditPremium = $true; InsiderRisk = $true }
+        $scope = @{}
+        if ($case.Held) {
+            $held = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase); [void]$held.Add($case.Held)
+            $scope[$c.UPN] = @{ Policies = @('Synthetic policy'); Workloads = $held }
+        }
+        $t = New-CwTenant; $t.ManagedDevicesLoaded = $true
+        $t.ComplianceData = @{ Loaded = $true; HasAnyPurviewConfig = $true; DlpPoliciesLoaded = $true; SensitivityLabelsLoaded = $true; RetentionPoliciesLoaded = $true
+            DlpPolicies = @($case.Policy | Where-Object { $_ }); DlpPolicyCount = 3; DlpHasE3Coverage = $case.E3; DlpHasE5Coverage = [bool]($case.Policy -eq $cwTeamsSim)
+            DlpHasE3Any = $true; DlpHasE5Any = [bool]$case.Policy; DlpE3Workloads = $(if ($case.E3) { 'Exchange' } else { '' })
+            DlpE5ScopedWorkloads = $(if ($case.Policy) { 'Teams Chat' } else { '' }); DlpUserScope = $scope
+            DlpGroupScopeCount = $(if ($case.Name -eq 'dlp-285-entries') { 3 } else { 0 }) }
+        New-CwCase $case.Name $case.File $c $t
+    }
+
     # Synthetic texts that prove the checks below can FAIL (the vacuous-guard class), carried through the
     # same node run as rows of their own. syn-hold-standalone is the real plain Business Premium hold card with
     # its disclosure moved out of the money sentence into a sentence of its own: the shape cubic found at eight bullets.
@@ -4857,6 +4884,25 @@ Describe 'Audit finding 37 -- the Exchange data loss prevention sentences throug
     ) {
         Assert-CwWholeBullets $Case
         @(Get-CwBullets $script:cwCards[$Case] | Where-Object { $_ -ceq $Sentence }).Count | Should -Be 1
+    }
+    It '<Case>: "<Sentence>" is one whole bullet of the premium DLP card' -Skip:(-not $script:cwHasNode) -ForEach @(
+        @{ Case = 'dlp-260-premium-sim';       Sentence = 'A tenant-wide DLP policy for Teams chat is in simulation mode and enforces nothing.' }
+        @{ Case = 'dlp-285-premium-sim';       Sentence = 'A tenant-wide DLP policy for Teams chat is in simulation mode and enforces nothing.' }
+        @{ Case = 'dlp-285-premium-sim-alone'; Sentence = 'A tenant-wide DLP policy for Teams chat is in simulation mode and enforces nothing.' }
+        @{ Case = 'dlp-285-premium-sim-alone'; Sentence = 'Enforcing Teams Chat or Endpoint DLP (E5-exclusive) tenant-wide is what would justify the E5 Compliance premium.' }
+        @{ Case = 'dlp-285-named-sim';         Sentence = 'The DLP policies that name this user for Teams Chat run in simulation mode, which enforces nothing.' }
+        @{ Case = 'dlp-285-named-sim';         Sentence = 'Enforcing premium DLP would justify the E5 Compliance premium.' }
+    ) {
+        # The excluded card's second sentence opens on "This" since before the premium DLP change.
+        Assert-CwWholeBullets $Case -KnownPronounLed @('This user was not found in any directly scoped policy.')
+        @(Get-CwBullets $script:cwCards[$Case] | Where-Object { $_ -ceq $Sentence }).Count | Should -Be 1
+        # 260's card states the add-on's own price, so it chips as its twins do; 285 names no figure.
+        $chips = if ($Case -like 'dlp-260*') { @(Get-CwChips $script:cwCards['dlp-260-none']) } else { @() }
+        @(Get-CwChips $script:cwCards[$Case]) | Should -Be $chips -Because 'a card that books nothing chips no saving'
+    }
+    It '285 renders the unresolved scope entries as one note' -Skip:(-not $script:cwHasNode) {
+        Assert-CwWholeBullets 'dlp-285-entries' -KnownPronounLed @('This user was not found in any directly scoped policy.')
+        @(Get-CwCallouts $script:cwCards['dlp-285-entries'] | Where-Object { $_ -like '*: 3 DLP policy scope entries (such as group names) could not be resolved to accounts, this user may be covered through one of them.' }).Count | Should -Be 1
     }
     It '260 on a premium All with unread settings renders the open question as one bullet' -Skip:(-not $script:cwHasNode) {
         Assert-CwWholeBullets 'dlp-260-teams-unread'

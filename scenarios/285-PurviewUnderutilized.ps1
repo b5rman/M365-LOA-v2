@@ -13,7 +13,8 @@
 #
 # Sub-tags:
 #   PURVIEW_UNDERUTILIZED  - zero DLP + zero labels + zero retention (no Purview at all)
-#   PURVIEW_DLP_OVERLAP    - tenant-wide E3 DLP, no E5-exclusive workload (Teams/Endpoint) tenant-wide
+#   PURVIEW_DLP_OVERLAP    - tenant-wide E3 DLP, no E5-exclusive workload (Teams/Endpoint) enforced tenant-wide;
+#                            or a tenant-wide premium policy in simulation mode only, for an account no policy names
 #   PURVIEW_DLP_SCOPE      - DLP policies exist but narrowly scoped (not tenant-wide)
 #   PURVIEW_DLP_EXCLUDED   - scoped DLP exists but user is not in any detected scope
 #
@@ -209,6 +210,20 @@
         $userDlpInfo = if ($userInDlpScope) { $dlpUserScope[$ctx.UPN] } else { $null }
         $dlpGroupScopeCount = if ($compData.ContainsKey('DlpGroupScopeCount')) { $compData.DlpGroupScopeCount } else { 0 }
 
+        # The premium workloads of the policies that name this account. Where every such policy for a workload runs
+        # in simulation mode, the workload is configured there, not enforced: it justifies nothing.
+        $userPremium = @(if ($userInDlpScope) { @('Teams Chat','Endpoint DLP') | Where-Object { $userDlpInfo.Workloads.Contains($_) } })
+        $userSimulated = @($userPremium | Where-Object { Test-LoaDlpTargetSimulationOnly -ComplianceData $compData -Workload $_ -PolicyName $userDlpInfo.Policies })
+        $userEnforced = @($userPremium | Where-Object { $userSimulated -notcontains $_ })
+        $userScopeVerb = if ($userSimulated.Count) { 'targeting' } else { 'covering' }
+        $userPremiumClaim = @(
+            if ($userEnforced.Count) { "Includes $($userEnforced -join ' and ') (E5-exclusive) -- E5 compliance entitlement is justified for this user." }
+            if ($userSimulated.Count) {
+                "The DLP policies that name this user for $($userSimulated -join ' and ') run in simulation mode, which enforces nothing."
+                if (-not $userEnforced.Count) { 'Enforcing premium DLP would justify the E5 Compliance premium.' }
+            }
+        ) -join ' '
+
         # PATH 1: Zero Purview deployment -- no DLP, no labels, no retention
         if (-not $compData.HasAnyPurviewConfig) {
             # 2026-07-12 real-tenant audit finding: Get-DlpCompliancePolicy/Get-Label/
@@ -294,8 +309,10 @@
 
         # PATH 2: DLP exists -- check workload tier coverage and per-user scope
         if ($compData.DlpPolicyCount -gt 0) {
-            # E5 Teams/Endpoint DLP deployed tenant-wide -- E5 justified, no finding
-            if ($compData.DlpHasE5Coverage) { return $null }
+            # E5 Teams/Endpoint DLP deployed tenant-wide -- E5 justified, no finding. A policy in simulation mode
+            # enforces nothing: where the tenant-wide premium policies are only that, the review is written.
+            $premiumSimulated = Test-LoaDlpPremiumSimulationOnly -ComplianceData $compData
+            if ($compData.DlpHasE5Coverage -and -not $premiumSimulated) { return $null }
 
             # Audit finding 37: a policy list that was not read whole proves what it holds, never what
             # it lacks, and every arm below states an absence. Back-compat: no flag reads as loaded.
@@ -306,8 +323,10 @@
             $premiumOnAll = Get-LoaDlpPremiumAllScope -ComplianceData $compData
             if ($premiumOnAll.Values -contains 'Unread') { return $null }
 
-            # E3-level DLP deployed tenant-wide, but no E5-exclusive workload tenant-wide
-            if ($compData.DlpHasE3Coverage -and -not $compData.DlpHasE5Coverage) {
+            # No E5-exclusive workload enforced tenant-wide: beside tenant-wide E3-level DLP, or with the premium policy
+            # on All in simulation and no policy naming this account.
+            if ($compData.DlpHasE3Coverage -or ($premiumSimulated -and -not $userInDlpScope)) {
+                $premiumVerb = if ($premiumSimulated) { 'enforcing' } else { 'deploying' }
                 # Audit finding 37: a premium policy for some users is named, in the words 260 uses, in
                 # place of the statement that premium DLP is not there.
                 $limitedPremium = Get-LoaDlpLimitedPremiumNote -ComplianceData $compData
@@ -321,13 +340,18 @@
                 if ($userInDlpScope) {
                     $userPolicies = $userDlpInfo.Policies -join ', '
                     $userWorkloads = ($userDlpInfo.Workloads | Sort-Object) -join ', '
-                    $userPremium = @(@('Teams Chat','Endpoint DLP') | Where-Object { $userDlpInfo.Workloads.Contains($_) }) -join ' and '
-                    $tenantWideClaim = if ($simulated.Count -eq 0) { "Tenant-wide DLP covers only E3-level workloads (Exchange/SharePoint/OneDrive)" }
+                    # Beside a simulated tenant-wide premium policy, "only E3-level" holds for what is enforced, not for what is targeted.
+                    $tenantWideClaim = if ($premiumSimulated) {
+                                           if ($simulated.Count -eq 0) { "Tenant-wide DLP enforces only E3-level workloads (Exchange/SharePoint/OneDrive)" }
+                                           elseif ($enforced.Count -eq 0) { "Tenant-wide DLP for E3-level workloads (Exchange/SharePoint/OneDrive) runs in simulation mode only" }
+                                           else { "Tenant-wide DLP targets E3-level workloads (Exchange/SharePoint/OneDrive), in simulation mode only for $($simulated -join ', ')" }
+                                       }
+                                       elseif ($simulated.Count -eq 0) { "Tenant-wide DLP covers only E3-level workloads (Exchange/SharePoint/OneDrive)" }
                                        elseif ($enforced.Count -eq 0) { "Tenant-wide DLP targets only E3-level workloads (Exchange/SharePoint/OneDrive), in simulation mode only" }
                                        else { "Tenant-wide DLP targets only E3-level workloads (Exchange/SharePoint/OneDrive), in simulation mode only for $($simulated -join ', ')" }
-                    $tenantWideNote = "$tenantWideClaim -- deploying Teams Chat or Endpoint DLP (E5-exclusive)"
-                    $scopeClaim = if ($userPremium) {
-                        "Includes $userPremium (E5-exclusive) -- E5 compliance entitlement is justified for this user."
+                    $tenantWideNote = "$tenantWideClaim -- $premiumVerb Teams Chat or Endpoint DLP (E5-exclusive)"
+                    $scopeClaim = if ($userPremiumClaim) {
+                        $userPremiumClaim
                     } elseif ($limitedPremium) {
                         "$tenantWideNote$premiumState"
                     } else {
@@ -339,7 +363,7 @@
                     # RC7 ordinal 94: "these E5-exclusive workloads justify the compliance premium", read right
                     # after naming policies the user IS covered by, parses as a positive claim that the premium
                     # is justified. Each claim above states the premium scope that was read instead.
-                    $rec.Text       = "User is in scope of DLP policies ($userPolicies) covering $userWorkloads. $scopeClaim$profileNote$e5WorkloadNote"
+                    $rec.Text       = "User is in scope of DLP policies ($userPolicies) $userScopeVerb $userWorkloads. $scopeClaim$profileNote$e5WorkloadNote"
                     $rec.Savings    = 0
                     $rec.Confidence = 'Review'
                     $rec.Tier       = 3
@@ -380,7 +404,8 @@
                 } else {
                     "Tenant-wide DLP policies are active for $($enforced -join ', '), and in simulation mode only for $($simulated -join ', '), but these workloads are included in E3 licenses"
                 }
-                $rec.Text       = "$e3Claim -- deploying Teams Chat or Endpoint DLP (E5-exclusive)$premiumClose$gapNote$e5WorkloadNote"
+                $rec.Text       = if ($compData.DlpHasE3Coverage) { "$e3Claim -- $premiumVerb Teams Chat or Endpoint DLP (E5-exclusive)$premiumClose$gapNote$e5WorkloadNote" }
+                                  else { "$limitedPremium Enforcing Teams Chat or Endpoint DLP (E5-exclusive) tenant-wide is what would justify the E5 Compliance premium.$gapNote$e5WorkloadNote" }
                 $rec.Savings    = 0
                 $rec.Confidence = 'Review'
                 $rec.Tier       = 3
@@ -388,16 +413,14 @@
                 return $rec
             }
 
-            # DLP policies exist but all narrowly scoped (not tenant-wide for any workload)
-            if (-not $compData.DlpHasE3Coverage -and -not $compData.DlpHasE5Coverage) {
+            # DLP policies exist and no E3-level workload is tenant-wide (no premium one is enforced tenant-wide either)
+            if (-not $compData.DlpHasE3Coverage) {
                 # User is directly in scope of a scoped DLP policy
                 if ($userInDlpScope) {
                     $userPolicies = $userDlpInfo.Policies -join ', '
                     $userWorkloads = ($userDlpInfo.Workloads | Sort-Object) -join ', '
-                    $hasE5Workload = ($userDlpInfo.Workloads.Contains('Teams Chat') -or $userDlpInfo.Workloads.Contains('Endpoint DLP'))
-                    $e5WorkloadNames = @(@('Teams Chat','Endpoint DLP') | Where-Object { $userDlpInfo.Workloads.Contains($_) }) -join ' and '
-                    $scopeNote = if ($hasE5Workload) {
-                        "Includes $e5WorkloadNames (E5-exclusive) -- E5 compliance entitlement is justified for this user."
+                    $scopeNote = if ($userPremiumClaim) {
+                        $userPremiumClaim
                     } elseif ($premiumOnAll.Count -gt 0) {
                         # Audit finding 37: a narrowed premium All may cover this account, so its coverage is
                         # not called E3-only; the card names the policy in 260's words.
@@ -408,7 +431,7 @@
                     $rec = [Recommendation]::new()
                     $rec.Tag        = 'PURVIEW_DLP_SCOPE'
                     $rec.Category   = 'Compliance Posture Review'
-                    $rec.Text       = "User is in scope of DLP policies ($userPolicies) covering $userWorkloads. $scopeNote$profileNote$e5WorkloadNote"
+                    $rec.Text       = "User is in scope of DLP policies ($userPolicies) $userScopeVerb $userWorkloads. $scopeNote$profileNote$e5WorkloadNote"
                     $rec.Savings    = 0
                     $rec.Confidence = 'Review'
                     $rec.Tier       = 3
@@ -444,8 +467,11 @@
                 # case-INSENSITIVE, the merged blob then rendered as one oversized callout,
                 # taking the card's own finding out of the bullet list. Capitalised so the
                 # boundary splits and the caveat renders as its own bounded callout.
-                $groupNote = if ($dlpGroupScopeCount -gt 0) {
-                    " NOTE: $dlpGroupScopeCount DLP policies target groups that the LOA cannot resolve to individual members -- this user may be covered via group membership."
+                # The count is of scope entries (names and addresses) that resolved to no account, not of policies.
+                $groupNote = if ($dlpGroupScopeCount -eq 1) {
+                    " NOTE: 1 DLP policy scope entry (such as a group name) could not be resolved to accounts -- this user may be covered through it."
+                } elseif ($dlpGroupScopeCount -gt 1) {
+                    " NOTE: $dlpGroupScopeCount DLP policy scope entries (such as group names) could not be resolved to accounts -- this user may be covered through one of them."
                 } else { "" }
 
                 $actContext = if ($actProfile.Count -gt 0) { " User activity: $($actProfile -join ', ')." } else { "" }

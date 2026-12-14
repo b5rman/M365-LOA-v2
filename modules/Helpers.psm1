@@ -2020,6 +2020,9 @@ function ConvertFrom-LoaDlpSenderGroupEntry {
     return $guid.ToString()
 }
 
+# The two DLP policy modes that record what a policy would do and enforce nothing.
+$script:LoaDlpSimulationModes = @('TestWithNotifications', 'TestWithoutNotifications')
+
 function Get-LoaDlpValue {
     param([AllowNull()] $Source, [string]$Name)
     if ($Source -is [System.Collections.IDictionary]) {
@@ -2086,7 +2089,7 @@ function Get-LoaDlpPolicyVerdict {
                 elseif ($memberOf.Count -eq 0) { 'In' }
                 else { Get-LoaDlpMembership -Entries $memberOf -Upn $Upn -Groups $Groups -IdentityKnown $IdentityKnown }
     if ($included -eq 'Out') { return 'None' }
-    if ($mode -in 'TestWithNotifications', 'TestWithoutNotifications') { return 'Simulation' }
+    if ($mode -in $script:LoaDlpSimulationModes) { return 'Simulation' }
     if ($included -ne 'In' -or $excluded -ne 'Out' -or $mode -ne 'Enable' -or
         (Get-LoaDlpValue -Source $Policy -Name 'Enabled') -ne $true) { return 'Unresolved' }
     return 'Enforced'
@@ -2158,25 +2161,82 @@ function Get-LoaDlpPremiumAllScope {
 function Get-LoaDlpSimulationOnlyWorkload {
     <#
     .SYNOPSIS
-        The E3-level workloads whose tenant-wide DLP policies are all in simulation mode.
+        The workloads whose tenant-wide DLP policies are all in simulation mode.
     .DESCRIPTION
-        'Exchange', 'SharePoint' and 'OneDrive'. A policy in simulation mode enforces nothing, so a card must
-        not call the workload's policies active. One policy that is not in simulation keeps the workload out.
+        'Exchange', 'SharePoint', 'OneDrive', 'Teams chat' and 'Endpoint DLP'. A policy in simulation mode
+        enforces nothing, so a card must not call the workload's policies active. One tenant-wide policy that
+        is not in simulation keeps the workload out.
     #>
     param([AllowNull()] $ComplianceData)
+    $locations = [ordered]@{ 'Exchange' = 'ExchangeLocation'; 'SharePoint' = 'SharePointLocation'; 'OneDrive' = 'OneDriveLocation'
+        'Teams chat' = 'TeamsLocation'; 'Endpoint DLP' = 'EndpointDlpLocation' }
     $simulationOnly = @{}
     $policies = Get-LoaDlpValue -Source $ComplianceData -Name 'DlpPolicies'
     foreach ($policy in @($policies)) {
         if ($null -eq $policy) { continue }
         $mode = "$(Get-LoaDlpValue -Source $policy -Name 'Mode')"
         if ($mode -in 'Disable', 'PendingDeletion') { continue }
-        $simulated = $mode -in 'TestWithNotifications', 'TestWithoutNotifications'
-        foreach ($workload in 'Exchange', 'SharePoint', 'OneDrive') {
-            if ((Get-LoaDlpAllScope -Policy $policy -Location "${workload}Location") -ne 'Wide') { continue }
+        $simulated = $mode -in $script:LoaDlpSimulationModes
+        foreach ($workload in $locations.Keys) {
+            if ((Get-LoaDlpAllScope -Policy $policy -Location $locations[$workload]) -ne 'Wide') { continue }
             $simulationOnly[$workload] = $simulated -and ($simulationOnly[$workload] -ne $false)
         }
     }
-    return @('Exchange', 'SharePoint', 'OneDrive' | Where-Object { $simulationOnly[$_] -eq $true })
+    return @($locations.Keys | Where-Object { $simulationOnly[$_] -eq $true })
+}
+
+function Test-LoaDlpPremiumSimulationOnly {
+    <#
+    .SYNOPSIS
+        Whether premium DLP (Teams chat or Endpoint DLP) is on All in simulation mode only.
+    .DESCRIPTION
+        $true needs a premium policy in simulation mode whose All entry is Wide, and no policy outside
+        simulation whose premium All entry is Wide or Unread: one that is Unread may reach everyone. A
+        Narrowed one reaches only some users. Such a tenant has premium DLP configured, not enforced.
+    #>
+    param([AllowNull()] $ComplianceData)
+    $simulated = $false
+    $policies = Get-LoaDlpValue -Source $ComplianceData -Name 'DlpPolicies'
+    foreach ($policy in @($policies)) {
+        if ($null -eq $policy) { continue }
+        $mode = "$(Get-LoaDlpValue -Source $policy -Name 'Mode')"
+        if ($mode -in 'Disable', 'PendingDeletion') { continue }
+        foreach ($location in 'TeamsLocation', 'EndpointDlpLocation') {
+            $scope = Get-LoaDlpAllScope -Policy $policy -Location $location
+            if ($mode -in $script:LoaDlpSimulationModes) { if ($scope -eq 'Wide') { $simulated = $true } }
+            elseif ($scope -in 'Wide', 'Unread') { return $false }
+        }
+    }
+    return $simulated
+}
+
+function Test-LoaDlpTargetSimulationOnly {
+    <#
+    .SYNOPSIS
+        Whether every policy that is on and targets one premium workload is in simulation mode.
+    .DESCRIPTION
+        'Teams chat' or 'Endpoint DLP'. -PolicyName limits the question to the named policies. $false where
+        no such policy targets the workload: simulation is only said of a policy that was read.
+    #>
+    param(
+        [AllowNull()] $ComplianceData,
+        [Parameter(Mandatory)][ValidateSet('Teams chat', 'Endpoint DLP')] [string] $Workload,
+        [AllowNull()] [string[]] $PolicyName
+    )
+    $location = if ($Workload -eq 'Teams chat') { 'TeamsLocation' } else { 'EndpointDlpLocation' }
+    $found = $false
+    $policies = Get-LoaDlpValue -Source $ComplianceData -Name 'DlpPolicies'
+    foreach ($policy in @($policies)) {
+        if ($null -eq $policy) { continue }
+        $mode = "$(Get-LoaDlpValue -Source $policy -Name 'Mode')"
+        if ($mode -in 'Disable', 'PendingDeletion') { continue }
+        if ($PSBoundParameters.ContainsKey('PolicyName') -and "$(Get-LoaDlpValue -Source $policy -Name 'Name')" -notin $PolicyName) { continue }
+        $entries = Get-LoaDlpValue -Source $policy -Name $location
+        if (@($entries | Where-Object { "$_".Trim() }).Count -eq 0) { continue }
+        if ($mode -notin $script:LoaDlpSimulationModes) { return $false }
+        $found = $true
+    }
+    return $found
 }
 
 function Test-LoaDlpAllMayReach {
@@ -2219,12 +2279,12 @@ function Test-LoaDlpAllMayReach {
 function Get-LoaDlpLimitedPremiumNote {
     <#
     .SYNOPSIS
-        One sentence for each premium DLP workload a read policy targets and is not shown to reach everyone
-        with; '' for none.
+        The premium DLP sentences of 260 and 285, for each workload a read policy targets; '' for none.
     .DESCRIPTION
-        The one wording of 260 and 285. The caller has already ruled out a tenant-wide premium policy. An
-        All entry whose narrowing settings were not read is stated as a scope that is not established, not
-        as a limit.
+        The caller has already ruled out an enforced tenant-wide premium policy. A workload on All in
+        simulation mode only is said to enforce nothing, and a policy for it outside simulation is named
+        apart. An All entry whose narrowing settings were not read is stated as a scope that is not
+        established, not as a limit. A workload whose policies all run in simulation mode is said to.
     #>
     param([AllowNull()] $ComplianceData)
     $scoped = "$(Get-LoaDlpValue -Source $ComplianceData -Name 'DlpE5ScopedWorkloads')"
@@ -2233,9 +2293,16 @@ function Get-LoaDlpLimitedPremiumNote {
         if ($scoped -match 'Endpoint DLP') { 'Endpoint DLP' }
     )
     $onAll = Get-LoaDlpPremiumAllScope -ComplianceData $ComplianceData
+    $simulatedOnAll = @(Get-LoaDlpSimulationOnlyWorkload -ComplianceData $ComplianceData)
     return (@($targets | ForEach-Object {
-                if ($onAll[$_] -eq 'Unread') { "A DLP policy is configured to target $_. The audit could not establish its full scope." }
-                else { "A DLP policy targets $_ for some users." }
+                $simulatedOnly = Test-LoaDlpTargetSimulationOnly -ComplianceData $ComplianceData -Workload $_
+                $mode = if ($simulatedOnly) { ' in simulation mode' } else { '' }
+                if ($simulatedOnAll -contains $_) {
+                    "A tenant-wide DLP policy for $_ is in simulation mode and enforces nothing."
+                    if (-not $simulatedOnly) { "A second DLP policy, not in simulation mode, targets $_ for some users." }
+                }
+                elseif ($onAll[$_] -eq 'Unread') { "A DLP policy is configured to target $_$mode. The audit could not establish its full scope." }
+                else { "A DLP policy targets $_ for some users$mode." }
             }) -join ' ')
 }
 
@@ -12963,6 +13030,7 @@ Export-ModuleMember -Function @(
     'Get-ExoRetentionLicenseNote',
     'ConvertFrom-LoaDlpSenderGroupEntry', 'Get-LoaExchangeDlpCover', 'Get-LoaExchangeDlpGate', 'Test-LoaHoldsExchangeDlpRight',
     'Get-LoaDlpAllScope', 'Get-LoaDlpPremiumAllScope', 'Get-LoaDlpSimulationOnlyWorkload', 'Test-LoaDlpAllMayReach', 'Get-LoaDlpLimitedPremiumNote',
+    'Test-LoaDlpPremiumSimulationOnly', 'Test-LoaDlpTargetSimulationOnly',
     'Test-HasMailboxEvidence',
     'Get-DuplicateNameLookup',
     'Get-LoaCountPhrase',
