@@ -146,6 +146,7 @@ BeforeAll {
         $tenant = @{
             SkuData = $script:rfcSku; AvailableData = [string[]]@('SignInData', 'ActivityData', 'ActivationsData', 'CopilotData', 'M365AppUsageData', 'EmailAppUsageData', 'TeamsDeviceData')
             ReportPeriod = 'D90'; InactiveSignInDays = 90; MdoCoverageChecked = $true; BusinessFamilyProvisioned = 10; TenantFamily = 'Enterprise'
+            ComplianceData = @{ Loaded = $true; DlpPoliciesLoaded = $true; DlpReadState = 'Complete'; DlpPolicies = @() }
             UserDisabledPlansMap = $inventory.UserDisabledPlansMap; Lookups = $lookups; ExoConnected = (-not $NoExchange); ExoDataPopulated = (-not $NoExchange); CaDataLoaded = $true
             B2bGuestsCovered = $B2bCovered
         }

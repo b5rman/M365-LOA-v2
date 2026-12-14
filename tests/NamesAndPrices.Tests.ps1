@@ -143,6 +143,7 @@ BeforeAll {
         $tenant = @{}
         foreach ($k in $script:npGrid.Tenant.Keys) { $tenant[$k] = Copy-NpValue -Value $script:npGrid.Tenant[$k] }
         $tenant.SkuData = $script:npSku; $tenant.TenantFamily = $Family
+        $tenant.ComplianceData = @{ Loaded = $true; DlpPoliciesLoaded = $true; DlpReadState = 'Complete'; DlpPolicies = @() }
         $tenant.Lookups = @{ Activations = @{} }; $tenant.UserLicenseOffTokensMap = @{}
         if ($Pstn) {
             # The grid's PstnData axis: the call log was collected and the seat's profile is an authoritative zero.

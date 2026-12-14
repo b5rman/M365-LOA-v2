@@ -191,7 +191,8 @@
             #
             # BOOKING-GATED as well: the clause is held here and spliced only beside a
             # booked figure (see the splice after the Savings decision below).
-            if (-not $retainOverFifty025) {
+            # Audit finding 37: Plan 1 carries no Exchange DLP right, so it is not named while the mailbox may need one.
+            if (-not $retainOverFifty025 -and -not (Get-LoaExchangeDlpRemovalGate -Ctx $ctx -Tenant $tenant -PriorResults $priorResults -RemovedSkus @($ctx.SkuList) -StaysInUse).Blocked) {
                 $exo1Price025 = Get-SkuMonthlyPrice "EXCHANGESTANDARD"
                 $eoaPrice025  = Get-SkuMonthlyPrice "EXCHANGE_ARCHIVE"
                 if ($exo1Price025 -gt 0 -and $eoaPrice025 -gt 0 -and ($exo1Price025 + $eoaPrice025) -lt $exo2Price) {

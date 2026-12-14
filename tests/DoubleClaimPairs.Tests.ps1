@@ -83,7 +83,7 @@ BeforeAll {
         $tenant = @{
             SkuData = $script:dcpSku; ReportPeriod = 'D90'; InactiveSignInDays = 90; MdoCoverageChecked = $true; BusinessFamilyProvisioned = 10
             UserDisabledPlansMap = $inventory.UserDisabledPlansMap; Lookups = $lookups; ExoConnected = $true; ExoDataPopulated = $true; CaDataLoaded = $true
-            TenantFamily = $Family; ManagedDevicesLoaded = $true; ComplianceData = @{}
+            TenantFamily = $Family; ManagedDevicesLoaded = $true; ComplianceData = @{ Loaded = $true; DlpPoliciesLoaded = $true; DlpReadState = 'Complete'; DlpPolicies = @() }
         }
         if ($Pstn) {
             $available.Add('PstnData')

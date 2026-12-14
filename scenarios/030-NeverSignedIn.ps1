@@ -309,6 +309,11 @@
         # MDO P1 required)" suffix for capabilities the user does NOT already have via
         # their current license stack; otherwise the note misleadingly implies missing
         # entitlement (e.g., F3 + F5 Security Add-on already includes Entra P2 + MDO P2).
+        # Audit finding 37: asked once for the arms below that remove the licenses, and once for the arms whose proposal keeps
+        # the mailbox or its work running (a conversion, an automation account): those are never dead.
+        $dlpGate030     = Get-LoaExchangeDlpRemovalGate -Ctx $ctx -Tenant $tenant -PriorResults $priorResults -RemovedSkus @($ctx.SkuList)
+        $dlpGateStays030 = Get-LoaExchangeDlpRemovalGate -Ctx $ctx -Tenant $tenant -PriorResults $priorResults -RemovedSkus @($ctx.SkuList) -StaysInUse
+        
         $caCount = if ($ctx.CaPolicies) { @($ctx.CaPolicies -split ';' | Where-Object { $_.Trim() }).Count } else { 0 }
         $mdoCount = if ($ctx.MdoCoverageNonBuiltIn -and $ctx.MdoPolicyCoverage) {
             @($ctx.MdoPolicyCoverage -split ';\s*' | Where-Object { $_.Trim() -and $_.Trim() -ne 'BuiltInProtection' }).Count
@@ -556,6 +561,11 @@
             # Helpers' claim helpers (-HoldSafe) and Test-DormancyRemovalPresent -HoldSafe read the stamp
             # for the later cards that stay actionable under the hold. An unverified hold never stamps.
             if ($rec.Savings -gt 0 -and $hold030Verdict.Confirmed) { $rec.Metadata['HoldBlocked'] = $true }
+            if ($dlpGateStays030.Blocked) {
+                Set-LoaExchangeDlpRemovalHold -Rec $rec -Gate $dlpGateStays030 -RemovedSkus @($ctx.SkuList) `
+                    -Lead "No interactive sign-in on record, but the non-interactive sign-in log shows active unattended use.$($ctx.NiEvidence)$patternNote Review the account's purpose." `
+                    -Keep "$rcvNote$teamsClientCaveat030$unassessedClause030$($hold030Verdict.Suffix)$dataBackupNote"
+            }
             $results.Add($rec)
             & $applyPstnHedge030 $results; return $results.ToArray()
         }
@@ -590,6 +600,11 @@
             # Helpers' claim helpers (-HoldSafe) and Test-DormancyRemovalPresent -HoldSafe read the stamp
             # for the later cards that stay actionable under the hold. An unverified hold never stamps.
             if ($rec.Savings -gt 0 -and $hold030Pattern.Confirmed) { $rec.Metadata['HoldBlocked'] = $true }
+            if ($dlpGateStays030.Blocked) {
+                Set-LoaExchangeDlpRemovalHold -Rec $rec -Gate $dlpGateStays030 -RemovedSkus @($ctx.SkuList) `
+                    -Lead "Possible automation account -- $patternSignal detected. No interactive sign-in on record. Review the account's purpose." `
+                    -Keep "$unassessedClause030$($hold030Pattern.Suffix)$dataBackupNote"
+            }
             $results.Add($rec)
         } elseif ($hasWorkloadSignal030) {
             # BF-073: EmailRead is added on the same reasoning, and ONLY here. It is a separate
@@ -894,6 +909,11 @@
                     # P1 add-on on the seat, and its figure is netted rather than whole-stack.
                     if ($rec.Savings -gt 0) { $rec.Metadata['FlaggedSkus'] = [string[]](Get-PaidSkuStack -Ctx $ctx -Tenant $tenant) }
                 }
+                if ($dlpGateStays030.Blocked) {
+                    Set-LoaExchangeDlpRemovalHold -Rec $rec -Gate $dlpGateStays030 -RemovedSkus @($ctx.SkuList) `
+                        -Lead "Distribution-shape mailbox -- 0 sent / $([int]$ctx.EmailReceive) received in ${rpd}d, $mbDisplay retained, and no interactive sign-in on record. $mailFlowRecency030".TrimEnd() `
+                        -Keep "$teamsClientCaveat030$odConversionNote030$unassessedClause030"
+                }
                 $results.Add($rec)
                 & $applyPstnHedge030 $results; return $results.ToArray()
             }
@@ -1147,6 +1167,10 @@
                 "$activityLine$signInQualifier$policyWarning$teamsClientCaveat030$dynamics030$($hold030.Suffix)$dataBackupNote"
             } else {
                 "$activityLine$signInQualifier$costSentence030$dynamics030$teamsClientCaveat030$($hold030.Suffix)$dataBackupNote"
+            }
+            if ($dlpGate030.Blocked) {
+                Set-LoaExchangeDlpRemovalHold -Rec $rec -Gate $dlpGate030 -RemovedSkus @($ctx.SkuList) -Lead "$activityLine$signInQualifier" `
+                    -Keep "$policyWarning$teamsClientCaveat030$unassessedClause030$($hold030.Suffix)$dataBackupNote"
             }
             $results.Add($rec)
         }

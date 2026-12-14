@@ -95,7 +95,7 @@ BeforeAll {
             AvailableData = @('SignInData', 'ActivityData', 'ActivationsData', 'CopilotData', 'M365AppUsageData', 'EmailAppUsageData', 'TeamsDeviceData')
             ReportPeriod = 'D90'; InactiveSignInDays = 30; MdoCoverageChecked = $true; BusinessFamilyProvisioned = 0
             UserDisabledPlansMap = $map; ExoConnected = $true; CaDataLoaded = $true; ManagedDevicesLoaded = $true
-            ComplianceData = @{}; E1ToBasicEligible = $true; E3ToBpEligible = $true; AppsEntToBizEligible = $true
+            ComplianceData = @{ Loaded = $true; DlpPoliciesLoaded = $true; DlpReadState = 'Complete'; DlpPolicies = @() }; E1ToBasicEligible = $true; E3ToBpEligible = $true; AppsEntToBizEligible = $true
             BusinessFamilyConsumed = 0; Lookups = @{ Activations = @{} }; UserLicenseOffTokensMap = @{}
         }
         if ($byLicense.Count -gt 0) { $tenant.UserLicenseOffTokensMap[$script:soUpn] = $byLicense }

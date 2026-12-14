@@ -6,7 +6,7 @@ Newest first. Every entry records what changed for the assessments a customer se
 Pester test count the change was gated on. The current release is summarised in
 [README.md](README.md#version); everything else lives here.
 
-### Unreleased -- The Office E3 to E1 downgrade is booked only when stored OneDrive data is shown to fit; a licensed account without the license right to keep its mailbox or OneDrive data gets a warning; four Exchange Online Plan 2 changes are held back for review where they would take away an account's only Exchange data loss prevention right; the background-sync card counts SharePoint shares and page visits as activity, and two cards stand down beside a duplicate-license removal
+### Unreleased -- The Office E3 to E1 downgrade is booked only when stored OneDrive data is shown to fit; a licensed account without the license right to keep its mailbox or OneDrive data gets a warning; changes that would take away an account's only Exchange data loss prevention right are held back for review; the background-sync card counts SharePoint shares and page visits as activity, and two cards stand down beside a duplicate-license removal
 
 - Amounts are EUR per year, retail excluding VAT, on synthetic data. No new permission. Only the Exchange data loss prevention check reads more than before (see its entry below).
 
@@ -110,7 +110,15 @@ Pester test count the change was gated on. The current release is summarised in
 
 - Assessment 285 no longer calls a tenant-wide policy in simulation mode active: it says the policies "run in simulation mode only". Policies that are turned off are no longer counted as scoped: with all of them off the card says "No DLP policy in the tenant is turned on."
 
-- **Known limits (Exchange data loss prevention).** The question is not asked by the Exchange-only assessment (256) on its own, the frontline downgrade (080), the Business Premium to Business Standard move (260), a duplicate-license removal (070) beside a suite downgrade, or whole-account removals.
+- Exchange data loss prevention right, removals and conversions (assessments 010, 020, 025, 030, 040, 050, 080, 125, 135, 160, 256, 260). The same hold now covers the other changes that can take an account's only right away: removing an account's licenses, converting a mailbox to a shared mailbox, the room and equipment removals, the guest removals of a suite, the frontline downgrades, the Business Premium to Business Standard move, the Exchange-only downgrade and the Office E3 to E1 move for an account with no activity. A held card is Tier 2, Review, EUR 0, claims no license and is not in a remediation package; it keeps the hold, archive and data backup notes.
+
+- The nonprofit donation of Microsoft 365 Business Premium now counts as carrying the right, like Business Premium itself.
+
+- A removal is still booked when the account is dead (owner ruling of 2026-12-14, an exception to this hold): a user mailbox with no mailbox forwarding, no recent non-interactive sign-in, a report row for email, Teams, OneDrive and SharePoint, 0 sent, 0 read and no other use. Anything missing or unread counts as in use, and mail that is only received does not count as use. A disabled, dormant or never-signed-in account alone is not enough. Conversions, automation accounts, guests, and shared, room and equipment mailboxes are never treated as dead. Synthetic example: a dead disabled Microsoft 365 E3 account still books EUR 476.04 a year under a tenant-wide Exchange DLP policy; the same account that still sends mail books EUR 0.
+
+- **Effect on a run without a completed Exchange DLP policy read**: the removals, conversions and downgrades above book EUR 0 for every account that holds the right and is not dead, unless SharePoint Online (Plan 2) or OneDrive for Business (Plan 2) stays or the account is shown to have no Exchange Online mailbox. Expect lower totals than before on such a run.
+
+- **Known limits (Exchange data loss prevention).** Mailbox rules that forward mail are not collected, so only mailbox-level forwarding is checked for a dead account. The usage reports cover the run's report period, so a short period is weaker evidence. A second suite that stays on the account is not counted as keeping the right.
 
 - **Verified (background-sync card and duplicate-license stand-downs).** Tests: before the finding 37 change was merged in, the test suite in CI on this change passed (19,130 passed, 0 failed, 2 skipped of 19,132 across 111 containers), its analyzer check passed, and its seat sweep against 9532751 over 462,840 synthetic cases passed. With finding 37 merged in, the 36 test files that the merge and the two assessment changes touch passed locally (12,417 passed, 0 failed, 0 skipped), and the analyzer reported 0 errors. The full test suite and the seat sweep were not run locally on the merged state; they run as checks on the pull request. The new tests are in tests/BackgroundSyncSharePointUse.Tests.ps1 and tests/DoubleClaimPairs.Tests.ps1. Named mutants were caught by the tests. Not tried against a live tenant.
 

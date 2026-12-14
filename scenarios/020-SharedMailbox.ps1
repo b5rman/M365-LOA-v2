@@ -36,6 +36,9 @@
         param([UserContext]$ctx, $priorResults, [hashtable]$tenant)
 
         if (-not $ctx.IsSharedMailbox) { return $null }
+
+        # Audit finding 37: a shared mailbox keeps operating without a license, so it is never retired.
+        $dlpGate020 = Get-LoaExchangeDlpRemovalGate -Ctx $ctx -Tenant $tenant -PriorResults $priorResults -RemovedSkus @($ctx.SkuList)
         if (-not $ctx.IsAccountEnabled) { return $null }  # Disabled shared handled by 010-DisabledAccount
         if (-not $ctx.IsLicensed) { return $null }
         # Guard: SHARED_MAILBOX recs assume the shared mailbox itself carries an Exchange
@@ -94,6 +97,7 @@
             $rec.Savings    = 0
             $rec.Confidence = if ($holdKind020) { 'High' } else { 'Review' }
             $rec.Tier       = 3
+            if ($dlpGate020.Blocked) { $rec.Text = $rec.Text.TrimEnd() + $dlpGate020.Note; $rec.Metadata['RemediationIneligible'] = $true }
             $results.Add($rec)
             return $results.ToArray()
         }
@@ -133,6 +137,7 @@
             $rec.Text       = "Shared mailbox size unknown (usage report missing). Review whether the mailbox is under 50 GB and not on hold before removing the license.$blockerNote020"
             $rec.Confidence = 'Review'
             $rec.Tier       = 2
+            if ($dlpGate020.Blocked) { $rec.Text = $rec.Text.TrimEnd() + $dlpGate020.Note; $rec.Metadata['RemediationIneligible'] = $true }
             $results.Add($rec)
             return $results.ToArray()
         }
@@ -158,6 +163,7 @@
             $rec.Savings    = 0
             $rec.Confidence = 'High'
             $rec.Tier       = 2
+            if ($dlpGate020.Blocked) { $rec.Text = $rec.Text.TrimEnd() + $dlpGate020.Note; $rec.Metadata['RemediationIneligible'] = $true }
             $results.Add($rec)
             return $results.ToArray()
         }
@@ -193,6 +199,10 @@
             $rec.Savings    = [math]::Max([decimal]0, $userAnnualCost - $mdoP1Annual)
             $rec.Confidence = 'High'
             $rec.Tier       = 2
+            if ($dlpGate020.Blocked) {
+                Set-LoaExchangeDlpRemovalHold -Rec $rec -Gate $dlpGate020 -RemovedSkus @($ctx.SkuList) `
+                    -Lead "Shared mailbox ($mbDisplay) is under 50 GB but sits within the scope of $mdoCount Defender for Office 365 $(if ($mdoCount -eq 1) { 'policy' } else { 'policies' })." -Keep "$($ctx.MdoUpnNote)"
+            }
             $results.Add($rec)
             return $results.ToArray()
         }
@@ -214,6 +224,7 @@
             $rec.Savings    = 0
             $rec.Confidence = 'High'
             $rec.Tier       = 2
+            if ($dlpGate020.Blocked) { $rec.Text += $dlpGate020.Note; $rec.Metadata['RemediationIneligible'] = $true }
             $results.Add($rec)
             return $results.ToArray()
         }
@@ -260,6 +271,10 @@
         # (:166) deliberately stays unstamped: it is Tier 2, so it never reaches that
         # override, and it keeps a licence on the seat rather than taking the stack away.
         if ($rec.Savings -gt 0) { $rec.Metadata['FlaggedSkus'] = [string[]](Get-PaidSkuStack -Ctx $ctx -Tenant $tenant) }
+        if ($dlpGate020.Blocked) {
+            Set-LoaExchangeDlpRemovalHold -Rec $rec -Gate $dlpGate020 -RemovedSkus @($ctx.SkuList) `
+                -Lead "Shared mailbox ($mbDisplay) is under 50 GB." -Keep "$mdoWarning$archiveWarning$smChecksNote"
+        }
         $results.Add($rec)
         return $results.ToArray()
     }

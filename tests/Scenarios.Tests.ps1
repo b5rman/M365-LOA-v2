@@ -605,7 +605,7 @@ Describe 'Scenario evaluation -- disabled account' {
         $ctx.SkuList = @('SPE_E3')
         $ctx.EffectiveSkuSet = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
 
-        $tenant = @{ SkuData = $script:minimalSkuData; AvailableData = @('SignInData', 'ActivityData') }
+        $tenant = @{ ComplianceData = (New-ClearDlpRead); SkuData = $script:minimalSkuData; AvailableData = @('SignInData', 'ActivityData') }
         $disabledScenario = $script:allScenarios | Where-Object { $_.Tag -eq 'DISABLED_ACCOUNT' }
         $results = Invoke-Scenarios -Scenarios @($disabledScenario) -Context $ctx -TenantContext $tenant
         $results.Count | Should -BeGreaterThan 0
@@ -632,7 +632,7 @@ Describe 'Scenario evaluation -- 050-NoActivity' {
         # not download -- a bespoke AvailableData array that happens to omit the token would
         # silently retarget the test onto the hedge instead (the BF-139/BF-109 fixture lesson
         # recorded on New-TestTenantContext).
-        $tenant = @{ SkuData = $script:minimalSkuData; AvailableData = @('SignInData', 'ActivityData', 'M365AppUsageData') }
+        $tenant = @{ ComplianceData = (New-ClearDlpRead); SkuData = $script:minimalSkuData; AvailableData = @('SignInData', 'ActivityData', 'M365AppUsageData') }
         $results = Invoke-Scenarios -Scenarios @($noActScenario) -Context $ctx -TenantContext $tenant
         $results.Count | Should -Be 1
         $results[0].Tier | Should -Be 1

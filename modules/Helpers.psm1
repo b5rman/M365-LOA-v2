@@ -1987,6 +1987,7 @@ $script:LoaExchangeDlpSurvivorSkus = @('SHAREPOINTENTERPRISE', 'WACONEDRIVEENTER
 # as the plans they are editions of, because holding books nothing unsupported.
 $script:LoaExchangeDlpUncataloguedCarrierSkus = @(
     'MICROSOFT_365_E7'
+    'Microsoft_365_Business_Premium_Donation_(Non_Profit_Pricing)'   # the nonprofit grant of Business Premium itself
     'SPE_E3_RPA1', 'SPE_E3_USGOV_DOD', 'SPE_E3_USGOV_GCCHIGH', 'SPE_E5_USGOV_GCCHIGH', 'Microsoft_365_E3', 'Microsoft_365_E5'
     'M365_G3_GOV', 'M365_G3_RPA1_GOV', 'M365_G5_GCC', 'M365_G5_GOV'
     'M365EDU_A3_STUUSEBNFT', 'M365EDU_A3_STUUSEBNFT_RPA1', 'M365EDU_A5_NOPSTNCONF_STUUSEBNFT'
@@ -2387,6 +2388,92 @@ function Test-LoaHoldsExchangeDlpRight {
             -not ($names -and $names.ContainsKey($sku)) -and -not ($prices -and $prices.ContainsKey($sku))) { return $true }
     }
     return $false
+}
+
+function Test-LoaMailboxRetired {
+    <#
+    .SYNOPSIS
+        Collected data shows the account is dead, so removing its licences ends a mailbox nobody operates.
+    .DESCRIPTION
+        OWNER RULING 2026-12-14, an exception to the Exchange DLP gate (audit finding 37): a dead account stays booked.
+        Anything missing or unread counts as in use. $true only when all of these are measured:
+        - the recipient sweep reads a user mailbox;
+        - nothing goes out from it: no mailbox forwarding is set (mailbox RULES that forward are not collected);
+        - sign-in data was read and holds no recent non-interactive sign-in;
+        - the Email, Teams, OneDrive and SharePoint reports each hold a row for the account;
+        - 0 sent and 0 read in the email row, and no Teams, OneDrive, SharePoint or app use. Received mail alone is
+          not use.
+        A disabled, dormant or never-signed-in account says nothing by itself. The caller does not ask this where the
+        proposal keeps the mailbox or its function running (a conversion, an automation account) or for a guest.
+    #>
+    param([Parameter(Mandatory)] $Ctx)
+    if ($Ctx.MailboxType -ne 'UserMailbox') { return $false }
+    if (-not [string]::IsNullOrWhiteSpace($Ctx.ForwardingTarget)) { return $false }
+    if (-not $Ctx.SignInDataLoaded -or $Ctx.HasRecentNonInteractive) { return $false }
+    foreach ($source in 'Email', 'Teams', 'OneDrive', 'SharePoint') {
+        if (Test-ActivityReportRowAbsent -Ctx $Ctx -Source $source) { return $false }
+    }
+    foreach ($column in 'Send Count', 'Read Count') {
+        $count = ConvertTo-LoaWholeNumber (Get-LoaDlpValue -Source $Ctx.Email -Name $column)
+        if ($null -eq $count -or $count -ne 0) { return $false }
+    }
+    if ($Ctx.TeamsTotal -gt 0 -or $Ctx.ODTotal -gt 0 -or $Ctx.SPTotal -gt 0) { return $false }
+    foreach ($used in 'UsesDesktop', 'UsesWeb', 'UsesMobile', 'TeamsUsesDesktop', 'TeamsUsesWeb', 'TeamsUsesMobile') {
+        if ($Ctx.$used) { return $false }
+    }
+    return $true
+}
+
+function Get-LoaExchangeDlpRemovalGate {
+    <#
+    .SYNOPSIS
+        The Exchange DLP gate for a card that removes licences from an account or converts its mailbox (finding 37).
+    .DESCRIPTION
+        Not blocked when the removed licences carry no right, when the account is dead (Test-LoaMailboxRetired, the owner
+        ruling of 2026-12-14; not asked with -StaysInUse, where the proposal keeps the mailbox or its function running),
+        or when Get-LoaExchangeDlpGate clears it:
+        no cloud mailbox, no applicable policy after a complete read, or a right that stays on the account.
+    #>
+    param(
+        [Parameter(Mandatory)] $Ctx,
+        [AllowNull()] $Tenant,
+        [AllowNull()] $PriorResults,
+        [AllowEmptyCollection()][string[]]$RemovedSkus = @(),
+        [switch]$StaysInUse,
+        [string]$Before = 'removing the license'
+    )
+    if (-not $StaysInUse -and (Test-LoaMailboxRetired -Ctx $Ctx)) {
+        return @{ Blocked = $false; State = 'Retired'; Survivors = [string[]]@(); Note = '' }
+    }
+    return Get-LoaExchangeDlpMoveGate -Ctx $Ctx -Tenant $Tenant -PriorResults $PriorResults -RemovedSkus $RemovedSkus -Before $Before
+}
+
+function Set-LoaExchangeDlpRemovalHold {
+    <#
+    .SYNOPSIS
+        Turns a removal, conversion or downgrade card into a held one: Tier 2, Review, EUR 0, not for remediation
+        (finding 37).
+    .DESCRIPTION
+        -Lead states what was measured and -Keep the hold, archive, policy and backup notes that still apply. Neither
+        may propose the change or state a figure. -Proposal names the change that is held back. The card claims no
+        licence.
+    #>
+    param(
+        [Parameter(Mandatory)] $Rec,
+        [Parameter(Mandatory)] $Gate,
+        [AllowEmptyCollection()][string[]]$RemovedSkus = @(),
+        [Parameter(Mandatory)][string]$Lead,
+        [string]$Keep = '',
+        [string]$Proposal = 'Removing the license'
+    )
+    $Rec.Savings    = [decimal]0
+    $Rec.Confidence = 'Review'
+    $Rec.Tier       = 2
+    $Rec.Metadata['RemediationIneligible']  = $true
+    $Rec.Metadata['ExchangeDlpBlockedSkus'] = [string[]]@($RemovedSkus)
+    $Rec.Metadata.Remove('FlaggedSkus')
+    $Rec.Metadata.Remove('ClaimsUnassessedCost')
+    $Rec.Text = "$Lead $Proposal is not proposed while this is open.$($Gate.Note)$Keep"
 }
 
 function Get-LoaExchangeDlpMoveGate {
@@ -12989,7 +13076,7 @@ Export-ModuleMember -Function @(
     'Add-LoaWorkloadDataDiagnostic',
     'Get-LoaWorkloadDataDiagnostic',
     'Get-ExoRetentionLicenseNote',
-    'ConvertFrom-LoaDlpSenderGroupEntry', 'Get-LoaExchangeDlpCover', 'Get-LoaExchangeDlpGate', 'Get-LoaExchangeDlpMoveGate', 'Test-LoaHoldsExchangeDlpRight',
+    'ConvertFrom-LoaDlpSenderGroupEntry', 'Get-LoaExchangeDlpCover', 'Get-LoaExchangeDlpGate', 'Get-LoaExchangeDlpMoveGate', 'Test-LoaMailboxRetired', 'Get-LoaExchangeDlpRemovalGate', 'Set-LoaExchangeDlpRemovalHold', 'Test-LoaHoldsExchangeDlpRight',
     'Get-LoaDlpAllScope', 'Get-LoaDlpPremiumAllScope', 'Get-LoaDlpSimulationOnlyWorkload', 'Test-LoaDlpAllMayReach', 'Get-LoaDlpLimitedPremiumNote',
     'Test-HasMailboxEvidence',
     'Get-DuplicateNameLookup',

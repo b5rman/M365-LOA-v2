@@ -221,6 +221,11 @@
         if ($archiveProvisioned040 -and -not $archiveReading040.Measured) {
             $dataBackupNote += ' IMPORTANT: a provisioned archive was detected, but its used size was not measured. Verify the archive contents before removing the license.'
         }
+
+        # Audit finding 37: asked once for the arms below that remove the licenses, and once for the arms whose proposal keeps
+        # the mailbox or its work running (a conversion, an automation account): those are never dead.
+        $dlpGate040     = Get-LoaExchangeDlpRemovalGate -Ctx $ctx -Tenant $tenant -PriorResults $priorResults -RemovedSkus @($ctx.SkuList)
+        $dlpGateStays040 = Get-LoaExchangeDlpRemovalGate -Ctx $ctx -Tenant $tenant -PriorResults $priorResults -RemovedSkus @($ctx.SkuList) -StaysInUse
         # SHARED_MBX_CANDIDATE preserves the mailbox via conversion -- only OneDrive is at
         # risk from the license removal, so its sub-tag branches below get this OneDrive-only
         # variant instead of $dataBackupNote (which would wrongly imply the mailbox is at risk too).
@@ -417,6 +422,11 @@
                     # Helpers' claim helpers (-HoldSafe) and Test-DormancyRemovalPresent -HoldSafe read the stamp
                     # for the later cards that stay actionable under the hold. An unverified hold never stamps.
                     if ($rec.Savings -gt 0 -and $hold.Confirmed) { $rec.Metadata['HoldBlocked'] = $true }
+                }
+                if ($dlpGateStays040.Blocked -and -not $ctx.IsAdmin) {
+                    Set-LoaExchangeDlpRemovalHold -Rec $rec -Gate $dlpGateStays040 -RemovedSkus @($ctx.SkuList) `
+                        -Lead "No interactive sign-in for $daysSinceSignIn days, yet M365 workload activity continues.$staleNiCite$wlSummary$($ctx.NiEvidence)$autoReading040 Review the account's purpose." `
+                        -Keep "$unassessedClause040$($hold.Suffix)$dataBackupNote"
                 }
                 $results.Add($rec)
             } else {
@@ -700,6 +710,11 @@
                 # for the later cards that stay actionable under the hold. An unverified hold never stamps.
                 if ($rec2.Savings -gt 0 -and $hold.Confirmed) { $rec2.Metadata['HoldBlocked'] = $true }
             }
+            if ($dlpGateStays040.Blocked -and -not $ctx.IsAdmin) {
+                Set-LoaExchangeDlpRemovalHold -Rec $rec2 -Gate $dlpGateStays040 -RemovedSkus @($ctx.SkuList) `
+                    -Lead "No interactive sign-in for $daysSinceSignIn days$niCiteClause040.$wlSummary Review the account's purpose." `
+                    -Keep "$unassessedClause040$($hold.Suffix)$dataBackupNote"
+            }
             $results.Add($rec2)
         # BF-103: the UPN pattern at :46 matches 'admin_' / '_admin@', so an administrator
         # whose account follows the recommended adm* naming convention matched HERE first and
@@ -733,6 +748,11 @@
             # Helpers' claim helpers (-HoldSafe) and Test-DormancyRemovalPresent -HoldSafe read the stamp
             # for the later cards that stay actionable under the hold. An unverified hold never stamps.
             if ($rec2.Savings -gt 0 -and $hold.Confirmed) { $rec2.Metadata['HoldBlocked'] = $true }
+            if ($dlpGateStays040.Blocked) {
+                Set-LoaExchangeDlpRemovalHold -Rec $rec2 -Gate $dlpGateStays040 -RemovedSkus @($ctx.SkuList) `
+                    -Lead "$patternSignal detected. No interactive sign-in for $daysSinceSignIn days. Review the account's purpose." `
+                    -Keep "$workloadHistoryNote$unassessedClause040$($hold.Suffix)$dataBackupNote"
+            }
             $results.Add($rec2)
         # The admin's money path. It gates on -not $hasInteractiveActivity -- the base card's own
         # predicate, which treats RECEIVED mail as no use (:66-71) -- instead of requiring
@@ -799,6 +819,11 @@
             # The Dynamics 365 sentence follows the spend sentence it qualifies (its own figure is inline there, never last and never
             # a badge): ahead of it, the spend sentence's "This" would point at the Dynamics license instead of the dormant account.
             $rec2.Text       = "Admin account$adminDisplay has not signed in interactively for $daysSinceSignIn days.$adminNiNote$admSpendClause$adminUnassessed040$admActionClause$workloadHistoryNote$($hold.Suffix)$dataBackupNote"
+            if ($dlpGate040.Blocked) {
+                Set-LoaExchangeDlpRemovalHold -Rec $rec2 -Gate $dlpGate040 -RemovedSkus @($ctx.SkuList) `
+                    -Lead "Admin account$adminDisplay has not signed in interactively for $daysSinceSignIn days.$adminNiNote Consider whether the admin role is still needed." `
+                    -Keep "$workloadHistoryNote$unassessedClause040$($hold.Suffix)$dataBackupNote"
+            }
             $results.Add($rec2)
         }
 
@@ -1028,10 +1053,20 @@
                 # standalone MDO P1 add-on on the seat rather than taking the stack away.
                 if ($rec2.Savings -gt 0) { $rec2.Metadata['FlaggedSkus'] = [string[]](Get-PaidSkuStack -Ctx $ctx -Tenant $tenant) }
             }
+            if ($dlpGateStays040.Blocked) {
+                Set-LoaExchangeDlpRemovalHold -Rec $rec2 -Gate $dlpGateStays040 -RemovedSkus @($ctx.SkuList) `
+                    -Lead "Distribution-shape mailbox -- 0 sent / $([int]$ctx.EmailReceive) received in ${rpDays}d, $mbDisplay retained, no sign-in for ${daysSinceSignIn}d. $mailFlowRecency040".TrimEnd() `
+                    -Keep "$odConversionNote$unassessedClause040"
+            }
             $results.Add($rec2)
         }
 
         # Only add the generic DORMANT base rec if no more specific sub-tag fired
+        if ($dlpGate040.Blocked -and $baseRec -and -not $hasSubTag -and -not $ctx.IsAdmin) {
+            Set-LoaExchangeDlpRemovalHold -Rec $baseRec -Gate $dlpGate040 -RemovedSkus @($ctx.SkuList) `
+                -Lead "No interactive sign-in for $daysSinceSignIn days (flagged at ${inactiveDays}+ days of inactivity).$niNote" `
+                -Keep "$policyWarning$retentionNote$workloadHistoryNote$(if ($ctx.NiSignatureVerdict -eq 'UserDevice') { $ctx.NiEvidence } else { '' })$unassessedClause040$($hold.Suffix)$dataBackupNote"
+        }
         if (-not $hasSubTag -and $baseRec) { $results.Add($baseRec) }
 
         # BF-PSTN-UNMEASURED: Test-HasPstnEvidence returns Authoritative=$false both when

@@ -423,15 +423,13 @@
         } else { "" }
 
         # THE EXCHANGE DLP RIGHT (audit finding 37). Exchange Online Plan 1 and Kiosk carry no Purview DLP right. Every route of this card takes away or replaces
-        # each paid licence -- the residual route keeps only what an earlier card already changes -- so where the account holds standalone Exchange Online Plan 2 the
-        # whole paid stack is what may not carry the right afterwards; the one exception, a route that buys Plan 2 back, is read beside the route below. A held card
-        # books nothing, claims nothing and is Tier 2 (OutputWriter re-inflates a Tier-1 zero). The gate does not ask for an account SHOWN to have no Exchange Online mailbox.
-        $guestDlpGate125 = @{ Blocked = $false; Note = '' }
-        # A free Plan 2 is not in the paid stack: no route takes it away, so the question is not asked for it.
+        # each paid licence -- the residual route keeps only what an earlier card already changes -- so where the paid stack carries the right (a suite or
+        # Exchange Online Plan 2) that stack is what may not carry it afterwards; the one exception, a route that buys Plan 2 back, is read beside the route
+        # below. A guest is never treated as a dead account (owner ruling 2026-12-14); an account SHOWN to have no Exchange Online mailbox is not held. A held card books nothing, claims nothing and is Tier 2
+        # (OutputWriter re-inflates a Tier-1 zero). A free Plan 2 is not in the paid stack: no route takes it away.
         $guestDlpStack125 = Get-PaidSkuStack -Ctx $ctx -Tenant $tenant
-        if (@($guestDlpStack125 | Where-Object { $_ -in 'EXCHANGEENTERPRISE', 'EXCHANGE_S_ENTERPRISE' }).Count -gt 0) {
-            $guestDlpGate125 = Get-LoaExchangeDlpGate -Ctx $ctx -Tenant $tenant -PriorResults $priorResults -RemovedSkus @($guestDlpStack125)
-        }
+        $guestDlpGate125 = Get-LoaExchangeDlpMoveGate -Ctx $ctx -Tenant $tenant -PriorResults $priorResults -RemovedSkus @($guestDlpStack125)
+
         # THE MONEY SENTENCE of the arms that book: as it was, or -- on a held card -- why it is held and the figure for comparison only.
         $guestMoneySentence125 = {
             param([decimal]$Amount)

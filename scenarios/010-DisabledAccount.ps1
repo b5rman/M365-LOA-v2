@@ -169,6 +169,10 @@
         #     annual cost (informative, forward-looking), Confidence=Review (demoted: genuinely
         #     less certain/actionable right now than the INACTIVE_HOLD case above, since deleting
         #     an active account is not on the table the way it is for a disabled one).
+        # Audit finding 37: asked once for every arm below that removes the licenses. A mailbox that keeps operating,
+        # or whose outcome is not established, keeps the Exchange DLP right (Get-LoaExchangeDlpRemovalGate).
+        $dlpGate010 = Get-LoaExchangeDlpRemovalGate -Ctx $ctx -Tenant $tenant -PriorResults $priorResults -RemovedSkus @($ctx.SkuList)
+        
         if ($ctx.IsLitigationHold) {
             if ($ctx.IsSharedMailbox) {
                 # Shared mailboxes on hold REQUIRE a license (cannot be unlicensed or deleted)
@@ -182,6 +186,7 @@
                 $rec.Confidence = if ($holdKind010) { 'High' } else { 'Review' }
                 $rec.Tier       = 3
                 $rec.Savings    = 0
+                if ($dlpGate010.Blocked) { $rec.Text = $rec.Text.TrimEnd() + $dlpGate010.Note; $rec.Metadata['RemediationIneligible'] = $true }
                 $results.Add($rec)
             } elseif (-not $holdKind010) {
                 # A marker was read, but nothing shows the mailbox would be preserved if the account went: an
@@ -203,6 +208,7 @@
                 $rec.Priority   = 9999
                 $rec.Savings    = 0
                 $rec.Metadata['RemediationIneligible'] = $true
+                if ($dlpGate010.Blocked) { $rec.Text = $rec.Text.TrimEnd() + $dlpGate010.Note; $rec.Metadata['RemediationIneligible'] = $true }
                 $results.Add($rec)
             } else {
                 # Inactive-Mailbox conversion eligibility: qualifying base SKUs include
@@ -626,6 +632,11 @@
                 # Get-PaidSkuStack still returns that licence, since unpriced means paid
                 # (unless Test-SkuRecognisedFree reads it as a trial or free licence).
                 # The stamp is written at the top of the arm, ahead of the claim that appends the Dynamics licence to it.
+                if ($dlpGate010.Blocked) {
+                    Set-LoaExchangeDlpRemovalHold -Rec $rec -Gate $dlpGate010 -RemovedSkus @($ctx.SkuList) `
+                        -Lead "Account is disabled and on $holdOn010." `
+                        -Keep " Removing the license alone triggers a 30-day grace period after which mailbox content is permanently deleted. Review with the records owner which holds apply.$unpricedOnlyClause010$unassessedClause010$odHoldBackupNote$archiveRetentionFact010"
+                }
                 $results.Add($rec)
             }
             return $results.ToArray()
@@ -673,6 +684,11 @@
             $reviewClaim010 = Add-UnassessedLicenceClaim -Rec $rec -Ctx $ctx -SkuData $tenant.SkuData -Reason $claimReason010
             $reviewDynamics010 = if ($reviewClaim010 -ne '') { $reviewClaim010 } else { $unassessedClause010 }
             $rec.Text       = "Account sign-in is blocked. Exchange Online mailbox data is not available for this account, so hold status could not be checked. Review whether a hold or retention policy applies before removing the license to avoid data loss.$unpricedOnlyClause010$reviewDynamics010$earlyMdoWarning010$dataBackupNote"
+            if ($dlpGate010.Blocked) {
+                Set-LoaExchangeDlpRemovalHold -Rec $rec -Gate $dlpGate010 -RemovedSkus @($ctx.SkuList) `
+                    -Lead 'Account sign-in is blocked. Exchange Online mailbox data is not available for this account, so hold status could not be checked.' `
+                    -Keep " Review whether a hold or retention policy applies to avoid data loss.$unpricedOnlyClause010$unassessedClause010$earlyMdoWarning010$dataBackupNote"
+            }
             $results.Add($rec)
             return $results.ToArray()
         }
@@ -734,6 +750,7 @@
             $rec.Savings    = 0
             $rec.Confidence = 'Review'
             $rec.Tier       = 2
+            if ($dlpGate010.Blocked) { $rec.Text = $rec.Text.TrimEnd() + $dlpGate010.Note; $rec.Metadata['RemediationIneligible'] = $true }
             $results.Add($rec)
             return $results.ToArray()
         }
@@ -751,6 +768,7 @@
             $rec.Savings    = 0
             $rec.Confidence = 'High'
             $rec.Tier       = 2
+            if ($dlpGate010.Blocked) { $rec.Text = $rec.Text.TrimEnd() + $dlpGate010.Note; $rec.Metadata['RemediationIneligible'] = $true }
             $results.Add($rec)
             return $results.ToArray()
         }
@@ -1014,6 +1032,7 @@
             $rec.Savings    = 0
             $rec.Confidence = if ($arcHedged010) { 'Review' } else { 'High' }
             $rec.Tier       = 2
+            if ($dlpGate010.Blocked) { $rec.Text = $rec.Text.TrimEnd() + $dlpGate010.Note; $rec.Metadata['RemediationIneligible'] = $true }
             $results.Add($rec)
             return $results.ToArray()
         }
@@ -1094,6 +1113,11 @@
             # deltas, contradicting the branch's own figure
             # (same reclassification RC5/PR #37 applied to 020's byte-analogous MDO-retain branch).
             $rec.Tier       = 2
+            if ($dlpGate010.Blocked) {
+                Set-LoaExchangeDlpRemovalHold -Rec $rec -Gate $dlpGate010 -RemovedSkus @($ctx.SkuList) `
+                    -Lead "Account is disabled and converted to a shared mailbox, protected by $mdoCount Defender for Office 365 $(if ($mdoCount -eq 1) { 'policy' } else { 'policies' }). A license is needed to maintain this protection." `
+                    -Keep "$unpricedClause010$($ctx.MdoUpnNote)$mdoOdNote010"
+            }
             $results.Add($rec)
             return $results.ToArray()
         }
@@ -1131,6 +1155,10 @@
             # sibling DISABLED_SHARED_MAILBOX arms are all Tier 2 and stay unstamped -- the
             # retain arms book 0, and the MDO-netted arm (:822) keeps a licence on the seat.
             if ($rec.Savings -gt 0) { $rec.Metadata['FlaggedSkus'] = [string[]](Get-PaidSkuStack -Ctx $ctx -Tenant $tenant) }
+            if ($dlpGate010.Blocked) {
+                Set-LoaExchangeDlpRemovalHold -Rec $rec -Gate $dlpGate010 -RemovedSkus @($ctx.SkuList) `
+                    -Lead 'Account is disabled and converted to a shared mailbox.' -Keep "$unpricedClause010$dsmMdoWarning010$dataBackupNote"
+            }
             $results.Add($rec)
             return $results.ToArray()
         }
@@ -1246,6 +1274,10 @@
             # $daMdoWarning010 sits before $dataBackupNote: both dashboards eject the IMPORTANT
             # callout from the bullet list, so it must stay last.
             $rec.Text       = "$daHoldLead Review whether the license can be removed to reduce costs.$unpricedOnlyClause010$daDynamics010$compWarning$daSignInNote$daWorkloadNote$daMailboxNote$daMdoWarning010$dataBackupNote"
+            if ($dlpGate010.Blocked) {
+                Set-LoaExchangeDlpRemovalHold -Rec $rec -Gate $dlpGate010 -RemovedSkus @($ctx.SkuList) -Lead $daHoldLead `
+                    -Keep "$unpricedOnlyClause010$unassessedClause010$compWarning$daSignInNote$daWorkloadNote$daMailboxNote$daMdoWarning010$dataBackupNote"
+            }
             $results.Add($rec)
         } else {
             # Free SKU only
