@@ -111,6 +111,8 @@ BeforeAll {
         $tenant = @{}
         foreach ($key in @($grid.Tenant.Keys)) { $tenant[$key] = Copy-RlpPlain -Value $grid.Tenant[$key] }
         $tenant.SkuData = $script:rlpSku
+        # A completed DLP read with no policy: unread, a suite or Plan 2 downgrade is held (Get-LoaExchangeDlpGate).
+        $tenant.ComplianceData = @{ Loaded = $true; DlpPoliciesLoaded = $true; DlpReadState = 'Complete'; DlpPolicies = @(); DlpPolicyCount = 0; DlpUserScope = @{}; DlpSenderGroups = @{}; SensitivityLabelsLoaded = $false; RetentionPoliciesLoaded = $false }
         $tenant.TenantFamily = 'Enterprise'
         $tenant.Lookups = @{ Activations = @{} }
         $tenant.UserLicenseOffTokensMap = @{}

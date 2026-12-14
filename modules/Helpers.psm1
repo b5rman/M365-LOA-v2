@@ -2079,8 +2079,9 @@ function Get-LoaDlpAllScope {
     .DESCRIPTION
         Sender selectors, shared-by selectors, location exceptions, adaptive scopes and administrative units
         narrow a location that still reads All. 'Wide' is the single entry All with each of them present as a
-        list and empty. 'Narrowed' is a filled one. 'Unread' is neither shown: a setting or the entry is not
-        the list expected. 'None' is no All entry. Mode and Enabled are the caller's question.
+        list and empty. 'Narrowed' is one that names something. 'Unread' is neither shown: a setting or the
+        entry is not the list expected, or a setting holds only blank entries. 'None' is no All entry. Mode
+        and Enabled are the caller's question.
     #>
     param(
         [AllowNull()] $Policy,
@@ -2103,8 +2104,10 @@ function Get-LoaDlpAllScope {
     $unread = $false
     foreach ($name in @($selectors) + 'PolicyRBACScopes') {
         $entries = Get-LoaDlpSelector -Policy $Policy -Name $name
-        if ($null -eq $entries) { $unread = $true }
-        elseif ($entries.Count -gt 0) { return 'Narrowed' }
+        if ($null -eq $entries) { $unread = $true; continue }
+        if (@($entries | Where-Object { "$_".Trim() }).Count -gt 0) { return 'Narrowed' }
+        # Blank entries name nobody: the setting is shown neither to narrow nor to be empty.
+        if ($entries.Count -gt 0) { $unread = $true }
     }
     $entry = Get-LoaDlpSelector -Policy $Policy -Name $Location
     if ($unread -or $null -eq $entry -or $entry.Count -ne 1) { return 'Unread' }
@@ -2130,6 +2133,30 @@ function Get-LoaDlpPremiumAllScope {
         }
     }
     return $found
+}
+
+function Get-LoaDlpSimulationOnlyWorkload {
+    <#
+    .SYNOPSIS
+        The E3-level workloads whose tenant-wide DLP policies are all in simulation mode.
+    .DESCRIPTION
+        'Exchange', 'SharePoint' and 'OneDrive'. A policy in simulation mode enforces nothing, so a card must
+        not call the workload's policies active. One policy that is not in simulation keeps the workload out.
+    #>
+    param([AllowNull()] $ComplianceData)
+    $simulationOnly = @{}
+    $policies = Get-LoaDlpValue -Source $ComplianceData -Name 'DlpPolicies'
+    foreach ($policy in @($policies)) {
+        if ($null -eq $policy) { continue }
+        $mode = "$(Get-LoaDlpValue -Source $policy -Name 'Mode')"
+        if ($mode -in 'Disable', 'PendingDeletion') { continue }
+        $simulated = $mode -in 'TestWithNotifications', 'TestWithoutNotifications'
+        foreach ($workload in 'Exchange', 'SharePoint', 'OneDrive') {
+            if ((Get-LoaDlpAllScope -Policy $policy -Location "${workload}Location") -ne 'Wide') { continue }
+            $simulationOnly[$workload] = $simulated -and ($simulationOnly[$workload] -ne $false)
+        }
+    }
+    return @('Exchange', 'SharePoint', 'OneDrive' | Where-Object { $simulationOnly[$_] -eq $true })
 }
 
 function Test-LoaDlpAllMayReach {
@@ -2176,7 +2203,8 @@ function Get-LoaDlpLimitedPremiumNote {
         with; '' for none.
     .DESCRIPTION
         The one wording of 260 and 285. The caller has already ruled out a tenant-wide premium policy. An
-        All entry whose narrowing settings were not read is stated as that, not as a limit.
+        All entry whose narrowing settings were not read is stated as a scope that is not established, not
+        as a limit.
     #>
     param([AllowNull()] $ComplianceData)
     $scoped = "$(Get-LoaDlpValue -Source $ComplianceData -Name 'DlpE5ScopedWorkloads')"
@@ -2186,7 +2214,7 @@ function Get-LoaDlpLimitedPremiumNote {
     )
     $onAll = Get-LoaDlpPremiumAllScope -ComplianceData $ComplianceData
     return (@($targets | ForEach-Object {
-                if ($onAll[$_] -eq 'Unread') { "A DLP policy targets $_, but the audit could not read whether it covers all users." }
+                if ($onAll[$_] -eq 'Unread') { "A DLP policy is configured to target $_. The audit could not establish its full scope." }
                 else { "A DLP policy targets $_ for some users." }
             }) -join ' ')
 }
@@ -2320,7 +2348,7 @@ function Test-LoaHoldsExchangeDlpRight {
     $skuData = Get-LoaDlpValue -Source $Tenant -Name 'SkuData'
     $bundles = Get-LoaDlpValue -Source $skuData -Name 'SuiteIncludes'
     foreach ($raw in $Skus) {
-        $sku = ("$raw" -replace '[​﻿]', '').Trim()
+        $sku = ("$raw" -replace '[\u200B\uFEFF]', '').Trim()
         if (-not $sku) { continue }
         if ($sku -in 'EXCHANGEENTERPRISE', 'EXCHANGE_S_ENTERPRISE' -or $script:LoaExchangeDlpSurvivorSkus -contains $sku) { return $true }
         $caps = Get-PlanCapabilities $sku
@@ -12905,7 +12933,7 @@ Export-ModuleMember -Function @(
     'Get-LoaWorkloadDataDiagnostic',
     'Get-ExoRetentionLicenseNote',
     'ConvertFrom-LoaDlpSenderGroupEntry', 'Get-LoaExchangeDlpCover', 'Get-LoaExchangeDlpGate', 'Test-LoaHoldsExchangeDlpRight',
-    'Get-LoaDlpAllScope', 'Get-LoaDlpPremiumAllScope', 'Test-LoaDlpAllMayReach', 'Get-LoaDlpLimitedPremiumNote',
+    'Get-LoaDlpAllScope', 'Get-LoaDlpPremiumAllScope', 'Get-LoaDlpSimulationOnlyWorkload', 'Test-LoaDlpAllMayReach', 'Get-LoaDlpLimitedPremiumNote',
     'Test-HasMailboxEvidence',
     'Get-DuplicateNameLookup',
     'Get-LoaCountPhrase',

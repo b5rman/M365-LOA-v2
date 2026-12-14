@@ -84,6 +84,8 @@ BeforeAll {
         $tenant = @{}
         foreach ($k in $script:frGrid.Tenant.Keys) { $tenant[$k] = Copy-FrValue -Value $script:frGrid.Tenant[$k] }
         $tenant.SkuData = $script:frSkuData; $tenant.TenantFamily = $Family
+        # A completed DLP read with no policy: unread, a suite or Plan 2 downgrade is held (Get-LoaExchangeDlpGate).
+        $tenant.ComplianceData = @{ Loaded = $true; DlpPoliciesLoaded = $true; DlpReadState = 'Complete'; DlpPolicies = @(); DlpPolicyCount = 0; DlpUserScope = @{}; DlpSenderGroups = @{}; SensitivityLabelsLoaded = $false; RetentionPoliciesLoaded = $false }
         $tenant.Lookups = @{ Activations = @{} }; $tenant.UserLicenseOffTokensMap = @{}
         if ($mac) {
             $tenant.Lookups = @{ Activations = @{ ($ctx.UPN) = @([PSCustomObject]@{

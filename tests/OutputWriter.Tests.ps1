@@ -1904,6 +1904,8 @@ Describe 'Build-UserRow -- the Intune app-protection leg reaches the row as book
                 AvailableData = @('SignInData', 'ActivityData', 'ActivationsData', 'CopilotData', 'M365AppUsageData', 'EmailAppUsageData', 'TeamsDeviceData')
                 ReportPeriod = 'D90'; InactiveSignInDays = 30; MdoCoverageChecked = $true; BusinessFamilyProvisioned = 0
                 UserDisabledPlansMap = @{}; Lookups = @{ Activations = @{} }; ManagedDevicesLoaded = $true
+                # A completed DLP read with no policy: unread, a suite or Plan 2 downgrade is held (Get-LoaExchangeDlpGate).
+                ComplianceData = @{ Loaded = $true; DlpPoliciesLoaded = $true; DlpReadState = 'Complete'; DlpPolicies = @(); DlpPolicyCount = 0; DlpUserScope = @{}; DlpSenderGroups = @{}; SensitivityLabelsLoaded = $false; RetentionPoliciesLoaded = $false }
             }
             if ($Evidence) { $tenant.IntuneAppProtection = New-LbwEvidence $Evidence }
             $scenario = @($script:lbwScenarios | Where-Object { $_.Tag -eq $Tag })

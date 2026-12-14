@@ -607,10 +607,16 @@
                     # named, on a whole list or a partly read one. A partly read list cannot show that premium
                     # DLP is missing either, so without such a policy that arm states no deployment fact.
                     $named = Get-LoaDlpLimitedPremiumNote -ComplianceData $compData
+                    # Basic DLP is stated only where a policy that is turned on targets an E3-level workload:
+                    # labels or retention alone, or policies that are all off, show none.
                     $dlpClaim = if ($named) {
                         if ($dlpLoaded) { $named } else { "$named The audit read only part of the policy list, so additional coverage is unknown." }
-                    } elseif ($dlpLoaded) {
+                    } elseif ($dlpLoaded -and ($compData.DlpHasE3Any -or $compData.DlpHasE3Coverage)) {
                         "While basic DLP exists, premium Teams/Endpoint DLP is not deployed."
+                    } elseif ($dlpLoaded -and $compData.DlpPolicyCount -eq 0) {
+                        "The audit found no DLP policies."
+                    } elseif ($dlpLoaded) {
+                        "The audit found no active DLP policy for Exchange, SharePoint, OneDrive, Teams chat or Endpoint DLP."
                     } elseif ($compData.DlpPolicyCount -gt 0) {
                         "The audit read only part of the DLP policy list and could not confirm whether premium Teams or Endpoint DLP is deployed."
                     } else {

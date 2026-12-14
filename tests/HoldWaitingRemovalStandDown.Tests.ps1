@@ -98,6 +98,8 @@ BeforeAll {
         $tenant = @{}
         foreach ($k in $script:hbGrid.Tenant.Keys) { $tenant[$k] = Copy-HbValue -Value $script:hbGrid.Tenant[$k] }
         $tenant.SkuData = $script:hbSkuData; $tenant.TenantFamily = $Family
+        # A completed DLP read with no policy: unread, a suite or Plan 2 downgrade is held (Get-LoaExchangeDlpGate).
+        $tenant.ComplianceData = @{ Loaded = $true; DlpPoliciesLoaded = $true; DlpReadState = 'Complete'; DlpPolicies = @(); DlpPolicyCount = 0; DlpUserScope = @{}; DlpSenderGroups = @{}; SensitivityLabelsLoaded = $false; RetentionPoliciesLoaded = $false }
         $tenant.Lookups = @{ Activations = @{} }; $tenant.UserLicenseOffTokensMap = @{}
         if ($mac) {
             $tenant.Lookups = @{ Activations = @{ ($ctx.UPN) = @([PSCustomObject]@{

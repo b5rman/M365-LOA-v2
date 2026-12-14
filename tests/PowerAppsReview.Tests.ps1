@@ -211,6 +211,8 @@ BeforeAll {
         $tenant = @{}
         foreach ($key in $script:paGrid.Tenant.Keys) { $tenant[$key] = Copy-PaValue -Value $script:paGrid.Tenant[$key] }
         $tenant.SkuData = $script:paSkuData; $tenant.TenantFamily = 'Enterprise'
+        # A completed DLP read with no policy: unread, a suite or Plan 2 downgrade is held (Get-LoaExchangeDlpGate).
+        $tenant.ComplianceData = @{ Loaded = $true; DlpPoliciesLoaded = $true; DlpReadState = 'Complete'; DlpPolicies = @(); DlpPolicyCount = 0; DlpUserScope = @{}; DlpSenderGroups = @{}; SensitivityLabelsLoaded = $false; RetentionPoliciesLoaded = $false }
         $tenant.Lookups = @{ Activations = @{} }; $tenant.UserLicenseOffTokensMap = @{}
         if ($mac) {
             $tenant.Lookups = @{ Activations = @{ ($ctx.UPN) = @([PSCustomObject]@{ 'Product Type' = 'Microsoft 365 Apps for enterprise'; Windows = 0; Mac = 1; iOS = 1; Android = 0 }) } }

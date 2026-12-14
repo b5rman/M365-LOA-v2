@@ -1251,14 +1251,14 @@ Describe 'Exchange DLP from the collector to the remediation plan' {
         @{ Read = 'teams-adaptive'; Wide = $false; Cards = 1; Sentence = 'A DLP policy targets Teams chat for some users.' }
         @{ Read = 'teams-adaptive-except'; Wide = $false; Cards = 1; Sentence = 'A DLP policy targets Teams chat for some users.' }
         @{ Read = 'teams-rbac'; Wide = $false; Cards = 1; Sentence = 'A DLP policy targets Teams chat for some users.' }
-        @{ Read = 'teams-no-selector'; Wide = $false; Cards = 1; Sentence = 'A DLP policy targets Teams chat, but the audit could not read whether it covers all users.' }
-        @{ Read = 'teams-two-entries'; Wide = $false; Cards = 1; Sentence = 'A DLP policy targets Teams chat, but the audit could not read whether it covers all users.' }
+        @{ Read = 'teams-no-selector'; Wide = $false; Cards = 1; Sentence = 'A DLP policy is configured to target Teams chat. The audit could not establish its full scope.' }
+        @{ Read = 'teams-two-entries'; Wide = $false; Cards = 1; Sentence = 'A DLP policy is configured to target Teams chat. The audit could not establish its full scope.' }
         @{ Read = 'endpoint-except'; Wide = $false; Cards = 1; Sentence = 'A DLP policy targets Endpoint DLP for some users.' }
         @{ Read = 'endpoint-adaptive'; Wide = $false; Cards = 1; Sentence = 'A DLP policy targets Endpoint DLP for some users.' }
         @{ Read = 'endpoint-adaptive-except'; Wide = $false; Cards = 1; Sentence = 'A DLP policy targets Endpoint DLP for some users.' }
         @{ Read = 'endpoint-rbac'; Wide = $false; Cards = 1; Sentence = 'A DLP policy targets Endpoint DLP for some users.' }
-        @{ Read = 'endpoint-no-selector'; Wide = $false; Cards = 1; Sentence = 'A DLP policy targets Endpoint DLP, but the audit could not read whether it covers all users.' }
-        @{ Read = 'endpoint-two-entries'; Wide = $false; Cards = 1; Sentence = 'A DLP policy targets Endpoint DLP, but the audit could not read whether it covers all users.' }
+        @{ Read = 'endpoint-no-selector'; Wide = $false; Cards = 1; Sentence = 'A DLP policy is configured to target Endpoint DLP. The audit could not establish its full scope.' }
+        @{ Read = 'endpoint-two-entries'; Wide = $false; Cards = 1; Sentence = 'A DLP policy is configured to target Endpoint DLP. The audit could not establish its full scope.' }
     ) {
         $posture = script:Get-CollectedPosture $Read
         $posture.DlpHasE5Any | Should -BeTrue
@@ -1432,7 +1432,7 @@ Describe 'Exchange DLP from the collector to the remediation plan' {
         $policies = if ($UnreadFirst) { $unread, $narrowed } else { $narrowed, $unread }
         $data = @{ DlpPolicies = @($policies); DlpE5ScopedWorkloads = 'Endpoint DLP' }
         (Get-LoaDlpPremiumAllScope -ComplianceData $data)['Endpoint DLP'] | Should -BeExactly 'Unread'
-        Get-LoaDlpLimitedPremiumNote -ComplianceData $data | Should -BeExactly 'A DLP policy targets Endpoint DLP, but the audit could not read whether it covers all users.'
+        Get-LoaDlpLimitedPremiumNote -ComplianceData $data | Should -BeExactly 'A DLP policy is configured to target Endpoint DLP. The audit could not establish its full scope.'
     }
     It '285 keeps its wording where no premium policy was read' {
         $text = (script:Get-Collected285 (script:Get-CollectedPosture 'all'))[0].Text
@@ -1646,5 +1646,141 @@ Describe 'A downgrade that removes a suite''s only Exchange DLP right' {
         }
         $money[0] | Should -BeGreaterThan 0
         $money[1] | Should -Be 0
+    }
+}
+
+Describe '260 and 285 word a policy that is blank-narrowed, off, simulated or missing as that' {
+    BeforeAll {
+        $script:wordingCards = @($script:all | Where-Object { $_.Tag -in 'BIZ_PREMIUM_WASTE', 'PURVIEW_UNDERUTILIZED' })
+        # A tenant-wide or named Exchange / SharePoint location with every setting that narrows it read and empty.
+        function script:New-WordingPolicy([string]$Mode = 'Enable', [string]$Location = 'ExchangeLocation', [string]$Entry = 'All') {
+            if ($Location -eq 'ExchangeLocation') { return (script:New-DlpPolicy -Mode $Mode -Exchange @($Entry) -Replace @{ PolicyRBACScopes = @() }) }
+            [pscustomobject]@{ Name = 'Synthetic policy'; Mode = $Mode; Enabled = $true; ExchangeLocation = @(); SharePointLocation = @($Entry)
+                SharePointLocationException = @(); SharePointAdaptiveScopes = @(); SharePointAdaptiveScopesException = @(); PolicyRBACScopes = @() }
+        }
+        function script:New-WordingData($Policies, [bool]$E3 = $false, [bool]$E3Any = $false, [string]$Workloads = '') {
+            $data = script:New-DlpData -Policies $Policies
+            $data.HasAnyPurviewConfig = $true; $data.SensitivityLabelsLoaded = $true; $data.RetentionPoliciesLoaded = $true
+            $data.DlpHasE3Coverage = $E3; $data.DlpHasE5Coverage = $false; $data.DlpHasE3Any = $E3Any; $data.DlpHasE5Any = $false
+            $data.DlpE3Workloads = $Workloads; $data.DlpE5ScopedWorkloads = ''; $data.DlpGroupScopeCount = 0
+            $data
+        }
+        function script:Get-Wording285($Data) {
+            $ctx = script:New-DlpCtx -Skus @('SPE_E5')
+            $ctx.Capabilities = @{ eDiscoveryPremium = $true; AuditPremium = $true; InsiderRisk = $true }
+            @(Invoke-Scenarios $script:wordingCards $ctx (script:New-DlpTenant -Compliance $Data) | Where-Object Tag -like 'PURVIEW*')
+        }
+        function script:Get-Wording260($Data) {
+            $ctx = script:New-DlpCtx -Skus @('SPB', 'M365_PURVIEW_SUITE_BUSINESS')
+            $ctx.MatchedScopedCaPolicy = $false; $ctx.ManagedDeviceCount = 0
+            $tenant = script:New-DlpTenant -Compliance $Data; $tenant.ManagedDevicesLoaded = $true
+            @(Invoke-Scenarios $script:wordingCards $ctx $tenant | Where-Object Tag -eq 'BIZ_PURVIEW_REVIEW')
+        }
+    }
+    It 'reads a premium All narrowed only by <Shape> entries as unread' -ForEach @(
+        @{ Shape = 'blank'; Entries = @('') }
+        @{ Shape = 'null'; Entries = @($null) }
+        @{ Shape = 'whitespace'; Entries = @('  ', '') }
+    ) {
+        $policy = [pscustomobject]@{ Name = 'Synthetic policy'; Mode = 'Enable'; TeamsLocation = @('All'); TeamsLocationException = $Entries
+            TeamsAdaptiveScopes = @(); TeamsAdaptiveScopesException = @(); PolicyRBACScopes = @() }
+        Get-LoaDlpAllScope -Policy $policy -Location 'TeamsLocation' | Should -BeExactly 'Unread'
+        Get-LoaDlpLimitedPremiumNote -ComplianceData @{ DlpPolicies = @($policy); DlpE5ScopedWorkloads = 'Teams Chat' } |
+            Should -BeExactly 'A DLP policy is configured to target Teams chat. The audit could not establish its full scope.'
+    }
+    It 'reads a premium All with a real entry beside a blank one as narrowed (blank first: <BlankFirst>)' -ForEach @(
+        @{ BlankFirst = $true }, @{ BlankFirst = $false }
+    ) {
+        $entries = if ($BlankFirst) { '', 'other@test.invalid' } else { 'other@test.invalid', '' }
+        $policy = [pscustomobject]@{ Name = 'Synthetic policy'; Mode = 'Enable'; TeamsLocation = @('All'); TeamsLocationException = @($entries)
+            TeamsAdaptiveScopes = @(); TeamsAdaptiveScopesException = @(); PolicyRBACScopes = @() }
+        Get-LoaDlpAllScope -Policy $policy -Location 'TeamsLocation' | Should -BeExactly 'Narrowed'
+    }
+    It '260 on <Shape> writes "<Sentence>"' -ForEach @(
+        @{ Shape = 'a completed read with no DLP policy'; Modes = @(); E3 = $false; E3Any = $false
+            Sentence = 'The audit found no DLP policies.' }
+        @{ Shape = 'policies that are all turned off'; Modes = @('Disable', 'Disable'); E3 = $false; E3Any = $false
+            Sentence = 'The audit found no active DLP policy for Exchange, SharePoint, OneDrive, Teams chat or Endpoint DLP.' }
+        @{ Shape = 'a scoped Exchange policy'; Modes = @('Enable'); E3 = $false; E3Any = $true
+            Sentence = 'While basic DLP exists, premium Teams/Endpoint DLP is not deployed.' }
+        @{ Shape = 'tenant-wide Exchange coverage'; Modes = @('Enable'); E3 = $true; E3Any = $false
+            Sentence = 'While basic DLP exists, premium Teams/Endpoint DLP is not deployed.' }
+    ) {
+        $policies = @($Modes | ForEach-Object { script:New-WordingPolicy -Mode $_ -Entry 'other@test.invalid' })
+        $cards = @(script:Get-Wording260 (script:New-WordingData $policies -E3 $E3 -E3Any $E3Any))
+        $cards.Count | Should -Be 1
+        $cards[0].Text | Should -BeLikeExactly "* $Sentence Before removing*"
+        if ($Sentence -notlike 'While*') { $cards[0].Text | Should -Not -BeLike '*basic DLP exists*' }
+    }
+    It '285 beside <Shape> opens "<Lead>"' -ForEach @(
+        @{ Shape = 'policies that are all turned off'; Modes = @('Disable', 'PendingDeletion')
+            Lead = 'No DLP policy in the tenant is turned on.' }
+        @{ Shape = 'one policy turned on and one turned off'; Modes = @('Enable', 'Disable')
+            Lead = 'The DLP policies that are turned on are all scoped to specific users or groups. This user was not found in any directly scoped policy.' }
+        @{ Shape = 'two policies turned on'; Modes = @('Enable', 'Enable')
+            Lead = 'The tenant has 2 DLP policies but all are scoped to specific users or groups. This user was not found in any directly scoped policy.' }
+    ) {
+        $policies = @($Modes | ForEach-Object { script:New-WordingPolicy -Mode $_ -Entry 'other@test.invalid' })
+        $cards = @(script:Get-Wording285 (script:New-WordingData $policies -E3Any ($Modes -contains 'Enable')))
+        (@($cards | ForEach-Object Tag) -join ',') | Should -BeExactly 'PURVIEW_DLP_EXCLUDED'
+        $cards[0].Text | Should -BeLikeExactly "$Lead*"
+        if ($Lead -like 'No DLP*') { $cards[0].Text | Should -Not -BeLike '*scoped*' }
+    }
+    It '285 words tenant-wide policies in <Shape> as that' -ForEach @(
+        @{ Shape = 'enforcement'; Exchange = @('Enable'); SharePoint = @(); Workloads = 'Exchange'
+            Lead = 'Tenant-wide DLP policies are active for Exchange, but these workloads are included in E3 licenses -- deploying' }
+        @{ Shape = 'simulation with notifications'; Exchange = @('TestWithNotifications'); SharePoint = @(); Workloads = 'Exchange'
+            Lead = 'Tenant-wide DLP policies for Exchange run in simulation mode only. E3 licenses include these workloads -- deploying' }
+        @{ Shape = 'silent simulation'; Exchange = @('TestWithoutNotifications'); SharePoint = @(); Workloads = 'Exchange'
+            Lead = 'Tenant-wide DLP policies for Exchange run in simulation mode only. E3 licenses include these workloads -- deploying' }
+        @{ Shape = 'one of each on one workload'; Exchange = @('TestWithNotifications', 'Enable'); SharePoint = @(); Workloads = 'Exchange'
+            Lead = 'Tenant-wide DLP policies are active for Exchange, but these workloads are included in E3 licenses -- deploying' }
+        @{ Shape = 'one of each, enforced first'; Exchange = @('Enable', 'TestWithNotifications'); SharePoint = @(); Workloads = 'Exchange'
+            Lead = 'Tenant-wide DLP policies are active for Exchange, but these workloads are included in E3 licenses -- deploying' }
+        @{ Shape = 'simulation beside a policy that is off'; Exchange = @('TestWithNotifications', 'Disable'); SharePoint = @(); Workloads = 'Exchange'
+            Lead = 'Tenant-wide DLP policies for Exchange run in simulation mode only. E3 licenses include these workloads -- deploying' }
+        @{ Shape = 'enforcement on one workload and simulation on another'; Exchange = @('Enable'); SharePoint = @('TestWithNotifications'); Workloads = 'Exchange, SharePoint'
+            Lead = 'Tenant-wide DLP policies are active for Exchange, and in simulation mode only for SharePoint, but these workloads are included in E3 licenses -- deploying' }
+    ) {
+        $policies = @(
+            @($Exchange | ForEach-Object { script:New-WordingPolicy -Mode $_ })
+            @($SharePoint | ForEach-Object { script:New-WordingPolicy -Mode $_ -Location 'SharePointLocation' })
+        )
+        $cards = @(script:Get-Wording285 (script:New-WordingData $policies -E3 $true -E3Any $true -Workloads $Workloads))
+        (@($cards | ForEach-Object Tag) -join ',') | Should -BeExactly 'PURVIEW_DLP_OVERLAP'
+        $cards[0].Text | Should -BeLikeExactly "$Lead Teams Chat or Endpoint DLP (E5-exclusive)*"
+    }
+    It '285 tells an account in a scoped policy that the tenant-wide policy is in <Shape>' -ForEach @(
+        @{ Shape = 'enforcement'; Mode = 'Enable'; Lead = 'Tenant-wide DLP covers only E3-level workloads (Exchange/SharePoint/OneDrive) -- deploying' }
+        @{ Shape = 'simulation'; Mode = 'TestWithNotifications'; Lead = 'Tenant-wide DLP targets only E3-level workloads (Exchange/SharePoint/OneDrive), in simulation mode only -- deploying' }
+    ) {
+        $data = script:New-WordingData @(script:New-WordingPolicy -Mode $Mode) -E3 $true -E3Any $true -Workloads 'Exchange'
+        $held = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+        [void]$held.Add('OneDrive')
+        $data.DlpUserScope = @{ $script:upn = @{ Policies = @('Synthetic policy'); Workloads = $held } }
+        $cards = @(script:Get-Wording285 $data)
+        (@($cards | ForEach-Object Tag) -join ',') | Should -BeExactly 'PURVIEW_DLP_SCOPE'
+        $cards[0].Text | Should -BeLikeExactly "User is in scope of DLP policies (Synthetic policy) covering OneDrive. $Lead*"
+    }
+}
+
+Describe 'Test-LoaHoldsExchangeDlpRight reads each way a licence carries the right' {
+    It 'answers <Expected> for <Why>' -ForEach @(
+        @{ Why = 'Exchange Online (Plan 2)'; Sku = 'EXCHANGEENTERPRISE'; Expected = $true }
+        @{ Why = 'the Exchange Online (Plan 2) service plan name'; Sku = 'EXCHANGE_S_ENTERPRISE'; Expected = $true }
+        @{ Why = 'SharePoint Online (Plan 2)'; Sku = 'SHAREPOINTENTERPRISE'; Expected = $true }
+        @{ Why = 'OneDrive for Business (Plan 2)'; Sku = 'WACONEDRIVEENTERPRISE'; Expected = $true }
+        @{ Why = 'a plan profile marked for DLP, with no bundle row'; Sku = 'SPB'; Expected = $true }
+        @{ Why = 'a bundle row naming Exchange Online (Plan 2), with no plan profile'; Sku = 'SYNTHETIC_SUITE'; Expected = $true }
+        @{ Why = 'a zero-width character inside the part number'; Sku = "SYNTHETIC$([char]0x200B)_SUITE"; Expected = $true }
+        @{ Why = 'Exchange Online (Plan 1)'; Sku = 'EXCHANGESTANDARD'; Expected = $false }
+        @{ Why = 'a bundle row without the right'; Sku = 'SYNTHETIC_PLAIN'; Expected = $false }
+    ) {
+        $data = @{ SuiteIncludes = @{ SYNTHETIC_SUITE = @('EXCHANGE_S_ENTERPRISE'); SYNTHETIC_PLAIN = @('EXCHANGE_S_STANDARD') } }
+        Test-LoaHoldsExchangeDlpRight -Skus @($Sku) -Tenant @{ SkuData = $data } | Should -Be $Expected
+    }
+    It 'answers false for no licence at all' {
+        Test-LoaHoldsExchangeDlpRight -Skus @() -Tenant @{ SkuData = @{ SuiteIncludes = @{} } } | Should -BeFalse
+        Test-LoaHoldsExchangeDlpRight -Skus @('', $null) -Tenant $null | Should -BeFalse
     }
 }
