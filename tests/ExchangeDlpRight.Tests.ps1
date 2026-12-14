@@ -3229,3 +3229,208 @@ Describe 'Removals and conversions follow the mailbox outcome' {
         }
     }
 }
+
+Describe '265 and 275 keep a mailbox for a guest whose review is held over the DLP right' {
+    BeforeAll {
+        $script:s265 = $script:all | Where-Object Tag -eq 'F3_TO_F1'
+        $script:s275 = $script:all | Where-Object Tag -eq 'EXO_SHELFWARE'
+        $script:f5Stack = @('SPE_F1', 'EXCHANGESTANDARD', 'SPE_F5_COMP')
+        function script:New-FrontGuest([string[]]$Skus = $script:f5Stack) {
+            $c = script:New-DlpCtx -Skus $Skus -Silent
+            $c.IsGuest = $true; $c.UserType = 'Guest'; $c.IsGuestWithLicense = $true
+            $c
+        }
+        # The guest review as 265 reads it: at EUR 0, with or without the DLP marker.
+        function script:New-GuestPrior([switch]$Held) {
+            $review = [Recommendation]::new(); $review.Tag = 'GUEST_REVIEW'; $review.Savings = 0
+            if ($Held) { $review.Metadata['ExchangeDlpBlockedSkus'] = [string[]]@('SPE_F1') }
+            @{ GUEST_REVIEW = @($review) }
+        }
+        function script:Add-Claim($Prior, [string]$Tag, [string[]]$Flagged) {
+            $claim = [Recommendation]::new(); $claim.Tag = $Tag; $claim.Savings = 10
+            if ($Flagged) { $claim.Metadata['FlaggedSkus'] = $Flagged }
+            $Prior[$Tag] = @($claim)
+        }
+        function script:Invoke-265($Ctx, $Prior, $Tenant) {
+            if ($null -eq $Tenant) { $Tenant = script:New-DlpTenant }
+            & $script:s265.Evaluate $Ctx $Prior $Tenant
+        }
+        function script:Get-FrontRun($Ctx, $Tenant) {
+            $recs = @(Invoke-Scenarios $script:all $Ctx $Tenant)
+            $row = script:Get-DlpRow $Ctx $recs
+            $csv = @(@($row) | ConvertTo-Csv -NoTypeInformation | ConvertFrom-Csv)
+            $plan = Build-RemediationPlan -UserRows $csv -ActionData $script:actions -Config @{ HourlyRateEUR = [decimal]125 } -SkuData $script:sku
+            @{ Recs = $recs; Row = $row
+               Packaged = @($plan.Phases | ForEach-Object { $_.Packages } | Where-Object { $_ } | ForEach-Object { $_.Tags }) }
+        }
+        function script:Get-Card($Run, [string]$Tag) { $Run.Recs | Where-Object Tag -eq $Tag }
+        function script:Get-Booked($Run) { ConvertTo-StableDecimal $Run.Row.'Estimated Annual Savings (EUR)' }
+    }
+
+    Context 'the seats of the grid that moved' {
+        BeforeAll {
+            $root = (Resolve-Path "$PSScriptRoot\..").Path
+            $jobPath = Join-Path $TestDrive 'front-job.json'
+            $outPath = Join-Path $TestDrive 'front-seats.json'
+            $wrapper = Join-Path $TestDrive 'front-wrapper.ps1'
+            @{ Root = $root; GridPath = "$root\tools\SeatSweep.Grid.psd1"; OutPath = $outPath; Label = 'front'
+               ScannerPath = "$root\tests\ScenarioTagScanner.psm1"; Families = @('Enterprise', 'Business'); PstnData = @($true, $false)
+               Shapes = @('gMbxDlpCovered', 'gMbxB2bDlpCovered', 'gMbxDlpClear', 'gMbxCa', 'gMbxB2bArchive')
+               Stacks = @('SPE_F1+EXCHANGESTANDARD+SPE_F5_COMP', 'SPE_F1+EXCHANGESTANDARD+SPE_F5_COMP+EXCHANGEARCHIVE_ADDON',
+                          'SPE_F1+PURVIEW_SUITE_FLW+EXCHANGEARCHIVE_ADDON') } | ConvertTo-Json | Set-Content -LiteralPath $jobPath -Encoding utf8
+            # The classes are loaded by 'using module' before the worker, as tools/Invoke-SeatSweep.ps1 starts it.
+            Set-Content -LiteralPath $wrapper -Encoding utf8 -Value @(
+                "using module '$root\modules\Classes.psm1'"
+                "& '$root\tools\SeatSweep.Worker.ps1' -JobPath '$jobPath'"
+                'exit $LASTEXITCODE')
+            $script:frontLog = & pwsh -NoProfile -File $wrapper 2>&1
+            $script:front = Get-Content -LiteralPath $outPath -Raw | ConvertFrom-Json
+            function script:Get-Seats([string[]]$Shapes, [string]$Stack) {
+                @($script:front.seats | Where-Object { $_.shape -in $Shapes -and $_.stack -eq $Stack })
+            }
+            function script:Get-SeatRec($Seat, [string]$Tag) { @($Seat.recs | Where-Object tag -eq $Tag) }
+        }
+        It 'evaluates every asked seat without a scenario error' {
+            @($script:front.seats).Count | Should -Be 60 -Because (@($script:frontLog) -join "`n")
+            $script:front.scenarioErrors | Should -Be 0
+        }
+        It 'keeps the downgrade and holds the Plan 1 removal on the 16 seats of <Stack>' -ForEach @(
+            @{ Stack = 'SPE_F1+EXCHANGESTANDARD+SPE_F5_COMP'; Row = 87.96 }
+            @{ Stack = 'SPE_F1+EXCHANGESTANDARD+SPE_F5_COMP+EXCHANGEARCHIVE_ADDON'; Row = 119.16 }
+        ) {
+            $seats = script:Get-Seats @('gMbxDlpCovered', 'gMbxB2bDlpCovered') $Stack
+            $seats.Count | Should -Be 8
+            foreach ($seat in $seats) {
+                (script:Get-SeatRec $seat 'F3_TO_F1')[0].savings | Should -Be 76.32 -Because $seat.seat
+                $shelf = (script:Get-SeatRec $seat 'EXO_SHELFWARE')[0]
+                $shelf.savings | Should -Be 0 -Because $seat.seat
+                $shelf.tier | Should -Be 2 -Because $seat.seat
+                $seat.rowSav | Should -Be $Row -Because $seat.seat
+                $claimed = @($seat.recs | Where-Object savings -gt 0 | ForEach-Object { $_.flaggedSkus -split ',' })
+                $claimed | Should -Not -Contain 'EXCHANGESTANDARD' -Because $seat.seat
+                $claimed | Should -Not -Contain 'SPE_F5_COMP' -Because $seat.seat
+            }
+        }
+        It 'holds the downgrade on the 8 seats with no Exchange plan beside F3' {
+            $seats = script:Get-Seats @('gMbxDlpCovered', 'gMbxB2bDlpCovered') 'SPE_F1+PURVIEW_SUITE_FLW+EXCHANGEARCHIVE_ADDON'
+            $seats.Count | Should -Be 8
+            foreach ($seat in $seats) {
+                $front = (script:Get-SeatRec $seat 'F3_TO_F1')[0]
+                $front.savings | Should -Be 0 -Because $seat.seat
+                $front.tier | Should -Be 2 -Because $seat.seat
+                $seat.rowSav | Should -Be 42.84 -Because $seat.seat
+            }
+        }
+        It 'still books the downgrade beside a guest review at EUR 0 for another reason (<Shape>)' -ForEach @(
+            @{ Shape = 'gMbxCa' }, @{ Shape = 'gMbxB2bArchive' }
+        ) {
+            $seats = script:Get-Seats @($Shape) 'SPE_F1+PURVIEW_SUITE_FLW+EXCHANGEARCHIVE_ADDON'
+            $seats.Count | Should -Be 4
+            foreach ($seat in $seats) {
+                (script:Get-SeatRec $seat 'GUEST_REVIEW')[0].savings | Should -Be 0 -Because $seat.seat
+                (script:Get-SeatRec $seat 'F3_TO_F1')[0].savings | Should -Be 76.32 -Because $seat.seat
+                $seat.rowSav | Should -Be 119.16 -Because $seat.seat
+            }
+        }
+        It 'leaves the clear twins on the guest review alone' {
+            foreach ($seat in (script:Get-Seats @('gMbxDlpClear') 'SPE_F1+PURVIEW_SUITE_FLW+EXCHANGEARCHIVE_ADDON')) {
+                (script:Get-SeatRec $seat 'F3_TO_F1').Count | Should -Be 0 -Because $seat.seat
+                $seat.rowSav | Should -Be 98.28 -Because $seat.seat
+            }
+        }
+    }
+
+    It 'marks a guest review held over the right, and no other' {
+        $covered = script:Get-FrontRun (script:New-FrontGuest) (script:New-DlpTenant -Compliance (script:New-CoveredData))
+        (script:Get-Card $covered 'GUEST_REVIEW').Metadata.ContainsKey('ExchangeDlpBlockedSkus') | Should -BeTrue
+        $clear = script:Get-FrontRun (script:New-FrontGuest) (script:New-DlpTenant)
+        (script:Get-Card $clear 'GUEST_REVIEW').Metadata.ContainsKey('ExchangeDlpBlockedSkus') | Should -BeFalse
+    }
+    It 'names the relied licenses, keeps the mailbox in its text and files no Plan 1 removal' {
+        $run = script:Get-FrontRun (script:New-FrontGuest) (script:New-DlpTenant -Compliance (script:New-CoveredData))
+        $front = script:Get-Card $run 'F3_TO_F1'
+        $front.Savings | Should -BeGreaterThan 0
+        @($front.Metadata['ReliedUponSkus']) | Should -Be @('EXCHANGESTANDARD', 'SPE_F5_COMP')
+        $front.Text | Should -BeLikeExactly '*The mailbox stays on *: keep that license and the one carrying the Exchange data loss prevention right.*'
+        $shelf = script:Get-Card $run 'EXO_SHELFWARE'
+        $shelf.Savings | Should -Be 0; $shelf.Tier | Should -Be 2; $shelf.Confidence | Should -Be 'Review'
+        $shelf.Metadata['RemediationIneligible'] | Should -BeTrue
+        $shelf.Metadata.ContainsKey('FlaggedSkus') | Should -BeFalse
+        $shelf.Text | Should -BeLikeExactly '*Removing this license is not proposed and no saving is booked.'
+        $shelf.Text | Should -Not -Match 'savings:|would otherwise|Consider whether'
+        $run.Packaged | Should -Contain 'F3_TO_F1'
+        $run.Packaged | Should -Not -Contain 'EXO_SHELFWARE'
+        script:Get-Booked $run | Should -Be ([decimal]$front.Savings)
+    }
+    It 'holds both and files neither when the Plan 1 mailbox plan is switched off' {
+        $off = @{ $script:upn = @{ EXCHANGESTANDARD = @('EXCHANGE_S_STANDARD') } }
+        $run = script:Get-FrontRun (script:New-FrontGuest) (script:New-DlpTenant -Compliance (script:New-CoveredData) -OffTokens $off)
+        foreach ($tag in 'F3_TO_F1', 'EXO_SHELFWARE') {
+            $card = script:Get-Card $run $tag
+            $card.Savings | Should -Be 0 -Because $tag; $card.Tier | Should -Be 2 -Because $tag
+            $card.Metadata['RemediationIneligible'] | Should -BeTrue -Because $tag
+            $run.Packaged | Should -Not -Contain $tag
+        }
+        $front = script:Get-Card $run 'F3_TO_F1'
+        $front.Text | Should -BeLikeExactly '*provides no mailbox entitlement. Moving to it is not proposed and no saving is booked.*'
+        $front.Text | Should -Not -Match 'Potential annual savings|would reduce|would otherwise'
+    }
+    It 'books the downgrade on the Plan 1 mailbox and Plan 1 of a held guest' {
+        $r = script:Invoke-265 (script:New-FrontGuest) (script:New-GuestPrior -Held)
+        $r.Savings | Should -BeGreaterThan 0
+        @($r.Metadata['ReliedUponSkus'])[0] | Should -Be 'EXCHANGESTANDARD'
+    }
+    It 'holds the downgrade when <Name>' -ForEach @(
+        @{ Name = 'no Exchange plan is held beside F3'; Skus = @('SPE_F1', 'SPE_F5_COMP') }
+        @{ Name = 'an earlier card claims the Plan 1'; Claim = 'DUPLICATE'; Flagged = @('EXCHANGESTANDARD') }
+        @{ Name = 'an earlier card claims the license carrying the right'; Claim = 'INACTIVE_ADDON'; Flagged = @('SPE_F5_COMP') }
+        @{ Name = 'a legacy protocol move is booked'; Claim = 'LEGACY_SERVICE' }
+        @{ Name = 'the mailbox type was not read'; Mailbox = '' }
+        @{ Name = 'the mailbox is not a user mailbox'; Mailbox = 'SharedMailbox' }
+        @{ Name = 'the Exchange sweep did not connect'; NoExo = $true }
+        @{ Name = 'the only other license is in no catalogue'; Skus = @('SPE_F1', 'EXCHANGESTANDARD', 'NOT_A_CATALOGUED_SKU') }
+    ) {
+        $c = if ($Skus) { script:New-FrontGuest $Skus } else { script:New-FrontGuest }
+        if ($null -ne $Mailbox) { $c.MailboxType = $Mailbox }
+        $prior = script:New-GuestPrior -Held
+        if ($Claim) { script:Add-Claim $prior $Claim $Flagged }
+        $t = if ($NoExo) { script:New-DlpTenant -ExoConnected $false } else { script:New-DlpTenant }
+        $r = script:Invoke-265 $c $prior $t
+        $r.Savings | Should -Be 0; $r.Tier | Should -Be 2; $r.Confidence | Should -Be 'Review'
+        $r.Metadata['RemediationIneligible'] | Should -BeTrue
+        $r.Metadata.ContainsKey('ReliedUponSkus') | Should -BeFalse
+        $r.Metadata.ContainsKey('FlaggedSkus') | Should -BeFalse
+        $r.Text | Should -BeLikeExactly '*Moving to it is not proposed and no saving is booked.*'
+    }
+    It 'relies on Plan 2 when an earlier card claims the Plan 1 beside it' {
+        $prior = script:New-GuestPrior -Held
+        script:Add-Claim $prior 'DUPLICATE' @('EXCHANGESTANDARD')
+        $r = script:Invoke-265 (script:New-FrontGuest @('SPE_F1', 'EXCHANGESTANDARD', 'EXCHANGEENTERPRISE')) $prior
+        $r.Savings | Should -BeGreaterThan 0
+        @($r.Metadata['ReliedUponSkus'])[0] | Should -Be 'EXCHANGEENTERPRISE'
+    }
+    It 'changes nothing beside a guest review at EUR 0 that carries no marker' {
+        $c = script:New-FrontGuest @('SPE_F1', 'SPE_F5_COMP')
+        $r = script:Invoke-265 $c (script:New-GuestPrior)
+        $r.Savings | Should -BeGreaterThan 0
+        $r.Metadata.ContainsKey('ReliedUponSkus') | Should -BeFalse
+        $r.Text | Should -Not -Match 'The mailbox stays on'
+        $prior = script:New-GuestPrior
+        $plan1 = script:New-FrontGuest
+        $front = script:Invoke-265 $plan1 $prior
+        $prior['F3_TO_F1'] = @($front)
+        (& $script:s275.Evaluate $plan1 $prior (script:New-DlpTenant)).Savings | Should -BeGreaterThan 0
+    }
+    It 'removes a plan the downgrade does not rely on' {
+        $prior = script:New-GuestPrior -Held
+        $front = [Recommendation]::new(); $front.Tag = 'F3_TO_F1'; $front.Savings = 10
+        $front.Metadata['ReliedUponSkus'] = [string[]]@('EXCHANGEENTERPRISE', 'SPE_F5_COMP')
+        $prior['F3_TO_F1'] = @($front)
+        (& $script:s275.Evaluate (script:New-FrontGuest) $prior (script:New-DlpTenant)).Savings | Should -BeGreaterThan 0
+    }
+    It 'says an active archive still needs coverage on the held Plan 1 card' {
+        $c = script:New-FrontGuest; $c.HasArchiveMailbox = $true; $c.ArchiveStatus = 'Active'
+        $run = script:Get-FrontRun $c (script:New-DlpTenant -Compliance (script:New-CoveredData))
+        (script:Get-Card $run 'EXO_SHELFWARE').Text | Should -BeLikeExactly '*An active archive mailbox also depends on licensed archive coverage.'
+    }
+}

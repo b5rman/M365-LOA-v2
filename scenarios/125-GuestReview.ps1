@@ -1692,7 +1692,7 @@
                 $rec.Savings = 0
                 $rec.Confidence = 'Review'
                 $rec.Tier = 2
-                if ($guestDlpGate125.Blocked) { $rec.Text = $rec.Text.TrimEnd() + $guestDlpGate125.Note; $rec.Metadata['RemediationIneligible'] = $true }
+                if ($guestDlpGate125.Blocked) { $rec.Text = $rec.Text.TrimEnd() + $guestDlpGate125.Note; $rec.Metadata['RemediationIneligible'] = $true; $rec.Metadata['ExchangeDlpBlockedSkus'] = [string[]]@($guestDlpStack125) }
                 return (& $guestFinish125 $rec)
             }
             # No dependencies -- full removal candidate. Ord 44 (RC1 fold-in): when the guest
@@ -1796,6 +1796,8 @@
         if ($guestDlpGate125.Blocked) {
             if (-not $rec.Text.Contains($guestDlpGate125.Note.Trim())) { $rec.Text = $rec.Text.TrimEnd() + $guestDlpGate125.Note }
             $rec.Metadata['RemediationIneligible'] = $true
+            # Read by 265: it tells a review held over the DLP right from one that books nothing for another reason.
+            $rec.Metadata['ExchangeDlpBlockedSkus'] = [string[]]@($guestDlpStack125)
         } elseif ($guestDlpGate125.Note -and $rec.Savings -gt 0) {
             # A card that books because a free licence stays names the licence that carries the right.
             $rec.Text = $rec.Text.TrimEnd() + $guestDlpGate125.Note

@@ -95,6 +95,44 @@
         $f1Name = Resolve-SkuFriendlyName $f1Sku
         $rpDays = if ($tenant -and $tenant.ContainsKey('ReportPeriod')) { $tenant.ReportPeriod -replace '\D','' } else { '90' }
 
+        # Owner ruling 2026-12-14: a guest whose review is held over the Exchange DLP right keeps a mailbox. F1 has no mailbox
+        # entitlement, so the downgrade stands only where another Exchange Online license is shown to keep one and a license
+        # carrying the DLP right stays. Both are named in ReliedUponSkus, and 275 does not reclaim them. A guest review at
+        # EUR 0 for any other reason carries no marker and changes nothing here.
+        $relied265 = @()
+        $dlpHeldGuest265 = $priorResults.ContainsKey('GUEST_REVIEW') -and
+            @($priorResults['GUEST_REVIEW'] | Where-Object { $_.Metadata -and $_.Metadata.ContainsKey('ExchangeDlpBlockedSkus') }).Count -gt 0
+        if ($dlpHeldGuest265) {
+            # Licenses an earlier booked card already takes. LEGACY_SERVICE names none, so a booked one takes any Exchange plan.
+            $claimed265 = @(foreach ($tag in @($priorResults.Keys)) { foreach ($prior in $priorResults[$tag]) {
+                if ($prior.Savings -gt 0 -and $prior.Metadata -and $prior.Metadata.ContainsKey('FlaggedSkus')) { $prior.Metadata['FlaggedSkus'] }
+            } })
+            $legacyBooked265 = $priorResults.ContainsKey('LEGACY_SERVICE') -and
+                @($priorResults['LEGACY_SERVICE'] | Where-Object { $_.Savings -gt 0 }).Count -gt 0
+            $mailbox265 = $null
+            if (-not $legacyBooked265 -and $ctx.MailboxType -eq 'UserMailbox' -and (Test-ExoDataVerified -Tenant $tenant -Ctx $ctx)) {
+                # Asked of the one license, so a switched-off mailbox plan on it does not count.
+                $mailbox265 = @('EXCHANGESTANDARD', 'EXCHANGEENTERPRISE') | Where-Object {
+                    $_ -in $ctx.SkuList -and $_ -notin $claimed265 -and
+                    (Get-LoaExchangeMailboxRight -Ctx ([pscustomobject]@{ SkuList = @($_); UPN = $ctx.UPN }) -Tenant $tenant) -eq 'Entitled'
+                } | Select-Object -First 1
+            }
+            # A license in no catalogue table is taken to carry the right when it is removed; here it must not be relied on.
+            $carriers265 = @($ctx.SkuList | Where-Object {
+                $_ -ne $userF3 -and $_ -notin $claimed265 -and (Test-SkuInCatalogue -Sku $_ -SkuData $tenant.SkuData) -and
+                (Test-LoaHoldsExchangeDlpRight -Skus @($_) -Tenant $tenant)
+            })
+            if (-not $mailbox265 -or $carriers265.Count -eq 0) {
+                $rec = [Recommendation]::new()
+                $rec.Text = "Holds $f3Name ($([char]0x20AC)$($f3Price.ToString('N2', [cultureinfo]::InvariantCulture))/mo) but shows zero email activity and zero OneDrive usage in the last $rpDays days. This account's guest review is held over the Exchange data loss prevention right, and $f1Name provides no mailbox entitlement. Moving to it is not proposed and no saving is booked. Confirm which mailbox license the account keeps before changing the plan."
+                $rec.Savings = 0; $rec.Confidence = 'Review'; $rec.Tier = 2
+                $rec.Metadata['RemediationIneligible'] = $true
+                $rec.Metadata['ExchangeDlpBlockedSkus'] = [string[]]@($userF3)
+                return $rec
+            }
+            $relied265 = @($mailbox265) + @($carriers265 | Where-Object { $_ -ne $mailbox265 })
+        }
+
         # BF-020: Windows 365 Enterprise (Cloud PC) requires Intune + Entra ID P1 + Windows
         # 10/11 Enterprise (150-CloudPcUtilization.ps1:52-71). This scenario is blocked on a
         # DIFFERENT leg from its 255 sibling, and the distinction is measured, not assumed:
@@ -388,8 +426,13 @@
             "Potential annual savings: $([char]0x20AC)$($annualSave.ToString('N2', [cultureinfo]::InvariantCulture))"
         }
 
+        $keepNote265 = if ($relied265.Count -gt 0) {
+            " The mailbox stays on $(Resolve-SkuFriendlyName $relied265[0]): keep that license and the one carrying the Exchange data loss prevention right."
+        } else { '' }
+
         $rec = [Recommendation]::new()
-        $rec.Text = "Holds $f3Name ($([char]0x20AC)$($f3Price.ToString('N2', [cultureinfo]::InvariantCulture))/mo) which includes Exchange Kiosk (2 GB email) and OneDrive Kiosk (2 GB), but shows zero email activity and zero OneDrive usage in the last $rpDays days.$f3ActivityNote $f1Name provides calendar-only Exchange access without email (OneDrive stays at the same 2 GB Kiosk allowance as F3) at a lower cost -- a downgrade may be worth considering if email is not needed.$downgradeImpactNote$f1RiskNote $closingSentence"
+        if ($relied265.Count -gt 0) { $rec.Metadata['ReliedUponSkus'] = [string[]]$relied265 }
+        $rec.Text = "Holds $f3Name ($([char]0x20AC)$($f3Price.ToString('N2', [cultureinfo]::InvariantCulture))/mo) which includes Exchange Kiosk (2 GB email) and OneDrive Kiosk (2 GB), but shows zero email activity and zero OneDrive usage in the last $rpDays days.$f3ActivityNote $f1Name provides calendar-only Exchange access without email (OneDrive stays at the same 2 GB Kiosk allowance as F3) at a lower cost -- a downgrade may be worth considering if email is not needed.$downgradeImpactNote$f1RiskNote$keepNote265 $closingSentence"
         $rec.Savings = $bookedSavings; $rec.Confidence = $confidence; $rec.Tier = 2
         return $rec
     }
