@@ -3351,7 +3351,7 @@ Describe '265 and 275 keep a mailbox for a guest whose review is held over the D
         $front = script:Get-Card $run 'F3_TO_F1'
         $front.Savings | Should -BeGreaterThan 0
         @($front.Metadata['ReliedUponSkus']) | Should -Be @('EXCHANGESTANDARD', 'SPE_F5_COMP')
-        $front.Text | Should -BeLikeExactly '*The mailbox stays on *: keep that license and the one carrying the Exchange data loss prevention right.*'
+        $front.Text | Should -BeLikeExactly '*The mailbox stays on * and the Exchange data loss prevention right on *: keep these licenses.*'
         $shelf = script:Get-Card $run 'EXO_SHELFWARE'
         $shelf.Savings | Should -Be 0; $shelf.Tier | Should -Be 2; $shelf.Confidence | Should -Be 'Review'
         $shelf.Metadata['RemediationIneligible'] | Should -BeTrue
@@ -3389,12 +3389,18 @@ Describe '265 and 275 keep a mailbox for a guest whose review is held over the D
         @{ Name = 'the mailbox is not a user mailbox'; Mailbox = 'SharedMailbox' }
         @{ Name = 'the Exchange sweep did not connect'; NoExo = $true }
         @{ Name = 'the only other license is in no catalogue'; Skus = @('SPE_F1', 'EXCHANGESTANDARD', 'NOT_A_CATALOGUED_SKU') }
+        @{ Name = 'the license carrying the right has a plan switched off'; Off = @{ SPE_F5_COMP = @('A_SWITCHED_OFF_PLAN') } }
+        @{ Name = 'the Plan 2 carrying the right is switched off'; Skus = @('SPE_F1', 'EXCHANGESTANDARD', 'EXCHANGEENTERPRISE'); Off = @{ EXCHANGEENTERPRISE = @('EXCHANGE_S_ENTERPRISE') } }
+        @{ Name = 'no switched-off-plan map was read'; NoMaps = $true }
     ) {
         $c = if ($Skus) { script:New-FrontGuest $Skus } else { script:New-FrontGuest }
         if ($null -ne $Mailbox) { $c.MailboxType = $Mailbox }
         $prior = script:New-GuestPrior -Held
         if ($Claim) { script:Add-Claim $prior $Claim $Flagged }
-        $t = if ($NoExo) { script:New-DlpTenant -ExoConnected $false } else { script:New-DlpTenant }
+        $t = if ($NoExo) { script:New-DlpTenant -ExoConnected $false }
+             elseif ($Off) { script:New-DlpTenant -OffTokens @{ $script:upn = $Off } }
+             elseif ($NoMaps) { script:New-DlpTenant -NoOffMaps }
+             else { script:New-DlpTenant }
         $r = script:Invoke-265 $c $prior $t
         $r.Savings | Should -Be 0; $r.Tier | Should -Be 2; $r.Confidence | Should -Be 'Review'
         $r.Metadata['RemediationIneligible'] | Should -BeTrue
@@ -3427,6 +3433,53 @@ Describe '265 and 275 keep a mailbox for a guest whose review is held over the D
         $front.Metadata['ReliedUponSkus'] = [string[]]@('EXCHANGEENTERPRISE', 'SPE_F5_COMP')
         $prior['F3_TO_F1'] = @($front)
         (& $script:s275.Evaluate (script:New-FrontGuest) $prior (script:New-DlpTenant)).Savings | Should -BeGreaterThan 0
+    }
+    It 'names one license where Plan 2 is both the mailbox and a carrier, holding <Skus>' -ForEach @(
+        @{ Skus = @('SPE_F1', 'EXCHANGEENTERPRISE') }
+        @{ Skus = @('SPE_F1', 'EXCHANGEENTERPRISE', 'SPE_F5_COMP') }
+    ) {
+        $r = script:Invoke-265 (script:New-FrontGuest $Skus) (script:New-GuestPrior -Held)
+        @($r.Metadata['ReliedUponSkus']) | Should -Be @('EXCHANGEENTERPRISE')
+        $r.Text | Should -BeLikeExactly '*The mailbox and the Exchange data loss prevention right stay on *(Plan 2)*: keep that license. *'
+        $r.Text | Should -Not -Match 'keep these licenses'
+    }
+    It 'names both licenses where another one carries the right' {
+        $r = script:Invoke-265 (script:New-FrontGuest) (script:New-GuestPrior -Held)
+        @($r.Metadata['ReliedUponSkus']) | Should -Be @('EXCHANGESTANDARD', 'SPE_F5_COMP')
+        $r.Text | Should -BeLikeExactly '*The mailbox stays on *(Plan 1)* and the Exchange data loss prevention right on *F5*Compliance*: keep these licenses. *'
+    }
+    It 'speaks of no lost mailbox on a relied card with <Name>, and still does without the marker' -ForEach @(
+        @{ Name = 'stored mail'; Note = 'MB of stored content despite the inactive window'; Confidence = 'Medium'; Set = { param($c) $c.MailboxSizeMB = 6000 } }
+        @{ Name = 'an unread size'; Note = 'stored content size was not collected'; Confidence = 'Medium'
+           Set = { param($c) $c.MailboxSizeMB = $null; $c.MissingDataSources = @('MailboxUsage') } }
+        @{ Name = 'an archive'; Note = 'includes no mailbox or archive entitlement'; Confidence = 'Review'; Set = { param($c) $c.MailboxSizeMB = 50; $c.HasArchiveMailbox = $true } }
+        @{ Name = 'a litigation hold'; Note = 'carries no Exchange mailbox entitlement, so resolve'; Confidence = 'Review'; Set = { param($c) $c.MailboxSizeMB = 50; $c.IsLitigationHold = $true } }
+    ) {
+        $c = script:New-FrontGuest; & $Set $c
+        $relied = script:Invoke-265 $c (script:New-GuestPrior -Held)
+        $relied.Text | Should -Match 'The mailbox stays on'
+        $relied.Text | Should -Not -Match 'mailbox entitlement|stored content|if email is not needed'
+        $relied.Confidence | Should -Be $Confidence
+        $plain = script:Invoke-265 $c (script:New-GuestPrior)
+        $plain.Text | Should -BeLike "*$Note*"
+        $plain.Text | Should -Match 'if email is not needed'
+    }
+    It 'still names the archive as needing cover on a relied card' {
+        $c = script:New-FrontGuest; $c.HasArchiveMailbox = $true
+        (script:Invoke-265 $c (script:New-GuestPrior -Held)).Text | Should -BeLikeExactly '*confirm a license that stays covers it.*'
+    }
+    It 'does not swap the relied Plan 1 into a bundle, and swaps it where nothing relies on it' {
+        $s278 = $script:all | Where-Object Tag -eq 'BUNDLE_OPPORTUNITY'
+        $c = script:New-FrontGuest @('SPE_F1', 'EXCHANGESTANDARD', 'SPE_F5_COMP', 'OFFICESUBSCRIPTION')
+        $t = script:New-DlpTenant
+        $t.TenantFamily = 'Business'; $t.BusinessFamilyConsumed = 10; $t.BusinessFamilyProvisioned = 10
+        $free = @(& $s278.Evaluate $c (script:New-GuestPrior -Held) $t)
+        @($free | Where-Object { $_.Text -like 'Exchange Plan 1*' }).Count | Should -Be 1 -Because 'non-vacuity: the swap is offered on this account'
+        $prior = script:New-GuestPrior -Held
+        $front = script:Invoke-265 $c $prior $t
+        @($front.Metadata['ReliedUponSkus']) | Should -Contain 'EXCHANGESTANDARD'
+        $prior['F3_TO_F1'] = @($front)
+        @(& $s278.Evaluate $c $prior $t | Where-Object { $_ -and $_.Text -like 'Exchange Plan 1*' }).Count | Should -Be 0
     }
     It 'says an active archive still needs coverage on the held Plan 1 card' {
         $c = script:New-FrontGuest; $c.HasArchiveMailbox = $true; $c.ArchiveStatus = 'Active'

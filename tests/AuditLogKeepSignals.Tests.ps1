@@ -3267,18 +3267,25 @@ Describe 'Task 6 -- 265''s source asks the state helper once, for the two famili
         ($elements[$familyIndex + 1].Extent.Text -replace '\s+', '') | Should -BeExactly "@('powerapps','flow')"
     }
 
-    It 'the file claims no license: it writes no FlaggedSkus, and only the hold markers as Metadata (PR #182)' {
+    It 'the file claims no license: no FlaggedSkus anywhere, and only the hold markers are written to Metadata (PR #182)' {
         $tokens = $null
         $errors = $null
         $ast = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path (Join-Path $script:ksRoot 'scenarios') '265-F3ToF1Downgrade.ps1'), [ref]$tokens, [ref]$errors)
         @($errors).Count | Should -Be 0
-        # Reading an earlier card's FlaggedSkus is allowed; every write to a Metadata key is listed here.
-        $written = @($ast.FindAll({ param($node) $node -is [System.Management.Automation.Language.AssignmentStatementAst] -and
-                    $node.Left -is [System.Management.Automation.Language.IndexExpressionAst] -and $node.Left.Target.Extent.Text -like '*.Metadata' }, $true) |
-                ForEach-Object { $_.Left.Index.Extent.Text.Trim("'") } | Sort-Object -Unique)
+        @($ast.FindAll({ param($node) $node -is [System.Management.Automation.Language.MemberExpressionAst] }, $true) | ForEach-Object { $_.Member.Extent.Text }) |
+            Should -Not -Contain 'FlaggedSkus'
+        @($ast.FindAll({ param($node) $node -is [System.Management.Automation.Language.StringConstantExpressionAst] }, $true) | ForEach-Object { $_.Value }) |
+            Should -Not -Contain 'FlaggedSkus'
+        # Every assignment whose left side touches Metadata, in any spelling: only an index write of a hold marker is allowed.
+        $written = @($ast.FindAll({ param($node) $node -is [System.Management.Automation.Language.AssignmentStatementAst] -and $node.Left.Extent.Text -match '\.Metadata\b' }, $true) |
+                ForEach-Object {
+                    $left = $_.Left
+                    if ($left -is [System.Management.Automation.Language.IndexExpressionAst] -and $left.Target.Extent.Text -like '*.Metadata' -and
+                        $left.Index -is [System.Management.Automation.Language.StringConstantExpressionAst]) { $left.Index.Value } else { "other: $($left.Extent.Text)" }
+                } | Sort-Object -Unique)
         $written | Should -Be @('ExchangeDlpBlockedSkus', 'ReliedUponSkus', 'RemediationIneligible')
         @($ast.FindAll({ param($node) $node -is [System.Management.Automation.Language.InvokeMemberExpressionAst] -and
-                    $node.Expression.Extent.Text -like '*.Metadata' -and $node.Member.Extent.Text -in 'Add', 'TryAdd' }, $true)).Count |
+                    $node.Expression.Extent.Text -like '*.Metadata' -and $node.Member.Extent.Text -ne 'ContainsKey' }, $true)).Count |
             Should -Be 0 -Because 'a key added by method call would escape the list above'
     }
 }
