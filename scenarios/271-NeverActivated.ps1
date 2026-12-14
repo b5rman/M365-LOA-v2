@@ -395,6 +395,12 @@
         $rec.Category   = 'Never Activated'
         $rec.Text       = "No desktop Office activations on any tracked platform.$webMobileStatement$licenseAge$naAgeUnknownNote$closingText"
         $rec.Savings    = 0
+        # Audit finding 37: this tag's remediation step right-sizes to Office 365 E1 or Business Basic, so an account with any
+        # card held over the Exchange DLP right is left out of that package.
+        if (@($priorResults.Values | ForEach-Object { $_ } |
+                Where-Object { $_.Metadata -and $_.Metadata.ContainsKey('ExchangeDlpBlockedSkus') }).Count -gt 0) {
+            $rec.Metadata['RemediationIneligible'] = $true
+        }
         # BF-032: an unmeasured assignment age is an evidence gap, which is what Confidence
         # measures in this repo -- the finding may simply be premature.
         $rec.Confidence = if ($naAgeUnknown) { 'Review' } else { 'Medium' }

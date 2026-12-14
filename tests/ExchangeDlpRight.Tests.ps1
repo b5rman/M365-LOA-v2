@@ -1612,9 +1612,12 @@ Describe 'A downgrade that removes a suite''s only Exchange DLP right' {
         $never = @($recs | Where-Object Tag -eq 'NEVER_ACTIVATED')
         $never.Count | Should -Be 1
         $never[0].Text | Should -Not -Match 'Right-size candidates'
+        # Its package step moves the account to Office 365 E1 or Business Basic, so it takes no held account.
+        $never[0].Metadata['RemediationIneligible'] | Should -BeTrue
         # Control: alone on the same seat the card names them.
         $alone = @(Invoke-Scenarios @($script:all | Where-Object Tag -eq $never[0].Tag) $ctx $tenant)
         $alone[0].Text | Should -Match 'Right-size candidates'
+        $alone[0].Metadata.ContainsKey('RemediationIneligible') | Should -BeFalse
     }
 
     Context '255, the E3 to E1 downgrade' {
@@ -2555,8 +2558,11 @@ Describe 'The remaining routes that remove the Exchange DLP right' {
             $beside = @($recs | Where-Object Tag -eq 'NEVER_ACTIVATED')
             $beside.Count | Should -Be 1
             $beside[0].Text | Should -Not -Match 'Right-size candidates'
+            $beside[0].Metadata['RemediationIneligible'] | Should -BeTrue
             # Control: alone on the same seat the card names them.
-            @(Invoke-Scenarios @($never) $ctx $tenant)[0].Text | Should -Match 'Right-size candidates'
+            $alone = @(Invoke-Scenarios @($never) $ctx $tenant)[0]
+            $alone.Text | Should -Match 'Right-size candidates'
+            $alone.Metadata.ContainsKey('RemediationIneligible') | Should -BeFalse
         }
     }
 
@@ -2725,6 +2731,7 @@ Describe 'Removals and conversions follow the mailbox outcome' {
             @{ Name = 'the directory synchronization account'; Set = { param($c) $c.IsAdmin = $true; $c.AdminRoles = 'Directory Synchronization Accounts' } }
             @{ Name = 'Cloud PC hours'; Set = { param($c) $c.CpcUsageHours = '2' } }
             @{ Name = 'Office on the web with no app named'; Set = { param($c) $c.UsesWeb = $true; $c.WebApps = @() } }
+            @{ Name = 'a report flagged as not downloaded'; Set = { param($c) $c.MissingDataSources = @('TeamsActivity') } }
             @{ Name = 'Outlook on the web alone'; Set = { param($c) $c.UsesWeb = $true; $c.WebApps = @('Outlook') } }
             @{ Name = 'an account named like an admin that holds no role'; Set = { param($c) $c.UPN = 'mail_admin@test.invalid' } }
             @{ Name = 'an administrator with a service name'; Set = { param($c) $c.UPN = 'svc_mail@test.invalid'; $c.IsAdmin = $true; $c.AdminRoles = 'Global Administrator' } }
