@@ -92,6 +92,7 @@ BeforeAll {
         $tenant = @{
             SkuData = $script:bsSkuData; AvailableData = [string[]]$available; ReportPeriod = 'D90'; InactiveSignInDays = 90
             MdoCoverageChecked = $true; BusinessFamilyProvisioned = 0; TenantFamily = 'Enterprise'
+            ComplianceData = @{ Loaded = $true; DlpPoliciesLoaded = $true; DlpReadState = 'Complete'; DlpPolicies = @() }
             UserDisabledPlansMap = @{}; UserLicenseOffTokensMap = @{}; CaDataLoaded = $true; ExoConnected = $true; ExoDataPopulated = $true
             Lookups = @{ Activations = @{} }
         }

@@ -60,8 +60,7 @@
         }
 
         # Service account UPN pattern detection
-        $isServiceAccountByPattern = ($ctx.UPN -match '(svc_|_svc@|sync_|_sync@|admin_|_admin@|noreply@|do-?not-?reply@|scanner@|printer@|fax@|room_|conf_)' -or
-                                      ($ctx.AdminRoles -match 'Directory Synchronization Accounts'))
+        $isServiceAccountByPattern = Test-LoaServiceAccount -Ctx $ctx
 
         # Check for interactive activity. Critically, this excludes passive
         # EmailReceive -- a long-dormant account that still receives spam/automated
@@ -426,7 +425,7 @@
                 if ($dlpGateStays040.Blocked -and -not $ctx.IsAdmin) {
                     Set-LoaExchangeDlpRemovalHold -Rec $rec -Gate $dlpGateStays040 -RemovedSkus @($ctx.SkuList) `
                         -Lead "No interactive sign-in for $daysSinceSignIn days, yet M365 workload activity continues.$staleNiCite$wlSummary$($ctx.NiEvidence)$autoReading040 Review the account's purpose." `
-                        -Keep "$unassessedClause040$($hold.Suffix)$dataBackupNote"
+                        -Keep "$($hold.Suffix)$dataBackupNote"
                 }
                 $results.Add($rec)
             } else {
@@ -713,7 +712,7 @@
             if ($dlpGateStays040.Blocked -and -not $ctx.IsAdmin) {
                 Set-LoaExchangeDlpRemovalHold -Rec $rec2 -Gate $dlpGateStays040 -RemovedSkus @($ctx.SkuList) `
                     -Lead "No interactive sign-in for $daysSinceSignIn days$niCiteClause040.$wlSummary Review the account's purpose." `
-                    -Keep "$unassessedClause040$($hold.Suffix)$dataBackupNote"
+                    -Keep "$($hold.Suffix)$dataBackupNote"
             }
             $results.Add($rec2)
         # BF-103: the UPN pattern at :46 matches 'admin_' / '_admin@', so an administrator
@@ -751,7 +750,7 @@
             if ($dlpGateStays040.Blocked) {
                 Set-LoaExchangeDlpRemovalHold -Rec $rec2 -Gate $dlpGateStays040 -RemovedSkus @($ctx.SkuList) `
                     -Lead "$patternSignal detected. No interactive sign-in for $daysSinceSignIn days. Review the account's purpose." `
-                    -Keep "$workloadHistoryNote$unassessedClause040$($hold.Suffix)$dataBackupNote"
+                    -Keep "$workloadHistoryNote$($hold.Suffix)$dataBackupNote"
             }
             $results.Add($rec2)
         # The admin's money path. It gates on -not $hasInteractiveActivity -- the base card's own
@@ -822,7 +821,7 @@
             if ($dlpGate040.Blocked) {
                 Set-LoaExchangeDlpRemovalHold -Rec $rec2 -Gate $dlpGate040 -RemovedSkus @($ctx.SkuList) `
                     -Lead "Admin account$adminDisplay has not signed in interactively for $daysSinceSignIn days.$adminNiNote Consider whether the admin role is still needed." `
-                    -Keep "$workloadHistoryNote$unassessedClause040$($hold.Suffix)$dataBackupNote"
+                    -Keep "$workloadHistoryNote$($hold.Suffix)$dataBackupNote"
             }
             $results.Add($rec2)
         }
@@ -900,7 +899,7 @@
             } elseif ($sharedMbxOversize) {
                 "an Exchange Online Plan 2 license to keep the primary-mailbox capacity entitlement (Plan 1 plus the Archiving add-on does not raise the 50 GB primary cap)"
             } else {
-                "an Exchange Online Plan 2 (or Plan 1 + Archiving add-on) license to keep the archive entitlement"
+                "an Exchange Online Plan 2$(if (-not $dlpGateStays040.Blocked) { ' (or Plan 1 + Archiving add-on)' }) license to keep the archive entitlement"
             }
             $mdoP1CostB   = [decimal](Get-SkuMonthlyPrice 'ATP_ENTERPRISE')
             $mdoP1AnnualB = [math]::Round($mdoP1CostB * 12, 2)
@@ -1056,7 +1055,7 @@
             if ($dlpGateStays040.Blocked) {
                 Set-LoaExchangeDlpRemovalHold -Rec $rec2 -Gate $dlpGateStays040 -RemovedSkus @($ctx.SkuList) `
                     -Lead "Distribution-shape mailbox -- 0 sent / $([int]$ctx.EmailReceive) received in ${rpDays}d, $mbDisplay retained, no sign-in for ${daysSinceSignIn}d. $mailFlowRecency040".TrimEnd() `
-                    -Keep "$odConversionNote$unassessedClause040"
+                    -Keep "$odConversionNote"
             }
             $results.Add($rec2)
         }
@@ -1065,7 +1064,7 @@
         if ($dlpGate040.Blocked -and $baseRec -and -not $hasSubTag -and -not $ctx.IsAdmin) {
             Set-LoaExchangeDlpRemovalHold -Rec $baseRec -Gate $dlpGate040 -RemovedSkus @($ctx.SkuList) `
                 -Lead "No interactive sign-in for $daysSinceSignIn days (flagged at ${inactiveDays}+ days of inactivity).$niNote" `
-                -Keep "$policyWarning$retentionNote$workloadHistoryNote$(if ($ctx.NiSignatureVerdict -eq 'UserDevice') { $ctx.NiEvidence } else { '' })$unassessedClause040$($hold.Suffix)$dataBackupNote"
+                -Keep "$policyWarning$retentionNote$workloadHistoryNote$(if ($ctx.NiSignatureVerdict -eq 'UserDevice') { $ctx.NiEvidence } else { '' })$($hold.Suffix)$dataBackupNote"
         }
         if (-not $hasSubTag -and $baseRec) { $results.Add($baseRec) }
 

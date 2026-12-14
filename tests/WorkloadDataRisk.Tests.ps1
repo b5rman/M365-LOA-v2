@@ -89,6 +89,7 @@ BeforeAll {
             SkuData = $script:wdSkuData
             AvailableData = @('SignInData', 'ActivityData', 'ActivationsData', 'CopilotData', 'M365AppUsageData', 'EmailAppUsageData', 'TeamsDeviceData')
             ReportPeriod = 'D90'; InactiveSignInDays = 30; MdoCoverageChecked = $true; BusinessFamilyProvisioned = 0; TenantFamily = 'Enterprise'
+            ComplianceData = @{ Loaded = $true; DlpPoliciesLoaded = $true; DlpReadState = 'Complete'; DlpPolicies = @() }
             UserDisabledPlansMap = @{}; UserLicenseOffTokensMap = $offTokens; CaDataLoaded = $true; ExoConnected = $true; ExoDataPopulated = $true
             Lookups = @{ Activations = @{} }
         }

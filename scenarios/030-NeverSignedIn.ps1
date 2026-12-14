@@ -327,8 +327,7 @@
         $policyWarning = if ($_pParts.Count -gt 0) { " In scope of $($_pParts -join ' + ')$_reqText -- review scope before reclaiming." } else { "" }
 
         # Service account pattern detection
-        $isServiceAccountByPattern = ($ctx.UPN -match '(svc_|_svc@|sync_|_sync@|admin_|_admin@|noreply@|do-?not-?reply@|scanner@|printer@|fax@|room_|conf_)' -or
-                                      ($ctx.AdminRoles -match 'Directory Synchronization Accounts'))
+        $isServiceAccountByPattern = Test-LoaServiceAccount -Ctx $ctx
 
         # BF-110 (cubic r1, P1): $hasTeamsClientUse030 (hoisted above the grace band) is a
         # NEGATION at every site that matters -- the
@@ -564,7 +563,7 @@
             if ($dlpGateStays030.Blocked) {
                 Set-LoaExchangeDlpRemovalHold -Rec $rec -Gate $dlpGateStays030 -RemovedSkus @($ctx.SkuList) `
                     -Lead "No interactive sign-in on record, but the non-interactive sign-in log shows active unattended use.$($ctx.NiEvidence)$patternNote Review the account's purpose." `
-                    -Keep "$rcvNote$teamsClientCaveat030$unassessedClause030$($hold030Verdict.Suffix)$dataBackupNote"
+                    -Keep "$rcvNote$teamsClientCaveat030$($hold030Verdict.Suffix)$dataBackupNote"
             }
             $results.Add($rec)
             & $applyPstnHedge030 $results; return $results.ToArray()
@@ -603,7 +602,7 @@
             if ($dlpGateStays030.Blocked) {
                 Set-LoaExchangeDlpRemovalHold -Rec $rec -Gate $dlpGateStays030 -RemovedSkus @($ctx.SkuList) `
                     -Lead "Possible automation account -- $patternSignal detected. No interactive sign-in on record. Review the account's purpose." `
-                    -Keep "$unassessedClause030$($hold030Pattern.Suffix)$dataBackupNote"
+                    -Keep "$($hold030Pattern.Suffix)$dataBackupNote"
             }
             $results.Add($rec)
         } elseif ($hasWorkloadSignal030) {
@@ -745,7 +744,7 @@
                 } elseif ($rcvOversize) {
                     "an Exchange Online Plan 2 license to keep the primary-mailbox capacity entitlement (Plan 1 plus the Archiving add-on does not raise the 50 GB primary cap)"
                 } else {
-                    "an Exchange Online Plan 2 (or Plan 1 + Archiving add-on) license to keep the archive entitlement"
+                    "an Exchange Online Plan 2$(if (-not $dlpGateStays030.Blocked) { ' (or Plan 1 + Archiving add-on)' }) license to keep the archive entitlement"
                 }
                 # PR S3 (Task 3, filed item (b) from S2's Fable review): this block is the
                 # BYTE TWIN of 040-Dormant.ps1's blocked-variant reclaim clause, and it was
@@ -912,7 +911,7 @@
                 if ($dlpGateStays030.Blocked) {
                     Set-LoaExchangeDlpRemovalHold -Rec $rec -Gate $dlpGateStays030 -RemovedSkus @($ctx.SkuList) `
                         -Lead "Distribution-shape mailbox -- 0 sent / $([int]$ctx.EmailReceive) received in ${rpd}d, $mbDisplay retained, and no interactive sign-in on record. $mailFlowRecency030".TrimEnd() `
-                        -Keep "$teamsClientCaveat030$odConversionNote030$unassessedClause030"
+                        -Keep "$teamsClientCaveat030$odConversionNote030"
                 }
                 $results.Add($rec)
                 & $applyPstnHedge030 $results; return $results.ToArray()
@@ -1170,7 +1169,7 @@
             }
             if ($dlpGate030.Blocked) {
                 Set-LoaExchangeDlpRemovalHold -Rec $rec -Gate $dlpGate030 -RemovedSkus @($ctx.SkuList) -Lead "$activityLine$signInQualifier" `
-                    -Keep "$policyWarning$teamsClientCaveat030$unassessedClause030$($hold030.Suffix)$dataBackupNote"
+                    -Keep "$policyWarning$teamsClientCaveat030$($hold030.Suffix)$dataBackupNote"
             }
             $results.Add($rec)
         }

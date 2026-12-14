@@ -154,8 +154,9 @@
         if (-not $isExternalFwd) { $recConfidence = 'Review' }
 
         # Audit finding 37: the conversion removes the mailbox and every license, so no held license keeps the
-        # Exchange DLP right. Asked only for an external forward: an internal one is not proposed. Held, neither arm
-        # quotes a figure or offers the conversion, and no later card stands down on this one (it books 0).
+        # Exchange DLP right. Asked only for an external forward: an internal one is not proposed. Held, an arm that would
+        # have booked quotes no figure and offers no conversion; an arm that books nothing keeps its sentence and adds the
+        # gate's note. Later cards still read this one: 256 its presence, 271 its held marker.
         $dlpGate135 = if ($isExternalFwd) {
             Get-LoaExchangeDlpMoveGate -Ctx $ctx -Tenant $tenant -PriorResults $priorResults -RemovedSkus @($ctx.SkuList) -Before 'removing the license'
         } else { @{ Blocked = $false; Note = '' } }

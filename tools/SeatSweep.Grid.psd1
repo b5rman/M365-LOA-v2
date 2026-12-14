@@ -34,8 +34,10 @@
 #
 # The grid started as the PR #255 review sweep (laneE-adv7, 16,168 seats), ported verbatim except
 # for two shape names (gNoMbxOd5g / gNoMbxCaOd5g, which the prototype called *BigOd* while
-# setting 5 GB), and has been extended since. CURRENT TOTAL: 498,480 seats
-# (465 shapes x 268 stacks x 2 families x 2 PstnData states) -- audit finding 37, the remaining routes (eight clear and enforced-cover DLP shapes for scenarios 135, 256,
+# setting 5 GB), and has been extended since. CURRENT TOTAL: 508,128 seats
+# (474 shapes x 268 stacks x 2 families x 2 PstnData states) -- audit finding 37, the removals and conversions (nine
+# DLP shapes and the dlpUnread trait, beside a completed empty DLP read as the grid's default; 498,480 seats before it)
+# -- audit finding 37, the remaining routes (eight clear and enforced-cover DLP shapes for scenarios 135, 256,
 # 260 and 080; no trait and no stack; 489,904 seats before it) -- audit finding 30 (the background-sync seat's SharePoint activity row: three traits and four
 # shapes, a measured zero, page visits and shares at the stale and at the recent sign-in, and an unreadable page count; no stack; 485,616 seats before it) -- audit finding 37 (the Exchange data loss prevention evidence: six traits, twenty-two shapes and the
 # stacks Exchange Online (Plan 2) beside SharePoint (Plan 2) and beside OneDrive for Business (Plan 2); 458,584 seats before it) -- audit finding 27(the Base seat's measured-zero OneDrive row, six storage traits and thirteen
@@ -407,7 +409,9 @@
         ExoConnected              = $true
         CaDataLoaded              = $true
         ManagedDevicesLoaded      = $true
-        ComplianceData            = @{}
+        # A completed Exchange DLP policy read with no policies (audit finding 37): an unread one holds every removal that
+        # takes the only right away, and the sweep would then see no booked removal. The dlp* traits below set the other states.
+        ComplianceData            = @{ Loaded = $true; DlpPoliciesLoaded = $true; DlpReadState = 'Complete'; DlpPolicyCount = 0; DlpPolicies = @(); DlpUserScope = @{}; DlpSenderGroups = @{}; DlpIdentityUpns = @('testuser@contoso.com') }
         E1ToBasicEligible         = $true
         E3ToBpEligible            = $true
         AppsEntToBizEligible      = $true
@@ -1180,7 +1184,7 @@
             UnresolvedUpns = @{ PimGroups = @('testuser@contoso.com') }
             UnresolvedAllExcept = @( @{ Feature = 'PimGroups'; Except = @('testuser@contoso.com') } ) } }
         # Audit finding 37: the Exchange data loss prevention evidence scenarios 120, 130 and 275 read before a change takes Exchange Online Plan 2 away
-        # (TenantContext.ComplianceData in the collector's shape). A seat without one of these traits keeps the tenant's empty ComplianceData: not checked in this run.
+        # (TenantContext.ComplianceData in the collector's shape). A seat without one of these traits keeps the tenant's completed, empty DLP read; dlpUnread takes it away.
         #   dlpClear      -- a complete read with no policy: confirmed not covered, every figure as before the change
         #   dlpCovered    -- one enforced policy on every Exchange mailbox
         #   dlpExcluded   -- the same policy with a sender-group exception that names the account as a direct member
@@ -1195,6 +1199,7 @@
             DlpPolicies = @( @{ Name = 'Synthetic policy'; Mode = 'Enable'; Enabled = $true; ExchangeLocation = @('All'); ExchangeSender = @(); ExchangeSenderException = @(); ExchangeSenderMemberOf = @(); ExchangeSenderMemberOfException = @('{"ExternalDirectoryObjectId":"11111111-1111-1111-1111-111111111111","RecipientTypeDetails":"MailUniversalDistributionGroup"}'); ExchangeAdaptiveScopes = @(); ExchangeAdaptiveScopesException = @() } ) } } }
         dlpSimulation = @{ _Tenant = @{ ComplianceData = @{ Loaded = $true; DlpPoliciesLoaded = $true; DlpReadState = 'Complete'; DlpPolicyCount = 1; DlpUserScope = @{}; DlpSenderGroups = @{}; DlpIdentityUpns = @('testuser@contoso.com')
             DlpPolicies = @( @{ Name = 'Synthetic policy'; Mode = 'TestWithNotifications'; Enabled = $true; ExchangeLocation = @('All'); ExchangeSender = @(); ExchangeSenderException = @(); ExchangeSenderMemberOf = @(); ExchangeSenderMemberOfException = @(); ExchangeAdaptiveScopes = @(); ExchangeAdaptiveScopesException = @() } ) } } }
+        dlpUnread = @{ _Tenant = @{ ComplianceData = @{} } }
         dlpDenied = @{ _Tenant = @{ ComplianceData = @{ Loaded = $true; DlpPoliciesLoaded = $false; DlpReadState = 'AccessDenied'; DlpPolicyCount = 0; DlpPolicies = @(); DlpUserScope = @{}; DlpSenderGroups = @{}; DlpIdentityUpns = @() } } }
         disSpoDlpSurvivor = @{ _DisabledPlans = @{ 'SHAREPOINTENTERPRISE' = @('SHAREPOINTENTERPRISE') } }
     }
@@ -1918,6 +1923,18 @@
         nonGuestEmailOnlyDlpCovered        = @('emailOnly', 'dlpCovered')
         nonGuestF1FitDlpClear              = @('f1Fit', 'dlpClear')
         nonGuestF1FitDlpCovered            = @('f1Fit', 'dlpCovered')
+        # The default read is complete and empty, so these keep the two blocking states in reach: an unread policy list
+        # for the Plan 2 routes and the no-activity card, and a covering policy for each class whose removal or conversion
+        # is held, with one disabled seat that still sends mail beside the quiet one.
+        exMeasuredWebDlpUnread             = @('exchangeRows', 'webOnly', 'dlpUnread')
+        exMeasuredLegacyDlpUnread          = @('exchangeRows', 'emailOnly', 'legacyPop', 'dlpUnread')
+        nonGuestNoActDlpUnread             = @('dlpUnread')
+        nonGuestDisabledDlpCovered         = @('disabled', 'dlpCovered')
+        nonGuestDisabledMailDlpCovered     = @('disabled', 'exchangeRows', 'emailOnly', 'dlpCovered')
+        sharedMbxDlpCovered                = @('sharedMbx', 'dlpCovered')
+        nonGuestDormantDlpCovered          = @('dormant', 'dlpCovered')
+        nonGuestNeverDlpCovered            = @('never', 'dlpCovered')
+        roomDlpCovered                     = @('room', 'dlpCovered')
     }
 
     # -- stacks: held partnumbers per seat, in the prototype's order --

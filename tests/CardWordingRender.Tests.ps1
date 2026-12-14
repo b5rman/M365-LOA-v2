@@ -1665,7 +1665,8 @@ BeforeAll {
     }
 
     # Premium DLP on All in simulation mode (260, 285), a policy that names the account in simulation mode, and the unresolved-entry note.
-    $cwTeamsSim = [pscustomobject]@{ Name = 'Synthetic policy'; Mode = 'TestWithNotifications'; TeamsLocation = @('All'); TeamsLocationException = @()
+    $cwTeamsSim = [pscustomobject]@{ Name = 'Synthetic policy'; Mode = 'TestWithNotifications'; ExchangeLocation = @(); ExchangeSender = @(); ExchangeSenderException = @(); ExchangeSenderMemberOf = @()
+        ExchangeSenderMemberOfException = @(); ExchangeAdaptiveScopes = @(); ExchangeAdaptiveScopesException = @(); TeamsLocation = @('All'); TeamsLocationException = @()
         TeamsAdaptiveScopes = @(); TeamsAdaptiveScopesException = @(); PolicyRBACScopes = @() }
     $cwTeamsNamedSim = [pscustomobject]@{ Name = 'Synthetic policy'; Mode = 'TestWithNotifications'; TeamsLocation = @($script:cwUpn) }
     $cwTeamsNarrowed = [pscustomobject]@{ Name = 'Narrowed policy'; Mode = 'Enable'; TeamsLocation = @('All'); TeamsLocationException = @('other@test.invalid') }
@@ -1685,7 +1686,7 @@ BeforeAll {
             $scope[$c.UPN] = @{ Policies = @('Synthetic policy'); Workloads = $held }
         }
         $t = New-CwTenant; $t.ManagedDevicesLoaded = $true
-        $t.ComplianceData = @{ Loaded = $true; HasAnyPurviewConfig = $true; DlpPoliciesLoaded = $true; SensitivityLabelsLoaded = $true; RetentionPoliciesLoaded = $true
+        $t.ComplianceData = @{ Loaded = $true; HasAnyPurviewConfig = $true; DlpPoliciesLoaded = $true; DlpReadState = 'Complete'; SensitivityLabelsLoaded = $true; RetentionPoliciesLoaded = $true
             DlpPolicies = @($case.Policy | Where-Object { $_ }); DlpPolicyCount = 2; DlpHasE3Coverage = $case.E3; DlpHasE5Coverage = [bool]($case.Policy -eq $cwTeamsSim)
             DlpHasE3Any = $true; DlpHasE5Any = [bool]$case.Policy; DlpE3Workloads = $(if ($case.E3) { 'Exchange' } else { '' })
             DlpE5ScopedWorkloads = $(if ($case.Policy) { 'Teams Chat' } else { '' }); DlpUserScope = $scope

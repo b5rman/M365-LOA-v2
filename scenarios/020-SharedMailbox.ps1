@@ -39,6 +39,9 @@
 
         # Audit finding 37: a shared mailbox keeps operating without a license, so it is never retired.
         $dlpGate020 = Get-LoaExchangeDlpRemovalGate -Ctx $ctx -Tenant $tenant -PriorResults $priorResults -RemovedSkus @($ctx.SkuList)
+        # Plan 1 carries no Exchange DLP right, so it is not offered while the mailbox may need one.
+        $plan1Hold020 = if ($dlpGate020.Blocked) { '' } else { ' (or Plan 1 + Archive add-on)' }
+        $plan1Also020 = if ($dlpGate020.Blocked) { '' } else { ' or Plan 1 + Archiving add-on' }
         if (-not $ctx.IsAccountEnabled) { return $null }  # Disabled shared handled by 010-DisabledAccount
         if (-not $ctx.IsLicensed) { return $null }
         # Guard: SHARED_MAILBOX recs assume the shared mailbox itself carries an Exchange
@@ -90,7 +93,7 @@
             # A hold is asserted only on affirmative evidence (audit finding 01); the licence is kept either way.
             $holdKind020    = Get-LoaHoldKindPhrase -Ctx $ctx
             $rec.Text       = if ($holdKind020) {
-                "Shared mailbox ($mbDisplay) is on $holdKind020 and requires an active Exchange Online Plan 2 (or Plan 1 + Archive add-on) license to maintain the hold. Shared mailboxes on hold cannot be unlicensed or deleted -- doing so may result in data loss."
+                "Shared mailbox ($mbDisplay) is on $holdKind020 and requires an active Exchange Online Plan 2$plan1Hold020 license to maintain the hold. Shared mailboxes on hold cannot be unlicensed or deleted -- doing so may result in data loss."
             } else {
                 "Shared mailbox ($mbDisplay) has hold information from Exchange Online that does not establish what is preserved. Review with the records owner which holds apply, and keep the license until that is established."
             }
@@ -115,7 +118,7 @@
             # blockers from the REVIEW wording just because it intercepts first.
             $blockers020 = [System.Collections.Generic.List[string]]::new()
             if ($ctx.ArchiveStatus -eq 'Active') {
-                [void]$blockers020.Add("this mailbox also has an active in-place archive -- if size is confirmed under 50 GB, an Exchange Online Plan 2 or Plan 1 + Archiving add-on is still needed to keep the archive")
+                [void]$blockers020.Add("this mailbox also has an active in-place archive -- if size is confirmed under 50 GB, an Exchange Online Plan 2$plan1Also020 is still needed to keep the archive")
             }
             # Archive-precedence exclusion (independent review follow-up, cubic round 3):
             # once size is confirmed, the real MDO branch below is never reached on an
@@ -220,7 +223,8 @@
             # rationale): SHARED_MAILBOX_RETAIN, not SHARED_MAILBOX.
             $rec = [Recommendation]::new()
             $rec.Tag        = 'SHARED_MAILBOX_RETAIN'
-            $rec.Text       = "Shared mailbox ($mbDisplay) is under 50 GB but has an active in-place archive. Removing the license will disable the archive. To maintain archive access, consider an Exchange Online Plan 2 ($([char]0x20AC)$($exo2Price.ToString('N2', [cultureinfo]::InvariantCulture))/mo) or Exchange Online Plan 1 + Archiving add-on ($([char]0x20AC)$($exo1Price.ToString('N2', [cultureinfo]::InvariantCulture)) + $([char]0x20AC)$($eoaPrice.ToString('N2', [cultureinfo]::InvariantCulture)) = $([char]0x20AC)$($exo1PlusEoa.ToString('N2', [cultureinfo]::InvariantCulture))/mo combined)."
+            $plan1Retain020 = if ($dlpGate020.Blocked) { '' } else { " or Exchange Online Plan 1 + Archiving add-on ($([char]0x20AC)$($exo1Price.ToString('N2', [cultureinfo]::InvariantCulture)) + $([char]0x20AC)$($eoaPrice.ToString('N2', [cultureinfo]::InvariantCulture)) = $([char]0x20AC)$($exo1PlusEoa.ToString('N2', [cultureinfo]::InvariantCulture))/mo combined)" }
+            $rec.Text       = "Shared mailbox ($mbDisplay) is under 50 GB but has an active in-place archive. Removing the license will disable the archive. To maintain archive access, consider an Exchange Online Plan 2 ($([char]0x20AC)$($exo2Price.ToString('N2', [cultureinfo]::InvariantCulture))/mo)$plan1Retain020."
             $rec.Savings    = 0
             $rec.Confidence = 'High'
             $rec.Tier       = 2
