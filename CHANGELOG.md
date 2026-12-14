@@ -6,7 +6,7 @@ Newest first. Every entry records what changed for the assessments a customer se
 Pester test count the change was gated on. The current release is summarised in
 [README.md](README.md#version); everything else lives here.
 
-### Unreleased -- The Office E3 to E1 downgrade is booked only when stored OneDrive data is shown to fit; a licensed account without the license right to keep its mailbox or OneDrive data gets a warning; changes that would take away an account's only Exchange data loss prevention right are held back for review; the background-sync card counts SharePoint shares and page visits as activity, and two cards stand down beside a duplicate-license removal
+### Unreleased -- The Office E3 to E1 downgrade is booked only when stored OneDrive data is shown to fit; a licensed account without the license right to keep its mailbox or OneDrive data gets a warning; changes that would take away an account's only Exchange data loss prevention right are held back for review; the background-sync card counts SharePoint shares and page visits as activity, and two cards stand down beside a duplicate-license removal; the two premium DLP reviews say when a policy runs in simulation mode
 
 - Amounts are EUR per year, retail excluding VAT, on synthetic data. No new permission. Only the Exchange data loss prevention check reads more than before (see its entry below).
 
@@ -70,13 +70,13 @@ Pester test count the change was gated on. The current release is summarised in
 
 - Where a policy that was read targets Teams chat or Endpoint DLP for some users only, 260 keeps its EUR 0 review card and says "A DLP policy targets Teams chat for some users." (or the same for Endpoint DLP). On a partly read list it adds "The audit read only part of the policy list, so additional coverage is unknown." Before, a fully read list of that kind said premium DLP was not deployed.
 
-- A DLP location of All is now recognised when the service hands the All entry back as an object, for Teams chat, Endpoint DLP, Exchange, SharePoint and OneDrive. A tenant-wide Teams chat or Endpoint DLP policy therefore gets no premium review from 260 or 285, and 285 reads a tenant-wide Exchange, SharePoint or OneDrive policy as tenant-wide where it read it as limited to some users.
+- A DLP location of All is now recognised when the service hands the All entry back as an object, for Teams chat, Endpoint DLP, Exchange, SharePoint and OneDrive. A tenant-wide Teams chat or Endpoint DLP policy that is not in simulation mode therefore gets no premium review from 260 or 285, and 285 reads a tenant-wide Exchange, SharePoint or OneDrive policy as tenant-wide where it read it as limited to some users.
 
 - An All location counts as tenant-wide only where none of the settings that can narrow it is filled in: named senders, accounts or groups, exceptions, adaptive scopes and administrative units. A setting the audit could not read keeps it from counting too.
 
 - Where those settings could not be read on a Teams chat or Endpoint DLP policy on All, 260 says "A DLP policy is configured to target Teams chat. The audit could not establish its full scope." (or the same for Endpoint DLP), and 285 writes no card. A setting that holds only blank entries counts as not read. For an account that an E3-level policy names, beside a narrowed premium policy on All, 285 names the premium policy in place of calling the coverage E3-only.
 
-- Beside tenant-wide E3-level DLP, where a premium policy for some users was read, 285 says "A DLP policy targets Teams chat for some users." (or the same for Endpoint DLP), the words 260 uses, in place of saying that neither is detected. Its Teams chat line then no longer says that Teams chat DLP is not deployed, and an account named by a premium policy reads as justified for the premium.
+- Beside tenant-wide E3-level DLP, where a premium policy for some users was read, 285 says "A DLP policy targets Teams chat for some users." (or the same for Endpoint DLP), the words 260 uses, in place of saying that neither is detected. Its Teams chat line then no longer says that Teams chat DLP is not deployed, and an account named by a premium policy that is not in simulation mode reads as justified for the premium.
 
 - 285 no longer writes its card saying the account was found in no policy where an Exchange policy on All with sender restrictions covers, or may cover, that account, or where a narrowed policy on All for SharePoint, OneDrive, Teams or endpoints is on. Every 285 card books EUR 0, as before.
 
@@ -121,6 +121,22 @@ Pester test count the change was gated on. The current release is summarised in
 - **Known limits (Exchange data loss prevention).** Mailbox rules that forward mail are not collected, so only mailbox-level forwarding is checked for a dead account. The usage reports cover the run's report period, so a short period is weaker evidence. A second suite that stays on the account is not counted as keeping the right.
 
 - **Verified (background-sync card and duplicate-license stand-downs).** Tests: before the finding 37 change was merged in, the test suite in CI on this change passed (19,130 passed, 0 failed, 2 skipped of 19,132 across 111 containers), its analyzer check passed, and its seat sweep against 9532751 over 462,840 synthetic cases passed. With finding 37 merged in, the 36 test files that the merge and the two assessment changes touch passed locally (12,417 passed, 0 failed, 0 skipped), and the analyzer reported 0 errors. The full test suite and the seat sweep were not run locally on the merged state; they run as checks on the pull request. The new tests are in tests/BackgroundSyncSharePointUse.Tests.ps1 and tests/DoubleClaimPairs.Tests.ps1. Named mutants were caught by the tests. Not tried against a live tenant.
+
+- Where the only tenant-wide Teams chat or Endpoint DLP policies are in simulation mode, assessments 260 and 285 no longer treat premium DLP as deployed. Each writes its premium review at EUR 0 and says "A tenant-wide DLP policy for Teams chat is in simulation mode and enforces nothing." (or the same for Endpoint DLP).
+
+- Assessment 285 writes that review for an account a policy names as well as for one no policy names, under the conditions the card already had.
+
+- For an account named by a premium policy, assessment 285 no longer says the E5 Compliance premium is justified by the workload when every policy that names the account for it runs in simulation mode. The card says "The DLP policies that name this user for Teams Chat run in simulation mode, which enforces nothing."
+
+- Where a policy not in simulation mode may still cover the account, through an All location that other settings narrow or a scope entry of that policy that could not be resolved to accounts, the card says "A DLP policy that is not in simulation mode targets Teams Chat for some users and may cover this user." It does not ask for enforcement.
+
+- A premium policy for some users that runs only in simulation mode is described as "in simulation mode". A policy for some users that is not in simulation mode, beside a simulated tenant-wide policy, is named apart: "Another DLP policy, not in simulation mode, targets Teams chat for some users."
+
+- The note about unresolved policy scope in assessment 285 now counts scope entries, such as group names, and no longer calls them policies.
+
+- The dashboard guide for the Compliance Posture Review category adds the sentence "A DLP policy in simulation mode enforces nothing."
+
+- No amounts change: every card involved stays at EUR 0. The frontline downgrade (080) warning does not tell simulated premium policies apart from enforced ones.
 
 ### v0.9.240 -- PowerShell 7.7 is required to run the LOA, and older versions stop with a message; an Exchange-only move is not booked over stored OneDrive data that no license that stays is shown to hold
 

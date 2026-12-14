@@ -629,7 +629,8 @@
             if ($purviewDeployed) {
                 # A real signal was found (DLP, labels, or retention) -- this reading is
                 # trustworthy regardless of whether some OTHER sub-collection failed.
-                if (-not $compData.DlpHasE5Coverage) {
+                # A tenant-wide premium policy in simulation mode enforces nothing: it does not justify the add-on by itself.
+                if (-not $compData.DlpHasE5Coverage -or (Test-LoaDlpPremiumSimulationOnly -ComplianceData $compData)) {
                     # CodeRabbit (PR #47): "-not DlpHasE5Coverage" is true both when DLP
                     # genuinely has only E3-tier coverage AND when DLP itself never loaded
                     # (defaults false) -- the OLD text asserted "basic DLP exists" in both
