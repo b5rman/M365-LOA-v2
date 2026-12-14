@@ -1982,8 +1982,9 @@ $script:LoaExchangeDlpSurvivorSkus = @('SHAREPOINTENTERPRISE', 'WACONEDRIVEENTER
 # Licences that carry the right and whose catalogue entry does not say so: most have a price or a name only, and the F5
 # Security and Compliance part number has plan data without it. Source: Microsoft's subscription suites table (it lists
 # Exchange Online Plan 2 and Purview DLP under E3, E5 and E7, A3, A5 and A7, G3, G5 and G7) and the Purview service
-# description (read 2026-12-14). Office 365 E4 and the unattended, developer and hub editions are on neither page: they
-# are held as the plans they are editions of, because holding books nothing unsupported.
+# description (read 2026-12-14); for Exchange Enterprise CAL Services, the Exchange Online Protection service
+# description. Office 365 E4 and the unattended, developer and hub editions are on none of these pages: they are held
+# as the plans they are editions of, because holding books nothing unsupported.
 $script:LoaExchangeDlpUncataloguedCarrierSkus = @(
     'MICROSOFT_365_E7'
     'SPE_E3_RPA1', 'SPE_E3_USGOV_DOD', 'SPE_E3_USGOV_GCCHIGH', 'SPE_E5_USGOV_GCCHIGH', 'Microsoft_365_E3', 'Microsoft_365_E5'
@@ -1992,6 +1993,7 @@ $script:LoaExchangeDlpUncataloguedCarrierSkus = @(
     'M365_A5_SUITE_COMPONENTS_FACULTY', 'Microsoft 365 A3 Suite features for faculty'
     'DEVELOPERPACK', 'ENTERPRISEWITHSCAL', 'ENTERPRISEPACKPLUS_FACULTY', 'ENTERPRISEPACKPLUS_STUDENT'
     'ENTERPRISEPACKWITHOUTPROPLUS_GOV', 'ENTERPRISEPACK_GOV', 'ENTERPRISEPREMIUM_FACULTY', 'ENTERPRISEPREMIUM_GOV'
+    'ENTERPRISEPACK_USGOV_DOD', 'ENTERPRISEPACK_USGOV_GCCHIGH'
     'ENTERPRISEPREMIUM_NOPBIPBX_GOV', 'ENTERPRISEPREMIUM_NOPSTNCONF_NOPBI_GOV', 'ENTERPRISEPREMIUM_STUDENT'
     'EXCHANGEENTERPRISE_FACULTY', 'EXCHANGEENTERPRISE_GOV', 'EOP_ENTERPRISE_PREMIUM'
     'SPE_F5_COMP_AR_D_USGOV_DOD', 'SPE_F5_COMP_AR_USGOV_GCCHIGH', 'SPE_F5_COMP_GCC', 'M365_SECURITY_COMPLIANCE_FOR_FLW'
@@ -2358,8 +2360,8 @@ function Test-LoaHoldsExchangeDlpRight {
         right there is nothing to lose and Get-LoaExchangeDlpGate is not asked. A licence carries it when the
         catalogue marks its plan profile DlpEmailFiles, its bundle row names Exchange Online (Plan 2), it is
         Exchange Online Plan 2 itself or one of the two licences that can stay beside an Exchange plan, or it is
-        on the list of carriers the catalogue has no such data for. A part number the catalogue does not know at
-        all answers yes: missing data is never read as "no right".
+        on the list of carriers the catalogue has no such data for. A part number that is in no catalogue table
+        answers yes. A licence with a price or a name and no plan data answers no unless it is on that list.
     #>
     param(
         [AllowEmptyCollection()][string[]]$Skus = @(),

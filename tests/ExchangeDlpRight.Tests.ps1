@@ -1851,7 +1851,7 @@ Describe 'Test-LoaHoldsExchangeDlpRight reads each way a licence carries the rig
     It 'answers for every catalogued licence that is named like a plan with the right and has no plan data' {
         $noRight = @(
             'CMPA_addon', 'CMPA_addon_GCC', 'Compliance_Program_for_Microsoft_Cloud', 'COMPLIANCE_AUDIT_10YEAR', 'M365_COMPLIANCE_AUDIT_10YEAR'
-            'EQUIVIO_ANALYTICS', 'EQUIVIO_ANALYTICS_GOV', 'LITEPACK_P2', 'E3_VDA_only', 'EMSPREMIUM_GOV', 'EMS_EDU_FACULTY', 'EMS_GOV', 'Microsoft_365_E3_Extra_Features'
+            'EQUIVIO_ANALYTICS', 'EQUIVIO_ANALYTICS_GOV', 'LITEPACK_P2', 'STANDARDWOFFPACK', 'EMSPREMIUM_USGOV_GCCHIGH', 'E3_VDA_only', 'EMSPREMIUM_GOV', 'EMS_EDU_FACULTY', 'EMS_GOV', 'Microsoft_365_E3_Extra_Features'
             'WIN10_ENT_A3_FAC', 'WIN10_ENT_A3_STU', 'WIN10_ENT_A5_FAC', 'WIN10_PRO_ENT_SUB', 'WIN10_VDA_E3', 'WIN10_VDA_E5', 'WIN_ENT_E5', 'WINE5_GCC_COMPAT'
         )
         $data = $script:sku
@@ -1859,8 +1859,9 @@ Describe 'Test-LoaHoldsExchangeDlpRight reads each way a licence carries the rig
         $checked = 0
         foreach ($part in $known) {
             $name = "$($data.FriendlyNames[$part])"
-            $likely = $name -match '\b(E3|E4|E5|E7|A3|A5|A7|G3|G5|G7)\b|Business Premium|Exchange Online \(Plan 2\)|Purview|Compliance' -or
-                $part -match '(^|_)(E[3457]|A[357]|G[357])(_|$)'
+            # An underscore ends a grade as a space does ("Office 365 E3_USGOV_DOD"), so \b is not used. Any grade from 2 up.
+            $likely = $name -match '(?<![A-Za-z0-9])[EAG][2-9](?![A-Za-z0-9])|Business Premium|Exchange Online \(Plan 2\)|Purview|Compliance' -or
+                $part -match '(^|_)[EAG][2-9](_|$)'
             if (-not $likely -or (Get-PlanCapabilities $part) -or $data.SuiteIncludes.ContainsKey($part)) { continue }
             $checked++
             Test-LoaHoldsExchangeDlpRight -Skus @($part) -Tenant @{ SkuData = $data } | Should -Be ($noRight -notcontains $part) -Because "$part ($name)"
@@ -1868,6 +1869,16 @@ Describe 'Test-LoaHoldsExchangeDlpRight reads each way a licence carries the rig
         $checked | Should -BeGreaterThan 40
         # A part number on the reviewed list that left the catalogue would pass as unknown and hide nothing: it must still exist.
         @($noRight | Where-Object { $known -notcontains $_ }).Count | Should -Be 0
+    }
+    It 'answers true for <Sku>, which the walk above does not reach' -ForEach @(
+        @{ Sku = 'EOP_ENTERPRISE_PREMIUM' }
+        @{ Sku = 'ENTERPRISEPACK_USGOV_DOD' }
+        @{ Sku = 'ENTERPRISEPACK_USGOV_GCCHIGH' }
+        @{ Sku = 'SPE_F5_COMP' }
+        @{ Sku = 'SPE_F5_SECCOMP' }
+        @{ Sku = 'PURVIEW_SUITE_FLW' }
+    ) {
+        Test-LoaHoldsExchangeDlpRight -Skus @($Sku) -Tenant @{ SkuData = $script:sku } | Should -BeTrue
     }
     It 'answers true for F5 Security and Compliance under its older part number, whose plan data omits the right' {
         Test-LoaHoldsExchangeDlpRight -Skus @('M365_SECURITY_COMPLIANCE_FOR_FLW') -Tenant @{ SkuData = $script:sku } | Should -BeTrue
