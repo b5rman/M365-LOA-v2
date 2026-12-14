@@ -40,7 +40,7 @@
         # Audit finding 37: a shared mailbox keeps operating without a license, so it is never retired.
         $dlpGate020 = Get-LoaExchangeDlpRemovalGate -Ctx $ctx -Tenant $tenant -PriorResults $priorResults -RemovedSkus @($ctx.SkuList)
         # Plan 1 carries no Exchange DLP right, so it is not offered while the mailbox may need one.
-        $holdLicence020 = if ($dlpGate020.Blocked) { 'an active license, such as Exchange Online Plan 2,' } else { 'an active Exchange Online Plan 2 (or Plan 1 + Archive add-on) license' }
+        $holdLicence020 = if ($dlpGate020.Blocked) { 'a license that supports the hold, such as Exchange Online Plan 2,' } else { 'an active Exchange Online Plan 2 (or Plan 1 + Archive add-on) license' }
         $keepArchive020 = if ($dlpGate020.Blocked) { 'a license that keeps the archive, such as Exchange Online Plan 2,' } else { 'an Exchange Online Plan 2 or Plan 1 + Archiving add-on' }
         if (-not $ctx.IsAccountEnabled) { return $null }  # Disabled shared handled by 010-DisabledAccount
         if (-not $ctx.IsLicensed) { return $null }

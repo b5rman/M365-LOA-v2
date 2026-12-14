@@ -2607,7 +2607,9 @@ Describe 'Removals and conversions follow the mailbox outcome' {
             $c.SignInDataLoaded = $true
             $c.EffectiveSkuSet = Get-LoaEffectiveSkuSet -SkuList $Skus -SuiteIncludes $script:sku.SuiteIncludes -DisabledPlans @() -LicenseOffTokens $null
             $c.Email = [pscustomobject]@{ 'Send Count' = $Send; 'Receive Count' = $Received; 'Read Count' = $Opened }
-            $c.Teams = [pscustomobject]@{ x = 1 }; $c.OneDrive = [pscustomobject]@{ x = 1 }; $c.SharePoint = [pscustomobject]@{ x = 1 }
+            $c.Teams = [pscustomobject]@{ 'Team Chat Message Count' = '0'; 'Private Chat Message Count' = '0'; 'Call Count' = '0'; 'Meeting Count' = '0'; 'Meetings Organized Count' = '0' }
+            $c.OneDrive = [pscustomobject]@{ 'Viewed Or Edited File Count' = '0'; 'Synced File Count' = '0'; 'Shared Internally File Count' = '0'; 'Shared Externally File Count' = '0' }
+            $c.SharePoint = [pscustomobject]@{ 'Viewed Or Edited File Count' = '0'; 'Synced File Count' = '0'; 'Shared Internally File Count' = '0'; 'Shared Externally File Count' = '0'; 'Visited Page Count' = '0' }
             $c.EmailSend = [int]("0$Send" -replace '\D', ''); $c.EmailRead = [int]("0$Opened" -replace '\D', '')
             $c.EmailReceive = [int]$Received; $c.EmailTotal = $c.EmailSend + $c.EmailReceive
             if ($NoRow) { $c.Email = $null; $c.MissingDataSources = @('EmailActivity') }
@@ -2653,6 +2655,35 @@ Describe 'Removals and conversions follow the mailbox outcome' {
             @{ Name = 'an unknown mailbox type'; Mail = @{ Type = '' }; Retired = $false }
         ) {
             Test-LoaMailboxRetired -Ctx (script:New-LifeCtx @Mail) -Tenant (script:New-LifeTenant 'Clear') | Should -Be $Retired
+        }
+        It 'counts an account as in use when the <Source> count <Column> is <Cell>' -ForEach @(
+            foreach ($entry in @(
+                @{ Source = 'Teams'; Columns = 'Team Chat Message Count', 'Private Chat Message Count', 'Call Count', 'Meeting Count', 'Meetings Organized Count' }
+                @{ Source = 'OneDrive'; Columns = 'Viewed Or Edited File Count', 'Synced File Count', 'Shared Internally File Count', 'Shared Externally File Count' }
+                @{ Source = 'SharePoint'; Columns = 'Viewed Or Edited File Count', 'Synced File Count', 'Shared Internally File Count', 'Shared Externally File Count', 'Visited Page Count' }
+            )) {
+                foreach ($column in $entry.Columns) {
+                    foreach ($cell in 'blank', 'garbled', '1') { @{ Source = $entry.Source; Column = $column; Cell = $cell } }
+                }
+            }
+        ) {
+            $c = script:New-LifeCtx
+            $c.$Source.$Column = @{ blank = ''; garbled = 'n/a'; '1' = '1' }[$Cell]
+            Test-LoaMailboxRetired -Ctx $c -Tenant (script:New-LifeTenant 'Clear') | Should -BeFalse
+        }
+        It 'counts an account as in use when the <Source> report row lacks a count column' -ForEach @(
+            @{ Source = 'Teams'; Column = 'Call Count' }
+            @{ Source = 'OneDrive'; Column = 'Synced File Count' }
+            @{ Source = 'SharePoint'; Column = 'Visited Page Count' }
+        ) {
+            $c = script:New-LifeCtx
+            $c.$Source.PSObject.Properties.Remove($Column)
+            Test-LoaMailboxRetired -Ctx $c -Tenant (script:New-LifeTenant 'Clear') | Should -BeFalse
+        }
+        It 'reads a Teams report without the organized-meetings column' {
+            $c = script:New-LifeCtx
+            $c.Teams.PSObject.Properties.Remove('Meetings Organized Count')
+            Test-LoaMailboxRetired -Ctx $c -Tenant (script:New-LifeTenant 'Clear') | Should -BeTrue
         }
         It 'books a dead administrator account that is only named like one: <Upn>' -ForEach @(
             @{ Upn = 'jdoe_admin@test.invalid' }
@@ -2970,6 +3001,9 @@ Describe 'Removals and conversions follow the mailbox outcome' {
             $covered = @(script:Invoke-Life $Tag (& $make) 'Covered')
             $covered[0].Text | Should -Match 'Exchange Online Plan 2'
             $covered[0].Text | Should -Not -Match 'Plan 1'
+            # The keep card books nothing: the sentence comes from the shared note.
+            $covered[0].Text | Should -Match 'Verify the remaining Exchange DLP licence'
+            $covered[0].Metadata['RemediationIneligible'] | Should -BeTrue
             @(script:Invoke-Life $Tag (& $make) 'Clear')[0].Text | Should -Match 'Exchange Online Plan 1 \+ Archiving add-on'
         }
         It 'offers Plan 1 on the <Case> card only where no DLP right is at stake: <Tag>' -ForEach @(
