@@ -3497,13 +3497,14 @@ Describe '265 and 275 keep a mailbox for a guest whose review is held over the D
         @($front.Metadata['ReliedUponSkus']) | Should -Contain 'EXCHANGESTANDARD'
         $prior['F3_TO_F1'] = @($front)
         @(& $s278.Evaluate $c $prior $t | Where-Object { $_ -and $_.Text -like 'Exchange Plan 1*' }).Count | Should -Be 0
-        # A downgrade that books nothing relies on the license for no saving, so the swap stays offered.
+        # A card that books nothing still says to keep the license, so the swap stays off too.
         $c.SPTotal = 3
         $zero = script:Invoke-265 $c (script:New-GuestPrior -Held) $t
         $zero.Savings | Should -Be 0 -Because 'non-vacuity'
         @($zero.Metadata['ReliedUponSkus']) | Should -Contain 'EXCHANGESTANDARD'
+        $zero.Text | Should -Match 'keep these licenses'
         $prior['F3_TO_F1'] = @($zero)
-        @(& $s278.Evaluate $c $prior $t | Where-Object { $_ -and $_.Text -like 'Exchange Plan 1*' }).Count | Should -Be 1
+        @(& $s278.Evaluate $c $prior $t | Where-Object { $_ -and $_.Text -like 'Exchange Plan 1*' }).Count | Should -Be 0
     }
     It 'says an active archive still needs coverage on the held Plan 1 card' {
         $c = script:New-FrontGuest; $c.HasArchiveMailbox = $true; $c.ArchiveStatus = 'Active'
