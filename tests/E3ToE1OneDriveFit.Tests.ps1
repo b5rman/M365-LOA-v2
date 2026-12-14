@@ -92,6 +92,8 @@ BeforeAll {
             ReportPeriod = 'D90'; InactiveSignInDays = 30; MdoCoverageChecked = $true; BusinessFamilyProvisioned = 0; TenantFamily = 'Enterprise'
             UserDisabledPlansMap = @{}; UserLicenseOffTokensMap = @{ $Upn = $offMap }; CaDataLoaded = $true; ExoConnected = $true; ExoDataPopulated = $true
             ManagedDevicesLoaded = $true; Lookups = @{ Activations = @{} }
+            # A completed DLP read with no policy: unread, a suite or Plan 2 downgrade is held (Get-LoaExchangeDlpGate).
+            ComplianceData = @{ Loaded = $true; DlpPoliciesLoaded = $true; DlpReadState = 'Complete'; DlpPolicies = @(); DlpPolicyCount = 0; DlpUserScope = @{}; DlpSenderGroups = @{}; SensitivityLabelsLoaded = $false; RetentionPoliciesLoaded = $false }
         }
         if ($TenantExtra) { foreach ($key in $TenantExtra.Keys) { $tenant[$key] = $TenantExtra[$key] } }
         $run = switch ($Route) {

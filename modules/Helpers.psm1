@@ -1979,6 +1979,26 @@ function Get-ExoRetentionLicenseNote {
 # beside an Exchange plan. Owner decision for finding 37: these two only.
 $script:LoaExchangeDlpSurvivorSkus = @('SHAREPOINTENTERPRISE', 'WACONEDRIVEENTERPRISE')
 
+# Licences that carry the right and whose catalogue entry does not say so: most have a price or a name only, and the F5
+# Security and Compliance part number has plan data without it. Source: Microsoft's subscription suites table (it lists
+# Exchange Online Plan 2 and Purview DLP under E3, E5 and E7, A3, A5 and A7, G3, G5 and G7) and the Purview service
+# description (read 2026-12-14); for Exchange Enterprise CAL Services, the Exchange Online Protection service
+# description. Office 365 E4 and the unattended, developer and hub editions are on none of these pages: they are held
+# as the plans they are editions of, because holding books nothing unsupported.
+$script:LoaExchangeDlpUncataloguedCarrierSkus = @(
+    'MICROSOFT_365_E7'
+    'SPE_E3_RPA1', 'SPE_E3_USGOV_DOD', 'SPE_E3_USGOV_GCCHIGH', 'SPE_E5_USGOV_GCCHIGH', 'Microsoft_365_E3', 'Microsoft_365_E5'
+    'M365_G3_GOV', 'M365_G3_RPA1_GOV', 'M365_G5_GCC', 'M365_G5_GOV'
+    'M365EDU_A3_STUUSEBNFT', 'M365EDU_A3_STUUSEBNFT_RPA1', 'M365EDU_A5_NOPSTNCONF_STUUSEBNFT'
+    'M365_A5_SUITE_COMPONENTS_FACULTY', 'Microsoft 365 A3 Suite features for faculty'
+    'DEVELOPERPACK', 'ENTERPRISEWITHSCAL', 'ENTERPRISEPACKPLUS_FACULTY', 'ENTERPRISEPACKPLUS_STUDENT'
+    'ENTERPRISEPACKWITHOUTPROPLUS_GOV', 'ENTERPRISEPACK_GOV', 'ENTERPRISEPREMIUM_FACULTY', 'ENTERPRISEPREMIUM_GOV'
+    'ENTERPRISEPACK_USGOV_DOD', 'ENTERPRISEPACK_USGOV_GCCHIGH'
+    'ENTERPRISEPREMIUM_NOPBIPBX_GOV', 'ENTERPRISEPREMIUM_NOPSTNCONF_NOPBI_GOV', 'ENTERPRISEPREMIUM_STUDENT'
+    'EXCHANGEENTERPRISE_FACULTY', 'EXCHANGEENTERPRISE_GOV', 'EOP_ENTERPRISE_PREMIUM'
+    'SPE_F5_COMP_AR_D_USGOV_DOD', 'SPE_F5_COMP_AR_USGOV_GCCHIGH', 'SPE_F5_COMP_GCC', 'M365_SECURITY_COMPLIANCE_FOR_FLW'
+)
+
 function ConvertFrom-LoaDlpSenderGroupEntry {
     <#
     .SYNOPSIS
@@ -2079,8 +2099,9 @@ function Get-LoaDlpAllScope {
     .DESCRIPTION
         Sender selectors, shared-by selectors, location exceptions, adaptive scopes and administrative units
         narrow a location that still reads All. 'Wide' is the single entry All with each of them present as a
-        list and empty. 'Narrowed' is a filled one. 'Unread' is neither shown: a setting or the entry is not
-        the list expected. 'None' is no All entry. Mode and Enabled are the caller's question.
+        list and empty. 'Narrowed' is one that names something. 'Unread' is neither shown: a setting or the
+        entry is not the list expected, or a setting holds only blank entries. 'None' is no All entry. Mode
+        and Enabled are the caller's question.
     #>
     param(
         [AllowNull()] $Policy,
@@ -2103,8 +2124,10 @@ function Get-LoaDlpAllScope {
     $unread = $false
     foreach ($name in @($selectors) + 'PolicyRBACScopes') {
         $entries = Get-LoaDlpSelector -Policy $Policy -Name $name
-        if ($null -eq $entries) { $unread = $true }
-        elseif ($entries.Count -gt 0) { return 'Narrowed' }
+        if ($null -eq $entries) { $unread = $true; continue }
+        if (@($entries | Where-Object { "$_".Trim() }).Count -gt 0) { return 'Narrowed' }
+        # Blank entries name nobody: the setting is shown neither to narrow nor to be empty.
+        if ($entries.Count -gt 0) { $unread = $true }
     }
     $entry = Get-LoaDlpSelector -Policy $Policy -Name $Location
     if ($unread -or $null -eq $entry -or $entry.Count -ne 1) { return 'Unread' }
@@ -2130,6 +2153,30 @@ function Get-LoaDlpPremiumAllScope {
         }
     }
     return $found
+}
+
+function Get-LoaDlpSimulationOnlyWorkload {
+    <#
+    .SYNOPSIS
+        The E3-level workloads whose tenant-wide DLP policies are all in simulation mode.
+    .DESCRIPTION
+        'Exchange', 'SharePoint' and 'OneDrive'. A policy in simulation mode enforces nothing, so a card must
+        not call the workload's policies active. One policy that is not in simulation keeps the workload out.
+    #>
+    param([AllowNull()] $ComplianceData)
+    $simulationOnly = @{}
+    $policies = Get-LoaDlpValue -Source $ComplianceData -Name 'DlpPolicies'
+    foreach ($policy in @($policies)) {
+        if ($null -eq $policy) { continue }
+        $mode = "$(Get-LoaDlpValue -Source $policy -Name 'Mode')"
+        if ($mode -in 'Disable', 'PendingDeletion') { continue }
+        $simulated = $mode -in 'TestWithNotifications', 'TestWithoutNotifications'
+        foreach ($workload in 'Exchange', 'SharePoint', 'OneDrive') {
+            if ((Get-LoaDlpAllScope -Policy $policy -Location "${workload}Location") -ne 'Wide') { continue }
+            $simulationOnly[$workload] = $simulated -and ($simulationOnly[$workload] -ne $false)
+        }
+    }
+    return @('Exchange', 'SharePoint', 'OneDrive' | Where-Object { $simulationOnly[$_] -eq $true })
 }
 
 function Test-LoaDlpAllMayReach {
@@ -2176,7 +2223,8 @@ function Get-LoaDlpLimitedPremiumNote {
         with; '' for none.
     .DESCRIPTION
         The one wording of 260 and 285. The caller has already ruled out a tenant-wide premium policy. An
-        All entry whose narrowing settings were not read is stated as that, not as a limit.
+        All entry whose narrowing settings were not read is stated as a scope that is not established, not
+        as a limit.
     #>
     param([AllowNull()] $ComplianceData)
     $scoped = "$(Get-LoaDlpValue -Source $ComplianceData -Name 'DlpE5ScopedWorkloads')"
@@ -2186,7 +2234,7 @@ function Get-LoaDlpLimitedPremiumNote {
     )
     $onAll = Get-LoaDlpPremiumAllScope -ComplianceData $ComplianceData
     return (@($targets | ForEach-Object {
-                if ($onAll[$_] -eq 'Unread') { "A DLP policy targets $_, but the audit could not read whether it covers all users." }
+                if ($onAll[$_] -eq 'Unread') { "A DLP policy is configured to target $_. The audit could not establish its full scope." }
                 else { "A DLP policy targets $_ for some users." }
             }) -join ' ')
 }
@@ -2233,7 +2281,7 @@ function Get-LoaExchangeDlpCover {
 function Get-LoaExchangeDlpGate {
     <#
     .SYNOPSIS
-        Whether a change that removes an Exchange Online Plan 2 licence may be booked, and the words.
+        Whether a change that removes an Exchange Online Plan 2 licence, or a suite carrying its right, may be booked, and the words.
     .DESCRIPTION
         Not asked, and never blocked, for an account shown to have no Exchange Online mailbox
         (Test-NoCloudMailbox: on-premises or none; an unknown location is not shown).
@@ -2301,6 +2349,42 @@ function Get-LoaExchangeDlpGate {
         Survivors = [string[]]$survivors.ToArray()
         Note      = ' ' + ($sentences -join ' ')
     }
+}
+
+function Test-LoaHoldsExchangeDlpRight {
+    <#
+    .SYNOPSIS
+        Whether any of these licences carries the Exchange data loss prevention right.
+    .DESCRIPTION
+        For a change that replaces suites, not only a standalone Plan 2: where none of the licences carries the
+        right there is nothing to lose and Get-LoaExchangeDlpGate is not asked. A licence carries it when the
+        catalogue marks its plan profile DlpEmailFiles, its bundle row names Exchange Online (Plan 2), it is
+        Exchange Online Plan 2 itself or one of the two licences that can stay beside an Exchange plan, or it is
+        on the list of carriers the catalogue has no such data for. A part number that is in no catalogue table
+        answers yes. A licence with a price or a name and no plan data answers no unless it is on that list.
+    #>
+    param(
+        [AllowEmptyCollection()][string[]]$Skus = @(),
+        [AllowNull()] $Tenant
+    )
+    $skuData = Get-LoaDlpValue -Source $Tenant -Name 'SkuData'
+    $bundles = Get-LoaDlpValue -Source $skuData -Name 'SuiteIncludes'
+    $names = Get-LoaDlpValue -Source $skuData -Name 'FriendlyNames'
+    $prices = Get-LoaDlpValue -Source $skuData -Name 'MonthlyPrices'
+    foreach ($raw in $Skus) {
+        $sku = ("$raw" -replace '[\u200B\uFEFF]', '').Trim()
+        if (-not $sku) { continue }
+        if ($sku -in 'EXCHANGEENTERPRISE', 'EXCHANGE_S_ENTERPRISE' -or $script:LoaExchangeDlpSurvivorSkus -contains $sku) { return $true }
+        if ($script:LoaExchangeDlpUncataloguedCarrierSkus -contains $sku) { return $true }
+        $caps = Get-PlanCapabilities $sku
+        if ($caps -and $caps['DlpEmailFiles'] -eq $true) { return $true }
+        # A bundle row names Exchange Online (Plan 2) by its part number; the service plan name is accepted too.
+        if ($bundles -and $bundles.ContainsKey($sku) -and
+            ($bundles[$sku] -contains 'EXCHANGEENTERPRISE' -or $bundles[$sku] -contains 'EXCHANGE_S_ENTERPRISE')) { return $true }
+        if (-not $caps -and -not ($bundles -and $bundles.ContainsKey($sku)) -and
+            -not ($names -and $names.ContainsKey($sku)) -and -not ($prices -and $prices.ContainsKey($sku))) { return $true }
+    }
+    return $false
 }
 
 function Get-StandaloneEntraP1Note {
@@ -12877,8 +12961,8 @@ Export-ModuleMember -Function @(
     'Add-LoaWorkloadDataDiagnostic',
     'Get-LoaWorkloadDataDiagnostic',
     'Get-ExoRetentionLicenseNote',
-    'ConvertFrom-LoaDlpSenderGroupEntry', 'Get-LoaExchangeDlpCover', 'Get-LoaExchangeDlpGate',
-    'Get-LoaDlpAllScope', 'Get-LoaDlpPremiumAllScope', 'Test-LoaDlpAllMayReach', 'Get-LoaDlpLimitedPremiumNote',
+    'ConvertFrom-LoaDlpSenderGroupEntry', 'Get-LoaExchangeDlpCover', 'Get-LoaExchangeDlpGate', 'Test-LoaHoldsExchangeDlpRight',
+    'Get-LoaDlpAllScope', 'Get-LoaDlpPremiumAllScope', 'Get-LoaDlpSimulationOnlyWorkload', 'Test-LoaDlpAllMayReach', 'Get-LoaDlpLimitedPremiumNote',
     'Test-HasMailboxEvidence',
     'Get-DuplicateNameLookup',
     'Get-LoaCountPhrase',

@@ -249,6 +249,8 @@ BeforeAll {
         $tenant = @{
             SkuData = $script:idfSkuData; AvailableData = $available; ReportPeriod = 'D90'; InactiveSignInDays = 30; MdoCoverageChecked = $true; BusinessFamilyProvisioned = 0
             UserDisabledPlansMap = @{ $script:idfUpn = @() }; Lookups = @{ Activations = @{} }; ExoConnected = (-not $ExoUnverified)
+            # A completed DLP read with no policy: unread, a suite or Plan 2 downgrade is held (Get-LoaExchangeDlpGate).
+            ComplianceData = @{ Loaded = $true; DlpPoliciesLoaded = $true; DlpReadState = 'Complete'; DlpPolicies = @(); DlpPolicyCount = 0; DlpUserScope = @{}; DlpSenderGroups = @{}; SensitivityLabelsLoaded = $false; RetentionPoliciesLoaded = $false }
         }
         if (-not $ExoUnverified) { $tenant['ExoDataPopulated'] = $true }
         if ($NoAudit) { return $tenant }

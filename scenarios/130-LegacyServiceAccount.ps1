@@ -339,9 +339,10 @@
         # figure for comparison only, and the right-sizing sentence at the end says part of THAT
         # figure is claimed by 120 -- true only while 120's delta is still inside it.
         # Audit finding 37: Exchange Online Plan 1 and Kiosk carry no Purview DLP right, and this route
-        # removes the whole stack, so no held licence can keep it. Asked only where Plan 2 is held and
-        # the route does not itself keep Plan 2. Decided here, before any sentence quotes a figure.
-        $lsaDlpGate130 = if (-not $plan1Blocked -and @($ctx.SkuList | Where-Object { $_ -in 'EXCHANGEENTERPRISE', 'EXCHANGE_S_ENTERPRISE' }).Count -gt 0) {
+        # removes the whole stack, so no held licence can keep it. Asked wherever a held licence carries
+        # the right -- a suite as much as a standalone Plan 2 -- and the route does not itself keep
+        # Plan 2. Decided here, before any sentence quotes a figure.
+        $lsaDlpGate130 = if (-not $plan1Blocked -and (Test-LoaHoldsExchangeDlpRight -Skus $ctx.SkuList -Tenant $tenant)) {
             Get-LoaExchangeDlpGate -Ctx $ctx -Tenant $tenant -PriorResults $priorResults -RemovedSkus @($ctx.SkuList)
         } else { @{ Blocked = $false; Note = '' } }
         $lsaExoNets130 = $lsaSameMoveAs120 -and -not $lsaActivityContradicts -and -not $lsaGuestReviewClaimed130 -and -not $lsaDlpGate130.Blocked
@@ -727,7 +728,8 @@
         # NOTE: zero MUST be [decimal] -- a bare int 0 lets the .NET binder pick
         # Math.Max(int, int) and silently truncate the decimal result to a whole euro.
         $rec.Savings = [math]::Max([decimal]0, $lsaSavings); $rec.Confidence = $lsaConfidence; $rec.Tier = 2
-        if ($lsaDlpGate130.Blocked) { $rec.Metadata['RemediationIneligible'] = $true }
+        # The second key names the suites held back: 260 and 271 read it, so neither proposes the move instead.
+        if ($lsaDlpGate130.Blocked) { $rec.Metadata['RemediationIneligible'] = $true; $rec.Metadata['ExchangeDlpBlockedSkus'] = [string[]]@($ctx.SkuList) }
 
         # BF-065 zero-and-demote (see the $lsaExoRightsizeClaimed comment above for why this
         # is a demotion and not a suppression). Applied AFTER the Savings/Confidence

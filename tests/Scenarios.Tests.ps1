@@ -9997,7 +9997,7 @@ Describe 'Scenario evaluation -- 260-BizPremiumSecurityWaste' {
             $ctx = New-Biz260PurviewCtx
             $tenant = New-Biz260Tenant
             $tenant.ComplianceData = @{
-                Loaded = $true; HasAnyPurviewConfig = $true; DlpHasE5Coverage = $false
+                Loaded = $true; HasAnyPurviewConfig = $true; DlpHasE3Coverage = $true; DlpHasE5Coverage = $false
                 DlpPoliciesLoaded = $true; SensitivityLabelsLoaded = $true; RetentionPoliciesLoaded = $true
             }
             $results = Invoke-Scenarios -Scenarios @($script:scenario260) -Context $ctx -TenantContext $tenant
@@ -61693,7 +61693,7 @@ Describe 'Opposite Exchange routes PR 2 round 1 -- every later card stands down 
             param([string]$Data, [string[]]$Off = @())
             $t = New-TestTenantContext
             $t.ExoConnected = $true; $t.CaDataLoaded = $true; $t.ManagedDevicesLoaded = $true
-            $t.ComplianceData = @{}; $t.TenantFamily = 'Business'
+            $t.ComplianceData = New-ClearDlpRead; $t.TenantFamily = 'Business'
             $t.E1ToBasicEligible = $true; $t.E3ToBpEligible = $true; $t.AppsEntToBizEligible = $true
             $t.BusinessFamilyConsumed = 0
             $upn = 'testuser@contoso.com'
@@ -72943,7 +72943,7 @@ Describe 'Same-seat sweep 2026-09-03 -- a shared-mailbox conversion claim silenc
             $t.ExoConnected = $true
             $t.CaDataLoaded = $true
             $t.ManagedDevicesLoaded = $true
-            $t.ComplianceData = @{}
+            $t.ComplianceData = New-ClearDlpRead
             $t.TenantFamily = if ($Business) { 'Business' } else { 'Enterprise' }
             $t.E1ToBasicEligible = $true
             $t.E3ToBpEligible = $true
@@ -73230,7 +73230,7 @@ Describe 'Same-seat sweep 2026-09-03 -- 020s shared-mailbox removal silences the
             $t.ExoConnected = $true
             $t.CaDataLoaded = $true
             $t.ManagedDevicesLoaded = $true
-            $t.ComplianceData = @{}
+            $t.ComplianceData = New-ClearDlpRead
             $t.TenantFamily = 'Enterprise'
             return $t
         }
@@ -73348,7 +73348,7 @@ Describe 'Same-seat stand-down 2026-09-06 -- 025s whole-account downgrade silenc
             $t.ExoConnected = $true
             $t.CaDataLoaded = $true
             $t.ManagedDevicesLoaded = $true
-            $t.ComplianceData = @{}
+            $t.ComplianceData = New-ClearDlpRead
             $t.TenantFamily = 'Enterprise'
             return $t
         }
@@ -73777,7 +73777,7 @@ Describe 'Same-seat stand-down 2026-09-07 -- 070s duplicate-license claim on a s
             $t.ExoConnected = $true
             $t.CaDataLoaded = $true
             $t.ManagedDevicesLoaded = $true
-            $t.ComplianceData = @{}
+            $t.ComplianceData = New-ClearDlpRead
             $t.TenantFamily = 'Enterprise'
             return $t
         }
@@ -81620,7 +81620,7 @@ Describe '125 prices the mailbox replacement the mailbox needs (Q5, 2026-09-07)'
         function script:New-Q5Tenant {
             $t = New-AuthoritativePstnTenant
             $t.ExoConnected = $true; $t.CaDataLoaded = $true; $t.ManagedDevicesLoaded = $true
-            $t.ComplianceData = @{}; $t.TenantFamily = 'Enterprise'
+            $t.ComplianceData = New-ClearDlpRead; $t.TenantFamily = 'Enterprise'
             $t.E1ToBasicEligible = $true; $t.E3ToBpEligible = $true; $t.AppsEntToBizEligible = $true
             $t.BusinessFamilyConsumed = 0
             return $t

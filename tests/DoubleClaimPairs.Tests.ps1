@@ -677,6 +677,8 @@ Describe 'P4 -- 090 stands down beside 070''s removal claim on the suite it woul
 
     It '(released reader) legacy mail protocols only, E3 beside E5: with the swap of the removed E3 gone, 130 books its route net of the E3, and the row stays under the account''s cost' {
         $seat = New-DcpSeat -Skus @('SPE_E3', 'SPE_E5') @script:dcpP4Seat
+        # A completed DLP read with no policy: unread, a suite or Plan 2 downgrade is held (Get-LoaExchangeDlpGate).
+        $seat.Tenant.ComplianceData = @{ Loaded = $true; DlpPoliciesLoaded = $true; DlpReadState = 'Complete'; DlpPolicies = @(); DlpPolicyCount = 0; DlpUserScope = @{}; DlpSenderGroups = @{}; SensitivityLabelsLoaded = $false; RetentionPoliciesLoaded = $false }
         $seat.Ctx.EmailApp = [pscustomobject]@{ 'POP3 App' = 'True' }
         $run = Invoke-DcpSet -Seat $seat
         @(Get-DcpCards $run 'TEAMS_UNBUNDLING').Count | Should -Be 0

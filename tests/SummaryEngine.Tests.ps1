@@ -6361,6 +6361,8 @@ Describe 'Build-ExecutiveSummary -- the Intune app-protection leg: the netted fi
                 AvailableData = @('SignInData', 'ActivityData', 'ActivationsData', 'CopilotData', 'M365AppUsageData', 'EmailAppUsageData', 'TeamsDeviceData')
                 ReportPeriod = 'D90'; InactiveSignInDays = 30; MdoCoverageChecked = $true; BusinessFamilyProvisioned = 0
                 UserDisabledPlansMap = @{}; Lookups = @{ Activations = @{} }; ManagedDevicesLoaded = $true
+                # A completed DLP read with no policy: unread, a suite or Plan 2 downgrade is held (Get-LoaExchangeDlpGate).
+                ComplianceData = @{ Loaded = $true; DlpPoliciesLoaded = $true; DlpReadState = 'Complete'; DlpPolicies = @(); DlpPolicyCount = 0; DlpUserScope = @{}; DlpSenderGroups = @{}; SensitivityLabelsLoaded = $false; RetentionPoliciesLoaded = $false }
             }
             if ($Evidence) { $tenant.IntuneAppProtection = New-LbsEvidence -Shape $Evidence -Upn $Upn }
             $recs = @(Invoke-Scenarios -Scenarios @($script:lbsScenarios | Where-Object { $_.Tag -eq $Tag }) -Context $ctx -TenantContext $tenant)
@@ -6719,6 +6721,8 @@ Describe 'The owner''s regression fixture -- an all-users policy whose exclusion
                 AvailableData = @('SignInData', 'ActivityData', 'ActivationsData', 'CopilotData', 'M365AppUsageData', 'EmailAppUsageData', 'TeamsDeviceData')
                 ReportPeriod = 'D90'; InactiveSignInDays = 30; MdoCoverageChecked = $true; BusinessFamilyProvisioned = 0
                 UserDisabledPlansMap = @{}; Lookups = @{ Activations = @{} }; ManagedDevicesLoaded = $true
+                # A completed DLP read with no policy: unread, a suite or Plan 2 downgrade is held (Get-LoaExchangeDlpGate).
+                ComplianceData = @{ Loaded = $true; DlpPoliciesLoaded = $true; DlpReadState = 'Complete'; DlpPolicies = @(); DlpPolicyCount = 0; DlpUserScope = @{}; DlpSenderGroups = @{}; SensitivityLabelsLoaded = $false; RetentionPoliciesLoaded = $false }
             }
             if ($null -ne $Evidence) { $tenant.IntuneAppProtection = $Evidence }
             $recs = @(Invoke-Scenarios -Scenarios @($script:yurScenarios | Where-Object { $_.Tag -in $script:yurTags } | Sort-Object { [int]$_.Priority }) -Context $ctx -TenantContext $tenant)

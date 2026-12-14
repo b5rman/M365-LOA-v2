@@ -312,12 +312,20 @@
                 # place of the statement that premium DLP is not there.
                 $limitedPremium = Get-LoaDlpLimitedPremiumNote -ComplianceData $compData
                 $premiumState = if ($limitedPremium) { " tenant-wide is what would justify the E5 Compliance premium. $limitedPremium" } else { '' }
+                # A policy in simulation mode enforces nothing: its workload is not called covered or active.
+                $e3Workloads = if ($compData.DlpE3Workloads) { $compData.DlpE3Workloads } else { "Exchange/SharePoint/OneDrive" }
+                $e3Named = @($e3Workloads -split ', ')
+                $simulated = @(Get-LoaDlpSimulationOnlyWorkload -ComplianceData $compData | Where-Object { $e3Named -contains $_ })
+                $enforced = @($e3Named | Where-Object { $simulated -notcontains $_ })
                 # If user is directly in a scoped DLP policy, mention their specific coverage
                 if ($userInDlpScope) {
                     $userPolicies = $userDlpInfo.Policies -join ', '
                     $userWorkloads = ($userDlpInfo.Workloads | Sort-Object) -join ', '
                     $userPremium = @(@('Teams Chat','Endpoint DLP') | Where-Object { $userDlpInfo.Workloads.Contains($_) }) -join ' and '
-                    $tenantWideNote = "Tenant-wide DLP covers only E3-level workloads (Exchange/SharePoint/OneDrive) -- deploying Teams Chat or Endpoint DLP (E5-exclusive)"
+                    $tenantWideClaim = if ($simulated.Count -eq 0) { "Tenant-wide DLP covers only E3-level workloads (Exchange/SharePoint/OneDrive)" }
+                                       elseif ($enforced.Count -eq 0) { "Tenant-wide DLP targets only E3-level workloads (Exchange/SharePoint/OneDrive), in simulation mode only" }
+                                       else { "Tenant-wide DLP targets only E3-level workloads (Exchange/SharePoint/OneDrive), in simulation mode only for $($simulated -join ', ')" }
+                    $tenantWideNote = "$tenantWideClaim -- deploying Teams Chat or Endpoint DLP (E5-exclusive)"
                     $scopeClaim = if ($userPremium) {
                         "Includes $userPremium (E5-exclusive) -- E5 compliance entitlement is justified for this user."
                     } elseif ($limitedPremium) {
@@ -338,8 +346,6 @@
                     $rec.Priority   = 285
                     return $rec
                 }
-
-                $e3Workloads = if ($compData.DlpE3Workloads) { $compData.DlpE3Workloads } else { "Exchange/SharePoint/OneDrive" }
 
                 # Per-user gap signals
                 $gapNotes = [System.Collections.Generic.List[string]]::new()
@@ -367,7 +373,14 @@
                 # RC7 ordinal 94: milder echo of the same ambiguity fixed above -- reworded to
                 # the explicit counterfactual form.
                 $premiumClose = if ($limitedPremium) { $premiumState } else { ' tenant-wide is what would justify the E5 Compliance premium; neither is currently detected.' }
-                $rec.Text       = "Tenant-wide DLP policies are active for $e3Workloads, but these workloads are included in E3 licenses -- deploying Teams Chat or Endpoint DLP (E5-exclusive)$premiumClose$gapNote$e5WorkloadNote"
+                $e3Claim = if ($simulated.Count -eq 0) {
+                    "Tenant-wide DLP policies are active for $e3Workloads, but these workloads are included in E3 licenses"
+                } elseif ($enforced.Count -eq 0) {
+                    "Tenant-wide DLP policies for $e3Workloads run in simulation mode only. E3 licenses include these workloads"
+                } else {
+                    "Tenant-wide DLP policies are active for $($enforced -join ', '), and in simulation mode only for $($simulated -join ', '), but these workloads are included in E3 licenses"
+                }
+                $rec.Text       = "$e3Claim -- deploying Teams Chat or Endpoint DLP (E5-exclusive)$premiumClose$gapNote$e5WorkloadNote"
                 $rec.Savings    = 0
                 $rec.Confidence = 'Review'
                 $rec.Tier       = 3
@@ -604,7 +617,16 @@
                 $rec = [Recommendation]::new()
                 $rec.Tag        = 'PURVIEW_DLP_EXCLUDED'
                 $rec.Category   = 'Compliance Posture Review'
-                $rec.Text       = "The tenant has $($compData.DlpPolicyCount) DLP policies but all are scoped to specific users or groups. This user was not found in any directly scoped policy.$groupNote$actContext$lowNote$callingNegative$entitlementCaveat$savingsNote"
+                # A policy that is turned off is not scoped to anyone: it is not counted as one.
+                $offCount = @($compData.DlpPolicies | Where-Object { $_ -and "$($_.Mode)" -in 'Disable', 'PendingDeletion' }).Count
+                $scopeLead = if ($offCount -eq 0) {
+                    "The tenant has $($compData.DlpPolicyCount) DLP policies but all are scoped to specific users or groups. This user was not found in any directly scoped policy."
+                } elseif ($offCount -lt $compData.DlpPolicyCount) {
+                    "The DLP policies that are turned on are all scoped to specific users or groups. This user was not found in any directly scoped policy."
+                } else {
+                    "No DLP policy in the tenant is turned on."
+                }
+                $rec.Text       = "$scopeLead$groupNote$actContext$lowNote$callingNegative$entitlementCaveat$savingsNote"
                 $rec.Savings    = 0
                 $rec.Confidence = 'Review'
                 $rec.Tier       = 3

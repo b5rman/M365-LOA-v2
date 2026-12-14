@@ -1613,6 +1613,8 @@ Describe 'Chains through Invoke-Scenarios -- 130 and 135 name the audit item and
             $tenant['InactiveSignInDays'] = 30
             $tenant['MdoCoverageChecked'] = $true
             $tenant['BusinessFamilyProvisioned'] = 0
+            # A completed DLP read with no policy: unread, a suite or Plan 2 downgrade is held (Get-LoaExchangeDlpGate).
+            $tenant['ComplianceData'] = @{ Loaded = $true; DlpPoliciesLoaded = $true; DlpReadState = 'Complete'; DlpPolicies = @(); DlpPolicyCount = 0; DlpUserScope = @{}; DlpSenderGroups = @{}; SensitivityLabelsLoaded = $false; RetentionPoliciesLoaded = $false }
             $tenant['UserDisabledPlansMap'] = @{ $script:ksUpn = @() }
             $tenant['Lookups'] = @{ Activations = @{} }
             $tenant['ExoConnected'] = $true

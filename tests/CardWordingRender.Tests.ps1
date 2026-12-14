@@ -360,6 +360,8 @@ BeforeAll {
             AvailableData = @('SignInData', 'ActivityData', 'ActivationsData', 'CopilotData', 'M365AppUsageData', 'EmailAppUsageData', 'TeamsDeviceData')
             ReportPeriod = 'D90'; InactiveSignInDays = 30; MdoCoverageChecked = (-not $MdoUnchecked); BusinessFamilyProvisioned = 0
             UserDisabledPlansMap = @{ $script:cwUpn = @() }; Lookups = @{ Activations = @{} }
+            # A completed DLP read with no policy: unread, a suite or Plan 2 downgrade is held (Get-LoaExchangeDlpGate).
+            ComplianceData = @{ Loaded = $true; DlpPoliciesLoaded = $true; DlpReadState = 'Complete'; DlpPolicies = @(); DlpPolicyCount = 0; DlpUserScope = @{}; DlpSenderGroups = @{}; SensitivityLabelsLoaded = $false; RetentionPoliciesLoaded = $false }
             ExoConnected = (-not $ExoUnverified)
         }
         if (-not $ExoUnverified) { $t.ExoDataPopulated = $true }
@@ -1266,6 +1268,7 @@ BeforeAll {
         if ($Labels) {
             $t.ComplianceData = @{
                 Loaded = $true; SensitivityLabelsLoaded = $true; SensitivityLabelCount = 4
+                DlpPoliciesLoaded = $true; DlpReadState = 'Complete'; DlpPolicies = @(); DlpPolicyCount = 0; DlpUserScope = @{}; DlpSenderGroups = @{}
                 SensitivityLabels = @(@{ DisplayName = 'Public' }, @{ DisplayName = 'Internal' }, @{ DisplayName = 'Confidential' }, @{ DisplayName = 'Highly Confidential' })
             }
         }
@@ -1592,7 +1595,7 @@ BeforeAll {
         param([string]$State = 'clear')
         $t = New-CwTenant
         $t.UserLicenseOffTokensMap = @{}
-        if ($State -ne 'skipped') { $t.ComplianceData = New-CwDlpData $State }
+        if ($State -ne 'skipped') { $t.ComplianceData = New-CwDlpData $State } else { $t.Remove('ComplianceData') }
         return $t
     }
     foreach ($state in 'clear', 'covered', 'denied', 'skipped', 'simulation', 'unresolved') {
@@ -1640,6 +1643,25 @@ BeforeAll {
             DlpPolicyCount = 2; DlpHasE3Coverage = $true; DlpHasE5Coverage = $false; DlpHasE3Any = $true; DlpHasE5Any = [bool]$case.Scoped
             DlpE3Workloads = 'Exchange'; DlpE5ScopedWorkloads = $case.Scoped; DlpUserScope = $scope; DlpGroupScopeCount = 0 }
         New-CwCase $case.Name '285-PurviewUnderutilized.ps1' $c $t
+    }
+
+    # 260 and 285 beside no policy, policies turned off and policies in simulation.
+    $cwOff = [pscustomobject]@{ Name = 'Synthetic policy'; Mode = 'Disable'; ExchangeLocation = @('All') }
+    $cwSim = [pscustomobject]@{ Name = 'Synthetic policy'; Mode = 'TestWithNotifications'; ExchangeLocation = @('All'); ExchangeSender = @(); ExchangeSenderException = @()
+        ExchangeSenderMemberOf = @(); ExchangeSenderMemberOfException = @(); ExchangeAdaptiveScopes = @(); ExchangeAdaptiveScopesException = @(); PolicyRBACScopes = @() }
+    foreach ($case in @(
+        @{ Name = 'dlp-260-none'; Skus = @('SPB', 'M365_PURVIEW_SUITE_BUSINESS'); File = '260-BizPremiumSecurityWaste.ps1'; Policies = @(); E3 = $false }
+        @{ Name = 'dlp-260-off'; Skus = @('SPB', 'M365_PURVIEW_SUITE_BUSINESS'); File = '260-BizPremiumSecurityWaste.ps1'; Policies = @($cwOff); E3 = $false }
+        @{ Name = 'dlp-285-off'; Skus = @('SPE_E5'); File = '285-PurviewUnderutilized.ps1'; Policies = @($cwOff); E3 = $false }
+        @{ Name = 'dlp-285-simulation'; Skus = @('SPE_E5'); File = '285-PurviewUnderutilized.ps1'; Policies = @($cwSim); E3 = $true }
+    )) {
+        $c = New-CwCtx $case.Skus; $c.MatchedScopedCaPolicy = $false; $c.ManagedDeviceCount = 0
+        $c.Capabilities = @{ eDiscoveryPremium = $true; AuditPremium = $true; InsiderRisk = $true }
+        $t = New-CwTenant; $t.ManagedDevicesLoaded = $true
+        $t.ComplianceData = @{ Loaded = $true; HasAnyPurviewConfig = $true; DlpPoliciesLoaded = $true; SensitivityLabelsLoaded = $true; RetentionPoliciesLoaded = $true
+            DlpPolicies = @($case.Policies); DlpPolicyCount = @($case.Policies).Count; DlpHasE3Coverage = $case.E3; DlpHasE5Coverage = $false; DlpHasE3Any = $case.E3; DlpHasE5Any = $false
+            DlpE3Workloads = $(if ($case.E3) { 'Exchange' } else { '' }); DlpE5ScopedWorkloads = ''; DlpUserScope = @{}; DlpGroupScopeCount = 0 }
+        New-CwCase $case.Name $case.File $c $t
     }
 
     # Synthetic texts that prove the checks below can FAIL (the vacuous-guard class), carried through the
@@ -4827,10 +4849,20 @@ Describe 'Audit finding 37 -- the Exchange data loss prevention sentences throug
         $partial.Count | Should -Be ($whole.Count + 1)
         (Get-CwChips $script:cwCards['dlp-260-teams-partial']) | Should -Be (Get-CwChips $script:cwCards['dlp-260-teams-whole'])
     }
+    It '<Case>: "<Sentence>" is one whole bullet' -Skip:(-not $script:cwHasNode) -ForEach @(
+        @{ Case = 'dlp-260-none'; Sentence = 'The audit found no DLP policies.' }
+        @{ Case = 'dlp-260-off'; Sentence = 'The audit found no active DLP policy for Exchange, SharePoint, OneDrive, Teams chat or Endpoint DLP.' }
+        @{ Case = 'dlp-285-off'; Sentence = 'No DLP policy in the tenant is turned on.' }
+        @{ Case = 'dlp-285-simulation'; Sentence = 'Tenant-wide DLP policies for Exchange run in simulation mode only.' }
+    ) {
+        Assert-CwWholeBullets $Case
+        @(Get-CwBullets $script:cwCards[$Case] | Where-Object { $_ -ceq $Sentence }).Count | Should -Be 1
+    }
     It '260 on a premium All with unread settings renders the open question as one bullet' -Skip:(-not $script:cwHasNode) {
         Assert-CwWholeBullets 'dlp-260-teams-unread'
         $bullets = Get-CwBullets $script:cwCards['dlp-260-teams-unread']
-        @($bullets | Where-Object { $_ -ceq 'A DLP policy targets Teams chat, but the audit could not read whether it covers all users.' }).Count | Should -Be 1
+        @($bullets | Where-Object { $_ -ceq 'A DLP policy is configured to target Teams chat.' }).Count | Should -Be 1
+        @($bullets | Where-Object { $_ -ceq 'The audit could not establish its full scope.' }).Count | Should -Be 1
         @($bullets | Where-Object { $_ -like '*for some users*' }).Count | Should -Be 0
     }
 }

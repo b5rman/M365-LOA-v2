@@ -334,6 +334,12 @@
         # zeroed E3_TO_E1 card: a card that books nothing for another reason keeps the generic list.
         if (-not $naPriorTarget -and $priorResults.ContainsKey('E3_TO_E1') -and
             @($priorResults['E3_TO_E1'] | Where-Object { $_.Metadata -and $_.Metadata.ContainsKey('OneDriveFitBlockedSku') }).Count -gt 0) { $naPriorTarget = $true }
+        # Audit finding 37: a card held back over the Exchange DLP right is in the same position -- the generic closing would
+        # name a plan without that right beside it.
+        foreach ($naDlpTag in @('E3_TO_E1', 'LEGACY_SERVICE')) {
+            if (-not $naPriorTarget -and $priorResults.ContainsKey($naDlpTag) -and
+                @($priorResults[$naDlpTag] | Where-Object { $_.Metadata -and $_.Metadata.ContainsKey('ExchangeDlpBlockedSkus') }).Count -gt 0) { $naPriorTarget = $true }
+        }
         # (STANDALONE_APPS recs are Savings=0 informational today -- it will never trip
         # this gate; kept in the list so a future savings-bearing branch is covered
         # automatically. It also runs at Priority 279, AFTER this scenario's Priority

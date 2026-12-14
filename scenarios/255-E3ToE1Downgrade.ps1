@@ -398,6 +398,11 @@
             " The licensing data available to this audit holds no bundle detail for this spelling, so the dependency could not be confirmed and is assumed as a precaution."
         }
 
+        # Audit finding 37: Office 365 E1 carries no Exchange DLP right, so this move removes the one the E3
+        # suite supplies unless another licence that stays keeps it. Asked once, before the two early cards.
+        $dlpGate255 = Get-LoaExchangeDlpGate -Ctx $ctx -Tenant $tenant -PriorResults $priorResults -RemovedSkus @($userE3)
+        $dlpBlocked255 = [bool]$dlpGate255.Blocked
+
         $m365AppMeasured255 = $tenant -and $tenant.ContainsKey('AvailableData') -and
                               (@($tenant.AvailableData) -contains 'M365AppUsageData')
         if (-not $m365AppMeasured255) {
@@ -432,7 +437,12 @@
             $hedgeMbxNote255 = if ($hedgeMbxUnknown255) {
                 " The mailbox size could not be measured this run, so the fit against $e1Name's quota is unverified."
             } else { "" }
-            $rec.Text = "Holds $e3Name ($([char]0x20AC)$($e3Price.ToString('N2', [cultureinfo]::InvariantCulture))/mo), but the Microsoft 365 Apps usage report was not collected this run, so desktop app usage could not be measured. A move to $e1Name rests on this account using only web and mobile apps -- verify desktop app usage before considering it. ${staleXref255}${e5Xref255}If desktop apps are confirmed unused$hedgeCondClause255, the change would free up to approximately $([char]0x20AC)$($annualSave.ToString('N2', [cultureinfo]::InvariantCulture))/yr (before any compliance add-on netting).$hedgeExoNote255$hedgeMbxNote255$hedgeCpcNote255"
+            $rec.Text = "Holds $e3Name ($([char]0x20AC)$($e3Price.ToString('N2', [cultureinfo]::InvariantCulture))/mo), but the Microsoft 365 Apps usage report was not collected this run, so desktop app usage could not be measured. A move to $e1Name rests on this account using only web and mobile apps -- verify desktop app usage before considering it. ${staleXref255}${e5Xref255}"
+            # No figure beside a held DLP right: desktop usage is not then the only open question.
+            if ($dlpBlocked255) { $rec.Text = $rec.Text.TrimEnd() }
+            else { $rec.Text += "If desktop apps are confirmed unused$hedgeCondClause255, the change would free up to approximately $([char]0x20AC)$($annualSave.ToString('N2', [cultureinfo]::InvariantCulture))/yr (before any compliance add-on netting)." }
+            $rec.Text += "$hedgeExoNote255$hedgeMbxNote255$hedgeCpcNote255$($dlpGate255.Note)"
+            if ($dlpBlocked255) { $rec.Metadata['RemediationIneligible'] = $true; $rec.Metadata['ExchangeDlpBlockedSkus'] = [string[]]@($userE3) }
             $rec.Savings = 0
             $rec.Confidence = 'Review'
             $rec.Tier = 2
@@ -516,7 +526,11 @@
             # fact and the consequence are separate facts and now read as separate bullets.
             # The hedged $cpcSupplyVerb and the conditional $cpcPrereqList are untouched --
             # both carry the RC2 fail-closed contract this card's comments above record.
-            $rec.Text = "Holds $e3Name ($([char]0x20AC)$($e3Price.ToString('N2', [cultureinfo]::InvariantCulture))/mo) but uses only web/mobile apps (no desktop). This account also holds $cpcProductName255, and $e3Name $cpcSupplyVerb its $cpcPrereqList. $e1Name does not include them, so acting on this downgrade would break the Cloud PC assignment.$cpcUnknownNote Review whether the Cloud PC is still required, or whether its prerequisites would be sourced separately. ${staleXref255}${e5Xref255}If the Cloud PC dependency is ruled out, the downgrade would free up to approximately $([char]0x20AC)$($annualSave.ToString('N2', [cultureinfo]::InvariantCulture))/yr (before any compliance add-on netting).$actNote255"
+            $rec.Text = "Holds $e3Name ($([char]0x20AC)$($e3Price.ToString('N2', [cultureinfo]::InvariantCulture))/mo) but uses only web/mobile apps (no desktop). This account also holds $cpcProductName255, and $e3Name $cpcSupplyVerb its $cpcPrereqList. $e1Name does not include them, so acting on this downgrade would break the Cloud PC assignment.$cpcUnknownNote Review whether the Cloud PC is still required, or whether its prerequisites would be sourced separately. ${staleXref255}${e5Xref255}"
+            if ($dlpBlocked255) { $rec.Text = $rec.Text.TrimEnd() }
+            else { $rec.Text += "If the Cloud PC dependency is ruled out, the downgrade would free up to approximately $([char]0x20AC)$($annualSave.ToString('N2', [cultureinfo]::InvariantCulture))/yr (before any compliance add-on netting)." }
+            $rec.Text += "$actNote255$($dlpGate255.Note)"
+            if ($dlpBlocked255) { $rec.Metadata['RemediationIneligible'] = $true; $rec.Metadata['ExchangeDlpBlockedSkus'] = [string[]]@($userE3) }
             $rec.Savings = 0
             $rec.Confidence = 'Review'
             $rec.Tier = 2
@@ -607,7 +621,10 @@
         # give Review / EUR 0 with no saving figure on any arm (booked or hedged; the netting notes then name what would be needed, without an amount), marked so no remediation package acts on the card and 256 does not add a second storage card for the same suite.
         $odFit255 = Get-LoaOneDriveFitAfterSwap -Ctx $ctx -Tenant $tenant -SurvivorPool $survivorPool255 -RemovedSku $userE3 -TargetSku $e1Sku
         $odBlocked255 = ($odFit255.Outcome -eq 'Blocked')
+        # One held-back state for the two reasons this downgrade is not booked: no arm quotes a saving then.
+        $held255 = $odBlocked255 -or $dlpBlocked255
         $odNote255 = if ($odFit255.Sentence) { " $($odFit255.Sentence)" } else { "" }
+        $heldNote255 = "$odNote255$($dlpGate255.Note)"
         $survivesCa255  = Test-ComplianceTokenSurvives -SkuList $survivorPool255 -RemovedSku $userE3 -Token 'AAD_PREMIUM'    -SkuData $tenant.SkuData -DisabledPlans $disabledPlans255
         $survivesMdo255 = Test-ComplianceTokenSurvives -SkuList $survivorPool255 -RemovedSku $userE3 -Token 'ATP_ENTERPRISE' -SkuData $tenant.SkuData -DisabledPlans $disabledPlans255
         # Hoisted out of the M365-E3-family branch so the ENTERPRISEPACK leg and the survivor
@@ -668,7 +685,7 @@
             $mamLeg255 = Get-IntuneAppProtectionLeg -Ctx $ctx -Tenant $tenant -RemovedSku $userE3 -TargetSku $e1Sku -SurvivorPool $survivorPool255 -DisabledPlans $disabledPlans255 -LicenseOffTokens $licenseOff255 -MonthlyBefore ($delta - $compAddon)
             # Finding 27: a storage-blocked card prints no saving figure, so a netted Intune leg reads its figure-free form (what keeping Intune takes, nothing netted).
             $mamLegShown255 = $mamLeg255
-            if ($odBlocked255 -and $mamLeg255 -is [hashtable] -and $mamLeg255.Kind -eq 'Netted') { $mamLegShown255 = $mamLeg255.Clone(); $mamLegShown255.Kind = 'NeedsPlan1' }
+            if ($held255 -and $mamLeg255 -is [hashtable] -and $mamLeg255.Kind -eq 'Netted') { $mamLegShown255 = $mamLeg255.Clone(); $mamLegShown255.Kind = 'NeedsPlan1' }
             $intuneFinding = Get-IntuneDependencyFinding -Ctx $ctx -Tenant $tenant -Leg $mamLegShown255 -TargetName $e1Name
             # What the compliance add-on cost was netted out of: "the savings figure below" where the card prints one (an UNKNOWN card prints its comparison figure, as master's own hedged
             # cards do), and the thing itself where the deduction has consumed the figure or Intune Plan 1 has no price, so the card prints none.
@@ -726,7 +743,7 @@
                 default { ($srcCapNames[0..($srcCapNames.Count - 2)] -join ', ') + ', and ' + $srcCapNames[-1] }
             }
             if ($compAddon -gt 0) {
-                $complianceNote = " Note: $e3Name also includes $srcCapList -- none of which are in $e1Name. This user appears to depend on $($depParts -join ' and ')$(if ($odBlocked255) { ', so a replacement add-on would be needed to keep that' } else { "; compliance add-on cost ($([char]0x20AC)$($compAddon.ToString('N2', [cultureinfo]::InvariantCulture))/mo) has been netted out of $nettedOutOf255" }).$intuneFinding$caUnknownNote$aipAsk"
+                $complianceNote = " Note: $e3Name also includes $srcCapList -- none of which are in $e1Name. This user appears to depend on $($depParts -join ' and ')$(if ($held255) { ', so a replacement add-on would be needed to keep that' } else { "; compliance add-on cost ($([char]0x20AC)$($compAddon.ToString('N2', [cultureinfo]::InvariantCulture))/mo) has been netted out of $nettedOutOf255" }).$intuneFinding$caUnknownNote$aipAsk"
             } else {
                 $complianceNote = " Note: $e3Name also includes $srcCapList -- none of which are in $e1Name.$negFinding$intuneFinding$caUnknownNote$aipAsk"
             }
@@ -738,7 +755,7 @@
             # the reason it could not be made) instead of asking the reader to check. It used
             # to ask on this branch immediately after asserting the user IS in MDO scope,
             # contradicting itself in one sentence.
-            $complianceNote = " Note: $e3Name includes Defender for Office 365 (MDO P1), which $e1Name does not$(if ($odBlocked255) { ', so a replacement MDO P1 add-on would be needed to keep that protection' } else { ". The replacement MDO P1 add-on cost ($([char]0x20AC)$($compAddon.ToString('N2', [cultureinfo]::InvariantCulture))/mo) has been netted out of the savings figure below" }).$(Get-MdoDependencyFinding -Ctx $ctx -Tenant $tenant)$entraP1Note"
+            $complianceNote = " Note: $e3Name includes Defender for Office 365 (MDO P1), which $e1Name does not$(if ($held255) { ', so a replacement MDO P1 add-on would be needed to keep that protection' } else { ". The replacement MDO P1 add-on cost ($([char]0x20AC)$($compAddon.ToString('N2', [cultureinfo]::InvariantCulture))/mo) has been netted out of the savings figure below" }).$(Get-MdoDependencyFinding -Ctx $ctx -Tenant $tenant)$entraP1Note"
         } elseif ($userE3Family -eq 'ENTERPRISEPACK' -and $inMdoScope -and $srcBundlesMdo -and $survivesMdo255) {
             # cubic PR #190 P2: the survivor release renders its OWN branch so the
             # explanation sits directly beside the loss fact ("which E1 does not... another
@@ -867,7 +884,7 @@
         # Lane B (B2): the two hedged arms below quote the figure as prose ("freeing approximately ..."), so they follow the Intune leg too: the net
         # after the deduction, and no figure at all where the deduction consumed it (UNKNOWN keeps the pre-leg figure: it is a comparison already).
         # Finding 27: a storage-blocked card quotes no saving figure on ANY arm, the hedged ones included.
-        $freeClause255 = if ($mamNoFigure255 -or $odBlocked255) { "" } else { ", freeing approximately $([char]0x20AC)$($netAnnualSave.ToString('N2', [cultureinfo]::InvariantCulture))/yr" }
+        $freeClause255 = if ($mamNoFigure255 -or $held255) { "" } else { ", freeing approximately $([char]0x20AC)$($netAnnualSave.ToString('N2', [cultureinfo]::InvariantCulture))/yr" }
 
         $rec = [Recommendation]::new()
         # PR S4: the booked branch below interpolates $actNote255 itself, ahead of its
@@ -935,11 +952,11 @@
                 $moneyTail255 = ""
             }
             # Finding 27: stored OneDrive data not shown to fit prints no figure at all, whatever the Intune leg decided.
-            if ($odBlocked255) { $moneyTail255 = "" }
-            $rec.Text = "$lead$e1ActNote $e1Name provides web/mobile access, Exchange Plan 1 (50 GB), and SharePoint Plan 1 at a lower cost.$complianceNote$copilotNote255$actNote255$odNote255 ${staleXref255}${e5Xref255}$moneyTail255"
-            if ($mamNoFigure255 -or $odBlocked255) { $rec.Text = $rec.Text.TrimEnd() }   # no money sentence: nothing trails the last one
+            if ($held255) { $moneyTail255 = "" }
+            $rec.Text = "$lead$e1ActNote $e1Name provides web/mobile access, Exchange Plan 1 (50 GB), and SharePoint Plan 1 at a lower cost.$complianceNote$copilotNote255$actNote255$heldNote255 ${staleXref255}${e5Xref255}$moneyTail255"
+            if ($mamNoFigure255 -or $held255) { $rec.Text = $rec.Text.TrimEnd() }   # no money sentence: nothing trails the last one
             $bookedPath255 = $true
-            $rec.Savings = if ($mamWithhold255 -or $odBlocked255) { [decimal]0 } else { $netAnnualSave }
+            $rec.Savings = if ($mamWithhold255 -or $held255) { [decimal]0 } else { $netAnnualSave }
         } elseif ($exoDataVerified255 -or $holdAnswered255) {
             # Code-review follow-up (cubic): reached only when EXO IS verified (mailbox
             # data is real, so this branch cannot ALSO be the determined-no-mailbox case --
@@ -973,9 +990,9 @@
         # PR S4: the booked branch already carries it, positioned BEFORE its trailing money
         # sentence (the renderer chips only a trailing figure). The wording is untouched --
         # it is byte-identical with 190-Arbitrage's twin and drift-guarded as such.
-        if (-not $bookedPath255) { $rec.Text += "$actNote255$odNote255" }
+        if (-not $bookedPath255) { $rec.Text += "$actNote255$heldNote255" }
         # Lane B (B2): a deduction, a policy whose reach is open, and an UNKNOWN read are each evidence of less strength than the figure alone.
-        $rec.Confidence = if ($compAddon -gt 0 -or $mailboxSizeUnknown -or -not ($exoDataVerified255 -or $holdAnswered255) -or $mamForcesReview255 -or $odBlocked255) { 'Review' } else { 'Medium' }
+        $rec.Confidence = if ($compAddon -gt 0 -or $mailboxSizeUnknown -or -not ($exoDataVerified255 -or $holdAnswered255) -or $mamForcesReview255 -or $held255) { 'Review' } else { 'Medium' }
         $rec.Tier = 2
         # BF-146 producer stamp (batch-B class (b)). $userE3 is the FIRST held E3Suites
         # spelling (:36) and everything downstream -- price, target, netting, name -- keys on
@@ -995,6 +1012,8 @@
         if ($rec.Savings -gt 0) { $rec.Metadata.FlaggedSkus = [string[]]@($userE3) }
         # Finding 27: a storage-blocked card is an advisory no remediation package acts on (R1), and names the suite it priced so 256 stands down on that suite.
         if ($odBlocked255) { $rec.Metadata['RemediationIneligible'] = $true; $rec.Metadata['OneDriveFitBlockedSku'] = [string]$userE3 }
+        # The DLP right: the same advisory shape. 256 stands down on the named suite, and 271 drops its generic closing.
+        if ($dlpBlocked255) { $rec.Metadata['RemediationIneligible'] = $true; $rec.Metadata['ExchangeDlpBlockedSkus'] = [string[]]@($userE3) }
         return $rec
     }
 }
