@@ -1612,6 +1612,7 @@ Describe 'A downgrade that removes a suite''s only Exchange DLP right' {
         $never = @($recs | Where-Object Tag -eq 'NEVER_ACTIVATED')
         $never.Count | Should -Be 1
         $never[0].Text | Should -Not -Match 'Right-size candidates'
+        $never[0].Text | Should -Match 'No right-size to .* is named: neither carries'
         # Its package step moves the account to Office 365 E1 or Business Basic, so it takes no held account.
         $never[0].Metadata['RemediationIneligible'] | Should -BeTrue
         # Control: alone on the same seat, under a completed empty read, the card names them.
@@ -1640,7 +1641,8 @@ Describe 'A downgrade that removes a suite''s only Exchange DLP right' {
         ) {
             $data = if ($Read -eq 'Covered') { script:New-CoveredData } else { @{} }
             $r = script:Get-271 @('SPE_E3') $data
-            $r.Card.Text | Should -Match 'No right-size target is named while this is open'
+            $r.Card.Text | Should -Match 'No right-size to .* is named: neither carries'
+            $r.Card.Confidence | Should -Be 'Review'
             $r.Card.Text | Should -Match 'Verify the remaining Exchange DLP licence before right-sizing'
             $r.Card.Text | Should -Not -Match 'Right-size candidates'
             $r.Card.Metadata['RemediationIneligible'] | Should -BeTrue
@@ -1651,6 +1653,25 @@ Describe 'A downgrade that removes a suite''s only Exchange DLP right' {
             $r.Card.Text | Should -Match 'Right-size candidates'
             $r.Card.Metadata.ContainsKey('RemediationIneligible') | Should -BeFalse
             @(script:Get-271Members $r).Count | Should -Be 1
+        }
+        It 'drops the advice to remove the seat beside a co-held Basic' {
+            $covered = script:Get-271 @('SPE_E3', 'O365_BUSINESS_ESSENTIALS') (script:New-CoveredData)
+            $covered.Card.Text | Should -Match 'No right-size to .* is named'
+            $covered.Card.Text | Should -Not -Match 'removing this desktop-bearing seat|would free'
+            $clear = script:Get-271 @('SPE_E3', 'O365_BUSINESS_ESSENTIALS') (script:New-DlpData)
+            $clear.Card.Text | Should -Match 'removing this desktop-bearing seat'
+        }
+        It 'keeps its own answer beside a booked target card' {
+            $ctx = script:New-SuiteCtx @('SPE_E3') -NotLegacy
+            $ctx.LastSignIn = '2026-01-01'; $ctx.ActivatedPlatforms = ''
+            $booked = [Recommendation]::new(); $booked.Tag = 'E3_TO_BP'; $booked.Savings = 10
+            $prior = @{ E3_TO_BP = [System.Collections.Generic.List[object]]@($booked) }
+            $never = @($script:all | Where-Object Tag -eq 'NEVER_ACTIVATED')[0]
+            $covered = & $never.Evaluate $ctx $prior (script:New-SuiteTenant (script:New-CoveredData))
+            $covered.Text | Should -Match 'No right-size to .* is named'
+            $covered.Text | Should -Not -Match 'assessed separately'
+            $clear = & $never.Evaluate $ctx $prior (script:New-SuiteTenant (script:New-DlpData))
+            $clear.Text | Should -Match 'assessed separately'
         }
         It 'does not ask for an Office licence that carries no right' {
             $r = script:Get-271 @('OFFICESUBSCRIPTION') (script:New-CoveredData)
@@ -2597,6 +2618,7 @@ Describe 'The remaining routes that remove the Exchange DLP right' {
             $beside = @($recs | Where-Object Tag -eq 'NEVER_ACTIVATED')
             $beside.Count | Should -Be 1
             $beside[0].Text | Should -Not -Match 'Right-size candidates'
+            $beside[0].Text | Should -Match 'No right-size to .* is named: neither carries'
             $beside[0].Metadata['RemediationIneligible'] | Should -BeTrue
             # Control: alone on the same seat, under a completed empty read, the card names them.
             $alone = @(Invoke-Scenarios @($never) $ctx (script:New-RouteTenant 'Clear'))[0]

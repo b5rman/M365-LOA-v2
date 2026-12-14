@@ -334,12 +334,6 @@
         # zeroed E3_TO_E1 card: a card that books nothing for another reason keeps the generic list.
         if (-not $naPriorTarget -and $priorResults.ContainsKey('E3_TO_E1') -and
             @($priorResults['E3_TO_E1'] | Where-Object { $_.Metadata -and $_.Metadata.ContainsKey('OneDriveFitBlockedSku') }).Count -gt 0) { $naPriorTarget = $true }
-        # Audit finding 37: a card held back over the Exchange DLP right is in the same position -- the generic closing would
-        # name a plan without that right beside it.
-        foreach ($naDlpTag in @('E3_TO_E1', 'LEGACY_SERVICE', 'FORWARDING_MAILBOX', 'EXO_ONLY_DOWNGRADE', 'BIZ_PREMIUM_WASTE')) {
-            if (-not $naPriorTarget -and $priorResults.ContainsKey($naDlpTag) -and
-                @($priorResults[$naDlpTag] | Where-Object { $_.Metadata -and $_.Metadata.ContainsKey('ExchangeDlpBlockedSkus') }).Count -gt 0) { $naPriorTarget = $true }
-        }
         # (STANDALONE_APPS recs are Savings=0 informational today -- it will never trip
         # this gate; kept in the list so a future savings-bearing branch is covered
         # automatically. It also runs at Priority 279, AFTER this scenario's Priority
@@ -386,10 +380,10 @@
         # right-size can take the only one away -- asked whether or not another card on the account is held.
         $naDlpGate = Get-LoaExchangeDlpMoveGate -Ctx $ctx -Tenant $tenant -PriorResults $priorResults -RemovedSkus $naMatchedAppsSkus -Before 'right-sizing'
 
-        $closingText = if ($naPriorTarget) {
+        $closingText = if ($naDlpGate.Blocked) {
+            " No right-size to $naE1Name or $naBasicName is named: neither carries the Exchange data loss prevention right.$($naDlpGate.Note)"
+        } elseif ($naPriorTarget) {
             " A specific right-size target for this user is assessed separately on this user's card -- the no-activation evidence above supports that assessment; review the two together rather than choosing a target from this finding alone.$verifyClause$naCoHeldNote"
-        } elseif ($naDlpGate.Blocked) {
-            " No right-size target is named while this is open: $naE1Label and $naBasicLabel carry no Exchange data loss prevention right.$($naDlpGate.Note)"
         } elseif ($tradeoffs.Count -gt 0) {
             " Right-size candidates: $naE1Label or $naBasicLabel -- web apps only; the two differ in price and family, so compare both against current cost.$tradeoffNote$verifyClause$naCoHeldNote"
         } else {
@@ -416,7 +410,7 @@
         # and the stronger did not for structurally the same overlap. The Basic behaviour is
         # unchanged by construction (a co-held Basic always satisfies the second disjunct).
         # rec.Savings is 0 on every path in this file, so nothing moves financially.
-        if ($naBridgeSku -or $naHeldBasic) { $rec.Confidence = 'Review' }
+        if ($naBridgeSku -or $naHeldBasic -or $naDlpGate.Blocked) { $rec.Confidence = 'Review' }
         return $rec
     }
 }
