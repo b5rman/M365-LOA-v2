@@ -1563,11 +1563,37 @@ Describe 'A downgrade that removes a suite''s only Exchange DLP right' {
     }
 
     It 'does not let 260 take the Business Premium move 130 held back' {
+        # Control: without the legacy protocols the same seat takes 260's move, so the stand-down below can fail.
+        foreach ($legacy in $false, $true) {
+            $ctx = script:New-SuiteCtx @('SPB') -NotLegacy:(-not $legacy)
+            $ctx.MatchedScopedCaPolicy = $false; $ctx.ManagedDeviceCount = 0
+            if (-not $legacy) { $ctx.TeamsTotal = 20 }   # email alone would hand the seat to the Exchange-only assessment
+            $tenant = script:New-SuiteTenant (script:New-CoveredData); $tenant.ManagedDevicesLoaded = $true
+            $recs = @(Invoke-Scenarios $script:all $ctx $tenant)
+            @($recs | Where-Object Tag -eq 'LEGACY_SERVICE').Count | Should -Be ([int]$legacy)
+            @($recs | Where-Object Tag -eq 'BIZ_PREMIUM_WASTE').Count | Should -Be ([int](-not $legacy))
+        }
         $clear = script:Get-SuiteChain @('SPB') (script:New-DlpData)
         @($clear.Recs | Where-Object Tag -eq 'LEGACY_SERVICE')[0].Savings | Should -BeGreaterThan 0
-        $covered = script:Get-SuiteChain @('SPB') (script:New-CoveredData)
-        script:Get-Total $covered | Should -Be 0
-        @($covered.Recs | Where-Object Tag -eq 'BIZ_PREMIUM_WASTE').Count | Should -Be 0
+    }
+
+    It 'leaves 271 without its own right-size candidates beside the <Tag> card held back' -ForEach @(
+        @{ Tag = 'LEGACY_SERVICE'; Legacy = $true }
+        @{ Tag = 'E3_TO_E1'; Legacy = $false }
+    ) {
+        $ctx = script:New-SuiteCtx @('SPE_E3') -NotLegacy:(-not $Legacy)
+        $ctx.LastSignIn = '2026-01-01'; $ctx.ActivatedPlatforms = ''
+        $tenant = script:New-SuiteTenant (script:New-CoveredData)
+        $recs = @(Invoke-Scenarios $script:all $ctx $tenant)
+        $held = @($recs | Where-Object Tag -eq $Tag)
+        $held.Count | Should -Be 1
+        $held[0].Metadata.ContainsKey('ExchangeDlpBlockedSkus') | Should -BeTrue
+        $never = @($recs | Where-Object Tag -eq 'NEVER_ACTIVATED')
+        $never.Count | Should -Be 1
+        $never[0].Text | Should -Not -Match 'Right-size candidates'
+        # Control: alone on the same seat the card names them.
+        $alone = @(Invoke-Scenarios @($script:all | Where-Object Tag -eq $never[0].Tag) $ctx $tenant)
+        $alone[0].Text | Should -Match 'Right-size candidates'
     }
 
     Context '255, the E3 to E1 downgrade' {
