@@ -201,9 +201,9 @@
                 ForEach-Object { if ($_.Metadata -and $_.Metadata.ContainsKey('FlaggedSkus')) { $_.Metadata.FlaggedSkus } })
             if ($_exoClaimedSkus -contains 'EXCHANGESTANDARD') { $exoPlan1Claimed278 = $true }
         }
-        # 265 may rely on the Plan 1 to keep a guest's mailbox (its review held over the DLP right): a swap does not take it.
+        # A booked 265 may rely on the Plan 1 to keep a guest's mailbox (its review held over the DLP right): a swap does not take it.
         if ($priorResults.ContainsKey('F3_TO_F1') -and @($priorResults['F3_TO_F1'] | Where-Object {
-                    $_.Metadata -and $_.Metadata.ContainsKey('ReliedUponSkus') -and @($_.Metadata['ReliedUponSkus']) -contains 'EXCHANGESTANDARD' }).Count -gt 0) {
+                    $_.Savings -gt 0 -and $_.Metadata -and $_.Metadata.ContainsKey('ReliedUponSkus') -and @($_.Metadata['ReliedUponSkus']) -contains 'EXCHANGESTANDARD' }).Count -gt 0) {
             $exoPlan1Claimed278 = $true
         }
         if ($hasExoPlan1 -and -not $hasKiosk -and -not $exoPlan1Claimed278) {

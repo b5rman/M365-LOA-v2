@@ -100,6 +100,9 @@
         # carrying the DLP right stays. Both are named in ReliedUponSkus; 275 and 278 do not take a relied mailbox license. A guest review at
         # EUR 0 for any other reason carries no marker and changes nothing here.
         $relied265 = @()
+        # The hold note where the downgrade's own disclosure does not fit: it speaks of removing the license.
+        $holdWords265 = Get-LoaHoldWording -Ctx $ctx
+        $stayHoldNote265 = if ($holdWords265) { " CAUTION: this mailbox $($holdWords265.Predicate) -- confirm with the records owner that a license that stays covers it before changing the plan." } else { '' }
         $dlpHeldGuest265 = $priorResults.ContainsKey('GUEST_REVIEW') -and
             @($priorResults['GUEST_REVIEW'] | Where-Object { $_.Metadata -and $_.Metadata.ContainsKey('ExchangeDlpBlockedSkus') }).Count -gt 0
         if ($dlpHeldGuest265) {
@@ -129,7 +132,7 @@
             }
             if (-not $mailbox265 -or $carriers265.Count -eq 0) {
                 $rec = [Recommendation]::new()
-                $rec.Text = "Holds $f3Name ($([char]0x20AC)$($f3Price.ToString('N2', [cultureinfo]::InvariantCulture))/mo) but shows zero email activity and zero OneDrive usage in the last $rpDays days. This account's guest review is held over the Exchange data loss prevention right, and $f1Name provides no mailbox entitlement. Moving to it is not proposed and no saving is booked. Confirm which mailbox license the account keeps before changing the plan."
+                $rec.Text = "Holds $f3Name ($([char]0x20AC)$($f3Price.ToString('N2', [cultureinfo]::InvariantCulture))/mo) but shows zero email activity and zero OneDrive usage in the last $rpDays days. This account's guest review is held over the Exchange data loss prevention right, and $f1Name provides no mailbox entitlement. Moving to it is not proposed and no saving is booked. Confirm which mailbox license the account keeps before changing the plan.$stayHoldNote265"
                 $rec.Savings = 0; $rec.Confidence = 'Review'; $rec.Tier = 2
                 $rec.Metadata['RemediationIneligible'] = $true
                 $rec.Metadata['ExchangeDlpBlockedSkus'] = [string[]]@($userF3)
@@ -267,7 +270,7 @@
         # contradicting-evidence zero (RC1 ord 87), each in the zero-fork conditional
         # voice, never the booking voice at 0 (PR #175 contract).
         $f1HoldInfo = Get-HoldDisclosure -Ctx $ctx -Tenant $tenant
-        $f1RiskNote = "$($f1HoldInfo.Suffix)"
+        $f1RiskNote = if ($relied265.Count -gt 0) { $stayHoldNote265 } else { "$($f1HoldInfo.Suffix)" }
         $f1RiskDemote = [bool]$f1HoldInfo.Demote
         # BF-086 twin (205-ExchangeKiosk:158-173's idiom): every Get-HoldDisclosure suffix
         # speaks in REMOVAL verbs ("before removing the license" / "before reclaiming")
@@ -417,7 +420,7 @@
         $closingSentence = if ($holdBlocks265) {
             # The figure is withheld for ANY marker; only a confirmed hold is said to block the swap until release.
             $hold265 = Get-LoaHoldWording -Ctx $ctx
-            $holdReason265 = if ($hold265.Confirmed) { ": the $($hold265.Noun) blocks the swap until it is released." } else { " while the mailbox $($hold265.Predicate)." }
+            $holdReason265 = if ($hold265.Confirmed -and -not $mailboxStays265) { ": the $($hold265.Noun) blocks the swap until it is released." } else { " while the mailbox $($hold265.Predicate)." }
             $holdMoney265 = "The downgrade would otherwise save about $([char]0x20AC)$($annualSave.ToString('N2', [cultureinfo]::InvariantCulture))/yr -- shown for comparison only and not booked here$holdReason265"
             if ($hasCollabActivity) { "$spEvidence265 $holdMoney265" } else { $holdMoney265 }
         } elseif ($authoringBlocks265) {
