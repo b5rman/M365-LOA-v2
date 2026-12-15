@@ -1762,6 +1762,18 @@ Describe 'A downgrade that removes a suite''s only Exchange DLP right' {
         }
         $money[0] | Should -BeGreaterThan 0
         $money[1] | Should -Be 0
+        # Control: without 255 on the list, 256 does write its card on this seat, so the two empty reads above are the stand-down.
+        $without255 = @($script:all | Where-Object Tag -ne 'E3_TO_E1')
+        foreach ($d in $data) {
+            $ctx = script:New-SuiteCtx @('SPE_E3') -NotLegacy
+            $ctx.EmailTotal = 20; $ctx.EmailSend = 10; $ctx.EmailReceive = 10; $ctx.TeamsTotal = 0; $ctx.SPTotal = 0; $ctx.ODTotal = 0
+            @(Invoke-Scenarios $without255 $ctx (script:New-SuiteTenant $d) | Where-Object Tag -eq 'EXO_ONLY_DOWNGRADE').Count | Should -Be 1
+        }
+        # Control for the package check on E3_TO_E1 in the first test of this block: a booked 255 card is packaged under that tag.
+        $ctx = script:New-SuiteCtx @('SPE_E3') -NotLegacy
+        $ctx.EmailTotal = 20; $ctx.EmailSend = 10; $ctx.EmailReceive = 10; $ctx.TeamsTotal = 0; $ctx.SPTotal = 0; $ctx.ODTotal = 0
+        $open = script:Get-SuiteChain @('SPE_E3') $data[0] $ctx
+        @((script:Get-SuitePlan $open.Row).Phases | ForEach-Object { $_.Packages } | ForEach-Object { $_.Tags }) | Should -Contain 'E3_TO_E1'
     }
 }
 
