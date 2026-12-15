@@ -2112,11 +2112,14 @@ Describe 'Spec Lane B -- RemediationActions.json EX-07(a)/EX-14 text sweep' {
             , @('Check litigation hold per mailbox (', 'Check holds and retention policies per mailbox (')
             , @('No litigation hold or active archive mailbox', 'No hold or retention policy and no active archive mailbox')
             , @('MDO / Litigation Hold dependency', 'MDO / hold or retention dependency')
+            # Card 265 (2026-12-14): the downgrade keeps a mailbox that may still be needed, so the check names it.
+            , @('Zero email and OneDrive usage confirmed over 90 days', 'Zero email and OneDrive usage confirmed over 90 days; the mailbox is no longer required, or stays on the mailbox license the assessment names')
         )
         $holdCheckSteps = @(
             , @('verify no litigation hold;', 'verify that no hold or retention policy applies;')
             , @('verify no litigation hold or active archive;', 'verify that no hold or retention policy applies and there is no active archive;')
             , @('Verify hold status in EXO; remove license where no hold applies', 'Verify hold and retention status; remove license where no hold or retention policy applies')
+            , @('Confirm zero usage pattern; reassign F1', 'Check delegates, forwarding and shared mailbox access; keep any mailbox license the assessment names; reassign F1')
         )
         $drift = [System.Collections.Generic.List[string]]::new()
         foreach ($p in $script:sweepMasterRaw.Actions.PSObject.Properties) {

@@ -193,6 +193,14 @@ BeforeAll {
     # Archive Waste now distinguishes a missing archive-size reading from completed
     # evidence that no archive exists. Keep this local helper opt-in: other scenario
     # tests must not inherit a fabricated archive conclusion from the generic base user.
+    # Card 265 (owner, 2026-12-14): a mailbox is shown idle only by a measured zero for sends, receives and reads
+    # and by a small measured mailbox. Opt-in: other tests must not inherit rows from the generic base user.
+    function script:Set-IdleMailboxFacts {
+        param([Parameter(Mandatory)][UserContext]$Context)
+        $Context.Email = [PSCustomObject]@{ 'User Principal Name' = $Context.UPN; 'Send Count' = '0'; 'Receive Count' = '0'; 'Read Count' = '0' }
+        $Context.Mailbox = [PSCustomObject]@{ 'User Principal Name' = $Context.UPN; 'Storage Used (Byte)' = '1048576' }
+    }
+
     function script:Set-CtxArchiveAbsence210 {
         param([Parameter(Mandatory)][UserContext]$Context)
         $Context.ArchiveSizeMB = $null
@@ -12756,6 +12764,7 @@ Describe 'Scenario evaluation -- 265-F3ToF1Downgrade' {
             $ctx.SkuList = @('DESKLESSPACK')
             $ctx.EmailTotal = 0; $ctx.ODTotal = 0
             $ctx.SPTotal = 5
+            Set-IdleMailboxFacts $ctx
             $results = Invoke-Scenarios -Scenarios @($script:scenario265) -Context $ctx -TenantContext $script:tenant
             $rec = $results | Where-Object { $_.Tag -eq 'F3_TO_F1' }
             $rec | Should -Not -BeNullOrEmpty
@@ -12769,6 +12778,7 @@ Describe 'Scenario evaluation -- 265-F3ToF1Downgrade' {
             $ctx = New-BaseUserContext
             $ctx.SkuList = @('DESKLESSPACK')
             $ctx.EmailTotal = 0; $ctx.ODTotal = 0; $ctx.SPTotal = 0
+            Set-IdleMailboxFacts $ctx
             $results = Invoke-Scenarios -Scenarios @($script:scenario265) -Context $ctx -TenantContext $script:tenant
             $rec = $results | Where-Object { $_.Tag -eq 'F3_TO_F1' }
             $rec | Should -Not -BeNullOrEmpty
@@ -26098,6 +26108,7 @@ Describe 'RC1 -- 265-F3ToF1Downgrade money-column consistency' {
         $ctx.SkuList = @('DESKLESSPACK')
         $ctx.EmailTotal = 0; $ctx.ODTotal = 0
         $ctx.SPTotal = 5
+        Set-IdleMailboxFacts $ctx
         # Fixture consistency: in production HasAnyActivity derives from the counters,
         # so SPTotal>0 implies HasAnyActivity -- pin the text customers actually see.
         $ctx.HasAnyActivity = $true
@@ -26118,6 +26129,7 @@ Describe 'RC1 -- 265-F3ToF1Downgrade money-column consistency' {
         $ctx = New-BaseUserContext
         $ctx.SkuList = @('DESKLESSPACK')
         $ctx.EmailTotal = 0; $ctx.ODTotal = 0; $ctx.SPTotal = 0
+        Set-IdleMailboxFacts $ctx
         $results = Invoke-Scenarios -Scenarios @($script:s265rc1) -Context $ctx -TenantContext $script:rc1Tenant265
         $rec = $results | Where-Object { $_.Tag -eq 'F3_TO_F1' } | Select-Object -First 1
         $rec | Should -Not -BeNullOrEmpty
@@ -35550,6 +35562,7 @@ Describe 'BF-028 / BF-024 -- alias-resolved triggers and variant-aware targets' 
                 $c.EmailTotal = 0; $c.ODTotal = 0; $c.SPTotal = 0
                 $c.TeamsTotal = 10; $c.TeamsChatMsg = 10
                 $c.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $c.UPN }
+                Set-IdleMailboxFacts $c
                 return $c
             }
         }
@@ -37482,6 +37495,7 @@ Describe 'BF-019 -- 265 does not call a read-only mailbox "zero email activity"'
             $c.ODTotal = 0
             $c.ODStorageMB = 10
             $c.MailboxSizeMB = 10
+            Set-IdleMailboxFacts $c
             return $c
         }
     }
@@ -37676,6 +37690,7 @@ Describe 'BF-048 -- organized meetings count as activity wherever a claim is mad
         $ctx.EmailTotal = 0; $ctx.EmailRead = 0; $ctx.ODTotal = 0; $ctx.SPTotal = 0
         $ctx.HasAnyActivity = $false
         $ctx.TeamsMeetingsOrganized = 12
+        Set-IdleMailboxFacts $ctx
         $results = @(Invoke-Scenarios -Scenarios @($script:bf048s265) -Context $ctx -TenantContext $script:bf048Tenant)
         foreach ($r in $results) {
             $r.Text | Should -Not -Match 'No activity detected across any workload'
@@ -38110,6 +38125,7 @@ Describe 'BF-020 -- E3 and F3 downgrades never quote a saving that breaks a Clou
             $c.TeamsTotal = 10; $c.TeamsChatMsg = 10
             $c.HasCpcEnterprise = $Cpc
             $c.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $c.UPN }
+            Set-IdleMailboxFacts $c
             return $c
         }
     }
@@ -38445,6 +38461,7 @@ Describe 'PR #158 -- Cloud PC guards ask whether the prerequisites survive, and 
             $c.TeamsTotal = 10; $c.TeamsChatMsg = 10
             $c.HasCpcEnterprise = $true
             $c.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $c.UPN }
+            Set-IdleMailboxFacts $c
             return $c
         }
 
@@ -42785,6 +42802,7 @@ Describe 'Batch C1 -- BF-092: 255 and 265 name the target they actually priced' 
             $c.EmailTotal = 0; $c.ODTotal = 0; $c.SPTotal = 0
             $c.TeamsTotal = 10; $c.TeamsChatMsg = 10
             $c.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $c.UPN }
+            Set-IdleMailboxFacts $c
             return $c
         }
         # "The with-Teams product name never appears on a no-Teams card." Strips every
@@ -53155,6 +53173,7 @@ Describe 'BF-163 -- a Frontline / Shared Use Cloud PC blocks the same swaps an E
             $c.TeamsTotal = 10; $c.TeamsChatMsg = 10
             $c.HasCpcEnterprise = $false
             $c.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $c.UPN }
+            Set-IdleMailboxFacts $c
             return $c
         }
     }
@@ -56745,6 +56764,7 @@ Describe 'Task S6 -- compliance + remainder compaction (110/232/255/256/265/271/
             $ctx.HasCpcEnterprise = $true
             $ctx.CpcUsageHours = 3; $ctx.CpcDaysSinceSignIn = 40; $ctx.CpcStatus = 'provisioned'
             $ctx.TeamsTotal = 100
+            Set-IdleMailboxFacts $ctx
             $results = Invoke-Scenarios -Scenarios @($script:s6s265) -Context $ctx -TenantContext (New-TestTenantContext)
             return $results | Where-Object { $_.Tag -eq 'F3_TO_F1' } | Select-Object -First 1
         }
@@ -57964,6 +57984,7 @@ Describe 'Assessment text -- the "Potential annual savings" label renders as a e
             $ctx = New-BaseUserContext
             $ctx.SkuList = $Skus
             $ctx.EmailTotal = 0; $ctx.ODTotal = 0
+            if ($Tag -eq 'F3_TO_F1') { Set-IdleMailboxFacts $ctx }
             $rec = @(Invoke-Scenarios -Scenarios @($s) -Context $ctx -TenantContext $script:pasTenant |
                 Where-Object { $_.Tag -eq $Tag })[0]
             $rec | Should -Not -BeNullOrEmpty -Because "non-vacuity: the $Tag fixture must produce a card"
@@ -63703,6 +63724,7 @@ Describe 'Signal-sweep Batch 2 -- money-safety same-figure guards (SIG-03/04/10/
             $script:sb2f3 = New-BaseUserContext
             $script:sb2f3.SkuList = @('SPE_F1')
             $script:sb2f3.EmailTotal = 0; $script:sb2f3.EmailRead = 0; $script:sb2f3.ODTotal = 0
+            Set-IdleMailboxFacts $script:sb2f3
         }
 
         It 'RULING 3: a confirmed litigation hold zeroes -- CAUTION and corrective stay, the figure moves to the zero-fork voice' {
@@ -63729,42 +63751,28 @@ Describe 'Signal-sweep Batch 2 -- money-safety same-figure guards (SIG-03/04/10/
             $r[0].Savings | Should -Be 0
         }
 
-        It 'an active archive gets a NOTE naming the F1 target gap, at the same figure' {
-            $script:sb2f3.HasArchiveMailbox = $true
-            $r = @(Invoke-Scenarios -Scenarios @($script:sb2s265) -Context $script:sb2f3 -TenantContext (New-TestTenantContext) | Where-Object { $_.Tag -eq 'F3_TO_F1' })
-            $r.Count | Should -Be 1
-            $r[0].Confidence | Should -Be 'Review'
-            $r[0].Text | Should -Match 'NOTE: an archive mailbox is provisioned'
-            $r[0].Savings | Should -Be ([math]::Round(((Get-SkuMonthlyPrice 'SPE_F1') - (Get-SkuMonthlyPrice 'M365_F1')) * 12, 2))
-        }
-
-        It 'measured stored content above the 100 MB bar is disclosed and demotes' {
-            $script:sb2f3.MailboxSizeMB = 5120
-            $r = @(Invoke-Scenarios -Scenarios @($script:sb2s265) -Context $script:sb2f3 -TenantContext (New-TestTenantContext) | Where-Object { $_.Tag -eq 'F3_TO_F1' })
-            $r.Count | Should -Be 1
-            $r[0].Confidence | Should -Be 'Review'
-            $r[0].Text | Should -Match 'NOTE: the mailbox holds 5120 MB of stored content'
-            # The content NOTE is already worded for this card ("before the mailbox
-            # entitlement is removed"), so the BF-086 corrective must NOT render here --
-            # this pins the corrective's gate to the SUFFIX, never to $f1RiskDemote.
-            $r[0].Text | Should -Not -Match 'plan downgrade rather than a license removal'
-            $r[0].Savings | Should -Be ([math]::Round(((Get-SkuMonthlyPrice 'SPE_F1') - (Get-SkuMonthlyPrice 'M365_F1')) * 12, 2))
-        }
-
-        It 'an EXO-unverified run gets the cause-neutral NOTE via Get-HoldDisclosure (savings kept)' {
-            # BF-162 contract: the entitlement leg of Test-HasMailboxEvidence reads
-            # EffectiveSkuSet -- populate it from the catalogue or the evidence never fires.
-            Set-CtxEffectiveFromRows -Ctx $script:sb2f3 | Out-Null
+        # Card 265 (owner, 2026-12-14): F1 gives no right to use a mailbox, so an archive, stored mail above 100 MB and an unread
+        # Exchange record each hold the downgrade. Before that ruling the card booked the delta and printed a note.
+        It '<Name> holds the downgrade and books nothing' -ForEach @(
+            @{ Name = 'an active archive'; Sentence = 'An archive mailbox is active.'
+               Set = { param($c) $c.HasArchiveMailbox = $true }; Exo = $true }
+            @{ Name = 'measured stored mail above the 100 MB bar'; Sentence = 'The mailbox stores more than 100 MB of mail.'
+               Set = { param($c) $c.MailboxSizeMB = 5120; $c.Mailbox = [PSCustomObject]@{ 'Storage Used (Byte)' = '5368709120' } }; Exo = $true }
+            @{ Name = 'an EXO-unverified run'; Sentence = 'Exchange Online mailbox data is not available for this account, so hold status and mailbox use could not be checked -- confirm no hold or retention policy applies.'
+               Set = { param($c) $null = Set-CtxEffectiveFromRows -Ctx $c }; Exo = $false }
+        ) {
+            & $Set $script:sb2f3
             $t = New-TestTenantContext
-            $t.ExoConnected = $false
+            if (-not $Exo) { $t.ExoConnected = $false }
             $r = @(Invoke-Scenarios -Scenarios @($script:sb2s265) -Context $script:sb2f3 -TenantContext $t | Where-Object { $_.Tag -eq 'F3_TO_F1' })
             $r.Count | Should -Be 1
+            $r[0].Savings | Should -Be 0
+            $r[0].Tier | Should -Be 2
             $r[0].Confidence | Should -Be 'Review'
-            $r[0].Text | Should -Match 'hold status could not be verified'
-            # BF-086 twin: the unverified NOTE's "before removing the license" is a removal
-            # verb too, so the same corrective must follow it.
-            $r[0].Text | Should -Match 'before removing the license\. The action considered here is a plan downgrade rather than a license removal'
-            $r[0].Savings | Should -Be ([math]::Round(((Get-SkuMonthlyPrice 'SPE_F1') - (Get-SkuMonthlyPrice 'M365_F1')) * 12, 2))
+            $r[0].Metadata['RemediationIneligible'] | Should -BeTrue
+            $r[0].Text.Contains($Sentence) | Should -BeTrue -Because $r[0].Text
+            $r[0].Text | Should -Match 'Moving to it is not proposed and no saving is booked\.'
+            $r[0].Text | Should -Not -Match 'Potential annual savings:|would reduce spend|would otherwise'
         }
 
         It 'CONTROL: a verified-clean mailbox keeps Medium with no retention callout' {
@@ -63777,13 +63785,10 @@ Describe 'Signal-sweep Batch 2 -- money-safety same-figure guards (SIG-03/04/10/
             $r[0].Savings | Should -Be ([math]::Round(((Get-SkuMonthlyPrice 'SPE_F1') - (Get-SkuMonthlyPrice 'M365_F1')) * 12, 2))
         }
 
-        It 'PIN: the hold and SP-collab zeroes are the ONLY two -- archive/content never zero (mutation direction)' {
-            # Mutating $bookedSavings to key on the combined $f1RiskDemote flag must fail
-            # at the archive/content tests above (they pin the booked figure); mutating
-            # $holdBlocks265 away must fail at the RULING 3 test above. This fixture pins
-            # the CO-FIRE: hold + SPTotal>0 keeps the SP evidence sentence (the only place
-            # SPTotal is named) while the hold takes the money clause. PR #222 F7 kept:
-            # a zeroed card never speaks in the booking voice.
+        It 'PIN: a hold beside SharePoint activity keeps the SharePoint sentence while the hold takes the money clause' {
+            # Mutating $holdBlocks265 away must fail at the RULING 3 test above. This fixture pins the CO-FIRE: hold + SPTotal>0
+            # keeps the SP evidence sentence (the only place SPTotal is named) while the hold takes the money clause.
+            # PR #222 F7 kept: a zeroed card never speaks in the booking voice.
             $script:sb2f3.IsLitigationHold = $true
             $script:sb2f3.SPTotal = 25
             $r = @(Invoke-Scenarios -Scenarios @($script:sb2s265) -Context $script:sb2f3 -TenantContext (New-TestTenantContext) | Where-Object { $_.Tag -eq 'F3_TO_F1' })
@@ -63808,23 +63813,19 @@ Describe 'Signal-sweep Batch 2 -- money-safety same-figure guards (SIG-03/04/10/
             $r[0].Text | Should -Not -Match 'shown for comparison only'
         }
 
-        It 'an unmeasured mailbox size is NAMED, never silently bypassed (PR #222 F5)' {
-            # RC2 contract, 081:187's exact predicate: null size WITH the MailboxUsage
-            # missing-data token = the report failed for this user -> the content question
-            # is open, named, and demotes (figure kept per owner ruling 1); null WITHOUT
-            # the token = measured-absent -> silent, today's card.
+        It 'an unread mailbox size is NAMED and holds the downgrade, with or without the missing-data token' {
+            # The stored size comes from the mailbox usage row only. Without the row it was not read, whatever the token says
+            # (owner, 2026-12-14: an unread size holds).
             $script:sb2f3.MailboxSizeMB = $null
-            $script:sb2f3.MissingDataSources = [string[]]@('MailboxUsage')
-            $r = @(Invoke-Scenarios -Scenarios @($script:sb2s265) -Context $script:sb2f3 -TenantContext (New-TestTenantContext) | Where-Object { $_.Tag -eq 'F3_TO_F1' })
-            $r.Count | Should -Be 1
-            $r[0].Text | Should -Match 'stored content size was not collected on this run'
-            $r[0].Confidence | Should -Be 'Review'
-            $r[0].Savings | Should -Be ([math]::Round(((Get-SkuMonthlyPrice 'SPE_F1') - (Get-SkuMonthlyPrice 'M365_F1')) * 12, 2))
-            # Control: same null size, token absent -> measured-absent, no note, Medium.
-            $script:sb2f3.MissingDataSources = [string[]]@()
-            $r2 = @(Invoke-Scenarios -Scenarios @($script:sb2s265) -Context $script:sb2f3 -TenantContext (New-TestTenantContext) | Where-Object { $_.Tag -eq 'F3_TO_F1' })
-            $r2[0].Text | Should -Not -Match 'stored content size was not collected'
-            $r2[0].Confidence | Should -Be 'Medium'
+            $script:sb2f3.Mailbox = $null
+            foreach ($missing in @(@('MailboxUsage'), @())) {
+                $script:sb2f3.MissingDataSources = [string[]]$missing
+                $r = @(Invoke-Scenarios -Scenarios @($script:sb2s265) -Context $script:sb2f3 -TenantContext (New-TestTenantContext) | Where-Object { $_.Tag -eq 'F3_TO_F1' })
+                $r.Count | Should -Be 1
+                $r[0].Text.Contains('The stored mail size was not read.') | Should -BeTrue -Because $r[0].Text
+                $r[0].Confidence | Should -Be 'Review'
+                $r[0].Savings | Should -Be 0
+            }
         }
     }
 
@@ -74232,7 +74233,7 @@ Describe 'Same-seat sweep 2026-09-03 -- 125-GuestReview owns the licensed guest,
     ) {
         $consumer = Get-SsgScen $Def
         $tenant = New-SsgTenant -Business:$Biz
-        $mkCtx = { New-SsgCtx -Skus $Skus -Active:$Active }
+        $mkCtx = { $c = New-SsgCtx -Skus $Skus -Active:$Active; if ($Def -eq 'F3_TO_F1') { Set-IdleMailboxFacts $c }; $c }
 
         # (a) non-vacuity.
         $alone = @(@(Invoke-Scenarios -Scenarios @($consumer) -Context (& $mkCtx) -TenantContext $tenant) | Where-Object { $_.Tag -eq $Rec })
@@ -75591,6 +75592,8 @@ Describe 'Same-seat sweep 2026-09-03 -- THE MATRIX GUARD: no removal claim co-fi
                     $ctx.PbiRole = 'None'; $ctx.PbiEventCount = 0
                 }
             }
+            # Card 265 reads measured rows (owner, 2026-12-14): an F3 seat with no mail carries them.
+            if (@($Skus | Where-Object { $_ -match '^(SPE_F1|DESKLESSPACK|Microsoft_365_F3|Office_365_F3)' }).Count -gt 0 -and -not $ctx.EmailTotal) { Set-IdleMailboxFacts $ctx }
             return $ctx
         }
     }

@@ -252,7 +252,10 @@ BeforeDiscovery {
         @{ Def = 'AUDIO_CONF_SHELFWARE'; Tag = 'AUDIO_CONF_SHELFWARE';  Shape = 'exForwardArchiveWarning'; Stack = @('SPE_E5'); Family = 'Enterprise'; Pstn = $true; Fig = 0; NoInternalControl = $true }
         @{ Def = 'E3_TO_E1';             Tag = 'E3_TO_E1';              Shape = 'exForwardEmailOnly';      Stack = @('SPE_E3'); Family = 'Enterprise'; Pstn = $false; Fig = 371.64 }
         @{ Def = 'BIZ_PREMIUM_WASTE';    Tag = 'BIZ_PREMIUM_WASTE';     Shape = 'exForwardArchiveWarning'; Stack = @('SPB'); Family = 'Enterprise'; Pstn = $false; Fig = 76.32 }
-        @{ Def = 'F3_TO_F1';             Tag = 'F3_TO_F1';              Shape = 'gMbxBigFwd';              Stack = @('DESKLESSPACK'); Family = 'Enterprise'; Pstn = $false; Fig = 11.40 }
+        # Card 265 keeps the mailbox of a forwarding account on a standalone plan (owner, 2026-12-14), so the F3 downgrade books only beside one that can hold it.
+        # A member with Teams use: beside the plan, the guest review or the no-activity card would take the account first.
+        @{ Def = 'F3_TO_F1';             Tag = 'F3_TO_F1';              Shape = 'gMbxBigFwd';              Stack = @('DESKLESSPACK', 'EXCHANGESTANDARD'); Family = 'Enterprise'; Pstn = $false; Fig = 11.40
+            Override = @{ IsGuest = $false; TeamsChatMsg = 5; HasAnyActivity = $true; MailboxSizeMB = 1; Mailbox = [pscustomobject]@{ 'Storage Used (Byte)' = '1048576' } } }
         @{ Def = 'EXO_SHELFWARE';        Tag = 'EXO_SHELFWARE';         Shape = 'gMbxBigFwd';              Stack = @('EXCHANGESTANDARD'); Family = 'Enterprise'; Pstn = $false; Fig = 42.00 }
         @{ Def = 'BUNDLE_OPPORTUNITY';   Tag = 'BUNDLE_OPPORTUNITY';    Shape = 'exForwardArchiveWarning'; Stack = @('EXCHANGESTANDARD', 'O365_BUSINESS'); Family = 'Business'; Pstn = $false; Fig = 27.72 }
     )

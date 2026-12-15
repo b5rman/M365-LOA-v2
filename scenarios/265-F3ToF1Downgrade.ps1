@@ -1,4 +1,4 @@
-# 265-F3ToF1Downgrade.ps1 - F3 user with zero email + zero OneDrive -> F1 candidate
+# 265-F3ToF1Downgrade.ps1 - F3 user with no email or OneDrive activity -> F1 candidate, held where the mailbox may still be needed
 # Matrix: F3 = Exchange Kiosk (2GB) + OneDrive Kiosk (2GB); F1 = Calendar-only + OneDrive Kiosk (2GB, same as F3)
 @{
     Tag = 'F3_TO_F1'; Category = 'F3 to F1 Review'; Tier = 2; Confidence = 'Medium'; Priority = 265
@@ -95,17 +95,26 @@
         $f1Name = Resolve-SkuFriendlyName $f1Sku
         $rpDays = if ($tenant -and $tenant.ContainsKey('ReportPeriod')) { $tenant.ReportPeriod -replace '\D','' } else { '90' }
 
-        # Owner ruling 2026-12-14: a guest whose review is held over the Exchange DLP right keeps a mailbox. F1 has no mailbox
-        # entitlement, so the downgrade stands only where another Exchange Online license is shown to keep one and a license
-        # carrying the DLP right stays. Both are named in ReliedUponSkus; 275 and 278 do not take a relied mailbox license. A guest review at
-        # EUR 0 for any other reason carries no marker and changes nothing here.
-        $relied265 = @()
+        # Owner decision 2026-12-14: F1 gives no right to use a mailbox, and zero email activity does not show that one can go. Where removing F3
+        # would leave no mailbox shown to be independent, any one reason from Get-LoaMailboxNeed holds the downgrade. A guest whose review is held
+        # over the Exchange DLP right keeps a mailbox too (owner ruling of the same day). A guest review at EUR 0 for any other reason carries no
+        # marker and changes nothing here.
+        $need265 = Get-LoaMailboxNeed -Ctx $ctx -Tenant $tenant
+        $dlpHeldGuest265 = $priorResults.ContainsKey('GUEST_REVIEW') -and
+            @($priorResults['GUEST_REVIEW'] | Where-Object { $_.Metadata -and $_.Metadata.ContainsKey('ExchangeDlpBlockedSkus') }).Count -gt 0
+        $mailboxNeeded265 = $dlpHeldGuest265 -or $need265.Reasons.Count -gt 0
+        $activity265 = if ($need265.EmailMeasuredZero) { "shows zero email activity and zero OneDrive usage in the last $rpDays days." }
+                       else { "shows zero OneDrive usage in the last $rpDays days, and its email activity was not measured." }
+        # Printed wherever the change would remove the last mailbox entitlement (owner decision 2026-12-14: delegates are not collected).
+        $manualNote265 = " Before switching to F1, verify that this mailbox is no longer required, that no delegates or forwarding rules depend on it, and that the user does not require access to shared mailboxes."
         # The hold note where the downgrade's own disclosure does not fit: it speaks of removing the license.
         $holdWords265 = Get-LoaHoldWording -Ctx $ctx
         $stayHoldNote265 = if ($holdWords265) { " CAUTION: this mailbox $($holdWords265.Predicate) -- confirm with the records owner that a license that stays covers it before changing the plan." } else { '' }
-        $dlpHeldGuest265 = $priorResults.ContainsKey('GUEST_REVIEW') -and
-            @($priorResults['GUEST_REVIEW'] | Where-Object { $_.Metadata -and $_.Metadata.ContainsKey('ExchangeDlpBlockedSkus') }).Count -gt 0
-        if ($dlpHeldGuest265) {
+
+        # A mailbox that is still needed stays on a standalone Exchange Online plan: one this account holds with the mailbox switched on, that no
+        # earlier card takes, on a user mailbox whose stored mail and archive it can hold. A suite that stays does not count.
+        $relied265 = @()
+        if ($mailboxNeeded265) {
             # Licenses an earlier booked card already takes. LEGACY_SERVICE names none, so a booked one takes any Exchange plan.
             # Assigned before use: the helper returns the set behind a unary comma.
             $claimed265 = Get-PriorClaimedSkus -PriorResults $priorResults
@@ -116,31 +125,27 @@
                 # Asked of the one license, so a switched-off mailbox plan on it does not count.
                 $mailbox265 = @('EXCHANGESTANDARD', 'EXCHANGEENTERPRISE') | Where-Object {
                     $_ -in $ctx.SkuList -and $_ -notin $claimed265 -and
-                    (Get-LoaExchangeMailboxRight -Ctx ([pscustomobject]@{ SkuList = @($_); UPN = $ctx.UPN }) -Tenant $tenant) -eq 'Entitled'
+                    (Get-LoaExchangeMailboxRight -Ctx ([pscustomobject]@{ SkuList = @($_); UPN = $ctx.UPN }) -Tenant $tenant) -eq 'Entitled' -and
+                    (Test-LoaPlanHoldsMailbox -Ctx $ctx -Tenant $tenant -Sku $_)
                 } | Select-Object -First 1
             }
-            # A license that stays is relied on only with all its plans switched on, the rule the DLP gate holds its survivors
-            # to; without both switched-off-plan maps none can be shown. A license in no catalogue table is taken to carry the
-            # right when it is removed; here it must not be relied on.
+            # For the guest, a license carrying the DLP right stays too. It is relied on only with all its plans switched on, the rule the DLP gate
+            # holds its survivors to; without both switched-off-plan maps none can be shown. A license in no catalogue table is taken to carry
+            # the right when it is removed; here it must not be relied on.
             $carriers265 = @()
-            if ($tenant['UserDisabledPlansMap'] -is [System.Collections.IDictionary] -and $tenant['UserLicenseOffTokensMap'] -is [System.Collections.IDictionary]) {
+            if ($dlpHeldGuest265 -and $tenant['UserDisabledPlansMap'] -is [System.Collections.IDictionary] -and $tenant['UserLicenseOffTokensMap'] -is [System.Collections.IDictionary]) {
                 $off265 = Get-LoaUserLicenseOffEntry -Ctx $ctx -Tenant $tenant
                 $carriers265 = @($ctx.SkuList | Where-Object {
                     $_ -ne $userF3 -and $_ -notin $claimed265 -and -not ($off265 -and $off265.Contains($_)) -and
                     (Test-SkuInCatalogue -Sku $_ -SkuData $tenant.SkuData) -and (Test-LoaHoldsExchangeDlpRight -Skus @($_) -Tenant $tenant)
                 })
             }
-            if (-not $mailbox265 -or $carriers265.Count -eq 0) {
-                $rec = [Recommendation]::new()
-                $rec.Text = "Holds $f3Name ($([char]0x20AC)$($f3Price.ToString('N2', [cultureinfo]::InvariantCulture))/mo) but shows zero email activity and zero OneDrive usage in the last $rpDays days. This account's guest review is held over the Exchange data loss prevention right, and $f1Name provides no mailbox entitlement. Moving to it is not proposed and no saving is booked. Confirm which mailbox license the account keeps before changing the plan.$stayHoldNote265"
-                $rec.Savings = 0; $rec.Confidence = 'Review'; $rec.Tier = 2
-                $rec.Metadata['RemediationIneligible'] = $true
-                $rec.Metadata['ExchangeDlpBlockedSkus'] = [string[]]@($userF3)
-                return $rec
+            if ($mailbox265 -and (-not $dlpHeldGuest265 -or $carriers265.Count -gt 0)) {
+                # Where the mailbox license carries the right itself, nothing else is relied on.
+                $relied265 = @(if (-not $dlpHeldGuest265 -or $carriers265 -contains $mailbox265) { $mailbox265 } else { @($mailbox265) + $carriers265 })
             }
-            # Where the mailbox license carries the right itself, nothing else is relied on.
-            $relied265 = @(if ($carriers265 -contains $mailbox265) { $mailbox265 } else { @($mailbox265) + $carriers265 })
         }
+        $mailboxStays265 = $relied265.Count -gt 0
 
         # BF-020: Windows 365 Enterprise (Cloud PC) requires Intune + Entra ID P1 + Windows
         # 10/11 Enterprise (150-CloudPcUtilization.ps1:52-71). This scenario is blocked on a
@@ -197,13 +202,51 @@
         if ($f3CpcBlocks) {
             $f3CpcBlocks = -not (Get-CpcPrereqSurvivors -SkuList $ctx.SkuList -RemovedSku $userF3 -SkuData $tenant.SkuData).Windows
         }
+
+        if ($mailboxNeeded265 -and -not $mailboxStays265) {
+            $why265 = @{
+                ExoUnread       = 'Exchange Online mailbox data is not available for this account, so hold status and mailbox use could not be checked -- confirm no hold or retention policy applies.'
+                EmailUnmeasured = 'The email activity report gives no measured zero for this account.'
+                Forwarding      = 'Mail is forwarded to another address.'
+                Archive         = 'An archive mailbox is active.'
+                StoredMail      = 'The mailbox stores more than 100 MB of mail.'
+                SizeUnread      = 'The stored mail size was not read.'
+                BasicProtocols  = 'The account uses POP3, IMAP or SMTP.'
+                ProtocolsUnread = 'The email app usage report was not available.'
+                ServiceAccount  = 'The account name points to a service account.'
+            }
+            $reasonText265 = -join @($need265.Reasons | ForEach-Object { " $($why265[$_])" })
+            if ($dlpHeldGuest265) { $reasonText265 += " This account's guest review is held over the Exchange data loss prevention right." }
+            $cpcClause265 = if ($f3CpcBlocks) { " $cpcProductName265 on this account also depends on $f3Name for its Windows 10/11 Enterprise entitlement." } else { '' }
+            $rec = [Recommendation]::new()
+            $rec.Text = "Holds $f3Name ($([char]0x20AC)$($f3Price.ToString('N2', [cultureinfo]::InvariantCulture))/mo) but $activity265 The mailbox may still be needed.$reasonText265 No other license on this account is shown to keep the mailbox. $f1Name provides no mailbox entitlement. Moving to it is not proposed and no saving is booked.$cpcClause265$stayHoldNote265$manualNote265"
+            $rec.Savings = 0; $rec.Confidence = 'Review'; $rec.Tier = 2
+            $rec.Metadata['RemediationIneligible'] = $true
+            if ($dlpHeldGuest265) { $rec.Metadata['ExchangeDlpBlockedSkus'] = [string[]]@($userF3) }
+            # 275 and 278 leave these plans alone.
+            $heldPlans265 = @($ctx.SkuList | Where-Object { $_ -in 'EXCHANGESTANDARD', 'EXCHANGEENTERPRISE' })
+            if ($heldPlans265.Count -gt 0) { $rec.Metadata['MailboxHeldSkus'] = [string[]]$heldPlans265 }
+            return $rec
+        }
+
+        # Where the mailbox stays on a relied license, the card says which and asks no manual check.
+        $keepNote265 = if ($relied265.Count -eq 1 -and $dlpHeldGuest265) {
+            " The mailbox and the Exchange data loss prevention right stay on $(Resolve-SkuFriendlyName $relied265[0]): keep that license."
+        } elseif ($relied265.Count -eq 1) {
+            " Email stays on $(Resolve-SkuFriendlyName $relied265[0]): keep that license."
+        } elseif ($relied265.Count -gt 1) {
+            $carrierNames265 = @($relied265 | Select-Object -Skip 1 | ForEach-Object { Resolve-SkuFriendlyName $_ }) -join ' and '
+            " The mailbox stays on $(Resolve-SkuFriendlyName $relied265[0]) and the Exchange data loss prevention right on ${carrierNames265}: keep these licenses."
+        } else { '' }
+        if ($mailboxStays265 -or -not $need265.HasMailbox) { $manualNote265 = '' }
         if ($f3CpcBlocks) {
             $rec = [Recommendation]::new()
             # PR S6 (assessment-text plan, Task 7): 41-word blocker run-on, split at the same
             # boundary as its 255/256 twins. 265 deliberately bars on the WINDOWS leg only
             # (its F1 target retains Intune and Entra), which is why this sentence names one
             # prerequisite where the twins name up to three -- do not unify them.
-            $rec.Text = "Holds $f3Name ($([char]0x20AC)$($f3Price.ToString('N2', [cultureinfo]::InvariantCulture))/mo) but shows zero email activity and zero OneDrive usage in the last $rpDays days. This account also holds $cpcProductName265, and $f3Name includes the Windows 10/11 Enterprise entitlement that is one of its prerequisites. $f1Name does not, so acting on this downgrade would break the Cloud PC assignment. Review whether the Cloud PC is still required, or whether Windows 10/11 Enterprise would be sourced separately. If the Cloud PC dependency is ruled out, the downgrade would free approximately $([char]0x20AC)$($annualSave.ToString('N2', [cultureinfo]::InvariantCulture))/yr."
+            if ($mailboxStays265) { $rec.Metadata['ReliedUponSkus'] = [string[]]$relied265 }
+            $rec.Text = "Holds $f3Name ($([char]0x20AC)$($f3Price.ToString('N2', [cultureinfo]::InvariantCulture))/mo) but $activity265 This account also holds $cpcProductName265, and $f3Name includes the Windows 10/11 Enterprise entitlement that is one of its prerequisites. $f1Name does not, so acting on this downgrade would break the Cloud PC assignment. Review whether the Cloud PC is still required, or whether Windows 10/11 Enterprise would be sourced separately. If the Cloud PC dependency is ruled out, the downgrade would free approximately $([char]0x20AC)$($annualSave.ToString('N2', [cultureinfo]::InvariantCulture))/yr.$keepNote265$manualNote265"
             $rec.Savings = 0
             $rec.Confidence = 'Review'
             $rec.Tier = 2
@@ -226,7 +269,7 @@
         if ($ctx.TeamsMeetingsOrganized -gt 0) { [void]$f3ActivityParts.Add("$(Get-LoaCountPhrase -Count $ctx.TeamsMeetingsOrganized -Singular 'Teams meeting organized' -Plural 'Teams meetings organized')") }
         $f3ActivityNote = if ($f3ActivityParts.Count -gt 0) {
             " Other activity: $($f3ActivityParts -join ', ')."
-        } elseif (-not $ctx.HasAnyActivity -and $ctx.SPTotal -eq 0) {
+        } elseif ($need265.EmailMeasuredZero -and -not $ctx.HasAnyActivity -and $ctx.SPTotal -eq 0) {
             # SPTotal guard: HasAnyActivity derives from the counters in production, but a
             # stale/inconsistent context must never render "No activity detected" next to
             # the SharePoint hedge sentence below (self-review 2026-07-10).
@@ -241,34 +284,14 @@
         # RC1 ord 87: the hedged branch also books Savings=0 -- the money column must not
         # carry a delta the prose itself says is unconfirmed; the figure stays visible in
         # the hedge sentence as advisory context (both-options).
-        # SIG-11 (signal sweep 2026-08-28): this card proposes a swap to a CALENDAR-ONLY
-        # target -- it removes the mailbox entitlement -- yet consulted none of the
-        # hold/archive/content signals its sibling 275 guards the identical action with
-        # (275:11 hold return, 275:142 Test-ExoDataVerified hedge). Three legs. Escalation
-        # ruling 3 (owner, 2026-08-29) settled the escalated zeroing question ONE leg at a
-        # time: the CONFIRMED-HOLD leg (leg 1's IsLitigationHold-true state) zeroes -- see
-        # $holdBlocks265 below -- while legs 2 and 3 (and leg 3's size-unmeasured RC2
-        # sibling, CodeRabbit PR #222 finding 5) stay figure-preserving, byte-identical:
-        #   1. Hold / EXO-unverified / cross-premises archive -- Get-HoldDisclosure, the
-        #      canonical single source (030/040/050/155/205's): confirmed hold -> CAUTION,
-        #      unverified-with-mailbox-evidence -> cause-neutral NOTE (F3 grants a mailbox,
-        #      so Test-HasMailboxEvidence's entitlement leg fires even at zero counters),
-        #      no-cloud-mailbox -> suppressed (nothing at risk).
-        #   2. Active archive (HasArchiveMailbox is usage-report-sourced, reliable on
-        #      -SkipEXO too) -- F1 has no mailbox or archive entitlement at all.
-        #   3. Measured stored content above the 100 MB content-worth-keeping bar
-        #      (040-Dormant's SHARED_MBX_CANDIDATE bar) -- zero ACTIVITY does not mean an
-        #      empty mailbox, and the entitlement removal puts stored mail on Microsoft's
-        #      unlicensed-mailbox lifecycle. [object] int-or-empty trap: read via the
-        #      IsNullOrWhiteSpace idiom (215:50), never `-ne ''`.
-        # On legs 2 and 3 the savings stay booked: the zero-activity premise is
-        # Graph-measured and independent of EXO (275's DR-002 posture), and an archive or
-        # stored content is a retention question that can be settled while the swap stays
-        # available. A confirmed hold is not: the hold REQUIRES the mailbox entitlement F1
-        # does not carry, so the swap is blocked outright until the hold is released --
-        # which is why ruling 3 zeroes that leg alongside $hasCollabActivity's
-        # contradicting-evidence zero (RC1 ord 87), each in the zero-fork conditional
-        # voice, never the booking voice at 0 (PR #175 contract).
+        # SIG-11 (signal sweep 2026-08-28): this card proposes a swap to a CALENDAR-ONLY target -- it removes the mailbox
+        # entitlement. Since the owner decision of 2026-12-14 an unread sweep, an archive, stored mail above 100 MB and an
+        # unread size are reasons of their own (Get-LoaMailboxNeed, above): without a plan that keeps the mailbox the card
+        # was already held there. Here the mailbox is measured and unused, or stays on a relied license.
+        # A CONFIRMED litigation hold still zeroes (escalation ruling 3, 2026-08-29; $holdBlocks265 below): the hold requires
+        # the mailbox entitlement F1 does not carry, so the swap is blocked until the hold is released. Like the
+        # contradicting-evidence zero (RC1 ord 87) it speaks in the conditional voice, never the booking voice at 0
+        # (PR #175 contract).
         $f1HoldInfo = Get-HoldDisclosure -Ctx $ctx -Tenant $tenant
         $f1RiskNote = if ($relied265.Count -gt 0) { $stayHoldNote265 } else { "$($f1HoldInfo.Suffix)" }
         $f1RiskDemote = [bool]$f1HoldInfo.Demote
@@ -294,42 +317,20 @@
         # suffix-non-empty form is used because it names the actual reason the sentence
         # exists.
         # Where the mailbox stays on a relied license (above), no note may speak of removing its entitlement or content.
-        $mailboxStays265 = $relied265.Count -gt 0
         if (-not $mailboxStays265 -and -not [string]::IsNullOrWhiteSpace($f1HoldInfo.Suffix)) {
             $f1RiskNote += " The action considered here is a plan downgrade rather than a license removal, but $f1Name carries no Exchange mailbox entitlement, so resolve the mailbox and hold question before switching plans."
         }
-        if ($ctx.HasArchiveMailbox -or $ctx.ArchiveStatus -eq 'Active') {
-            # BF-092 rule: the target's customer-facing name follows the resolved $f1Sku.
-            $f1RiskNote += if ($mailboxStays265) {
-                " NOTE: an archive mailbox is provisioned for this account -- confirm a license that stays covers it."
-            } else {
-                " NOTE: an archive mailbox is provisioned for this account, and $f1Name includes no mailbox or archive entitlement -- confirm the archive is no longer required before downgrading."
-            }
-            $f1RiskDemote = $true
-        }
-        if (-not $mailboxStays265 -and -not [string]::IsNullOrWhiteSpace([string]$ctx.MailboxSizeMB) -and [decimal]$ctx.MailboxSizeMB -gt 100) {
-            $f1RiskNote += " NOTE: the mailbox holds $([int][decimal]$ctx.MailboxSizeMB) MB of stored content despite the inactive window -- confirm it does not need to be retained or migrated before the mailbox entitlement is removed."
-            $f1RiskDemote = $true
-        }
-        elseif (-not $mailboxStays265 -and [string]::IsNullOrWhiteSpace([string]$ctx.MailboxSizeMB) -and (@($ctx.MissingDataSources) -contains 'MailboxUsage')) {
-            # CodeRabbit PR #222 finding 5, the verified half: an UNMEASURED size used to
-            # bypass the content check silently. RC2 contract (081:187's exact predicate):
-            # null size WITH the MailboxUsage token = the report failed for this user, so
-            # the content question is open and must be NAMED; null WITHOUT the token =
-            # measured-absent (no mailbox row because there is nothing there) and stays
-            # silent. Text-only + Review -- the zero-activity premise is Graph-measured
-            # and independent of this report, so the figure stays booked (ruling 1).
-            $f1RiskNote += " NOTE: the mailbox's stored content size was not collected on this run -- confirm the mailbox holds nothing that needs retention before the mailbox entitlement is removed."
+        # An archive, stored mail above 100 MB and an unread size are reasons of their own (above), so only a relied card can still carry an archive.
+        if ($mailboxStays265 -and ($ctx.HasArchiveMailbox -or $ctx.ArchiveStatus -eq 'Active')) {
+            $f1RiskNote += " NOTE: an archive mailbox is provisioned for this account -- confirm a license that stays covers it."
             $f1RiskDemote = $true
         }
 
         $hasCollabActivity = $ctx.SPTotal -gt 0
         # Escalation ruling 3 (owner, 2026-08-29): a CONFIRMED litigation hold zeroes.
         # Keyed on ctx.IsLitigationHold DIRECTLY, positives-only -- true is only ever set
-        # from real EXO sweep data, so a -SkipEXO/unverified run (where Get-HoldDisclosure
-        # renders the cause-neutral NOTE instead of the CAUTION) keeps its booked figure,
-        # and false keeps every arm byte-identical. Confidence needs no new term: a
-        # confirmed hold already sets $f1RiskDemote through the CAUTION suffix.
+        # from real EXO sweep data; a -SkipEXO/unverified run was held above (ExoUnread).
+        # Confidence needs no new term: a confirmed hold already demotes through Get-HoldDisclosure.
         $holdBlocks265 = [bool]$ctx.IsLitigationHold
         # Audit-log PR 2 (spec 6.3, owner decision D2, 2026-10-22). F1 carries no Power Apps and no Power Automate for Microsoft 365, and F1 is this
         # scenario's ONLY target, so unlike 080 and 081 (which fall back to F3 for the same evidence) there is nothing to fall back to. The source,
@@ -369,11 +370,11 @@
         # because D1 (owner, 2026-10-24) decided the question this comment used to file: a confirmed agent AUTHORING event keeps the seat off F1 while
         # the source's Copilot Studio for Teams plan is live, and agent or Copilot CHAT never does (owner decision 2026-10-23).
         if ($auditHumanUse265 -and $f3ActivityParts.Count -eq 0) { $f3ActivityNote = '' }
-        # A positive reading demotes to Review whatever the risk legs say: the card books nothing and asks for a decision. So does a confirmed agent authoring event that blocks F1 (D1).
+        # A positive reading demotes to Review whatever the risk notes say: the card books nothing and asks for a decision. So does a confirmed agent authoring event that blocks F1 (D1).
         $confidence = if ($hasCollabActivity -or $f1RiskDemote -or $ppPositive265 -or $authoringBlocks265) { 'Review' } else { 'Medium' }
         # $hasCollabActivity zeroes (RC1 ord 87, contradicting evidence) and so does the
-        # confirmed hold (ruling 3); the archive, stored-content and size-unmeasured legs
-        # demote and disclose at the SAME booked figure, they never zero. A CONFIRMED Power Apps launch or flow
+        # confirmed hold (ruling 3); the archive note on a relied card demotes and discloses
+        # at the SAME booked figure, it never zeroes. A CONFIRMED Power Apps launch or flow
         # authoring event zeroes too (audit-log PR 2): the target lacks what that use needs. So does a confirmed agent authoring event while the source's Copilot Studio for Teams plan is
         # live (PR 3, D1, above): F1 lacks that plan.
         $bookedSavings = if ($hasCollabActivity -or $holdBlocks265 -or $ppPositive265 -or $authoringBlocks265) { [decimal]0 } else { $annualSave }
@@ -441,17 +442,11 @@
             "Potential annual savings: $([char]0x20AC)$($annualSave.ToString('N2', [cultureinfo]::InvariantCulture))"
         }
 
-        $keepNote265 = if ($relied265.Count -eq 1) {
-            " The mailbox and the Exchange data loss prevention right stay on $(Resolve-SkuFriendlyName $relied265[0]): keep that license."
-        } elseif ($relied265.Count -gt 1) {
-            $carrierNames265 = @($relied265 | Select-Object -Skip 1 | ForEach-Object { Resolve-SkuFriendlyName $_ }) -join ' and '
-            " The mailbox stays on $(Resolve-SkuFriendlyName $relied265[0]) and the Exchange data loss prevention right on ${carrierNames265}: keep these licenses."
-        } else { '' }
         $emailClause265 = if ($mailboxStays265) { '' } else { ' if email is not needed' }
 
         $rec = [Recommendation]::new()
         if ($relied265.Count -gt 0) { $rec.Metadata['ReliedUponSkus'] = [string[]]$relied265 }
-        $rec.Text = "Holds $f3Name ($([char]0x20AC)$($f3Price.ToString('N2', [cultureinfo]::InvariantCulture))/mo) which includes Exchange Kiosk (2 GB email) and OneDrive Kiosk (2 GB), but shows zero email activity and zero OneDrive usage in the last $rpDays days.$f3ActivityNote $f1Name provides calendar-only Exchange access without email (OneDrive stays at the same 2 GB Kiosk allowance as F3) at a lower cost -- a downgrade may be worth considering$emailClause265.$downgradeImpactNote$f1RiskNote$keepNote265 $closingSentence"
+        $rec.Text = "Holds $f3Name ($([char]0x20AC)$($f3Price.ToString('N2', [cultureinfo]::InvariantCulture))/mo) which includes Exchange Kiosk (2 GB email) and OneDrive Kiosk (2 GB), but $activity265$f3ActivityNote $f1Name provides calendar-only Exchange access without email (OneDrive stays at the same 2 GB Kiosk allowance as F3) at a lower cost -- a downgrade may be worth considering$emailClause265.$downgradeImpactNote$f1RiskNote$keepNote265$manualNote265 $closingSentence"
         $rec.Savings = $bookedSavings; $rec.Confidence = $confidence; $rec.Tier = 2
         return $rec
     }

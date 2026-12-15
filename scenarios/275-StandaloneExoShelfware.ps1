@@ -243,20 +243,28 @@
         # Audit finding 37: removing a standalone Plan 2 removes its Purview DLP right. A standalone
         # Plan 1 carries none, so the gate is asked about Plan 2 alone. A blocked card is Tier 2:
         # a Tier-1 zero would be read as unset and booked at the whole account cost.
-        # Owner ruling 2026-12-14: 265 runs first. Where it relies on this license to keep a guest's mailbox, or holds the
-        # frontline downgrade over the same open DLP question, a second card does not take the license away.
+        # Owner rulings 2026-12-14: 265 runs first. Where it keeps the mailbox on this license (ReliedUponSkus), holds the downgrade because the
+        # mailbox may still be needed (MailboxHeldSkus), or holds it over the open DLP question of a guest, a second card does not take the license.
         $frontline275 = @(if ($priorResults.ContainsKey('F3_TO_F1')) {
             $priorResults['F3_TO_F1'] | Where-Object { $_.Metadata -and (
                 $_.Metadata.ContainsKey('ExchangeDlpBlockedSkus') -or
-                ($_.Metadata.ContainsKey('ReliedUponSkus') -and @($_.Metadata['ReliedUponSkus']) -contains $userExo)) }
+                ($_.Metadata.ContainsKey('ReliedUponSkus') -and @($_.Metadata['ReliedUponSkus']) -contains $userExo) -or
+                ($_.Metadata.ContainsKey('MailboxHeldSkus') -and @($_.Metadata['MailboxHeldSkus']) -contains $userExo)) }
         })
         if ($frontline275.Count -gt 0) {
             $archive275 = if ($archiveRetentionRequired) { " An active archive mailbox also depends on licensed archive coverage." } else { "" }
+            $days275 = if ($tenant -and $tenant.ContainsKey('ReportPeriod')) { $tenant.ReportPeriod -replace '\D','' } else { '90' }
+            # The counters read 0 for an account with no report row too, so the zero is claimed only where the row measured it.
+            $email275 = if ((Get-LoaMailboxNeed -Ctx $ctx -Tenant $tenant).EmailMeasuredZero) { "with zero email activity (no sends, receives, or reads) in the last $days275 days." }
+                        else { "whose email activity was not measured in the last $days275 days." }
+            $guestDlp275 = @($frontline275 | Where-Object { $_.Metadata.ContainsKey('ExchangeDlpBlockedSkus') }).Count -gt 0
+            $why275 = if ($guestDlp275) { "This account's guest review is held over the Exchange data loss prevention right, and the Frontline F1 plan provides no mailbox entitlement." }
+                      else { "The account's mailbox may still be needed, and the Frontline F1 plan provides no mailbox entitlement." }
             $rec = [Recommendation]::new()
-            $rec.Text = "Standalone $exoName with zero email activity (no sends, receives, or reads) in the last $(if ($tenant -and $tenant.ContainsKey('ReportPeriod')) { $tenant.ReportPeriod -replace '\D','' } else { '90' }) days. This account's guest review is held over the Exchange data loss prevention right, and the Frontline F1 plan provides no mailbox entitlement. Removing this license is not proposed and no saving is booked.$archive275"
+            $rec.Text = "Standalone $exoName $email275 $why275 Removing this license is not proposed and no saving is booked.$archive275"
             $rec.Savings = 0; $rec.Confidence = 'Review'; $rec.Tier = 2
             $rec.Metadata['RemediationIneligible'] = $true
-            $rec.Metadata['ExchangeDlpBlockedSkus'] = [string[]]@($userExo)
+            if ($guestDlp275) { $rec.Metadata['ExchangeDlpBlockedSkus'] = [string[]]@($userExo) }
             return $rec
         }
 

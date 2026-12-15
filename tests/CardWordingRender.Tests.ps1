@@ -842,7 +842,9 @@ BeforeAll {
         $c.MailboxSizeMB = 1
         $c.UsesWeb = $true; $c.M365App = [PSCustomObject]@{ 'User Principal Name' = $script:cwUpn }; $c.HasAnyActivity = $true
         $c.EmailTotal = 0; $c.EmailRead = $MailReads; $c.ODTotal = 0; $c.SPTotal = 0
-        $c.Email = [PSCustomObject]@{ 'User Principal Name' = $script:cwUpn }; $c.OneDrive = [PSCustomObject]@{ 'User Principal Name' = $script:cwUpn }
+        # Card 265 reads a measured zero and the stored mail size before it moves a mailbox to F1 (owner, 2026-12-14).
+        $c.Email = [PSCustomObject]@{ 'User Principal Name' = $script:cwUpn; 'Send Count' = '0'; 'Receive Count' = '0'; 'Read Count' = "$MailReads" }; $c.OneDrive = [PSCustomObject]@{ 'User Principal Name' = $script:cwUpn }
+        $c.Mailbox = [PSCustomObject]@{ 'User Principal Name' = $script:cwUpn; 'Storage Used (Byte)' = '1048576' }
         if ($MdoScope) { $c.MdoCoverageNonBuiltIn = $true; $c.MdoPolicyCoverage = 'Standard Preset' }
         return $c
     }

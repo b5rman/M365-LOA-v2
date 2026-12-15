@@ -298,7 +298,9 @@ BeforeAll {
         $seat.EmailRead = $MailReads
         $seat.ODTotal = 0
         $seat.SPTotal = 0
-        $seat.Email = [pscustomobject]@{ 'User Principal Name' = $script:ksUpn }
+        # Card 265 reads a measured zero and the stored mail size before it moves a mailbox to F1 (owner, 2026-12-14).
+        $seat.Email = [pscustomobject]@{ 'User Principal Name' = $script:ksUpn; 'Send Count' = '0'; 'Receive Count' = '0'; 'Read Count' = "$MailReads" }
+        $seat.Mailbox = [pscustomobject]@{ 'User Principal Name' = $script:ksUpn; 'Storage Used (Byte)' = '1048576' }
         $seat.OneDrive = [pscustomobject]@{ 'User Principal Name' = $script:ksUpn }
         return $seat
     }
@@ -3155,14 +3157,14 @@ Describe 'Task 6 -- 265 books nothing on a confirmed Power Apps launch or flow a
         $card.Text.EndsWith((Get-KsF3PositiveClosing '3 Power Apps launches observed in the last 90 days' $money), [StringComparison]::Ordinal) | Should -BeTrue
     }
 
-    It 'the risk legs stay beside a confirmed launch: an unverified-hold NOTE and its corrective sentence precede the audit-log sentences, at Review and Savings 0' {
+    It 'an unread mailbox holds the downgrade before the audit-log legs: a confirmed launch adds nothing to the held card' {
         $master = Get-KsF1Card (Get-KsNaRun (New-KsF1Seat -Skus $script:ksF3Held) (New-KsF1Tenant -NoAudit -ExoUnverified) -Scenarios $script:ksF1Only265) 'F3_TO_F1'
-        $master.Text | Should -BeLike '*hold status could not be verified*'
-        $master.Savings | Should -Be $script:ksF3Figure -Because 'non-vacuity: the unverified-hold NOTE demotes and discloses at the booked figure on master'
+        $master.Savings | Should -Be 0
+        $master.Text | Should -BeLike '*hold status and mailbox use could not be checked -- confirm no hold or retention policy applies.*no saving is booked*'
         $card = Get-KsF1Card (Get-KsNaRun (New-KsF1Seat -Skus $script:ksF3Held) (New-KsF1Tenant -AuditProfile @{ $script:ksUpn = @{ AppLaunches = 3 } } -Confirmed @('powerapps') -ExoUnverified) -Scenarios $script:ksF1Only265) 'F3_TO_F1'
         $card.Savings | Should -Be 0
         $card.Confidence | Should -BeExactly 'Review'
-        $card.Text | Should -BeLike '*hold status could not be verified*so resolve the mailbox and hold question before switching plans. The audit log shows 3 Power Apps launches*'
+        $card.Text | Should -BeExactly $master.Text -Because 'the move is not proposed, so the launch has nothing to hold back'
     }
 
     It 'the Cloud PC blocker card is reached before the clause and does not change: a confirmed launch leaves it byte for byte' {
@@ -3283,7 +3285,7 @@ Describe 'Task 6 -- 265''s source asks the state helper once, for the two famili
                     if ($left -is [System.Management.Automation.Language.IndexExpressionAst] -and $left.Target.Extent.Text -like '*.Metadata' -and
                         $left.Index -is [System.Management.Automation.Language.StringConstantExpressionAst]) { $left.Index.Value } else { "other: $($left.Extent.Text)" }
                 } | Sort-Object -Unique)
-        $written | Should -Be @('ExchangeDlpBlockedSkus', 'ReliedUponSkus', 'RemediationIneligible')
+        $written | Should -Be @('ExchangeDlpBlockedSkus', 'MailboxHeldSkus', 'ReliedUponSkus', 'RemediationIneligible')
         @($ast.FindAll({ param($node) $node -is [System.Management.Automation.Language.InvokeMemberExpressionAst] -and
                     $node.Expression.Extent.Text -like '*.Metadata' -and $node.Member.Extent.Text -ne 'ContainsKey' }, $true)).Count |
             Should -Be 0 -Because 'a key added by method call would escape the list above'

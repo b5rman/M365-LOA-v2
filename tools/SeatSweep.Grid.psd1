@@ -34,8 +34,9 @@
 #
 # The grid started as the PR #255 review sweep (laneE-adv7, 16,168 seats), ported verbatim except
 # for two shape names (gNoMbxOd5g / gNoMbxCaOd5g, which the prototype called *BigOd* while
-# setting 5 GB), and has been extended since. CURRENT TOTAL: 508,128 seats
-# (474 shapes x 268 stacks x 2 families x 2 PstnData states) -- audit finding 37, the removals and conversions (nine
+# setting 5 GB), and has been extended since. CURRENT TOTAL: 515,632 seats
+# (481 shapes x 268 stacks x 2 families x 2 PstnData states) -- card 265's mailbox facts (owner, 2026-12-14: five traits and seven shapes; the two DLP guest shapes gained the mailbox usage row; f1Fit now carries the
+# measured email counts and the mailbox usage row the downgrade reads; 508,128 seats before it) -- audit finding 37, the removals and conversions (nine
 # DLP shapes and the dlpUnread trait, beside a completed empty DLP read as the grid's default; 498,480 seats before it)
 # -- audit finding 37, the remaining routes (eight clear and enforced-cover DLP shapes for scenarios 135, 256,
 # 260 and 080; no trait and no stack; 489,904 seats before it) -- audit finding 30 (the background-sync seat's SharePoint activity row: three traits and four
@@ -1050,7 +1051,16 @@
         # OneDrive and no SharePoint activity (the F1 gate of 080 and 081, which also wants the Exchange and OneDrive report rows to exist
         # and a mailbox under 5 MB; 265 reads the same counters on an F3 holder). HasAnyActivity keeps 050 from claiming the seat.
         f1Fit      = @{ UsesWeb = $true; M365App = $true; HasAnyActivity = $true; EmailTotal = 0; EmailRead = 0; ODTotal = 0; SPTotal = 0; MailboxSizeMB = 1
-                        Email = @{ 'User Principal Name' = 'testuser@contoso.com' }; OneDrive = @{ 'User Principal Name' = 'testuser@contoso.com' } }
+                        Email = @{ 'User Principal Name' = 'testuser@contoso.com'; 'Send Count' = '0'; 'Receive Count' = '0'; 'Read Count' = '0' }; OneDrive = @{ 'User Principal Name' = 'testuser@contoso.com' }
+                        Mailbox = @{ 'User Principal Name' = 'testuser@contoso.com'; 'Storage Used (Byte)' = '1048576' } }
+        # Card 265 (owner, 2026-12-14): the mailbox facts that hold a downgrade to F1, each laid over f1Fit's measured idle mailbox. An internal forward (135 converts
+        # only external ones), more than 100 MiB of stored mail, counts and usage row not read, and no mailbox record at all.
+        f3Forward  = @{ ForwardingTarget = 'colleague@contoso.com'; ForwardingIsExternal = $false }
+        f3Stored   = @{ Mailbox = @{ 'User Principal Name' = 'testuser@contoso.com'; 'Storage Used (Byte)' = '314572800' } }
+        f3Unread   = @{ Email = @{ 'User Principal Name' = 'testuser@contoso.com' }; Mailbox = $null }
+        f3NoRow    = @{ Mailbox = $null }
+        # The usage row behind the base seat's 1,500 MB mailbox: without it a standalone Exchange plan cannot be shown to hold the mail.
+        mbxRow     = @{ Mailbox = @{ 'User Principal Name' = 'testuser@contoso.com'; 'Storage Used (Byte)' = '1572864000' } }
         # 2026-10-22, 050's BACKGROUND_SYNC seat: OneDrive synced 5 files in the background and nothing else moved (the Base's sign-in 10
         # days ago makes it the Review / Savings 0 card; an older sign-in would make it the abandoned-device Tier-1 claim). The grid had none.
         odSyncOnly = @{ ODSynced = 5; ODTotal = 5; HasAnyActivity = $true }
@@ -1909,9 +1919,9 @@
         # The same finding's guest routes (125 replaces or removes the whole stack): the licensed guest with a mailbox and the invited guest
         # whose mailbox is idle, on a clear read and under enforced cover.
         gMbxDlpClear                       = @('guest', 'dlpClear')
-        gMbxDlpCovered                     = @('guest', 'dlpCovered')
+        gMbxDlpCovered                     = @('guest', 'dlpCovered', 'mbxRow')
         gMbxB2bDlpClear                    = @('guest', 'b2bInvited', 'dlpClear')
-        gMbxB2bDlpCovered                  = @('guest', 'b2bInvited', 'dlpCovered')
+        gMbxB2bDlpCovered                  = @('guest', 'b2bInvited', 'dlpCovered', 'mbxRow')
         # The routes closed after #455, each as a clear and an enforced-cover twin: the free Mail Contact conversion (135, the
         # forward with no activity row and the dormant forward), the Exchange-only and Business Standard moves (256, 260) and the
         # Frontline move (080). Without the clear twin these cards are only swept on a tenant that never read its DLP policies.
@@ -1935,6 +1945,14 @@
         nonGuestDormantDlpCovered          = @('dormant', 'dlpCovered')
         nonGuestNeverDlpCovered            = @('never', 'dlpCovered')
         roomDlpCovered                     = @('room', 'dlpCovered')
+        # Card 265: one shape per check on the F3 downgrade (the stacks supply it with and without a standalone Exchange plan).
+        nonGuestF1FitMbxForward            = @('f1Fit', 'f3Forward')
+        nonGuestF1FitMbxArchive            = @('f1Fit', 'archive')
+        nonGuestF1FitMbxStored             = @('f1Fit', 'f3Stored')
+        nonGuestF1FitMbxLegacy             = @('f1Fit', 'legacyPop')
+        nonGuestF1FitMbxUnread             = @('f1Fit', 'f3Unread')
+        nonGuestF1FitNoMbx                 = @('f1Fit', 'noMbx', 'f3NoRow')
+        nonGuestF1FitNoMbxDisKiosk         = @('f1Fit', 'noMbx', 'f3NoRow', 'disF3Kiosk')
     }
 
     # -- stacks: held partnumbers per seat, in the prototype's order --
