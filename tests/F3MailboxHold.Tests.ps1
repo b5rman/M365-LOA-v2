@@ -322,6 +322,26 @@ Describe 'Card 265 keeps the mailbox on a standalone Exchange Online plan' {
         $rec.Savings | Should -Be 76.32d
     }
 
+    It 'relies on Plan 2 for an archive within <Name>' -ForEach @(
+        @{ Name = 'its first 100 GB'; Expanding = $false; SizeMB = 102400d }
+        @{ Name = '1.5 TB where auto-expansion is shown'; Expanding = $true; SizeMB = 1572864d }
+    ) {
+        $c = script:New-F3Ctx @('SPE_F1', 'EXCHANGEENTERPRISE'); $c.HasArchiveMailbox = $true; $c.ArchiveStatus = 'Active'
+        $c.ArchiveSizeMB = $SizeMB; $c.AutoExpandingArchive = $Expanding
+        $rec = script:Invoke-265 $c
+        @($rec.Metadata['ReliedUponSkus']) | Should -Be @('EXCHANGEENTERPRISE')
+        $rec.Savings | Should -Be 76.32d
+    }
+
+    It 'holds when the archive is <Name>' -ForEach @(
+        @{ Name = 'over 100 GB with no auto-expansion shown'; Expanding = $false; SizeMB = 102400.1d }
+        @{ Name = 'over 1.5 TB'; Expanding = $true; SizeMB = 1572864.1d }
+    ) {
+        $c = script:New-F3Ctx @('SPE_F1', 'EXCHANGEENTERPRISE'); $c.HasArchiveMailbox = $true; $c.ArchiveStatus = 'Active'
+        $c.ArchiveSizeMB = $SizeMB; $c.AutoExpandingArchive = $Expanding
+        script:Assert-Held (script:Invoke-265 $c)
+    }
+
     It 'holds, and records the plan as held, when <Name>' -ForEach @(
         @{ Name = 'the Plan 1 mailbox plan is switched off'; Tenant = @{ OffTokens = @{ EXCHANGESTANDARD = @('EXCHANGE_S_STANDARD') } } }
         @{ Name = 'an earlier card claims the Plan 1'; Prior = 'DUPLICATE' }
