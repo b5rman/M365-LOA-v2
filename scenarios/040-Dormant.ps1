@@ -223,8 +223,8 @@
 
         # Audit finding 37: asked once for the arms below that remove the licenses, and once for the arms whose proposal keeps
         # the mailbox or its work running (a conversion, an automation account): those are never dead.
-        $dlpGate040     = Get-LoaExchangeDlpRemovalGate -Ctx $ctx -Tenant $tenant -PriorResults $priorResults -RemovedSkus @($ctx.SkuList)
-        $dlpGateStays040 = Get-LoaExchangeDlpRemovalGate -Ctx $ctx -Tenant $tenant -PriorResults $priorResults -RemovedSkus @($ctx.SkuList) -StaysInUse
+        $dlpGate040     = Get-LoaRemovalGate -Ctx $ctx -Tenant $tenant -PriorResults $priorResults -RemovedSkus @($ctx.SkuList)
+        $dlpGateStays040 = Get-LoaRemovalGate -Ctx $ctx -Tenant $tenant -PriorResults $priorResults -RemovedSkus @($ctx.SkuList) -StaysInUse
         # SHARED_MBX_CANDIDATE preserves the mailbox via conversion -- only OneDrive is at
         # risk from the license removal, so its sub-tag branches below get this OneDrive-only
         # variant instead of $dataBackupNote (which would wrongly imply the mailbox is at risk too).
@@ -422,8 +422,8 @@
                     # for the later cards that stay actionable under the hold. An unverified hold never stamps.
                     if ($rec.Savings -gt 0 -and $hold.Confirmed) { $rec.Metadata['HoldBlocked'] = $true }
                 }
-                if ($dlpGateStays040.Blocked -and -not $ctx.IsAdmin) {
-                    Set-LoaExchangeDlpRemovalHold -Rec $rec -Gate $dlpGateStays040 -RemovedSkus @($ctx.SkuList) `
+                if ($dlpGateStays040.Phone.Blocked -or ($dlpGateStays040.Blocked -and -not $ctx.IsAdmin)) {
+                    Set-LoaRemovalHold -Rec $rec -Gate $dlpGateStays040 -RemovedSkus @($ctx.SkuList) `
                         -Lead "No interactive sign-in for $daysSinceSignIn days, yet M365 workload activity continues.$staleNiCite$wlSummary$($ctx.NiEvidence)$autoReading040 Review the account's purpose." `
                         -Keep "$($hold.Suffix)$dataBackupNote"
                 }
@@ -709,8 +709,8 @@
                 # for the later cards that stay actionable under the hold. An unverified hold never stamps.
                 if ($rec2.Savings -gt 0 -and $hold.Confirmed) { $rec2.Metadata['HoldBlocked'] = $true }
             }
-            if ($dlpGateStays040.Blocked -and -not $ctx.IsAdmin) {
-                Set-LoaExchangeDlpRemovalHold -Rec $rec2 -Gate $dlpGateStays040 -RemovedSkus @($ctx.SkuList) `
+            if ($dlpGateStays040.Phone.Blocked -or ($dlpGateStays040.Blocked -and -not $ctx.IsAdmin)) {
+                Set-LoaRemovalHold -Rec $rec2 -Gate $dlpGateStays040 -RemovedSkus @($ctx.SkuList) `
                     -Lead "No interactive sign-in for $daysSinceSignIn days$niCiteClause040.$wlSummary Review the account's purpose." `
                     -Keep "$($hold.Suffix)$dataBackupNote"
             }
@@ -748,7 +748,7 @@
             # for the later cards that stay actionable under the hold. An unverified hold never stamps.
             if ($rec2.Savings -gt 0 -and $hold.Confirmed) { $rec2.Metadata['HoldBlocked'] = $true }
             if ($dlpGateStays040.Blocked) {
-                Set-LoaExchangeDlpRemovalHold -Rec $rec2 -Gate $dlpGateStays040 -RemovedSkus @($ctx.SkuList) `
+                Set-LoaRemovalHold -Rec $rec2 -Gate $dlpGateStays040 -RemovedSkus @($ctx.SkuList) `
                     -Lead "$patternSignal detected. No interactive sign-in for $daysSinceSignIn days. Review the account's purpose." `
                     -Keep "$workloadHistoryNote$($hold.Suffix)$dataBackupNote"
             }
@@ -819,7 +819,7 @@
             # a badge): ahead of it, the spend sentence's "This" would point at the Dynamics license instead of the dormant account.
             $rec2.Text       = "Admin account$adminDisplay has not signed in interactively for $daysSinceSignIn days.$adminNiNote$admSpendClause$adminUnassessed040$admActionClause$workloadHistoryNote$($hold.Suffix)$dataBackupNote"
             if ($dlpGate040.Blocked) {
-                Set-LoaExchangeDlpRemovalHold -Rec $rec2 -Gate $dlpGate040 -RemovedSkus @($ctx.SkuList) `
+                Set-LoaRemovalHold -Rec $rec2 -Gate $dlpGate040 -RemovedSkus @($ctx.SkuList) `
                     -Lead "Admin account$adminDisplay has not signed in interactively for $daysSinceSignIn days.$adminNiNote Consider whether the admin role is still needed." `
                     -Keep "$workloadHistoryNote$($hold.Suffix)$dataBackupNote"
             }
@@ -899,7 +899,7 @@
             } elseif ($sharedMbxOversize) {
                 "an Exchange Online Plan 2 license to keep the primary-mailbox capacity entitlement (Plan 1 plus the Archiving add-on does not raise the 50 GB primary cap)"
             } else {
-                "an Exchange Online Plan 2$(if (-not $dlpGateStays040.Blocked) { ' (or Plan 1 + Archiving add-on)' }) license to keep the archive entitlement"
+                "an Exchange Online Plan 2$(if (-not $dlpGateStays040.DlpBlocked) { ' (or Plan 1 + Archiving add-on)' }) license to keep the archive entitlement"
             }
             $mdoP1CostB   = [decimal](Get-SkuMonthlyPrice 'ATP_ENTERPRISE')
             $mdoP1AnnualB = [math]::Round($mdoP1CostB * 12, 2)
@@ -1053,7 +1053,7 @@
                 if ($rec2.Savings -gt 0) { $rec2.Metadata['FlaggedSkus'] = [string[]](Get-PaidSkuStack -Ctx $ctx -Tenant $tenant) }
             }
             if ($dlpGateStays040.Blocked) {
-                Set-LoaExchangeDlpRemovalHold -Rec $rec2 -Gate $dlpGateStays040 -RemovedSkus @($ctx.SkuList) `
+                Set-LoaRemovalHold -Rec $rec2 -Gate $dlpGateStays040 -RemovedSkus @($ctx.SkuList) `
                     -Lead "Distribution-shape mailbox -- 0 sent / $([int]$ctx.EmailReceive) received in ${rpDays}d, $mbDisplay retained, no sign-in for ${daysSinceSignIn}d. $mailFlowRecency040".TrimEnd() `
                     -Keep "$odConversionNote"
             }
@@ -1061,8 +1061,8 @@
         }
 
         # Only add the generic DORMANT base rec if no more specific sub-tag fired
-        if ($dlpGate040.Blocked -and $baseRec -and -not $hasSubTag -and -not $ctx.IsAdmin) {
-            Set-LoaExchangeDlpRemovalHold -Rec $baseRec -Gate $dlpGate040 -RemovedSkus @($ctx.SkuList) `
+        if ($baseRec -and -not $hasSubTag -and ($dlpGate040.Phone.Blocked -or ($dlpGate040.Blocked -and -not $ctx.IsAdmin))) {
+            Set-LoaRemovalHold -Rec $baseRec -Gate $dlpGate040 -RemovedSkus @($ctx.SkuList) `
                 -Lead "No interactive sign-in for $daysSinceSignIn days (flagged at ${inactiveDays}+ days of inactivity).$niNote" `
                 -Keep "$policyWarning$retentionNote$workloadHistoryNote$(if ($ctx.NiSignatureVerdict -eq 'UserDevice') { $ctx.NiEvidence } else { '' })$($hold.Suffix)$dataBackupNote"
         }
@@ -1106,7 +1106,8 @@
                 # withholds nothing. A NEW tag is hedged until someone decides otherwise --
                 # the safe direction, since the failure mode is a withheld saving, not a
                 # booked one.
-                if ($hr.Tag -notin @('ONBOARDING_WATCH','STALE_SIGNIN')) {
+                # A card already held over the telephone service says it itself, without the removal advice this note qualifies.
+                if ($hr.Tag -notin @('ONBOARDING_WATCH','STALE_SIGNIN') -and -not $hr.Metadata.ContainsKey('TeamsPhoneBlockedSkus')) {
                     $hr.Savings    = 0
                     $hr.Confidence = 'Review'
                     if ($hr.Tier -eq 1) { $hr.Tier = 2 }

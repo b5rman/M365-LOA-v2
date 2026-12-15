@@ -335,6 +335,10 @@ function Test-TlFlag {
     return ((('' + $Value).Trim().ToLowerInvariant()) -in @('yes', 'true', '1', 'y'))
 }
 
+# Audit finding 32. The tags whose package takes a license other than the base away from the account.
+$script:TL_LicenseRemovalTags = @('DUPLICATE', 'DUPLICATE_REVIEW', 'TEAMS_STANDALONE_SHELFWARE', 'TEAMS_PHONE_RIGHTSIZE')
+$script:TlTelephoneFact = 'this account has a telephone service, and the target is not shown to keep both Teams and Phone System'
+
 # The block code of a row whose 'Litigation Hold' flag is set, from its 'Mailbox Hold Evidence' cell (Helpers
 # Get-LoaHoldEvidenceLabel writes it). Exact strings only: a blank or unknown value, or an export without the column,
 # is unestablished. The cell chooses the WORDS alone -- whether the row is blocked is the flag's question.
@@ -1343,6 +1347,29 @@ function Build-TargetLicenseModel {
     }
 
     $tgt = Resolve-TargetBaseSku -Tier $usage.Tier -Teams $usage.Teams -Family $family -CurrentCanonical $cur.Canonical -SkuData $SkuData
+
+    # Audit finding 32: the target must keep the telephone service the account depends on. The same gate as the cards, fed from this
+    # row: the evidence column, the licenses held and this exact target. A package that removes a license of its own leaves nothing to
+    # rely on beside the base, so no license that stays counts then.
+    if ($tgt.TargetSku -ne $cur.BaseSku) {
+        $disabledCell = if ($UserRow.PSObject.Properties['Disabled Plans']) { "$($UserRow.'Disabled Plans')" } else { $null }
+        $phone = Get-LoaTeamsPhoneExportGate -HeldSkus $assigned -BaseSku $cur.BaseSku -TargetSku $tgt.TargetSku -SkuData $SkuData `
+            -Evidence (Get-RowField $UserRow 'Telephone Activity Evidence') -DisabledPlans $disabledCell `
+            -OthersLeave:(@($tags | Where-Object { $script:TL_LicenseRemovalTags -contains $_ }).Count -gt 0)
+        if ($phone.Blocked) {
+            $row.Blocked = $true
+            $row.BlockCodes = [string[]]@(@($row.BlockCodes) + 'TELEPHONE_SERVICE')
+            $row.Evidence = "Usage-based downgrade withheld -- $($script:TlTelephoneFact). Target base kept as current pending review."
+            $row.Confidence = 'Review'; $row.CorrectlySized = $false
+            $row.TargetStack = $stackAll
+            return [PSCustomObject]$row
+        }
+        if ($phone.State -eq 'Quiet') {
+            $usage.Review = $true
+            $usage.BlockReason = @($usage.BlockReason, 'no telephone call was recorded during the period checked; before switching, verify that no assigned telephone number or operational phone service depends on Teams' | Where-Object { $_ }) -join ' -- '
+        }
+    }
+
     $addon = Get-TargetComplianceAddon -UserRow $UserRow -CurrentCanonical $cur.Canonical -TargetCanonical (Resolve-SkuCanonical -Held $tgt.TargetSku -SkuData $SkuData) -SkuData $SkuData
     $row.ComplianceAddOnMonthlyEUR = [decimal]$addon.MonthlyEUR
     $row.ComplianceAddOnParts      = [string[]]$addon.Parts

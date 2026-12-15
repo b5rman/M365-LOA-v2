@@ -171,10 +171,10 @@
         #     an active account is not on the table the way it is for a disabled one).
         # Audit finding 37: asked once for every arm below that removes the licenses. A mailbox that keeps operating,
         # or whose outcome is not established, keeps the Exchange DLP right (Get-LoaExchangeDlpRemovalGate).
-        $dlpGate010 = Get-LoaExchangeDlpRemovalGate -Ctx $ctx -Tenant $tenant -PriorResults $priorResults -RemovedSkus @($ctx.SkuList)
+        $dlpGate010 = Get-LoaRemovalGate -Ctx $ctx -Tenant $tenant -PriorResults $priorResults -RemovedSkus @($ctx.SkuList)
         # Plan 1 carries no Exchange DLP right, so it is not offered while the mailbox may need one.
-        $holdLicence010 = if ($dlpGate010.Blocked) { 'a license that supports the hold, such as Exchange Online Plan 2,' } else { 'an active Exchange Online Plan 2 (or Plan 1 + Archive add-on) license' }
-        $keepArchive010 = if ($dlpGate010.Blocked) { 'a license that keeps the archive, such as Exchange Online Plan 2,' } else { 'an Exchange Online Plan 2 or Plan 1 + Archiving add-on' }
+        $holdLicence010 = if ($dlpGate010.DlpBlocked) { 'a license that supports the hold, such as Exchange Online Plan 2,' } else { 'an active Exchange Online Plan 2 (or Plan 1 + Archive add-on) license' }
+        $keepArchive010 = if ($dlpGate010.DlpBlocked) { 'a license that keeps the archive, such as Exchange Online Plan 2,' } else { 'an Exchange Online Plan 2 or Plan 1 + Archiving add-on' }
         
         if ($ctx.IsLitigationHold) {
             if ($ctx.IsSharedMailbox) {
@@ -189,7 +189,7 @@
                 $rec.Confidence = if ($holdKind010) { 'High' } else { 'Review' }
                 $rec.Tier       = 3
                 $rec.Savings    = 0
-                if ($dlpGate010.Blocked) { $rec.Text = $rec.Text.TrimEnd() + $dlpGate010.Note; $rec.Metadata['RemediationIneligible'] = $true }
+                if ($dlpGate010.DlpBlocked) { $rec.Text = $rec.Text.TrimEnd() + $dlpGate010.DlpNote; $rec.Metadata['RemediationIneligible'] = $true }
                 $results.Add($rec)
             } elseif (-not $holdKind010) {
                 # A marker was read, but nothing shows the mailbox would be preserved if the account went: an
@@ -635,7 +635,7 @@
                 # (unless Test-SkuRecognisedFree reads it as a trial or free licence).
                 # The stamp is written at the top of the arm, ahead of the claim that appends the Dynamics licence to it.
                 if ($dlpGate010.Blocked) {
-                    Set-LoaExchangeDlpRemovalHold -Rec $rec -Gate $dlpGate010 -RemovedSkus @($ctx.SkuList) `
+                    Set-LoaRemovalHold -Rec $rec -Gate $dlpGate010 -RemovedSkus @($ctx.SkuList) `
                         -Lead "Account is disabled and on $holdOn010." `
                         -Keep " Removing the license alone triggers a 30-day grace period after which mailbox content is permanently deleted. Review with the records owner which holds apply.$odHoldBackupNote$archiveRetentionFact010"
                 }
@@ -687,7 +687,7 @@
             $reviewDynamics010 = if ($reviewClaim010 -ne '') { $reviewClaim010 } else { $unassessedClause010 }
             $rec.Text       = "Account sign-in is blocked. Exchange Online mailbox data is not available for this account, so hold status could not be checked. Review whether a hold or retention policy applies before removing the license to avoid data loss.$unpricedOnlyClause010$reviewDynamics010$earlyMdoWarning010$dataBackupNote"
             if ($dlpGate010.Blocked) {
-                Set-LoaExchangeDlpRemovalHold -Rec $rec -Gate $dlpGate010 -RemovedSkus @($ctx.SkuList) `
+                Set-LoaRemovalHold -Rec $rec -Gate $dlpGate010 -RemovedSkus @($ctx.SkuList) `
                     -Lead 'Account sign-in is blocked. Exchange Online mailbox data is not available for this account, so hold status could not be checked.' `
                     -Keep " Review whether a hold or retention policy applies to avoid data loss.$earlyMdoWarning010$dataBackupNote"
             }
@@ -992,7 +992,7 @@
                 }
                 $arcOptions010 = @(
                     if ($exo2Price -gt 0) { @{ Cost = [decimal]$exo2Price; Label = "an Exchange Online Plan 2 ($([char]0x20AC)$($exo2Price.ToString('N2', [cultureinfo]::InvariantCulture))/mo)" } }
-                    if ($exo1Price -gt 0 -and $eoaPrice -gt 0 -and -not $dlpGate010.Blocked) { @{ Cost = [decimal]$exo1PlusEoa; Label = $arcPlan1Label010 } }
+                    if ($exo1Price -gt 0 -and $eoaPrice -gt 0 -and -not $dlpGate010.DlpBlocked) { @{ Cost = [decimal]$exo1PlusEoa; Label = $arcPlan1Label010 } }
                 )
                 $arcCheapest010 = $arcOptions010 | Sort-Object { $_.Cost } | Select-Object -First 1
                 # Option FLOOR (T4 follow-up to the B2 arm): the cheaper option is named only
@@ -1024,7 +1024,7 @@
                     $arcUnknownPronoun010 = if ($arcUnknownSkus010.Count -eq 1) { 'it' } else { 'them' }
                     $arcRemoval010 = " The catalogue holds no plan data for $(Format-LicenseNameList -Skus $arcUnknownSkus010), so whether removing $arcUnknownPronoun010 would disable the archive could not be confirmed."
                 }
-                $plan1Retain010 = if ($dlpGate010.Blocked) { '' } else { " or Exchange Online Plan 1 + Archiving add-on ($([char]0x20AC)$($exo1Price.ToString('N2', [cultureinfo]::InvariantCulture)) + $([char]0x20AC)$($eoaPrice.ToString('N2', [cultureinfo]::InvariantCulture)) = $([char]0x20AC)$($exo1PlusEoa.ToString('N2', [cultureinfo]::InvariantCulture))/mo combined)" }
+                $plan1Retain010 = if ($dlpGate010.DlpBlocked) { '' } else { " or Exchange Online Plan 1 + Archiving add-on ($([char]0x20AC)$($exo1Price.ToString('N2', [cultureinfo]::InvariantCulture)) + $([char]0x20AC)$($eoaPrice.ToString('N2', [cultureinfo]::InvariantCulture)) = $([char]0x20AC)$($exo1PlusEoa.ToString('N2', [cultureinfo]::InvariantCulture))/mo combined)" }
                 $rec.Text   = "Account is disabled and converted to a shared mailbox ($mbDisplay) with an active in-place archive.$archiveRetentionFact010$arcRemoval010 To maintain archive access, consider an Exchange Online Plan 2 ($([char]0x20AC)$($exo2Price.ToString('N2', [cultureinfo]::InvariantCulture))/mo)$plan1Retain010.$arcSwitchedOff010"
                 if ($arcHedged010 -and $arcUnmeasuredSkus010.Count -gt 0) {
                     $rec.Text += " Whether a held license already covers the archive could not be confirmed from the plan data collected."
@@ -1114,7 +1114,7 @@
             # (same reclassification RC5/PR #37 applied to 020's byte-analogous MDO-retain branch).
             $rec.Tier       = 2
             if ($dlpGate010.Blocked) {
-                Set-LoaExchangeDlpRemovalHold -Rec $rec -Gate $dlpGate010 -RemovedSkus @($ctx.SkuList) `
+                Set-LoaRemovalHold -Rec $rec -Gate $dlpGate010 -RemovedSkus @($ctx.SkuList) `
                     -Lead "Account is disabled and converted to a shared mailbox, protected by $mdoCount Defender for Office 365 $(if ($mdoCount -eq 1) { 'policy' } else { 'policies' }). A license is needed to maintain this protection." `
                     -Keep "$($ctx.MdoUpnNote)$mdoOdNote010"
             }
@@ -1156,7 +1156,7 @@
             # retain arms book 0, and the MDO-netted arm (:822) keeps a licence on the seat.
             if ($rec.Savings -gt 0) { $rec.Metadata['FlaggedSkus'] = [string[]](Get-PaidSkuStack -Ctx $ctx -Tenant $tenant) }
             if ($dlpGate010.Blocked) {
-                Set-LoaExchangeDlpRemovalHold -Rec $rec -Gate $dlpGate010 -RemovedSkus @($ctx.SkuList) `
+                Set-LoaRemovalHold -Rec $rec -Gate $dlpGate010 -RemovedSkus @($ctx.SkuList) `
                     -Lead 'Account is disabled and converted to a shared mailbox.' -Keep "$dsmMdoWarning010$dataBackupNote"
             }
             $results.Add($rec)
@@ -1275,7 +1275,7 @@
             # callout from the bullet list, so it must stay last.
             $rec.Text       = "$daHoldLead Review whether the license can be removed to reduce costs.$unpricedOnlyClause010$daDynamics010$compWarning$daSignInNote$daWorkloadNote$daMailboxNote$daMdoWarning010$dataBackupNote"
             if ($dlpGate010.Blocked) {
-                Set-LoaExchangeDlpRemovalHold -Rec $rec -Gate $dlpGate010 -RemovedSkus @($ctx.SkuList) -Lead $daHoldLead `
+                Set-LoaRemovalHold -Rec $rec -Gate $dlpGate010 -RemovedSkus @($ctx.SkuList) -Lead $daHoldLead `
                     -Keep "$compWarning$daSignInNote$daWorkloadNote$daMailboxNote$daMdoWarning010$dataBackupNote"
             }
             $results.Add($rec)

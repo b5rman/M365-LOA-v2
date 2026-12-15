@@ -116,6 +116,7 @@ BeforeAll {
         $tenant.TenantFamily = 'Enterprise'
         $tenant.Lookups = @{ Activations = @{} }
         $tenant.UserLicenseOffTokensMap = @{}
+        if ($Skus -contains 'SPE_E5') { $tenant.UserLicenseOffTokensMap = @{ ($ctx.UPN) = @{ 'SPE_E5' = [string[]]@('MCOEV') } } }   # its Phone System is off: without a call log the suite is held otherwise (finding 32)
         foreach ($traitName in $Traits) {
             if (-not $grid.Traits.ContainsKey($traitName)) { throw "the grid has no trait '$traitName'" }
             $bag = $grid.Traits[$traitName]

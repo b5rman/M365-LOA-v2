@@ -121,7 +121,8 @@ BeforeAll {
             ComplianceData = @{ Loaded = $true; DlpPoliciesLoaded = $true; DlpReadState = 'Complete'; DlpPolicies = @() }
             UserDisabledPlansMap = $inventory.UserDisabledPlansMap; Lookups = $lookups; ExoConnected = $true; ExoDataPopulated = $true
         }
-        if ($inventory.ContainsKey('UserLicenseOffTokensMap')) { $tenant.UserLicenseOffTokensMap = $inventory.UserLicenseOffTokensMap }
+        # A run has the per-license map, empty where no plan is off: without it no license that stays is shown to keep the telephone service (finding 32).
+        $tenant.UserLicenseOffTokensMap = if ($inventory.ContainsKey('UserLicenseOffTokensMap')) { $inventory.UserLicenseOffTokensMap } else { @{} }
         $ctx = Build-UserContext -UPN $upn -Lookups $lookups -SkuInventoryData $inventory -EntraData $entra -ExoData $exo -SkuData $SkuData -Thresholds $thresholds -Now $script:rf70Now
         if ($null -eq $ctx) { throw "Build-UserContext returned no context for $upn" }
         if ([bool]$ctx.IsRoomOrEquipment -ne $isRoomKind) { throw "the seat is not a ${Mailbox} -- IsRoomOrEquipment reads $($ctx.IsRoomOrEquipment)" }

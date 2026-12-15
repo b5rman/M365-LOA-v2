@@ -163,7 +163,8 @@ Describe 'Scenario 070 does not put a Teams Rooms licence forward beside a user 
                 ComplianceData = @{ Loaded = $true; DlpPoliciesLoaded = $true; DlpReadState = 'Complete'; DlpPolicies = @() }
                 UserDisabledPlansMap = $inventory.UserDisabledPlansMap; Lookups = $lookups; ExoConnected = $true; ExoDataPopulated = $true
             }
-            if ($inventory.ContainsKey('UserLicenseOffTokensMap')) { $tenant.UserLicenseOffTokensMap = $inventory.UserLicenseOffTokensMap }
+            # A run has the per-license map, empty where no plan is off: without it no license that stays is shown to keep the telephone service (finding 32).
+            $tenant.UserLicenseOffTokensMap = if ($inventory.ContainsKey('UserLicenseOffTokensMap')) { $inventory.UserLicenseOffTokensMap } else { @{} }
             $ctx = Build-UserContext -UPN $upn -Lookups $lookups -SkuInventoryData $inventory -EntraData $entra -ExoData $exo -SkuData $SkuData -Thresholds $thresholds -Now $script:o70rNow
             if ($null -eq $ctx) { throw "Build-UserContext returned no context for $upn" }
             if ([bool]$ctx.IsRoomOrEquipment -ne $isRoom) { throw "the seat is not a ${Mailbox} -- IsRoomOrEquipment reads $($ctx.IsRoomOrEquipment)" }

@@ -210,7 +210,7 @@ Describe 'Column 124 -- Mailbox Hold Evidence' {
         Get-LoaHoldEvidenceLabel -Ctx @{ IsLitigationHold = $Flag; HoldEvidenceState = $State; HoldEvidenceKinds = $Kinds } | Should -BeExactly $Label
     }
 
-    It 'is the last of 124 columns and is filled for a <Marker> mailbox' -ForEach @(
+    It 'is column 124 of 125 and is filled for a <Marker> mailbox' -ForEach @(
         @{ Marker = 'none';       Label = 'No marker';                  Flag = 'False' }
         @{ Marker = 'exclusion';  Label = 'Policy exclusion only';      Flag = 'True' }
         @{ Marker = 'ambiguous';  Label = 'Not established';            Flag = 'True' }
@@ -218,8 +218,8 @@ Describe 'Column 124 -- Mailbox Hold Evidence' {
     ) {
         $row = Build-UserRow -Context (New-HwSeat $Marker) -Recommendations @() -PrimaryCategory 'No Findings' -SkuInventoryData @{}
         $names = @($row.PSObject.Properties.Name)
-        $names.Count | Should -Be 124
-        $names[-1] | Should -BeExactly 'Mailbox Hold Evidence'
+        $names.Count | Should -Be 125
+        $names[-2] | Should -BeExactly 'Mailbox Hold Evidence'
         $row.'Mailbox Hold Evidence' | Should -BeExactly $Label
         "$($row.'Litigation Hold')" | Should -BeExactly $Flag -Because 'the flag stays True for any marker'
     }
@@ -231,7 +231,7 @@ Describe 'Column 124 -- Mailbox Hold Evidence' {
             (Build-UserRow -Context (New-HwSeat 'exclusion') -Recommendations @() -PrimaryCategory 'No Findings' -SkuInventoryData @{})
         )
         $path = Export-LicenseOptimizationCsv -Rows $rows -OutputFolder (Join-Path $TestDrive 'hw-csv') -Timestamp '20990101_000000'
-        [System.IO.File]::ReadAllLines($path)[0] | Should -Match '"Remediation Ineligible Tags","Mailbox Hold Evidence"$'
+        [System.IO.File]::ReadAllLines($path)[0] | Should -Match '"Remediation Ineligible Tags","Mailbox Hold Evidence","Telephone Activity Evidence"$'
         $back = @(Import-Csv -LiteralPath $path)
         $back[0].'Mailbox Hold Evidence' | Should -BeExactly ''
         $back[1].'Mailbox Hold Evidence' | Should -BeExactly 'Policy exclusion only'

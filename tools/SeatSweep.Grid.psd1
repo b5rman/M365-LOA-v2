@@ -36,8 +36,9 @@
 #
 # The grid started as the PR #255 review sweep (laneE-adv7, 16,168 seats), ported verbatim except
 # for two shape names (gNoMbxOd5g / gNoMbxCaOd5g, which the prototype called *BigOd* while
-# setting 5 GB), and has been extended since. CURRENT TOTAL: 533,500 seats
-# (485 shapes x 275 stacks x 2 families x 2 PstnData states) -- audit finding 32 (a telephone service that needs Teams and Phone System: the worker op _PstnCalls, two traits,
+# setting 5 GB), and has been extended since. CURRENT TOTAL: 546,244 seats
+# (493 shapes x 277 stacks x 2 families x 2 PstnData states) -- audit finding 32, the remaining routes (eight shapes with recorded calls, one per removal or
+# downgrade route, and two stacks: a call queue account with Microsoft 365 E3, a shared phone with a mailbox plan; 533,500 seats before it) -- audit finding 32 (a telephone service that needs Teams and Phone System: the worker op _PstnCalls, two traits,
 # four shapes and seven stacks; 515,632 seats before it) -- card 265's mailbox facts (owner, 2026-12-14: five traits and seven shapes; the two DLP guest shapes gained the mailbox usage row; f1Fit now carries the
 # measured email counts and the mailbox usage row the downgrade reads; 508,128 seats before it) -- audit finding 37, the removals and conversions (nine
 # DLP shapes and the dlpUnread trait, beside a completed empty DLP read as the grid's default; 498,480 seats before it)
@@ -1966,6 +1967,15 @@
         nonGuestEmailEntitledE5PhoneOff    = @('exchangeRows', 'emailOnlyEntitled', 'disE5Phone')
         exMeasuredLegacyCalls              = @('exchangeRows', 'emailOnly', 'legacyPop', 'pstnCalls')
         exForwardEmailOnlyCalls            = @('exchangeRows', 'emailOnly', 'b2bFwd', 'pstnCalls')
+        # Audit finding 32, the remaining routes: the seat of each removal or downgrade card with recorded calls (the twin without the trait has none).
+        nonGuestNoActCalls                 = @('pstnCalls')
+        nonGuestOdSyncStaleCalls           = @('odSyncOnly', 'syncStaleSignIn', 'pstnCalls')
+        nonGuestSharedMbxIdleCalls         = @('sharedMbx', 'idleMbx', 'pstnCalls')
+        nonGuestSharedMbxBigCalls          = @('sharedMbx', 'bigMbx', 'pstnCalls')
+        disabledPlainCalls                 = @('disabled', 'pstnCalls')
+        exMeasuredWebCalls                 = @('exchangeRows', 'webOnly', 'pstnCalls')
+        gMbxCalls                          = @('guest', 'pstnCalls')
+        roomDisabledCalls                  = @('room', 'disabled', 'pstnCalls')
     }
 
     # -- stacks: held partnumbers per seat, in the prototype's order --
@@ -2582,7 +2592,10 @@
         @('SPE_E3', 'Microsoft_Teams_EEA_New', 'MCOEV'),
         @('Microsoft_365_E5_(no_Teams)', 'Microsoft_Teams_EEA_New'),
         @('SPE_E5', 'MCOPSTN1'),
-        @('SPE_E5', 'Operator_Connect_Mobile')
+        @('SPE_E5', 'Operator_Connect_Mobile'),
+        # The license of a call queue or auto attendant beside a suite, and a shared phone beside a mailbox plan.
+        @('SPE_E3', 'PHONESYSTEM_VIRTUALUSER'),
+        @('MCOCAP', 'EXCHANGESTANDARD')
     )
 
     # -- the service plans each licence carries, for the _DisabledPlans traits (2026-10-01) --

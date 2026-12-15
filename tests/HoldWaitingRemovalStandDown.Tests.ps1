@@ -208,7 +208,7 @@ BeforeDiscovery {
         @{ Card = 'TEAMS_UNBUNDLING';           Claim = 'DORMANT';         HoldShape = 'nonGuestDormantHold';      Stack = @('SPE_E3'); Pstn = $false }
         @{ Card = 'FRANKENSTEIN_BUNDLE';        Claim = 'DORMANT';         HoldShape = 'nonGuestDormantHold';      Stack = @('O365_BUSINESS_ESSENTIALS', 'O365_BUSINESS'); Pstn = $false }
         @{ Card = 'INTUNE_SUITE_OVERLAP';       Claim = 'DORMANT';         HoldShape = 'nonGuestDormantHold';      Stack = @('SPE_E5', 'INTUNE_SUITE'); Pstn = $true }
-        @{ Card = 'CALLING_PLAN_SHELFWARE';     Claim = 'DORMANT';         HoldShape = 'nonGuestDormantHold';      Stack = @('SPE_E5_CALLINGMINUTES', 'MCOEV', 'MCOPSTN2'); Pstn = $true }
+        @{ Card = 'CALLING_PLAN_SHELFWARE';     Claim = 'DORMANT';         HoldShape = 'nonGuestDormantHold';      Stack = @('SPE_E3', 'MCOPSTN2'); Pstn = $true }
         @{ Card = 'CPC_DORMANT';                Claim = 'DORMANT';         HoldTraits = @('dormant', 'hold', 'cpcIdle');       Stack = @('SPE_E3', 'CPC_E_2C_8GB_128GB'); Pstn = $false }
         @{ Card = 'PBI_SHELFWARE';              Claim = 'DORMANT';         HoldTraits = @('dormant', 'hold', 'pbiNoEvents');   Stack = @('SPE_E3', 'POWER_BI_PRO'); Pstn = $false }
         @{ Card = 'PBI_PPU_SHELFWARE';          Claim = 'DORMANT';         HoldTraits = @('dormant', 'hold', 'pbiNoEvents');   Stack = @('SPE_E3', 'PBI_PREMIUM_PER_USER'); Pstn = $false }
@@ -355,7 +355,7 @@ Describe 'The removal that waits on a confirmed litigation hold books at Review 
     }
 
     It 'CONTROL (a telephony licence without PSTN data): <Name> is hedged to Tier 2 at 0 and carries NEITHER stamp' -ForEach $script:hbRemovals {
-        # The PSTN hedge zeroes the card (Tier 1 to 2, Savings 0, Review) and strips FlaggedSkus; a zeroed card claims nothing and
+        # The card is held over the telephone service (finding 32; before it, the PSTN hedge did this): Tier 2, Savings 0, Review, no FlaggedSkus; a zeroed card claims nothing and
         # waits on nothing, so it must not keep the hold stamp either.
         $r = if ($Traits) { Invoke-HbSeat -Traits $Traits -Skus @('SPE_E5') -Override $Override } else { Invoke-HbSeat -Shape $Hold -Skus @('SPE_E5') }
         $cards = @(Get-HbRecs $r.Recs $Tag)
@@ -366,7 +366,8 @@ Describe 'The removal that waits on a confirmed litigation hold books at Review 
         $card.Tier | Should -Be 2
         $card.Metadata.ContainsKey('FlaggedSkus') | Should -BeFalse
         $card.Metadata.ContainsKey('HoldBlocked') | Should -BeFalse
-        [string]$card.Text | Should -BeLike '*holds a telephony license*'
+        [string]$card.Text | Should -BeLike '*Verify the telephone service of this account first.*'
+        $card.Metadata['RemediationIneligible'] | Should -BeTrue
     }
 
     It 'CONTROL (a removal that books nothing): <Name> on a zero-cost licence is not stamped' -ForEach $script:hbRemovalsShapes {

@@ -320,6 +320,7 @@ $_requiredCtxProps = @(
     'IsB2BInvitedGuest',
     'ExternalUserState',
     'ArchiveSizeMB',
+    'TelephoneActivityEvidence',
     'UnassessedAnnualCost',
     'UnassessedSkus',
     'PpAppLaunches',
@@ -1061,6 +1062,9 @@ foreach ($upn in $allUPNs) {
         # Test-AuditLogAbsenceMeasurable says is measurable (else the field stays blank). It writes nothing and logs nothing: the user principal name
         # is only its lookup key.
         Set-AuditLogContextFields -Ctx $ctx -Upn $upn -Tenant $TenantContext
+
+        # -- Telephone calls (audit finding 32): the 'Telephone Activity Evidence' cell, from the logs the scenarios read --
+        $ctx.TelephoneActivityEvidence = Get-LoaTelephoneActivityEvidence -Ctx $ctx -Tenant $TenantContext
 
         # -- Power BI activity evidence (pre-computed, Stage 3f-bis) --
         # Assigned HERE and not in Build-UserContext, which receives no Power BI data: adding

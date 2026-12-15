@@ -1724,6 +1724,8 @@ Describe 'Build-TargetLicenseModel (money model + Appendix A -- spec 3.0/3.1/3.3
                 'OneDrive: Files'='0'; 'OneDrive: Synced'='0'; 'OneDrive: Shared'='0'
                 'SharePoint: Files'='0'; 'SharePoint: Shared'='0'; 'SharePoint: Pages'='0'
                 'Teams Intensity'='None'; 'Exchange Intensity'='Low'
+                # Two complete call logs without a call: an E5 is held at its tier otherwise (audit finding 32).
+                'Disabled Plans'=''; 'Telephone Activity Evidence'="No calls recorded $([char]0x2014) complete"
             }
             foreach ($k in $Over.Keys) { $base[$k] = $Over[$k] }
             [PSCustomObject]$base
@@ -2342,6 +2344,7 @@ Describe 'Get-TargetLicenseAggregate (X-Y=C+A + buckets + mix -- spec 2c/3.0)' {
                 'Uses Desktop Apps'='No'; 'No Desktop Apps'='Yes'; 'Mailbox Size (MB)'='1229'
                 'Teams: Team Chat'='0'; 'Teams: Private Chat'='0'; 'Teams: Calls'='0'
                 'Teams: Meetings'='0'; 'Teams Intensity'='None'; 'Exchange Intensity'='Low'
+                'Disabled Plans'=''; 'Telephone Activity Evidence'="No calls recorded $([char]0x2014) complete"   # finding 32
             }
             foreach ($k in $Over.Keys) { $base[$k] = $Over[$k] }
             [PSCustomObject]$base

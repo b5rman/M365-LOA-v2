@@ -38,10 +38,10 @@
         if (-not $ctx.IsSharedMailbox) { return $null }
 
         # Audit finding 37: a shared mailbox keeps operating without a license, so it is never retired.
-        $dlpGate020 = Get-LoaExchangeDlpRemovalGate -Ctx $ctx -Tenant $tenant -PriorResults $priorResults -RemovedSkus @($ctx.SkuList)
+        $dlpGate020 = Get-LoaRemovalGate -Ctx $ctx -Tenant $tenant -PriorResults $priorResults -RemovedSkus @($ctx.SkuList)
         # Plan 1 carries no Exchange DLP right, so it is not offered while the mailbox may need one.
-        $holdLicence020 = if ($dlpGate020.Blocked) { 'a license that supports the hold, such as Exchange Online Plan 2,' } else { 'an active Exchange Online Plan 2 (or Plan 1 + Archive add-on) license' }
-        $keepArchive020 = if ($dlpGate020.Blocked) { 'a license that keeps the archive, such as Exchange Online Plan 2,' } else { 'an Exchange Online Plan 2 or Plan 1 + Archiving add-on' }
+        $holdLicence020 = if ($dlpGate020.DlpBlocked) { 'a license that supports the hold, such as Exchange Online Plan 2,' } else { 'an active Exchange Online Plan 2 (or Plan 1 + Archive add-on) license' }
+        $keepArchive020 = if ($dlpGate020.DlpBlocked) { 'a license that keeps the archive, such as Exchange Online Plan 2,' } else { 'an Exchange Online Plan 2 or Plan 1 + Archiving add-on' }
         if (-not $ctx.IsAccountEnabled) { return $null }  # Disabled shared handled by 010-DisabledAccount
         if (-not $ctx.IsLicensed) { return $null }
         # Guard: SHARED_MAILBOX recs assume the shared mailbox itself carries an Exchange
@@ -100,7 +100,7 @@
             $rec.Savings    = 0
             $rec.Confidence = if ($holdKind020) { 'High' } else { 'Review' }
             $rec.Tier       = 3
-            if ($dlpGate020.Blocked) { $rec.Text = $rec.Text.TrimEnd() + $dlpGate020.Note; $rec.Metadata['RemediationIneligible'] = $true }
+            if ($dlpGate020.DlpBlocked) { $rec.Text = $rec.Text.TrimEnd() + $dlpGate020.DlpNote; $rec.Metadata['RemediationIneligible'] = $true }
             $results.Add($rec)
             return $results.ToArray()
         }
@@ -201,7 +201,7 @@
             $rec.Confidence = 'High'
             $rec.Tier       = 2
             if ($dlpGate020.Blocked) {
-                Set-LoaExchangeDlpRemovalHold -Rec $rec -Gate $dlpGate020 -RemovedSkus @($ctx.SkuList) `
+                Set-LoaRemovalHold -Rec $rec -Gate $dlpGate020 -RemovedSkus @($ctx.SkuList) `
                     -Lead "Shared mailbox ($mbDisplay) is under 50 GB but sits within the scope of $mdoCount Defender for Office 365 $(if ($mdoCount -eq 1) { 'policy' } else { 'policies' })." -Keep "$($ctx.MdoUpnNote)"
             }
             $results.Add($rec)
@@ -221,7 +221,7 @@
             # rationale): SHARED_MAILBOX_RETAIN, not SHARED_MAILBOX.
             $rec = [Recommendation]::new()
             $rec.Tag        = 'SHARED_MAILBOX_RETAIN'
-            $plan1Retain020 = if ($dlpGate020.Blocked) { '' } else { " or Exchange Online Plan 1 + Archiving add-on ($([char]0x20AC)$($exo1Price.ToString('N2', [cultureinfo]::InvariantCulture)) + $([char]0x20AC)$($eoaPrice.ToString('N2', [cultureinfo]::InvariantCulture)) = $([char]0x20AC)$($exo1PlusEoa.ToString('N2', [cultureinfo]::InvariantCulture))/mo combined)" }
+            $plan1Retain020 = if ($dlpGate020.DlpBlocked) { '' } else { " or Exchange Online Plan 1 + Archiving add-on ($([char]0x20AC)$($exo1Price.ToString('N2', [cultureinfo]::InvariantCulture)) + $([char]0x20AC)$($eoaPrice.ToString('N2', [cultureinfo]::InvariantCulture)) = $([char]0x20AC)$($exo1PlusEoa.ToString('N2', [cultureinfo]::InvariantCulture))/mo combined)" }
             $rec.Text       = "Shared mailbox ($mbDisplay) is under 50 GB but has an active in-place archive. Removing the license will disable the archive. To maintain archive access, consider an Exchange Online Plan 2 ($([char]0x20AC)$($exo2Price.ToString('N2', [cultureinfo]::InvariantCulture))/mo)$plan1Retain020."
             $rec.Savings    = 0
             $rec.Confidence = 'High'
@@ -273,7 +273,7 @@
         # override, and it keeps a licence on the seat rather than taking the stack away.
         if ($rec.Savings -gt 0) { $rec.Metadata['FlaggedSkus'] = [string[]](Get-PaidSkuStack -Ctx $ctx -Tenant $tenant) }
         if ($dlpGate020.Blocked) {
-            Set-LoaExchangeDlpRemovalHold -Rec $rec -Gate $dlpGate020 -RemovedSkus @($ctx.SkuList) `
+            Set-LoaRemovalHold -Rec $rec -Gate $dlpGate020 -RemovedSkus @($ctx.SkuList) `
                 -Lead "Shared mailbox ($mbDisplay) is under 50 GB." -Keep "$mdoWarning$archiveWarning$smChecksNote"
         }
         $results.Add($rec)
