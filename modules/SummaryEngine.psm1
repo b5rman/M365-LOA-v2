@@ -2141,16 +2141,21 @@ function Export-OptimizationSummaryText {
     # 'Remediation Ineligible Tags' names it) is up for review: it is not counted as a removable paid or free account,
     # and not as an account to delete under a hold. A row without the column is not one.
     $isHoldReview = { param($row) @("$($row.'Remediation Ineligible Tags')" -split ';' | ForEach-Object { $_.Trim() }) -contains 'DISABLED_ACCOUNT_REVIEW' }
-    $disabledHoldReview = @($UserRows | Where-Object { $_.'Assessment Category' -eq 'Disabled Account' -and (& $isHoldReview $_) }).Count
+    # Audit finding 37: a card held over the Exchange DLP right says so in the gate's own words. That account is neither
+    # removable cost nor a hold review, whichever tag the row names.
+    $isDlpReview = { param($row) "$($row.'Assessment')" -match 'is not proposed while this is open\.[^|]*Verify the remaining Exchange DLP licence' }
+    $disabledDlpReview = @($UserRows | Where-Object { $_.'Assessment Category' -eq 'Disabled Account' -and (& $isDlpReview $_) }).Count
+    $disabledHoldReview = @($UserRows | Where-Object { $_.'Assessment Category' -eq 'Disabled Account' -and (& $isHoldReview $_) -and -not (& $isDlpReview $_) }).Count
     $disabledFreeSku     = 0
     if ($null -ne $disabledFreeSkuSet) {
-        $disabledFreeSku = @($UserRows | Where-Object { $_.'Assessment Category' -eq 'Disabled Account' -and -not (& $isHoldReview $_) } | Where-Object {
+        $disabledFreeSku = @($UserRows | Where-Object { $_.'Assessment Category' -eq 'Disabled Account' -and -not (& $isHoldReview $_) -and -not (& $isDlpReview $_) } | Where-Object {
             $heldSkus = @("$($_.'Assigned Licenses')" -split ';\s*' | ForEach-Object { $_.Trim() } | Where-Object { $_ })
             $heldSkus.Count -gt 0 -and @($heldSkus | Where-Object { -not (Test-SkuRecognisedFree -Sku $_ -SkuData $disabledCatalogue -FreeSkuSet $disabledFreeSkuSet) }).Count -eq 0
         }).Count
     }
-    $disabledPaid        = $disabledCount - $disabledFreeSku - $disabledHoldReview
+    $disabledPaid        = $disabledCount - $disabledFreeSku - $disabledHoldReview - $disabledDlpReview
     $disabledHoldTail    = if ($disabledHoldReview -gt 0) { ", $disabledHoldReview in hold review" } else { '' }
+    if ($disabledDlpReview -gt 0) { $disabledHoldTail += ", $disabledDlpReview in data loss prevention review" }
     $phoneNoPlan         = & $tagCount @('TEAMS_PHONE')
     $callingPlanWaste    = & $tagCount @('CALLING_PLAN_SHELFWARE')
     $aiAddonOverlap      = & $tagCount @('AI_ADDON_OVERLAP')
@@ -2727,6 +2732,9 @@ function Export-OptimizationSummaryText {
     }
     if ($disabledHoldReview -gt 0) {
         [void]$sb.AppendLine("  Disabled accounts (hold review) : $disabledHoldReview <- a hold or retention marker is unresolved; no saving counted")
+    }
+    if ($disabledDlpReview -gt 0) {
+        [void]$sb.AppendLine("  Disabled accounts (DLP review)  : $disabledDlpReview <- removing the license is held until Exchange data loss prevention coverage is settled; no saving counted")
     }
     [void]$sb.AppendLine("  Room/Equipment mailboxes     : $roomCount <- only need a Room license")
     [void]$sb.AppendLine("")

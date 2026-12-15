@@ -135,6 +135,18 @@
         if (-not $m365AppMeasured080) { return $null }
 
         $currentSuiteName = Resolve-SkuFriendlyName $userPremiumSku
+        # Audit finding 37: a move off this suite to a license without the Exchange DLP right is held back. The card
+        # keeps the suite, books nothing, claims no license and names no target.
+        $newDlpHeld080 = {
+            param($Gate)
+            $heldRec = [Recommendation]::new()
+            $heldRec.Tag = 'FRONTLINE_BLOCKED'; $heldRec.Category = 'Frontline Right-Sizing'
+            $heldRec.Text = "Has $currentSuiteName and only uses web/mobile apps. A move to a license without Exchange data loss prevention is not proposed while this is open.$($Gate.Note)"
+            $heldRec.Savings = 0; $heldRec.Confidence = 'Review'; $heldRec.Tier = 2
+            $heldRec.Metadata['RemediationIneligible'] = $true
+            $heldRec.Metadata['ExchangeDlpBlockedSkus'] = [string[]]@($userPremiumSku)
+            return $heldRec
+        }
         $currentPrice = Get-SkuMonthlyPrice $userPremiumSku
 
         # BF-108 / BF-091: every downgrade target in this file was a hardcoded WITH-Teams
@@ -684,6 +696,9 @@
                 }
 
                 if ($selected080) {
+                    # Audit finding 37: asked against what the rescue buys. Held, the card claims no license.
+                    $dlpGate080 = Get-LoaExchangeDlpMoveGate -Ctx $ctx -Tenant $tenant -PriorResults $priorResults -RemovedSkus @($userPremiumSku) -TargetSkus ([string[]]@($selected080.PurchaseSkus))
+                    if ($dlpGate080.Blocked) { return (& $newDlpHeld080 $dlpGate080) }
                     $targetName080 = Resolve-SkuFriendlyName $selected080.BaseSku
                     $targetPrice080 = [decimal]$selected080.Monthly
                     $targetQuota080 = if ($selected080.BaseSku -eq $f3TargetSku) {
@@ -721,7 +736,7 @@
                     }
                     $rec = [Recommendation]::new()
                     $rec.Tag = 'FRONTLINE_RESCUE'; $rec.Category = 'Frontline Right-Sizing'
-                    $rec.Text = "Has $currentSuiteName ($([char]0x20AC)$($currentPrice.ToString('N2', [cultureinfo]::InvariantCulture))/mo) but only uses web/mobile apps. $capacityText080. $targetCostSentence080$retainedEoaCostDisclosure080$complianceText080 A downgrade may be worth considering."
+                    $rec.Text = "Has $currentSuiteName ($([char]0x20AC)$($currentPrice.ToString('N2', [cultureinfo]::InvariantCulture))/mo) but only uses web/mobile apps. $capacityText080. $targetCostSentence080$retainedEoaCostDisclosure080$complianceText080$($dlpGate080.Note) A downgrade may be worth considering."
                     if ($winActTotal -gt 1) {
                         $rec.Text += " Office is activated on $winActTotal Windows/Mac devices; confirm this account's desktop Office needs before changing licences."
                     }
@@ -794,6 +809,12 @@
                 $rec.Text = "Has $currentSuiteName and only uses web/mobile apps, but Office is activated on $winActTotal Windows/Mac devices. $f3FriendlyName does not include desktop Office apps in any form -- a downgrade would deactivate Office on all of these devices. Confirming the user no longer needs desktop Office (and retiring those activations) would open the path to F3, rather than simply reducing the device count."
             }
             $rec.Savings = 0; $rec.Confidence = 'Review'; $rec.Tier = 2
+            $dlpGate080 = Get-LoaExchangeDlpMoveGate -Ctx $ctx -Tenant $tenant -PriorResults $priorResults -RemovedSkus @($userPremiumSku) -TargetSkus @($f3TargetSku)
+            if ($dlpGate080.Blocked) {
+                $rec.Text += $dlpGate080.Note
+                $rec.Metadata['RemediationIneligible'] = $true
+                $rec.Metadata['ExchangeDlpBlockedSkus'] = [string[]]@($userPremiumSku)
+            }
             return $rec
         }
 
@@ -1269,6 +1290,10 @@
             $confidence = 'Review'
         }
 
+        # Audit finding 37: Frontline plans carry no Exchange DLP right (asked before either text branch is written).
+        $dlpGate080 = Get-LoaExchangeDlpMoveGate -Ctx $ctx -Tenant $tenant -PriorResults $priorResults -RemovedSkus @($userPremiumSku) -TargetSkus @($targetSku)
+        if ($dlpGate080.Blocked) { return (& $newDlpHeld080 $dlpGate080) }
+
         $rec = [Recommendation]::new()
         $rec.Tag = 'FRONTLINE'; $rec.Category = 'Frontline Right-Sizing'
         # Code-review follow-up (cubic, PR #142): see FRONTLINE_RESCUE's identical note above.
@@ -1293,7 +1318,7 @@
         }
         # BF-135: appended once, after either text branch, so the stated basis travels with the
         # figure it changed. Empty string when the precaution moved no money.
-        $rec.Text += "$mdoPrecautionNote080$stdSurvivorNote080"
+        $rec.Text += "$mdoPrecautionNote080$stdSurvivorNote080$($dlpGate080.Note)"
         $rec.Confidence = $confidence; $rec.Tier = 2
         if ($rec.Savings -gt 0 -and -not ($exoDataVerified080 -or $holdAnswered080)) {
             $rec.Text += " Hold status could not be verified this run (Exchange Online mailbox data is not available for this account) -- confirm no hold or retention policy applies before downgrading."

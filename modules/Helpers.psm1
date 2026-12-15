@@ -1987,6 +1987,7 @@ $script:LoaExchangeDlpSurvivorSkus = @('SHAREPOINTENTERPRISE', 'WACONEDRIVEENTER
 # as the plans they are editions of, because holding books nothing unsupported.
 $script:LoaExchangeDlpUncataloguedCarrierSkus = @(
     'MICROSOFT_365_E7'
+    'Microsoft_365_Business_Premium_Donation_(Non_Profit_Pricing)'   # the nonprofit grant of Business Premium itself
     'SPE_E3_RPA1', 'SPE_E3_USGOV_DOD', 'SPE_E3_USGOV_GCCHIGH', 'SPE_E5_USGOV_GCCHIGH', 'Microsoft_365_E3', 'Microsoft_365_E5'
     'M365_G3_GOV', 'M365_G3_RPA1_GOV', 'M365_G5_GCC', 'M365_G5_GOV'
     'M365EDU_A3_STUUSEBNFT', 'M365EDU_A3_STUUSEBNFT_RPA1', 'M365EDU_A5_NOPSTNCONF_STUUSEBNFT'
@@ -2389,7 +2390,9 @@ function Get-LoaExchangeDlpGate {
         [Parameter(Mandatory)] $Ctx,
         [AllowNull()] $Tenant,
         [AllowNull()] $PriorResults,
-        [AllowEmptyCollection()][string[]]$RemovedSkus = @()
+        [AllowEmptyCollection()][string[]]$RemovedSkus = @(),
+        # What the closing check comes before: a card that removes the licence rather than downgrades it says so.
+        [string]$Before = 'downgrading'
     )
     # An Exchange Online policy has no mailbox to act on where there is shown to be none.
     if (Test-NoCloudMailbox -Ctx $Ctx) {
@@ -2436,7 +2439,7 @@ function Get-LoaExchangeDlpGate {
         $verbs = if ($survivors.Count -gt 1) { 'stay on the account and carry' } else { 'stays on the account and carries' }
         $sentences.Add("$names $verbs the Exchange data loss prevention right after this change.")
     } else {
-        $sentences.Add('Verify the remaining Exchange DLP licence before downgrading.')
+        $sentences.Add("Verify the remaining Exchange DLP licence before $Before.")
     }
     return @{
         Blocked   = ($survivors.Count -eq 0)
@@ -2480,6 +2483,182 @@ function Test-LoaHoldsExchangeDlpRight {
             -not ($names -and $names.ContainsKey($sku)) -and -not ($prices -and $prices.ContainsKey($sku))) { return $true }
     }
     return $false
+}
+
+function Test-LoaServiceAccount {
+    <#
+    .SYNOPSIS
+        A service account by its sign-in name or by the Directory Synchronization role (030, 040 and the dead-account test).
+    .PARAMETER IgnoreAdminNames
+        admin_ and _admin@ also name human administrators (BF-103), so for an account that holds an admin role those two
+        do not count.
+    #>
+    param([Parameter(Mandatory)] $Ctx, [switch]$IgnoreAdminNames)
+    $names = 'svc_|_svc@|sync_|_sync@|noreply@|do-?not-?reply@|scanner@|printer@|fax@|room_|conf_'
+    if (-not $IgnoreAdminNames) { $names += '|admin_|_admin@' }
+    return [bool]($Ctx.UPN -match "($names)" -or $Ctx.AdminRoles -match 'Directory Synchronization Accounts')
+}
+
+# The activity counts the dead-account test reads, per usage report. All must read 0.
+$script:LoaDeadAccountZeroColumns = [ordered]@{
+    Email      = 'Send Count', 'Read Count', 'Meeting Created Count', 'Meeting Interacted Count'
+    Teams      = 'Team Chat Message Count', 'Private Chat Message Count', 'Call Count', 'Meeting Count', 'Meetings Organized Count'
+    OneDrive   = 'Viewed Or Edited File Count', 'Synced File Count', 'Shared Internally File Count', 'Shared Externally File Count'
+    SharePoint = 'Viewed Or Edited File Count', 'Synced File Count', 'Shared Internally File Count', 'Shared Externally File Count', 'Visited Page Count'
+}
+
+function Test-LoaMailboxRetired {
+    <#
+    .SYNOPSIS
+        Collected data shows the account is dead, so removing its licences ends a mailbox nobody operates.
+    .DESCRIPTION
+        OWNER RULING 2026-12-14, an exception to the Exchange DLP gate (audit finding 37): a dead account stays booked.
+        A missing or unread report or column named below counts as in use. Cloud PC, Power BI and audit-log use are extra
+        evidence: they count where those were read, and their absence alone does not make an account in use.
+        $true only when all of these hold:
+        - a user mailbox of an account that is neither a guest nor a service account;
+        - nothing goes out from it: no mailbox forwarding is set (inbox RULES that forward are not read, a limit the
+          owner accepted 2026-12-14);
+        - sign-in data was read and holds no recent non-interactive sign-in;
+        - the Microsoft 365 Apps and Teams device reports were collected;
+        - the Email, Teams, OneDrive and SharePoint reports each hold a row for the account;
+        - every count named in LoaDeadAccountZeroColumns reads 0 (mail sent and read,
+          meeting requests sent and answered, Teams, OneDrive, SharePoint), no
+          app use, and no Cloud PC, Power BI or audit-log use. Received mail alone is not use.
+        A disabled, dormant or never-signed-in account says nothing by itself. The caller does not ask this where the
+        proposal keeps the mailbox or its function running (a conversion, an automation account).
+    #>
+    param([Parameter(Mandatory)] $Ctx, [AllowNull()] $Tenant)
+    if ($Ctx.IsGuest -or (Test-LoaServiceAccount -Ctx $Ctx -IgnoreAdminNames:([bool]$Ctx.IsAdmin))) { return $false }
+    if ($Ctx.MailboxType -ne 'UserMailbox') { return $false }
+    if (-not [string]::IsNullOrWhiteSpace($Ctx.ForwardingTarget)) { return $false }
+    if (-not $Ctx.SignInDataLoaded -or $Ctx.HasRecentNonInteractive) { return $false }
+    # The app and device flags below are $false both for no use and for a report that never ran.
+    $collected = @($Tenant.AvailableData)
+    if ($collected -notcontains 'M365AppUsageData' -or $collected -notcontains 'TeamsDeviceData') { return $false }
+    # Read the cells, not the context totals: a blank or garbled cell is 0 there.
+    foreach ($source in $script:LoaDeadAccountZeroColumns.Keys) {
+        if (Test-ActivityReportRowAbsent -Ctx $Ctx -Source $source) { return $false }
+        foreach ($column in $script:LoaDeadAccountZeroColumns[$source]) {
+            $count = ConvertTo-LoaWholeNumber (Get-LoaDlpValue -Source $Ctx.$source -Name $column)
+            if ($null -eq $count -or $count -ne 0) { return $false }
+        }
+    }
+    if ($Ctx.TeamsMeetingsOrganized -gt 0 -or $Ctx.TeamsTotal -gt 0 -or $Ctx.ODTotal -gt 0 -or $Ctx.SPTotal -gt 0) { return $false }
+    foreach ($used in 'UsesDesktop', 'UsesWeb', 'UsesMobile', 'TeamsUsesDesktop', 'TeamsUsesWeb', 'TeamsUsesMobile') {
+        if ($Ctx.$used) { return $false }
+    }
+    if (@(Get-HumanAppUseEvidence -Ctx $Ctx -Tenant $Tenant).Count -gt 0) { return $false }
+    return $true
+}
+
+function Get-LoaExchangeDlpRemovalGate {
+    <#
+    .SYNOPSIS
+        The Exchange DLP gate for a card that removes licences from an account or converts its mailbox (finding 37).
+    .DESCRIPTION
+        Not blocked when the removed licences carry no right, when the account is dead (Test-LoaMailboxRetired, the owner
+        ruling of 2026-12-14; not asked with -StaysInUse, where the proposal keeps the mailbox or its function running),
+        or when Get-LoaExchangeDlpGate clears it:
+        no cloud mailbox, no applicable policy after a complete read, or a right that stays on the account.
+    #>
+    param(
+        [Parameter(Mandatory)] $Ctx,
+        [AllowNull()] $Tenant,
+        [AllowNull()] $PriorResults,
+        [AllowEmptyCollection()][string[]]$RemovedSkus = @(),
+        [switch]$StaysInUse,
+        [string]$Before = 'removing the license'
+    )
+    if (-not $StaysInUse -and (Test-LoaMailboxRetired -Ctx $Ctx -Tenant $Tenant)) {
+        return @{ Blocked = $false; State = 'Retired'; Survivors = [string[]]@(); Note = '' }
+    }
+    return Get-LoaExchangeDlpMoveGate -Ctx $Ctx -Tenant $Tenant -PriorResults $PriorResults -RemovedSkus $RemovedSkus -Before $Before
+}
+
+function Set-LoaExchangeDlpRemovalHold {
+    <#
+    .SYNOPSIS
+        Turns a removal, conversion or downgrade card into a held one: Tier 2, Review, EUR 0, not for remediation
+        (finding 37).
+    .DESCRIPTION
+        -Lead states what was measured and -Keep the hold, archive, policy and backup notes that still apply. Neither
+        may propose the change or state a figure. -Proposal names the change that is held back. The card claims no
+        licence.
+    #>
+    param(
+        [Parameter(Mandatory)] $Rec,
+        [Parameter(Mandatory)] $Gate,
+        [AllowEmptyCollection()][string[]]$RemovedSkus = @(),
+        [Parameter(Mandatory)][string]$Lead,
+        [string]$Keep = '',
+        [string]$Proposal = 'Removing the license'
+    )
+    $Rec.Savings    = [decimal]0
+    $Rec.Confidence = 'Review'
+    $Rec.Tier       = 2
+    $Rec.Metadata['RemediationIneligible']  = $true
+    $Rec.Metadata['ExchangeDlpBlockedSkus'] = [string[]]@($RemovedSkus)
+    $Rec.Metadata.Remove('FlaggedSkus')
+    $Rec.Metadata.Remove('ClaimsUnassessedCost')
+    $Rec.Text = "$Lead $Proposal is not proposed while this is open.$($Gate.Note)$Keep"
+}
+
+# The cards that propose removing or converting all of an account's licenses. $true: the proposal keeps the mailbox or
+# its work running, so the account is never taken as dead.
+$script:LoaExchangeDlpRemovalCardTags = @{
+    DISABLED_ACCOUNT = $false; DISABLED_ACCOUNT_REVIEW = $false; INACTIVE_HOLD = $false; NEVER_SIGNED_IN = $false
+    DORMANT = $false; DORMANT_ADMIN = $false; NO_ACTIVITY = $false; BACKGROUND_SYNC = $false
+    DISABLED_SHARED_MAILBOX = $true; SHARED_MAILBOX = $true; SHARED_MAILBOX_RETAIN = $true; SHARED_MBX_CANDIDATE = $true; AUTOMATION_ACCOUNT = $true
+}
+
+function Add-LoaExchangeDlpRemovalNote {
+    <#
+    .SYNOPSIS
+        A removal card that books nothing still says to check the Exchange DLP right, and no remediation package acts on it.
+    .DESCRIPTION
+        The booked arms are held by their own scenarios. A card with one of the removal tags that books nothing (its keep and
+        review cards included), where removing or converting would take the only right away, gets the gate's sentence and
+        Metadata.RemediationIneligible. A Tier-1 zero becomes Tier 2: the row builder would fill in the annual cost.
+        A right-size card (it carries a target or the 050 hatch) is left to its own gate. Called by Invoke-Scenarios for
+        every card, so a new zero arm is covered without a call of its own.
+    #>
+    param([Parameter(Mandatory)] $Rec, [Parameter(Mandatory)] $Ctx, [AllowNull()] $Tenant, [AllowNull()] $PriorResults)
+    if ($Rec.Savings -ne 0 -or -not $script:LoaExchangeDlpRemovalCardTags.ContainsKey("$($Rec.Tag)")) { return }
+    if ($Rec.Metadata.ContainsKey('NoActRightsizeSave') -or $Rec.Metadata.ContainsKey('RightSizeTargetSku')) { return }
+    if ($Rec.Metadata['RemediationIneligible'] -and $Rec.Text -match 'Verify the remaining Exchange DLP licence') { return }
+    $gate = Get-LoaExchangeDlpRemovalGate -Ctx $Ctx -Tenant $Tenant -PriorResults $PriorResults -RemovedSkus @($Ctx.SkuList) `
+        -StaysInUse:$script:LoaExchangeDlpRemovalCardTags["$($Rec.Tag)"]
+    if (-not $gate.Blocked) { return }
+    $Rec.Text = $Rec.Text.TrimEnd() + $gate.Note
+    $Rec.Metadata['RemediationIneligible'] = $true
+    if ($Rec.Tier -eq 1) { $Rec.Tier = 2 }
+}
+
+function Get-LoaExchangeDlpMoveGate {
+    <#
+    .SYNOPSIS
+        Get-LoaExchangeDlpGate, asked only where a move takes the Exchange data loss prevention right away.
+    .DESCRIPTION
+        The before/after rule in one place: blocked only where a removed licence carries the right, no
+        destination licence does, and the gate blocks. TargetSkus is what the change buys or moves to; pass
+        fixed part numbers from a card's own target map, never a held or unknown one, because a part number
+        in no catalogue table counts as carrying the right. A licence that merely stays is the gate's
+        question (only SharePoint Online (Plan 2) and OneDrive for Business (Plan 2) count), not this one's.
+    #>
+    param(
+        [Parameter(Mandatory)] $Ctx,
+        [AllowNull()] $Tenant,
+        [AllowNull()] $PriorResults,
+        [AllowEmptyCollection()][string[]]$RemovedSkus = @(),
+        [AllowEmptyCollection()][string[]]$TargetSkus = @(),
+        [string]$Before = 'downgrading'
+    )
+    if (-not (Test-LoaHoldsExchangeDlpRight -Skus $RemovedSkus -Tenant $Tenant) -or
+        (Test-LoaHoldsExchangeDlpRight -Skus $TargetSkus -Tenant $Tenant)) {
+        return @{ Blocked = $false; State = 'NotAsked'; Survivors = [string[]]@(); Note = '' }
+    }
+    return Get-LoaExchangeDlpGate -Ctx $Ctx -Tenant $Tenant -PriorResults $PriorResults -RemovedSkus $RemovedSkus -Before $Before
 }
 
 function Get-StandaloneEntraP1Note {
@@ -13056,7 +13235,7 @@ Export-ModuleMember -Function @(
     'Add-LoaWorkloadDataDiagnostic',
     'Get-LoaWorkloadDataDiagnostic',
     'Get-ExoRetentionLicenseNote',
-    'ConvertFrom-LoaDlpSenderGroupEntry', 'Get-LoaExchangeDlpCover', 'Get-LoaExchangeDlpGate', 'Test-LoaHoldsExchangeDlpRight',
+    'ConvertFrom-LoaDlpSenderGroupEntry', 'Get-LoaExchangeDlpCover', 'Get-LoaExchangeDlpGate', 'Get-LoaExchangeDlpMoveGate', 'Test-LoaMailboxRetired', 'Get-LoaExchangeDlpRemovalGate', 'Set-LoaExchangeDlpRemovalHold', 'Add-LoaExchangeDlpRemovalNote', 'Test-LoaServiceAccount', 'Test-LoaHoldsExchangeDlpRight',
     'Get-LoaDlpAllScope', 'Get-LoaDlpPremiumAllScope', 'Get-LoaDlpSimulationOnlyWorkload', 'Test-LoaDlpAllMayReach', 'Get-LoaDlpLimitedPremiumNote',
     'Test-LoaDlpPremiumSimulationOnly', 'Test-LoaDlpTargetSimulationOnly', 'Test-LoaDlpEnforcedMayReach',
     'Test-HasMailboxEvidence',

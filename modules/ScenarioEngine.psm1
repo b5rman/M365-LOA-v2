@@ -208,6 +208,8 @@ function Invoke-Scenarios {
                 if (-not $rec.Confidence) { $rec.Confidence = $scenario.Confidence }
                 if ($rec.Tier -eq 0)      { $rec.Tier       = $scenario.Tier }
                 if ($rec.Priority -eq 0)  { $rec.Priority   = $scenario.Priority }
+                # Audit finding 37: after the defaults above, so the tag and tier it reads are the card's own.
+                Add-LoaExchangeDlpRemovalNote -Rec $rec -Ctx $Context -Tenant $TenantContext -PriorResults $priorResults
 
                 $allResults.Add($rec)
                 $scenariosFired++

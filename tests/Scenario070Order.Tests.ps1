@@ -160,6 +160,7 @@ Describe 'Scenario 070 does not put a Teams Rooms licence forward beside a user 
             $tenant = @{
                 SkuData = $SkuData; AvailableData = [string[]]@('SignInData', 'ActivityData', 'ActivationsData', 'CopilotData', 'M365AppUsageData', 'EmailAppUsageData', 'TeamsDeviceData')
                 ReportPeriod = 'D90'; InactiveSignInDays = 90; MdoCoverageChecked = $true; BusinessFamilyProvisioned = 10
+                ComplianceData = @{ Loaded = $true; DlpPoliciesLoaded = $true; DlpReadState = 'Complete'; DlpPolicies = @() }
                 UserDisabledPlansMap = $inventory.UserDisabledPlansMap; Lookups = $lookups; ExoConnected = $true; ExoDataPopulated = $true
             }
             if ($inventory.ContainsKey('UserLicenseOffTokensMap')) { $tenant.UserLicenseOffTokensMap = $inventory.UserLicenseOffTokensMap }

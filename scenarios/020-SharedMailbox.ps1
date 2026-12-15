@@ -36,6 +36,12 @@
         param([UserContext]$ctx, $priorResults, [hashtable]$tenant)
 
         if (-not $ctx.IsSharedMailbox) { return $null }
+
+        # Audit finding 37: a shared mailbox keeps operating without a license, so it is never retired.
+        $dlpGate020 = Get-LoaExchangeDlpRemovalGate -Ctx $ctx -Tenant $tenant -PriorResults $priorResults -RemovedSkus @($ctx.SkuList)
+        # Plan 1 carries no Exchange DLP right, so it is not offered while the mailbox may need one.
+        $holdLicence020 = if ($dlpGate020.Blocked) { 'a license that supports the hold, such as Exchange Online Plan 2,' } else { 'an active Exchange Online Plan 2 (or Plan 1 + Archive add-on) license' }
+        $keepArchive020 = if ($dlpGate020.Blocked) { 'a license that keeps the archive, such as Exchange Online Plan 2,' } else { 'an Exchange Online Plan 2 or Plan 1 + Archiving add-on' }
         if (-not $ctx.IsAccountEnabled) { return $null }  # Disabled shared handled by 010-DisabledAccount
         if (-not $ctx.IsLicensed) { return $null }
         # Guard: SHARED_MAILBOX recs assume the shared mailbox itself carries an Exchange
@@ -87,13 +93,14 @@
             # A hold is asserted only on affirmative evidence (audit finding 01); the licence is kept either way.
             $holdKind020    = Get-LoaHoldKindPhrase -Ctx $ctx
             $rec.Text       = if ($holdKind020) {
-                "Shared mailbox ($mbDisplay) is on $holdKind020 and requires an active Exchange Online Plan 2 (or Plan 1 + Archive add-on) license to maintain the hold. Shared mailboxes on hold cannot be unlicensed or deleted -- doing so may result in data loss."
+                "Shared mailbox ($mbDisplay) is on $holdKind020 and requires $holdLicence020 to maintain the hold. Shared mailboxes on hold cannot be unlicensed or deleted -- doing so may result in data loss."
             } else {
                 "Shared mailbox ($mbDisplay) has hold information from Exchange Online that does not establish what is preserved. Review with the records owner which holds apply, and keep the license until that is established."
             }
             $rec.Savings    = 0
             $rec.Confidence = if ($holdKind020) { 'High' } else { 'Review' }
             $rec.Tier       = 3
+            if ($dlpGate020.Blocked) { $rec.Text = $rec.Text.TrimEnd() + $dlpGate020.Note; $rec.Metadata['RemediationIneligible'] = $true }
             $results.Add($rec)
             return $results.ToArray()
         }
@@ -111,7 +118,7 @@
             # blockers from the REVIEW wording just because it intercepts first.
             $blockers020 = [System.Collections.Generic.List[string]]::new()
             if ($ctx.ArchiveStatus -eq 'Active') {
-                [void]$blockers020.Add("this mailbox also has an active in-place archive -- if size is confirmed under 50 GB, an Exchange Online Plan 2 or Plan 1 + Archiving add-on is still needed to keep the archive")
+                [void]$blockers020.Add("this mailbox also has an active in-place archive -- if size is confirmed under 50 GB, $keepArchive020 is still needed to keep the archive")
             }
             # Archive-precedence exclusion (independent review follow-up, cubic round 3):
             # once size is confirmed, the real MDO branch below is never reached on an
@@ -193,6 +200,10 @@
             $rec.Savings    = [math]::Max([decimal]0, $userAnnualCost - $mdoP1Annual)
             $rec.Confidence = 'High'
             $rec.Tier       = 2
+            if ($dlpGate020.Blocked) {
+                Set-LoaExchangeDlpRemovalHold -Rec $rec -Gate $dlpGate020 -RemovedSkus @($ctx.SkuList) `
+                    -Lead "Shared mailbox ($mbDisplay) is under 50 GB but sits within the scope of $mdoCount Defender for Office 365 $(if ($mdoCount -eq 1) { 'policy' } else { 'policies' })." -Keep "$($ctx.MdoUpnNote)"
+            }
             $results.Add($rec)
             return $results.ToArray()
         }
@@ -210,7 +221,8 @@
             # rationale): SHARED_MAILBOX_RETAIN, not SHARED_MAILBOX.
             $rec = [Recommendation]::new()
             $rec.Tag        = 'SHARED_MAILBOX_RETAIN'
-            $rec.Text       = "Shared mailbox ($mbDisplay) is under 50 GB but has an active in-place archive. Removing the license will disable the archive. To maintain archive access, consider an Exchange Online Plan 2 ($([char]0x20AC)$($exo2Price.ToString('N2', [cultureinfo]::InvariantCulture))/mo) or Exchange Online Plan 1 + Archiving add-on ($([char]0x20AC)$($exo1Price.ToString('N2', [cultureinfo]::InvariantCulture)) + $([char]0x20AC)$($eoaPrice.ToString('N2', [cultureinfo]::InvariantCulture)) = $([char]0x20AC)$($exo1PlusEoa.ToString('N2', [cultureinfo]::InvariantCulture))/mo combined)."
+            $plan1Retain020 = if ($dlpGate020.Blocked) { '' } else { " or Exchange Online Plan 1 + Archiving add-on ($([char]0x20AC)$($exo1Price.ToString('N2', [cultureinfo]::InvariantCulture)) + $([char]0x20AC)$($eoaPrice.ToString('N2', [cultureinfo]::InvariantCulture)) = $([char]0x20AC)$($exo1PlusEoa.ToString('N2', [cultureinfo]::InvariantCulture))/mo combined)" }
+            $rec.Text       = "Shared mailbox ($mbDisplay) is under 50 GB but has an active in-place archive. Removing the license will disable the archive. To maintain archive access, consider an Exchange Online Plan 2 ($([char]0x20AC)$($exo2Price.ToString('N2', [cultureinfo]::InvariantCulture))/mo)$plan1Retain020."
             $rec.Savings    = 0
             $rec.Confidence = 'High'
             $rec.Tier       = 2
@@ -260,6 +272,10 @@
         # (:166) deliberately stays unstamped: it is Tier 2, so it never reaches that
         # override, and it keeps a licence on the seat rather than taking the stack away.
         if ($rec.Savings -gt 0) { $rec.Metadata['FlaggedSkus'] = [string[]](Get-PaidSkuStack -Ctx $ctx -Tenant $tenant) }
+        if ($dlpGate020.Blocked) {
+            Set-LoaExchangeDlpRemovalHold -Rec $rec -Gate $dlpGate020 -RemovedSkus @($ctx.SkuList) `
+                -Lead "Shared mailbox ($mbDisplay) is under 50 GB." -Keep "$mdoWarning$archiveWarning$smChecksNote"
+        }
         $results.Add($rec)
         return $results.ToArray()
     }

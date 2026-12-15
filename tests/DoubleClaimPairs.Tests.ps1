@@ -83,7 +83,7 @@ BeforeAll {
         $tenant = @{
             SkuData = $script:dcpSku; ReportPeriod = 'D90'; InactiveSignInDays = 90; MdoCoverageChecked = $true; BusinessFamilyProvisioned = 10
             UserDisabledPlansMap = $inventory.UserDisabledPlansMap; Lookups = $lookups; ExoConnected = $true; ExoDataPopulated = $true; CaDataLoaded = $true
-            TenantFamily = $Family; ManagedDevicesLoaded = $true; ComplianceData = @{}
+            TenantFamily = $Family; ManagedDevicesLoaded = $true; ComplianceData = @{ Loaded = $true; DlpPoliciesLoaded = $true; DlpReadState = 'Complete'; DlpPolicies = @() }
         }
         if ($Pstn) {
             $available.Add('PstnData')
@@ -596,7 +596,10 @@ Describe 'P4 -- 090 stands down beside 070''s removal claim on the suite it woul
         $packages = Get-DcpPackages (Get-DcpPlan @($run.Row))
         @($packages | Where-Object { $_.Action -eq 'Remove suite-covered standalone licenses' }).Count | Should -Be 1 -Because 'non-vacuity: the plan holds the removal'
         @($packages | Where-Object { $_.Action -eq 'Downgrade Business Premium to Standard' }).Count | Should -Be 0 -Because 'a note that books nothing must not list the account for the downgrade'
-        $control = Invoke-DcpSet -Seat (New-DcpSeat -Skus @('SPB') -Mailbox UserMailbox -Active)
+        $controlSeat = New-DcpSeat -Skus @('SPB') -Mailbox UserMailbox -Active
+        # A complete, empty DLP read: without one a move that removes the Exchange DLP right is held (audit finding 37).
+        $controlSeat.Tenant.ComplianceData = @{ Loaded = $true; DlpPoliciesLoaded = $true; DlpReadState = 'Complete'; DlpPolicies = @() }
+        $control = Invoke-DcpSet -Seat $controlSeat
         @(Get-DcpPackages (Get-DcpPlan @($control.Row)) | Where-Object { $_.Action -eq 'Downgrade Business Premium to Standard' }).Count | Should -Be 1 -Because 'control: the downgrade package carries that name'
     }
 
@@ -644,6 +647,8 @@ Describe 'P4 -- 090 stands down beside 070''s removal claim on the suite it woul
         @{ Tag = 'DUPLICATE'; Flagged = 'MCOEV'; Savings = '104.40'; Cards = 1 }
     ) {
         $seat = New-DcpSeat -Skus @('SPB') @script:dcpP4Seat
+        # A complete, empty DLP read: without one a move that removes the Exchange DLP right is held (audit finding 37).
+        $seat.Tenant.ComplianceData = @{ Loaded = $true; DlpPoliciesLoaded = $true; DlpReadState = 'Complete'; DlpPolicies = @() }
         $prior = @{ $Tag = New-DcpPrior -Tag $Tag -Savings ([decimal]::Parse($Savings, [cultureinfo]::InvariantCulture)) -Flagged @($Flagged) }
         $found = @(Invoke-DcpScenario -File '260-BizPremiumSecurityWaste.ps1' -Seat $seat -Prior $prior | Where-Object { $_ })
         $found.Count | Should -Be $Cards

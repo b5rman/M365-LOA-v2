@@ -81,6 +81,8 @@ BeforeAll {
             TenantFamily = 'Enterprise'; CombinedArbitrageSeats = 100
             ArchiveSizeLoaded = $true
             Lookups = @{ Activations = @{} }
+            # A complete, empty DLP read: without one a move that removes the Exchange DLP right is held (audit finding 37).
+            ComplianceData = @{ Loaded = $true; DlpPoliciesLoaded = $true; DlpReadState = 'Complete'; DlpPolicies = @() }
         }
         if (-not $NoDisabledMap) { $tenant.UserDisabledPlansMap = @{ 'frontline.archive@example.com' = [string[]]$Disabled } }
         return $tenant

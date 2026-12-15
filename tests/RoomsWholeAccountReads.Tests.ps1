@@ -156,6 +156,8 @@ BeforeAll {
         $tenant.TenantFamily = 'Enterprise'
         $tenant.Lookups = @{ Activations = @{} }
         $tenant.UserLicenseOffTokensMap = @{}
+        # A complete, empty DLP read: without one a move that removes the Exchange DLP right is held (audit finding 37).
+        $tenant.ComplianceData = @{ Loaded = $true; DlpPoliciesLoaded = $true; DlpReadState = 'Complete'; DlpPolicies = @() }
         if ($null -ne $maps) {
             $tenant.UserDisabledPlansMap = @{ $upn = $maps.Flat }
             $tenant.UserLicenseOffTokensMap = @{ $upn = $maps.OffMap }

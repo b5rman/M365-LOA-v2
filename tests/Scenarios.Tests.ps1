@@ -605,7 +605,7 @@ Describe 'Scenario evaluation -- disabled account' {
         $ctx.SkuList = @('SPE_E3')
         $ctx.EffectiveSkuSet = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
 
-        $tenant = @{ SkuData = $script:minimalSkuData; AvailableData = @('SignInData', 'ActivityData') }
+        $tenant = @{ ComplianceData = (New-ClearDlpRead); SkuData = $script:minimalSkuData; AvailableData = @('SignInData', 'ActivityData') }
         $disabledScenario = $script:allScenarios | Where-Object { $_.Tag -eq 'DISABLED_ACCOUNT' }
         $results = Invoke-Scenarios -Scenarios @($disabledScenario) -Context $ctx -TenantContext $tenant
         $results.Count | Should -BeGreaterThan 0
@@ -632,7 +632,7 @@ Describe 'Scenario evaluation -- 050-NoActivity' {
         # not download -- a bespoke AvailableData array that happens to omit the token would
         # silently retarget the test onto the hedge instead (the BF-139/BF-109 fixture lesson
         # recorded on New-TestTenantContext).
-        $tenant = @{ SkuData = $script:minimalSkuData; AvailableData = @('SignInData', 'ActivityData', 'M365AppUsageData') }
+        $tenant = @{ ComplianceData = (New-ClearDlpRead); SkuData = $script:minimalSkuData; AvailableData = @('SignInData', 'ActivityData', 'M365AppUsageData') }
         $results = Invoke-Scenarios -Scenarios @($noActScenario) -Context $ctx -TenantContext $tenant
         $results.Count | Should -Be 1
         $results[0].Tier | Should -Be 1
@@ -77572,10 +77572,10 @@ Describe 'Tier-1 header default -- every rec site in a Tier-1 scenario writes it
         # Audit finding 30: 050 gained the EUR 0 background-sync review of a SharePoint count that cannot be read, written at Tier 2 (8 sites, 10 Tier writes; the total from 43 to 44).
         $expectedNew  = @{ '010-DisabledAccount' = 11; '030-NeverSignedIn' = 7; '040-Dormant' = 8
                            '050-NoActivity' = 8; '091-TeamsStandaloneShelfware' = 2; '125-GuestReview' = 4
-                           '155-UnlicensedData' = 3; '275-StandaloneExoShelfware' = 1 }
+                           '155-UnlicensedData' = 3; '275-StandaloneExoShelfware' = 2 }
         $expectedTier = @{ '010-DisabledAccount' = 11; '030-NeverSignedIn' = 9; '040-Dormant' = 12
                            '050-NoActivity' = 10; '091-TeamsStandaloneShelfware' = 4; '125-GuestReview' = 9
-                           '155-UnlicensedData' = 3; '275-StandaloneExoShelfware' = 1 }
+                           '155-UnlicensedData' = 3; '275-StandaloneExoShelfware' = 2 }
         $totalNew = 0
         foreach ($f in $script:t1hdFiles) {
             $facts = Get-T1HdFacts -FileStem $f
@@ -77587,7 +77587,7 @@ Describe 'Tier-1 header default -- every rec site in a Tier-1 scenario writes it
         # every per-file assertion above by comparing 0 against 0 only if the expectation
         # were 0 -- it is not, but the total is the cheap belt-and-braces on the loop
         # actually having run over all eight.
-        $totalNew | Should -Be 44 -Because 'the eight files hold 44 rec-creation sites between them (43 before 050 gained the unread-SharePoint-count review of audit finding 30; 42 before 155 gained the workload-data advisory of audit finding 24; 41 before 010 gained the unresolved-hold review card of audit finding 01; 39 before 125 gained the guest-typed room card, 2026-11-21; 40 before it gained the classification card of an untyped guest, 2026-11-22)'
+        $totalNew | Should -Be 45 -Because 'the eight files hold 45 rec-creation sites between them (44 before 275 gained the held card for a license 265 relies on; 43 before 050 gained the unread-SharePoint-count review of audit finding 30; 42 before 155 gained the workload-data advisory of audit finding 24; 41 before 010 gained the unresolved-hold review card of audit finding 01; 39 before 125 gained the guest-typed room card, 2026-11-21; 40 before it gained the classification card of an untyped guest, 2026-11-22)'
     }
 
     It '(c) every rec-creation site is followed by a Tier write on the same variable' {
@@ -77603,7 +77603,7 @@ Describe 'Tier-1 header default -- every rec site in a Tier-1 scenario writes it
                 }
             }
         }
-        $checked | Should -Be 44 -Because 'non-vacuity: an empty scan would report no offenders for the wrong reason (44 since 050 gained the unread-SharePoint-count review of audit finding 30; 43 since 155 gained the workload-data advisory of audit finding 24; 42 since 010 gained the unresolved-hold review card; 41 sites since 125 gained the classification card of an untyped guest, 2026-11-22; 40 since the guest-typed room card, 2026-11-21; 39 before)'
+        $checked | Should -Be 45 -Because 'non-vacuity: an empty scan would report no offenders for the wrong reason (45 since 275 gained the held card for a license 265 relies on; 44 since 050 gained the unread-SharePoint-count review of audit finding 30; 43 since 155 gained the workload-data advisory of audit finding 24; 42 since 010 gained the unresolved-hold review card; 41 sites since 125 gained the classification card of an untyped guest, 2026-11-22; 40 since the guest-typed room card, 2026-11-21; 39 before)'
         $offenders -join '; ' | Should -BeNullOrEmpty `
             -Because 'a rec left at Tier 0 in a header-Tier-1 scenario silently becomes a full-cost removal claim'
     }

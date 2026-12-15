@@ -350,6 +350,13 @@
                 # Metadata.NoActRightsizeSave, an exact PARTIAL figure that names a delta and
                 # not a licence, and the convention puts them outside itself for that reason.
                 if ($rec.Savings -gt 0) { $rec.Metadata['FlaggedSkus'] = [string[]](Get-PaidSkuStack -Ctx $ctx -Tenant $tenant) }
+                # Audit finding 37: the license goes, so the mailbox keeps the Exchange DLP right unless it is retired.
+                $dlpGateBg050 = Get-LoaExchangeDlpRemovalGate -Ctx $ctx -Tenant $tenant -PriorResults $priorResults -RemovedSkus @($ctx.SkuList)
+                if ($dlpGateBg050.Blocked) {
+                    Set-LoaExchangeDlpRemovalHold -Rec $rec -Gate $dlpGateBg050 -RemovedSkus @($ctx.SkuList) `
+                        -Lead "OneDrive synced $(Get-LoaCountPhrase -Count $ctx.ODSynced -Singular 'file') in the background and no other activity was recorded.$spNote050 Review device status and whether the account is actively used." `
+                        -Keep "$($hold050bg.Suffix)"
+                }
                 return $rec
             }
             return $null
@@ -1296,6 +1303,20 @@
             # (the arms that book a delta rely on the NoActRightsizeSave hatch, which
             # OutputWriter reads only in the presence of a Tier-1 rec).
             $rec.Tier = if ($cpcSeatReleased050) { 2 } else { 1 }
+            # Audit finding 37: Office 365 E1 carries no Exchange DLP right. The mailbox keeps operating, so this is a move.
+            if ($e1TargetSku -and $rec.Metadata['RightSizeTargetSku'] -eq $e1TargetSku) {
+                $dlpGateE1050 = Get-LoaExchangeDlpMoveGate -Ctx $ctx -Tenant $tenant -PriorResults $priorResults -RemovedSkus @($noActBaseSku) -TargetSkus @($e1TargetSku)
+                if ($dlpGateE1050.Blocked -and $netSave -gt 0 -and $m365AppMeasured050) {
+                    Set-LoaExchangeDlpRemovalHold -Rec $rec -Gate $dlpGateE1050 -RemovedSkus @($noActBaseSku) -Proposal "A move to $e1TargetName" `
+                        -Lead "No M365 workload activity detected, but $noActEvidenceClause050." `
+                        -Keep "$holdUnverifiedNote$storageWarning$powerPlatNote$copilotNote"
+                    $rec.Metadata['NoActRightsizeSave'] = [decimal]0
+                    $rec.Metadata.Remove('RightSizeTargetSku')
+                } elseif ($dlpGateE1050.Blocked) {
+                    $rec.Text = $rec.Text.TrimEnd() + $dlpGateE1050.Note
+                    $rec.Metadata['RemediationIneligible'] = $true
+                }
+            }
             $results.Add($rec)
         } else {
             # No recent sign-in, no Cloud PC - flat removal recommendation
@@ -1380,6 +1401,14 @@
                 # unstamped, and the right-size arms of the :623 rec are outside the
                 # convention entirely (they carry the NoActRightsizeSave delta hatch).
                 if ($rec.Savings -gt 0) { $rec.Metadata['FlaggedSkus'] = [string[]](Get-PaidSkuStack -Ctx $ctx -Tenant $tenant) }
+            }
+            # Audit finding 37, for the arm above that removes the license.
+            if ($rec.Savings -gt 0) {
+                $dlpGate050 = Get-LoaExchangeDlpRemovalGate -Ctx $ctx -Tenant $tenant -PriorResults $priorResults -RemovedSkus @($ctx.SkuList)
+                if ($dlpGate050.Blocked) {
+                    Set-LoaExchangeDlpRemovalHold -Rec $rec -Gate $dlpGate050 -RemovedSkus @($ctx.SkuList) `
+                        -Lead 'No M365 workload activity detected in report period.' -Keep "$storageWarning$powerPlatNote$copilotNote$holdWarning"
+                }
             }
             $results.Add($rec)
         }

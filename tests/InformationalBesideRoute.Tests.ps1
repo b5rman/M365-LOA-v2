@@ -163,6 +163,8 @@ BeforeAll {
         # The shape's own tenant data (the worker's _Tenant / _TenantData ops), deep-copied for this seat.
         foreach ($tk in $tenantData.Keys) { $tenant[$tk] = Copy-IbValue -Value $tenantData[$tk] }
         foreach ($tok in $tenantTokens) { if (@($tenant.AvailableData) -notcontains $tok) { $tenant.AvailableData = @($tenant.AvailableData) + $tok } }
+        # A complete, empty DLP read: without one a move that removes the Exchange DLP right is held (audit finding 37).
+        $tenant.ComplianceData = @{ Loaded = $true; DlpPoliciesLoaded = $true; DlpReadState = 'Complete'; DlpPolicies = @() }
         return @{ Ctx = $ctx; Tenant = $tenant }
     }
     # Every scenario on the seat, and the row Build-UserRow books from what they return. Invoke-Scenarios swallows an
@@ -208,7 +210,8 @@ BeforeAll {
     $script:ibScenarioDir = "$PSScriptRoot\..\scenarios"
     # Compliance data for 285, fully measured, with no Purview configuration at all (the shape its own tests use).
     $script:ibComplianceData = @{ Loaded = $true; HasAnyPurviewConfig = $false; DlpPolicyCount = 0; DlpHasE5Coverage = $false; DlpHasE3Coverage = $false
-                                  DlpHasE5Any = $false; DlpHasE3Any = $false; DlpE3Workloads = ''; DlpE5ScopedWorkloads = ''; DlpE3ScopedWorkloads = '' }
+                                  DlpHasE5Any = $false; DlpHasE3Any = $false; DlpE3Workloads = ''; DlpE5ScopedWorkloads = ''; DlpE3ScopedWorkloads = ''
+                                  DlpPoliciesLoaded = $true; DlpReadState = 'Complete'; DlpPolicies = @() }
     # The seat of a Control spec, with 285's compliance data on its tenant when the row asks for it.
     function script:New-IbControlSeat {
         param([hashtable]$Control, [bool]$Compliance = $false)

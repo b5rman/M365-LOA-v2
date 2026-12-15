@@ -95,6 +95,7 @@ BeforeAll {
         $tenant = @{}
         foreach ($k in $script:gdGrid.Tenant.Keys) { $tenant[$k] = Copy-GdValue -Value $script:gdGrid.Tenant[$k] }
         $tenant.SkuData = $script:gdSkuData; $tenant.TenantFamily = 'Enterprise'
+        $tenant.ComplianceData = @{ Loaded = $true; DlpPoliciesLoaded = $true; DlpReadState = 'Complete'; DlpPolicies = @() }
         $tenant.Lookups = @{ Activations = @{} }; $tenant.UserLicenseOffTokensMap = @{}
         foreach ($tk in $tenantData.Keys) { $tenant[$tk] = Copy-GdValue -Value $tenantData[$tk] }
         foreach ($tok in $tenantTokens) { if (@($tenant.AvailableData) -notcontains $tok) { $tenant.AvailableData = @($tenant.AvailableData) + $tok } }

@@ -186,7 +186,7 @@ Describe 'Catalogue rows checked against Microsoft Learn on 2026-10-03 -- what t
                 AvailableData = @('SignInData', 'ActivityData', 'ActivationsData', 'CopilotData', 'M365AppUsageData', 'EmailAppUsageData', 'TeamsDeviceData')
                 ReportPeriod = 'D90'; InactiveSignInDays = 30; MdoCoverageChecked = $true; BusinessFamilyProvisioned = 0
                 UserDisabledPlansMap = @{}; UserLicenseOffTokensMap = @{}; ExoConnected = $true; CaDataLoaded = $true; ManagedDevicesLoaded = $true
-                ComplianceData = @{}; E1ToBasicEligible = $true; E3ToBpEligible = $true; AppsEntToBizEligible = $true
+                ComplianceData = @{ Loaded = $true; DlpPoliciesLoaded = $true; DlpReadState = 'Complete'; DlpPolicies = @() }; E1ToBasicEligible = $true; E3ToBpEligible = $true; AppsEntToBizEligible = $true
                 BusinessFamilyConsumed = 0; Lookups = @{ Activations = @{} }
             }
             $recs = @(Invoke-Scenarios -Scenarios $script:clbScenarios -Context $ctx -TenantContext $tenant)

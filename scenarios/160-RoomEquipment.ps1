@@ -884,6 +884,13 @@
                 $rec.Text = "$($ctx.MailboxType) -- resource account has a Teams Rooms license but also carries $nonRoomFriendly. The non-room license(s) may be candidates for removal$roomNoPriceNote160.$roomUslPolicyNoteMixed$roomRetainedNote$roomPlan2ExclusionNote$($roomDep160.Note)$roomRetentionNote$roomUnassessedClause160"
                 $rec.Savings = 0; $rec.Confidence = 'Review'; $rec.Tier = 2
             }
+            # Audit finding 37: a room or equipment mailbox keeps taking bookings, so it is never retired.
+            $dlpGate160 = Get-LoaExchangeDlpRemovalGate -Ctx $ctx -Tenant $tenant -PriorResults $priorResults -RemovedSkus @($userNonRoomSkus)
+            if ($dlpGate160.Blocked) {
+                Set-LoaExchangeDlpRemovalHold -Rec $rec -Gate $dlpGate160 -RemovedSkus @($userNonRoomSkus) -Proposal 'Removing the non-room license' `
+                    -Lead "$($ctx.MailboxType) -- resource account has a Teams Rooms license but also carries $nonRoomFriendly." -Keep "$roomRetainedNote$roomPlan2ExclusionNote$roomRetentionNote"
+                foreach ($key160 in 'IndependentOfProvider', 'CoveredByRetained', 'AlternativeToClaim', 'NettedPriorClaim') { $rec.Metadata.Remove($key160) }
+            }
             return $rec
         }
 
@@ -957,6 +964,11 @@
             if ($ctx.IsLitigationHold) {
                 $rec.Text = "$roomFallbackLead$roomOptionsText$roomHoldAdvice160$roomRetainedNote$roomPlan2ExclusionNote$roomRetentionNote"
                 $rec.Savings = 0; $rec.Confidence = 'Review'
+                $dlpGateRoom160 = Get-LoaExchangeDlpRemovalGate -Ctx $ctx -Tenant $tenant -PriorResults $priorResults -RemovedSkus @($userNonRoomSkus)
+                if ($dlpGateRoom160.Blocked) {
+                    $rec.Text = $rec.Text.TrimEnd() + $dlpGateRoom160.Note
+                    $rec.Metadata['RemediationIneligible'] = $true
+                }
                 return $rec
             }
 
@@ -968,6 +980,11 @@
                 $roomDiyPcNote = " If the sign-in comes from a standard PC running the desktop Teams client as a room console, that setup also requires a Teams Rooms Pro license -- or convert the room to bring-your-own-device by removing the stationary PC."
                 $rec.Text = "$roomFallbackLead$roomUslPolicyNote$roomDiyPcNote$roomOptionsText$roomRetainedNote$roomPlan2ExclusionNote$roomRetentionNote"
                 $rec.Savings = 0; $rec.Confidence = 'Review'
+                $dlpGateRoom160 = Get-LoaExchangeDlpRemovalGate -Ctx $ctx -Tenant $tenant -PriorResults $priorResults -RemovedSkus @($userNonRoomSkus)
+                if ($dlpGateRoom160.Blocked) {
+                    $rec.Text = $rec.Text.TrimEnd() + $dlpGateRoom160.Note
+                    $rec.Metadata['RemediationIneligible'] = $true
+                }
                 return $rec
             }
 
@@ -1013,6 +1030,12 @@
                     # to a later SKU-precise defer and lose its own review.
                     $rec.Metadata.FlaggedSkus = $roomFigureSkusCn160
                     & $roomStampProviders160 $rec $roomDepCn160
+                    $dlpGateCn160 = Get-LoaExchangeDlpRemovalGate -Ctx $ctx -Tenant $tenant -PriorResults $priorResults -RemovedSkus @($userNonRoomSkus)
+                    if ($dlpGateCn160.Blocked) {
+                        Set-LoaExchangeDlpRemovalHold -Rec $rec -Gate $dlpGateCn160 -RemovedSkus @($userNonRoomSkus) `
+                            -Lead "$($ctx.MailboxType) -- resource account holds $heldFriendly.$roomSignInNote" -Keep "$roomRetainedNote$roomPlan2ExclusionNote$roomRetentionNote"
+                        foreach ($key160 in 'IndependentOfProvider', 'CoveredByRetained', 'AlternativeToClaim', 'NettedPriorClaim') { $rec.Metadata.Remove($key160) }
+                    }
                     return $rec
                 }
                 # Every non-room SKU unpriced: nothing to book -- keep the pre-Lane-D
@@ -1020,6 +1043,11 @@
                 # delete another scenario's real finding).
                 $rec.Text = "$roomFallbackLead$roomByodNote$roomOptionsText$roomRetainedNote$roomPlan2ExclusionNote$($roomDepCn160.Note)$roomRetentionNote"
                 $rec.Savings = 0; $rec.Confidence = 'Review'
+                $dlpGateCn160 = Get-LoaExchangeDlpRemovalGate -Ctx $ctx -Tenant $tenant -PriorResults $priorResults -RemovedSkus @($userNonRoomSkus)
+                if ($dlpGateCn160.Blocked) {
+                    $rec.Text = $rec.Text.TrimEnd() + $dlpGateCn160.Note
+                    $rec.Metadata['RemediationIneligible'] = $true
+                }
                 return $rec
             }
 
@@ -1028,6 +1056,11 @@
             # already Review and is left untouched.
             $rec.Text = "$roomFallbackLead$roomByodNote$roomOptionsText$roomRetainedNote$roomPlan2ExclusionNote$roomRetentionNote"
             $rec.Savings = 0; $rec.Confidence = 'Review'
+            $dlpGateCn160 = Get-LoaExchangeDlpRemovalGate -Ctx $ctx -Tenant $tenant -PriorResults $priorResults -RemovedSkus @($userNonRoomSkus)
+            if ($dlpGateCn160.Blocked) {
+                $rec.Text = $rec.Text.TrimEnd() + $dlpGateCn160.Note
+                $rec.Metadata['RemediationIneligible'] = $true
+            }
             return $rec
         }
 
@@ -1097,6 +1130,11 @@
             # Nothing is booked and nothing is claimed: a stamp with no money behind it
             # would delete another scenario's real finding (085:266-272's rule).
             $rec.Savings = 0; $rec.Confidence = 'Review'
+            $dlpGateRoom160 = Get-LoaExchangeDlpRemovalGate -Ctx $ctx -Tenant $tenant -PriorResults $priorResults -RemovedSkus @($roomRetainedSkus)
+            if ($dlpGateRoom160.Blocked) {
+                $rec.Text = $rec.Text.TrimEnd() + $dlpGateRoom160.Note
+                $rec.Metadata['RemediationIneligible'] = $true
+            }
             return $rec
         }
 

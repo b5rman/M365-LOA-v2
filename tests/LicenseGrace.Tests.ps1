@@ -380,6 +380,8 @@ BeforeAll {
         if ($Pstn) { $available += 'PstnData' }
         $tenant = @{
             SkuData = $script:lgSkuData; TenantFamily = 'Enterprise'; ReportPeriod = 'D90'
+            # A complete, empty DLP read: without one a move that removes the Exchange DLP right is held (audit finding 37).
+            ComplianceData = @{ Loaded = $true; DlpPoliciesLoaded = $true; DlpReadState = 'Complete'; DlpPolicies = @() }
             AvailableData = @($available | Where-Object { $_ -notin $DropToken })
             Lookups = @{ Activations = @{} }; UserLicenseOffTokensMap = @{}; UserDisabledPlansMap = @{}
             InactiveSignInDays = 30; ExoConnected = $true; MdoCoverageChecked = $true

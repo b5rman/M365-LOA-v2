@@ -109,7 +109,7 @@ BeforeAll {
     $inv = New-TsInventory
     $lookups = New-TsLookups
     $thresholds = @{ ExchangeLow = 5; ExchangeHigh = 50; TeamsLow = 5; TeamsHigh = 50; OneDriveLow = 3; OneDriveHigh = 30; SharePointLow = 3; SharePointHigh = 30; InactiveSignInDays = 90 }
-    $tenant = @{ SkuData = $script:tsSkuData; AvailableData = @('ActivityData'); UserDisabledPlansMap = @{}; ExoConnected = $false }
+    $tenant = @{ SkuData = $script:tsSkuData; AvailableData = @('ActivityData'); UserDisabledPlansMap = @{}; ExoConnected = $false; ComplianceData = @{ Loaded = $true; DlpPoliciesLoaded = $true; DlpReadState = 'Complete'; DlpPolicies = @() } }
     $script:tsContexts = @{}
     $script:tsRecs = @{}
     $script:tsRows = [System.Collections.Generic.List[object]]::new()

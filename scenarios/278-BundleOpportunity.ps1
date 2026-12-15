@@ -201,6 +201,12 @@
                 ForEach-Object { if ($_.Metadata -and $_.Metadata.ContainsKey('FlaggedSkus')) { $_.Metadata.FlaggedSkus } })
             if ($_exoClaimedSkus -contains 'EXCHANGESTANDARD') { $exoPlan1Claimed278 = $true }
         }
+        # 265 may name the Plan 1 as what keeps a guest's mailbox (its review held over the DLP right) and say to keep it,
+        # whether or not it books: a swap does not take it.
+        if ($priorResults.ContainsKey('F3_TO_F1') -and @($priorResults['F3_TO_F1'] | Where-Object {
+                    $_.Metadata -and $_.Metadata.ContainsKey('ReliedUponSkus') -and @($_.Metadata['ReliedUponSkus']) -contains 'EXCHANGESTANDARD' }).Count -gt 0) {
+            $exoPlan1Claimed278 = $true
+        }
         if ($hasExoPlan1 -and -not $hasKiosk -and -not $exoPlan1Claimed278) {
             $exoP1Price = Get-SkuMonthlyPrice "EXCHANGESTANDARD"
             $appCost = Get-SkuMonthlyPrice $appSku

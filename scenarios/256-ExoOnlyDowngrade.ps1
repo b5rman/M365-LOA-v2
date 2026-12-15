@@ -626,6 +626,10 @@
 
         $currentPrice = Get-SkuMonthlyPrice $userSuite
         $targetPrice = Get-SkuMonthlyPrice $targetSku
+        # Audit finding 37: Exchange Online Plan 1 carries no Exchange DLP right, so this move removes the one the suite
+        # supplies unless a license that stays keeps it. A Plan 2 target keeps it and is not asked.
+        $dlpGate256 = Get-LoaExchangeDlpMoveGate -Ctx $ctx -Tenant $tenant -PriorResults $priorResults -RemovedSkus @($userSuite) -TargetSkus @($targetSku)
+        $dlpBlocked256 = [bool]$dlpGate256.Blocked
         $grossDelta = $currentPrice - $targetPrice
 
         # Compliance add-on netting (mirrors 255-E3ToE1Downgrade's pattern), driven by the
@@ -767,6 +771,10 @@
             }
             if ($compAddon -gt 0) {
                 $complianceNote = " Note: $(Resolve-SkuFriendlyName $userSuite) also bundles identity and security add-ons ($($depParts -join ' and ')) not included in a standalone Exchange plan; that cost ($([char]0x20AC)$($compAddon.ToString('N2', [cultureinfo]::InvariantCulture))/mo) has been netted out of any savings estimate."
+                # A card held over the DLP right prints no figure, so nothing was netted out of one.
+                if ($dlpBlocked256) {
+                    $complianceNote = " Note: $(Resolve-SkuFriendlyName $userSuite) also bundles identity and security add-ons ($($depParts -join ' and ')) not included in a standalone Exchange plan, so replacement add-ons would be needed to keep those."
+                }
             }
         }
         # LANE B (B2, round 2) -- THE INTUNE APP-PROTECTION LEG. A standalone Exchange plan carries no Intune: where the suite does, this swap ends an account's app protection (MAM,
@@ -880,6 +888,9 @@
         $mdoPrecautionNote = if ($mdoNettedAsPrecaution) {
             " Defender for Office 365 coverage could not be verified this run (Exchange Online mailbox data is not available for this account), so its replacement cost has been netted out of $mdoNettedOutOf256 as a precaution."
         } else { "" }
+        if ($dlpBlocked256 -and $mdoPrecautionNote) {
+            $mdoPrecautionNote = " Defender for Office 365 coverage could not be verified this run (Exchange Online mailbox data is not available for this account), so whether a replacement add-on is needed is open."
+        }
         # PR #158 (finding 7, widened in round 2): the mutually exclusive twin of the note
         # above -- same disclosure duty, opposite outcome. Names the unpriced partnumber
         # (BF-050 convention: an unpriceable subject means Savings=0 + Review, naming the SKU
@@ -1042,6 +1053,13 @@
             # e5Xref256 carries its own leading space when open; gate-off (empty) keeps
             # the pre-xref byte string -- no literal space before the interpolation.
             $cpcRec.Text = "Holds $cpcSuiteName$suitePriceLabel but shows activity in email only$actNote. This account also holds $cpcProductName256, and $cpcSuiteName $cpcSupplyVerb its $cpcPrereqList. A standalone Exchange Online plan does not include them, so acting on this downgrade would break the Cloud PC assignment.$cpcUnknownNote Review whether the Cloud PC is still required, or whether its prerequisites would be sourced separately.${e5Xref256}$cpcFigureNote$cpcMamNote"
+            # No figure beside a held DLP right: the Cloud PC is then not the only open question.
+            if ($dlpBlocked256) {
+                if ($cpcFigureNote) { $cpcRec.Text = $cpcRec.Text.Replace($cpcFigureNote, '') }
+                $cpcRec.Metadata['RemediationIneligible'] = $true
+                $cpcRec.Metadata['ExchangeDlpBlockedSkus'] = [string[]]@($userSuite)
+            }
+            $cpcRec.Text += $dlpGate256.Note
             $cpcRec.Savings = 0
             $cpcRec.Confidence = 'Review'
             $cpcRec.Tier = 2
@@ -1080,7 +1098,7 @@
         # already IS the "review this, no figure" shape (Savings 0, Confidence Review), so
         # reusing it keeps one code path for one meaning instead of a confident-branch text
         # that promises a saving the rec then does not book.
-        if ($netAnnualSave -gt 0 -and -not $activationsUncertain -and -not $mdoUnpricedNoSaving -and $suiteBundleKnown -and -not $odBlocked256) {
+        if ($netAnnualSave -gt 0 -and -not $activationsUncertain -and -not $mdoUnpricedNoSaving -and $suiteBundleKnown -and -not $odBlocked256 -and -not $dlpBlocked256) {
             # Lane B (B2, round 2): an UNKNOWN read withholds the saving, so the figure is a comparison and carries no label the euro badge matches; the evidence sentence stands
             # before the closing sentence either way.
             $moneyTail256 = " Potential annual savings: $([char]0x20AC)$($netAnnualSave.ToString('N2', [cultureinfo]::InvariantCulture))"
@@ -1090,7 +1108,7 @@
             # gate-on card does not render "actions.  Potential". Gate-off stays a single
             # space before the money sentence (byte-identical to the pre-xref form once the
             # TrimStart undoes moneyTail256's baked-in leading space).
-            $rec.Text = "Holds $(Resolve-SkuFriendlyName $userSuite)$suitePriceLabel but shows activity in email only$actNote -- zero Teams, desktop apps, SharePoint, or OneDrive. $(Resolve-SkuFriendlyName $targetSku) ($([char]0x20AC)$($targetPrice.ToString('N2', [cultureinfo]::InvariantCulture))/mo) may be worth considering.$routingNote$caUnknownNote256$mdoPrecautionNote$complianceNote$survivorNote256$odNote256$odDisclosure256$odKeeperClause256$mamNote256$exoTeamsAddonNote ${e5Xref256}$($moneyTail256.TrimStart())"
+            $rec.Text = "Holds $(Resolve-SkuFriendlyName $userSuite)$suitePriceLabel but shows activity in email only$actNote -- zero Teams, desktop apps, SharePoint, or OneDrive. $(Resolve-SkuFriendlyName $targetSku) ($([char]0x20AC)$($targetPrice.ToString('N2', [cultureinfo]::InvariantCulture))/mo) may be worth considering.$routingNote$caUnknownNote256$mdoPrecautionNote$complianceNote$survivorNote256$odNote256$odDisclosure256$odKeeperClause256$mamNote256$exoTeamsAddonNote$($dlpGate256.Note) ${e5Xref256}$($moneyTail256.TrimStart())"
             # a deduction, a policy whose reach is open, and an UNKNOWN read are each evidence of less strength than the figure alone
             $rec.Savings = if ($mamWithhold256) { [decimal]0 } else { $netAnnualSave }; $rec.Confidence = if ($mamForcesReview256) { 'Review' } else { 'Medium' }; $rec.Tier = 2
         } else {
@@ -1104,7 +1122,7 @@
             # its reason is in words, as on 255's and 260's, and a euro badge on it (the euro-badge extractor lifts this sentence) would put a figure where the owner's rule wants none. A card
             # master already writes at Savings 0 (this arm for a reason of its own: $wouldBook256 is false) keeps the sentence it always had.
             # Audit finding 26: nor on a card the stored OneDrive data zeroes ($odZeroed256), for the same reason.
-            $annualCostNote = if ($currentPrice -gt 0 -and -not ($wouldBook256 -and $mamNoFigure256) -and -not $odZeroed256) { " Annual cost: $([char]0x20AC)$($annualCost.ToString('N2', [cultureinfo]::InvariantCulture))." } else { "" }
+            $annualCostNote = if ($currentPrice -gt 0 -and -not ($wouldBook256 -and $mamNoFigure256) -and -not $odZeroed256 -and -not $dlpBlocked256) { " Annual cost: $([char]0x20AC)$($annualCost.ToString('N2', [cultureinfo]::InvariantCulture))." } else { "" }
             # BF-107 (cubic P2) -- the disclosure half of the carry above. Wording follows this
             # file's own $cpcUnknownNote: cause-neutral ("the licensing data available to this
             # audit"), since the spelling being absent from the catalogue is the observable
@@ -1123,7 +1141,11 @@
             # trailing space inside $e5Xref256 is the only separator ("actions. Annual…").
             # Gate-off keeps $annualCostNote's own leading space and the pre-xref bytes.
             $annualCostSplice256 = if ($e5Xref256 -and $annualCostNote) { $annualCostNote.TrimStart() } else { $annualCostNote }
-            $rec.Text = "Holds $(Resolve-SkuFriendlyName $userSuite)$suitePriceLabel but shows activity in email only$actNote. A standalone $(Resolve-SkuFriendlyName $targetSku) may be worth reviewing.$routingNote$uncertainNote$caUnknownNote256$mdoPrecautionNote$mdoUnpricedNote$bundleUnknownNote$complianceNote$survivorNote256$odNote256$mamNoteNoFigure256$exoTeamsAddonNote${e5Xref256}$annualCostSplice256"
+            $moveLine256 = if ($dlpBlocked256) {
+                "A standalone $(Resolve-SkuFriendlyName $targetSku) carries no Exchange data loss prevention right, so the move is not proposed while this is open."
+            } else { "A standalone $(Resolve-SkuFriendlyName $targetSku) may be worth reviewing." }
+            $moveLine256 += $dlpGate256.Note
+            $rec.Text = "Holds $(Resolve-SkuFriendlyName $userSuite)$suitePriceLabel but shows activity in email only$actNote. $moveLine256$routingNote$uncertainNote$caUnknownNote256$mdoPrecautionNote$mdoUnpricedNote$bundleUnknownNote$complianceNote$survivorNote256$odNote256$mamNoteNoFigure256$exoTeamsAddonNote${e5Xref256}$annualCostSplice256"
             $rec.Savings = 0; $rec.Confidence = 'Review'; $rec.Tier = 2
         }
 
@@ -1131,6 +1153,12 @@
         # Audit finding 26 (roadmap R1): a card that says "migrate or retain the data first" must not feed the Exchange-only remediation package (010's idiom; OutputWriter drops the
         # tag from a row whose every card of it is marked and books nothing).
         if ($odBlocked256) { $rec.Metadata['RemediationIneligible'] = $true }
+        # Audit finding 37: a held card claims no license and feeds no remediation package.
+        if ($dlpBlocked256) {
+            $rec.Metadata.Remove('FlaggedSkus')
+            $rec.Metadata['RemediationIneligible'] = $true
+            $rec.Metadata['ExchangeDlpBlockedSkus'] = [string[]]@($userSuite)
+        }
 
         # Task B3 parity review (2026-07-20): NOT consolidated onto the shared
         # Get-HoldDisclosure helper. Two structural reasons: (1) a CONFIRMED hold here is

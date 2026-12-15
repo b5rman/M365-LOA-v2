@@ -128,6 +128,7 @@ BeforeAll {
             ReportPeriod = 'D90'; InactiveSignInDays = 90; MdoCoverageChecked = $true; BusinessFamilyProvisioned = 10
             UserDisabledPlansMap = $inventory.UserDisabledPlansMap; Lookups = $lookups; ExoConnected = $exoRan; ExoDataPopulated = $exoRan
             TenantFamily = $Family
+            ComplianceData = @{ Loaded = $true; DlpPoliciesLoaded = $true; DlpReadState = 'Complete'; DlpPolicies = @() }
         }
         # -Pstn is the sweep grid's PstnData-on tenant: the call report was read and the seat made no call, so a sign-in card may book a licence that carries telephony (without it 030 and 040 hedge to Savings 0).
         if ($Pstn) {

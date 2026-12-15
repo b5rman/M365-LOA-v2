@@ -704,10 +704,10 @@ Describe 'SeatSweep.Grid.psd1 -- the default grid' {
         }
     }
     It 'covers the expanded Exchange review matrix without removing an existing axis' {
-        $script:grid.Shapes.Count | Should -Be 457 -Because '453 before the four SharePoint-row shapes of the background-sync seat (audit finding 30); 431 before the twenty-two Exchange data loss prevention shapes of audit finding 37; 418 before the thirteen shapes of audit finding 27 (six email-only and seven web-only seats on the 1 TB boundary and the unmeasured states); 411 before the seven OneDrive storage shapes of audit finding 26; 401 before the ten hold-evidence shapes of audit finding 01 (eDiscovery, exclusion and unresolved markers); 348 before Lane B (24 Intune evidence shapes), Lane D (12 licence-state shapes) and Lane C (10 governance evidence shapes); 394 before the four room shapes and the three guest shapes (two shared-mailbox, one without Exchange) of the room provider rule and the guest netting (2026-11-22)'
+        $script:grid.Shapes.Count | Should -Be 474 -Because '465 before the nine removal and conversion DLP shapes of audit finding 37; 457 before the eight DLP twins of the remaining routes (audit finding 37); 453 before the four SharePoint-row shapes of the background-sync seat (audit finding 30); 431 before the twenty-two Exchange data loss prevention shapes of audit finding 37; 418 before the thirteen shapes of audit finding 27 (six email-only and seven web-only seats on the 1 TB boundary and the unmeasured states); 411 before the seven OneDrive storage shapes of audit finding 26; 401 before the ten hold-evidence shapes of audit finding 01 (eDiscovery, exclusion and unresolved markers); 348 before Lane B (24 Intune evidence shapes), Lane D (12 licence-state shapes) and Lane C (10 governance evidence shapes); 394 before the four room shapes and the three guest shapes (two shared-mailbox, one without Exchange) of the room provider rule and the guest netting (2026-11-22)'
         $script:grid.Stacks.Count | Should -Be 268 -Because '266 before the two Exchange Online (Plan 2) stacks beside a licence that keeps the Exchange DLP right (audit finding 37); 265 before the Office 365 E1 + Office 365 F3 stack of audit finding 26; 245 before the two Teams Rooms stacks of 2026-11-21, 247 before the seven Teams Rooms follow-up stacks of 2026-11-22, 254 before the four stacks of the guest Teams Phone netting and the room provider rule, 258 before the two stacks of 085 beside a whole-account shared-mailbox route, 260 before the two stacks of 180 and 250 beside 070''s removal of the E5, 262 before the three stacks of 085''s consolidation beside 105''s Teams Phone swap (2026-11-23)'
         (@($script:grid.Families).Count * @($script:grid.PstnData).Count *
-            $script:grid.Shapes.Count * $script:grid.Stacks.Count) | Should -Be 489904
+            $script:grid.Shapes.Count * $script:grid.Stacks.Count) | Should -Be 508128
         $script:grid.Shapes.ContainsKey('exConfirmedArchiveAbsent') | Should -BeTrue
         @($script:grid.Shapes['exConfirmedArchiveAbsent']) | Should -Contain 'archiveConfirmedAbsent'
         $confirmedAbsent = $script:grid.Traits['archiveConfirmedAbsent']
@@ -1936,7 +1936,7 @@ Describe 'SeatSweep.Grid.psd1 -- tenant data for the scenarios that read it per 
                             'alCopilotPrompt', 'alCopilotPromptC', 'alCopilotTeams', 'alCopilotTeamsC', 'alCopilotWord', 'alCopilotWordC',
                             'alCopilotPromptPartialC', 'alCopilotUndatedC', 'alMsAgent', 'alMsAgentC', 'alZeroMeasuredCopilot', 'alZeroMeasuredMsAgent')
         @($script:tdGrid.Traits.Keys | Where-Object { $script:tdGrid.Traits[$_].ContainsKey('_Tenant') -or $script:tdGrid.Traits[$_].ContainsKey('_TenantData') } | Sort-Object) |
-            Should -Be @(@('cpcIdle', 'cpcLowUse', 'dlpClear', 'dlpCovered', 'dlpDenied', 'dlpExcluded', 'dlpSimulation', 'exoUnverified', 'pbiLogAuthor', 'pbiLogViewer', 'pbiNoEvents', 'syncStaleSignIn') + $auditLogTraits | Sort-Object)
+            Should -Be @(@('cpcIdle', 'cpcLowUse', 'dlpClear', 'dlpCovered', 'dlpUnread', 'dlpDenied', 'dlpExcluded', 'dlpSimulation', 'exoUnverified', 'pbiLogAuthor', 'pbiLogViewer', 'pbiNoEvents', 'syncStaleSignIn') + $auditLogTraits | Sort-Object)
     }
     It 'gives each Cloud PC trait usage data in the collector''s shape, keyed by the Base UPN, and context fields that agree with it' {
         foreach ($case in @(@{ Trait = 'cpcIdle'; Hours = 0.0 }, @{ Trait = 'cpcLowUse'; Hours = 5.0 })) {
@@ -2745,7 +2745,7 @@ Describe 'Invoke-SeatSweep.ps1 -- on the current tree a Dynamics 365 licence or 
     # NOTHING ELSE moves; a tenant-level part number or the Customer Insights plan (tenant-level) is never claimed and moves nothing anywhere.
     BeforeAll {
         $script:twSweep = Join-Path $script:toolsDir 'Invoke-SeatSweep.ps1'
-        $script:twShapes = @('nonGuestNoAct', 'exForwardNoRow', 'roomPlain', 'roomHold', 'gMbx', 'nonGuestDormant', 'nonGuestNever', 'disabledPlain',
+        $script:twShapes = @('nonGuestNoAct', 'exForwardNoRowDlpClear', 'roomPlain', 'roomHold', 'gMbx', 'nonGuestDormant', 'nonGuestNever', 'disabledPlain',
                              'nonGuestSharedMbxBig', 'exLegacyHold')
         $script:twPairs = @(
             @{ With = 'SPE_E3+SHAREPOINTSTORAGE';                    Without = 'SPE_E3' }
@@ -2821,7 +2821,7 @@ Describe 'Invoke-SeatSweep.ps1 -- on the current tree a Dynamics 365 licence or 
         (ConvertTo-StableDecimal (Get-TwSeat 'disabledPlain' 'SPE_E3+DYN365_ENTERPRISE_SALES').rowSav) | Should -Be 1568.04d -Because '010 books the suite AND claims the licence of a disabled account: 476.04 + 91.00 x 12'
         (ConvertTo-StableDecimal (Get-TwSeat 'disabledPlain' 'SPE_E3+SHAREPOINTSTORAGE').rowSav) | Should -Be 476.04d -Because 'a tenant-level part number is never claimed'
         (ConvertTo-StableDecimal (Get-TwSeat 'disabledPlain' 'SPE_E3+DYN365_CUSTOMER_INSIGHTS_BASE').rowSav) | Should -Be 476.04d -Because 'the Customer Insights plan belongs to the tenant: counted in the spend, never claimed'
-        @((Get-TwSeat 'exForwardNoRow' 'SPE_E3+DYN365_ENTERPRISE_SALES').recs | Where-Object { $_.tag -eq 'FORWARDING_MAILBOX' -and (ConvertTo-StableDecimal $_.savings) -gt 0 }).Count | Should -BeGreaterThan 0
+        @((Get-TwSeat 'exForwardNoRowDlpClear' 'SPE_E3+DYN365_ENTERPRISE_SALES').recs | Where-Object { $_.tag -eq 'FORWARDING_MAILBOX' -and (ConvertTo-StableDecimal $_.savings) -gt 0 }).Count | Should -BeGreaterThan 0
     }
     It 'a Dynamics 365 licence ALONE costs nothing; it books nothing on a shape whose cards rest on activity, and books its own price where the account is dead on every channel' {
         foreach ($shape in $script:twShapes) {
@@ -5136,7 +5136,7 @@ Describe 'Invoke-SeatSweep.ps1 -- the F1 plan-off control takes the Power Virtua
         $script:pvGrid = Import-PowerShellDataFile -Path (Join-Path $script:toolsDir 'SeatSweep.Grid.psd1') -SkipLimitCheck
         $script:pvOff = $script:pvGrid.Traits['disPvaO365']._DisabledPlans
         $script:pvStacks = @($script:pvGrid.Stacks | ForEach-Object { @{ Key = (@($_) -join '+'); Skus = [string[]]@($_) } })
-        $script:pvShapes = @('nonGuestF1Fit', 'nonGuestF1FitAlAgentAuthorC', 'nonGuestF1FitAlAgentAuthorPvaOffC')
+        $script:pvShapes = @('nonGuestF1Fit', 'nonGuestF1FitDlpClear', 'nonGuestF1FitAlAgentAuthorC', 'nonGuestF1FitAlAgentAuthorPvaOffC')
         $script:pvOut = Join-Path $TestDrive 'pva-probe-out'
         $script:pvDiff = & $script:pvSweep -BaselinePath $script:pvTree -CandidatePath $script:pvTree -Families 'Enterprise' -PstnData $false `
             -Shapes $script:pvShapes -OutputDirectory $script:pvOut -PassThru
@@ -5178,7 +5178,7 @@ Describe 'Invoke-SeatSweep.ps1 -- the F1 plan-off control takes the Power Virtua
         $holding = @($script:pvStacks | Where-Object { (Get-PvExpected $_.Skus).Holds })
         $holding.Count | Should -BeGreaterThan 100 -Because 'non-vacuity: the control takes a plan off on most stacks of the grid (126 on 2026-10-24)'
         $script:pvDiff.invariants.verdict | Should -Be 'PASS'
-        $script:pvDiff.seatsCompared | Should -Be ($script:pvShapes.Count * $script:pvStacks.Count) -Because 'three shapes on every stack of the grid'
+        $script:pvDiff.seatsCompared | Should -Be ($script:pvShapes.Count * $script:pvStacks.Count) -Because 'four shapes on every stack of the grid'
         $script:pvDiff.seatsDiffering | Should -Be 0
         $script:pvRun.scenarioErrors | Should -Be 0
         $script:pvRun.grid.disabledPlanResolver | Should -Be 'tree' -Because 'the plan is resolved by the swept tree''s own SkuInventory helpers'
@@ -5274,7 +5274,8 @@ Describe 'Invoke-SeatSweep.ps1 -- the F1 plan-off control takes the Power Virtua
         $withCard = 0
         $uncovered = [System.Collections.Generic.List[string]]::new()
         foreach ($st in $script:pvStacks) {
-            $cards = @((Get-PvSeat 'nonGuestF1Fit' $st.Key).recs | Where-Object { $_.tag -in $f1Tags -and (ConvertTo-StableDecimal $_.savings) -gt 0 })
+            # The complete-read twin of the plain seat: on a tenant with no DLP read the Frontline move is held (audit finding 37).
+            $cards = @((Get-PvSeat 'nonGuestF1FitDlpClear' $st.Key).recs | Where-Object { $_.tag -in $f1Tags -and (ConvertTo-StableDecimal $_.savings) -gt 0 })
             if ($cards.Count -eq 0) { continue }
             $withCard++
             $control = Get-PvProbe (Get-PvSeat 'nonGuestF1FitAlAgentAuthorPvaOffC' $st.Key)

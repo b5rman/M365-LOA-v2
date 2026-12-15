@@ -73,11 +73,12 @@ BeforeAll {
            DlpIdentityUpns = [System.Collections.Generic.HashSet[string]]::new([string[]]@($Identities), [StringComparer]::OrdinalIgnoreCase) }
     }
     function script:New-DlpTenant {
-        param($Compliance, [switch]$NoComplianceKey, [switch]$NoOffMaps, [hashtable]$OffTokens = @{}, [bool]$ExoConnected = $true)
+        param($Compliance, [switch]$NoComplianceKey, [switch]$NoOffMaps, [string]$MissingMap, [hashtable]$OffTokens = @{}, [bool]$ExoConnected = $true)
         $t = @{ SkuData = $script:sku; AvailableData = @('ActivityData', 'EmailAppUsageData'); Lookups = @{ Activations = @{} }
                 BusinessFamilyProvisioned = 0; ExoConnected = $ExoConnected }
         if (-not $NoComplianceKey) { $t.ComplianceData = if ($null -ne $Compliance) { $Compliance } else { script:New-DlpData } }
         if (-not $NoOffMaps) { $t.UserDisabledPlansMap = @{}; $t.UserLicenseOffTokensMap = $OffTokens }
+        if ($MissingMap) { $t.Remove($MissingMap) }
         $t
     }
     function script:New-DlpCtx {
@@ -894,9 +895,8 @@ Describe 'Scenario 256 in the ordered set (reachability control)' {
             @(Invoke-Scenarios $script:all $ctx $t)
         }
     }
-    It 'books an email-only <Sku> seat the same, clear or covered (suite moves are outside finding 37)' -ForEach @(
+    It 'books an email-only <Sku> seat the same, clear or covered (it never held the right)' -ForEach @(
         @{ Sku = 'STANDARDPACK' }
-        @{ Sku = 'ENTERPRISEPREMIUM' }
     ) {
         $money = foreach ($data in @((script:New-DlpData), (script:New-CoveredData))) {
             (script:Get-256 @($Sku) $data | Where-Object Tag -eq 'EXO_ONLY_DOWNGRADE' | ForEach-Object { "$($_.Tag)=$($_.Savings)" }) -join ';'
@@ -1459,21 +1459,32 @@ Describe 'The seat sweep grid reaches every Exchange DLP state it names' {
         @{ Trait = 'dlpExcluded';   State = 'Excluded';   Condition = '' }
         @{ Trait = 'dlpSimulation'; State = 'Unknown';    Condition = 'Simulation' }
         @{ Trait = 'dlpDenied';     State = 'Unknown';    Condition = 'AccessDenied' }
+        @{ Trait = 'dlpUnread';     State = 'Unknown';    Condition = 'Skipped' }
     ) {
         $ctx = [UserContext]::new(); $ctx.UPN = $script:dlpGrid.Base.UPN
         $cover = Get-LoaExchangeDlpCover -Ctx $ctx -Tenant $script:dlpGrid.Traits[$Trait]._Tenant
         $cover.State | Should -BeExactly $State
         (@($cover.Conditions) -join ',') | Should -BeExactly $Condition
     }
-    It 'leaves the base tenant not checked, so every seat without a DLP trait measures the unloaded case' {
+    It 'gives the base tenant a completed, empty read, so a seat without a DLP trait still measures the booked removals' {
         $ctx = [UserContext]::new(); $ctx.UPN = $script:dlpGrid.Base.UPN
         $cover = Get-LoaExchangeDlpCover -Ctx $ctx -Tenant $script:dlpGrid.Tenant
-        $cover.State | Should -BeExactly 'Unknown'
-        (@($cover.Conditions) -join ',') | Should -BeExactly 'Skipped'
+        $cover.State | Should -BeExactly 'NotCovered'
+        @($cover.Conditions).Count | Should -Be 0
+    }
+    It 'holds each removal and conversion class in reach of a covering policy: <Shape>' -ForEach @(
+        @{ Shape = 'nonGuestDisabledDlpCovered';     Traits = @('disabled', 'dlpCovered') }
+        @{ Shape = 'nonGuestDisabledMailDlpCovered'; Traits = @('disabled', 'exchangeRows', 'emailOnly', 'dlpCovered') }
+        @{ Shape = 'sharedMbxDlpCovered';            Traits = @('sharedMbx', 'dlpCovered') }
+        @{ Shape = 'nonGuestDormantDlpCovered';      Traits = @('dormant', 'dlpCovered') }
+        @{ Shape = 'nonGuestNeverDlpCovered';        Traits = @('never', 'dlpCovered') }
+        @{ Shape = 'roomDlpCovered';                 Traits = @('room', 'dlpCovered') }
+    ) {
+        $script:dlpGrid.Shapes[$Shape] | Should -Be $Traits
     }
     It 'crosses each state with the seats of 120, 130 and 275, and holds Exchange Online (Plan 2) beside each surviving licence' {
         $shapes = $script:dlpGrid.Shapes
-        foreach ($state in 'Clear', 'Covered', 'Excluded', 'Simulation', 'Denied') {
+        foreach ($state in 'Clear', 'Covered', 'Excluded', 'Simulation', 'Denied', 'Unread') {
             $shapes["exMeasuredWebDlp$state"] | Should -Be @('exchangeRows', 'webOnly', "dlp$state")
             $shapes["exMeasuredLegacyDlp$state"] | Should -Be @('exchangeRows', 'emailOnly', 'legacyPop', "dlp$state")
             $shapes["nonGuestNoActDlp$state"] | Should -Be @("dlp$state")
@@ -1602,9 +1613,74 @@ Describe 'A downgrade that removes a suite''s only Exchange DLP right' {
         $never = @($recs | Where-Object Tag -eq 'NEVER_ACTIVATED')
         $never.Count | Should -Be 1
         $never[0].Text | Should -Not -Match 'Right-size candidates'
-        # Control: alone on the same seat the card names them.
-        $alone = @(Invoke-Scenarios @($script:all | Where-Object Tag -eq $never[0].Tag) $ctx $tenant)
+        $never[0].Text | Should -Match 'No right-size to .* is named: neither carries'
+        # Its package step moves the account to Office 365 E1 or Business Basic, so it takes no held account.
+        $never[0].Metadata['RemediationIneligible'] | Should -BeTrue
+        # Control: alone on the same seat, under a completed empty read, the card names them.
+        $alone = @(Invoke-Scenarios @($script:all | Where-Object Tag -eq $never[0].Tag) $ctx (script:New-SuiteTenant (script:New-DlpData)))
         $alone[0].Text | Should -Match 'Right-size candidates'
+        $alone[0].Metadata.ContainsKey('RemediationIneligible') | Should -BeFalse
+    }
+
+    Context '271 alone: its own right-size can take the only right away' {
+        BeforeAll {
+            function script:Get-271([string[]]$Skus, $Data) {
+                $ctx = script:New-SuiteCtx $Skus -NotLegacy
+                # A license older than the settling-in period, so an unblocked card is Medium.
+                $ctx.LastSignIn = '2026-01-01'; $ctx.ActivatedPlatforms = ''; $ctx.LastLicenseChange = '2025-01-01'
+                $recs = @(Invoke-Scenarios @($script:all | Where-Object Tag -eq 'NEVER_ACTIVATED') $ctx (script:New-SuiteTenant $Data))
+                @{ Ctx = $ctx; Recs = $recs; Card = $recs[0] }
+            }
+            function script:Get-271Members($Run) {
+                $actions = Import-RemediationActions -Path "$PSScriptRoot\..\remediation\RemediationActions.json"
+                $plan = Build-RemediationPlan -UserRows @(script:Get-DlpRow $Run.Ctx $Run.Recs) -ActionData $actions
+                @($plan.Phases | ForEach-Object { $_.Packages } | Where-Object { @($_.Tags) -contains 'NEVER_ACTIVATED' } | ForEach-Object { $_.Users })
+            }
+        }
+        It 'names no target and takes no package where the read is <Read>' -ForEach @(
+            @{ Read = 'Covered' }
+            @{ Read = 'Unread' }
+        ) {
+            $data = if ($Read -eq 'Covered') { script:New-CoveredData } else { @{} }
+            $r = script:Get-271 @('SPE_E3') $data
+            $r.Card.Text | Should -Match 'No right-size to .* is named: neither carries'
+            $r.Card.Confidence | Should -Be 'Review'
+            $r.Card.Text | Should -Match 'Verify the remaining Exchange DLP licence before right-sizing'
+            $r.Card.Text | Should -Not -Match 'Right-size candidates'
+            $r.Card.Metadata['RemediationIneligible'] | Should -BeTrue
+            @(script:Get-271Members $r).Count | Should -Be 0
+        }
+        It 'names the targets and stays packaged on a completed empty read' {
+            $r = script:Get-271 @('SPE_E3') (script:New-DlpData)
+            $r.Card.Text | Should -Match 'Right-size candidates'
+            $r.Card.Confidence | Should -Be 'Medium'
+            $r.Card.Metadata.ContainsKey('RemediationIneligible') | Should -BeFalse
+            @(script:Get-271Members $r).Count | Should -Be 1
+        }
+        It 'drops the advice to remove the seat beside a co-held Basic' {
+            $covered = script:Get-271 @('SPE_E3', 'O365_BUSINESS_ESSENTIALS') (script:New-CoveredData)
+            $covered.Card.Text | Should -Match 'No right-size to .* is named'
+            $covered.Card.Text | Should -Not -Match 'removing this desktop-bearing seat|would free'
+            $clear = script:Get-271 @('SPE_E3', 'O365_BUSINESS_ESSENTIALS') (script:New-DlpData)
+            $clear.Card.Text | Should -Match 'removing this desktop-bearing seat'
+        }
+        It 'keeps its own answer beside a booked target card' {
+            $ctx = script:New-SuiteCtx @('SPE_E3') -NotLegacy
+            $ctx.LastSignIn = '2026-01-01'; $ctx.ActivatedPlatforms = ''
+            $booked = [Recommendation]::new(); $booked.Tag = 'E3_TO_BP'; $booked.Savings = 10
+            $prior = @{ E3_TO_BP = [System.Collections.Generic.List[object]]@($booked) }
+            $never = @($script:all | Where-Object Tag -eq 'NEVER_ACTIVATED')[0]
+            $covered = & $never.Evaluate $ctx $prior (script:New-SuiteTenant (script:New-CoveredData))
+            $covered.Text | Should -Match 'No right-size to .* is named'
+            $covered.Text | Should -Not -Match 'assessed separately'
+            $clear = & $never.Evaluate $ctx $prior (script:New-SuiteTenant (script:New-DlpData))
+            $clear.Text | Should -Match 'assessed separately'
+        }
+        It 'does not ask for an Office licence that carries no right' {
+            $r = script:Get-271 @('OFFICESUBSCRIPTION') (script:New-CoveredData)
+            $r.Card.Text | Should -Match 'Right-size candidates'
+            $r.Card.Metadata.ContainsKey('RemediationIneligible') | Should -BeFalse
+        }
     }
 
     Context '255, the E3 to E1 downgrade' {
@@ -2214,5 +2290,1225 @@ Describe 'Test-LoaHoldsExchangeDlpRight reads each way a licence carries the rig
     It 'answers false for no licence at all' {
         Test-LoaHoldsExchangeDlpRight -Skus @() -Tenant @{ SkuData = @{ SuiteIncludes = @{} } } | Should -BeFalse
         Test-LoaHoldsExchangeDlpRight -Skus @('', $null) -Tenant $null | Should -BeFalse
+    }
+}
+
+# Audit finding 37, the remaining routes: the free Mail Contact conversion (135), the Exchange-only move (256), the
+# Frontline moves (080), the Business Standard move (260), and a duplicate removal beside a held suite move.
+Describe 'The remaining routes that remove the Exchange DLP right' {
+    BeforeAll {
+        $script:s080 = $script:all | Where-Object Tag -eq 'FRONTLINE'
+        $script:s135 = $script:all | Where-Object Tag -eq 'FORWARDING_MAILBOX'
+        $script:s256 = $script:all | Where-Object Tag -eq 'EXO_ONLY_DOWNGRADE'
+        $script:s260 = $script:all | Where-Object Tag -eq 'BIZ_PREMIUM_WASTE'
+        $script:read = @{
+            Clear   = script:New-DlpData
+            Covered = script:New-CoveredData
+            Unread  = script:New-DlpData -Loaded $false -DlpLoaded $false -ReadState 'Failed'
+        }
+        function script:New-RouteTenant([string]$Read) {
+            $t = script:New-DlpTenant -Compliance $script:read[$Read]
+            $t.AvailableData = @('ActivityData', 'EmailAppUsageData', 'M365AppUsageData', 'TeamsDeviceData', 'ActivationsData', 'PstnData', 'SignInData')
+            $t.PstnCallProfile = @{}; $t.PstnDataComplete = $true; $t.PstnWindowDays = 90; $t.ReportPeriod = 'D90'
+            $t.CaDataLoaded = $true; $t.ManagedDevicesLoaded = $true; $t.MdoCoverageChecked = $true; $t.TenantFamily = 'Enterprise'
+            $t
+        }
+        function script:Get-Route($Scenario, $Ctx, $Tenant) { @(Invoke-Scenarios @($Scenario) $Ctx $Tenant) }
+        function script:Assert-Held($Rec, [string[]]$Removed) {
+            $Rec.Savings | Should -Be 0
+            $Rec.Confidence | Should -Be 'Review'
+            $Rec.Tier | Should -Be 2
+            $Rec.Metadata['RemediationIneligible'] | Should -BeTrue
+            @($Rec.Metadata['ExchangeDlpBlockedSkus']) | Should -Be $Removed
+            $Rec.Metadata.ContainsKey('FlaggedSkus') | Should -BeFalse
+            $Rec.Text | Should -BeLike '*Verify the remaining Exchange DLP licence before *'
+            $Rec.Text | Should -Not -Match 'Potential|/yr|Annual cost|netted out|would free|would be worth|is an option|may be worth'
+        }
+        function script:New-ForwardCtx([string[]]$Skus, [string]$Arm, [switch]$Internal) {
+            $c = script:New-DlpCtx -Skus $Skus
+            $c.ActiveUser = 'row'; $c.ForwardingTarget = 'someone@other.invalid'; $c.ForwardingIsExternal = -not $Internal; $c.DeliverAndForward = $false
+            if ($Arm -eq 'dormant') { $c.IsDormant = $true; $c.DaysSinceSignIn = 200; $c.LastSignIn = '2026-01-01' }
+            else { $c.EmailIntensity = 'Low'; $c.LastSignIn = '2026-09-01' }
+            $c
+        }
+        function script:New-EmailOnlyCtx([string[]]$Skus) {
+            $c = script:New-DlpCtx -Skus $Skus
+            $c.ActiveUser = 'row'; $c.HasAnyActivity = $true; $c.EmailTotal = 20; $c.EmailSend = 10; $c.EmailReceive = 10
+            $c.TeamsTotal = 0; $c.UsesDesktop = $false; $c.SPTotal = 0; $c.ODTotal = 0
+            $c
+        }
+        function script:New-WebCtx([string[]]$Skus) {
+            $c = script:New-DlpCtx -Skus $Skus
+            $c.ActiveUser = 'row'; $c.HasAnyActivity = $true; $c.UsesDesktop = $false; $c.UsesWeb = $true
+            $c.M365App = [pscustomobject]@{ x = 1 }; $c.MailboxSizeMB = 100; $c.ODStorageMB = 100; $c.TeamsTotal = 20; $c.ODTotal = 5; $c.SPTotal = 5
+            $c
+        }
+        function script:New-ArchiveCtx([string[]]$Skus) {
+            $c = script:New-WebCtx $Skus
+            $c.HasArchiveMailbox = $true; $c.ArchiveStatus = 'Active'; $c.MailboxSizeMB = 5120
+            $c
+        }
+        function script:New-BizCtx([string[]]$Skus) {
+            $c = script:New-DlpCtx -Skus $Skus
+            $c.ActiveUser = 'row'; $c.HasAnyActivity = $true; $c.UsesDesktop = $false; $c.TeamsTotal = 20
+            $c.MatchedScopedCaPolicy = $false; $c.ManagedDeviceCount = 0
+            $c.EffectiveSkuSet = Get-LoaEffectiveSkuSet -SkuList $Skus -SuiteIncludes $script:sku.SuiteIncludes -DisabledPlans @() -LicenseOffTokens $null
+            $c
+        }
+    }
+
+    Context '135, the free Mail Contact conversion (<Arm> arm)' -ForEach @(@{ Arm = 'dormant' }, @{ Arm = 'low-mail' }) {
+        It 'books the licence on a complete empty read and says nothing about DLP' {
+            $r = script:Get-Route $script:s135 (script:New-ForwardCtx @('SPE_E3') $Arm) (script:New-RouteTenant 'Clear')
+            $r.Count | Should -Be 1
+            $r[0].Savings | Should -BeGreaterThan 0
+            $r[0].Text | Should -Match 'Mail Contact'
+            $r[0].Text | Should -Not -Match 'data loss'
+            $r[0].Metadata.ContainsKey('RemediationIneligible') | Should -BeFalse
+        }
+        It 'holds it where the read is <Read>' -ForEach @(@{ Read = 'Covered'; Key = 'sCovered' }, @{ Read = 'Unread'; Key = 'sUnresolved' }) {
+            $r = script:Get-Route $script:s135 (script:New-ForwardCtx @('SPE_E3') $Arm) (script:New-RouteTenant $Read)
+            $r.Count | Should -Be 1
+            script:Assert-Held $r[0] @('SPE_E3')
+            $r[0].Text | Should -BeLike '*would remove the mailbox and the license, so that conversion is not proposed while this is open.*'
+            $r[0].Text | Should -BeLike "*$((Get-Variable -Name $Key -Scope Script).Value) Verify the remaining Exchange DLP licence before removing the license.*"
+        }
+        It 'holds it beside SharePoint Online Plan 2, which the conversion removes too' {
+            $r = script:Get-Route $script:s135 (script:New-ForwardCtx @('SPE_E3', 'SHAREPOINTENTERPRISE') $Arm) (script:New-RouteTenant 'Covered')
+            script:Assert-Held $r[0] @('SPE_E3', 'SHAREPOINTENTERPRISE')
+        }
+        It 'books it for a mailbox that never held the right' {
+            $r = script:Get-Route $script:s135 (script:New-ForwardCtx @('EXCHANGESTANDARD') $Arm) (script:New-RouteTenant 'Covered')
+            $r[0].Savings | Should -BeGreaterThan 0
+            $r[0].Text | Should -Not -Match 'data loss'
+        }
+        It 'notes the open DLP question where the card already books nothing over other activity' {
+            foreach ($read in 'Clear', 'Covered') {
+                $ctx = script:New-ForwardCtx @('SPE_E3') $Arm; $ctx.TeamsMeetingsOrganized = 3
+                $r = script:Get-Route $script:s135 $ctx (script:New-RouteTenant $read)
+                $r[0].Savings | Should -Be 0
+                $r[0].Metadata.ContainsKey('ExchangeDlpBlockedSkus') | Should -Be ($read -eq 'Covered')
+                ($r[0].Text -match 'Verify the remaining Exchange DLP licence') | Should -Be ($read -eq 'Covered')
+                $r[0].Text | Should -Match 'organized Teams meeting'
+            }
+        }
+        It 'does not ask about an internal forward, which proposes no conversion' {
+            $r = script:Get-Route $script:s135 (script:New-ForwardCtx @('SPE_E3') $Arm -Internal) (script:New-RouteTenant 'Covered')
+            $r[0].Text | Should -Not -Match 'data loss'
+            $r[0].Metadata.ContainsKey('ExchangeDlpBlockedSkus') | Should -BeFalse
+        }
+    }
+
+    Context '256, the Exchange-only move' {
+        It 'books the <Sku> move to Plan 1 on a complete empty read' -ForEach @(@{ Sku = 'SPE_E3' }, @{ Sku = 'SPE_E5' }) {
+            $r = script:Get-Route $script:s256 (script:New-EmailOnlyCtx @($Sku)) (script:New-RouteTenant 'Clear')
+            $r.Count | Should -Be 1
+            $r[0].Savings | Should -BeGreaterThan 0
+            $r[0].Text | Should -Not -Match 'data loss'
+            @($r[0].Metadata['FlaggedSkus']) | Should -Be @($Sku)
+        }
+        It 'holds the <Sku> move to Plan 1 where the read is <Read>' -ForEach @(
+            @{ Sku = 'SPE_E3'; Read = 'Covered' }, @{ Sku = 'SPE_E3'; Read = 'Unread' }, @{ Sku = 'SPE_E5'; Read = 'Covered' }, @{ Sku = 'SPE_E5'; Read = 'Unread' }
+        ) {
+            $r = script:Get-Route $script:s256 (script:New-EmailOnlyCtx @($Sku)) (script:New-RouteTenant $Read)
+            $r.Count | Should -Be 1
+            script:Assert-Held $r[0] @($Sku)
+            $r[0].Text | Should -BeLike '*carries no Exchange data loss prevention right, so the move is not proposed while this is open.*'
+        }
+        It 'quotes no netted amount on a held card beside a Conditional Access dependency and unchecked Defender coverage' {
+            foreach ($read in 'Clear', 'Covered') {
+                $ctx = script:New-EmailOnlyCtx @('SPE_E5'); $ctx.CaPolicies = 'Synthetic policy'
+                $tenant = script:New-RouteTenant $read; $tenant.MdoCoverageChecked = $false; $tenant.ExoConnected = $false
+                $r = script:Get-Route $script:s256 $ctx $tenant
+                $r.Count | Should -Be 1
+                if ($read -eq 'Clear') { $r[0].Text | Should -Match 'netted out of'; continue }
+                script:Assert-Held $r[0] @('SPE_E5')
+                $r[0].Text | Should -Match 'replacement add-ons would be needed to keep those'
+                $r[0].Text | Should -Match 'whether a replacement add-on is needed is open'
+            }
+        }
+        It 'keeps a move to Plan 2, which carries the right' {
+            $money = foreach ($read in 'Clear', 'Covered') {
+                $ctx = script:New-EmailOnlyCtx @('SPE_E5'); $ctx.MailboxSizeMB = 61440
+                $r = script:Get-Route $script:s256 $ctx (script:New-RouteTenant $read)
+                $r[0].Text | Should -Match 'Plan 2'
+                $r[0].Text | Should -Not -Match 'data loss'
+                $r[0].Savings
+            }
+            $money[0] | Should -BeGreaterThan 0
+            $money[1] | Should -Be $money[0]
+        }
+        It 'books the move beside SharePoint Online Plan 2 and names it' {
+            $r = script:Get-Route $script:s256 (script:New-EmailOnlyCtx @('SPE_E3', 'SHAREPOINTENTERPRISE')) (script:New-RouteTenant 'Covered')
+            $r[0].Savings | Should -BeGreaterThan 0
+            $r[0].Text | Should -BeLike '*SharePoint Online (Plan 2) stays on the account and carries the Exchange data loss prevention right*'
+            $r[0].Metadata.ContainsKey('ExchangeDlpBlockedSkus') | Should -BeFalse
+        }
+        It 'marks the Cloud PC card and drops its conditional figure' {
+            $clear = script:New-EmailOnlyCtx @('SPE_E3'); $clear.HasCpcEnterprise = $true
+            (script:Get-Route $script:s256 $clear (script:New-RouteTenant 'Clear'))[0].Text | Should -Match 'free approximately .+/yr'
+            $ctx = script:New-EmailOnlyCtx @('SPE_E3'); $ctx.HasCpcEnterprise = $true
+            $r = script:Get-Route $script:s256 $ctx (script:New-RouteTenant 'Covered')
+            $r[0].Savings | Should -Be 0
+            $r[0].Metadata['RemediationIneligible'] | Should -BeTrue
+            @($r[0].Metadata['ExchangeDlpBlockedSkus']) | Should -Be @('SPE_E3')
+            $r[0].Text | Should -BeLike '*Verify the remaining Exchange DLP licence before downgrading.*'
+            $r[0].Text | Should -Not -Match 'free approximately|/yr|  '
+        }
+    }
+
+    Context '080, the Frontline moves' {
+        It 'books the Frontline move on a complete empty read' {
+            $r = script:Get-Route $script:s080 (script:New-WebCtx @('SPE_E3')) (script:New-RouteTenant 'Clear')
+            $r.Count | Should -Be 1
+            $r[0].Tag | Should -Be 'FRONTLINE'
+            $r[0].Savings | Should -BeGreaterThan 0
+            $r[0].Text | Should -Not -Match 'data loss'
+        }
+        It 'holds it where the read is <Read>' -ForEach @(@{ Read = 'Covered' }, @{ Read = 'Unread' }) {
+            $r = script:Get-Route $script:s080 (script:New-WebCtx @('SPE_E3')) (script:New-RouteTenant $Read)
+            $r.Count | Should -Be 1
+            $r[0].Tag | Should -Be 'FRONTLINE_BLOCKED'
+            script:Assert-Held $r[0] @('SPE_E3')
+            $r[0].Text | Should -Not -Match 'F3|F1'
+        }
+        It 'books it beside SharePoint Online Plan 2 and names it before the money sentence' {
+            $r = script:Get-Route $script:s080 (script:New-WebCtx @('SPE_E3', 'SHAREPOINTENTERPRISE')) (script:New-RouteTenant 'Covered')
+            $r[0].Tag | Should -Be 'FRONTLINE'
+            $r[0].Savings | Should -BeGreaterThan 0
+            $r[0].Text | Should -Match 'SharePoint Online \(Plan 2\) stays on the account.+ Potential savings: '
+        }
+        It 'books the archive rescue on a complete empty read' {
+            $r = script:Get-Route $script:s080 (script:New-ArchiveCtx @('SPE_E3')) (script:New-RouteTenant 'Clear')
+            $r[0].Tag | Should -Be 'FRONTLINE_RESCUE'
+            $r[0].Savings | Should -BeGreaterThan 0
+            $r[0].Text | Should -Not -Match 'data loss'
+        }
+        It 'holds the archive rescue where the read is <Read>' -ForEach @(@{ Read = 'Covered' }, @{ Read = 'Unread' }) {
+            $r = script:Get-Route $script:s080 (script:New-ArchiveCtx @('SPE_E3')) (script:New-RouteTenant $Read)
+            $r.Count | Should -Be 1
+            $r[0].Tag | Should -Be 'FRONTLINE_BLOCKED'
+            script:Assert-Held $r[0] @('SPE_E3')
+        }
+        It 'books the archive rescue beside OneDrive for Business Plan 2 and names it' {
+            $r = script:Get-Route $script:s080 (script:New-ArchiveCtx @('SPE_E3', 'WACONEDRIVEENTERPRISE')) (script:New-RouteTenant 'Covered')
+            $r[0].Tag | Should -Be 'FRONTLINE_RESCUE'
+            $r[0].Savings | Should -BeGreaterThan 0
+            $r[0].Text | Should -Match 'OneDrive for Business \(Plan 2\) stays on the account'
+        }
+        It 'marks the activation-blocked card, which names Frontline as the path, where the read is <Read>' -ForEach @(@{ Read = 'Clear' }, @{ Read = 'Covered' }, @{ Read = 'Unread' }) {
+            $tenant = script:New-RouteTenant $Read
+            $tenant.Lookups = @{ Activations = @{ $script:upn = @([pscustomobject]@{ 'Product Type' = 'Microsoft 365 Apps'; Windows = '2'; Mac = '0' }) } }
+            $r = script:Get-Route $script:s080 (script:New-WebCtx @('SPE_E3')) $tenant
+            $r[0].Tag | Should -Be 'FRONTLINE_BLOCKED'
+            $r[0].Text | Should -Match '2 Windows/Mac devices'
+            $r[0].Metadata.ContainsKey('ExchangeDlpBlockedSkus') | Should -Be ($Read -ne 'Clear')
+            ($r[0].Text -match 'Verify the remaining Exchange DLP licence') | Should -Be ($Read -ne 'Clear')
+        }
+    }
+
+    Context '260, the Business Standard move' {
+        It 'books the move on a complete empty read' {
+            $r = @(script:Get-Route $script:s260 (script:New-BizCtx @('SPB')) (script:New-RouteTenant 'Clear') | Where-Object Tag -eq 'BIZ_PREMIUM_WASTE')
+            $r.Count | Should -Be 1
+            $r[0].Savings | Should -BeGreaterThan 0
+            $r[0].Text | Should -Match 'may provide sufficient functionality'
+            $r[0].Text | Should -Not -Match 'data loss'
+        }
+        It 'holds it where the read is <Read>' -ForEach @(@{ Read = 'Covered' }, @{ Read = 'Unread' }) {
+            $r = @(script:Get-Route $script:s260 (script:New-BizCtx @('SPB')) (script:New-RouteTenant $Read) | Where-Object Tag -eq 'BIZ_PREMIUM_WASTE')
+            $r.Count | Should -Be 1
+            script:Assert-Held $r[0] @('SPB')
+            $r[0].Text | Should -Not -Match 'sufficient functionality'
+        }
+        It 'books it beside SharePoint Online Plan 2 and names it' {
+            $r = @(script:Get-Route $script:s260 (script:New-BizCtx @('SPB', 'SHAREPOINTENTERPRISE')) (script:New-RouteTenant 'Covered') | Where-Object Tag -eq 'BIZ_PREMIUM_WASTE')
+            $r[0].Savings | Should -BeGreaterThan 0
+            $r[0].Text | Should -Match 'SharePoint Online \(Plan 2\) stays on the account.+Potential annual savings: '
+        }
+        It 'holds the card for an unpriced Business Standard too, where the read is <Read>' -ForEach @(@{ Read = 'Clear' }, @{ Read = 'Covered' }) {
+            # No shipped price list reaches this arm, so the two Standard prices are removed for this test only.
+            Mock Get-SkuMonthlyPrice -ModuleName ScenarioEngine -ParameterFilter { $SkuPartNumber -in 'O365_BUSINESS_PREMIUM', 'M365_BUSINESS_STANDARD' } { [decimal]0 }
+            $r = @(script:Get-Route $script:s260 (script:New-BizCtx @('SPB')) (script:New-RouteTenant $Read) | Where-Object Tag -eq 'BIZ_PREMIUM_WASTE')
+            $r.Count | Should -Be 1
+            $r[0].Savings | Should -Be 0
+            if ($Read -eq 'Clear') {
+                $r[0].Text | Should -Match 'not in the current price catalogue'
+                $r[0].Text | Should -Not -Match '0\.00/mo'   # only the Standard price is removed
+                $r[0].Metadata.ContainsKey('ExchangeDlpBlockedSkus') | Should -BeFalse
+            }
+            else {
+                script:Assert-Held $r[0] @('SPB')
+                $r[0].Text | Should -Not -Match 'price catalogue'
+            }
+        }
+        It 'rewords <What> on a held card' -ForEach @(
+            @{ What = 'the netted Conditional Access amount'; Addon = $false; Ca = 'Synthetic policy'; MdoChecked = $true; Clear = 'netted out of the savings figure below'; Held = 'a replacement add-on would be needed to keep that' }
+            @{ What = 'the netted Defender precaution'; Addon = $false; Ca = ''; MdoChecked = $false; Clear = 'netted out as a precaution'; Held = 'whether a replacement MDO P1 add-on is needed is open' }
+            @{ What = 'the decision about an add-on that needs Business Premium'; Addon = $true; Ca = ''; MdoChecked = $true; Clear = 'before this downgrade'; Held = 'cannot remain on Microsoft 365 Business Standard\.' }
+        ) {
+            $skus = if ($Addon) { @('SPB', 'M365_DEFENDER_SUITE_BUSINESS') } else { @('SPB') }
+            # On shipped prices the Entra ID P1 cost consumes the whole difference and no card is written, so Business
+            # Standard is priced low for this case only.
+            if ($Ca) { Mock Get-SkuMonthlyPrice -ModuleName ScenarioEngine -ParameterFilter { $SkuPartNumber -eq 'O365_BUSINESS_PREMIUM' } { [decimal]1 } }
+            foreach ($read in 'Clear', 'Covered') {
+                $ctx = script:New-BizCtx $skus; $ctx.CaPolicies = $Ca
+                $tenant = script:New-RouteTenant $read; $tenant.MdoCoverageChecked = $MdoChecked
+                $r = @(script:Get-Route $script:s260 $ctx $tenant | Where-Object { $_.Tag -eq 'BIZ_PREMIUM_WASTE' -and $_.Text -match 'managed devices' })
+                $r.Count | Should -Be 1
+                if ($read -eq 'Clear') { $r[0].Text | Should -Match $Clear; continue }
+                script:Assert-Held $r[0] @('SPB')
+                $r[0].Text | Should -Match $Held
+                $r[0].Text | Should -Not -Match 'before this downgrade'
+            }
+        }
+    }
+
+    Context 'the targets the move gate is asked about' {
+        # A part number in no catalogue table counts as carrying the right, which would let a move through unasked.
+        It 'knows <_> and reads no Exchange DLP right from it' -ForEach @(
+            'SPE_F1', 'Microsoft_365_F3_EEA_(no_Teams)', 'M365_F1', 'Microsoft_365_F1_EEA_(no_Teams)'
+            'O365_BUSINESS_ESSENTIALS', 'Microsoft_365_Business_Basic_EEA_(no_Teams)', 'STANDARDPACK', 'Office_365_E1_(no_Teams)'
+            'EXCHANGEARCHIVE_ADDON', 'AAD_PREMIUM', 'ATP_ENTERPRISE', 'EXCHANGESTANDARD'
+            'O365_BUSINESS_PREMIUM', 'M365_BUSINESS_STANDARD', 'Office_365_w/o_Teams_Bundle_Business_Standard', 'MICROSOFT_365_BUSINESS_STANDARD_NO_TEAMS'
+        ) {
+            Test-LoaHoldsExchangeDlpRight -Skus @($_) -Tenant @{ SkuData = $script:sku } | Should -BeFalse
+        }
+    }
+
+    Context '260, the netted Intune app protection cost' {
+        It 'quotes no netted amount where the read is <Read>' -ForEach @(@{ Read = 'Clear' }, @{ Read = 'Covered' }) {
+            $ci = [StringComparer]::OrdinalIgnoreCase
+            $tenant = script:New-RouteTenant $Read
+            $tenant.IntuneAppProtection = @{
+                Family = 'IntuneAppProtection'; Loaded = $true; Complete = $true; FailureReason = ''; UnreadSources = [string[]]@()
+                PolicyCount = 1; TypeCounts = @{}; UnsupportedTypes = [string[]]@(); ScopeComplete = $true
+                AllUsersPolicyExclusions = [System.Collections.Generic.List[System.Collections.Generic.HashSet[string]]]::new()
+                CoveredUpns = [System.Collections.Generic.HashSet[string]]::new([string[]]@($script:upn), $ci)
+                PossiblyCoveredUpns = [System.Collections.Generic.HashSet[string]]::new($ci); UnresolvedUpns = [System.Collections.Generic.HashSet[string]]::new($ci)
+                UnresolvedAllExcept = [System.Collections.Generic.List[System.Collections.Generic.HashSet[string]]]::new(); RegistrationsRead = $true
+            }
+            # On shipped prices Intune Plan 1 consumes the whole difference, so Business Standard is priced low here.
+            Mock Get-SkuMonthlyPrice -ModuleName ScenarioEngine -ParameterFilter { $SkuPartNumber -eq 'O365_BUSINESS_PREMIUM' } { [decimal]1 }
+            $r = @(script:Get-Route $script:s260 (script:New-BizCtx @('SPB')) $tenant | Where-Object Tag -eq 'BIZ_PREMIUM_WASTE')
+            $r.Count | Should -Be 1
+            if ($Read -eq 'Clear') { $r[0].Text | Should -Match 'netted'; return }
+            script:Assert-Held $r[0] @('SPB')
+            $r[0].Text | Should -Match 'Intune'
+            $r[0].Text | Should -Not -Match 'netted'
+        }
+    }
+
+    Context '271 beside a held card' {
+        It 'names no right-size candidates of its own beside the <Tag> card held back' -ForEach @(
+            @{ Tag = 'FORWARDING_MAILBOX' }
+            @{ Tag = 'EXO_ONLY_DOWNGRADE' }
+            @{ Tag = 'BIZ_PREMIUM_WASTE' }
+        ) {
+            $ctx = switch ($Tag) {
+                'FORWARDING_MAILBOX' { script:New-ForwardCtx @('SPE_E3') 'low-mail' }
+                'EXO_ONLY_DOWNGRADE' { script:New-EmailOnlyCtx @('SPE_E3') }
+                'BIZ_PREMIUM_WASTE' { script:New-BizCtx @('SPB') }
+            }
+            $ctx.LastSignIn = '2026-09-01'; $ctx.ActivatedPlatforms = ''
+            $producer = @($script:all | Where-Object Tag -eq $Tag)[0]
+            $never = @($script:all | Where-Object Tag -eq 'NEVER_ACTIVATED')[0]
+            $tenant = script:New-RouteTenant 'Covered'
+            $recs = @(Invoke-Scenarios @($producer, $never) $ctx $tenant)
+            $held = @($recs | Where-Object Tag -eq $Tag)
+            $held.Count | Should -Be 1
+            $held[0].Metadata.ContainsKey('ExchangeDlpBlockedSkus') | Should -BeTrue
+            $beside = @($recs | Where-Object Tag -eq 'NEVER_ACTIVATED')
+            $beside.Count | Should -Be 1
+            $beside[0].Text | Should -Not -Match 'Right-size candidates'
+            $beside[0].Text | Should -Match 'No right-size to .* is named: neither carries'
+            $beside[0].Metadata['RemediationIneligible'] | Should -BeTrue
+            # Control: alone on the same seat, under a completed empty read, the card names them.
+            $alone = @(Invoke-Scenarios @($never) $ctx (script:New-RouteTenant 'Clear'))[0]
+            $alone.Text | Should -Match 'Right-size candidates'
+            $alone.Metadata.ContainsKey('RemediationIneligible') | Should -BeFalse
+        }
+    }
+
+    Context 'A duplicate removal beside a held suite move, through the whole scenario set' {
+        It 'books only the <Name> duplicate where the read is <Read>' -ForEach @(
+            @{ Name = 'web-only'; Read = 'Covered' }, @{ Name = 'web-only'; Read = 'Unread' }
+            @{ Name = 'email-only'; Read = 'Covered' }, @{ Name = 'email-only'; Read = 'Unread' }
+        ) {
+            $money = @{}
+            foreach ($state in 'Clear', $Read) {
+                $skus = @('SPE_E3', 'EXCHANGEENTERPRISE')
+                $ctx = if ($Name -eq 'web-only') { script:New-WebCtx $skus } else { script:New-EmailOnlyCtx $skus }
+                $recs = @(Invoke-Scenarios $script:all $ctx (script:New-RouteTenant $state))
+                $money[$state] = @{ Booked = @($recs | Where-Object { $_.Savings -gt 0 } | ForEach-Object Tag | Sort-Object); Total = (script:Get-DlpRow $ctx $recs).'Estimated Annual Savings (EUR)' }
+            }
+            # Control: with a clear read a suite move is booked beside the duplicate, which would remove both rights.
+            @($money['Clear'].Booked | Where-Object { $_ -ne 'DUPLICATE' }).Count | Should -BeGreaterThan 0
+            ($money[$Read].Booked -join ',') | Should -Be 'DUPLICATE'
+            ConvertTo-StableDecimal $money[$Read].Total | Should -Be (ConvertTo-StableDecimal ((Get-SkuMonthlyPrice 'EXCHANGEENTERPRISE') * 12))
+        }
+    }
+}
+
+Describe 'Removals and conversions follow the mailbox outcome' {
+    BeforeAll {
+        $script:sLife = @{}
+        foreach ($s in $script:all) { $script:sLife[$s.Tag] = $s }
+        $script:lifeRead = @{
+            Clear   = script:New-DlpData
+            Covered = script:New-CoveredData
+            Unread  = script:New-DlpData -Loaded $false -DlpLoaded $false -ReadState 'Failed'
+        }
+        function script:New-LifeTenant([string]$Read) {
+            $t = script:New-DlpTenant -Compliance $script:lifeRead[$Read]
+            $t.AvailableData = @('ActivityData', 'EmailAppUsageData', 'M365AppUsageData', 'TeamsDeviceData', 'ActivationsData', 'PstnData', 'SignInData')
+            $t.PstnCallProfile = @{}; $t.PstnDataComplete = $true; $t.PstnWindowDays = 90; $t.ReportPeriod = 'D90'
+            $t.CaDataLoaded = $true; $t.ManagedDevicesLoaded = $true; $t.MdoCoverageChecked = $true; $t.TenantFamily = 'Enterprise'
+            $t
+        }
+        function script:New-LifeCtx {
+            param([string[]]$Skus = @('SPE_E3'), [string]$Send = '0', [string]$Opened = '0', [string]$Received = '0',
+                  [switch]$NoRow, [string]$Type = 'UserMailbox', [string]$Forward = '')
+            $c = script:New-DlpCtx -Skus $Skus -Silent
+            $c.MailboxType = $Type
+            $c.IsSharedMailbox = $Type -eq 'SharedMailbox'
+            $c.IsRoomOrEquipment = $Type -in 'RoomMailbox', 'EquipmentMailbox'
+            $c.ForwardingTarget = $Forward
+            $c.SignInDataLoaded = $true
+            $c.EffectiveSkuSet = Get-LoaEffectiveSkuSet -SkuList $Skus -SuiteIncludes $script:sku.SuiteIncludes -DisabledPlans @() -LicenseOffTokens $null
+            $c.Email = [pscustomobject]@{ 'Send Count' = $Send; 'Receive Count' = $Received; 'Read Count' = $Opened; 'Meeting Created Count' = '0'; 'Meeting Interacted Count' = '0' }
+            $c.Teams = [pscustomobject]@{ 'Team Chat Message Count' = '0'; 'Private Chat Message Count' = '0'; 'Call Count' = '0'; 'Meeting Count' = '0'; 'Meetings Organized Count' = '0' }
+            $c.OneDrive = [pscustomobject]@{ 'Viewed Or Edited File Count' = '0'; 'Synced File Count' = '0'; 'Shared Internally File Count' = '0'; 'Shared Externally File Count' = '0' }
+            $c.SharePoint = [pscustomobject]@{ 'Viewed Or Edited File Count' = '0'; 'Synced File Count' = '0'; 'Shared Internally File Count' = '0'; 'Shared Externally File Count' = '0'; 'Visited Page Count' = '0' }
+            $c.EmailSend = [int]("0$Send" -replace '\D', ''); $c.EmailRead = [int]("0$Opened" -replace '\D', '')
+            $c.EmailReceive = [int]$Received; $c.EmailTotal = $c.EmailSend + $c.EmailReceive
+            if ($NoRow) { $c.Email = $null; $c.MissingDataSources = @('EmailActivity') }
+            $c
+        }
+        function script:New-DisabledCtx([hashtable]$Mail = @{}) {
+            $c = script:New-LifeCtx @Mail
+            $c.IsAccountEnabled = $false
+            $c
+        }
+        function script:Assert-LifeHeld($Rec) {
+            $Rec.Savings | Should -Be 0
+            $Rec.Confidence | Should -Be 'Review'
+            $Rec.Tier | Should -Be 2
+            $Rec.Metadata['RemediationIneligible'] | Should -BeTrue
+            $Rec.Metadata.ContainsKey('ExchangeDlpBlockedSkus') | Should -BeTrue
+            $Rec.Metadata.ContainsKey('FlaggedSkus') | Should -BeFalse
+            $Rec.Text | Should -BeLike '*is not proposed while this is open.*Verify the remaining Exchange DLP licence before *'
+            $Rec.Text | Should -Not -Match 'Potential|/yr|would free|would be worth|in this figure'
+        }
+        function script:Invoke-Life([string]$Tag, $Ctx, [string]$Read) {
+            @(Invoke-Scenarios @($script:sLife[$Tag]) $Ctx (script:New-LifeTenant $Read))
+        }
+        function script:Get-LifeRow($Ctx, [string]$Read) {
+            $recs = @(Invoke-Scenarios $script:all $Ctx (script:New-LifeTenant $Read))
+            @{ Recs = $recs; Row = script:Get-DlpRow $Ctx $recs }
+        }
+    }
+
+    Context 'Test-LoaMailboxRetired' {
+        It 'reads <Name> as retired: <Retired>' -ForEach @(
+            @{ Name = 'a user mailbox with a row stating 0 sent and 0 read'; Mail = @{}; Retired = $true }
+            @{ Name = 'one that only receives mail'; Mail = @{ Received = '40' }; Retired = $true }
+            @{ Name = 'one that sent mail'; Mail = @{ Send = '1' }; Retired = $false }
+            @{ Name = 'one whose mail is read'; Mail = @{ Opened = '1' }; Retired = $false }
+            @{ Name = 'a blank send cell'; Mail = @{ Send = '' }; Retired = $false }
+            @{ Name = 'a blank read cell'; Mail = @{ Opened = '' }; Retired = $false }
+            @{ Name = 'no report row'; Mail = @{ NoRow = $true }; Retired = $false }
+            @{ Name = 'a forwarding mailbox'; Mail = @{ Forward = 'someone@other.invalid' }; Retired = $false }
+            @{ Name = 'a shared mailbox'; Mail = @{ Type = 'SharedMailbox' }; Retired = $false }
+            @{ Name = 'a room mailbox'; Mail = @{ Type = 'RoomMailbox' }; Retired = $false }
+            @{ Name = 'an equipment mailbox'; Mail = @{ Type = 'EquipmentMailbox' }; Retired = $false }
+            @{ Name = 'an unknown mailbox type'; Mail = @{ Type = '' }; Retired = $false }
+        ) {
+            Test-LoaMailboxRetired -Ctx (script:New-LifeCtx @Mail) -Tenant (script:New-LifeTenant 'Clear') | Should -Be $Retired
+        }
+        It 'counts an account as in use when the <Source> count <Column> is <Cell>' -ForEach @(
+            foreach ($entry in @(
+                @{ Source = 'Email'; Columns = 'Meeting Created Count', 'Meeting Interacted Count' }
+                @{ Source = 'Teams'; Columns = 'Team Chat Message Count', 'Private Chat Message Count', 'Call Count', 'Meeting Count', 'Meetings Organized Count' }
+                @{ Source = 'OneDrive'; Columns = 'Viewed Or Edited File Count', 'Synced File Count', 'Shared Internally File Count', 'Shared Externally File Count' }
+                @{ Source = 'SharePoint'; Columns = 'Viewed Or Edited File Count', 'Synced File Count', 'Shared Internally File Count', 'Shared Externally File Count', 'Visited Page Count' }
+            )) {
+                foreach ($column in $entry.Columns) {
+                    foreach ($cell in 'blank', 'garbled', '1') { @{ Source = $entry.Source; Column = $column; Cell = $cell } }
+                }
+            }
+        ) {
+            $c = script:New-LifeCtx
+            $c.$Source.$Column = @{ blank = ''; garbled = 'n/a'; '1' = '1' }[$Cell]
+            Test-LoaMailboxRetired -Ctx $c -Tenant (script:New-LifeTenant 'Clear') | Should -BeFalse
+        }
+        It 'counts an account as in use when the <Source> report row lacks a count column' -ForEach @(
+            @{ Source = 'Email'; Column = 'Meeting Interacted Count' }
+            @{ Source = 'Teams'; Column = 'Call Count' }
+            @{ Source = 'Teams'; Column = 'Meetings Organized Count' }
+            @{ Source = 'OneDrive'; Column = 'Synced File Count' }
+            @{ Source = 'SharePoint'; Column = 'Visited Page Count' }
+        ) {
+            $c = script:New-LifeCtx
+            $c.$Source.PSObject.Properties.Remove($Column)
+            Test-LoaMailboxRetired -Ctx $c -Tenant (script:New-LifeTenant 'Clear') | Should -BeFalse
+        }
+        It 'books a dead administrator account that is only named like one: <Upn>' -ForEach @(
+            @{ Upn = 'jdoe_admin@test.invalid' }
+            @{ Upn = 'admin_jdoe@test.invalid' }
+        ) {
+            $ctx = script:New-LifeCtx
+            $ctx.UPN = $Upn; $ctx.IsAdmin = $true; $ctx.AdminRoles = 'Global Administrator'
+            $ctx.IsDormant = $true; $ctx.DaysSinceSignIn = 200; $ctx.LastSignIn = '2026-01-01'
+            Test-LoaMailboxRetired -Ctx $ctx -Tenant (script:New-LifeTenant 'Covered') | Should -BeTrue
+            $r = @(script:Invoke-Life 'DORMANT' $ctx 'Covered' | Where-Object Tag -eq 'DORMANT_ADMIN')
+            $r.Count | Should -Be 1
+            $r[0].Savings | Should -BeGreaterThan 0
+        }
+        It 'counts an account as in use when the <Token> report was not collected' -ForEach @(
+            @{ Token = 'M365AppUsageData' }
+            @{ Token = 'TeamsDeviceData' }
+        ) {
+            $t = script:New-LifeTenant 'Clear'
+            $t.AvailableData = @($t.AvailableData | Where-Object { $_ -ne $Token })
+            Test-LoaMailboxRetired -Ctx (script:New-LifeCtx) -Tenant $t | Should -BeFalse
+            Test-LoaMailboxRetired -Ctx (script:New-LifeCtx) -Tenant (script:New-LifeTenant 'Clear') | Should -BeTrue
+        }
+        It 'counts <Name> as in use (owner ruling 2026-12-14)' -ForEach @(
+            @{ Name = 'unread sign-in data'; Set = { param($c) $c.SignInDataLoaded = $false } }
+            @{ Name = 'a recent non-interactive sign-in'; Set = { param($c) $c.HasRecentNonInteractive = $true } }
+            @{ Name = 'a missing Teams row'; Set = { param($c) $c.Teams = $null } }
+            @{ Name = 'a missing OneDrive row'; Set = { param($c) $c.OneDrive = $null } }
+            @{ Name = 'a missing SharePoint row'; Set = { param($c) $c.SharePoint = $null } }
+            @{ Name = 'Teams activity'; Set = { param($c) $c.TeamsTotal = 1 } }
+            @{ Name = 'OneDrive activity'; Set = { param($c) $c.ODTotal = 1 } }
+            @{ Name = 'SharePoint activity'; Set = { param($c) $c.SPTotal = 1 } }
+            @{ Name = 'desktop app use'; Set = { param($c) $c.UsesDesktop = $true } }
+            @{ Name = 'web app use'; Set = { param($c) $c.UsesWeb = $true } }
+            @{ Name = 'mobile app use'; Set = { param($c) $c.UsesMobile = $true } }
+            @{ Name = 'Teams desktop use'; Set = { param($c) $c.TeamsUsesDesktop = $true } }
+            @{ Name = 'Teams web use'; Set = { param($c) $c.TeamsUsesWeb = $true } }
+            @{ Name = 'Teams mobile use'; Set = { param($c) $c.TeamsUsesMobile = $true } }
+            @{ Name = 'an organized Teams meeting'; Set = { param($c) $c.TeamsMeetingsOrganized = 1 } }
+            @{ Name = 'a guest'; Set = { param($c) $c.IsGuest = $true } }
+            @{ Name = 'a service account by name'; Set = { param($c) $c.UPN = 'svc_mail@test.invalid' } }
+            @{ Name = 'the directory synchronization account'; Set = { param($c) $c.IsAdmin = $true; $c.AdminRoles = 'Directory Synchronization Accounts' } }
+            @{ Name = 'Cloud PC hours'; Set = { param($c) $c.CpcUsageHours = '2' } }
+            @{ Name = 'Office on the web with no app named'; Set = { param($c) $c.UsesWeb = $true; $c.WebApps = @() } }
+            @{ Name = 'a report flagged as not downloaded'; Set = { param($c) $c.MissingDataSources = @('TeamsActivity') } }
+            @{ Name = 'Outlook on the web alone'; Set = { param($c) $c.UsesWeb = $true; $c.WebApps = @('Outlook') } }
+            @{ Name = 'an account named like an admin that holds no role'; Set = { param($c) $c.UPN = 'mail_admin@test.invalid' } }
+            @{ Name = 'an administrator with a service name'; Set = { param($c) $c.UPN = 'svc_mail@test.invalid'; $c.IsAdmin = $true; $c.AdminRoles = 'Global Administrator' } }
+        ) {
+            $c = script:New-LifeCtx
+            & $Set $c
+            Test-LoaMailboxRetired -Ctx $c -Tenant (script:New-LifeTenant 'Clear') | Should -BeFalse
+        }
+    }
+
+    Context 'a disabled Microsoft 365 E3 account under tenant-wide Exchange DLP' {
+        It 'keeps its 476.04 a year when the mailbox is retired' {
+            $r = script:Invoke-Life 'DISABLED_ACCOUNT' (script:New-DisabledCtx @{ Received = '40' }) 'Covered'
+            $r.Count | Should -Be 1
+            $r[0].Tag | Should -Be 'DISABLED_ACCOUNT'
+            $r[0].Savings | Should -Be 476.04d
+            $r[0].Text | Should -Not -Match 'data loss'
+            $r[0].Metadata.ContainsKey('RemediationIneligible') | Should -BeFalse
+        }
+        It 'is held when the mailbox <Name>' -ForEach @(
+            @{ Name = 'sends mail'; Mail = @{ Send = '3' } }
+            @{ Name = 'is read'; Mail = @{ Opened = '2' } }
+            @{ Name = 'forwards'; Mail = @{ Forward = 'someone@other.invalid' } }
+            @{ Name = 'has no report row'; Mail = @{ NoRow = $true } }
+            @{ Name = 'has no known type'; Mail = @{ Type = '' } }
+        ) {
+            $r = script:Invoke-Life 'DISABLED_ACCOUNT' (script:New-DisabledCtx $Mail) 'Covered'
+            $r.Count | Should -Be 1
+            script:Assert-LifeHeld $r[0]
+        }
+        It 'is held where the policy read did not complete, and books on a complete empty read' {
+            script:Assert-LifeHeld (script:Invoke-Life 'DISABLED_ACCOUNT' (script:New-DisabledCtx @{ Send = '3' }) 'Unread')[0]
+            (script:Invoke-Life 'DISABLED_ACCOUNT' (script:New-DisabledCtx @{ Send = '3' }) 'Clear')[0].Savings | Should -Be 476.04d
+        }
+        It 'books a continuing account that has no cloud mailbox' {
+            $ctx = script:New-DisabledCtx @{ Send = '3' }; $ctx.MailboxLocation = 'None'; $ctx.MailboxType = ''
+            (script:Invoke-Life 'DISABLED_ACCOUNT' $ctx 'Covered')[0].Savings | Should -Be 476.04d
+        }
+        It 'keeps the OneDrive and mailbox backup notes on a held card' {
+            $ctx = script:New-DisabledCtx @{ Send = '3' }; $ctx.ODStorageMB = 2048
+            $r = script:Invoke-Life 'DISABLED_ACCOUNT' $ctx 'Covered'
+            $r[0].Text | Should -Match 'back up or migrate'
+        }
+        It 'books nothing on the whole row and files no package' {
+            $held = script:Get-LifeRow (script:New-DisabledCtx @{ Send = '3' }) 'Covered'
+            ConvertTo-StableDecimal $held.Row.'Estimated Annual Savings (EUR)' | Should -Be 0d
+            $held.Row.'Remediation Ineligible Tags' | Should -Match 'DISABLED_ACCOUNT'
+            $retired = script:Get-LifeRow (script:New-DisabledCtx) 'Covered'
+            ConvertTo-StableDecimal $retired.Row.'Estimated Annual Savings (EUR)' | Should -Be 476.04d
+        }
+    }
+
+    Context 'the same account classification, retired against operating: <Tag>' -ForEach @(
+        @{ Tag = 'NEVER_SIGNED_IN'; Rec = 'NEVER_SIGNED_IN'; Set = { param($c) $c.LastSignIn = ''; $c.DaysSinceSignIn = ''; $c.AccountCreatedDate = '2021-01-04'; $c.DaysSinceAccountCreated = 1800 } }
+        @{ Tag = 'DORMANT'; Rec = 'DORMANT'; Set = { param($c) $c.IsDormant = $true; $c.DaysSinceSignIn = 200; $c.LastSignIn = '2026-01-01' } }
+        @{ Tag = 'DORMANT'; Rec = 'DORMANT_ADMIN'; Set = { param($c) $c.IsDormant = $true; $c.DaysSinceSignIn = 200; $c.LastSignIn = '2026-01-01'; $c.IsAdmin = $true; $c.AdminRoles = 'User Administrator' } }
+    ) {
+        It '<Rec>: books a retired mailbox under a covering policy' {
+            $ctx = script:New-LifeCtx; & $Set $ctx
+            $r = @(script:Invoke-Life $Tag $ctx 'Covered' | Where-Object Tag -eq $Rec)
+            $r.Count | Should -Be 1
+            $r[0].Savings | Should -BeGreaterThan 0
+            $r[0].Metadata.ContainsKey('ExchangeDlpBlockedSkus') | Should -BeFalse
+        }
+        It '<Rec>: holds a mailbox with no report row under a covering policy, and books it on a complete empty read' {
+            $ctx = script:New-LifeCtx -NoRow; & $Set $ctx
+            $r = @(script:Invoke-Life $Tag $ctx 'Covered' | Where-Object Tag -eq $Rec)
+            $r.Count | Should -Be 1
+            script:Assert-LifeHeld $r[0]
+            $clear = script:New-LifeCtx -NoRow; & $Set $clear
+            @(script:Invoke-Life $Tag $clear 'Clear' | Where-Object Tag -eq $Rec)[0].Savings | Should -BeGreaterThan 0
+        }
+    }
+
+    Context 'mailboxes that keep operating without a license' {
+        It 'holds a shared mailbox with no activity at all, and books it on a complete empty read' {
+            $make = { $c = script:New-LifeCtx -Type 'SharedMailbox'; $c }
+            script:Assert-LifeHeld (script:Invoke-Life 'SHARED_MAILBOX' (& $make) 'Covered')[0]
+            script:Assert-LifeHeld (script:Invoke-Life 'SHARED_MAILBOX' (& $make) 'Unread')[0]
+            (script:Invoke-Life 'SHARED_MAILBOX' (& $make) 'Clear')[0].Savings | Should -BeGreaterThan 0
+        }
+        It 'holds a disabled shared mailbox' {
+            $ctx = script:New-LifeCtx -Type 'SharedMailbox'; $ctx.IsAccountEnabled = $false
+            script:Assert-LifeHeld (script:Invoke-Life 'DISABLED_ACCOUNT' $ctx 'Covered')[0]
+        }
+        It 'holds the licenses of a room mailbox with no activity, and books them on a complete empty read' {
+            $make = { $c = script:New-LifeCtx -Type 'RoomMailbox'; $c.LastSignIn = ''; $c.DaysSinceSignIn = ''; $c.AccountCreatedDate = '2021-01-04'; $c.DaysSinceAccountCreated = 1800; $c }
+            $clear = @(script:Invoke-Life 'ROOM_EQUIPMENT' (& $make) 'Clear')
+            $clear[0].Savings | Should -BeGreaterThan 0
+            script:Assert-LifeHeld (script:Invoke-Life 'ROOM_EQUIPMENT' (& $make) 'Covered')[0]
+        }
+        It 'holds a conversion to a shared mailbox although nothing is sent or read' {
+            $make = { $c = script:New-LifeCtx -Received '400'; $c.LastSignIn = ''; $c.DaysSinceSignIn = ''; $c.AccountCreatedDate = '2021-01-04'; $c.DaysSinceAccountCreated = 1800; $c.MailboxSizeMB = 2048; $c }
+            $clear = @(script:Invoke-Life 'NEVER_SIGNED_IN' (& $make) 'Clear' | Where-Object Tag -eq 'SHARED_MBX_CANDIDATE')
+            $clear.Count | Should -Be 1
+            $clear[0].Savings | Should -BeGreaterThan 0
+            $held = @(script:Invoke-Life 'NEVER_SIGNED_IN' (& $make) 'Covered' | Where-Object Tag -eq 'SHARED_MBX_CANDIDATE')
+            script:Assert-LifeHeld $held[0]
+            $held[0].Text | Should -Not -Match 'Path A|Potential'
+        }
+    }
+
+    Context '050, the Office 365 E1 move' {
+        It 'holds it for a retired-looking mailbox too, and books it on a complete empty read' {
+            $make = { $c = script:New-LifeCtx @('ENTERPRISEPACK'); $c.ActiveUser = 'row'; $c.LastSignIn = '2026-09-01'; $c.DaysSinceSignIn = 5; $c }
+            $clear = @(script:Invoke-Life 'NO_ACTIVITY' (& $make) 'Clear')
+            $clear[0].Text | Should -Match 'Office 365 E1'
+            $clear[0].Savings | Should -BeGreaterThan 0
+            $held = @(script:Invoke-Life 'NO_ACTIVITY' (& $make) 'Covered')
+            script:Assert-LifeHeld $held[0]
+            $held[0].Text | Should -BeLike '*A move to Office 365 E1 is not proposed while this is open.*before downgrading.*'
+            $held[0].Metadata.ContainsKey('RightSizeTargetSku') | Should -BeFalse
+            $held[0].Metadata['NoActRightsizeSave'] | Should -Be 0
+        }
+    }
+
+    Context 'every other removal arm: <Name>' -ForEach @(
+        @{ Name = '010 inactive-mailbox hold'; Tag = 'DISABLED_ACCOUNT'; Rec = 'INACTIVE_HOLD'
+           Set = { param($c) $c.IsAccountEnabled = $false; $c.IsLitigationHold = $true; $c.HoldEvidenceState = 'Affirmative'; $c.HoldEvidenceKinds = [string[]]@('LitigationHold') } }
+        @{ Name = '050 no activity'; Tag = 'NO_ACTIVITY'; Rec = 'NO_ACTIVITY'
+           Set = { param($c) $c.ActiveUser = 'row'; $c.LastSignIn = '2026-01-01'; $c.DaysSinceSignIn = 60 } }
+    ) {
+        It 'books a retired mailbox, holds one with no report row, and books that one on a complete empty read' {
+            $retired = script:New-LifeCtx; & $Set $retired
+            $r = @(script:Invoke-Life $Tag $retired 'Covered' | Where-Object Tag -eq $Rec)
+            $r.Count | Should -Be 1
+            $r[0].Savings | Should -BeGreaterThan 0
+            $open = script:New-LifeCtx -NoRow; & $Set $open
+            script:Assert-LifeHeld @(script:Invoke-Life $Tag $open 'Covered' | Where-Object Tag -eq $Rec)[0]
+            $clear = script:New-LifeCtx -NoRow; & $Set $clear
+            @(script:Invoke-Life $Tag $clear 'Clear' | Where-Object Tag -eq $Rec)[0].Savings | Should -BeGreaterThan 0
+        }
+    }
+
+    Context 'every other conversion: <Name>' -ForEach @(
+        @{ Name = '030 with Defender for Office 365'; Tag = 'NEVER_SIGNED_IN'
+           Set = { param($c) $c.LastSignIn = ''; $c.DaysSinceSignIn = ''; $c.AccountCreatedDate = '2021-01-04'; $c.DaysSinceAccountCreated = 1800; $c.MailboxSizeMB = 2048; $c.MdoCoverageNonBuiltIn = $true; $c.MdoPolicyCoverage = 'Strict' } }
+        @{ Name = '040'; Tag = 'DORMANT'
+           Set = { param($c) $c.IsDormant = $true; $c.DaysSinceSignIn = 200; $c.LastSignIn = '2026-01-01'; $c.MailboxSizeMB = 2048 } }
+        @{ Name = '040 with Defender for Office 365'; Tag = 'DORMANT'
+           Set = { param($c) $c.IsDormant = $true; $c.DaysSinceSignIn = 200; $c.LastSignIn = '2026-01-01'; $c.MailboxSizeMB = 2048; $c.MdoCoverageNonBuiltIn = $true; $c.MdoPolicyCoverage = 'Strict' } }
+    ) {
+        It 'books on a complete empty read and holds under a covering policy' {
+            $clear = script:New-LifeCtx -Received '400'; & $Set $clear
+            $r = @(script:Invoke-Life $Tag $clear 'Clear' | Where-Object Tag -eq 'SHARED_MBX_CANDIDATE')
+            $r.Count | Should -Be 1
+            $r[0].Savings | Should -BeGreaterThan 0
+            $held = script:New-LifeCtx -Received '400'; & $Set $held
+            $h = @(script:Invoke-Life $Tag $held 'Covered' | Where-Object Tag -eq 'SHARED_MBX_CANDIDATE')
+            script:Assert-LifeHeld $h[0]
+            $h[0].Text | Should -Not -Match 'Path A|Path B'
+        }
+    }
+
+    Context 'every other card on a mailbox that keeps operating: <Name>' -ForEach @(
+        @{ Name = '010 sign-in blocked, mailbox data not read'; Tag = 'DISABLED_ACCOUNT'; Rec = 'DISABLED_ACCOUNT_REVIEW'; Type = ''
+           Set = { param($c) $c.IsAccountEnabled = $false; $c.Mailbox = $null } }
+        @{ Name = '010 shared mailbox with Defender for Office 365'; Tag = 'DISABLED_ACCOUNT'; Rec = 'DISABLED_SHARED_MAILBOX'; Type = 'SharedMailbox'
+           Set = { param($c) $c.IsAccountEnabled = $false; $c.MdoCoverageNonBuiltIn = $true; $c.MdoSharedDomainOk = $true; $c.MdoPolicyCoverage = 'Strict' } }
+        @{ Name = '020 with Defender for Office 365'; Tag = 'SHARED_MAILBOX'; Rec = 'SHARED_MAILBOX'; Type = 'SharedMailbox'
+           Set = { param($c) $c.MdoCoverageNonBuiltIn = $true; $c.MdoSharedDomainOk = $true; $c.MdoPolicyCoverage = 'Strict'; $c.ArchiveStatus = 'None' } }
+        @{ Name = '160 room with a Teams Rooms license'; Tag = 'ROOM_EQUIPMENT'; Rec = 'ROOM_EQUIPMENT'; Type = 'RoomMailbox'; Skus = @('Microsoft_Teams_Rooms_Pro', 'SPE_E3')
+           Set = { param($c) } }
+    ) {
+        It 'books on a complete empty read and holds under a covering policy' {
+            $held = @('SPE_E3'); if ($Skus) { $held = $Skus }
+            $clear = script:New-LifeCtx -Skus $held -Type $Type; & $Set $clear
+            $r = @(script:Invoke-Life $Tag $clear 'Clear' | Where-Object Tag -eq $Rec)
+            $r.Count | Should -Be 1
+            $r[0].Savings | Should -BeGreaterThan 0
+            $covered = script:New-LifeCtx -Skus $held -Type $Type; & $Set $covered
+            script:Assert-LifeHeld @(script:Invoke-Life $Tag $covered 'Covered' | Where-Object Tag -eq $Rec)[0]
+        }
+    }
+
+    Context '050, background sync' {
+        It 'is never a dead account while files still sync: held under a covering policy, booked on a complete empty read' {
+            $make = {
+                $c = script:New-LifeCtx
+                $c.ActiveUser = 'row'; $c.LastSignIn = '2026-01-01'; $c.DaysSinceSignIn = 60; $c.HasAnyActivity = $true
+                $c.ODSynced = 12; $c.ODTotal = 12; $c.ODViewed = 0; $c.ODShared = 0; $c.SPTotal = 0; $c.TeamsTotal = 0
+                $c.UsesDesktop = $false; $c.UsesWeb = $false; $c.UsesMobile = $false
+                $c.SharePoint = [pscustomobject]@{ 'Viewed Or Edited File Count' = '0'; 'Shared Internally File Count' = '0'; 'Shared Externally File Count' = '0'; 'Visited Page Count' = '0' }
+                $c
+            }
+            $clear = @(script:Invoke-Life 'NO_ACTIVITY' (& $make) 'Clear' | Where-Object Tag -eq 'BACKGROUND_SYNC')
+            $clear[0].Savings | Should -BeGreaterThan 0
+            script:Assert-LifeHeld @(script:Invoke-Life 'NO_ACTIVITY' (& $make) 'Covered' | Where-Object Tag -eq 'BACKGROUND_SYNC')[0]
+        }
+    }
+
+    Context 'the nonprofit donation of Business Premium' {
+        It 'carries the right like Business Premium itself, on the real catalogue' {
+            Test-LoaHoldsExchangeDlpRight -Skus 'Microsoft_365_Business_Premium_Donation_(Non_Profit_Pricing)' -Tenant @{ SkuData = $script:sku } | Should -BeTrue
+        }
+    }
+
+    Context 'guests and service accounts are never dead' {
+        It 'holds the disabled-account card of <Name> with nothing on record, under a covering policy' -ForEach @(
+            @{ Name = 'a guest'; Set = { param($c) $c.IsGuest = $true; $c.UPN = 'someone_other.invalid#EXT#@test.invalid' } }
+            @{ Name = 'a service account'; Set = { param($c) $c.UPN = 'svc_mail@test.invalid' } }
+        ) {
+            $ctx = script:New-DisabledCtx; & $Set $ctx
+            script:Assert-LifeHeld @(script:Invoke-Life 'DISABLED_ACCOUNT' $ctx 'Covered')[0]
+            $clear = script:New-DisabledCtx; & $Set $clear
+            @(script:Invoke-Life 'DISABLED_ACCOUNT' $clear 'Clear')[0].Savings | Should -BeGreaterThan 0
+        }
+        It 'holds <Rec> although mail, sign-ins and workloads show nothing' -ForEach @(
+            @{ Rec = 'GUEST_REVIEW'; Tag = 'GUEST_REVIEW'; Set = { param($c) $c.IsGuest = $true; $c.UPN = 'someone_other.invalid#EXT#@test.invalid' } }
+            @{ Rec = 'AUTOMATION_ACCOUNT'; Tag = 'DORMANT'; Set = { param($c) $c.IsDormant = $true; $c.DaysSinceSignIn = 200; $c.LastSignIn = '2026-01-01'; $c.UPN = 'svc_mail@test.invalid' } }
+            @{ Rec = 'AUTOMATION_ACCOUNT'; Tag = 'NEVER_SIGNED_IN'; Set = { param($c) $c.LastSignIn = ''; $c.DaysSinceSignIn = ''; $c.UPN = 'svc_mail@test.invalid'; $c.AccountCreatedDate = '2021-01-04'; $c.DaysSinceAccountCreated = 1800 } }
+        ) {
+            $ctx = script:New-LifeCtx; & $Set $ctx
+            $r = @(script:Invoke-Life $Tag $ctx 'Covered' | Where-Object Tag -eq $Rec)
+            $r.Count | Should -Be 1
+            $r[0].Savings | Should -Be 0
+            $r[0].Metadata['RemediationIneligible'] | Should -BeTrue
+            $r[0].Text | Should -Match 'Verify the remaining Exchange DLP licence'
+            $clear = script:New-LifeCtx; & $Set $clear
+            @(script:Invoke-Life $Tag $clear 'Clear' | Where-Object Tag -eq $Rec)[0].Savings | Should -BeGreaterThan 0
+        }
+    }
+
+    Context 'the removal cards that book nothing' {
+        It 'adds the sentence once and keeps <Tag> out of the packages; a Tier-1 zero becomes Tier 2' -ForEach @(
+            @{ Tag = 'DORMANT'; Mail = @{ Received = '30' } }
+            @{ Tag = 'SHARED_MBX_CANDIDATE'; Mail = @{ Received = '300' } }
+            @{ Tag = 'DISABLED_SHARED_MAILBOX'; Mail = @{} }
+        ) {
+            $make = {
+                $rec = [Recommendation]::new(); $rec.Tag = $Tag; $rec.Tier = 1; $rec.Savings = 0
+                $rec.Text = 'The license may be a candidate for removal.'
+                $rec
+            }
+            # Received mail alone leaves an account dead; the two shared-mailbox tags stay in use whatever it shows.
+            $ctx = script:New-LifeCtx @Mail
+            $ctx.UPN = 'svc_mail@test.invalid'
+            $held = & $make
+            Add-LoaExchangeDlpRemovalNote -Rec $held -Ctx $ctx -Tenant (script:New-LifeTenant 'Covered') -PriorResults $null
+            Add-LoaExchangeDlpRemovalNote -Rec $held -Ctx $ctx -Tenant (script:New-LifeTenant 'Covered') -PriorResults $null
+            $held.Metadata['RemediationIneligible'] | Should -BeTrue
+            $held.Tier | Should -Be 2
+            [regex]::Matches($held.Text, 'Verify the remaining Exchange DLP licence').Count | Should -Be 1
+            $clear = & $make
+            Add-LoaExchangeDlpRemovalNote -Rec $clear -Ctx $ctx -Tenant (script:New-LifeTenant 'Clear') -PriorResults $null
+            $clear.Metadata.ContainsKey('RemediationIneligible') | Should -BeFalse
+            $clear.Tier | Should -Be 1
+            $clear.Text | Should -BeExactly 'The license may be a candidate for removal.'
+        }
+        It 'leaves <Name> alone' -ForEach @(
+            @{ Name = 'a card that books money'; Set = { param($r) $r.Savings = 10 } }
+            @{ Name = 'a right-size card with a target'; Set = { param($r) $r.Metadata['RightSizeTargetSku'] = 'SPE_E5' } }
+            @{ Name = 'a right-size card with the hatch'; Set = { param($r) $r.Metadata['NoActRightsizeSave'] = 5 } }
+            @{ Name = 'a card that proposes no removal'; Set = { param($r) $r.Tag = 'ONBOARDING_WATCH' } }
+        ) {
+            $rec = [Recommendation]::new(); $rec.Tag = 'NO_ACTIVITY'; $rec.Tier = 1; $rec.Savings = 0; $rec.Text = 'Card.'
+            & $Set $rec
+            Add-LoaExchangeDlpRemovalNote -Rec $rec -Ctx (script:New-LifeCtx -Send '2') -Tenant (script:New-LifeTenant 'Covered') -PriorResults $null
+            $rec.Text | Should -BeExactly 'Card.'
+            $rec.Tier | Should -Be 1
+        }
+        It 'offers Plan 1 beside an archive only where no DLP right is at stake: <Tag>' -ForEach @(
+            @{ Tag = 'SHARED_MAILBOX'; Disabled = $false }
+            @{ Tag = 'DISABLED_ACCOUNT'; Disabled = $true }
+        ) {
+            $make = {
+                $c = script:New-LifeCtx -Type 'SharedMailbox'
+                $c.IsSharedMailbox = $true; $c.MailboxSizeMB = 5120; $c.ArchiveStatus = 'Active'; $c.HasArchiveMailbox = $true
+                if ($Disabled) { $c.IsAccountEnabled = $false }
+                $c
+            }
+            $covered = @(script:Invoke-Life $Tag (& $make) 'Covered')
+            $covered[0].Text | Should -Match 'Exchange Online Plan 2'
+            $covered[0].Text | Should -Not -Match 'Plan 1'
+            # The keep card books nothing: the sentence comes from the shared note.
+            $covered[0].Text | Should -Match 'Verify the remaining Exchange DLP licence'
+            $covered[0].Metadata['RemediationIneligible'] | Should -BeTrue
+            @(script:Invoke-Life $Tag (& $make) 'Clear')[0].Text | Should -Match 'Exchange Online Plan 1 \+ Archiving add-on'
+        }
+        It 'offers Plan 1 on the <Case> card only where no DLP right is at stake: <Tag>' -ForEach @(
+            @{ Tag = 'SHARED_MAILBOX'; Case = 'hold'; Disabled = $false; Set = { param($c) $c.IsLitigationHold = $true; $c.HoldEvidenceState = 'Affirmative'; $c.HoldEvidenceKinds = [string[]]@('LitigationHold') } }
+            @{ Tag = 'DISABLED_ACCOUNT'; Case = 'hold'; Disabled = $true; Set = { param($c) $c.IsLitigationHold = $true; $c.HoldEvidenceState = 'Affirmative'; $c.HoldEvidenceKinds = [string[]]@('LitigationHold') } }
+            @{ Tag = 'SHARED_MAILBOX'; Case = 'size unknown'; Disabled = $false; Set = { param($c) $c.MailboxSizeMB = $null } }
+            @{ Tag = 'DISABLED_ACCOUNT'; Case = 'size unknown'; Disabled = $true; Set = { param($c) $c.MailboxSizeMB = $null } }
+        ) {
+            $make = {
+                $c = script:New-LifeCtx -Type 'SharedMailbox'
+                $c.IsSharedMailbox = $true; $c.MailboxSizeMB = 5120; $c.ArchiveStatus = 'Active'; $c.HasArchiveMailbox = $true
+                if ($Disabled) { $c.IsAccountEnabled = $false }
+                & $Set $c
+                $c
+            }
+            $covered = @(script:Invoke-Life $Tag (& $make) 'Covered')[0].Text
+            $covered | Should -Match 'such as Exchange Online Plan 2,'
+            $covered | Should -Not -Match 'Plan 1 \+ Archiv'
+            @(script:Invoke-Life $Tag (& $make) 'Clear')[0].Text | Should -Match 'Plan 1 \+ Archiv'
+        }
+        It 'drops the Plan 1 route from the blocked conversion card and keeps it out of the packages: <Tag>' -ForEach @(
+            @{ Tag = 'NEVER_SIGNED_IN'; Set = { param($c) $c.LastSignIn = ''; $c.DaysSinceSignIn = ''; $c.AccountCreatedDate = '2021-01-04'; $c.DaysSinceAccountCreated = 1800 } }
+            @{ Tag = 'DORMANT'; Set = { param($c) $c.IsDormant = $true; $c.LastSignIn = '2026-01-01'; $c.DaysSinceSignIn = 200 } }
+        ) {
+            $make = {
+                $c = script:New-LifeCtx -Received '300'
+                $c.EmailReceive = 300; $c.EmailTotal = 300; $c.HasAnyActivity = $true
+                $c.MailboxSizeMB = 5120; $c.ArchiveStatus = 'Active'; $c.HasArchiveMailbox = $true
+                & $Set $c
+                $c
+            }
+            $covered = @(script:Invoke-Life $Tag (& $make) 'Covered' | Where-Object Tag -eq 'SHARED_MBX_CANDIDATE')
+            $covered.Count | Should -Be 1
+            $covered[0].Text | Should -Not -Match 'Plan 1 \+ Archiving add-on\) license to keep'
+            $covered[0].Text | Should -Match 'Verify the remaining Exchange DLP licence'
+            $covered[0].Metadata['RemediationIneligible'] | Should -BeTrue
+            $clear = @(script:Invoke-Life $Tag (& $make) 'Clear' | Where-Object Tag -eq 'SHARED_MBX_CANDIDATE')
+            $clear[0].Text | Should -Match 'Plan 1 \+ Archiving add-on\) license to keep'
+        }
+        It 'keeps a held disabled account out of the removable and hold-review counts of the executive summary' {
+            Import-Module "$PSScriptRoot\..\modules\SummaryEngine.psm1" -Force -DisableNameChecking
+            $inUse = script:New-DisabledCtx @{ Send = '4' }
+            $inUse.UPN = 'held@test.invalid'
+            $dead = script:New-DisabledCtx
+            $dead.UPN = 'dead@test.invalid'
+            # Exchange data unavailable: the held card is also the hold-review tag, so the row is in both review sets.
+            $noExo = script:New-DisabledCtx @{ Send = '4' }
+            $noExo.UPN = 'noexo@test.invalid'
+            $tenant = script:New-LifeTenant 'Covered'
+            $tenant.ExoConnected = $false
+            $noExoRow = script:Get-DlpRow $noExo @(Invoke-Scenarios $script:all $noExo $tenant)
+            $noExoRow.'Remediation Ineligible Tags' | Should -Match 'DISABLED_ACCOUNT_REVIEW'
+            $rows = @((script:Get-LifeRow $inUse 'Covered').Row, (script:Get-LifeRow $dead 'Covered').Row, $noExoRow)
+            $folder = Join-Path $TestDrive "dlp-summary-$([guid]::NewGuid().ToString('N'))"
+            New-Item -ItemType Directory -Path $folder -Force | Out-Null
+            $summary = Build-ExecutiveSummary -UserRows $rows -SkuInventoryData @{} -SubscribedSkus @()
+            $file = Export-OptimizationSummaryText -UserRows $rows -SummaryRows $summary -SubscribedSkus @() -OutputFolder $folder -Timestamp '20261214_000000' -SkuInventoryData @{} 6> $null
+            $text = Get-Content -LiteralPath $file -Raw -Encoding UTF8
+            $text | Should -Match 'Disabled accounts \(paid SKU\) : 1 '
+            $text | Should -Match 'Disabled accounts \(DLP review\)\s+: 2 '
+            $text | Should -Match '2 in data loss prevention review\)'
+            $text | Should -Not -Match 'Disabled accounts \(hold review\)'
+            # A free SKU that carries the right (an unpriced trial) does not move a held account into the free count.
+            $free = [System.Collections.Generic.HashSet[string]]::new()
+            [void]$free.Add('SPE_E3')
+            foreach ($row in $rows) { $row.'Assigned Licenses' = 'SPE_E3' }
+            $inventory = @{ SkuData = @{ MonthlyPrices = @{ SPE_E3 = [decimal]0 } }; FreeSkuSet = $free }
+            $file = Export-OptimizationSummaryText -UserRows $rows -SummaryRows $summary -SubscribedSkus @() -OutputFolder $folder -Timestamp '20261214_000001' -SkuInventoryData $inventory 6> $null
+            $text = Get-Content -LiteralPath $file -Raw -Encoding UTF8
+            $text | Should -Match 'Disabled accounts \(free SKU\) : 1 '
+            $text | Should -Match 'Disabled accounts \(DLP review\)\s+: 2 '
+        }
+    }
+
+    Context 'automation arms: <Name>' -ForEach @(
+        @{ Name = '030 automation by sign-in log'; Tag = 'NEVER_SIGNED_IN'; Rec = 'AUTOMATION_ACCOUNT'
+           Set = { param($c) $c.LastSignIn = ''; $c.DaysSinceSignIn = ''; $c.NiSignatureVerdict = 'Automation'; $c.NiEvidence = ' Unattended sign-ins.'; $c.HasRecentNonInteractive = $true } }
+        @{ Name = '030 automation by name'; Tag = 'NEVER_SIGNED_IN'; Rec = 'AUTOMATION_ACCOUNT'
+           Set = { param($c) $c.LastSignIn = ''; $c.DaysSinceSignIn = ''; $c.UPN = 'svc_mail@test.invalid'; $c.AccountCreatedDate = '2021-01-04'; $c.DaysSinceAccountCreated = 1800 } }
+        @{ Name = '040 automation with workload activity'; Tag = 'DORMANT'; Rec = 'AUTOMATION_ACCOUNT'
+           Set = { param($c) $c.IsDormant = $true; $c.DaysSinceSignIn = 200; $c.LastSignIn = '2026-01-01'; $c.NiSignatureVerdict = 'Automation'; $c.NiEvidence = ' Unattended sign-ins.'; $c.HasAnyActivity = $true; $c.SPTotal = 5 } }
+        @{ Name = '040 automation by sign-in log'; Tag = 'DORMANT'; Rec = 'AUTOMATION_ACCOUNT'
+           Set = { param($c) $c.IsDormant = $true; $c.DaysSinceSignIn = 200; $c.LastSignIn = '2026-01-01'; $c.HasRecentNonInteractive = $true } }
+    ) {
+        It 'holds it under a covering policy and books it on a complete empty read' {
+            $covered = script:New-LifeCtx; & $Set $covered
+            script:Assert-LifeHeld @(script:Invoke-Life $Tag $covered 'Covered' | Where-Object Tag -eq $Rec)[0]
+            $clear = script:New-LifeCtx; & $Set $clear
+            @(script:Invoke-Life $Tag $clear 'Clear' | Where-Object Tag -eq $Rec)[0].Savings | Should -BeGreaterThan 0
+        }
+    }
+
+    Context 'a card that books nothing is still kept out of the packages: <Name>' -ForEach @(
+        @{ Name = '010 shared mailbox on hold'; Tag = 'DISABLED_ACCOUNT'; Type = 'SharedMailbox'
+           Set = { param($c) $c.IsAccountEnabled = $false; $c.IsLitigationHold = $true; $c.HoldEvidenceState = 'Affirmative'; $c.HoldEvidenceKinds = [string[]]@('LitigationHold') } }
+        @{ Name = '010 hold that could not be read'; Tag = 'DISABLED_ACCOUNT'; Type = 'UserMailbox'
+           Set = { param($c) $c.IsAccountEnabled = $false; $c.IsLitigationHold = $true; $c.Email = [pscustomobject]@{ 'Send Count' = 3; 'Receive Count' = 0; 'Read Count' = 0 } } }
+        @{ Name = '010 shared mailbox of unknown size'; Tag = 'DISABLED_ACCOUNT'; Type = 'SharedMailbox'
+           Set = { param($c) $c.IsAccountEnabled = $false; $c.MailboxSizeMB = $null } }
+        @{ Name = '010 shared mailbox over 50 GB'; Tag = 'DISABLED_ACCOUNT'; Type = 'SharedMailbox'
+           Set = { param($c) $c.IsAccountEnabled = $false; $c.MailboxSizeMB = 60000 } }
+        @{ Name = '010 shared mailbox with an archive'; Tag = 'DISABLED_ACCOUNT'; Type = 'SharedMailbox'
+           Set = { param($c) $c.IsAccountEnabled = $false; $c.ArchiveStatus = 'Active'; $c.HasArchiveMailbox = $true } }
+        @{ Name = '020 shared mailbox on hold'; Tag = 'SHARED_MAILBOX'; Type = 'SharedMailbox'
+           Set = { param($c) $c.IsLitigationHold = $true; $c.HoldEvidenceState = 'Affirmative'; $c.HoldEvidenceKinds = [string[]]@('LitigationHold') } }
+        @{ Name = '020 shared mailbox of unknown size'; Tag = 'SHARED_MAILBOX'; Type = 'SharedMailbox'
+           Set = { param($c) $c.MailboxSizeMB = $null } }
+        @{ Name = '020 shared mailbox over 50 GB'; Tag = 'SHARED_MAILBOX'; Type = 'SharedMailbox'
+           Set = { param($c) $c.MailboxSizeMB = 60000 } }
+        @{ Name = '050 E1 move the mailbox size blocks'; Tag = 'NO_ACTIVITY'; Type = 'UserMailbox'; Skus = @('ENTERPRISEPACK')
+           Set = { param($c) $c.ActiveUser = 'row'; $c.LastSignIn = '2026-09-01'; $c.DaysSinceSignIn = 5; $c.MailboxSizeMB = 60000 } }
+        @{ Name = '160 room on litigation hold'; Tag = 'ROOM_EQUIPMENT'; Type = 'RoomMailbox'
+           Set = { param($c) $c.IsLitigationHold = $true; $c.HoldEvidenceState = 'Affirmative'; $c.HoldEvidenceKinds = [string[]]@('LitigationHold') } }
+        @{ Name = '160 room on litigation hold, its suite not retained'; Tag = 'ROOM_EQUIPMENT'; Type = 'RoomMailbox'; Skus = @('SHAREPOINTENTERPRISE')
+           Set = { param($c) $c.IsLitigationHold = $true; $c.HoldEvidenceState = 'Affirmative'; $c.HoldEvidenceKinds = [string[]]@('LitigationHold') } }
+        @{ Name = '160 room over 50 GB whose suite is retained'; Tag = 'ROOM_EQUIPMENT'; Type = 'RoomMailbox'
+           Set = { param($c) $c.MailboxSizeMB = 60000 } }
+        @{ Name = '160 room whose sign-ins were not read'; Tag = 'ROOM_EQUIPMENT'; Type = 'RoomMailbox'
+           Set = { param($c) $c.SignInDataLoaded = $false } }
+        @{ Name = '160 room whose license carries no price'; Tag = 'ROOM_EQUIPMENT'; Type = 'RoomMailbox'; Skus = @('Microsoft_365_Business_Premium_Donation_(Non_Profit_Pricing)')
+           Set = { param($c) $c.AccountCreatedDate = '2021-01-04'; $c.DaysSinceAccountCreated = 1800 } }
+        @{ Name = '160 room with sign-ins on record'; Tag = 'ROOM_EQUIPMENT'; Type = 'RoomMailbox'
+           Set = { param($c) $c.LastSignIn = '2026-09-01'; $c.DaysSinceSignIn = 5 } }
+    ) {
+        It 'books nothing and is not remediable under a covering policy' {
+            $held = @('SPE_E3'); if ($Skus) { $held = $Skus }
+            $covered = script:New-LifeCtx -Skus $held -Type $Type; & $Set $covered
+            $r = @(script:Invoke-Life $Tag $covered 'Covered' | Where-Object Tag -ne 'COLD_STORAGE')
+            $r.Count | Should -Be 1
+            $r[0].Savings | Should -Be 0
+            $r[0].Metadata['RemediationIneligible'] | Should -BeTrue
+            $r[0].Text | Should -Match 'Verify the remaining Exchange DLP licence'
+        }
+    }
+
+    Context 'the Exchange Online Plan 1 options of a shared mailbox' {
+        It 'notes the open DLP question on the archive retain card and files no package' {
+            $make = { $c = script:New-LifeCtx -Type 'SharedMailbox'; $c.ArchiveStatus = 'Active'; $c.HasArchiveMailbox = $true; $c }
+            $clear = @(script:Invoke-Life 'SHARED_MAILBOX' (& $make) 'Clear')
+            $clear[0].Tag | Should -Be 'SHARED_MAILBOX_RETAIN'
+            $clear[0].Text | Should -Not -Match 'data loss'
+            $covered = @(script:Invoke-Life 'SHARED_MAILBOX' (& $make) 'Covered')
+            $covered[0].Text | Should -BeLike '*Verify the remaining Exchange DLP licence before removing the license.*'
+            $covered[0].Metadata['RemediationIneligible'] | Should -BeTrue
+        }
+        It 'does not name Plan 1 + Archiving as the cheaper option beside a covering policy' {
+            foreach ($read in 'Clear', 'Covered') {
+                $c = script:New-LifeCtx -Type 'SharedMailbox'; $c.ArchiveStatus = 'Active'; $c.HasArchiveMailbox = $true
+                $recs = @(Invoke-Scenarios @($script:sLife['SHARED_MAILBOX'], $script:sLife['NON_HUMAN_PREMIUM']) $c (script:New-LifeTenant $read))
+                $nh = @($recs | Where-Object Tag -eq 'NON_HUMAN_PREMIUM')
+                $nh.Count | Should -Be 1
+                $nh[0].Savings | Should -BeGreaterThan 0
+                ($nh[0].Text -match 'Plan 1 \+ Archiving') | Should -Be ($read -eq 'Clear')
+            }
+        }
+    }
+}
+
+Describe '265 and 275 keep a mailbox for a guest whose review is held over the DLP right' {
+    BeforeAll {
+        $script:s265 = $script:all | Where-Object Tag -eq 'F3_TO_F1'
+        $script:s275 = $script:all | Where-Object Tag -eq 'EXO_SHELFWARE'
+        $script:f5Stack = @('SPE_F1', 'EXCHANGESTANDARD', 'SPE_F5_COMP')
+        function script:New-FrontGuest([string[]]$Skus = $script:f5Stack) {
+            $c = script:New-DlpCtx -Skus $Skus -Silent
+            $c.IsGuest = $true; $c.UserType = 'Guest'; $c.IsGuestWithLicense = $true
+            $c
+        }
+        # The guest review as 265 reads it: at EUR 0, with or without the DLP marker.
+        function script:New-GuestPrior([switch]$Held) {
+            $review = [Recommendation]::new(); $review.Tag = 'GUEST_REVIEW'; $review.Savings = 0
+            if ($Held) { $review.Metadata['ExchangeDlpBlockedSkus'] = [string[]]@('SPE_F1') }
+            @{ GUEST_REVIEW = @($review) }
+        }
+        function script:Add-Claim($Prior, [string]$Tag, [string[]]$Flagged) {
+            $claim = [Recommendation]::new(); $claim.Tag = $Tag; $claim.Savings = 10
+            if ($Flagged) { $claim.Metadata['FlaggedSkus'] = $Flagged }
+            $Prior[$Tag] = @($claim)
+        }
+        function script:Invoke-265($Ctx, $Prior, $Tenant) {
+            if ($null -eq $Tenant) { $Tenant = script:New-DlpTenant }
+            & $script:s265.Evaluate $Ctx $Prior $Tenant
+        }
+        function script:Get-FrontRun($Ctx, $Tenant) {
+            $recs = @(Invoke-Scenarios $script:all $Ctx $Tenant)
+            $row = script:Get-DlpRow $Ctx $recs
+            $csv = @(@($row) | ConvertTo-Csv -NoTypeInformation | ConvertFrom-Csv)
+            $plan = Build-RemediationPlan -UserRows $csv -ActionData $script:actions -Config @{ HourlyRateEUR = [decimal]125 } -SkuData $script:sku
+            @{ Recs = $recs; Row = $row
+               Packaged = @($plan.Phases | ForEach-Object { $_.Packages } | Where-Object { $_ } | ForEach-Object { $_.Tags }) }
+        }
+        function script:Get-Card($Run, [string]$Tag) { $Run.Recs | Where-Object Tag -eq $Tag }
+        function script:Get-Booked($Run) { ConvertTo-StableDecimal $Run.Row.'Estimated Annual Savings (EUR)' }
+    }
+
+    Context 'the seats of the grid that moved' {
+        BeforeAll {
+            $root = (Resolve-Path "$PSScriptRoot\..").Path
+            $jobPath = Join-Path $TestDrive 'front-job.json'
+            $outPath = Join-Path $TestDrive 'front-seats.json'
+            $wrapper = Join-Path $TestDrive 'front-wrapper.ps1'
+            @{ Root = $root; GridPath = "$root\tools\SeatSweep.Grid.psd1"; OutPath = $outPath; Label = 'front'
+               ScannerPath = "$root\tests\ScenarioTagScanner.psm1"; Families = @('Enterprise', 'Business'); PstnData = @($true, $false)
+               Shapes = @('gMbxDlpCovered', 'gMbxB2bDlpCovered', 'gMbxDlpClear', 'gMbxCa', 'gMbxB2bArchive')
+               Stacks = @('SPE_F1+EXCHANGESTANDARD+SPE_F5_COMP', 'SPE_F1+EXCHANGESTANDARD+SPE_F5_COMP+EXCHANGEARCHIVE_ADDON',
+                          'SPE_F1+PURVIEW_SUITE_FLW+EXCHANGEARCHIVE_ADDON') } | ConvertTo-Json | Set-Content -LiteralPath $jobPath -Encoding utf8
+            # The classes are loaded by 'using module' before the worker, as tools/Invoke-SeatSweep.ps1 starts it.
+            Set-Content -LiteralPath $wrapper -Encoding utf8 -Value @(
+                "using module '$root\modules\Classes.psm1'"
+                "& '$root\tools\SeatSweep.Worker.ps1' -JobPath '$jobPath'"
+                'exit $LASTEXITCODE')
+            $script:frontLog = & pwsh -NoProfile -File $wrapper 2>&1
+            $script:front = Get-Content -LiteralPath $outPath -Raw | ConvertFrom-Json
+            function script:Get-Seats([string[]]$Shapes, [string]$Stack) {
+                @($script:front.seats | Where-Object { $_.shape -in $Shapes -and $_.stack -eq $Stack })
+            }
+            function script:Get-SeatRec($Seat, [string]$Tag) { @($Seat.recs | Where-Object tag -eq $Tag) }
+        }
+        It 'evaluates every asked seat without a scenario error' {
+            @($script:front.seats).Count | Should -Be 60 -Because (@($script:frontLog) -join "`n")
+            $script:front.scenarioErrors | Should -Be 0
+        }
+        It 'keeps the downgrade and holds the Plan 1 removal on the 16 seats of <Stack>' -ForEach @(
+            @{ Stack = 'SPE_F1+EXCHANGESTANDARD+SPE_F5_COMP'; Row = 87.96 }
+            @{ Stack = 'SPE_F1+EXCHANGESTANDARD+SPE_F5_COMP+EXCHANGEARCHIVE_ADDON'; Row = 119.16 }
+        ) {
+            $seats = script:Get-Seats @('gMbxDlpCovered', 'gMbxB2bDlpCovered') $Stack
+            $seats.Count | Should -Be 8
+            foreach ($seat in $seats) {
+                (script:Get-SeatRec $seat 'F3_TO_F1')[0].savings | Should -Be 76.32 -Because $seat.seat
+                $shelf = (script:Get-SeatRec $seat 'EXO_SHELFWARE')[0]
+                $shelf.savings | Should -Be 0 -Because $seat.seat
+                $shelf.tier | Should -Be 2 -Because $seat.seat
+                $seat.rowSav | Should -Be $Row -Because $seat.seat
+                $claimed = @($seat.recs | Where-Object savings -gt 0 | ForEach-Object { $_.flaggedSkus -split ',' })
+                $claimed | Should -Not -Contain 'EXCHANGESTANDARD' -Because $seat.seat
+                $claimed | Should -Not -Contain 'SPE_F5_COMP' -Because $seat.seat
+            }
+        }
+        It 'holds the downgrade on the 8 seats with no Exchange plan beside F3' {
+            $seats = script:Get-Seats @('gMbxDlpCovered', 'gMbxB2bDlpCovered') 'SPE_F1+PURVIEW_SUITE_FLW+EXCHANGEARCHIVE_ADDON'
+            $seats.Count | Should -Be 8
+            foreach ($seat in $seats) {
+                $front = (script:Get-SeatRec $seat 'F3_TO_F1')[0]
+                $front.savings | Should -Be 0 -Because $seat.seat
+                $front.tier | Should -Be 2 -Because $seat.seat
+                $seat.rowSav | Should -Be 42.84 -Because $seat.seat
+            }
+        }
+        It 'still books the downgrade beside a guest review at EUR 0 for another reason (<Shape>)' -ForEach @(
+            @{ Shape = 'gMbxCa' }, @{ Shape = 'gMbxB2bArchive' }
+        ) {
+            $seats = script:Get-Seats @($Shape) 'SPE_F1+PURVIEW_SUITE_FLW+EXCHANGEARCHIVE_ADDON'
+            $seats.Count | Should -Be 4
+            foreach ($seat in $seats) {
+                (script:Get-SeatRec $seat 'GUEST_REVIEW')[0].savings | Should -Be 0 -Because $seat.seat
+                (script:Get-SeatRec $seat 'F3_TO_F1')[0].savings | Should -Be 76.32 -Because $seat.seat
+                $seat.rowSav | Should -Be 119.16 -Because $seat.seat
+            }
+        }
+        It 'leaves the clear twins on the guest review alone' {
+            foreach ($seat in (script:Get-Seats @('gMbxDlpClear') 'SPE_F1+PURVIEW_SUITE_FLW+EXCHANGEARCHIVE_ADDON')) {
+                (script:Get-SeatRec $seat 'F3_TO_F1').Count | Should -Be 0 -Because $seat.seat
+                $seat.rowSav | Should -Be 98.28 -Because $seat.seat
+            }
+        }
+    }
+
+    It 'marks a guest review held over the right, and no other' {
+        $covered = script:Get-FrontRun (script:New-FrontGuest) (script:New-DlpTenant -Compliance (script:New-CoveredData))
+        (script:Get-Card $covered 'GUEST_REVIEW').Metadata.ContainsKey('ExchangeDlpBlockedSkus') | Should -BeTrue
+        $clear = script:Get-FrontRun (script:New-FrontGuest) (script:New-DlpTenant)
+        (script:Get-Card $clear 'GUEST_REVIEW').Metadata.ContainsKey('ExchangeDlpBlockedSkus') | Should -BeFalse
+    }
+    It 'names the relied licenses, keeps the mailbox in its text and files no Plan 1 removal' {
+        $run = script:Get-FrontRun (script:New-FrontGuest) (script:New-DlpTenant -Compliance (script:New-CoveredData))
+        $front = script:Get-Card $run 'F3_TO_F1'
+        $front.Savings | Should -BeGreaterThan 0
+        @($front.Metadata['ReliedUponSkus']) | Should -Be @('EXCHANGESTANDARD', 'SPE_F5_COMP')
+        $front.Text | Should -BeLikeExactly '*The mailbox stays on * and the Exchange data loss prevention right on *: keep these licenses.*'
+        $shelf = script:Get-Card $run 'EXO_SHELFWARE'
+        $shelf.Savings | Should -Be 0; $shelf.Tier | Should -Be 2; $shelf.Confidence | Should -Be 'Review'
+        $shelf.Metadata['RemediationIneligible'] | Should -BeTrue
+        $shelf.Metadata.ContainsKey('FlaggedSkus') | Should -BeFalse
+        $shelf.Text | Should -BeLikeExactly '*Removing this license is not proposed and no saving is booked.'
+        $shelf.Text | Should -Not -Match 'savings:|would otherwise|Consider whether'
+        $run.Packaged | Should -Contain 'F3_TO_F1'
+        $run.Packaged | Should -Not -Contain 'EXO_SHELFWARE'
+        script:Get-Booked $run | Should -Be ([decimal]$front.Savings)
+    }
+    It 'holds both and files neither when the Plan 1 mailbox plan is switched off' {
+        $off = @{ $script:upn = @{ EXCHANGESTANDARD = @('EXCHANGE_S_STANDARD') } }
+        $run = script:Get-FrontRun (script:New-FrontGuest) (script:New-DlpTenant -Compliance (script:New-CoveredData) -OffTokens $off)
+        foreach ($tag in 'F3_TO_F1', 'EXO_SHELFWARE') {
+            $card = script:Get-Card $run $tag
+            $card.Savings | Should -Be 0 -Because $tag; $card.Tier | Should -Be 2 -Because $tag
+            $card.Metadata['RemediationIneligible'] | Should -BeTrue -Because $tag
+            $run.Packaged | Should -Not -Contain $tag
+        }
+        $front = script:Get-Card $run 'F3_TO_F1'
+        $front.Text | Should -BeLikeExactly '*provides no mailbox entitlement. Moving to it is not proposed and no saving is booked.*'
+        $front.Text | Should -Not -Match 'Potential annual savings|would reduce|would otherwise'
+    }
+    It 'books the downgrade on the Plan 1 mailbox and Plan 1 of a held guest' {
+        $r = script:Invoke-265 (script:New-FrontGuest) (script:New-GuestPrior -Held)
+        $r.Savings | Should -BeGreaterThan 0
+        @($r.Metadata['ReliedUponSkus'])[0] | Should -Be 'EXCHANGESTANDARD'
+    }
+    It 'holds the downgrade when <Name>' -ForEach @(
+        @{ Name = 'no Exchange plan is held beside F3'; Skus = @('SPE_F1', 'SPE_F5_COMP') }
+        @{ Name = 'an earlier card claims the Plan 1'; Claim = 'DUPLICATE'; Flagged = @('EXCHANGESTANDARD') }
+        @{ Name = 'an earlier card claims the license carrying the right'; Claim = 'INACTIVE_ADDON'; Flagged = @('SPE_F5_COMP') }
+        @{ Name = 'a legacy protocol move is booked'; Claim = 'LEGACY_SERVICE' }
+        @{ Name = 'the mailbox type was not read'; Mailbox = '' }
+        @{ Name = 'the mailbox is not a user mailbox'; Mailbox = 'SharedMailbox' }
+        @{ Name = 'the Exchange sweep did not connect'; NoExo = $true }
+        @{ Name = 'the only other license is in no catalogue'; Skus = @('SPE_F1', 'EXCHANGESTANDARD', 'NOT_A_CATALOGUED_SKU') }
+        @{ Name = 'the license carrying the right has a plan switched off'; Off = @{ SPE_F5_COMP = @('A_SWITCHED_OFF_PLAN') } }
+        @{ Name = 'the Plan 2 carrying the right is switched off'; Skus = @('SPE_F1', 'EXCHANGESTANDARD', 'EXCHANGEENTERPRISE'); Off = @{ EXCHANGEENTERPRISE = @('EXCHANGE_S_ENTERPRISE') } }
+        @{ Name = 'no switched-off-plan map was read'; NoMaps = $true }
+        @{ Name = 'the flat switched-off map was not read'; Missing = 'UserDisabledPlansMap' }
+        @{ Name = 'the per-license switched-off map was not read'; Missing = 'UserLicenseOffTokensMap' }
+    ) {
+        $c = if ($Skus) { script:New-FrontGuest $Skus } else { script:New-FrontGuest }
+        if ($null -ne $Mailbox) { $c.MailboxType = $Mailbox }
+        $prior = script:New-GuestPrior -Held
+        if ($Claim) { script:Add-Claim $prior $Claim $Flagged }
+        $t = if ($NoExo) { script:New-DlpTenant -ExoConnected $false }
+             elseif ($Off) { script:New-DlpTenant -OffTokens @{ $script:upn = $Off } }
+             elseif ($NoMaps) { script:New-DlpTenant -NoOffMaps }
+             elseif ($Missing) { script:New-DlpTenant -MissingMap $Missing }
+             else { script:New-DlpTenant }
+        $r = script:Invoke-265 $c $prior $t
+        $r.Savings | Should -Be 0; $r.Tier | Should -Be 2; $r.Confidence | Should -Be 'Review'
+        $r.Metadata['RemediationIneligible'] | Should -BeTrue
+        $r.Metadata.ContainsKey('ReliedUponSkus') | Should -BeFalse
+        $r.Metadata.ContainsKey('FlaggedSkus') | Should -BeFalse
+        $r.Text | Should -BeLikeExactly '*Moving to it is not proposed and no saving is booked.*'
+    }
+    It 'relies on Plan 2 when an earlier card claims the Plan 1 beside it' {
+        $prior = script:New-GuestPrior -Held
+        script:Add-Claim $prior 'DUPLICATE' @('EXCHANGESTANDARD')
+        $r = script:Invoke-265 (script:New-FrontGuest @('SPE_F1', 'EXCHANGESTANDARD', 'EXCHANGEENTERPRISE')) $prior
+        $r.Savings | Should -BeGreaterThan 0
+        @($r.Metadata['ReliedUponSkus'])[0] | Should -Be 'EXCHANGEENTERPRISE'
+    }
+    It 'changes nothing beside a guest review at EUR 0 that carries no marker' {
+        $c = script:New-FrontGuest @('SPE_F1', 'SPE_F5_COMP')
+        $r = script:Invoke-265 $c (script:New-GuestPrior)
+        $r.Savings | Should -BeGreaterThan 0
+        $r.Metadata.ContainsKey('ReliedUponSkus') | Should -BeFalse
+        $r.Text | Should -Not -Match 'The mailbox stays on'
+        $prior = script:New-GuestPrior
+        $plan1 = script:New-FrontGuest
+        $front = script:Invoke-265 $plan1 $prior
+        $prior['F3_TO_F1'] = @($front)
+        (& $script:s275.Evaluate $plan1 $prior (script:New-DlpTenant)).Savings | Should -BeGreaterThan 0
+    }
+    It 'removes a plan the downgrade does not rely on' {
+        $prior = script:New-GuestPrior -Held
+        $front = [Recommendation]::new(); $front.Tag = 'F3_TO_F1'; $front.Savings = 10
+        $front.Metadata['ReliedUponSkus'] = [string[]]@('EXCHANGEENTERPRISE', 'SPE_F5_COMP')
+        $prior['F3_TO_F1'] = @($front)
+        (& $script:s275.Evaluate (script:New-FrontGuest) $prior (script:New-DlpTenant)).Savings | Should -BeGreaterThan 0
+    }
+    It 'names one license where Plan 2 is both the mailbox and a carrier, holding <Skus>' -ForEach @(
+        @{ Skus = @('SPE_F1', 'EXCHANGEENTERPRISE') }
+        @{ Skus = @('SPE_F1', 'EXCHANGEENTERPRISE', 'SPE_F5_COMP') }
+    ) {
+        $r = script:Invoke-265 (script:New-FrontGuest $Skus) (script:New-GuestPrior -Held)
+        @($r.Metadata['ReliedUponSkus']) | Should -Be @('EXCHANGEENTERPRISE')
+        $r.Text | Should -BeLikeExactly '*The mailbox and the Exchange data loss prevention right stay on *(Plan 2)*: keep that license. *'
+        $r.Text | Should -Not -Match 'keep these licenses'
+    }
+    It 'names both licenses where another one carries the right' {
+        $r = script:Invoke-265 (script:New-FrontGuest) (script:New-GuestPrior -Held)
+        @($r.Metadata['ReliedUponSkus']) | Should -Be @('EXCHANGESTANDARD', 'SPE_F5_COMP')
+        $r.Text | Should -BeLikeExactly '*The mailbox stays on *(Plan 1)* and the Exchange data loss prevention right on *F5*Compliance*: keep these licenses. *'
+    }
+    It 'speaks of no lost mailbox on a relied card with <Name>, and still does without the marker' -ForEach @(
+        @{ Name = 'stored mail'; Note = 'MB of stored content despite the inactive window'; Confidence = 'Medium'; Set = { param($c) $c.MailboxSizeMB = 6000 } }
+        @{ Name = 'an unread size'; Note = 'stored content size was not collected'; Confidence = 'Medium'
+           Set = { param($c) $c.MailboxSizeMB = $null; $c.MissingDataSources = @('MailboxUsage') } }
+        @{ Name = 'an archive'; Note = 'includes no mailbox or archive entitlement'; Confidence = 'Review'; Set = { param($c) $c.MailboxSizeMB = 50; $c.HasArchiveMailbox = $true } }
+        @{ Name = 'a litigation hold'; Note = 'carries no Exchange mailbox entitlement, so resolve'; Confidence = 'Review'; Set = { param($c) $c.MailboxSizeMB = 50; $c.IsLitigationHold = $true; $c.HoldEvidenceState = 'Affirmative'; $c.HoldEvidenceKinds = @('LitigationHold') } }
+        @{ Name = 'a hold marker that says nothing'; Note = 'carries no Exchange mailbox entitlement, so resolve'; Confidence = 'Review'; Set = { param($c) $c.MailboxSizeMB = 50; $c.IsLitigationHold = $true } }
+    ) {
+        $c = script:New-FrontGuest; & $Set $c
+        $relied = script:Invoke-265 $c (script:New-GuestPrior -Held)
+        $relied.Text | Should -Match 'The mailbox stays on'
+        $relied.Text | Should -Not -Match 'mailbox entitlement|stored content|if email is not needed|blocks the swap|removing the license|before reclaiming'
+        $relied.Confidence | Should -Be $Confidence
+        $plain = script:Invoke-265 $c (script:New-GuestPrior)
+        $plain.Text | Should -BeLike "*$Note*"
+        $plain.Text | Should -Match 'if email is not needed'
+    }
+    It 'keeps a held mailbox at EUR 0 and still names the hold, whether the card relies on a license or is held itself' {
+        $c = script:New-FrontGuest; $c.MailboxSizeMB = 50; $c.IsLitigationHold = $true; $c.HoldEvidenceState = 'Affirmative'; $c.HoldEvidenceKinds = @('LitigationHold')
+        $relied = script:Invoke-265 $c (script:New-GuestPrior -Held)
+        $relied.Savings | Should -Be 0
+        $relied.Text | Should -BeLike '*CAUTION: this mailbox *confirm with the records owner that a license that stays covers it*not booked here while the mailbox *'
+        $alone = script:New-FrontGuest @('SPE_F1', 'SPE_F5_COMP'); $alone.IsLitigationHold = $true
+        $held = script:Invoke-265 $alone (script:New-GuestPrior -Held)
+        $held.Metadata['ExchangeDlpBlockedSkus'] | Should -Not -BeNullOrEmpty -Because 'non-vacuity: this is the held card'
+        $held.Text | Should -BeLike '*CAUTION: this mailbox *a license that stays covers it*'
+        $c.IsLitigationHold = $false
+        (script:Invoke-265 $c (script:New-GuestPrior -Held)).Text | Should -Not -Match 'CAUTION' -Because 'control: no hold, no note'
+    }
+    It 'still names the archive as needing cover on a relied card' {
+        $c = script:New-FrontGuest; $c.HasArchiveMailbox = $true
+        (script:Invoke-265 $c (script:New-GuestPrior -Held)).Text | Should -BeLikeExactly '*confirm a license that stays covers it.*'
+    }
+    It 'does not swap the relied Plan 1 into a bundle, and swaps it where nothing relies on it' {
+        $s278 = $script:all | Where-Object Tag -eq 'BUNDLE_OPPORTUNITY'
+        $c = script:New-FrontGuest @('SPE_F1', 'EXCHANGESTANDARD', 'SPE_F5_COMP', 'OFFICESUBSCRIPTION')
+        $t = script:New-DlpTenant
+        $t.TenantFamily = 'Business'; $t.BusinessFamilyConsumed = 10; $t.BusinessFamilyProvisioned = 10
+        $free = @(& $s278.Evaluate $c (script:New-GuestPrior -Held) $t)
+        @($free | Where-Object { $_.Text -like 'Exchange Plan 1*' }).Count | Should -Be 1 -Because 'non-vacuity: the swap is offered on this account'
+        $prior = script:New-GuestPrior -Held
+        $front = script:Invoke-265 $c $prior $t
+        @($front.Metadata['ReliedUponSkus']) | Should -Contain 'EXCHANGESTANDARD'
+        $prior['F3_TO_F1'] = @($front)
+        @(& $s278.Evaluate $c $prior $t | Where-Object { $_ -and $_.Text -like 'Exchange Plan 1*' }).Count | Should -Be 0
+        # A card that books nothing still says to keep the license, so the swap stays off too.
+        $c.SPTotal = 3
+        $zero = script:Invoke-265 $c (script:New-GuestPrior -Held) $t
+        $zero.Savings | Should -Be 0 -Because 'non-vacuity'
+        @($zero.Metadata['ReliedUponSkus']) | Should -Contain 'EXCHANGESTANDARD'
+        $zero.Text | Should -Match 'keep these licenses'
+        $prior['F3_TO_F1'] = @($zero)
+        @(& $s278.Evaluate $c $prior $t | Where-Object { $_ -and $_.Text -like 'Exchange Plan 1*' }).Count | Should -Be 0
+    }
+    It 'says an active archive still needs coverage on the held Plan 1 card' {
+        $c = script:New-FrontGuest; $c.HasArchiveMailbox = $true; $c.ArchiveStatus = 'Active'
+        $run = script:Get-FrontRun $c (script:New-DlpTenant -Compliance (script:New-CoveredData))
+        (script:Get-Card $run 'EXO_SHELFWARE').Text | Should -BeLikeExactly '*An active archive mailbox also depends on licensed archive coverage.'
     }
 }
