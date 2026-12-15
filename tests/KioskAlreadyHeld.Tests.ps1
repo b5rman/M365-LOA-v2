@@ -1438,7 +1438,10 @@ Describe 'Kiosk already held -- the cards that read 205''s claim' {
     }
 
     It '275 owns the zero-email F3 + Plan 1 mailbox: 205 stays silent, the Plan 1 is booked once by 275 beside the F3 to F1 card, and the row stays below the seat''s cost' {
-        $silent = @{ EmailSend = 0; EmailReceive = 0; EmailTotal = 0; EmailRead = 0 }
+        # A measured idle mailbox, so the downgrade itself removes the mailbox and both cards book (card 265, owner 2026-12-14).
+        $silent = @{ EmailSend = 0; EmailReceive = 0; EmailTotal = 0; EmailRead = 0
+                     Email = [PSCustomObject]@{ 'Send Count' = '0'; 'Receive Count' = '0'; 'Read Count' = '0' }
+                     Mailbox = [PSCustomObject]@{ 'Storage Used (Byte)' = '1048576' } }
         $seat = New-KhOwaSeat -Skus $script:khF3P1 -Override $silent
         $recs = Invoke-KhSet -Seat $seat
         (Get-KhRec $recs 'EXO_KIOSK').Count | Should -Be 0

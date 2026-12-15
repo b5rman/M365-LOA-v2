@@ -6,7 +6,7 @@ Newest first. Every entry records what changed for the assessments a customer se
 Pester test count the change was gated on. The current release is summarised in
 [README.md](README.md#version); everything else lives here.
 
-### Unreleased -- The Office E3 to E1 downgrade is booked only when stored OneDrive data is shown to fit; a licensed account without the license right to keep its mailbox or OneDrive data gets a warning; changes that would take away an account's only Exchange data loss prevention right are held back for review; the background-sync card counts SharePoint shares and page visits as activity, and two cards stand down beside a duplicate-license removal; the two premium DLP reviews say when a policy runs in simulation mode
+### Unreleased -- The Office E3 to E1 downgrade is booked only when stored OneDrive data is shown to fit; a licensed account without the license right to keep its mailbox or OneDrive data gets a warning; changes that would take away an account's only Exchange data loss prevention right are held back for review; the background-sync card counts SharePoint shares and page visits as activity, and two cards stand down beside a duplicate-license removal; the two premium DLP reviews say when a policy runs in simulation mode; the F3 to F1 downgrade is held where the mailbox may still be needed
 
 - Amounts are EUR per year, retail excluding VAT, on synthetic data. No new permission. Only the Exchange data loss prevention check reads more than before (see its entry below).
 
@@ -139,6 +139,28 @@ Pester test count the change was gated on. The current release is summarised in
 - The dashboard guide for the Compliance Posture Review category adds the sentence "A DLP policy in simulation mode enforces nothing."
 
 - No amounts change: every card involved stays at EUR 0. The frontline downgrade (080) warning does not tell simulated premium policies apart from enforced ones.
+
+- F3 to F1 downgrade (assessment 265). F1 gives no right to use a mailbox. No new permission and no new data is collected.
+
+- Before, the saving was booked when email and OneDrive activity read zero. Now, where no standalone plan keeps the mailbox and it may still be needed, the downgrade is held: Tier 2, Review, EUR 0, no license claimed, not in a remediation package. The held card names the reasons.
+
+- A hold applies when the Exchange mailbox data was not read, mail is forwarded, an archive is in use, more than 100 MB (104,857,600 bytes) of mail is stored or its size was not read, POP3, IMAP or SMTP is used, the email app usage report was not available, the email activity report has no measured zero for sends, receives and reads, or the account appears to be a service or device account.
+
+- A standalone Exchange Online Plan 1 or Plan 2 on the account keeps the mailbox when the Exchange data was read, the mailbox plan is switched on, no earlier card takes the license, it is a user mailbox, and the mail and any archive fit the plan. The saving is then booked as before (EUR 76.32 per year for Microsoft 365 F3, EUR 11.40 for Office 365 F3), and the card says to keep that plan. A kept Plan 2 also carries an auto-expanding archive, whose size the audit does not read: the saving is booked and the card says the archive stays on that plan and its size was not read. Plan 1 does not carry an auto-expanding archive, so the downgrade is held there. A confirmed litigation hold still books nothing.
+
+- For a guest whose guest review is held over the Exchange data loss prevention right, a license that carries that right must also stay. Otherwise the downgrade is held even where a plan keeps the mailbox.
+
+- Where the change would remove the account's last mailbox entitlement, the card now says: "Before switching to F1, verify that this mailbox is no longer required, that no delegates or forwarding rules depend on it, and that the user does not require access to shared mailboxes." Delegates are not collected.
+
+- An F3 account whose mailbox plan is switched off, with no mailbox record, usage row, archive or forwarding (and the Exchange data read), is booked as before, unless the guest reason above holds it.
+
+- The standalone Exchange Online assessment (275) now books EUR 0 for a plan that assessment 265 keeps or holds. Before, it could book removal of Exchange Online Plan 1 (EUR 42.00 per year) beside the F1 downgrade, which together left no mailbox entitlement. The bundle assessment (278) does not swap such a plan.
+
+- Where the email report did not measure zero, the assessment 265 card, and the assessment 275 card held because of it, say that email activity was not measured instead of saying there was none.
+
+- The summary line now reads "no email or OneDrive activity" (before: "empty mailbox"). The remediation prerequisite and step say the mailbox must no longer be required or stay on another license.
+
+- **Verified (card 265 mailbox hold).** Tests: the test suite in CI on this change, 20,002 passed, 0 failed, 2 skipped of 20,004 across 113 containers (the master run before it: 19,906 across 112). The analyzer check passed. The seat sweep against 5b406c2 over 515,632 synthetic cases passed: 6,108 differ, no row higher and 3,096 rows lower (-222,884.64 EUR across the synthetic cases), with no error or warning line. The sweep does not run the summaries or the remediation plan, so the direct tests cover the summary line and the remediation text; the new tests are in tests/F3MailboxHold.Tests.ps1 (98 tests). The 22 mutants written for the final lines of the rule were re-run on this code and all caught by the tests. Not tried against a live tenant.
 
 ### v0.9.240 -- PowerShell 7.7 is required to run the LOA, and older versions stop with a message; an Exchange-only move is not booked over stored OneDrive data that no license that stays is shown to hold
 

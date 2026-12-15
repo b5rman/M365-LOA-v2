@@ -133,7 +133,9 @@ BeforeAll {
             'room-pair'           { $file = '160-RoomEquipment'; $skus = @('EXCHANGESTANDARD', 'EXCHANGEARCHIVE_ADDON'); $set = $room }
             'archive-addon'       { $file = '210-ArchiveWaste'; $skus = @('EXCHANGESTANDARD', 'EXCHANGEARCHIVE_ADDON'); $set = @{ MailboxHasArchive = 'False' } }
             'exchange-only'       { $file = '256-ExoOnlyDowngrade'; $set = @{ TeamsTotal = 0; SPTotal = 0; ODTotal = 0; EmailTotal = 20; HasAnyActivity = $true; MailboxSizeMB = 1000 } }
-            'f3'                  { $file = '265-F3ToF1Downgrade'; $skus = @('SPE_F1'); $set = @{ MailboxSizeMB = 1; UsesWeb = $true; M365App = $row; HasAnyActivity = $true; Email = $row; OneDrive = $row } }
+            # A measured idle mailbox: without the counts and the stored size card 265 holds the downgrade for the mailbox (owner, 2026-12-14).
+            'f3'                  { $file = '265-F3ToF1Downgrade'; $skus = @('SPE_F1'); $set = @{ MailboxSizeMB = 1; UsesWeb = $true; M365App = $row; HasAnyActivity = $true; OneDrive = $row
+                    Email = [PSCustomObject]@{ 'Send Count' = '0'; 'Receive Count' = '0'; 'Read Count' = '0' }; Mailbox = [PSCustomObject]@{ 'Storage Used (Byte)' = '1048576' } } }
             default               { throw "unknown site $Site" }
         }
         $set = $set.Clone()
@@ -344,7 +346,7 @@ Describe 'Account cards say what the evidence shows, and move no figure' {
         @{ Site = 'f3'; Marker = 'litigation'; Archive = $false; Tag = 'F3_TO_F1'; Tier = 2; Confidence = 'Review'; Savings = 0; Says = @('/yr -- shown for comparison only and not booked here: the litigation hold blocks the swap until it is released.') }
         @{ Site = 'f3'; Marker = 'ediscovery'; Archive = $false; Tag = 'F3_TO_F1'; Tier = 2; Confidence = 'Review'; Savings = 0; Says = @('not booked here: the eDiscovery hold blocks the swap until it is released.') }
         @{ Site = 'f3'; Marker = 'exclusion'; Archive = $false; Tag = 'F3_TO_F1'; Tier = 2; Confidence = 'Review'; Savings = 0; Says = @('/yr -- shown for comparison only and not booked here while the mailbox carries a hold or retention marker that does not establish what is preserved.') }
-        @{ Site = 'f3'; Marker = 'none'; Archive = $true; Tag = 'F3_TO_F1'; Tier = 2; Confidence = 'Review'; Savings = 76.32; Says = @('NOTE: an archive mailbox is provisioned for this account'); Never = '(?i)litigation|retention marker' }
+        @{ Site = 'f3'; Marker = 'none'; Archive = $true; Tag = 'F3_TO_F1'; Tier = 2; Confidence = 'Review'; Savings = 0; Says = @('An archive mailbox is active.', 'Moving to it is not proposed and no saving is booked.'); Never = '(?i)litigation|retention marker' }
     ) {
         $card = Get-HwCard (Get-HwSiteCards -Site $Site -Marker $Marker -Archive:$Archive) $Tag
         foreach ($sentence in $Says) { $card.Text | Should -Match ([regex]::Escape($sentence)) }

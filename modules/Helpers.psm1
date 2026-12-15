@@ -11651,6 +11651,113 @@ function Get-LoaExchangeMailboxRight {
     return 'Absent'
 }
 
+# Owner decision 2026-12-14 (card 265): stored mail above 100 MiB holds a change that would leave no mailbox.
+$script:LoaIdleMailboxMaxBytes = [long]104857600
+
+# What the primary mailbox of each standalone Exchange Online plan holds.
+$script:LoaExchangePlanMailboxBytes = @{ EXCHANGESTANDARD = [long]50GB; EXCHANGEENTERPRISE = [long]100GB }
+
+function Test-LoaArchiveInUse {
+    param([Parameter(Mandatory)] $Ctx)
+    return [bool]($Ctx.HasArchiveMailbox -eq $true -or "$($Ctx.ArchiveStatus)" -eq 'Active' -or
+        $Ctx.HasCrossPremisesArchive -eq $true -or $Ctx.AutoExpandingArchive -eq $true)
+}
+
+function Get-LoaStoredMailByteCount {
+    # The byte count of the mailbox usage row, or $null where it was not read.
+    param([Parameter(Mandatory)] $Ctx)
+    if (-not $Ctx.Mailbox) { return $null }
+    return (ConvertTo-LoaWholeNumber $Ctx.Mailbox.'Storage Used (Byte)')
+}
+
+function Get-LoaMailboxNeed {
+    <#
+    .SYNOPSIS
+        Why an account's mailbox may still be needed, before a change that removes its mailbox entitlement.
+    .DESCRIPTION
+        OWNER DECISION 2026-12-14 (card 265): zero email activity does not show that a mailbox can go. Each of these
+        is a reason on its own: the Exchange data was not read (ExoUnread); no measured zero for sends, receives and
+        reads (EmailUnmeasured); forwarding (Forwarding); an active archive (Archive); stored mail above 100 MiB
+        (StoredMail) or its size not read (SizeUnread); POP3, IMAP or SMTP use (BasicProtocols) or no email app
+        report (ProtocolsUnread); a service account name (ServiceAccount). An empty list does not show that the
+        mailbox can go, so the card still asks for a manual check.
+        HasMailbox is $false only where the data was read and shows no mailbox at all: the mailbox plan is off,
+        there is no mailbox record or usage row, no archive and no forwarding. Reasons is then empty.
+    .OUTPUTS
+        @{ HasMailbox; EmailMeasuredZero; Reasons } -- Reasons holds the codes above, in that order.
+    #>
+    param(
+        [Parameter(Mandatory)] $Ctx,
+        [Parameter(Mandatory)] $Tenant
+    )
+    $emailZero = $false
+    if (-not (Test-ActivityReportRowAbsent -Ctx $Ctx -Source 'Email')) {
+        $counts = @(foreach ($column in 'Send Count', 'Receive Count', 'Read Count') { ConvertTo-LoaWholeNumber $Ctx.Email.$column })
+        $emailZero = @($counts | Where-Object { $_ -eq 0 }).Count -eq 3
+    }
+    # A tenant context that does not say Exchange Online was connected has not read it (the shared helper's older default is the other way).
+    $exoRead = $Tenant.ContainsKey('ExoConnected') -and (Test-ExoDataVerified -Tenant $Tenant -Ctx $Ctx)
+    $forwarding = -not [string]::IsNullOrWhiteSpace([string]$Ctx.ForwardingTarget)
+    $archive = Test-LoaArchiveInUse -Ctx $Ctx
+    if ($exoRead -and -not $forwarding -and -not $archive -and -not $Ctx.Mailbox -and -not "$($Ctx.MailboxType)".Trim() -and
+        (Get-LoaExchangeMailboxRight -Ctx $Ctx -Tenant $Tenant) -eq 'Absent') {
+        return @{ HasMailbox = $false; EmailMeasuredZero = $emailZero; Reasons = [string[]]@() }
+    }
+    $reasons = [System.Collections.Generic.List[string]]::new()
+    if (-not $exoRead) { $reasons.Add('ExoUnread') }
+    if (-not $emailZero) { $reasons.Add('EmailUnmeasured') }
+    if ($forwarding) { $reasons.Add('Forwarding') }
+    if ($archive) { $reasons.Add('Archive') }
+    $bytes = Get-LoaStoredMailByteCount -Ctx $Ctx
+    if ($null -eq $bytes) { $reasons.Add('SizeUnread') }
+    elseif ($bytes -gt $script:LoaIdleMailboxMaxBytes) { $reasons.Add('StoredMail') }
+    # The report leaves an unused protocol blank. An account absent from a downloaded report does not hold on it.
+    if ('EmailAppUsageData' -notin @($Tenant.AvailableData)) { $reasons.Add('ProtocolsUnread') }
+    elseif ($Ctx.EmailApp -and @('POP3 App', 'IMAP4 App', 'SMTP App' | Where-Object { "$($Ctx.EmailApp.$_)".Trim() -notin '', 'False', '0', 'No' }).Count -gt 0) {
+        $reasons.Add('BasicProtocols')
+    }
+    if (Test-LoaServiceAccount -Ctx $Ctx -IgnoreAdminNames) { $reasons.Add('ServiceAccount') }
+    return @{ HasMailbox = $true; EmailMeasuredZero = $emailZero; Reasons = [string[]]$reasons.ToArray() }
+}
+
+function Test-LoaPlanHoldsMailbox {
+    <#
+    .SYNOPSIS
+        Whether a standalone Exchange Online plan can hold this account's stored mail and active archive.
+    .DESCRIPTION
+        $false unless the stored mail size was read and fits (50 GB on Plan 1, 100 GB on Plan 2). With an active
+        archive the archive size must also be read and fit the plan's own archive entitlement. An archive beside an
+        on-premises mailbox is not judged. An auto-expanding archive is carried by a Plan 2 whatever its size, and by
+        nothing else (owner ruling 2026-12-15): the collector reads an archive's size only where auto-expansion is off,
+        so an auto-expanding archive has none here. A missing size never means auto-expansion (a failed read and
+        organization-wide auto-expansion leave it blank too): only the mailbox's own flag does, so an active archive with
+        no size and no flag answers $false. Where the archive rides on an expanded entitlement (a Plan 2, sized
+        or auto-expanding) that plan must have its OWN archive plan on, which only the per-license switched-off map shows
+        (the per-user set reads the archive as on while another license provides it); without that map nothing is shown
+        and the answer is $false. Plan 1's native 50 GB archive is part of its mailbox plan and is judged on size alone.
+    #>
+    param(
+        [Parameter(Mandatory)] $Ctx,
+        [Parameter(Mandatory)] $Tenant,
+        [Parameter(Mandatory)][string]$Sku
+    )
+    $limit = $script:LoaExchangePlanMailboxBytes[$Sku]
+    $bytes = Get-LoaStoredMailByteCount -Ctx $Ctx
+    if (-not $limit -or $null -eq $bytes -or $bytes -gt $limit) { return $false }
+    if (-not (Test-LoaArchiveInUse -Ctx $Ctx)) { return $true }
+    if ($Ctx.HasCrossPremisesArchive -eq $true) { return $false }
+    $autoExpanding = $Ctx.AutoExpandingArchive -eq $true
+    if (-not $autoExpanding -and $null -eq $Ctx.ArchiveSizeMB) { return $false }
+    $entitlement = Get-RetainedArchiveEntitlement -Ctx $Ctx -Tenant $Tenant -RetainedSkus @($Sku) -SkuData $Tenant.SkuData
+    $ownArchiveOn = $Tenant -is [System.Collections.IDictionary] -and $Tenant.Contains('UserLicenseOffTokensMap') -and
+        $Tenant['UserLicenseOffTokensMap'] -is [System.Collections.IDictionary] -and
+        -not (Test-LicenseArchivePlanOff -Ctx $Ctx -Tenant $Tenant -Sku $Sku)
+    if ($autoExpanding) { return ($entitlement.State -eq 'Expanded' -and $entitlement.HasPlan2 -and $ownArchiveOn) }
+    if ($entitlement.State -eq 'Expanded') { return ($ownArchiveOn -and ([decimal]$Ctx.ArchiveSizeMB -le $entitlement.InitialLimitMB)) }
+    if ($entitlement.State -ne 'Native50') { return $false }
+    return [decimal]$Ctx.ArchiveSizeMB -le $entitlement.NativeLimitMB
+}
+
 # Audit finding 24: run-level counts the orchestrator logs once after the per-user loop. Module state, like
 # ScenarioEngine's error total: scenarios run one user at a time.
 $script:LoaWorkloadDataDiagnostics = @{ OneDriveCountUnmeasured = 0; SharedResourceOneDriveWarnings = 0 }
@@ -13231,6 +13338,7 @@ Export-ModuleMember -Function @(
     'Get-LoaOneDriveFitAfterSwap',
     'Get-LoaWorkloadOneDriveEvidence',
     'Get-LoaExchangeMailboxRight',
+    'Get-LoaMailboxNeed', 'Test-LoaPlanHoldsMailbox',
     'Clear-LoaWorkloadDataDiagnostic',
     'Add-LoaWorkloadDataDiagnostic',
     'Get-LoaWorkloadDataDiagnostic',

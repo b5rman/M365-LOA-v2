@@ -3239,6 +3239,9 @@ Describe '265 and 275 keep a mailbox for a guest whose review is held over the D
         function script:New-FrontGuest([string[]]$Skus = $script:f5Stack) {
             $c = script:New-DlpCtx -Skus $Skus -Silent
             $c.IsGuest = $true; $c.UserType = 'Guest'; $c.IsGuestWithLicense = $true
+            # A measured idle mailbox (card 265, owner 2026-12-14), so only the guest's DLP right asks to keep it.
+            $c.Email = [pscustomobject]@{ 'Send Count' = '0'; 'Receive Count' = '0'; 'Read Count' = '0' }
+            $c.Mailbox = [pscustomobject]@{ 'Storage Used (Byte)' = '1048576' }
             $c
         }
         # The guest review as 265 reads it: at EUR 0, with or without the DLP marker.
@@ -3322,15 +3325,16 @@ Describe '265 and 275 keep a mailbox for a guest whose review is held over the D
                 $seat.rowSav | Should -Be 42.84 -Because $seat.seat
             }
         }
-        It 'still books the downgrade beside a guest review at EUR 0 for another reason (<Shape>)' -ForEach @(
+        It 'holds the downgrade for the mailbox alone beside a guest review at EUR 0 for another reason (<Shape>)' -ForEach @(
             @{ Shape = 'gMbxCa' }, @{ Shape = 'gMbxB2bArchive' }
         ) {
             $seats = script:Get-Seats @($Shape) 'SPE_F1+PURVIEW_SUITE_FLW+EXCHANGEARCHIVE_ADDON'
             $seats.Count | Should -Be 4
             foreach ($seat in $seats) {
                 (script:Get-SeatRec $seat 'GUEST_REVIEW')[0].savings | Should -Be 0 -Because $seat.seat
-                (script:Get-SeatRec $seat 'F3_TO_F1')[0].savings | Should -Be 76.32 -Because $seat.seat
-                $seat.rowSav | Should -Be 119.16 -Because $seat.seat
+                # No Exchange plan beside F3 and no mailbox facts: the downgrade is held for the mailbox itself (owner, 2026-12-14).
+                (script:Get-SeatRec $seat 'F3_TO_F1')[0].savings | Should -Be 0 -Because $seat.seat
+                $seat.rowSav | Should -Be 42.84 -Because $seat.seat
             }
         }
         It 'leaves the clear twins on the guest review alone' {
@@ -3452,22 +3456,38 @@ Describe '265 and 275 keep a mailbox for a guest whose review is held over the D
         @($r.Metadata['ReliedUponSkus']) | Should -Be @('EXCHANGESTANDARD', 'SPE_F5_COMP')
         $r.Text | Should -BeLikeExactly '*The mailbox stays on *(Plan 1)* and the Exchange data loss prevention right on *F5*Compliance*: keep these licenses. *'
     }
-    It 'speaks of no lost mailbox on a relied card with <Name>, and still does without the marker' -ForEach @(
-        @{ Name = 'stored mail'; Note = 'MB of stored content despite the inactive window'; Confidence = 'Medium'; Set = { param($c) $c.MailboxSizeMB = 6000 } }
-        @{ Name = 'an unread size'; Note = 'stored content size was not collected'; Confidence = 'Medium'
-           Set = { param($c) $c.MailboxSizeMB = $null; $c.MissingDataSources = @('MailboxUsage') } }
-        @{ Name = 'an archive'; Note = 'includes no mailbox or archive entitlement'; Confidence = 'Review'; Set = { param($c) $c.MailboxSizeMB = 50; $c.HasArchiveMailbox = $true } }
-        @{ Name = 'a litigation hold'; Note = 'carries no Exchange mailbox entitlement, so resolve'; Confidence = 'Review'; Set = { param($c) $c.MailboxSizeMB = 50; $c.IsLitigationHold = $true; $c.HoldEvidenceState = 'Affirmative'; $c.HoldEvidenceKinds = @('LitigationHold') } }
-        @{ Name = 'a hold marker that says nothing'; Note = 'carries no Exchange mailbox entitlement, so resolve'; Confidence = 'Review'; Set = { param($c) $c.MailboxSizeMB = 50; $c.IsLitigationHold = $true } }
+    It 'speaks of no lost mailbox on a relied card with <Name>' -ForEach @(
+        @{ Name = 'stored mail'; Confidence = 'Medium'; KeepsWithout = $true
+           Set = { param($c) $c.MailboxSizeMB = 6000; $c.Mailbox = [pscustomobject]@{ 'Storage Used (Byte)' = '6291456000' } } }
+        @{ Name = 'an archive'; Confidence = 'Review'; KeepsWithout = $true
+           Set = { param($c) $c.MailboxSizeMB = 50; $c.HasArchiveMailbox = $true; $c.ArchiveSizeMB = 10 } }
+        @{ Name = 'a litigation hold'; Confidence = 'Review'; KeepsWithout = $false
+           Set = { param($c) $c.IsLitigationHold = $true; $c.HoldEvidenceState = 'Affirmative'; $c.HoldEvidenceKinds = @('LitigationHold') } }
+        @{ Name = 'a hold marker that says nothing'; Confidence = 'Review'; KeepsWithout = $false; Set = { param($c) $c.IsLitigationHold = $true } }
     ) {
         $c = script:New-FrontGuest; & $Set $c
         $relied = script:Invoke-265 $c (script:New-GuestPrior -Held)
         $relied.Text | Should -Match 'The mailbox stays on'
-        $relied.Text | Should -Not -Match 'mailbox entitlement|stored content|if email is not needed|blocks the swap|removing the license|before reclaiming'
+        $relied.Text | Should -Not -Match 'mailbox entitlement|stored content|if email is not needed|blocks the swap|removing the license|before reclaiming|Before switching to F1'
         $relied.Confidence | Should -Be $Confidence
         $plain = script:Invoke-265 $c (script:New-GuestPrior)
-        $plain.Text | Should -BeLike "*$Note*"
-        $plain.Text | Should -Match 'if email is not needed'
+        if ($KeepsWithout) {
+            # Stored mail and an archive are reasons of their own (owner, 2026-12-14), so the plan stays without the marker too.
+            $plain.Text | Should -BeLike '*Email stays on *(Plan 1)*: keep that license.*'
+        } else {
+            $plain.Text | Should -BeLike '*carries no Exchange mailbox entitlement, so resolve*'
+            $plain.Text | Should -Match 'if email is not needed'
+            $plain.Text | Should -BeLike '*Before switching to F1, verify that this mailbox is no longer required*'
+        }
+    }
+    It 'holds the downgrade of a held guest whose stored mail size was not read' {
+        $c = script:New-FrontGuest; $c.MailboxSizeMB = $null; $c.Mailbox = $null; $c.MissingDataSources = @('MailboxUsage')
+        foreach ($prior in @((script:New-GuestPrior -Held), (script:New-GuestPrior))) {
+            $r = script:Invoke-265 $c $prior
+            $r.Savings | Should -Be 0; $r.Tier | Should -Be 2
+            $r.Metadata.ContainsKey('ReliedUponSkus') | Should -BeFalse
+            $r.Text | Should -BeLike '*The stored mail size was not read.*No other license on this account is shown to keep the mailbox.*'
+        }
     }
     It 'keeps a held mailbox at EUR 0 and still names the hold, whether the card relies on a license or is held itself' {
         $c = script:New-FrontGuest; $c.MailboxSizeMB = 50; $c.IsLitigationHold = $true; $c.HoldEvidenceState = 'Affirmative'; $c.HoldEvidenceKinds = @('LitigationHold')
@@ -3482,7 +3502,7 @@ Describe '265 and 275 keep a mailbox for a guest whose review is held over the D
         (script:Invoke-265 $c (script:New-GuestPrior -Held)).Text | Should -Not -Match 'CAUTION' -Because 'control: no hold, no note'
     }
     It 'still names the archive as needing cover on a relied card' {
-        $c = script:New-FrontGuest; $c.HasArchiveMailbox = $true
+        $c = script:New-FrontGuest; $c.HasArchiveMailbox = $true; $c.ArchiveSizeMB = 10
         (script:Invoke-265 $c (script:New-GuestPrior -Held)).Text | Should -BeLikeExactly '*confirm a license that stays covers it.*'
     }
     It 'does not swap the relied Plan 1 into a bundle, and swaps it where nothing relies on it' {

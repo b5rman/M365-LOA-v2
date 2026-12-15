@@ -317,7 +317,9 @@ BeforeAll {
         $seat.EmailRead = 0
         $seat.ODTotal = 0
         $seat.SPTotal = 0
-        $seat.Email = [pscustomobject]@{ 'User Principal Name' = $script:idfUpn }
+        # Card 265 reads a measured zero and the stored mail size before it moves a mailbox to F1 (owner, 2026-12-14).
+        $seat.Email = [pscustomobject]@{ 'User Principal Name' = $script:idfUpn; 'Send Count' = '0'; 'Receive Count' = '0'; 'Read Count' = '0' }
+        $seat.Mailbox = [pscustomobject]@{ 'User Principal Name' = $script:idfUpn; 'Storage Used (Byte)' = '1048576' }
         $seat.OneDrive = [pscustomobject]@{ 'User Principal Name' = $script:idfUpn }
         foreach ($name in $Set.Keys) { $seat.$name = $Set[$name] }
         return $seat
