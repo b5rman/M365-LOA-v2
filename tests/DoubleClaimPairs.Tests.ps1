@@ -540,8 +540,9 @@ Describe 'P4 -- 090 stands down beside 070''s removal claim on the suite it woul
     }
 
     It '(control) 070''s claim on another licence of the seat leaves the swap of the E5 live' {
-        $run = Invoke-DcpSet -Seat (New-DcpSeat -Skus @('SPE_E5', 'MCOEV') @script:dcpP4Seat)
-        @(Get-DcpFlagged (@(Get-DcpCards $run 'DUPLICATE')[0])) | Should -Be @('MCOEV')
+        # Not Teams Phone: beside that license 090 is held over the telephone service (finding 32).
+        $run = Invoke-DcpSet -Seat (New-DcpSeat -Skus @('SPE_E5', 'AAD_PREMIUM_P2') @script:dcpP4Seat)
+        @(Get-DcpFlagged (@(Get-DcpCards $run 'DUPLICATE')[0])) | Should -Be @('AAD_PREMIUM_P2')
         @(Get-DcpCards $run 'TEAMS_UNBUNDLING').Count | Should -Be 1
         @(Get-DcpCards $run 'TEAMS_UNBUNDLING')[0].Savings | Should -BeGreaterThan 0
     }
@@ -693,7 +694,7 @@ Describe 'P4 -- 090 stands down beside 070''s removal claim on the suite it woul
         [decimal]$run.Seat.Ctx.AnnualCost | Should -Be 1208.52d
     }
 
-    It '(released reader) legacy mail protocols only, E5 beside E5 with Calling Minutes: 130 is live at 0 and says the removal covers the difference' {
+    It '(released reader) legacy mail protocols only, E5 beside E5 with Calling Minutes: 130 is live at 0, held over the telephone service' {
         $seat = New-DcpSeat -Skus @('SPE_E5', 'SPE_E5_CALLINGMINUTES') @script:dcpP4Seat
         $seat.Ctx.EmailApp = [pscustomobject]@{ 'POP3 App' = 'True' }
         $run = Invoke-DcpSet -Seat $seat
@@ -701,7 +702,7 @@ Describe 'P4 -- 090 stands down beside 070''s removal claim on the suite it woul
         $legacy = @(Get-DcpCards $run 'LEGACY_SERVICE')
         $legacy.Count | Should -Be 1
         $legacy[0].Savings | Should -Be 0
-        $legacy[0].Text | Should -BeLike '*already put forward by a separate assessment and covers the whole difference, so no savings are counted here.*'
+        $legacy[0].Metadata['RemediationIneligible'] | Should -BeTrue -Because 'the calling minutes are a telephone service (finding 32)'
         Assert-DcpRowMoney $run.Row 732.48d 'legacy-only E5 beside E5 with Calling Minutes'
     }
 

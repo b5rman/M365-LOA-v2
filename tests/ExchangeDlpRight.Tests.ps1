@@ -1513,7 +1513,7 @@ Describe 'A downgrade that removes a suite''s only Exchange DLP right' {
         function script:New-SuiteTenant($Data) {
             $t = script:New-DlpTenant -Compliance $Data
             $t.AvailableData = $script:tokens
-            $t.PstnCallProfile = @{}; $t.PstnDataComplete = $true; $t.PstnWindowDays = 90; $t.ReportPeriod = 'D90'
+            $t.PstnCallProfile = @{}; $t.PstnDataComplete = $true; $t.PstnDirectRoutingLoaded = $true; $t.PstnDirectRoutingComplete = $true; $t.PstnWindowDays = 90; $t.ReportPeriod = 'D90'
             $t
         }
         function script:Get-SuiteChain([string[]]$Skus, $Data, $Ctx) {
@@ -2309,7 +2309,7 @@ Describe 'The remaining routes that remove the Exchange DLP right' {
         function script:New-RouteTenant([string]$Read) {
             $t = script:New-DlpTenant -Compliance $script:read[$Read]
             $t.AvailableData = @('ActivityData', 'EmailAppUsageData', 'M365AppUsageData', 'TeamsDeviceData', 'ActivationsData', 'PstnData', 'SignInData')
-            $t.PstnCallProfile = @{}; $t.PstnDataComplete = $true; $t.PstnWindowDays = 90; $t.ReportPeriod = 'D90'
+            $t.PstnCallProfile = @{}; $t.PstnDataComplete = $true; $t.PstnDirectRoutingLoaded = $true; $t.PstnDirectRoutingComplete = $true; $t.PstnWindowDays = 90; $t.ReportPeriod = 'D90'
             $t.CaDataLoaded = $true; $t.ManagedDevicesLoaded = $true; $t.MdoCoverageChecked = $true; $t.TenantFamily = 'Enterprise'
             $t
         }
@@ -2662,7 +2662,7 @@ Describe 'Removals and conversions follow the mailbox outcome' {
         function script:New-LifeTenant([string]$Read) {
             $t = script:New-DlpTenant -Compliance $script:lifeRead[$Read]
             $t.AvailableData = @('ActivityData', 'EmailAppUsageData', 'M365AppUsageData', 'TeamsDeviceData', 'ActivationsData', 'PstnData', 'SignInData')
-            $t.PstnCallProfile = @{}; $t.PstnDataComplete = $true; $t.PstnWindowDays = 90; $t.ReportPeriod = 'D90'
+            $t.PstnCallProfile = @{}; $t.PstnDataComplete = $true; $t.PstnDirectRoutingLoaded = $true; $t.PstnDirectRoutingComplete = $true; $t.PstnWindowDays = 90; $t.ReportPeriod = 'D90'
             $t.CaDataLoaded = $true; $t.ManagedDevicesLoaded = $true; $t.MdoCoverageChecked = $true; $t.TenantFamily = 'Enterprise'
             $t
         }

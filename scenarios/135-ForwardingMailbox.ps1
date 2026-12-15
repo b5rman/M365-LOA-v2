@@ -161,7 +161,12 @@
             Get-LoaExchangeDlpMoveGate -Ctx $ctx -Tenant $tenant -PriorResults $priorResults -RemovedSkus @($ctx.SkuList) -Before 'removing the license'
         } else { @{ Blocked = $false; Note = '' } }
         $dlpBlocked135 = [bool]$dlpGate135.Blocked
-        $dlpHeld135 = "A free Mail Contact would remove the mailbox and the license, so that conversion is not proposed while this is open.$($dlpGate135.Note)"
+        # Audit finding 32: the conversion takes every license away, a telephone service included. Asked for an internal target too:
+        # that card books nothing, and its package still proposes to retire the account.
+        $phoneGate135 = Get-LoaTeamsPhoneGate -Ctx $ctx -Tenant $tenant -PriorResults $priorResults -RemovedSkus @($ctx.SkuList)
+        $held135 = $dlpBlocked135 -or $phoneGate135.Blocked
+        $heldNote135 = "$(if ($phoneGate135.Blocked) { $phoneGate135.Note })$($dlpGate135.Note)"
+        $heldClause135 = "A free Mail Contact would remove the mailbox and the license, so that conversion is not proposed while this is open.$heldNote135"
         $internalFwdClause = 'The target is another recipient inside your tenant, so the free Mail Contact conversion does not apply -- review whether this mailbox is still needed rather than treating it as a direct reclaim.'
 
         # BF-074: TeamsMeetingsOrganized is NOT one of TeamsTotal's four summands
@@ -257,8 +262,8 @@
                 $actionClause = "This account also shows $($evidenceClauses135 -join ' and '), which an interactive sign-in record does not capture. The license is serving more than the forwarding mailbox, so its full cost is not booked as reclaimable. $inUseAction135 Review whether the forwarding rule itself is still needed and whether the activity profile suggests right-sizing instead."
                 if ($legacyFired135 -and $isExternalFwd) { $actionClause = "$actionClause $legacyActivityCaveat135" }
             }
-            if ($dlpBlocked135) {
-                $actionClause = if ($dormantSavings135 -gt 0) { $dlpHeld135 } else { "$actionClause$($dlpGate135.Note)" }
+            if ($held135) {
+                $actionClause = if ($dormantSavings135 -gt 0) { $heldClause135 } else { "$actionClause$heldNote135" }
                 $dormantSavings135 = [decimal]0
                 $dormantConfidence135 = 'Review'
             }
@@ -284,6 +289,7 @@
                 if ($increment135 -le 0) { $dormantConfidence135 = 'Review' }
             }
             $rec = [Recommendation]::new()
+            if ($phoneGate135.State -eq 'Quiet' -and $dormantSavings135 -gt 0) { $actionClause += $phoneGate135.Note; $dormantConfidence135 = 'Review' }
             $rec.Text = "Mailbox auto-forwards all mail to $fwdTargetDisplay ($fwdMode) with no interactive sign-in $daysPart.$forwardOnlyClause135 $actionClause$compWarning$holdWarning"
             $rec.Savings = $dormantSavings135; $rec.Confidence = $dormantConfidence135; $rec.Tier = 2
             # Hold ruling 2026-10-09: on a litigation hold this conversion still books its figure (above) but
@@ -293,6 +299,7 @@
             # the earlier cards books nothing and stamps nothing. Helpers' claim helpers (-HoldSafe) read the
             # stamp for the later cards that stay actionable under the hold.
             if ($rec.Savings -gt 0 -and $ctx.IsLitigationHold) { $rec.Metadata['HoldBlocked'] = $true }
+            if ($phoneGate135.Blocked) { Set-LoaTeamsPhoneHold -Rec $rec -RemovedSkus @($ctx.SkuList) }
             if ($dlpBlocked135) { $rec.Metadata['RemediationIneligible'] = $true; $rec.Metadata['ExchangeDlpBlockedSkus'] = [string[]]@($ctx.SkuList) }
             return $rec
         }
@@ -346,8 +353,8 @@
             } else {
                 'Converting to a free Mail Contact is an option.'
             }
-            if ($dlpBlocked135) {
-                $actionClause = if ($branchSavings -gt 0) { $dlpHeld135 } else { "$actionClause$($dlpGate135.Note)" }
+            if ($held135) {
+                $actionClause = if ($branchSavings -gt 0) { $heldClause135 } else { "$actionClause$heldNote135" }
                 $branchSavings = [decimal]0
                 $branchConfidence = 'Review'
             }
@@ -386,6 +393,7 @@
                 ', and no email was sent or received in the report period'
             }
             $rec = [Recommendation]::new()
+            if ($phoneGate135.State -eq 'Quiet' -and $branchSavings -gt 0) { $actionClause += $phoneGate135.Note; $branchConfidence = 'Review' }
             $rec.Text = "Mailbox forwards all mail to $fwdTargetDisplay (forward-only, no local delivery)$mailVolume135. $actionClause$compWarning$holdWarning"
             $rec.Savings = $branchSavings; $rec.Confidence = $branchConfidence; $rec.Tier = 2
             # Hold ruling 2026-10-09: on a litigation hold this conversion still books its figure (above) but
@@ -395,6 +403,7 @@
             # the earlier cards books nothing and stamps nothing. Helpers' claim helpers (-HoldSafe) read the
             # stamp for the later cards that stay actionable under the hold.
             if ($rec.Savings -gt 0 -and $ctx.IsLitigationHold) { $rec.Metadata['HoldBlocked'] = $true }
+            if ($phoneGate135.Blocked) { Set-LoaTeamsPhoneHold -Rec $rec -RemovedSkus @($ctx.SkuList) }
             if ($dlpBlocked135) { $rec.Metadata['RemediationIneligible'] = $true; $rec.Metadata['ExchangeDlpBlockedSkus'] = [string[]]@($ctx.SkuList) }
             return $rec
         }

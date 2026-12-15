@@ -637,6 +637,7 @@ function New-SweepContext {
     $intuneAppProtectionTrait = ''
     $entraGovernance = $null
     $entraGovernanceTrait = ''
+    $pstnCalls = $null
     # The shape's licence-state table (_LicenseStates): part number -> spec, merged across its traits, a later trait's value for the
     # same key winning. '*' stands for every held part number the table does not name. Case-insensitive like the maps it feeds.
     $licenseStates = @{}
@@ -675,6 +676,14 @@ function New-SweepContext {
                 if ($bag[$k] -isnot [hashtable]) { throw "Trait '$traitName': _EntraGovernance must be a hashtable of the evidence's plain-data fields" }
                 $entraGovernance = $bag[$k]
                 $entraGovernanceTrait = $traitName
+            }
+            elseif ($k -eq '_PstnCalls') {
+                # Recorded calls for the seat, per counter of the call profile. The axis owns the log itself: without it the op changes nothing.
+                if ($bag[$k] -isnot [hashtable]) { throw "Trait '$traitName': _PstnCalls must be a hashtable of call counters" }
+                foreach ($counter in $bag[$k].Keys) {
+                    if ($counter -notin 'Domestic', 'International', 'Conference', 'DirectRouting' -or $bag[$k][$counter] -isnot [int]) { throw "Trait '$traitName': _PstnCalls['$counter'] is not a whole number on Domestic, International, Conference or DirectRouting" }
+                }
+                $pstnCalls = $bag[$k]
             }
             elseif ($k -eq '_LicenseStates') {
                 # A spec is an AGE in days (a number: the row's date is the run's instant less that many days, so a negative age is a date in the
@@ -817,7 +826,7 @@ function New-SweepContext {
     return @{ Ctx = $ctx; MacActivation = $mac; DisabledPlans = $disabledPlans; LicenseOffTokens = $licenseOffTokens
               Tenant = $tenantData; TenantData = $tenantTokens.ToArray()
               IntuneAppProtection = $intuneAppProtection; IntuneAppProtectionTrait = $intuneAppProtectionTrait
-              EntraGovernance = $entraGovernance; EntraGovernanceTrait = $entraGovernanceTrait }
+              EntraGovernance = $entraGovernance; EntraGovernanceTrait = $entraGovernanceTrait; PstnCalls = $pstnCalls }
 }
 
 # The Dynamics 365 cost a Tier-1 sign-in route CLAIMED into the seat's figure (Metadata.ClaimsUnassessedCost, written by Helpers'
@@ -890,6 +899,12 @@ foreach ($family in $families) {
                         if (@($tenant.AvailableData) -notcontains $tok) { $tenant.AvailableData = @($tenant.AvailableData) + $tok }
                     }
                     $tenantDataSeats++
+                }
+                # Recorded calls (audit finding 32): Total is what the collector makes of them, every counter but Direct Routing.
+                if ($withPstn -and $null -ne $built.PstnCalls) {
+                    $callProfile = $tenant.PstnCallProfile[$ctx.UPN]
+                    foreach ($counter in $built.PstnCalls.Keys) { $callProfile[$counter] = [int]$built.PstnCalls[$counter] }
+                    $callProfile.Total = $callProfile.Domestic + $callProfile.International + $callProfile.Unknown + $callProfile.Conference
                 }
                 # The Intune app-protection evidence a trait stated (Lane B, B1), built fresh for this seat in the shape the collector returns it. A seat whose traits state none gets NO key:
                 # that is how every scenario reads a collector that never ran (the key is absent from the TenantContext of a tree from before the collector, and of this grid's older seats).

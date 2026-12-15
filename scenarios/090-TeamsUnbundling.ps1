@@ -263,6 +263,11 @@
         # service-plan list -- "without Audio Conferencing" removes MCOMEETADV, not Phone System.
         $teamsPhoneSkus = @('SPE_E5', 'MICROSOFT365_E5', 'ENTERPRISEPREMIUM', 'ENTERPRISEPREMIUM_NOPSTNCONF',
             'SPE_E5_NOPSTNCONF', 'SPE_E5_CALLINGMINUTES')
+        # Audit finding 32: the swap takes Teams away from the suite, and a telephone service needs Teams. Asked before any
+        # arm below, the ones that book nothing included: their remediation package proposes the same swap.
+        $tuNoTeamsSku = if ($teamsUnbundlingMap.ContainsKey($tuSku)) { $teamsUnbundlingMap[$tuSku] } else { $null }
+        $phoneGate090 = Get-LoaTeamsPhoneGate -Ctx $ctx -Tenant $tenant -PriorResults $priorResults -RemovedSkus @($tuSku) -TargetSkus @($tuNoTeamsSku)
+        if ($phoneGate090.State -eq 'Calls') { return $null }
         $tuPstnCaveat = ""
         if ($tuSku -in $teamsPhoneSkus) {
             $pstnEvidence = Test-HasPstnEvidence -Ctx $ctx -Tenant $tenant
@@ -306,7 +311,6 @@
             " A separate assessment reviews whether this admin account needs a productivity license at all. If the license moves to another user, re-assess that user's own Teams usage first -- this account's zero-Teams evidence does not transfer."
         } else { "" }
 
-        $tuNoTeamsSku = if ($teamsUnbundlingMap.ContainsKey($tuSku)) { $teamsUnbundlingMap[$tuSku] } else { $null }
         $tuCurrentPrice = Get-SkuMonthlyPrice $tuSku
         $tuNoTeamsPrice = if ($tuNoTeamsSku) { Get-SkuMonthlyPrice $tuNoTeamsSku } else { [decimal]0 }
         $tuDelta = $tuCurrentPrice - $tuNoTeamsPrice
@@ -334,6 +338,13 @@
         if ($ctx.SPTotal -gt 0) { [void]$contrastParts.Add("$(Get-LoaCountPhrase -Count $ctx.SPTotal -Singular 'SharePoint action')") }
         if ($ctx.ODTotal -gt 0) { [void]$contrastParts.Add("$(Get-LoaCountPhrase -Count $ctx.ODTotal -Singular 'OneDrive action')") }
         $contrastNote = if ($contrastParts.Count -gt 0) { " Active elsewhere: $($contrastParts -join ', ')." } else { "" }
+
+        if ($phoneGate090.Blocked) {
+            $tuPriceLabel = if ($tuCurrentPrice -gt 0) { " ($([char]0x20AC)$($tuCurrentPrice.ToString('N2', [cultureinfo]::InvariantCulture))/mo)" } else { "" }
+            $rec.Text = "Holds $(Resolve-SkuFriendlyName $tuSku)$tuPriceLabel but shows 0 Teams activity in the last $rpDays days.$contrastNote A switch to the edition without Teams is not proposed while the telephone service is open.$($phoneGate090.Note)"
+            Set-LoaTeamsPhoneHold -Rec $rec -RemovedSkus @($tuSku)
+            return $rec
+        }
 
         if ($tuDelta -gt 0 -and $tuNoTeamsPrice -gt 0) {
             # Task C8 (2026-07-25) / fix wave 1 (FIX 7, 2026-07-25): $tuHasDesktopApps and
@@ -381,7 +392,7 @@
             # Microsoft_365_Copilot_Business seat's eligibility on this specific
             # target can be confirmed rather than assumed.
             $copilotNote090 = Get-CopilotCoHeldNote -SkuList $ctx.SkuList -TargetSku $tuNoTeamsSku -TargetName (Resolve-SkuFriendlyName $tuNoTeamsSku) -TargetHasDesktopApps $tuHasDesktopApps -TargetKeepsTeams $tuTeamsKept -SkuData $tenant.SkuData
-            $rec.Text = "Holds $(Resolve-SkuFriendlyName $tuSku) ($([char]0x20AC)$($tuCurrentPrice.ToString('N2', [cultureinfo]::InvariantCulture))/mo) but shows 0 Teams activity in the last $rpDays days.$contrastNote Switching to $(Resolve-SkuFriendlyName $tuNoTeamsSku) ($([char]0x20AC)$($tuNoTeamsPrice.ToString('N2', [cultureinfo]::InvariantCulture))/mo) is an option. Savings: $([char]0x20AC)$($tuDelta.ToString('N2', [cultureinfo]::InvariantCulture))/mo ($([char]0x20AC)$($tuAnnualSave.ToString('N2', [cultureinfo]::InvariantCulture))/yr).$tuDeviceCaveat$tuPstnCaveat$tuAddonNote$tuAdminNote$copilotNote090"
+            $rec.Text = "Holds $(Resolve-SkuFriendlyName $tuSku) ($([char]0x20AC)$($tuCurrentPrice.ToString('N2', [cultureinfo]::InvariantCulture))/mo) but shows 0 Teams activity in the last $rpDays days.$contrastNote Switching to $(Resolve-SkuFriendlyName $tuNoTeamsSku) ($([char]0x20AC)$($tuNoTeamsPrice.ToString('N2', [cultureinfo]::InvariantCulture))/mo) is an option. Savings: $([char]0x20AC)$($tuDelta.ToString('N2', [cultureinfo]::InvariantCulture))/mo ($([char]0x20AC)$($tuAnnualSave.ToString('N2', [cultureinfo]::InvariantCulture))/yr).$tuDeviceCaveat$tuPstnCaveat$tuAddonNote$tuAdminNote$copilotNote090$($phoneGate090.Note)"
             $rec.Savings = $tuAnnualSave
         } else {
             # SIG-75 (signal sweep 2026-08-28): "The equivalent 'Without Teams' SKU may be
@@ -411,7 +422,8 @@
         # Batch 2 judgment call (flagged in the PR body): a swap that would strip a paid
         # add-on's base license is not a Medium-confidence right-sizing -- demote to Review
         # so a human confirms the add-on's fate first.
-        $rec.Confidence = if ($tuAddonNote) { 'Review' } else { 'Medium' }; $rec.Tier = 2
+        # A proven zero on an E5 (finding 32) keeps the saving at Review: a quiet period cannot show that no number is assigned.
+        $rec.Confidence = if ($tuAddonNote -or $phoneGate090.State -eq 'Quiet') { 'Review' } else { 'Medium' }; $rec.Tier = 2
         return $rec
     }
 }

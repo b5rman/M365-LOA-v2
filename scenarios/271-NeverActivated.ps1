@@ -380,7 +380,13 @@
         # right-size can take the only one away -- asked whether or not another card on the account is held.
         $naDlpGate = Get-LoaExchangeDlpMoveGate -Ctx $ctx -Tenant $tenant -PriorResults $priorResults -RemovedSkus $naMatchedAppsSkus -Before 'right-sizing'
 
-        $closingText = if ($naDlpGate.Blocked) {
+        # Audit finding 32: both named targets include Teams and neither includes Phone System, so the same question is asked about the
+        # telephone service. The activation facts stay; the targets, their trade-offs and the co-held advice do not.
+        $naPhoneGate = Get-LoaTeamsPhoneGate -Ctx $ctx -Tenant $tenant -PriorResults $priorResults -RemovedSkus $naMatchedAppsSkus -TargetSkus @('STANDARDPACK', 'O365_BUSINESS_ESSENTIALS')
+
+        $closingText = if ($naPhoneGate.Blocked) {
+            " No right-size to $naE1Name or $naBasicName is named while the telephone service is open.$($naPhoneGate.Note)$($naDlpGate.Note)"
+        } elseif ($naDlpGate.Blocked) {
             " No right-size to $naE1Name or $naBasicName is named: neither carries the Exchange data loss prevention right.$($naDlpGate.Note)"
         } elseif ($naPriorTarget) {
             " A specific right-size target for this user is assessed separately on this user's card -- the no-activation evidence above supports that assessment; review the two together rather than choosing a target from this finding alone.$verifyClause$naCoHeldNote"
@@ -396,7 +402,7 @@
         $rec.Text       = "No desktop Office activations on any tracked platform.$webMobileStatement$licenseAge$naAgeUnknownNote$closingText"
         $rec.Savings    = 0
         # Audit finding 37: this tag's remediation step right-sizes to one of those two plans.
-        if ($naDlpGate.Blocked) { $rec.Metadata['RemediationIneligible'] = $true }
+        if ($naDlpGate.Blocked -or $naPhoneGate.Blocked) { $rec.Metadata['RemediationIneligible'] = $true }
         # BF-032: an unmeasured assignment age is an evidence gap, which is what Confidence
         # measures in this repo -- the finding may simply be premature.
         $rec.Confidence = if ($naAgeUnknown) { 'Review' } else { 'Medium' }
@@ -410,7 +416,7 @@
         # and the stronger did not for structurally the same overlap. The Basic behaviour is
         # unchanged by construction (a co-held Basic always satisfies the second disjunct).
         # rec.Savings is 0 on every path in this file, so nothing moves financially.
-        if ($naBridgeSku -or $naHeldBasic -or $naDlpGate.Blocked) { $rec.Confidence = 'Review' }
+        if ($naBridgeSku -or $naHeldBasic -or $naDlpGate.Blocked -or $naPhoneGate.Blocked) { $rec.Confidence = 'Review' }
         return $rec
     }
 }

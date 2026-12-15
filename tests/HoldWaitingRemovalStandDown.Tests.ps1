@@ -233,7 +233,7 @@ BeforeDiscovery {
         @{ Card = 'PBI_PPU_SHELFWARE';      Shape = 'exForwardPbiNoEvents';    Stack = @('SPE_E3', 'PBI_PREMIUM_PER_USER'); Pstn = $false }
         @{ Card = 'INTUNE_DEVICE_STALE';    Shape = 'exForwardStaleDevice';    Stack = @('SPE_E3', 'INTUNE_A_D'); Pstn = $false }
         @{ Card = 'VISIO_SEEDED';           Shape = 'exForwardMobile';         Stack = @('O365_BUSINESS_PREMIUM', 'VISIOONLINE_PLAN1'); Pstn = $false }
-        @{ Card = 'INTUNE_SUITE_OVERLAP';   Shape = 'exForwardArchiveWarning'; Stack = @('SPE_E5', 'INTUNE_SUITE'); Pstn = $false }
+        @{ Card = 'INTUNE_SUITE_OVERLAP';   Shape = 'exForwardArchiveWarning'; Stack = @('SPE_E5', 'INTUNE_SUITE'); Pstn = $true }
         @{ Card = 'REDUNDANT_ARCHIVE';      Shape = 'exForwardEmailOnlyHold';  Stack = @('EXCHANGEENTERPRISE', 'EXCHANGEARCHIVE'); Pstn = $false; GridHold = $true }
     )
 

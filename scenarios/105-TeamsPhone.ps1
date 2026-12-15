@@ -437,9 +437,9 @@
             # TEXT-ONLY compatibility note when 090-TeamsUnbundling co-fired (scenario-logic-text
             # audit H2, owner disposition 2026-11-19). The suite's no-Teams delta and this
             # calling-plan reclaim are different licences and fit together; without the sentence
-            # the Assessment can read as two competing remedies. Presence-based (even a
-            # Savings=0 090 card is still a co-fired option worth naming). Changes no figure.
-            $tuCompatNote105 = if ($priorResults.ContainsKey('TEAMS_UNBUNDLING')) {
+            # the Assessment can read as two competing remedies. Changes no figure.
+            # Audit finding 32: only beside a swap 090 books. One held over the telephone service, or without a price, is not proposed.
+            $tuCompatNote105 = if ($priorResults.ContainsKey('TEAMS_UNBUNDLING') -and @($priorResults['TEAMS_UNBUNDLING'] | Where-Object { $_.Savings -gt 0 }).Count -gt 0) {
                 " A separate Teams Unbundling option also appears in this assessment -- that suite swap and reclaiming this calling plan address different licences and fit together."
             } else { "" }
 

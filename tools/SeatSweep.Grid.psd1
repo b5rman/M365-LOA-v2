@@ -9,7 +9,7 @@
 # held licences the catalogue understands), MonthlyCost / AnnualCost from the catalogue prices,
 # EffectiveSkuSet expanded through SuiteIncludes (the Set-CtxEffectiveFromRows idiom),
 # Capabilities from Merge-UserCapabilities, the ActiveUser row.
-# Seven underscore keys are worker operations rather than properties:
+# The underscore keys are worker operations rather than properties:
 #   _DropTokens     = @(plan tokens)  removed from EffectiveSkuSet AFTER expansion (a disabled plan)
 #   _MacActivation  = $true           the tenant's Activations lookup carries a Mac/iOS row for the seat
 #   _DisabledPlans  = @{ licence = @(Microsoft plan names) }  switched off on that held licence;
@@ -26,6 +26,8 @@
 #   _EntraGovernance = @{ plain data }  the Entra governance evidence (Lane C) as plain data: Loaded, Complete and FeatureReasons (each feature -> '' or its reason), with
 #                     optional DependentUpns / UnresolvedUpns (feature -> UPNs), UnresolvedAllExcept (@( @{ Feature; Except = @(UPNs) } )) and GroupDiscoveryComplete; set on
 #                     the seat's tenant as EntraGovernance, a key a _Tenant may not set; a seat without the op has no such key (collector not run)
+#   _PstnCalls      = @{ counter = count }  recorded calls on the seat's call profile (Domestic, International, Conference, DirectRouting); only where the
+#                     PstnData axis is on, since that axis owns the log
 #   _LicenseStates  = @{ part number = spec }  when each held licence's own assignment state last changed, as Build-UserContext keeps it (ctx.LicenseStateBySku): the worker
 #                     writes one licenseAssignmentStates row per held part number the table covers and the swept tree's Get-LoaLicenseStateEvidence reads the rows against the
 #                     run's one instant. A spec is a NUMBER, an age in days (the row's lastUpdatedDateTime is that instant less the age, so a negative age is a date in the
@@ -34,8 +36,9 @@
 #
 # The grid started as the PR #255 review sweep (laneE-adv7, 16,168 seats), ported verbatim except
 # for two shape names (gNoMbxOd5g / gNoMbxCaOd5g, which the prototype called *BigOd* while
-# setting 5 GB), and has been extended since. CURRENT TOTAL: 515,632 seats
-# (481 shapes x 268 stacks x 2 families x 2 PstnData states) -- card 265's mailbox facts (owner, 2026-12-14: five traits and seven shapes; the two DLP guest shapes gained the mailbox usage row; f1Fit now carries the
+# setting 5 GB), and has been extended since. CURRENT TOTAL: 533,500 seats
+# (485 shapes x 275 stacks x 2 families x 2 PstnData states) -- audit finding 32 (a telephone service that needs Teams and Phone System: the worker op _PstnCalls, two traits,
+# four shapes and seven stacks; 515,632 seats before it) -- card 265's mailbox facts (owner, 2026-12-14: five traits and seven shapes; the two DLP guest shapes gained the mailbox usage row; f1Fit now carries the
 # measured email counts and the mailbox usage row the downgrade reads; 508,128 seats before it) -- audit finding 37, the removals and conversions (nine
 # DLP shapes and the dlpUnread trait, beside a completed empty DLP read as the grid's default; 498,480 seats before it)
 # -- audit finding 37, the remaining routes (eight clear and enforced-cover DLP shapes for scenarios 135, 256,
@@ -439,6 +442,9 @@
         ca        = @{ CaPolicies = 'Require MFA'; MatchedScopedCaPolicy = $true }
         mdo       = @{ MdoCoverageNonBuiltIn = $true; MdoPolicyCoverage = 'Standard Preset' }
         noMbx     = @{ MailboxType = ''; MailboxLocation = 'None'; HasExchangeEntitlement = $false; MailboxSizeMB = $null }
+        # Audit finding 32: three recorded PSTN calls, and Microsoft 365 E5 with its own Phone System plan switched off.
+        pstnCalls  = @{ _PstnCalls = @{ Domestic = 3 } }
+        disE5Phone = @{ _DisabledPlans = @{ 'SPE_E5' = @('MCOEV') } }
         emailOnly = @{ HasTeamsEntitlement = $false; EmailSend = 50; EmailReceive = 100; EmailTotal = 150; HasAnyActivity = $true }
         active    = @{ TeamsTotal = 80; TeamsChatMsg = 40; EmailSend = 100; EmailReceive = 400; EmailRead = 200; EmailTotal = 500; ODTotal = 50; SPTotal = 50; HasAnyActivity = $true; UsesDesktop = $true; UsesWeb = $true; TeamsUsesDesktop = $true }
         webOnly   = @{ HasTeamsEntitlement = $false; UsesWeb = $true; M365App = $true; EmailSend = 20; EmailReceive = 80; EmailTotal = 100; HasAnyActivity = $true }
@@ -648,6 +654,7 @@
             'STANDARDPACK' = @('POWER_VIRTUAL_AGENTS_O365_P1'); 'O365_BUSINESS_ESSENTIALS' = @('POWER_VIRTUAL_AGENTS_O365_P1')
             'SPE_E3' = @('POWER_VIRTUAL_AGENTS_O365_P2'); 'ENTERPRISEPACK' = @('POWER_VIRTUAL_AGENTS_O365_P2'); 'Office_365_E3_(no_Teams)' = @('POWER_VIRTUAL_AGENTS_O365_P2')
         'Microsoft_365_E3_(no_Teams)' = @('POWER_VIRTUAL_AGENTS_O365_P2')
+            'Microsoft_365_E5_(no_Teams)' = @('POWER_VIRTUAL_AGENTS_O365_P3')
             'SPE_E5' = @('POWER_VIRTUAL_AGENTS_O365_P3'); 'SPB' = @('POWER_VIRTUAL_AGENTS_O365_P3')
             'Microsoft_365_Business_Premium_(no_Teams)' = @('POWER_VIRTUAL_AGENTS_O365_P3'); 'Office_365_w/o_Teams_Bundle_Business_Premium' = @('POWER_VIRTUAL_AGENTS_O365_P3') } }
         # Conditional Access that applies to the whole tenant, not a policy scoped to this user: the
@@ -1953,6 +1960,12 @@
         nonGuestF1FitMbxUnread             = @('f1Fit', 'f3Unread')
         nonGuestF1FitNoMbx                 = @('f1Fit', 'noMbx', 'f3NoRow')
         nonGuestF1FitNoMbxDisKiosk         = @('f1Fit', 'noMbx', 'f3NoRow', 'disF3Kiosk')
+        # Audit finding 32: the email-only seat 090 and 256 speak to, 130's legacy-protocol seat and 135's forward-only seat, each with
+        # recorded calls (their twins without the trait are the same seats with none), and the first with the E5 phone plan off.
+        nonGuestEmailEntitledCalls         = @('exchangeRows', 'emailOnlyEntitled', 'pstnCalls')
+        nonGuestEmailEntitledE5PhoneOff    = @('exchangeRows', 'emailOnlyEntitled', 'disE5Phone')
+        exMeasuredLegacyCalls              = @('exchangeRows', 'emailOnly', 'legacyPop', 'pstnCalls')
+        exForwardEmailOnlyCalls            = @('exchangeRows', 'emailOnly', 'b2bFwd', 'pstnCalls')
     }
 
     # -- stacks: held partnumbers per seat, in the prototype's order --
@@ -2560,7 +2573,16 @@
         @('Microsoft_365_E3_(no_Teams)', 'MCOEV', 'AAD_PREMIUM_P2'),
         # Audit finding 37: Exchange Online (Plan 2) beside each standalone licence that keeps the Exchange data loss prevention right after the change.
         @('EXCHANGEENTERPRISE', 'SHAREPOINTENTERPRISE'),
-        @('EXCHANGEENTERPRISE', 'WACONEDRIVEENTERPRISE')
+        @('EXCHANGEENTERPRISE', 'WACONEDRIVEENTERPRISE'),
+        # Audit finding 32: a separate Teams Phone license beside its only Teams license, beside a second one, and Phone System built into an E5
+        # that gets Teams from a standalone license, has a calling plan or has Teams Phone Mobile.
+        @('SPE_E3', 'MCOEV'),
+        @('ENTERPRISEPACK', 'MCOEV'),
+        @('Microsoft_Teams_EEA_New', 'MCOEV'),
+        @('SPE_E3', 'Microsoft_Teams_EEA_New', 'MCOEV'),
+        @('Microsoft_365_E5_(no_Teams)', 'Microsoft_Teams_EEA_New'),
+        @('SPE_E5', 'MCOPSTN1'),
+        @('SPE_E5', 'Operator_Connect_Mobile')
     )
 
     # -- the service plans each licence carries, for the _DisabledPlans traits (2026-10-01) --
@@ -2624,8 +2646,9 @@
         'ENTERPRISEPACK'                               = @('EXCHANGE_S_ENTERPRISE', 'SHAREPOINTENTERPRISE', 'ATP_ENTERPRISE', 'POWER_VIRTUAL_AGENTS_O365_P2')
         'Office_365_E3_(no_Teams)'                     = @('POWER_VIRTUAL_AGENTS_O365_P2')
         'Microsoft_365_E3_(no_Teams)'                  = @('POWER_VIRTUAL_AGENTS_O365_P2')
+        'Microsoft_365_E5_(no_Teams)'                  = @('POWER_VIRTUAL_AGENTS_O365_P3')
         'SPE_E3'                                       = @('EXCHANGE_S_ENTERPRISE', 'AAD_PREMIUM', 'ATP_ENTERPRISE', 'POWER_VIRTUAL_AGENTS_O365_P2')
-        'SPE_E5'                                       = @('EXCHANGE_S_ENTERPRISE', 'TEAMS1', 'BI_AZURE_P2', 'POWER_VIRTUAL_AGENTS_O365_P3')
+        'SPE_E5'                                       = @('EXCHANGE_S_ENTERPRISE', 'TEAMS1', 'MCOEV', 'BI_AZURE_P2', 'POWER_VIRTUAL_AGENTS_O365_P3')
         'EXCHANGEENTERPRISE'                           = @('EXCHANGE_S_ENTERPRISE')
         'POWER_BI_PRO'                                 = @('BI_AZURE_P2')
         # Audit finding 37: the SharePoint plan of the standalone SharePoint (Plan 2) licence, for disSpoDlpSurvivor.
