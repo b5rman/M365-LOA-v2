@@ -9680,6 +9680,55 @@ function Get-LoaSharePointCountReading {
     return 'Measured'
 }
 
+function Get-LoaMailCountReading {
+    <#
+    .SYNOPSIS
+        What one account's email report row says about sends, receives and reads, and whether it shows measured zeros.
+    .DESCRIPTION
+        Audit finding 29. UserContext's counters read a missing row, a missing column and a blank cell as 0, so a decision
+        that rests on "nobody uses this mailbox" asks here.
+
+        Send, Receive and Read are each @{ State; Value }:
+          Measured      Value is the count ([long], 0 or more).
+          RowAbsent     no row for the account (Test-ActivityReportRowAbsent); Value is $null, as for the next two.
+          ColumnAbsent  the row has no such column.
+          ValueUnread   the cell is blank or not a nonnegative whole number (ConvertTo-LoaWholeNumber).
+        InteractionClear is $true only where sends and reads are both a measured 0: received mail is delivered to a mailbox,
+        not done in it. AllZero also needs a measured 0 for receives.
+
+        A send is not attributed: the report does not say whether a person, an application or a forward sent the message.
+    .PARAMETER Ctx
+        The [UserContext] (untyped -- Helpers.psm1 carries no using-module for Classes.psm1). The row may be an object or a
+        dictionary; a $null context is an absent row.
+    #>
+    param([AllowNull()] $Ctx)
+    $reading = @{}
+    $rowAbsent = Test-ActivityReportRowAbsent -Ctx $Ctx -Source Email
+    foreach ($name in 'Send', 'Receive', 'Read') {
+        $column = "$name Count"
+        $state = 'RowAbsent'
+        $value = $null
+        if (-not $rowAbsent) {
+            $row = $Ctx.Email
+            if ($row -is [System.Collections.IDictionary]) {
+                $present = $row.Contains($column)
+                $cell = $row[$column]
+            } else {
+                $property = $row.PSObject.Properties[$column]
+                $present = $null -ne $property
+                $cell = if ($present) { $property.Value } else { $null }
+            }
+            $value = ConvertTo-LoaWholeNumber $cell
+            $state = if (-not $present) { 'ColumnAbsent' } elseif ($null -eq $value) { 'ValueUnread' } else { 'Measured' }
+        }
+        $reading[$name] = @{ State = $state; Value = $value }
+    }
+    # $null -eq 0 is $false, so an unread count is never a zero here.
+    $reading['InteractionClear'] = $reading.Send.Value -eq 0 -and $reading.Read.Value -eq 0
+    $reading['AllZero'] = $reading.InteractionClear -and $reading.Receive.Value -eq 0
+    return $reading
+}
+
 function Test-SkuIsArchiveAddOn {
     <#
     .SYNOPSIS
@@ -11833,11 +11882,7 @@ function Get-LoaMailboxNeed {
         [Parameter(Mandatory)] $Ctx,
         [Parameter(Mandatory)] $Tenant
     )
-    $emailZero = $false
-    if (-not (Test-ActivityReportRowAbsent -Ctx $Ctx -Source 'Email')) {
-        $counts = @(foreach ($column in 'Send Count', 'Receive Count', 'Read Count') { ConvertTo-LoaWholeNumber $Ctx.Email.$column })
-        $emailZero = @($counts | Where-Object { $_ -eq 0 }).Count -eq 3
-    }
+    $emailZero = (Get-LoaMailCountReading -Ctx $Ctx).AllZero
     # A tenant context that does not say Exchange Online was connected has not read it (the shared helper's older default is the other way).
     $exoRead = $Tenant.ContainsKey('ExoConnected') -and (Test-ExoDataVerified -Tenant $Tenant -Ctx $Ctx)
     $forwarding = -not [string]::IsNullOrWhiteSpace([string]$Ctx.ForwardingTarget)
@@ -13437,6 +13482,7 @@ Export-ModuleMember -Function @(
     'Get-ArchiveSizeReading',
     'Test-ActivityReportRowAbsent',
     'Get-LoaSharePointCountReading',
+    'Get-LoaMailCountReading',
     'Test-SkuIsArchiveAddOn',
     'Get-RetainedArchiveEntitlement',
     'Get-SwitchedOffArchiveLicenses',

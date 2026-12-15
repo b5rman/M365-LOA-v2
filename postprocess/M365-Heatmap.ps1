@@ -571,7 +571,7 @@ $tileDefs = @(
     [PSCustomObject]@{ Label='Inactive Audio Conferencing';         Desc='E5 with no calling or dial-in';  CatKey='inactive.audio.conferencing';  TagKey=@('AUDIO_CONF_SHELFWARE'); Color='#ffd166'; Tier=2 }
     [PSCustomObject]@{ Label='Bundle Opportunity';      Desc='Standalone apps cheaper as suite'; CatKey='bundle.opportunity';               TagKey=@('BUNDLE_OPPORTUNITY');     Color='#ffd166'; Tier=2 }
     [PSCustomObject]@{ Label='Web-Only Mailbox'; Desc='Web-only usage, <2 GB mailbox';  CatKey='^exchange.kiosk.candidate$';         TagKey=@('EXO_KIOSK');              Color='#ffd166'; Tier=2 }
-    [PSCustomObject]@{ Label='Forwarding Mailbox Review'; Desc='Mailbox forwarding all mail';    CatKey='^forwarding.mailbox$';            TagKey=@('FORWARDING_MAILBOX');     Color='#ffd166'; Tier=2 }
+    [PSCustomObject]@{ Label='Forwarding Mailbox Review'; Desc='Mailbox forwarding configured';  CatKey='^forwarding.mailbox$';            TagKey=@('FORWARDING_MAILBOX');     Color='#ffd166'; Tier=2 }
     [PSCustomObject]@{ Label='Copilot At Risk';        Desc='Copilot adoption to review, active in M365'; CatKey='^copilot.at.risk$';            TagKey=@('COPILOT_WATCHLIST');      Color='#ffd166'; Tier=2 }
 
     # ── Tier 3: Compliance & review (no direct savings) ──────────────────────
@@ -705,7 +705,7 @@ $_autoTileDesc = @{
     'EXO Right-Sizing'                 = 'Plan 2 user under 50 GB'
     'F3 to F1 Review'                  = 'F3, no email or OneDrive activity'
     'Frontline Downgrade'              = 'E1/Basic web+mobile only, F3/F1 viable'
-    'Forwarding Mailbox'               = 'Mailbox forwards externally, no direct usage'
+    'Forwarding Mailbox'               = 'Mailbox forwards its mail, low mail or no sign-in'
     'Frankenstein Suite'               = 'F-series + add-ons exceed E3 cost'
     'Intune Shelfware'                 = 'Intune assigned, no enrolled devices'
     # BF-025: 226-IntuneDeviceStale used to book under 'Intune Shelfware' above, whose
@@ -4854,7 +4854,7 @@ function showTileGuide() {
     'Calling Plan Right-Sizing':'User holds the Domestic and International Calling Plan but every PSTN call in the reporting window was confirmed domestic. The domestic-only plan may fit -- verify whether occasional international calling is required before downgrading. Note: Microsoft\'s PSTN call log does not include Telstra calling plans.',
     'Bundle Opportunity':'Multiple standalone licenses assigned separately. Combining them into a single suite (e.g., M365 E3 or Business Premium) may reduce overall cost.',
     'Web-Only Mailbox':'Web-only access with minimal mailbox usage. A lighter plan provides the same functionality at lower cost.',
-    'Forwarding Mailbox Review':'All inbound email is forwarded. Consider whether a Mail Contact or shared mailbox would suffice.',
+    'Forwarding Mailbox Review':'The mailbox forwards its mail. Check whether anyone or any application still needs it. The amount covers all savings of the accounts on this tile, and part of it can come from other findings.',
     'Savings from other findings on review-only accounts':'An account whose main finding is a review that books no savings of its own (for example an admin, stale sign-in or Copilot adoption review) can still carry savings from another finding. Those savings are counted once, on this tile of the account\'s own tier, so the category tiles of a tier and this tile add up to that tier\'s total. The accounts are also counted on their own review tiles, so this count is an overlapping subset and is not added to theirs.',
     'Copilot At Risk':'Copilot adoption to review: the user is active in M365 workloads, and either no Copilot activity was recorded in the usage report, Copilot usage could not be measured from the usage report, or the confirmed audit log shows Copilot activity the card describes. Enablement or training may drive adoption.',
     'Licensing Compliance':'User is targeted by security policies but lacks the required license entitlement. Either add the entitlement or exclude the user from the policies.',
@@ -4896,7 +4896,7 @@ function showTileGuide() {
     'EXO Right-Sizing':'User holds Exchange Online Plan 2 (100 GB mailbox) but actual mailbox use is well below the Plan 1 ceiling (50 GB) and there is no archive or litigation hold. Plan 1 may suffice.',
     'F3 to F1 Review':'F3 user with no recorded email or OneDrive activity. F1 (Teams + SharePoint read-only) may match the actual usage profile. F1 has no mailbox rights, so the move is held for review where the mailbox may still be needed.',
     'Frontline Downgrade':'Office 365 E1 or Microsoft 365 Business Basic user whose activity is limited to web and mobile apps, with a small mailbox and no archive or hold. A Frontline (F3/F1) plan may provide equivalent access at a lower cost. Frontline plans cap the mailbox and OneDrive at 2 GB and include no desktop Office apps, so confirm the user does not need those before any change.',
-    'Forwarding Mailbox':'Mailbox is configured to forward inbound mail externally with little or no direct user activity. A Mail Contact or shared mailbox may be a more appropriate fit, depending on the use case.',
+    'Forwarding Mailbox':'The mailbox forwards its mail and shows low mail activity or no recent sign-in. Where the email activity report shows nothing sent and nothing read, a free Mail Contact may be an option for an external address. Otherwise this is a review: check who or what still uses the mailbox.',
     'Frankenstein Suite':'F-series license stacked with enough add-ons that the combined cost exceeds an E3 (or Business Basic + Apps exceeds Business Standard) suite. Consolidating into the bundled suite may be cheaper.',
     'Intune Shelfware':'Intune entitlement is part of the user licensing but no enrolled devices were found. Either enroll the device(s), or move to a SKU without Intune.',
     'Intune Device Reclaim':'A per-device Intune license is assigned and devices ARE enrolled, but none of them are still checking in -- either they stopped syncing or they never connected after enrollment. Consider whether the devices are still in service; retiring dead enrollments frees the per-device license and keeps the compliance picture accurate. Verify with the device owner before retiring anything.',

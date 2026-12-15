@@ -350,6 +350,9 @@ BeforeAll {
         }
         if ($Forward -ne 'none') {
             $seat.ForwardingTarget = 'ext@partner.example'
+            # A forward that only receives: one that sends is held (audit finding 29).
+            $seat.EmailSend = 0; $seat.EmailTotal = 100
+            $seat.Email = [pscustomobject]@{ 'User Principal Name' = $script:idfUpn; 'Send Count' = '0'; 'Receive Count' = '100'; 'Read Count' = '0' }
             $seat.ForwardingIsExternal = $true
             $seat.DeliverAndForward = $false
         }

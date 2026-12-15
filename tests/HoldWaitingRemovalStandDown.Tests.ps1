@@ -175,7 +175,7 @@ BeforeDiscovery {
         @{ Name = '040 base DORMANT';          Tag = 'DORMANT';            Hold = 'nonGuestDormantHold';      Twin = 'nonGuestDormant';      Sentence = '*CAUTION*litigation hold*' }
         @{ Name = '040 DORMANT_ADMIN';         Tag = 'DORMANT_ADMIN';      Hold = 'nonGuestDormantAdminHold'; Twin = 'nonGuestDormantAdmin'; Sentence = '*CAUTION*litigation hold*' }
         @{ Name = '030 flat NEVER_SIGNED_IN';  Tag = 'NEVER_SIGNED_IN';    Hold = 'nonGuestNeverHold';        Twin = 'nonGuestNever';        Sentence = '*CAUTION*litigation hold*' }
-        @{ Name = '135 low-mail arm';          Tag = 'FORWARDING_MAILBOX'; Hold = 'exForwardEmailOnlyHold';   Twin = 'exForwardEmailOnly';   Sentence = '*is on litigation hold*' }
+        @{ Name = '135 low-mail arm';          Tag = 'FORWARDING_MAILBOX'; Hold = 'exForwardEmailOnlyHoldInbound';   Twin = 'exForwardEmailOnlyInbound';   Sentence = '*is on litigation hold*' }
     )
     # ---- the other stamp sites of 030 and 040, on the grid's own traits (+ the hold) ----
     $niAutomation = @{ NiSignatureVerdict = 'Automation'; NiEvidence = ' 5 events, 0 device-bound, 1 app.'; HasRecentNonInteractive = $true; DaysSinceNonInteractive = 2; LastNonInteractiveSignIn = '2025-08-01' }
@@ -217,24 +217,25 @@ BeforeDiscovery {
     )
     # Forward-only side (135): the consumer table of ForwardingReclaimStandDown.Tests.ps1, each seat with the hold added. The
     # cards that did NOT opt in are in the next table and still stand down.
-    $fwdOnTop = @{ ForwardingTarget = 'ext@partner.example'; ForwardingIsExternal = $true; DeliverAndForward = $false; EmailIntensity = 'Low' }
+    $fwdOnTop = @{ ForwardingTarget = 'ext@partner.example'; ForwardingIsExternal = $true; DeliverAndForward = $false; EmailIntensity = 'Low'
+        Email = @{ 'Send Count' = 0; 'Receive Count' = 7; 'Read Count' = 0 }; EmailSend = 0; EmailReceive = 7; EmailTotal = 7 }
     $script:hbChainForward = @(
-        @{ Card = 'DEFENDER_REVIEW';        Shape = 'exForwardArchiveWarning'; Stack = @('SPE_E3', 'MDATP_XPLAT', 'THREAT_INTELLIGENCE', 'ATA', 'ADALLOM_STANDALONE'); Pstn = $false }
-        @{ Card = 'PBI_OVERLAP';            Shape = 'exForwardMobile';         Stack = @('SPE_E3', 'POWER_BI_PRO', 'PBI_PREMIUM_PER_USER'); Pstn = $false }
-        @{ Card = 'E5_VOICE';               Shape = 'exForwardArchiveWarning'; Stack = @('SPE_E5'); Pstn = $true }
-        @{ Card = 'BUNDLE';                 Shape = 'exForwardArchiveWarning'; Stack = @('ENTERPRISEPACK', 'EMS', 'WIN10_PRO_ENT_SUB'); Pstn = $false }
-        @{ Card = 'BIZ_PREMIUM_INVERSION';  Shape = 'exForwardArchiveWarning'; Stack = @('O365_BUSINESS_PREMIUM', 'AAD_PREMIUM', 'INTUNE_A'); Pstn = $false }
-        @{ Card = 'FRANKENSTEIN_BUNDLE';    Shape = 'exForwardArchiveWarning'; Stack = @('O365_BUSINESS_ESSENTIALS', 'O365_BUSINESS'); Pstn = $false }
-        @{ Card = 'ENTRA_P2_DOWNGRADE';     Shape = 'exForwardArchiveWarning'; Stack = @('SPE_E3', 'AAD_PREMIUM_P2'); Pstn = $false }
+        @{ Card = 'DEFENDER_REVIEW';        Shape = 'exForwardArchiveWarningInbound'; Stack = @('SPE_E3', 'MDATP_XPLAT', 'THREAT_INTELLIGENCE', 'ATA', 'ADALLOM_STANDALONE'); Pstn = $false }
+        @{ Card = 'PBI_OVERLAP';            Shape = 'exForwardMobileInbound';         Stack = @('SPE_E3', 'POWER_BI_PRO', 'PBI_PREMIUM_PER_USER'); Pstn = $false }
+        @{ Card = 'E5_VOICE';               Shape = 'exForwardArchiveWarningInbound'; Stack = @('SPE_E5'); Pstn = $true }
+        @{ Card = 'BUNDLE';                 Shape = 'exForwardArchiveWarningInbound'; Stack = @('ENTERPRISEPACK', 'EMS', 'WIN10_PRO_ENT_SUB'); Pstn = $false }
+        @{ Card = 'BIZ_PREMIUM_INVERSION';  Shape = 'exForwardArchiveWarningInbound'; Stack = @('O365_BUSINESS_PREMIUM', 'AAD_PREMIUM', 'INTUNE_A'); Pstn = $false }
+        @{ Card = 'FRANKENSTEIN_BUNDLE';    Shape = 'exForwardArchiveWarningInbound'; Stack = @('O365_BUSINESS_ESSENTIALS', 'O365_BUSINESS'); Pstn = $false }
+        @{ Card = 'ENTRA_P2_DOWNGRADE';     Shape = 'exForwardArchiveWarningInbound'; Stack = @('SPE_E3', 'AAD_PREMIUM_P2'); Pstn = $false }
         @{ Card = 'REDUNDANT_ARCHIVE';      Shape = 'nonGuestEmailOnly';       Stack = @('EXCHANGEENTERPRISE', 'EXCHANGEARCHIVE'); Pstn = $true; Override = $fwdOnTop }
-        @{ Card = 'WINDOWS_WASTE';          Shape = 'exForwardMac';            Stack = @('STANDARDPACK', 'WIN10_PRO_ENT_SUB'); Pstn = $false }
-        @{ Card = 'CPC_DORMANT';            Shape = 'exForwardCpcIdle';        Stack = @('SPE_E3', 'CPC_E_2C_8GB_128GB'); Pstn = $false }
-        @{ Card = 'PBI_SHELFWARE';          Shape = 'exForwardPbiNoEvents';    Stack = @('SPE_E3', 'POWER_BI_PRO'); Pstn = $false }
-        @{ Card = 'PBI_PPU_SHELFWARE';      Shape = 'exForwardPbiNoEvents';    Stack = @('SPE_E3', 'PBI_PREMIUM_PER_USER'); Pstn = $false }
-        @{ Card = 'INTUNE_DEVICE_STALE';    Shape = 'exForwardStaleDevice';    Stack = @('SPE_E3', 'INTUNE_A_D'); Pstn = $false }
-        @{ Card = 'VISIO_SEEDED';           Shape = 'exForwardMobile';         Stack = @('O365_BUSINESS_PREMIUM', 'VISIOONLINE_PLAN1'); Pstn = $false }
-        @{ Card = 'INTUNE_SUITE_OVERLAP';   Shape = 'exForwardArchiveWarning'; Stack = @('SPE_E5', 'INTUNE_SUITE'); Pstn = $true }
-        @{ Card = 'REDUNDANT_ARCHIVE';      Shape = 'exForwardEmailOnlyHold';  Stack = @('EXCHANGEENTERPRISE', 'EXCHANGEARCHIVE'); Pstn = $false; GridHold = $true }
+        @{ Card = 'WINDOWS_WASTE';          Shape = 'exForwardMacInbound';            Stack = @('STANDARDPACK', 'WIN10_PRO_ENT_SUB'); Pstn = $false }
+        @{ Card = 'CPC_DORMANT';            Shape = 'exForwardCpcIdleInbound';        Stack = @('SPE_E3', 'CPC_E_2C_8GB_128GB'); Pstn = $false }
+        @{ Card = 'PBI_SHELFWARE';          Shape = 'exForwardPbiNoEventsInbound';    Stack = @('SPE_E3', 'POWER_BI_PRO'); Pstn = $false }
+        @{ Card = 'PBI_PPU_SHELFWARE';      Shape = 'exForwardPbiNoEventsInbound';    Stack = @('SPE_E3', 'PBI_PREMIUM_PER_USER'); Pstn = $false }
+        @{ Card = 'INTUNE_DEVICE_STALE';    Shape = 'exForwardStaleDeviceInbound';    Stack = @('SPE_E3', 'INTUNE_A_D'); Pstn = $false }
+        @{ Card = 'VISIO_SEEDED';           Shape = 'exForwardMobileInbound';         Stack = @('O365_BUSINESS_PREMIUM', 'VISIOONLINE_PLAN1'); Pstn = $false }
+        @{ Card = 'INTUNE_SUITE_OVERLAP';   Shape = 'exForwardArchiveWarningInbound'; Stack = @('SPE_E5', 'INTUNE_SUITE'); Pstn = $true }
+        @{ Card = 'REDUNDANT_ARCHIVE';      Shape = 'exForwardEmailOnlyHoldInbound';  Stack = @('EXCHANGEENTERPRISE', 'EXCHANGEARCHIVE'); Pstn = $false; GridHold = $true }
     )
 
     # ---- every card that opted in, ALONE on a fresh seat with the earlier cards handed to it (the per-site proof) ----
@@ -279,10 +280,10 @@ BeforeDiscovery {
         Defs  = @($script:hbFamily | ForEach-Object { $_.Def } | Sort-Object -Unique)
     })
     $script:hbBoundary = @(
-        @{ Label = '145 BIZ_DOWNGRADE (Business Standard to Basic)'; Def = 'BIZ_DOWNGRADE';      Tags = @('BIZ_DOWNGRADE');      Seat = @{ Shape = 'exForwardMobile'; Skus = @('O365_BUSINESS_PREMIUM'); Override = @{ ForwardingIsExternal = $false; ForwardingTarget = 'colleague@contoso.com' } } }
+        @{ Label = '145 BIZ_DOWNGRADE (Business Standard to Basic)'; Def = 'BIZ_DOWNGRADE';      Tags = @('BIZ_DOWNGRADE');      Seat = @{ Shape = 'exForwardMobileInbound'; Skus = @('O365_BUSINESS_PREMIUM'); Override = @{ ForwardingIsExternal = $false; ForwardingTarget = 'colleague@contoso.com' } } }
         @{ Label = '190 E1_TO_BASIC (Office 365 E1 to Business Basic)'; Def = 'ARBITRAGE';       Tags = @('E1_TO_BASIC');        Seat = @{ Traits = @('dormant'); Skus = @('STANDARDPACK'); Family = 'Business' } }
         @{ Label = '190 APPS_ARBITRAGE (Apps for enterprise to business)'; Def = 'ARBITRAGE';    Tags = @('APPS_ARBITRAGE');     Seat = @{ Traits = @('dormant'); Skus = @('OFFICESUBSCRIPTION'); Family = 'Business' } }
-        @{ Label = '256 EXO_ONLY_DOWNGRADE (to a standalone Exchange plan)'; Def = 'EXO_ONLY_DOWNGRADE'; Tags = @('EXO_ONLY_DOWNGRADE'); Seat = @{ Shape = 'exForwardEmailOnly'; Skus = @('SPE_E3'); Override = @{ ForwardingIsExternal = $false; ForwardingTarget = 'colleague@contoso.com' } } }
+        @{ Label = '256 EXO_ONLY_DOWNGRADE (to a standalone Exchange plan)'; Def = 'EXO_ONLY_DOWNGRADE'; Tags = @('EXO_ONLY_DOWNGRADE'); Seat = @{ Shape = 'exForwardEmailOnlyInbound'; Skus = @('SPE_E3'); Override = @{ ForwardingIsExternal = $false; ForwardingTarget = 'colleague@contoso.com' } } }
         @{ Label = '278 BUNDLE_OPPORTUNITY (onto a Business plan)'; Def = 'BUNDLE_OPPORTUNITY'; Tags = @('BUNDLE_OPPORTUNITY'); Seat = @{ Traits = @('dormant'); Skus = @('EXCHANGESTANDARD', 'O365_BUSINESS'); Family = 'Business' } }
     )
 }
@@ -412,11 +413,11 @@ Describe 'The removal that waits on a confirmed litigation hold books at Review 
     }
 
     It '135''s low-mail arm alone books the whole licence and stamps; an internal forward books 0 and does not' {
-        $alone = @(Invoke-Hb135 -Shape 'exForwardEmailOnlyHold' -Skus @('SPE_E3'))
+        $alone = @(Invoke-Hb135 -Shape 'exForwardEmailOnlyHoldInbound' -Skus @('SPE_E3'))
         $alone.Count | Should -Be 1
         $alone[0].Savings | Should -Be (476.04d)
         (Test-HbStamped $alone[0]) | Should -BeTrue
-        $internal = @(Invoke-Hb135 -Shape 'exForwardEmailOnlyHold' -Skus @('SPE_E3') -Override @{ ForwardingIsExternal = $false; ForwardingTarget = 'colleague@contoso.com' })
+        $internal = @(Invoke-Hb135 -Shape 'exForwardEmailOnlyHoldInbound' -Skus @('SPE_E3') -Override @{ ForwardingIsExternal = $false; ForwardingTarget = 'colleague@contoso.com' })
         $internal.Count | Should -Be 1
         $internal[0].Savings | Should -Be ([decimal]0)
         (Test-HbStamped $internal[0]) | Should -BeFalse
@@ -583,7 +584,7 @@ Describe 'Every card that opted in reads the stamp -- the real Evaluate with han
         @{ Claim = 'DORMANT';            Shape = 'nonGuestDormantHold' }
         @{ Claim = 'DORMANT_ADMIN';      Shape = 'nonGuestDormantAdminHold' }
         @{ Claim = 'NEVER_SIGNED_IN';    Shape = 'nonGuestNeverHold' }
-        @{ Claim = 'FORWARDING_MAILBOX'; Shape = 'exForwardEmailOnlyHold' }
+        @{ Claim = 'FORWARDING_MAILBOX'; Shape = 'exForwardEmailOnlyHoldInbound' }
     ) {
         $skus = @('STANDARDPACK', 'EXCHANGEARCHIVE_ADDON')
         $absent = @{ MailboxSizeMB = [decimal]5000 }

@@ -33,14 +33,14 @@ BeforeDiscovery {
     # 172,044 seats) and on the Control seat here.
     $script:ibSeatRows = @(
         # --- the forward-only conversion (135) ---
-        @{ Card = 'SPO_PLAN_MISMATCH';    Def = 'SPO_PLAN_MISMATCH';    Via = 'FORWARDING_MAILBOX'; Route = @{ Shape = 'exForwardMac'; Skus = @('SPE_E3') };                                 Control = @{ Shape = 'exForwardMac'; Skus = @('SPE_E3'); Override = $ibInternalFwd } }
-        @{ Card = 'STALE_ACTIVATION';     Def = 'STALE_ACTIVATION';     Via = 'FORWARDING_MAILBOX'; Route = @{ Shape = 'exForwardMac'; Skus = @('SPE_E3') };                                 Control = @{ Shape = 'exForwardMac'; Skus = @('SPE_E3'); Override = $ibInternalFwd } }
-        @{ Card = 'INTUNE_SHELFWARE';     Def = 'INTUNE_SHELFWARE';     Via = 'FORWARDING_MAILBOX'; Route = @{ Shape = 'exForwardEmailOnly'; Skus = @('EMS') };                             Control = @{ Shape = 'exForwardEmailOnly'; Skus = @('EMS'); Override = $ibInternalFwd } }
-        @{ Card = 'ARCHIVE_STORAGE';      Def = 'STORAGE_WARNING';      Via = 'FORWARDING_MAILBOX'; Route = @{ Shape = 'exForwardArchiveWarning'; Skus = @('STANDARDPACK') };               Control = @{ Shape = 'exForwardArchiveWarning'; Skus = @('STANDARDPACK'); Override = $ibInternalFwd } }
-        @{ Card = 'LOW_EXCHANGE';         Def = 'USAGE_OBSERVATION';    Via = 'FORWARDING_MAILBOX'; Route = @{ Shape = 'exForwardMac'; Skus = @('LITEPACK') };                               Control = @{ Shape = 'exForwardMac'; Skus = @('LITEPACK'); Override = $ibInternalFwd } }
-        @{ Card = 'NO_APP_CLIENT';        Def = 'USAGE_OBSERVATION';    Via = 'FORWARDING_MAILBOX'; Route = @{ Shape = 'exForwardCpcIdle'; Skus = @('LITEPACK') };                           Control = @{ Shape = 'exForwardCpcIdle'; Skus = @('LITEPACK'); Override = $ibInternalFwd } }
-        @{ Card = 'UNATTENDED_COHOLD';    Def = 'UNATTENDED_COHOLD';    Via = 'FORWARDING_MAILBOX'; Route = @{ Shape = 'exForwardMac'; Skus = @('SPE_E3_RPA1', 'WIN10_PRO_ENT_SUB') };       Control = @{ Shape = 'exForwardMac'; Skus = @('SPE_E3_RPA1', 'WIN10_PRO_ENT_SUB'); Override = $ibInternalFwd } }
-        @{ Card = 'UNATTENDED_HUMAN_USE'; Def = 'UNATTENDED_COHOLD';    Via = 'FORWARDING_MAILBOX'; Route = @{ Shape = 'exForwardMac'; Skus = @('SPE_E3_RPA1') };                            Control = @{ Shape = 'exForwardMac'; Skus = @('SPE_E3_RPA1'); Override = $ibInternalFwd } }
+        @{ Card = 'SPO_PLAN_MISMATCH';    Def = 'SPO_PLAN_MISMATCH';    Via = 'FORWARDING_MAILBOX'; Route = @{ Shape = 'exForwardMacInbound'; Skus = @('SPE_E3') };                                 Control = @{ Shape = 'exForwardMacInbound'; Skus = @('SPE_E3'); Override = $ibInternalFwd } }
+        @{ Card = 'STALE_ACTIVATION';     Def = 'STALE_ACTIVATION';     Via = 'FORWARDING_MAILBOX'; Route = @{ Shape = 'exForwardMacInbound'; Skus = @('SPE_E3') };                                 Control = @{ Shape = 'exForwardMacInbound'; Skus = @('SPE_E3'); Override = $ibInternalFwd } }
+        @{ Card = 'INTUNE_SHELFWARE';     Def = 'INTUNE_SHELFWARE';     Via = 'FORWARDING_MAILBOX'; Route = @{ Shape = 'exForwardEmailOnlyInbound'; Skus = @('EMS') };                             Control = @{ Shape = 'exForwardEmailOnlyInbound'; Skus = @('EMS'); Override = $ibInternalFwd } }
+        @{ Card = 'ARCHIVE_STORAGE';      Def = 'STORAGE_WARNING';      Via = 'FORWARDING_MAILBOX'; Route = @{ Shape = 'exForwardArchiveWarningInbound'; Skus = @('STANDARDPACK') };               Control = @{ Shape = 'exForwardArchiveWarningInbound'; Skus = @('STANDARDPACK'); Override = $ibInternalFwd } }
+        @{ Card = 'LOW_EXCHANGE';         Def = 'USAGE_OBSERVATION';    Via = 'FORWARDING_MAILBOX'; Route = @{ Shape = 'exForwardMacInbound'; Skus = @('LITEPACK') };                               Control = @{ Shape = 'exForwardMacInbound'; Skus = @('LITEPACK'); Override = $ibInternalFwd } }
+        @{ Card = 'NO_APP_CLIENT';        Def = 'USAGE_OBSERVATION';    Via = 'FORWARDING_MAILBOX'; Route = @{ Shape = 'exForwardCpcIdleInbound'; Skus = @('LITEPACK') };                           Control = @{ Shape = 'exForwardCpcIdleInbound'; Skus = @('LITEPACK'); Override = $ibInternalFwd } }
+        @{ Card = 'UNATTENDED_COHOLD';    Def = 'UNATTENDED_COHOLD';    Via = 'FORWARDING_MAILBOX'; Route = @{ Shape = 'exForwardMacInbound'; Skus = @('SPE_E3_RPA1', 'WIN10_PRO_ENT_SUB') };       Control = @{ Shape = 'exForwardMacInbound'; Skus = @('SPE_E3_RPA1', 'WIN10_PRO_ENT_SUB'); Override = $ibInternalFwd } }
+        @{ Card = 'UNATTENDED_HUMAN_USE'; Def = 'UNATTENDED_COHOLD';    Via = 'FORWARDING_MAILBOX'; Route = @{ Shape = 'exForwardMacInbound'; Skus = @('SPE_E3_RPA1') };                            Control = @{ Shape = 'exForwardMacInbound'; Skus = @('SPE_E3_RPA1'); Override = $ibInternalFwd } }
         # --- the guest review (125): the control is the member twin ---
         @{ Card = 'COMPLIANCE_COVERAGE';  Def = 'COMPLIANCE_COVERAGE';  Via = 'GUEST_REVIEW';       Route = @{ Shape = 'gNoMbx'; Skus = $ibDonation };                                      Control = @{ Shape = 'nonGuestActive'; Skus = $ibDonation } }
         @{ Card = 'MAILBOX_STORAGE';      Def = 'STORAGE_WARNING';      Via = 'GUEST_REVIEW';       Route = @{ Shape = 'gMbxBig'; Skus = @('SPE_F1') };                                     Control = @{ Traits = @('bigMbx'); Skus = @('SPE_F1') } }
@@ -67,17 +67,17 @@ BeforeDiscovery {
     $ibCards = @(
         @{ Card = 'COMPLIANCE_COVERAGE';  Def = 'COMPLIANCE_COVERAGE';  Control = @{ Shape = 'nonGuestActive'; Skus = $ibDonation } }
         @{ Card = 'MAILBOX_STORAGE';      Def = 'STORAGE_WARNING';      Control = @{ Traits = @('bigMbx'); Skus = @('SPE_F1') } }
-        @{ Card = 'ARCHIVE_STORAGE';      Def = 'STORAGE_WARNING';      Control = @{ Shape = 'exForwardArchiveWarning'; Skus = @('STANDARDPACK'); Override = $ibInternalFwd } }
+        @{ Card = 'ARCHIVE_STORAGE';      Def = 'STORAGE_WARNING';      Control = @{ Shape = 'exForwardArchiveWarningInbound'; Skus = @('STANDARDPACK'); Override = $ibInternalFwd } }
         @{ Card = 'INTUNE_SHELFWARE';     Def = 'INTUNE_SHELFWARE';     Control = @{ Shape = 'nonGuestActive'; Skus = @('EMS') } }
         @{ Card = 'OD_KIOSK_WASTE';       Def = 'OD_KIOSK_WASTE';       Control = @{ Traits = @('active', 'bigData'); Skus = @('SPE_F1') } }
-        @{ Card = 'SPO_PLAN_MISMATCH';    Def = 'SPO_PLAN_MISMATCH';    Control = @{ Shape = 'exForwardMac'; Skus = @('SPE_E3'); Override = $ibInternalFwd } }
-        @{ Card = 'STALE_ACTIVATION';     Def = 'STALE_ACTIVATION';     Control = @{ Shape = 'exForwardMac'; Skus = @('SPE_E3'); Override = $ibInternalFwd } }
+        @{ Card = 'SPO_PLAN_MISMATCH';    Def = 'SPO_PLAN_MISMATCH';    Control = @{ Shape = 'exForwardMacInbound'; Skus = @('SPE_E3'); Override = $ibInternalFwd } }
+        @{ Card = 'STALE_ACTIVATION';     Def = 'STALE_ACTIVATION';     Control = @{ Shape = 'exForwardMacInbound'; Skus = @('SPE_E3'); Override = $ibInternalFwd } }
         @{ Card = 'NEVER_ACTIVATED';      Def = 'NEVER_ACTIVATED';      Control = @{ Traits = @('exchangeRows', 'emailOnly', 'hold'); Skus = @('SPE_E3') } }
-        @{ Card = 'UNATTENDED_COHOLD';    Def = 'UNATTENDED_COHOLD';    Control = @{ Shape = 'exForwardMac'; Skus = @('SPE_E3_RPA1', 'WIN10_PRO_ENT_SUB'); Override = $ibInternalFwd } }
-        @{ Card = 'UNATTENDED_HUMAN_USE'; Def = 'UNATTENDED_COHOLD';    Control = @{ Shape = 'exForwardMac'; Skus = @('SPE_E3_RPA1'); Override = $ibInternalFwd } }
+        @{ Card = 'UNATTENDED_COHOLD';    Def = 'UNATTENDED_COHOLD';    Control = @{ Shape = 'exForwardMacInbound'; Skus = @('SPE_E3_RPA1', 'WIN10_PRO_ENT_SUB'); Override = $ibInternalFwd } }
+        @{ Card = 'UNATTENDED_HUMAN_USE'; Def = 'UNATTENDED_COHOLD';    Control = @{ Shape = 'exForwardMacInbound'; Skus = @('SPE_E3_RPA1'); Override = $ibInternalFwd } }
         @{ Card = 'STANDALONE_APPS';      Def = 'STANDALONE_APPS';      Control = @{ Traits = @('webOnly'); Skus = @('O365_BUSINESS') } }
-        @{ Card = 'LOW_EXCHANGE';         Def = 'USAGE_OBSERVATION';    Control = @{ Shape = 'exForwardMac'; Skus = @('LITEPACK'); Override = $ibInternalFwd } }
-        @{ Card = 'NO_APP_CLIENT';        Def = 'USAGE_OBSERVATION';    Control = @{ Shape = 'exForwardCpcIdle'; Skus = @('LITEPACK'); Override = $ibInternalFwd } }
+        @{ Card = 'LOW_EXCHANGE';         Def = 'USAGE_OBSERVATION';    Control = @{ Shape = 'exForwardMacInbound'; Skus = @('LITEPACK'); Override = $ibInternalFwd } }
+        @{ Card = 'NO_APP_CLIENT';        Def = 'USAGE_OBSERVATION';    Control = @{ Shape = 'exForwardCpcIdleInbound'; Skus = @('LITEPACK'); Override = $ibInternalFwd } }
         @{ Card = 'PURVIEW_UNDERUTILIZED'; Def = 'PURVIEW_UNDERUTILIZED'; Control = @{ Shape = 'nonGuestActive'; Skus = @('SPE_E5') }; Compliance = $true }
     )
     # The five routes that have no presence tag on the cards' own gates, crossed with every card: the route at 1.00 stands
@@ -312,7 +312,7 @@ Describe 'The stand-down is savings-aware -- the real Evaluate with hand-built e
     }
 
     It 'a route stamped as waiting on a litigation hold is still a route here: <Card> stands down beside a hold-blocked forward-only conversion' -ForEach @(
-        @{ Card = 'SPO_PLAN_MISMATCH'; Def = 'SPO_PLAN_MISMATCH'; Control = @{ Shape = 'exForwardMac'; Skus = @('SPE_E3'); Override = @{ ForwardingIsExternal = $false; ForwardingTarget = 'colleague@contoso.com' } } }
+        @{ Card = 'SPO_PLAN_MISMATCH'; Def = 'SPO_PLAN_MISMATCH'; Control = @{ Shape = 'exForwardMacInbound'; Skus = @('SPE_E3'); Override = @{ ForwardingIsExternal = $false; ForwardingTarget = 'colleague@contoso.com' } } }
         @{ Card = 'INTUNE_SHELFWARE'; Def = 'INTUNE_SHELFWARE'; Control = @{ Shape = 'nonGuestActive'; Skus = @('EMS') } }
     ) {
         $seat = New-IbControlSeat -Control $Control
@@ -364,7 +364,7 @@ Describe '215 keeps one card beside a booked route: the virtual-desktop caveat, 
     }
 
     It 'beside a booked forward-only conversion a VDA-channel licence with no Windows activation keeps ONE card: Savings 0, Review, claiming nothing' {
-        $r = Invoke-IbSeat -Shape 'exForwardMac' -Skus $script:ibVdaSkus
+        $r = Invoke-IbSeat -Shape 'exForwardMacInbound' -Skus $script:ibVdaSkus
         @(Get-IbBooked $r.Recs 'FORWARDING_MAILBOX').Count | Should -Be 1 -Because 'the seat has to put the conversion forward for this to prove anything'
         $w = @(Get-IbRecs $r.Recs 'WINDOWS_WASTE')
         $w.Count | Should -Be 1 -Because 'the on-premises virtual desktop is a risk of the route, so the card is not withdrawn with the rest'
@@ -377,7 +377,7 @@ Describe '215 keeps one card beside a booked route: the virtual-desktop caveat, 
     }
 
     It 'the caveat reads exactly: the route, the licence by its friendly name, the missing activation, the verify ask' {
-        $r = Invoke-IbSeat -Shape 'exForwardMac' -Skus $script:ibVdaSkus
+        $r = Invoke-IbSeat -Shape 'exForwardMacInbound' -Skus $script:ibVdaSkus
         $w = @(Get-IbRecs $r.Recs 'WINDOWS_WASTE')
         $w.Count | Should -Be 1
         $script:ibVdaName | Should -Not -Be 'WIN10_VDA_E3' -Because 'the card names the licence by its friendly name'
@@ -385,7 +385,7 @@ Describe '215 keeps one card beside a booked route: the virtual-desktop caveat, 
     }
 
     It 'Windows Enterprise E5 gets the same caveat with its own rights sentence' {
-        $r = Invoke-IbSeat -Shape 'exForwardMac' -Skus @('SPE_E3', 'WIN_ENT_E5')
+        $r = Invoke-IbSeat -Shape 'exForwardMacInbound' -Skus @('SPE_E3', 'WIN_ENT_E5')
         @(Get-IbBooked $r.Recs 'FORWARDING_MAILBOX').Count | Should -Be 1
         $w = @(Get-IbRecs $r.Recs 'WINDOWS_WASTE')
         $w.Count | Should -Be 1
@@ -397,7 +397,7 @@ Describe '215 keeps one card beside a booked route: the virtual-desktop caveat, 
     It 'the caveat is worded onto the route for each route that removes the stack: a booked guest review, legacy-protocol replacement, and shared-mailbox or non-human removal' -ForEach @(
         @{ RouteTag = 'GUEST_REVIEW' }, @{ RouteTag = 'LEGACY_SERVICE' }, @{ RouteTag = 'FORWARDING_MAILBOX' }, @{ RouteTag = 'SHARED_MAILBOX' }, @{ RouteTag = 'NON_HUMAN_PREMIUM' }
     ) {
-        $seat = New-IbSeat -Shape 'exForwardMac' -Skus $script:ibVdaSkus -Override $script:ibFwdOff
+        $seat = New-IbSeat -Shape 'exForwardMacInbound' -Skus $script:ibVdaSkus -Override $script:ibFwdOff
         $booked = @{ $RouteTag = @(New-IbPrior -Tag $RouteTag -Savings 1.00) }
         $recs = @(Invoke-IbDef -DefTag 'WINDOWS_WASTE' -Seat $seat -Prior $booked)
         if ($RouteTag -eq 'NON_HUMAN_PREMIUM') {
@@ -418,7 +418,7 @@ Describe '215 keeps one card beside a booked route: the virtual-desktop caveat, 
 
     It 'the caveat is four whole sentences on either arm: four bullets of at most 40 words, none opening on a pronoun, no figure, no booking voice' {
         foreach ($arm in @(@{ Name = 'VDA-channel'; Skus = $script:ibVdaSkus }, @{ Name = 'Windows Enterprise E5'; Skus = @('SPE_E3', 'WIN_ENT_E5') })) {
-            $r = Invoke-IbSeat -Shape 'exForwardMac' -Skus $arm.Skus
+            $r = Invoke-IbSeat -Shape 'exForwardMacInbound' -Skus $arm.Skus
             $text = [string](@(Get-IbRecs $r.Recs 'WINDOWS_WASTE')[0]).Text
             $text | Should -Not -Match ' -- ' -Because "the dashboards turn ' -- ' into a comma, so the words counted below are the words rendered ($($arm.Name) arm)"
             $bullets = Get-IbBullets $text
@@ -437,15 +437,15 @@ Describe '215 keeps one card beside a booked route: the virtual-desktop caveat, 
     }
 
     It 'CONTROL (not a virtualization licence): Windows 10/11 Enterprise E3 beside the route gets nothing, and books beside an internal forward' {
-        $r = Invoke-IbSeat -Shape 'exForwardMac' -Skus @('STANDARDPACK', 'WIN10_PRO_ENT_SUB')
+        $r = Invoke-IbSeat -Shape 'exForwardMacInbound' -Skus @('STANDARDPACK', 'WIN10_PRO_ENT_SUB')
         @(Get-IbBooked $r.Recs 'FORWARDING_MAILBOX').Count | Should -Be 1
         @(Get-IbRecs $r.Recs 'WINDOWS_WASTE').Count | Should -Be 0 -Because 'the confident reclaim is money, and the route books the whole stack'
-        $c = Invoke-IbSeat -Shape 'exForwardMac' -Skus @('STANDARDPACK', 'WIN10_PRO_ENT_SUB') -Override $script:ibFwdOff
+        $c = Invoke-IbSeat -Shape 'exForwardMacInbound' -Skus @('STANDARDPACK', 'WIN10_PRO_ENT_SUB') -Override $script:ibFwdOff
         @(Get-IbBooked $c.Recs 'WINDOWS_WASTE').Count | Should -Be 1 -Because 'the premise: without the route the same seat books its reclaim'
     }
 
     It 'CONTROL (savings-aware): beside an internal forward the ordinary VDA hedge is kept, not the caveat' {
-        $c = Invoke-IbSeat -Shape 'exForwardMac' -Skus $script:ibVdaSkus -Override $script:ibFwdOff
+        $c = Invoke-IbSeat -Shape 'exForwardMacInbound' -Skus $script:ibVdaSkus -Override $script:ibFwdOff
         @(Get-IbBooked $c.Recs 'FORWARDING_MAILBOX').Count | Should -Be 0
         $w = @(Get-IbRecs $c.Recs 'WINDOWS_WASTE')
         $w.Count | Should -Be 1
@@ -456,10 +456,10 @@ Describe '215 keeps one card beside a booked route: the virtual-desktop caveat, 
     }
 
     It 'CONTROL (activations): a Windows activation keeps the card out, with the route and without it' {
-        $r = Invoke-IbSeat -Shape 'exForwardMac' -Skus $script:ibVdaSkus -WindowsActivation
+        $r = Invoke-IbSeat -Shape 'exForwardMacInbound' -Skus $script:ibVdaSkus -WindowsActivation
         @(Get-IbBooked $r.Recs 'FORWARDING_MAILBOX').Count | Should -Be 1
         @(Get-IbRecs $r.Recs 'WINDOWS_WASTE').Count | Should -Be 0
-        $c = Invoke-IbSeat -Shape 'exForwardMac' -Skus $script:ibVdaSkus -Override $script:ibFwdOff -WindowsActivation
+        $c = Invoke-IbSeat -Shape 'exForwardMacInbound' -Skus $script:ibVdaSkus -Override $script:ibFwdOff -WindowsActivation
         @(Get-IbRecs $c.Recs 'WINDOWS_WASTE').Count | Should -Be 0
     }
 
@@ -511,7 +511,7 @@ Describe '215 keeps one card beside a booked route: the virtual-desktop caveat, 
     }
 
     It 'a conversion that waits on a litigation hold keeps the money arm live and is still worded onto: the two gates compose' {
-        $holdTraits = @('exchangeRows', 'emailOnly', 'b2bFwd', 'hold', 'mac')
+        $holdTraits = @('exchangeRows', 'emailOnly', 'b2bFwd', 'hold', 'mac', 'fwdInbound')
         $money = Invoke-IbSeat -Traits $holdTraits -Skus @('STANDARDPACK', 'WIN10_PRO_ENT_SUB')
         $fwd = @(Get-IbBooked $money.Recs 'FORWARDING_MAILBOX')
         $fwd.Count | Should -Be 1

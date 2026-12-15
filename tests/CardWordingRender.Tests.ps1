@@ -169,12 +169,14 @@ $cwBookedArms = @(
 foreach ($arm in $cwBookedArms) {
     $cwBudgetRows.Add(@{ Card = $arm.Card; Name = "booked card beside a priced Dynamics licence: $($arm.Label)"; Case = "bk-$($arm.Key)"; Twin = "bk-$($arm.Key)-ctl"; Extra = 1; Limit = $arm.Limit; Marker = $arm.Marker })
 }
-# 135, 220, 280, 120: a three-state lead-in is the same number of bullets in every state.
+# 135, 220, 280, 120: a three-state lead-in is the same number of bullets in every state. Except 135 on an absent row: since audit finding 29 that
+# card is held, and says in two more bullets what is not counted and what to review. A mailbox somebody uses adds the two that name the evidence.
 foreach ($state in @('zero', 'norow')) {
-    $cwBudgetRows.Add(@{ Card = 'FORWARDING_MAILBOX'; Name = "$state against a positive count"; Case = "fwd-$state"; Twin = 'fwd-positive'; Extra = 0; Limit = 7; Marker = 'forwards all mail' })
-    $cwBudgetRows.Add(@{ Card = 'FORWARDING_MAILBOX'; Name = "$state against a positive count, hold note on"; Case = "fb-$state"; Twin = 'fb-positive'; Extra = 0; Limit = 7; Marker = 'litigation hold' })
+    $cwBudgetRows.Add(@{ Card = 'FORWARDING_MAILBOX'; Name = "$state against a positive count"; Case = "fwd-$state"; Twin = 'fwd-positive'; Extra = $(if ($state -eq 'norow') { 2 } else { 0 }); Limit = 7; Marker = 'forwards all mail' })
+    $cwBudgetRows.Add(@{ Card = 'FORWARDING_MAILBOX'; Name = "$state against a positive count, hold note on"; Case = "fb-$state"; Twin = 'fb-positive'; Extra = $(if ($state -eq 'norow') { 2 } else { 0 }); Limit = 7; Marker = 'litigation hold' })
     $cwBudgetRows.Add(@{ Card = 'VISIO_SEEDED'; Name = "$state against a positive count"; Case = "visio-$state"; Twin = 'visio-positive'; Extra = 0; Limit = 7; Marker = 'Annual savings: ' })
 }
+foreach ($prefix in 'fwd', 'fb') { $cwBudgetRows.Add(@{ Card = 'FORWARDING_MAILBOX'; Name = "sends and reads ($prefix)"; Case = "$prefix-used"; Twin = "$prefix-norow"; Extra = 2; Limit = 7; Marker = '3 send actions and 65 read actions' }) }
 $cwBudgetRows.Add(@{ Card = 'LOW_EXCHANGE and LOW_TEAMS'; Name = 'measured zero against a positive count'; Case = 'obs-zero'; Twin = 'obs-positive'; Extra = 0; Limit = 7; Marker = 'recorded in the report period' })
 $cwBudgetRows.Add(@{ Card = 'EXO_RIGHTSIZE'; Name = 'measured zero against a positive count'; Case = 'exo-zero'; Twin = 'exo-positive'; Extra = 0; Limit = 7; Marker = 'no email sent or received in the report period' })
 # Audit-log PR 2 (Task 3): 130 and 135 name the builder's audit-log item. Each case is the card with the item against the SAME seat with Office on the web only (the
@@ -482,14 +484,14 @@ BeforeAll {
         $c.DaysSinceAccountCreated = 400; $c.AccountCreatedDate = '2024-01-01'
         New-CwCase "never-$($shape.K)" '030-NeverSignedIn.ps1' $c (New-CwTenant)
     }
-    # -- 135: the three states of the mail volume, and the same seat on a litigation hold (the hold note) --
-    foreach ($shape in @(@{ K = 'positive'; Total = 150; Row = $true }, @{ K = 'zero'; Total = 0; Row = $true }, @{ K = 'norow'; Total = 0; Row = $false })) {
+    # -- 135: the three states of the mail volume and a mailbox somebody uses (audit finding 29), and the same seats on a litigation hold (the hold note) --
+    foreach ($shape in @(@{ K = 'positive'; Total = 150; Row = $true; Sent = 0; Read = 0 }, @{ K = 'zero'; Total = 0; Row = $true; Sent = 0; Read = 0 }, @{ K = 'norow'; Total = 0; Row = $false; Sent = 0; Read = 0 }, @{ K = 'used'; Total = 10; Row = $true; Sent = 3; Read = 65 })) {
         foreach ($variant in @(@{ Prefix = 'fwd'; Hold = $false }, @{ Prefix = 'fb'; Hold = $true })) {
             $c = New-CwCtx @('SPE_E3')
             $c.ForwardingTarget = 'ext@partner.example'; $c.ForwardingIsExternal = $true; $c.DeliverAndForward = $false
             $c.EmailIntensity = 'Low'; $c.EmailTotal = $shape.Total; $c.EmailReceive = $shape.Total
             if ($variant.Hold) { $c.IsLitigationHold = $true; $c.MailboxSizeMB = 2000 }
-            if ($shape.Row) { $c.Email = [PSCustomObject]@{ 'User Principal Name' = $script:cwUpn } } else { $c.MissingDataSources = [string[]]@('EmailActivity') }
+            if ($shape.Row) { $c.Email = [PSCustomObject]@{ 'Send Count' = "$($shape.Sent)"; 'Receive Count' = "$($shape.Total - $shape.Sent)"; 'Read Count' = "$($shape.Read)" } } else { $c.MissingDataSources = [string[]]@('EmailActivity') }
             New-CwCase "$($variant.Prefix)-$($shape.K)" '135-ForwardingMailbox.ps1' $c (New-CwTenant)
         }
     }
@@ -738,7 +740,7 @@ BeforeAll {
         $c = New-CwCtx @('SPE_E3')
         $c.ForwardingTarget = 'ext@partner.example'; $c.ForwardingIsExternal = $true; $c.DeliverAndForward = $false
         $c.EmailIntensity = 'Low'; $c.EmailTotal = 150; $c.EmailReceive = 150
-        $c.Email = [PSCustomObject]@{ 'User Principal Name' = $script:cwUpn }
+        $c.Email = [PSCustomObject]@{ 'User Principal Name' = $script:cwUpn; 'Send Count' = '0'; 'Receive Count' = '150'; 'Read Count' = '0' }
         if ($Arm -eq 'dormant') { $c.IsDormant = $true; $c.LastSignIn = '2025-01-01'; $c.DaysSinceSignIn = 200 }
         if ($Web.Count -gt 0) { $c.UsesWeb = $true; $c.M365App = $true; $c.WebApps = [string[]]$Web }
         return $c
@@ -2054,6 +2056,8 @@ Describe 'The wording batch through the real dashboard chain (node, the emitted 
         It '<Case> renders whole bullets with the lead-in as one bullet of its own' -Skip:(-not $script:cwHasNode) -ForEach @(
             @{ Case = 'fwd-positive'; Lead = 'Mailbox forwards all mail to ext@partner.example (forward-only, no local delivery) with low exchange activity (150 emails).' }
             @{ Case = 'fwd-zero';     Lead = 'Mailbox forwards all mail to ext@partner.example (forward-only, no local delivery), and no email was sent or received in the report period.' }
+            @{ Case = 'fwd-used';     Lead = 'The email activity report recorded 3 send actions and 65 read actions during the reporting period.' }
+            @{ Case = 'fwd-used';     Lead = 'No savings are counted for converting this mailbox.' }
             @{ Case = 'fwd-norow';    Lead = 'Mailbox forwards all mail to ext@partner.example (forward-only, no local delivery), and the email activity report holds no row for the mailbox.' }
         ) {
             Assert-CwWholeBullets $Case

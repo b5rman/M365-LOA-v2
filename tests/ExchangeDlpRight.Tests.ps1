@@ -2339,6 +2339,7 @@ Describe 'The remaining routes that remove the Exchange DLP right' {
         function script:New-ForwardCtx([string[]]$Skus, [string]$Arm, [switch]$Internal) {
             $c = script:New-DlpCtx -Skus $Skus
             $c.ActiveUser = 'row'; $c.ForwardingTarget = 'someone@other.invalid'; $c.ForwardingIsExternal = -not $Internal; $c.DeliverAndForward = $false
+            $c.Email = [pscustomobject]@{ 'Send Count' = '0'; 'Receive Count' = '0'; 'Read Count' = '0' }
             if ($Arm -eq 'dormant') { $c.IsDormant = $true; $c.DaysSinceSignIn = 200; $c.LastSignIn = '2026-01-01' }
             else { $c.EmailIntensity = 'Low'; $c.LastSignIn = '2026-09-01' }
             $c

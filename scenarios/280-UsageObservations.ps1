@@ -147,7 +147,11 @@
         }
 
         # Low workload-specific activity
-        if ($ctx.EmailIntensity -eq "Low" -and $ctx.HasExchangeEntitlement -and $ctx.Email) {
+        # Audit finding 29: 135 holds its conversion on a forwarding mailbox whose counts were not read, and this card then
+        # stands alone: an unread count is not a low one. Other mailboxes keep the reading they had.
+        $mail280 = if ($ctx.ForwardingTarget) { Get-LoaMailCountReading -Ctx $ctx } else { $null }
+        $mailUnread280 = $mail280 -and ($mail280.Send.State -ne 'Measured' -or $mail280.Receive.State -ne 'Measured')
+        if ($ctx.EmailIntensity -eq "Low" -and $ctx.HasExchangeEntitlement -and $ctx.Email -and -not $mailUnread280) {
             $mbNote = if ($null -ne $ctx.MailboxSizeMB -and $ctx.MailboxSizeMB -ge 100) {
                 " but mailbox contains $([math]::Round($ctx.MailboxSizeMB / 1024, 1)) GB of data"
             } else { "" }

@@ -712,7 +712,8 @@ Describe 'Export-OptimizationSummaryText' {
 
     It 'Forwarding mailbox count derives from the FORWARDING_MAILBOX tag' {
         # Counts now come from the structured 'All Tags' column, not advisory rec prose.
-        # Two forwarding mailboxes (tagged) -> the forwarding line should show 2.
+        # Three forwarding mailboxes -> one review line showing 3: one that books, one held with nothing booked, and one whose
+        # saving and category are another card's (audit finding 29). A row lists a tag once however often it is written.
         $fwdRows = @(
             (New-MockUserRow -UPN 'fwd@c.com' -AnnualCost 200 -Savings 200 `
                 -Category 'Forwarding Mailbox' -Tags 'FORWARDING_MAILBOX' `
@@ -720,6 +721,9 @@ Describe 'Export-OptimizationSummaryText' {
             (New-MockUserRow -UPN 'fwd2@c.com' -AnnualCost 200 -Savings 0 `
                 -Category 'Forwarding Mailbox' -Tags 'FORWARDING_MAILBOX' `
                 -Recommendation 'Mailbox forwards all mail with low exchange activity')
+            (New-MockUserRow -UPN 'fwd3@c.com' -AnnualCost 200 -Savings 38.88 `
+                -Category 'Inactive Teams Entitlement' -Tags 'TEAMS_UNBUNDLING; FORWARDING_MAILBOX; FORWARDING_MAILBOX' `
+                -Recommendation 'Swap to the edition without Teams')
         )
         $fwdSummary = Build-ExecutiveSummary -UserRows $fwdRows -SkuInventoryData @{}
 
@@ -730,10 +734,11 @@ Describe 'Export-OptimizationSummaryText' {
             -Timestamp 'TEST007'
         $content = Get-Content $outPath -Raw
 
-        $content | Should -Match 'Forwarding mailbox waste\s*:\s*2'
-        # Forward-only vs low-activity-forward was a rec-text distinction with no separate
-        # tag, so the review sub-count is no longer derivable and reports 0.
-        $content | Should -Match 'Forwarding mailbox review\s*:\s*0'
+        $content | Should -Match 'Mailbox forwarding review\s*:\s*3'
+        $content | Should -Not -Match 'Forwarding mailbox waste|exist only to relay mail'
+        @($fwdSummary | Where-Object { $_.Category -eq 'Mailbox Forwarding Review' }).Count | Should -Be 1
+        @($fwdSummary | Where-Object { $_.Category -eq 'Mailbox Forwarding Review' })[0].Users | Should -Be 3
+        ($fwdSummary | Out-String -Width 400) | Should -Not -Match 'replace with Mail Contact'
     }
 }
 

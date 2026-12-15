@@ -160,7 +160,7 @@ Describe '130 beside a booked guest review -- grid seats through every scenario 
     }
 
     It '135 books what the guest review leaves of the licence, keeping its POP3 caveat, so a forward comes to the licence cost once' {
-        $r = Invoke-GlSeat -Shape 'gLegacyFwd' -Skus @('ENTERPRISEPACK')
+        $r = Invoke-GlSeat -Shape 'gLegacyFwdInbound' -Skus @('ENTERPRISEPACK')
         $fwd = @(Get-GlRecs $r.Recs 'FORWARDING_MAILBOX')
         $fwd.Count | Should -Be 1
         $fwd[0].Savings | Should -Be ([decimal]42.00)

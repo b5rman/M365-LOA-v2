@@ -318,7 +318,11 @@
             $kioskCompNote = " Neither Exchange Plan 1 nor Exchange Kiosk includes $($compParts -join ' and '). This is a pre-existing gap $changeNoun205 does not change -- consider adding the missing license(s) or excluding the account from that policy scope."
         }
 
-        $emailVolume = if ($ctx.EmailTotal -gt 0) { ", $(Get-LoaCountPhrase -Count $ctx.EmailTotal -Singular 'email' -Plural 'emails') ($($ctx.EmailSend) sent, $($ctx.EmailReceive) received)" } else { "" }
+        # Audit finding 29: on a forwarding mailbox whose send or receive count was not read, no volume is quoted (0 is the counter's
+        # word for "not read"). 135 holds its conversion there, which is what lets this card speak.
+        $mail205 = if ($ctx.ForwardingTarget) { Get-LoaMailCountReading -Ctx $ctx } else { $null }
+        $mailUnread205 = $mail205 -and ($mail205.Send.State -ne 'Measured' -or $mail205.Receive.State -ne 'Measured')
+        $emailVolume = if ($ctx.EmailTotal -gt 0 -and -not $mailUnread205) { ", $(Get-LoaCountPhrase -Count $ctx.EmailTotal -Singular 'email' -Plural 'emails') ($($ctx.EmailSend) sent, $($ctx.EmailReceive) received)" } else { "" }
 
         # RC2 (finding #71): the client-usage claims (UsesOutlookDesktop/EmailClientsStr/
         # EmailApp, read at lines 45-51 above) all come from the emailAppUsage report, which
