@@ -124,6 +124,14 @@ Describe 'Get-LoaMailboxNeed: why a mailbox may still be needed' {
         @($need.Reasons) | Should -Be @($Code)
     }
 
+    It 'does not take a tenant context without the Exchange connected flag for a read sweep' {
+        $t = script:New-F3Tenant; $t.Remove('ExoConnected')
+        @((Get-LoaMailboxNeed -Ctx (script:New-F3Ctx) -Tenant $t).Reasons) | Should -Be @('ExoUnread')
+        $c = script:New-F3Ctx @('SPE_F1', 'EXCHANGESTANDARD')
+        $rec = script:Invoke-265 -Ctx $c -Tenant $t
+        script:Assert-Held $rec
+    }
+
     It 'gives no reason for <Name>' -ForEach @(
         @{ Name = 'a mailbox one byte under 100 MB'; Set = { param($c) $c.Mailbox.'Storage Used (Byte)' = '104857599' } }
         @{ Name = 'a mailbox of exactly 100 MB'; Set = { param($c) $c.Mailbox.'Storage Used (Byte)' = '104857600' } }
@@ -198,7 +206,7 @@ Describe 'Card 265 holds the downgrade of a mailbox that may still be needed' {
         @{ Name = 'an unread size'; Set = { param($c) $c.Mailbox = $null; $c.MailboxSizeMB = $null }; Says = 'The stored mail size was not read.' }
         @{ Name = 'basic protocols'; Set = { param($c) $c.EmailApp = [pscustomobject]@{ 'SMTP App' = 'Yes' } }; Says = 'The account uses POP3, IMAP or SMTP.' }
         @{ Name = 'no email app report'; Tenant = @{ NoEmailAppReport = $true }; Says = 'The email app usage report was not available.' }
-        @{ Name = 'a service account name'; Set = { param($c) $c.UPN = 'noreply@test.invalid' }; Says = 'The account name points to a service account.' }
+        @{ Name = 'a service account name'; Set = { param($c) $c.UPN = 'noreply@test.invalid' }; Says = 'The account appears to be a service or device account.' }
     ) {
         $c = script:New-F3Ctx
         if ($Set) { & $Set $c }
@@ -263,6 +271,26 @@ Describe 'Card 265 keeps the mailbox on a standalone Exchange Online plan' {
         $rec.Metadata.ContainsKey('ExchangeDlpBlockedSkus') | Should -BeFalse
         $rec.Text | Should -BeLikeExactly '*Email stays on *(Plan 1): keep that license.*'
         $rec.Text | Should -Not -Match 'data loss prevention|if email is not needed|mailbox entitlement|stored content'
+        $rec.Text | Should -Not -BeLike "*$($script:manual)*"
+    }
+
+    It 'says the plan keeps the mailbox when only the DLP right is missing for a held guest' {
+        $guest = [Recommendation]::new(); $guest.Tag = 'GUEST_REVIEW'; $guest.Savings = 0
+        $guest.Metadata['ExchangeDlpBlockedSkus'] = [string[]]@('SPE_F1')
+        $rec = script:Invoke-265 -Ctx (script:New-F3Ctx @('SPE_F1', 'EXCHANGESTANDARD')) -Prior @{ GUEST_REVIEW = @($guest) }
+        $rec.Savings | Should -Be 0d
+        @($rec.Metadata['MailboxHeldSkus']) | Should -Be @('EXCHANGESTANDARD')
+        $rec.Text | Should -BeLikeExactly '*(Plan 1) keeps the mailbox, but no license that stays is shown to keep the Exchange data loss prevention right.*'
+        $rec.Text | Should -Not -Match 'No other license on this account is shown to keep the mailbox'
+        (script:Invoke-265 -Ctx (script:New-F3Ctx) -Prior @{ GUEST_REVIEW = @($guest) }).Text | Should -Match 'No other license on this account is shown to keep the mailbox'
+    }
+
+    It 'names the kept plan on the Cloud PC card too, and leaves the manual check off it' {
+        $c = script:New-F3Ctx @('SPE_F1', 'EXCHANGESTANDARD'); $c.HasCpcEnterprise = $true; $c.ForwardingTarget = 'colleague@test.invalid'
+        $rec = script:Invoke-265 $c
+        $rec.Text | Should -Match 'would break the Cloud PC assignment'
+        @($rec.Metadata['ReliedUponSkus']) | Should -Be @('EXCHANGESTANDARD')
+        $rec.Text | Should -BeLikeExactly '*Email stays on *(Plan 1): keep that license.'
         $rec.Text | Should -Not -BeLike "*$($script:manual)*"
     }
 

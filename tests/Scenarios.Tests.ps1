@@ -12704,6 +12704,7 @@ Describe 'Scenario evaluation -- 265-F3ToF1Downgrade' {
     BeforeAll {
         $script:scenario265 = $script:allScenarios | Where-Object { $_.Tag -eq 'F3_TO_F1' }
         $script:tenant = New-TestTenantContext
+        $script:tenant.ExoConnected = $true
     }
 
     It 'Does not fire for non-F3 user' {
@@ -26099,6 +26100,7 @@ Describe 'RC1 -- 265-F3ToF1Downgrade money-column consistency' {
     BeforeAll {
         $script:s265rc1 = $script:allScenarios | Where-Object { $_.Tag -eq 'F3_TO_F1' }
         $script:rc1Tenant265 = New-TestTenantContext
+        $script:rc1Tenant265.ExoConnected = $true
     }
 
     It 'Hedged SPTotal>0 branch books Savings=0 and explains the blocking evidence (ord 87)' {
@@ -35494,6 +35496,7 @@ Describe 'BF-026 -- 080 hands Business Standard to 145 instead of Frontline' {
 Describe 'BF-028 / BF-024 -- alias-resolved triggers and variant-aware targets' {
     BeforeAll {
         $script:aTenant = New-TestTenantContext
+        $script:aTenant265 = New-TestTenantContext; $script:aTenant265.ExoConnected = $true   # card 265 only: the other cards of this block keep the older default
         $script:a270 = $script:allScenarios | Where-Object { $_.Tag -eq 'STALE_ACTIVATION' }
         $script:a271 = $script:allScenarios | Where-Object { $_.Tag -eq 'NEVER_ACTIVATED' }
         $script:a265 = $script:allScenarios | Where-Object { $_.Tag -eq 'F3_TO_F1' }
@@ -35567,17 +35570,17 @@ Describe 'BF-028 / BF-024 -- alias-resolved triggers and variant-aware targets' 
             }
         }
         It 'Fires for Microsoft_365_F3_EEA_(no_Teams), which the 2-literal list missed' {
-            $res = Invoke-Scenarios -Scenarios @($script:a265) -Context (New-F3Ctx 'Microsoft_365_F3_EEA_(no_Teams)') -TenantContext $script:aTenant
+            $res = Invoke-Scenarios -Scenarios @($script:a265) -Context (New-F3Ctx 'Microsoft_365_F3_EEA_(no_Teams)') -TenantContext $script:aTenant265
             @($res | Where-Object { $_.Tag -eq 'F3_TO_F1' }).Count | Should -Be 1
         }
         It 'A no-Teams F3 holder is offered the no-Teams F1, never the with-Teams M365 F1' {
-            $res = Invoke-Scenarios -Scenarios @($script:a265) -Context (New-F3Ctx 'Microsoft_365_F3_EEA_(no_Teams)') -TenantContext $script:aTenant
+            $res = Invoke-Scenarios -Scenarios @($script:a265) -Context (New-F3Ctx 'Microsoft_365_F3_EEA_(no_Teams)') -TenantContext $script:aTenant265
             $rec = @($res | Where-Object { $_.Tag -eq 'F3_TO_F1' })[0]
             $expected = [math]::Round(((Get-SkuMonthlyPrice 'Microsoft_365_F3_EEA_(no_Teams)') - (Get-SkuMonthlyPrice 'Microsoft_365_F1_EEA_(no_Teams)')) * 12, 2)
             $rec.Savings | Should -Be $expected -Because 'pricing the swap against the with-Teams F1 would both misstate the delta and silently re-bundle Teams'
         }
         It 'REGRESSION: a with-Teams DESKLESSPACK holder still targets the with-Teams M365 F1' {
-            $res = Invoke-Scenarios -Scenarios @($script:a265) -Context (New-F3Ctx 'DESKLESSPACK') -TenantContext $script:aTenant
+            $res = Invoke-Scenarios -Scenarios @($script:a265) -Context (New-F3Ctx 'DESKLESSPACK') -TenantContext $script:aTenant265
             $rec = @($res | Where-Object { $_.Tag -eq 'F3_TO_F1' })[0]
             $rec | Should -Not -BeNullOrEmpty
             $rec.Savings | Should -Be ([math]::Round(((Get-SkuMonthlyPrice 'DESKLESSPACK') - (Get-SkuMonthlyPrice 'M365_F1')) * 12, 2))
@@ -37635,6 +37638,7 @@ Describe 'BF-048 -- organized meetings count as activity wherever a claim is mad
         $script:bf048s265 = $script:allScenarios | Where-Object { $_.Tag -eq 'F3_TO_F1' }
         $script:bf048s125 = $script:allScenarios | Where-Object { $_.Tag -eq 'GUEST_REVIEW' }
         $script:bf048Tenant = New-TestTenantContext
+        $script:bf048Tenant.ExoConnected = $true
     }
 
     # ---------- part 2: 100-CopilotAdoption ----------
@@ -38096,6 +38100,7 @@ Describe 'cubic #157 -- a guest Review verdict always states its cause' {
 Describe 'BF-020 -- E3 and F3 downgrades never quote a saving that breaks a Cloud PC' {
     BeforeAll {
         $script:b20Tenant = New-TestTenantContext
+        $script:b20Tenant265 = New-TestTenantContext; $script:b20Tenant265.ExoConnected = $true   # card 265 only: the other cards of this block keep the older default
         $script:b20s255 = $script:allScenarios | Where-Object { $_.Tag -eq 'E3_TO_E1' }
         $script:b20s265 = $script:allScenarios | Where-Object { $_.Tag -eq 'F3_TO_F1' }
         $script:b20s255 | Should -Not -BeNullOrEmpty
@@ -38168,7 +38173,7 @@ Describe 'BF-020 -- E3 and F3 downgrades never quote a saving that breaks a Clou
 
     Context '265-F3ToF1Downgrade -- the Windows 10/11 Enterprise leg' {
         It 'A Microsoft 365 F3 Cloud PC holder gets a savings-0 Review card naming the Windows entitlement' {
-            $res = @(Invoke-Scenarios -Scenarios @($script:b20s265) -Context (New-B20F3Ctx 'SPE_F1' $true) -TenantContext $script:b20Tenant)
+            $res = @(Invoke-Scenarios -Scenarios @($script:b20s265) -Context (New-B20F3Ctx 'SPE_F1' $true) -TenantContext $script:b20Tenant265)
             $recs = @($res | Where-Object { $_.Tag -eq 'F3_TO_F1' })
             $recs.Count | Should -Be 1
             $recs[0].Savings | Should -Be 0
@@ -38179,7 +38184,7 @@ Describe 'BF-020 -- E3 and F3 downgrades never quote a saving that breaks a Clou
         }
 
         It 'An Office 365 F3 Cloud PC holder is NOT blocked -- DESKLESSPACK carries no Windows entitlement' {
-            $res = @(Invoke-Scenarios -Scenarios @($script:b20s265) -Context (New-B20F3Ctx 'DESKLESSPACK' $true) -TenantContext $script:b20Tenant)
+            $res = @(Invoke-Scenarios -Scenarios @($script:b20s265) -Context (New-B20F3Ctx 'DESKLESSPACK' $true) -TenantContext $script:b20Tenant265)
             $rec = @($res | Where-Object { $_.Tag -eq 'F3_TO_F1' })[0]
             $rec | Should -Not -BeNullOrEmpty
             $rec.Savings | Should -BeGreaterThan 0
@@ -38187,7 +38192,7 @@ Describe 'BF-020 -- E3 and F3 downgrades never quote a saving that breaks a Clou
         }
 
         It 'REGRESSION pair: the same F3 fixture WITHOUT a Cloud PC still books the full delta' {
-            $res = @(Invoke-Scenarios -Scenarios @($script:b20s265) -Context (New-B20F3Ctx 'SPE_F1' $false) -TenantContext $script:b20Tenant)
+            $res = @(Invoke-Scenarios -Scenarios @($script:b20s265) -Context (New-B20F3Ctx 'SPE_F1' $false) -TenantContext $script:b20Tenant265)
             $rec = @($res | Where-Object { $_.Tag -eq 'F3_TO_F1' })[0]
             $rec | Should -Not -BeNullOrEmpty
             $rec.Savings | Should -Be ([math]::Round(((Get-SkuMonthlyPrice 'SPE_F1') - (Get-SkuMonthlyPrice 'M365_F1')) * 12, 2))
@@ -38416,6 +38421,7 @@ Describe '256-ExoOnlyDowngrade -- BF-029 mailbox-size wording, BF-021 Teams gate
 Describe 'PR #158 -- Cloud PC guards ask whether the prerequisites survive, and say only what they know' {
     BeforeAll {
         $script:p158Tenant = New-TestTenantContext
+        $script:p158Tenant265 = New-TestTenantContext; $script:p158Tenant265.ExoConnected = $true   # card 265 only: the other cards of this block keep the older default
         $script:p158s255 = $script:allScenarios | Where-Object { $_.Tag -eq 'E3_TO_E1' }
         $script:p158s256 = $script:allScenarios | Where-Object { $_.Tag -eq 'EXO_ONLY_DOWNGRADE' }
         $script:p158s265 = $script:allScenarios | Where-Object { $_.Tag -eq 'F3_TO_F1' }
@@ -38579,7 +38585,7 @@ Describe 'PR #158 -- Cloud PC guards ask whether the prerequisites survive, and 
     Context '265-F3ToF1Downgrade -- a ONE-leg survivor bar, because F1 keeps the other two' {
         It 'UNBLOCKS when a co-held standalone Windows SKU survives' {
             $ctx = New-P158F3Ctx @('SPE_F1', 'WIN10_VDA_E3')
-            $r = @(Invoke-Scenarios -Scenarios @($script:p158s265) -Context $ctx -TenantContext $script:p158Tenant |
+            $r = @(Invoke-Scenarios -Scenarios @($script:p158s265) -Context $ctx -TenantContext $script:p158Tenant265 |
                    Where-Object { $_.Tag -eq 'F3_TO_F1' })
             $r.Count | Should -Be 1
             $r[0].Savings | Should -BeGreaterThan 0
@@ -38598,7 +38604,7 @@ Describe 'PR #158 -- Cloud PC guards ask whether the prerequisites survive, and 
             # subscriptions (verified 2026-08-17). Drop SPB and this user is blocked from a
             # downgrade that strips nothing.
             $ctx = New-P158F3Ctx @('SPE_F1', 'SPB')
-            $r = @(Invoke-Scenarios -Scenarios @($script:p158s265) -Context $ctx -TenantContext $script:p158Tenant |
+            $r = @(Invoke-Scenarios -Scenarios @($script:p158s265) -Context $ctx -TenantContext $script:p158Tenant265 |
                    Where-Object { $_.Tag -eq 'F3_TO_F1' })
             $r.Count | Should -Be 1
             $r[0].Savings | Should -BeGreaterThan 0
@@ -38609,7 +38615,7 @@ Describe 'PR #158 -- Cloud PC guards ask whether the prerequisites survive, and 
             # Proves the bar here is Windows-SPECIFIC and not a copy of 255/256's three-leg
             # test: EMS satisfies two legs and changes nothing, because M365 F1 retains both.
             $ctx = New-P158F3Ctx @('SPE_F1', 'EMS')
-            $r = @(Invoke-Scenarios -Scenarios @($script:p158s265) -Context $ctx -TenantContext $script:p158Tenant |
+            $r = @(Invoke-Scenarios -Scenarios @($script:p158s265) -Context $ctx -TenantContext $script:p158Tenant265 |
                    Where-Object { $_.Tag -eq 'F3_TO_F1' })
             $r.Count | Should -Be 1
             $r[0].Savings | Should -Be 0
@@ -42780,6 +42786,7 @@ Describe '130 nets every earlier claim on its whole-stack figure, not only 120' 
 Describe 'Batch C1 -- BF-092: 255 and 265 name the target they actually priced' {
     BeforeAll {
         $script:c1Tenant = New-TestTenantContext
+        $script:c1Tenant265 = New-TestTenantContext; $script:c1Tenant265.ExoConnected = $true   # card 265 only: the other cards of this block keep the older default
         $script:c1s255 = $script:allScenarios | Where-Object { $_.Tag -eq 'E3_TO_E1' }
         $script:c1s265 = $script:allScenarios | Where-Object { $_.Tag -eq 'F3_TO_F1' }
         $script:c1s255 | Should -Not -BeNullOrEmpty
@@ -42908,7 +42915,7 @@ Describe 'Batch C1 -- BF-092: 255 and 265 name the target they actually priced' 
 
     Context '265 -- the main rec follows the resolved F1 target SKU' {
         It 'A no-Teams F3 holder is offered Microsoft 365 F1 EEA (no Teams) by name' {
-            $res = Invoke-Scenarios -Scenarios @($script:c1s265) -Context (New-C1F3Ctx 'Microsoft_365_F3_EEA_(no_Teams)') -TenantContext $script:c1Tenant
+            $res = Invoke-Scenarios -Scenarios @($script:c1s265) -Context (New-C1F3Ctx 'Microsoft_365_F3_EEA_(no_Teams)') -TenantContext $script:c1Tenant265
             $rec = @($res | Where-Object { $_.Tag -eq 'F3_TO_F1' })[0]
             $rec | Should -Not -BeNullOrEmpty
             $rec.Text | Should -Match 'Microsoft 365 F1 EEA \(no Teams\) provides calendar-only Exchange access'
@@ -42916,7 +42923,7 @@ Describe 'Batch C1 -- BF-092: 255 and 265 name the target they actually priced' 
             $rec.Savings | Should -Be ([math]::Round(((Get-SkuMonthlyPrice 'Microsoft_365_F3_EEA_(no_Teams)') - (Get-SkuMonthlyPrice 'Microsoft_365_F1_EEA_(no_Teams)')) * 12, 2))
         }
         It 'REGRESSION: the with-Teams DESKLESSPACK sentence is byte-stable' {
-            $res = Invoke-Scenarios -Scenarios @($script:c1s265) -Context (New-C1F3Ctx 'DESKLESSPACK') -TenantContext $script:c1Tenant
+            $res = Invoke-Scenarios -Scenarios @($script:c1s265) -Context (New-C1F3Ctx 'DESKLESSPACK') -TenantContext $script:c1Tenant265
             $rec = @($res | Where-Object { $_.Tag -eq 'F3_TO_F1' })[0]
             $rec.Text.Contains('Microsoft 365 F1 provides calendar-only Exchange access without email') | Should -BeTrue
             $rec.Savings | Should -Be ([math]::Round(((Get-SkuMonthlyPrice 'DESKLESSPACK') - (Get-SkuMonthlyPrice 'M365_F1')) * 12, 2))
@@ -42924,7 +42931,7 @@ Describe 'Batch C1 -- BF-092: 255 and 265 name the target they actually priced' 
         It 'Cloud PC block card names the no-Teams target' {
             $c = New-C1F3Ctx 'Microsoft_365_F3_EEA_(no_Teams)'
             $c.HasCpcEnterprise = $true
-            $res = Invoke-Scenarios -Scenarios @($script:c1s265) -Context $c -TenantContext $script:c1Tenant
+            $res = Invoke-Scenarios -Scenarios @($script:c1s265) -Context $c -TenantContext $script:c1Tenant265
             $rec = @($res | Where-Object { $_.Tag -eq 'F3_TO_F1' })[0]
             $rec.Savings | Should -Be 0
             # PR S6 REBASELINE: see the 255 twin -- same split, same fact.
@@ -53101,6 +53108,7 @@ Describe 'BF-166 -- 010 DISABLED_ACCOUNT hedges when MDO policy scope was never 
 Describe 'BF-163 -- a Frontline / Shared Use Cloud PC blocks the same swaps an Enterprise one does' {
     BeforeAll {
         $script:b163Tenant = New-TestTenantContext
+        $script:b163Tenant265 = New-TestTenantContext; $script:b163Tenant265.ExoConnected = $true   # card 265 only: the other cards of this block keep the older default
         $script:b163s050 = $script:allScenarios | Where-Object { $_.Tag -eq 'NO_ACTIVITY' }
         $script:b163s255 = $script:allScenarios | Where-Object { $_.Tag -eq 'E3_TO_E1' }
         $script:b163s256 = $script:allScenarios | Where-Object { $_.Tag -eq 'EXO_ONLY_DOWNGRADE' }
@@ -53316,7 +53324,7 @@ Describe 'BF-163 -- a Frontline / Shared Use Cloud PC blocks the same swaps an E
 
     Context '265-F3ToF1Downgrade -- the Windows leg only (its one-leg bar is unchanged)' {
         It 'THE MONEY: a Frontline Cloud PC beside Microsoft 365 F3 books no F1 delta' {
-            $rec = @(@(Invoke-Scenarios -Scenarios @($script:b163s265) -Context (New-B163F3Ctx @('SPE_F1', $script:b163Flex)) -TenantContext $script:b163Tenant) |
+            $rec = @(@(Invoke-Scenarios -Scenarios @($script:b163s265) -Context (New-B163F3Ctx @('SPE_F1', $script:b163Flex)) -TenantContext $script:b163Tenant265) |
                 Where-Object { $_.Tag -eq 'F3_TO_F1' })[0]
             $rec | Should -Not -BeNullOrEmpty
             $rec.Savings | Should -Be 0
@@ -53327,7 +53335,7 @@ Describe 'BF-163 -- a Frontline / Shared Use Cloud PC blocks the same swaps an E
         }
 
         It 'REGRESSION pair: the identical fixture without the Frontline SKU still books the full delta' {
-            $rec = @(@(Invoke-Scenarios -Scenarios @($script:b163s265) -Context (New-B163F3Ctx @('SPE_F1')) -TenantContext $script:b163Tenant) |
+            $rec = @(@(Invoke-Scenarios -Scenarios @($script:b163s265) -Context (New-B163F3Ctx @('SPE_F1')) -TenantContext $script:b163Tenant265) |
                 Where-Object { $_.Tag -eq 'F3_TO_F1' })[0]
             $rec.Savings | Should -BeGreaterThan 0
             $rec.Text | Should -Not -Match 'Cloud PC'
@@ -56635,6 +56643,7 @@ Describe 'Task S6 -- compliance + remainder compaction (110/232/255/256/265/271/
         $script:s6s255 = $script:allScenarios | Where-Object { $_.Tag -eq 'E3_TO_E1' }
         $script:s6s256 = $script:allScenarios | Where-Object { $_.Tag -eq 'EXO_ONLY_DOWNGRADE' }
         $script:s6s265 = $script:allScenarios | Where-Object { $_.Tag -eq 'F3_TO_F1' }
+        $script:s6t265 = New-TestTenantContext; $script:s6t265.ExoConnected = $true
         $script:s6s275 = $script:allScenarios | Where-Object { $_.Tag -eq 'EXO_SHELFWARE' }
         $script:s6s285 = $script:allScenarios | Where-Object { $_.Tag -eq 'PURVIEW_UNDERUTILIZED' }
         $script:s6s025 = $script:allScenarios | Where-Object { $_.Tag -eq 'NON_HUMAN_PREMIUM' }
@@ -56765,7 +56774,7 @@ Describe 'Task S6 -- compliance + remainder compaction (110/232/255/256/265/271/
             $ctx.CpcUsageHours = 3; $ctx.CpcDaysSinceSignIn = 40; $ctx.CpcStatus = 'provisioned'
             $ctx.TeamsTotal = 100
             Set-IdleMailboxFacts $ctx
-            $results = Invoke-Scenarios -Scenarios @($script:s6s265) -Context $ctx -TenantContext (New-TestTenantContext)
+            $results = Invoke-Scenarios -Scenarios @($script:s6s265) -Context $ctx -TenantContext $script:s6t265
             return $results | Where-Object { $_.Tag -eq 'F3_TO_F1' } | Select-Object -First 1
         }
 
@@ -57879,6 +57888,7 @@ Describe 'Assessment text -- the "Potential annual savings" label renders as a e
         $script:pasRendered = $script:atxRendered
         $script:pasEur      = [char]0x20AC
         $script:pasTenant   = New-TestTenantContext
+        $script:pasTenant.ExoConnected = $true
         $script:pasRepo     = Split-Path -Parent $PSScriptRoot
 
         # 030 and 040 share one SHARED_MBX_CANDIDATE conversion card (same tag, same text
@@ -63398,6 +63408,7 @@ Describe 'Signal-sweep Batch 2 -- money-safety same-figure guards (SIG-03/04/10/
         $script:sb2s125 = $script:allScenarios | Where-Object { $_.Tag -eq 'GUEST_REVIEW' }
         $script:sb2s160 = $script:allScenarios | Where-Object { $_.Tag -eq 'ROOM_EQUIPMENT' }
         $script:sb2s265 = $script:allScenarios | Where-Object { $_.Tag -eq 'F3_TO_F1' }
+        $script:sb2t265 = New-TestTenantContext; $script:sb2t265.ExoConnected = $true
         $script:sb2s215 = $script:allScenarios | Where-Object { $_.Tag -eq 'WINDOWS_WASTE' }
         $script:sb2s130 = $script:allScenarios | Where-Object { $_.Tag -eq 'LEGACY_SERVICE' }
 
@@ -63734,7 +63745,7 @@ Describe 'Signal-sweep Batch 2 -- money-safety same-figure guards (SIG-03/04/10/
             # note: this REPLACES the interim same-figure pin -- PR #222's F7 no-booking-
             # voice intent is kept and strengthened by the ruled state below.)
             $script:sb2f3.IsLitigationHold = $true
-            $r = @(Invoke-Scenarios -Scenarios @($script:sb2s265) -Context $script:sb2f3 -TenantContext (New-TestTenantContext) | Where-Object { $_.Tag -eq 'F3_TO_F1' })
+            $r = @(Invoke-Scenarios -Scenarios @($script:sb2s265) -Context $script:sb2f3 -TenantContext $script:sb2t265 | Where-Object { $_.Tag -eq 'F3_TO_F1' })
             $r.Count | Should -Be 1
             $r[0].Confidence | Should -Be 'Review'
             $r[0].Tier | Should -Be 2 -Because 'a Savings=0 rec at Tier 1 would book FULL AnnualCost via the OutputWriter override'
@@ -63763,6 +63774,7 @@ Describe 'Signal-sweep Batch 2 -- money-safety same-figure guards (SIG-03/04/10/
         ) {
             & $Set $script:sb2f3
             $t = New-TestTenantContext
+            $t.ExoConnected = $true
             if (-not $Exo) { $t.ExoConnected = $false }
             $r = @(Invoke-Scenarios -Scenarios @($script:sb2s265) -Context $script:sb2f3 -TenantContext $t | Where-Object { $_.Tag -eq 'F3_TO_F1' })
             $r.Count | Should -Be 1
@@ -63776,7 +63788,7 @@ Describe 'Signal-sweep Batch 2 -- money-safety same-figure guards (SIG-03/04/10/
         }
 
         It 'CONTROL: a verified-clean mailbox keeps Medium with no retention callout' {
-            $r = @(Invoke-Scenarios -Scenarios @($script:sb2s265) -Context $script:sb2f3 -TenantContext (New-TestTenantContext) | Where-Object { $_.Tag -eq 'F3_TO_F1' })
+            $r = @(Invoke-Scenarios -Scenarios @($script:sb2s265) -Context $script:sb2f3 -TenantContext $script:sb2t265 | Where-Object { $_.Tag -eq 'F3_TO_F1' })
             $r.Count | Should -Be 1
             $r[0].Confidence | Should -Be 'Medium'
             $r[0].Text | Should -Not -Match 'CAUTION:'
@@ -63791,7 +63803,7 @@ Describe 'Signal-sweep Batch 2 -- money-safety same-figure guards (SIG-03/04/10/
             # PR #222 F7 kept: a zeroed card never speaks in the booking voice.
             $script:sb2f3.IsLitigationHold = $true
             $script:sb2f3.SPTotal = 25
-            $r = @(Invoke-Scenarios -Scenarios @($script:sb2s265) -Context $script:sb2f3 -TenantContext (New-TestTenantContext) | Where-Object { $_.Tag -eq 'F3_TO_F1' })
+            $r = @(Invoke-Scenarios -Scenarios @($script:sb2s265) -Context $script:sb2f3 -TenantContext $script:sb2t265 | Where-Object { $_.Tag -eq 'F3_TO_F1' })
             $r.Count | Should -Be 1
             $r[0].Savings | Should -Be 0
             $r[0].Confidence | Should -Be 'Review'
@@ -63805,7 +63817,7 @@ Describe 'Signal-sweep Batch 2 -- money-safety same-figure guards (SIG-03/04/10/
             # PR #222 F7's positive half lives here now: the collab-zeroed card keeps the
             # conditional "would reduce spend by" form and never the booking voice.
             $script:sb2f3.SPTotal = 25
-            $r = @(Invoke-Scenarios -Scenarios @($script:sb2s265) -Context $script:sb2f3 -TenantContext (New-TestTenantContext) | Where-Object { $_.Tag -eq 'F3_TO_F1' })
+            $r = @(Invoke-Scenarios -Scenarios @($script:sb2s265) -Context $script:sb2f3 -TenantContext $script:sb2t265 | Where-Object { $_.Tag -eq 'F3_TO_F1' })
             $r.Count | Should -Be 1
             $r[0].Savings | Should -Be 0
             $r[0].Text | Should -Not -Match 'Potential annual savings:'
@@ -63820,7 +63832,7 @@ Describe 'Signal-sweep Batch 2 -- money-safety same-figure guards (SIG-03/04/10/
             $script:sb2f3.Mailbox = $null
             foreach ($missing in @(@('MailboxUsage'), @())) {
                 $script:sb2f3.MissingDataSources = [string[]]$missing
-                $r = @(Invoke-Scenarios -Scenarios @($script:sb2s265) -Context $script:sb2f3 -TenantContext (New-TestTenantContext) | Where-Object { $_.Tag -eq 'F3_TO_F1' })
+                $r = @(Invoke-Scenarios -Scenarios @($script:sb2s265) -Context $script:sb2f3 -TenantContext $script:sb2t265 | Where-Object { $_.Tag -eq 'F3_TO_F1' })
                 $r.Count | Should -Be 1
                 $r[0].Text.Contains('The stored mail size was not read.') | Should -BeTrue -Because $r[0].Text
                 $r[0].Confidence | Should -Be 'Review'

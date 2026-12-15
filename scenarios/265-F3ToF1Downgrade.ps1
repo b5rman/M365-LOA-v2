@@ -121,7 +121,7 @@
             $legacyBooked265 = $priorResults.ContainsKey('LEGACY_SERVICE') -and
                 @($priorResults['LEGACY_SERVICE'] | Where-Object { $_.Savings -gt 0 }).Count -gt 0
             $mailbox265 = $null
-            if (-not $legacyBooked265 -and $ctx.MailboxType -eq 'UserMailbox' -and (Test-ExoDataVerified -Tenant $tenant -Ctx $ctx)) {
+            if (-not $legacyBooked265 -and $ctx.MailboxType -eq 'UserMailbox' -and $need265.Reasons -notcontains 'ExoUnread') {
                 # Asked of the one license, so a switched-off mailbox plan on it does not count.
                 $mailbox265 = @('EXCHANGESTANDARD', 'EXCHANGEENTERPRISE') | Where-Object {
                     $_ -in $ctx.SkuList -and $_ -notin $claimed265 -and
@@ -213,13 +213,16 @@
                 SizeUnread      = 'The stored mail size was not read.'
                 BasicProtocols  = 'The account uses POP3, IMAP or SMTP.'
                 ProtocolsUnread = 'The email app usage report was not available.'
-                ServiceAccount  = 'The account name points to a service account.'
+                ServiceAccount  = 'The account appears to be a service or device account.'
             }
             $reasonText265 = -join @($need265.Reasons | ForEach-Object { " $($why265[$_])" })
             if ($dlpHeldGuest265) { $reasonText265 += " This account's guest review is held over the Exchange data loss prevention right." }
             $cpcClause265 = if ($f3CpcBlocks) { " $cpcProductName265 on this account also depends on $f3Name for its Windows 10/11 Enterprise entitlement." } else { '' }
+            # A plan that keeps the mailbox is found but not relied on only for the guest: no license that stays carries the DLP right.
+            $keeper265 = if ($mailbox265) { " $(Resolve-SkuFriendlyName $mailbox265) keeps the mailbox, but no license that stays is shown to keep the Exchange data loss prevention right." }
+                         else { ' No other license on this account is shown to keep the mailbox.' }
             $rec = [Recommendation]::new()
-            $rec.Text = "Holds $f3Name ($([char]0x20AC)$($f3Price.ToString('N2', [cultureinfo]::InvariantCulture))/mo) but $activity265 The mailbox may still be needed.$reasonText265 No other license on this account is shown to keep the mailbox. $f1Name provides no mailbox entitlement. Moving to it is not proposed and no saving is booked.$cpcClause265$stayHoldNote265$manualNote265"
+            $rec.Text = "Holds $f3Name ($([char]0x20AC)$($f3Price.ToString('N2', [cultureinfo]::InvariantCulture))/mo) but $activity265 The mailbox may still be needed.$reasonText265$keeper265 $f1Name provides no mailbox entitlement. Moving to it is not proposed and no saving is booked.$cpcClause265$stayHoldNote265$manualNote265"
             $rec.Savings = 0; $rec.Confidence = 'Review'; $rec.Tier = 2
             $rec.Metadata['RemediationIneligible'] = $true
             if ($dlpHeldGuest265) { $rec.Metadata['ExchangeDlpBlockedSkus'] = [string[]]@($userF3) }
@@ -287,7 +290,7 @@
         # SIG-11 (signal sweep 2026-08-28): this card proposes a swap to a CALENDAR-ONLY target -- it removes the mailbox
         # entitlement. Since the owner decision of 2026-12-14 an unread sweep, an archive, stored mail above 100 MB and an
         # unread size are reasons of their own (Get-LoaMailboxNeed, above): without a plan that keeps the mailbox the card
-        # was already held there. Here the mailbox is measured and unused, or stays on a relied license.
+        # was already held there. Here the mailbox is measured and unused, stays on a relied license, or does not exist.
         # A CONFIRMED litigation hold still zeroes (escalation ruling 3, 2026-08-29; $holdBlocks265 below): the hold requires
         # the mailbox entitlement F1 does not carry, so the swap is blocked until the hold is released. Like the
         # contradicting-evidence zero (RC1 ord 87) it speaks in the conditional voice, never the booking voice at 0
@@ -306,16 +309,7 @@
         # load-bearing as it would be for a removal. Plain capital-initial sentence after
         # the period-terminated callout (the callout-join rule): the suffix ejects into
         # its styled block and this sentence renders as its own bullet. Gated on the
-        # suffix actually rendering -- the archive/content NOTEs below are already worded
-        # for this card ("before downgrading" / "before the mailbox entitlement is
-        # removed") and need no verb correction, so the corrective must never render on
-        # their account: it may not follow the FINAL $f1RiskDemote (which those legs set)
-        # and may not render unconditionally -- the content-only and clean-control
-        # -NotMatch tests pin that direction (mutation-verified: an `if ($true)` gate
-        # fails both). At THIS position a pre-leg $f1RiskDemote read would be equivalent
-        # (Demote true iff Suffix non-empty in every Get-HoldDisclosure path); the
-        # suffix-non-empty form is used because it names the actual reason the sentence
-        # exists.
+        # suffix actually rendering, never unconditionally.
         # Where the mailbox stays on a relied license (above), no note may speak of removing its entitlement or content.
         if (-not $mailboxStays265 -and -not [string]::IsNullOrWhiteSpace($f1HoldInfo.Suffix)) {
             $f1RiskNote += " The action considered here is a plan downgrade rather than a license removal, but $f1Name carries no Exchange mailbox entitlement, so resolve the mailbox and hold question before switching plans."

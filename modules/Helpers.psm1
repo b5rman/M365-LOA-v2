@@ -11695,7 +11695,8 @@ function Get-LoaMailboxNeed {
         $counts = @(foreach ($column in 'Send Count', 'Receive Count', 'Read Count') { ConvertTo-LoaWholeNumber $Ctx.Email.$column })
         $emailZero = @($counts | Where-Object { $_ -eq 0 }).Count -eq 3
     }
-    $exoRead = Test-ExoDataVerified -Tenant $Tenant -Ctx $Ctx
+    # A tenant context that does not say Exchange Online was connected has not read it (the shared helper's older default is the other way).
+    $exoRead = $Tenant.ContainsKey('ExoConnected') -and (Test-ExoDataVerified -Tenant $Tenant -Ctx $Ctx)
     $forwarding = -not [string]::IsNullOrWhiteSpace([string]$Ctx.ForwardingTarget)
     $archive = Test-LoaArchiveInUse -Ctx $Ctx
     if ($exoRead -and -not $forwarding -and -not $archive -and -not $Ctx.Mailbox -and -not "$($Ctx.MailboxType)".Trim() -and
