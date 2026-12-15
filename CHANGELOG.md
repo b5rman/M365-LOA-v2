@@ -1,12 +1,12 @@
 # Changelog
 
-Current: **v0.9.240**
+Current: **v0.9.241**
 
 Newest first. Every entry records what changed for the assessments a customer sees and the
 Pester test count the change was gated on. The current release is summarised in
 [README.md](README.md#version); everything else lives here.
 
-### Unreleased -- The Office E3 to E1 downgrade is booked only when stored OneDrive data is shown to fit; a licensed account without the license right to keep its mailbox or OneDrive data gets a warning; changes that would take away an account's only Exchange data loss prevention right are held back for review; the background-sync card counts SharePoint shares and page visits as activity, and two cards stand down beside a duplicate-license removal; the two premium DLP reviews say when a policy runs in simulation mode; the F3 to F1 downgrade is held where the mailbox may still be needed
+### v0.9.241 -- The Office E3 to E1 downgrade is booked only when stored OneDrive data is shown to fit; a licensed account without the license right to keep its mailbox or OneDrive data gets a warning; changes that would take away an account's only Exchange data loss prevention right are held back for review; the background-sync card counts SharePoint shares and page visits as activity, and two cards stand down beside a duplicate-license removal; the two premium DLP reviews say when a policy runs in simulation mode; the F3 to F1 downgrade is held where the mailbox may still be needed
 
 - Amounts are EUR per year, retail excluding VAT, on synthetic data. No new permission. Only the Exchange data loss prevention check reads more than before (see its entry below).
 
@@ -161,6 +161,8 @@ Pester test count the change was gated on. The current release is summarised in
 - The summary line now reads "no email or OneDrive activity" (before: "empty mailbox"). The remediation prerequisite and step say the mailbox must no longer be required or stay on another license.
 
 - **Verified (card 265 mailbox hold).** Tests: the test suite in CI on this change, 20,002 passed, 0 failed, 2 skipped of 20,004 across 113 containers (the master run before it: 19,906 across 112). The analyzer check passed. The seat sweep against 5b406c2 over 515,632 synthetic cases passed: 6,108 differ, no row higher and 3,096 rows lower (-222,884.64 EUR across the synthetic cases), with no error or warning line. The sweep does not run the summaries or the remediation plan, so the direct tests cover the summary line and the remediation text; the new tests are in tests/F3MailboxHold.Tests.ps1 (98 tests). The 22 mutants written for the final lines of the rule were re-run on this code and all caught by the tests. Not tried against a live tenant.
+
+- **Verified at release scale.** Tests: 20,002 passed, 0 failed, 2 skipped of 20,004 across 113 containers, run in CI on the release code; the analyzer reports 120 files, 0 errors. The seat sweep over 515,632 synthetic cases, run against the previous release (v0.9.240), gave PASS with 0 scenario errors; 155,678 cases differ. 788 totals are higher (EUR 73,995.60 in all), all on accounts that sync OneDrive and use SharePoint: the EUR 0 background-sync card they carried is gone, so the other assessments now apply to them. 20,674 totals are lower (EUR 6,831,723.36 in all). The compliance cost total and the licence cost total are unchanged, and no total is above the account's licence cost. 252 pairs of removal-claim cards appear that were not on v0.9.240; in none do the two cards name the same licence, and none goes above the account's licence cost. The licence ledger finds 868 cases against 1,772 on v0.9.240, none new, and no card names a licence the account does not hold. The sweep does not run the summaries, the remediation plan or the reports, and it never builds an account's context from the usage report, so those are covered by the direct tests, not by the sweep. Known: a guest whose mailbox type was not established and who has never signed in, is dormant or is disabled can still have a Teams Rooms licence put forward (the same as on v0.9.240); inbox rules that forward mail are not read, so an account that looks dead but has such a rule can still be booked; and a Plan 2 whose archive is switched on organisation-wide with auto-expansion is held at EUR 0 for the F3 to F1 downgrade, because the collector does not read that setting.
 
 ### v0.9.240 -- PowerShell 7.7 is required to run the LOA, and older versions stop with a message; an Exchange-only move is not booked over stored OneDrive data that no license that stays is shown to hold
 
