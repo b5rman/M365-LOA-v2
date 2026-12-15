@@ -172,7 +172,7 @@
         # Audit finding 29 (owner, 2026-12-15): the conversion takes the mailbox away, so both arms book it only where the email
         # report shows a measured 0 for sends AND for reads. One send or one read holds it, and so does a count the report does
         # not give: UserContext's counters read that as 0. Received mail does not hold it, since a forward receives mail by
-        # nature. The report does not say who or what sent a message (it may be the forward), and the card says so.
+        # nature, and neither does an unread receive count: the card then states no mail total. The report does not say who or what sent a message (it may be the forward), and the card says so.
         $mail135 = Get-LoaMailCountReading -Ctx $ctx
         $mailHeld135 = -not $mail135.InteractionClear
         $mailRowAbsent135 = $mail135.Send.State -eq 'RowAbsent'

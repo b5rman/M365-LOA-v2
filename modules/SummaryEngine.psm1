@@ -501,7 +501,7 @@ function Get-LoaTierDisplayTable {
         (& $def 2 'Power BI PPU Activity Review' 'Power BI PPU Right-Sizing (unused, or no Premium Per User workspace used)' 'Power BI PPU right-sizing (unused / no PPU work)' @('PBI_PPU_SHELFWARE', 'PBI_PPU_TO_PRO'))
         (& $def 2 'Power BI Review' 'Power BI PPU Standalone to Add-On (Pro from suite)' 'PBI PPU Standalone -> Add-On (Pro from suite)' @('PBI_OVERLAP'))
         (& $def 2 'Admin Review' 'Admin Review (admin account on paid productivity SKU)' 'Admin review (admin on paid productivity SKU)' @('ADMIN_REVIEW'))
-        (& $def 2 'Forwarding Mailbox' 'Forwarding Mailbox (mailbox forwarding, low mail or no sign-in)' 'Forwarding mailbox' @('FORWARDING_MAILBOX'))
+        (& $def 2 'Forwarding Mailbox' 'Forwarding Mailbox (mailbox forwarding, low mail or no recent sign-in)' 'Forwarding mailbox' @('FORWARDING_MAILBOX'))
         (& $def 2 'Non-Human Add-On' 'Non-Human Add-On (Copilot/Visio/PBI/Project on shared/room)' 'Non-human add-on (Copilot/Visio/PBI/Project)' @('NON_HUMAN_ADDON'))
         (& $def 2 'Stale Sign-In' 'Stale Sign-In (workload activity but no recent sign-in)' 'Stale Sign-In (workload activity, no recent SI)' @('STALE_SIGNIN'))
         # 100's cards are all Tier 2: the reclaim card (the whole Copilot licence) and the watchlist card, which books 0
@@ -2710,7 +2710,7 @@ function Export-OptimizationSummaryText {
     [void]$sb.AppendLine("  Over-licensed archive        : $overLicensedArchive <- Exchange Online Archiving add-on unused (small mailbox, no archive)")
     [void]$sb.AppendLine("  Intune shelfware (0 devices) : $intuneShelfware <- Intune/EMS entitlement but zero enrolled devices in Intune")
     [void]$sb.AppendLine("  MDM/MAM waste (web-only)     : $mdmMamWaste <- Intune/EMS entitlement on web-only users (no devices to manage)")
-    [void]$sb.AppendLine("  Mailbox forwarding review     : $forwardingReview <- mailbox that forwards its mail, with low mail activity or no sign-in; check whether it is still needed")
+    [void]$sb.AppendLine("  Mailbox forwarding review     : $forwardingReview <- mailbox that forwards its mail, with low mail activity or no recent sign-in; check whether it is still needed")
     [void]$sb.AppendLine("")
 
     # ── ACCOUNT & ROLE FLAGS ──
@@ -3100,7 +3100,7 @@ function Export-OptimizationSummaryText {
     [void]$sb.AppendLine("    Inactive Mailbox that retains all content for eDiscovery.")
     [void]$sb.AppendLine("    Disabled accounts with only free SKUs (EUR 0 cost) are flagged for hygiene, not waste.")
     [void]$sb.AppendLine("  - Mailbox Forwarding Review: mailboxes with auto-forwarding configured (ForwardingAddress")
-    [void]$sb.AppendLine("    or ForwardingSmtpAddress) that show low mail activity or no sign-in. Check whether the")
+    [void]$sb.AppendLine("    or ForwardingSmtpAddress) with low mail activity or no recent sign-in. Check whether the")
     [void]$sb.AppendLine("    mailbox is still needed. A saving is counted only where the email activity report shows")
     [void]$sb.AppendLine("    nothing sent and nothing read; savings on the account may come from another assessment.")
     [void]$sb.AppendLine("  - Business 300-Seat Limit: Business-family SKUs (Business Basic/Standard/Premium)")

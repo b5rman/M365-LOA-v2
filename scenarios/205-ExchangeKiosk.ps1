@@ -319,7 +319,7 @@
         }
 
         # Audit finding 29: on a forwarding mailbox whose send or receive count was not read, no volume is quoted (0 is the counter's
-        # word for "not read"). 135 holds its conversion there, which is what lets this card speak.
+        # word for "not read"). This card speaks there once 135 holds its conversion, which an unread send count does.
         $mail205 = if ($ctx.ForwardingTarget) { Get-LoaMailCountReading -Ctx $ctx } else { $null }
         $mailUnread205 = $mail205 -and ($mail205.Send.State -ne 'Measured' -or $mail205.Receive.State -ne 'Measured')
         $emailVolume = if ($ctx.EmailTotal -gt 0 -and -not $mailUnread205) { ", $(Get-LoaCountPhrase -Count $ctx.EmailTotal -Singular 'email' -Plural 'emails') ($($ctx.EmailSend) sent, $($ctx.EmailReceive) received)" } else { "" }

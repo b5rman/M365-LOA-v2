@@ -1258,7 +1258,7 @@
         exLegacyStaleDevice = @('exchangeRows','emailOnly','legacyPop','staleDevice')
         # 2026-10-03 (round 2): a MEMBER legacy-protocol mailbox that forwards externally -- the
         # grid's only forward sat on a guest shape, where 125 claims first -- so 135's forward-only
-        # card meets 130's replacement here (since the follow-up it books the remainder).
+        # card meets 130's replacement here. It sends mail, so 135 is held (audit finding 29); its Inbound twin books the remainder.
         exLegacyForward = @('exchangeRows','emailOnly','legacyPop','b2bFwd','fwdSends')
         # 2026-10-03, the follow-up: the human-use signals and their controls on a POP3-only
         # account, and the dormant forward that reaches 135's dormant branch.
@@ -1275,7 +1275,7 @@
         exLegacyForwardWeb = @('exchangeRows','webOnly','webWord','legacyPop','b2bFwd','fwdInbound')
         exForwardWeb = @('exchangeRows','webOnly','webWord','b2bFwd','fwdInbound')
         # The production twin on an Exchange-only licence, whose apps report can name only Outlook on
-        # the web: OWA is email, so 135 books its reclaim here (the control for exForwardWeb).
+        # the web: OWA is email, so it is no reason to hold 135 (the control for exForwardWeb). It sends mail; its Inbound twin books.
         exForwardWebOutlook = @('exchangeRows','webOnly','webOutlookOnly','b2bFwd','fwdAppSends')
         exForwardCpcHours = @('exchangeRows','emailOnly','b2bFwd','cpcHours','fwdInbound')
         exForwardMobile = @('exchangeRows','mobileOnly','b2bFwd','fwdAppSends')

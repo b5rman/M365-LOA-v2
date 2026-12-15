@@ -235,6 +235,7 @@ Describe 'Finding 29 conversion decision' {
         $card = @(Invoke-FmeScenario '135-ForwardingMailbox.ps1' (New-FmeSeat -Arm dormant))
         Assert-FmeMoney $card[0].Savings 42 'card 135 alone'
     }
+    # The approved plan of 2026-12-15: measured zeros for sends and reads decide, whatever is known of the received mail.
     It 'an unread receive count does not hold the conversion, and no total is quoted' {
         $card = (Invoke-FmeSet (New-FmeSeat -Mail @{ Send = 0; Receive = ''; Read = 0 })).Card[0]
         Assert-FmeMoney $card.Savings 42 'sends and reads are measured zeros'

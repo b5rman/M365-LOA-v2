@@ -705,7 +705,7 @@ $_autoTileDesc = @{
     'EXO Right-Sizing'                 = 'Plan 2 user under 50 GB'
     'F3 to F1 Review'                  = 'F3, no email or OneDrive activity'
     'Frontline Downgrade'              = 'E1/Basic web+mobile only, F3/F1 viable'
-    'Forwarding Mailbox'               = 'Mailbox forwards its mail, low mail or no sign-in'
+    'Forwarding Mailbox'               = 'Mailbox forwards mail, low mail or no recent sign-in'
     'Frankenstein Suite'               = 'F-series + add-ons exceed E3 cost'
     'Intune Shelfware'                 = 'Intune assigned, no enrolled devices'
     # BF-025: 226-IntuneDeviceStale used to book under 'Intune Shelfware' above, whose

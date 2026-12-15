@@ -489,7 +489,7 @@ BeforeAll {
         foreach ($variant in @(@{ Prefix = 'fwd'; Hold = $false }, @{ Prefix = 'fb'; Hold = $true })) {
             $c = New-CwCtx @('SPE_E3')
             $c.ForwardingTarget = 'ext@partner.example'; $c.ForwardingIsExternal = $true; $c.DeliverAndForward = $false
-            $c.EmailIntensity = 'Low'; $c.EmailTotal = $shape.Total; $c.EmailReceive = $shape.Total
+            $c.EmailIntensity = 'Low'; $c.EmailTotal = $shape.Total; $c.EmailSend = $shape.Sent; $c.EmailReceive = $shape.Total - $shape.Sent; $c.EmailRead = $shape.Read
             if ($variant.Hold) { $c.IsLitigationHold = $true; $c.MailboxSizeMB = 2000 }
             if ($shape.Row) { $c.Email = [PSCustomObject]@{ 'Send Count' = "$($shape.Sent)"; 'Receive Count' = "$($shape.Total - $shape.Sent)"; 'Read Count' = "$($shape.Read)" } } else { $c.MissingDataSources = [string[]]@('EmailActivity') }
             New-CwCase "$($variant.Prefix)-$($shape.K)" '135-ForwardingMailbox.ps1' $c (New-CwTenant)
