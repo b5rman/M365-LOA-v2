@@ -105,7 +105,7 @@
         if ($tsCost -le 0) {
             $rec = [Recommendation]::new()
             $rec.Tag = 'TEAMS_STANDALONE_SHELFWARE'
-            $rec.Text = "Holds $tsName with 0 Teams activity, but a savings figure is unavailable because $tsName is not in the current price list.$tsDeviceCaveat$($phoneGate091.Note)"
+            $rec.Text = "Holds $tsName with 0 Teams activity, but a savings figure is unavailable because $tsName is not in the current price list.$tsDeviceCaveat"
             $rec.Savings = 0; $rec.Confidence = 'Review'; $rec.Tier = 2
             return $rec
         }

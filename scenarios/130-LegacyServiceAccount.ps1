@@ -738,7 +738,7 @@
         # method, is what's "legacy" here. SMTP AUTH's own Basic-Auth retirement is on a
         # separate, still-in-progress Microsoft timeline, so no retirement date is claimed for
         # it -- OAuth-based SMTP AUTH remains a real, current channel regardless.
-        $rec.Text = "$lsaLead130 $targetNote$($lsaDlpGate130.Note)$lsaClaimNote130$lsaTargetClaimNote130$lsaGuestNote130$lsaStackNote$lsaWorkloadNote$lsaForwardNote130$($phoneGate130.Note)$lsaLegacyNote130$lsaCompNote"
+        $rec.Text = "$lsaLead130 $targetNote$($lsaDlpGate130.Note)$lsaClaimNote130$lsaTargetClaimNote130$lsaGuestNote130$lsaStackNote$lsaWorkloadNote$lsaForwardNote130$(if (-not $lsaDlpGate130.Blocked) { $phoneGate130.Note })$lsaLegacyNote130$lsaCompNote"
         # NOTE: zero MUST be [decimal] -- a bare int 0 lets the .NET binder pick
         # Math.Max(int, int) and silently truncate the decimal result to a whole euro.
         $rec.Savings = [math]::Max([decimal]0, $lsaSavings); $rec.Confidence = $lsaConfidence; $rec.Tier = 2

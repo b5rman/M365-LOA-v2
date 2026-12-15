@@ -395,8 +395,9 @@
         } else {
             " Right-size candidates, if desktop apps are not needed: $naE1Label or $naBasicLabel -- the two differ in price and family, so compare both against current cost.$verifyClause$naCoHeldNote"
         }
-        # A proven zero keeps the candidates this card names, with the same request to check the numbers first as on the cards that book.
-        $naPhoneQuiet = $naPhoneGate.State -eq 'Quiet' -and -not $naDlpGate.Blocked -and -not $naPriorTarget
+        # A proven zero keeps the candidates, with the same request to check the numbers first as on the cards that book. Also where
+        # another card names the target: not every one of those reads the telephone evidence (080 does not).
+        $naPhoneQuiet = $naPhoneGate.State -eq 'Quiet' -and -not $naDlpGate.Blocked
         if ($naPhoneQuiet) { $closingText += $naPhoneGate.Note }
 
         $rec = [Recommendation]::new()

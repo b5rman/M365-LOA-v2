@@ -438,16 +438,28 @@ Describe 'Each card asks the gate on every arm (audit finding 32)' {
         ([regex]::Matches($card.Text, [regex]::Escape($script:tpSentence))).Count | Should -Be 1
     }
 
-    It '271 leaves the request to the card that names the target, where one does, and to the hold where Exchange DLP blocks it' {
-        $seat = New-TpSeat -Skus 'SPE_E5'
+    It '271 asks too where another card names the target: that card may not read the telephone evidence' {
         $prior = New-TpPrior -Tag 'E3_TO_E1' -Savings 100 -Flagged 'SPE_E5'
-        $beside = (Invoke-TpCard -Number '271' -Seat $seat -Prior @{ E3_TO_E1 = $prior })[0]
-        $beside.Text | Should -Match 'is assessed separately on this user'
-        $beside.Text.Contains($script:tpSentence) | Should -BeFalse
+        $card = (Invoke-TpCard -Number '271' -Seat (New-TpSeat -Skus 'SPE_E5') -Prior @{ E3_TO_E1 = $prior })[0]
+        $card.Text | Should -Match 'is assessed separately on this user'
+        $card.Text.Contains($script:tpSentence) | Should -BeTrue
+        $card.Confidence | Should -Be 'Review'
+    }
+
+    It '<Card> on <Name>, proven zero beside an open Exchange DLP check: holds the change and does not ask to verify before switching' -ForEach @(
+        @{ Card = '256'; Name = 'E5'; Skus = @('SPE_E5') }
+        @{ Card = '256'; Name = 'an E5-class suite without a price'; Skus = @('M365EDU_A5_FACULTY') }
+        @{ Card = '256'; Name = 'E5 beside a Cloud PC'; Skus = @('SPE_E5', 'CPC_E_2C_4GB_64GB') }
+        @{ Card = '130'; Name = 'E5 on POP3'; Skus = @('SPE_E5'); Pop3 = $true }
+        @{ Card = '135'; Name = 'E5, forward-only'; Skus = @('SPE_E5'); Forward = $true }
+        @{ Card = '271'; Name = 'E5'; Skus = @('SPE_E5') }
+    ) {
+        $seat = New-TpSeat -Skus $Skus -Pop3:([bool]$Pop3) -Forward:([bool]$Forward)
         $seat.Tenant.ComplianceData = @{ Loaded = $false; DlpReadState = 'Failed' }
-        $held = (Invoke-TpCard -Number '271' -Seat $seat)[0]
-        $held.Text | Should -Match 'neither carries the Exchange data loss prevention right'
-        $held.Text.Contains($script:tpSentence) | Should -BeFalse
+        $card = (Invoke-TpCard -Number $Card -Seat $seat)[0]
+        $card.Savings | Should -Be 0
+        $card.Text | Should -Match 'Verify the remaining Exchange DLP licence'
+        $card.Text.Contains($script:tpSentence) | Should -BeFalse
     }
 
     It '135 on a dormant forwarding E5, log <Log>: books <Amount> and asks to verify the number = <Asks>' -ForEach @(

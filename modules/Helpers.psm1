@@ -5582,7 +5582,7 @@ function Get-LoaTeamsPhoneGate {
     $lost = if (-not $remains['TEAMS1'] -and -not $remains['MCOEV']) { 'Teams or Phone System' } elseif (-not $remains['TEAMS1']) { 'Teams' } else { 'Phone System' }
     $after = "After this change no license on the account is shown to keep $lost, which the telephone service needs."
     $verify = 'Verify the telephone service of this account first.'
-    $suiteFact = "$(Format-LicenseNameList -Skus $builtIn) $(if ($builtIn.Count -eq 1) { 'includes' } else { 'include' }) Phone System"
+    $suiteFact = if ($builtIn.Count -eq 0) { '' } else { "$(Format-LicenseNameList -Skus $builtIn) $(if ($builtIn.Count -eq 1) { 'includes' } else { 'include' }) Phone System" }
     if ($builtIn.Count -gt 0 -and $calls) {
         $answer.State = 'Calls'; $answer.Blocked = $true
         $answer.Note = " Telephone calls were recorded for this account, and $suiteFact. $after $verify"
