@@ -339,6 +339,7 @@ Describe 'Card 265 keeps the mailbox on a standalone Exchange Online plan' {
         $c = script:New-F3Ctx @('SPE_F1', 'EXCHANGEENTERPRISE'); $c.HasArchiveMailbox = $true; $c.ArchiveStatus = 'Active'
         $c.AutoExpandingArchive = $true
         $c.ArchiveSizeMB | Should -BeNullOrEmpty
+        Test-LoaPlanHoldsMailbox -Ctx $c -Tenant (script:New-F3Tenant) -Sku 'EXCHANGEENTERPRISE' | Should -BeTrue
         $rec = script:Invoke-265 $c
         $rec.Savings | Should -Be 76.32d
         @($rec.Metadata['ReliedUponSkus']) | Should -Be @('EXCHANGEENTERPRISE')
@@ -350,17 +351,62 @@ Describe 'Card 265 keeps the mailbox on a standalone Exchange Online plan' {
     # The controls: the same archive is held where no plan that stays can carry it, so the hold the ruling lifts is the
     # one that fires here.
     It 'still holds the same auto-expanding archive when <Name>' -ForEach @(
-        @{ Name = 'no standalone plan stays'; Skus = @('SPE_F1'); ArchivePlanOff = $false }
-        @{ Name = 'only Plan 1 stays, which cannot carry an auto-expanding archive'; Skus = @('SPE_F1', 'EXCHANGESTANDARD'); ArchivePlanOff = $false }
-        @{ Name = 'the Plan 2 archive plan is switched off'; Skus = @('SPE_F1', 'EXCHANGEENTERPRISE'); ArchivePlanOff = $true }
+        @{ Name = 'no standalone plan stays'; Skus = @('SPE_F1'); Plan = $null; ArchivePlanOff = $false }
+        @{ Name = 'only Plan 1 stays, which cannot carry an auto-expanding archive'; Skus = @('SPE_F1', 'EXCHANGESTANDARD'); Plan = 'EXCHANGESTANDARD'; ArchivePlanOff = $false }
+        @{ Name = 'the Plan 2 archive plan is switched off'; Skus = @('SPE_F1', 'EXCHANGEENTERPRISE'); Plan = 'EXCHANGEENTERPRISE'; ArchivePlanOff = $true }
     ) {
         $c = script:New-F3Ctx $Skus; $c.HasArchiveMailbox = $true; $c.ArchiveStatus = 'Active'; $c.AutoExpandingArchive = $true
         $t = script:New-F3Tenant
         if ($ArchivePlanOff) { $t.UserDisabledPlansMap = @{ $script:upn = @('EXCHANGE_ARCHIVE') } }
+        if ($Plan) { Test-LoaPlanHoldsMailbox -Ctx $c -Tenant $t -Sku $Plan | Should -BeFalse }
         $rec = script:Invoke-265 -Ctx $c -Tenant $t
         script:Assert-Held $rec
         $rec.Text | Should -BeLike '*An archive mailbox is active.*'
         $rec.Text | Should -Not -Match 'auto-expanding, so its size was not read'
+    }
+
+    # The per-user switched-off set shows the archive as on while another license provides it, so the Plan 2's own archive
+    # plan is read per license (Fable review of 2026-12-15).
+    It 'holds where another license carries the archive and the Plan 2 has its own archive plan switched off, and books without that' {
+        $skus = @('SPE_F1', 'EXCHANGEENTERPRISE', 'EXCHANGEARCHIVE_ADDON')
+        $off = @{ EXCHANGEENTERPRISE = @('EXCHANGE_ARCHIVE') }
+        $c = script:New-F3Ctx $skus $off; $c.HasArchiveMailbox = $true; $c.ArchiveStatus = 'Active'; $c.AutoExpandingArchive = $true
+        $t = script:New-F3Tenant -OffTokens $off
+        $t.UserDisabledPlansMap[$script:upn] | Should -BeNullOrEmpty
+        Test-LoaPlanHoldsMailbox -Ctx $c -Tenant $t -Sku 'EXCHANGEENTERPRISE' | Should -BeFalse
+        $held = script:Invoke-265 -Ctx $c -Tenant $t
+        script:Assert-Held $held
+        $held.Text | Should -BeLike '*An archive mailbox is active.*'
+        $control = script:New-F3Ctx $skus; $control.HasArchiveMailbox = $true; $control.ArchiveStatus = 'Active'; $control.AutoExpandingArchive = $true
+        $booked = script:Invoke-265 -Ctx $control
+        $booked.Savings | Should -Be 76.32d
+        @($booked.Metadata['ReliedUponSkus']) | Should -Be @('EXCHANGEENTERPRISE')
+    }
+
+    It 'does not count a Plan 1 whose catalogue row names the expanded archive as a Plan 2' {
+        $catalogue = $script:sku.Clone()
+        $catalogue['SuiteIncludes'] = $script:sku.SuiteIncludes.Clone()
+        $catalogue.SuiteIncludes['EXCHANGESTANDARD'] = @('EXCHANGE_ARCHIVE')
+        $t = script:New-F3Tenant; $t.SkuData = $catalogue
+        $c = script:New-F3Ctx @('SPE_F1', 'EXCHANGESTANDARD'); $c.HasArchiveMailbox = $true; $c.ArchiveStatus = 'Active'
+        (Get-RetainedArchiveEntitlement -Ctx $c -Tenant $t -RetainedSkus @('EXCHANGESTANDARD') -SkuData $catalogue).State | Should -Be 'Expanded'
+        $c.AutoExpandingArchive = $true
+        Test-LoaPlanHoldsMailbox -Ctx $c -Tenant $t -Sku 'EXCHANGESTANDARD' | Should -BeFalse
+        script:Assert-Held (script:Invoke-265 -Ctx $c -Tenant $t)
+    }
+
+    It 'says the archive stays on the Plan 2 on the Cloud PC card and on a held guest card too' {
+        $c = script:New-F3Ctx @('SPE_F1', 'EXCHANGEENTERPRISE'); $c.HasArchiveMailbox = $true; $c.ArchiveStatus = 'Active'; $c.AutoExpandingArchive = $true
+        $c.HasCpcEnterprise = $true
+        $cpc = script:Invoke-265 $c
+        $cpc.Text | Should -Match 'would break the Cloud PC assignment'
+        $cpc.Text | Should -BeLikeExactly '*Email stays on *(Plan 2): keep that license. The archive is auto-expanding, so its size was not read, and it stays on *(Plan 2).'
+        $c.HasCpcEnterprise = $false
+        $guest = [Recommendation]::new(); $guest.Tag = 'GUEST_REVIEW'; $guest.Savings = 0
+        $guest.Metadata['ExchangeDlpBlockedSkus'] = [string[]]@('SPE_F1')
+        $rec = script:Invoke-265 -Ctx $c -Prior @{ GUEST_REVIEW = @($guest) }
+        $rec.Savings | Should -Be 76.32d
+        $rec.Text | Should -BeLikeExactly '*The mailbox and the Exchange data loss prevention right stay on *(Plan 2): keep that license. The archive is auto-expanding, so its size was not read, and it stays on *(Plan 2).*'
     }
 
     It 'holds, and records the plan as held, when <Name>' -ForEach @(
