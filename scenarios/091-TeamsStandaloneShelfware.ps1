@@ -105,7 +105,7 @@
         if ($tsCost -le 0) {
             $rec = [Recommendation]::new()
             $rec.Tag = 'TEAMS_STANDALONE_SHELFWARE'
-            $rec.Text = "Holds $tsName with 0 Teams activity, but a savings figure is unavailable because $tsName is not in the current price list.$tsDeviceCaveat"
+            $rec.Text = "Holds $tsName with 0 Teams activity, but a savings figure is unavailable because $tsName is not in the current price list.$tsDeviceCaveat$($phoneGate091.Note)"
             $rec.Savings = 0; $rec.Confidence = 'Review'; $rec.Tier = 2
             return $rec
         }
@@ -244,7 +244,7 @@
             }
             # PR S6 -- MONEY SENTENCE LAST (same class as the reclaim arm above): the device
             # caveat trailed the per-SKU "Annual cost:" sentence and cost this card its chip.
-            $rec.Text = "Holds $(Resolve-SkuFriendlyName $tsSku) ($([char]0x20AC)$($tsCost.ToString('N2', [cultureinfo]::InvariantCulture))/mo) with 0 Teams activity, $bundledClause091$tsDeviceCaveat Annual cost: $([char]0x20AC)$($tsAnnual.ToString('N2', [cultureinfo]::InvariantCulture))."
+            $rec.Text = "Holds $(Resolve-SkuFriendlyName $tsSku) ($([char]0x20AC)$($tsCost.ToString('N2', [cultureinfo]::InvariantCulture))/mo) with 0 Teams activity, $bundledClause091$tsDeviceCaveat$($phoneGate091.Note) Annual cost: $([char]0x20AC)$($tsAnnual.ToString('N2', [cultureinfo]::InvariantCulture))."
             $rec.Savings = 0; $rec.Confidence = 'Review'; $rec.Tier = 2
         }
         return $rec

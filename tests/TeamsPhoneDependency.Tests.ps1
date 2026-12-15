@@ -258,9 +258,22 @@ Describe 'Get-LoaTeamsPhoneGate: which change may take Teams or Phone System awa
         $notes[1] | Should -Match 'Telephone calls were recorded .* shown to keep Phone System, which'
         $notes[2] | Should -Match 'and this account also holds '
         $notes[3] | Should -Match 'includes Phone System and calling minutes\.'
-        $notes[4] | Should -Match 'No calls were seen, but PSTN call records were not collected on this run'
+        $notes[4] | Should -Match 'No PSTN or Direct Routing calls were seen, but PSTN call records were not collected on this run'
         $notes[5] | Should -Match 'the call records are not shown to be complete'
         foreach ($sentence in (($notes -join ' ') -split '(?<=[.!?])\s+(?=[A-Z0-9])')) { @($sentence.Trim() -split '\s+').Count | Should -BeLessOrEqual 40 -Because $sentence }
+    }
+}
+
+Describe 'What the gate says about the suites it names (audit finding 32)' {
+    It '<Name>' -ForEach @(
+        @{ Name = 'calling minutes belong to the edition that has them'; Skus = @('SPE_E5', 'SPE_E5_CALLINGMINUTES'); Log = 'zero'; Says = ' Microsoft 365 E5 and Microsoft 365 E5 with Calling Minutes include Phone System, and Microsoft 365 E5 with Calling Minutes includes calling minutes. After' }
+        @{ Name = 'one edition with both'; Skus = @('SPE_E5_CALLINGMINUTES'); Log = 'zero'; Says = ' Microsoft 365 E5 with Calling Minutes includes Phone System and calling minutes. After' }
+        @{ Name = 'two suites beside recorded calls'; Skus = @('SPE_E5', 'ENTERPRISEPREMIUM'); Log = 'pstn'; Says = ', and Microsoft 365 E5 and Office 365 E5 include Phone System. After' }
+        @{ Name = 'one suite beside recorded calls'; Skus = @('SPE_E5'); Log = 'pstn'; Says = ', and Microsoft 365 E5 includes Phone System. After' }
+        @{ Name = 'a separate calling plan'; Skus = @('SPE_E5', 'MCOPSTN1'); Log = 'zero'; Says = ' Microsoft 365 E5 includes Phone System, and this account also holds ' }
+        @{ Name = 'no call log: names the two logs, since Teams calls are counted elsewhere'; Skus = @('SPE_E5'); Log = 'none'; Says = '. No PSTN or Direct Routing calls were seen, but ' }
+    ) {
+        (Get-TpGate -Skus $Skus -Removed $Skus -Log $Log).Note | Should -BeLikeExactly "*$Says*"
     }
 }
 
@@ -401,12 +414,40 @@ Describe 'Each card asks the gate on every arm (audit finding 32)' {
         }
     }
 
-    It '271 is at Review only where the telephone service is open, on an account whose last license change is known (log <Log>)' -ForEach @(
-        @{ Log = 'none'; Confidence = 'Review' }, @{ Log = 'zero'; Confidence = 'Medium' }
+    It '271 on <Skus>, last license change known, log <Log>: <Confidence>, asks to verify the number = <Asks>' -ForEach @(
+        @{ Skus = @('SPE_E5'); Log = 'none'; Confidence = 'Review'; Asks = $false }
+        @{ Skus = @('SPE_E5'); Log = 'zero'; Confidence = 'Review'; Asks = $true }
+        @{ Skus = @('SPE_E3'); Log = 'zero'; Confidence = 'Medium'; Asks = $false }
+        @{ Skus = @('SPE_E3', 'MCOEV'); Log = 'zero'; Confidence = 'Medium'; Asks = $false }
     ) {
-        $seat = New-TpSeat -Skus 'SPE_E5' -Log $Log
+        $seat = New-TpSeat -Skus $Skus -Log $Log
         $seat.Ctx.LastLicenseChange = '2025-01-01T00:00:00Z'
-        (Invoke-TpCard -Number '271' -Seat $seat)[0].Confidence | Should -Be $Confidence
+        $card = (Invoke-TpCard -Number '271' -Seat $seat)[0]
+        $card.Confidence | Should -Be $Confidence
+        ([regex]::Matches($card.Text, [regex]::Escape($script:tpSentence))).Count | Should -Be ([int]$Asks)
+    }
+
+    It '<Card> on <Name>, proven zero: books nothing, still proposes the change, and asks to verify the number once' -ForEach @(
+        @{ Card = '091'; Name = 'E5 without Teams + standalone Teams, mailbox in use'; Skus = @('Microsoft_365_E5_(no_Teams)', 'Microsoft_Teams_EEA_New') }
+        @{ Card = '256'; Name = 'an E5-class suite without a price'; Skus = @('M365EDU_A5_FACULTY') }
+        @{ Card = '256'; Name = 'E5 beside a Cloud PC'; Skus = @('SPE_E5', 'CPC_E_2C_4GB_64GB') }
+    ) {
+        $card = (Invoke-TpCard -Number $Card -Seat (New-TpSeat -Skus $Skus))[0]
+        $card.Savings | Should -Be 0
+        $card.Metadata.ContainsKey('TeamsPhoneBlockedSkus') | Should -BeFalse
+        ([regex]::Matches($card.Text, [regex]::Escape($script:tpSentence))).Count | Should -Be 1
+    }
+
+    It '271 leaves the request to the card that names the target, where one does, and to the hold where Exchange DLP blocks it' {
+        $seat = New-TpSeat -Skus 'SPE_E5'
+        $prior = New-TpPrior -Tag 'E3_TO_E1' -Savings 100 -Flagged 'SPE_E5'
+        $beside = (Invoke-TpCard -Number '271' -Seat $seat -Prior @{ E3_TO_E1 = $prior })[0]
+        $beside.Text | Should -Match 'is assessed separately on this user'
+        $beside.Text.Contains($script:tpSentence) | Should -BeFalse
+        $seat.Tenant.ComplianceData = @{ Loaded = $false; DlpReadState = 'Failed' }
+        $held = (Invoke-TpCard -Number '271' -Seat $seat)[0]
+        $held.Text | Should -Match 'neither carries the Exchange data loss prevention right'
+        $held.Text.Contains($script:tpSentence) | Should -BeFalse
     }
 
     It '135 on a dormant forwarding E5, log <Log>: books <Amount> and asks to verify the number = <Asks>' -ForEach @(
@@ -423,6 +464,7 @@ Describe 'Each card asks the gate on every arm (audit finding 32)' {
             Assert-TpHeld $card @('SPE_E5')
             $card.Text | Should -Match 'that conversion is not proposed while this is open\.'
         }
+        $card.Text.Contains('This mailbox appears to exist only to forward email.') | Should -Be $Asks -Because 'a telephone service is more than forwarding'
     }
 
     It '130 keeps the protocol observation and proposes nothing on <Name>, log <Log>' -ForEach @(
@@ -517,7 +559,7 @@ Describe 'The seat sweep reaches the telephone checks (audit finding 32)' {
         $jobPath = Join-Path $TestDrive 'phone-job.json'; $outPath = Join-Path $TestDrive 'phone-seats.json'; $wrapper = Join-Path $TestDrive 'phone-wrapper.ps1'
         @{ Root = $root; GridPath = "$root\tools\SeatSweep.Grid.psd1"; OutPath = $outPath; Label = 'phone'
            ScannerPath = "$root\tests\ScenarioTagScanner.psm1"; Families = @('Enterprise'); PstnData = @($true, $false)
-           Shapes = @('nonGuestEmailEntitled', 'nonGuestEmailEntitledCalls', 'nonGuestEmailEntitledE5PhoneOff', 'exMeasuredLegacyCalls', 'exForwardEmailOnlyCalls')
+           Shapes = @('gMbx', 'nonGuestEmailEntitled', 'nonGuestEmailEntitledCalls', 'nonGuestEmailEntitledE5PhoneOff', 'exMeasuredLegacyCalls', 'exForwardEmailOnlyCalls')
            Stacks = @('SPE_E3+MCOEV', 'ENTERPRISEPACK+MCOEV', 'Microsoft_Teams_EEA_New+MCOEV', 'SPE_E3+Microsoft_Teams_EEA_New+MCOEV', 'Microsoft_365_E5_(no_Teams)+Microsoft_Teams_EEA_New',
                       'SPE_E5+MCOPSTN1', 'SPE_E5+Operator_Connect_Mobile', 'SPE_E5') } | ConvertTo-Json | Set-Content -LiteralPath $jobPath -Encoding utf8
         Set-Content -LiteralPath $wrapper -Encoding utf8 -Value @("using module '$root\modules\Classes.psm1'", "& '$root\tools\SeatSweep.Worker.ps1' -JobPath '$jobPath'", 'exit $LASTEXITCODE')
@@ -526,14 +568,15 @@ Describe 'The seat sweep reaches the telephone checks (audit finding 32)' {
     }
 
     It 'evaluates every asked seat without a scenario error' {
-        @($script:tpSweep.seats).Count | Should -Be 80 -Because (@($script:tpSweepLog) -join "`n")
+        @($script:tpSweep.seats).Count | Should -Be 96 -Because (@($script:tpSweepLog) -join "`n")
         $script:tpSweep.scenarioErrors | Should -Be 0
     }
 
     It '<Tag> on <Stack>, <Shape>, call log <Pstn>: <Outcome>' -ForEach @(
         @{ Tag = 'TEAMS_UNBUNDLING'; Stack = 'SPE_E3+MCOEV'; Shape = 'nonGuestEmailEntitled'; Pstn = $true; Outcome = 'held' }
         @{ Tag = 'TEAMS_UNBUNDLING'; Stack = 'ENTERPRISEPACK+MCOEV'; Shape = 'nonGuestEmailEntitled'; Pstn = $false; Outcome = 'held' }
-        @{ Tag = 'TEAMS_STANDALONE_SHELFWARE'; Stack = 'Microsoft_Teams_EEA_New+MCOEV'; Shape = 'nonGuestEmailEntitled'; Pstn = $true; Outcome = 'held' }
+        # A guest with an idle mailbox: on the email-only seat 091 books nothing with or without a telephone license.
+        @{ Tag = 'TEAMS_STANDALONE_SHELFWARE'; Stack = 'Microsoft_Teams_EEA_New+MCOEV'; Shape = 'gMbx'; Pstn = $true; Outcome = 'held' }
         @{ Tag = 'TEAMS_UNBUNDLING'; Stack = 'SPE_E5'; Shape = 'nonGuestEmailEntitled'; Pstn = $true; Outcome = 'booked' }
         @{ Tag = 'TEAMS_UNBUNDLING'; Stack = 'SPE_E5'; Shape = 'nonGuestEmailEntitled'; Pstn = $false; Outcome = 'held' }
         @{ Tag = 'TEAMS_UNBUNDLING'; Stack = 'SPE_E5'; Shape = 'nonGuestEmailEntitledE5PhoneOff'; Pstn = $false; Outcome = 'booked' }

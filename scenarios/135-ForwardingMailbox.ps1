@@ -266,6 +266,8 @@
                 $actionClause = if ($dormantSavings135 -gt 0) { $heldClause135 } else { "$actionClause$heldNote135" }
                 $dormantSavings135 = [decimal]0
                 $dormantConfidence135 = 'Review'
+                # A telephone service that may be in use is more than forwarding.
+                if ($phoneGate135.Blocked) { $forwardOnlyClause135 = '' }
             }
             if ($legacyFired135) {
                 # The legacy-protocol use is itself evidence the mailbox does more than forward, so the

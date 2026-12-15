@@ -1081,7 +1081,7 @@
                 $cpcRec.Metadata['RemediationIneligible'] = $true
                 $cpcRec.Metadata['ExchangeDlpBlockedSkus'] = [string[]]@($userSuite)
             }
-            $cpcRec.Text += $dlpGate256.Note
+            $cpcRec.Text += "$($dlpGate256.Note)$($phoneGate256.Note)"
             $cpcRec.Savings = 0
             $cpcRec.Confidence = 'Review'
             $cpcRec.Tier = 2
@@ -1166,7 +1166,7 @@
             $moveLine256 = if ($dlpBlocked256) {
                 "A standalone $(Resolve-SkuFriendlyName $targetSku) carries no Exchange data loss prevention right, so the move is not proposed while this is open."
             } else { "A standalone $(Resolve-SkuFriendlyName $targetSku) may be worth reviewing." }
-            $moveLine256 += $dlpGate256.Note
+            $moveLine256 += "$($dlpGate256.Note)$($phoneGate256.Note)"
             $rec.Text = "Holds $(Resolve-SkuFriendlyName $userSuite)$suitePriceLabel but shows activity in email only$actNote. $moveLine256$routingNote$uncertainNote$caUnknownNote256$mdoPrecautionNote$mdoUnpricedNote$bundleUnknownNote$complianceNote$survivorNote256$odNote256$mamNoteNoFigure256$exoTeamsAddonNote${e5Xref256}$annualCostSplice256"
             $rec.Savings = 0; $rec.Confidence = 'Review'; $rec.Tier = 2
         }

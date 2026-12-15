@@ -5582,9 +5582,10 @@ function Get-LoaTeamsPhoneGate {
     $lost = if (-not $remains['TEAMS1'] -and -not $remains['MCOEV']) { 'Teams or Phone System' } elseif (-not $remains['TEAMS1']) { 'Teams' } else { 'Phone System' }
     $after = "After this change no license on the account is shown to keep $lost, which the telephone service needs."
     $verify = 'Verify the telephone service of this account first.'
+    $suiteFact = "$(Format-LicenseNameList -Skus $builtIn) $(if ($builtIn.Count -eq 1) { 'includes' } else { 'include' }) Phone System"
     if ($builtIn.Count -gt 0 -and $calls) {
         $answer.State = 'Calls'; $answer.Blocked = $true
-        $answer.Note = " Telephone calls were recorded for this account, and $(Format-LicenseNameList -Skus $builtIn) includes Phone System. $after $verify"
+        $answer.Note = " Telephone calls were recorded for this account, and $suiteFact. $after $verify"
         return $answer
     }
     if ($separate.Count -gt 0) {
@@ -5592,11 +5593,13 @@ function Get-LoaTeamsPhoneGate {
         $answer.Note = " This account holds $(Format-LicenseNameList -Skus $separate). $after $verify"
         return $answer
     }
-    $suiteFact = "$(Format-LicenseNameList -Skus $builtIn) includes Phone System"
     if ($plans.Count -gt 0) {
         $answer.State = 'Held'; $answer.Blocked = $true
         $extra = @($plans | Where-Object { $_ -notin $builtIn })
-        $answer.Note = " $suiteFact$(if ($extra.Count -gt 0) { ", and this account also holds $(Format-LicenseNameList -Skus $extra)" } else { ' and calling minutes' }). $after $verify"
+        $minutesFact = if ($extra.Count -gt 0) { ", and this account also holds $(Format-LicenseNameList -Skus $extra)" }
+            elseif ($plans.Count -eq $builtIn.Count) { ' and calling minutes' }
+            else { ", and $(Format-LicenseNameList -Skus $plans) $(if ($plans.Count -eq 1) { 'includes' } else { 'include' }) calling minutes" }
+        $answer.Note = " $suiteFact$minutesFact. $after $verify"
         return $answer
     }
     $flagsTrue = @('PstnDataComplete', 'PstnDirectRoutingLoaded', 'PstnDirectRoutingComplete' | Where-Object { $Tenant[$_] -is [bool] -and $Tenant[$_] }).Count -eq 3
@@ -5606,7 +5609,7 @@ function Get-LoaTeamsPhoneGate {
         $cause = Get-PstnUnmeasuredCause -Tenant $Tenant
         if (-not $cause) { $cause = 'the call records are not shown to be complete' }
         $answer.State = 'Held'; $answer.Blocked = $true
-        $answer.Note = " $suiteFact. No calls were seen, but $cause, so calls cannot be ruled out. $after $verify"
+        $answer.Note = " $suiteFact. No PSTN or Direct Routing calls were seen, but $cause, so calls cannot be ruled out. $after $verify"
         return $answer
     }
     $answer.State = 'Quiet'
@@ -5621,7 +5624,7 @@ function Set-LoaTeamsPhoneHold {
         Turns a card into one held over the telephone service: Tier 2, Review, EUR 0, not for remediation (finding 32).
     .DESCRIPTION
         Tier 2 is not a detail: the row builder fills a Tier-1 zero with the whole annual cost. The card claims no license and
-        names no swap target, so later cards read the licenses as staying. The caller writes the text, which quotes no figure.
+        names no swap target, so later cards read the licenses as staying. The caller writes the text, which quotes no saving.
     #>
     param([Parameter(Mandatory)] $Rec, [AllowEmptyCollection()][string[]]$RemovedSkus = @())
     $Rec.Savings = [decimal]0

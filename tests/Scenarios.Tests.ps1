@@ -73189,7 +73189,7 @@ Describe 'Same-seat sweep 2026-09-03 -- a shared-mailbox conversion claim silenc
             $c
         }
 
-        # (a) non-vacuity: 256 books on this seat when nothing has claimed it.
+        # (a) non-vacuity: 256 writes its card on this seat when nothing has claimed it (held since finding 32).
         $alone = @(@(Invoke-Scenarios -Scenarios @($s256) -Context (& $mkCtx) -TenantContext (New-SsTenant)) | Where-Object { $_.Tag -eq 'EXO_ONLY_DOWNGRADE' })
         $alone.Count | Should -Be 1
         $alone[0].Savings | Should -Be 0 -Because 'the Teams Phone license holds the swap on its own since finding 32'
