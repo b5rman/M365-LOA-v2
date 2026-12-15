@@ -714,6 +714,20 @@
             "Email activity via legacy protocols only ($legacyProtos) -- no Outlook Desktop, OWA, or Mobile used."
         }
 
+        $lsaLegacyNote130 = " Note: legacy protocols are historically paired with basic authentication; since Basic Auth for POP3/IMAP4 is permanently retired in Exchange Online (and SMTP AUTH's Basic Auth is separately retiring), verify this client authenticates via OAuth -- Microsoft recommends blocking legacy authentication via Conditional Access as a safeguard."
+        # Audit finding 32: this route takes every license away and leaves one Exchange plan, so it ends a telephone service. Asked
+        # for the account itself and not only beside a held 090: where calls are recorded 090 writes no card at all. The
+        # protocol observation stays; the target, the figure and the advice that rests on them do not.
+        $phoneGate130 = Get-LoaTeamsPhoneGate -Ctx $ctx -Tenant $tenant -PriorResults $priorResults -RemovedSkus @($ctx.SkuList) -TargetSkus @($lsaTargetSku)
+        if ($phoneGate130.Blocked) {
+            $phoneRec130 = [Recommendation]::new()
+            $phoneRec130.Text = "$lsaLead130 Replacing the licenses of this account with an Exchange plan is not proposed while the telephone service is open.$($phoneGate130.Note)$($lsaDlpGate130.Note)$lsaLegacyNote130"
+            Set-LoaTeamsPhoneHold -Rec $phoneRec130 -RemovedSkus @($ctx.SkuList)
+            if ($lsaDlpGate130.Blocked) { $phoneRec130.Metadata['ExchangeDlpBlockedSkus'] = [string[]]@($ctx.SkuList) }
+            return $phoneRec130
+        }
+        if ($phoneGate130.State -eq 'Quiet') { $lsaConfidence = 'Review' }
+
         $rec = [Recommendation]::new()
         # RC7 ordinal 45: Basic Auth for POP3/IMAP4/SMTP AUTH-via-legacy-clients was
         # permanently retired in Exchange Online (Learn: "Deprecation of Basic authentication
@@ -724,7 +738,7 @@
         # method, is what's "legacy" here. SMTP AUTH's own Basic-Auth retirement is on a
         # separate, still-in-progress Microsoft timeline, so no retirement date is claimed for
         # it -- OAuth-based SMTP AUTH remains a real, current channel regardless.
-        $rec.Text = "$lsaLead130 $targetNote$($lsaDlpGate130.Note)$lsaClaimNote130$lsaTargetClaimNote130$lsaGuestNote130$lsaStackNote$lsaWorkloadNote$lsaForwardNote130 Note: legacy protocols are historically paired with basic authentication; since Basic Auth for POP3/IMAP4 is permanently retired in Exchange Online (and SMTP AUTH's Basic Auth is separately retiring), verify this client authenticates via OAuth -- Microsoft recommends blocking legacy authentication via Conditional Access as a safeguard.$lsaCompNote"
+        $rec.Text = "$lsaLead130 $targetNote$($lsaDlpGate130.Note)$lsaClaimNote130$lsaTargetClaimNote130$lsaGuestNote130$lsaStackNote$lsaWorkloadNote$lsaForwardNote130$(if (-not $lsaDlpGate130.Blocked) { $phoneGate130.Note })$lsaLegacyNote130$lsaCompNote"
         # NOTE: zero MUST be [decimal] -- a bare int 0 lets the .NET binder pick
         # Math.Max(int, int) and silently truncate the decimal result to a whole euro.
         $rec.Savings = [math]::Max([decimal]0, $lsaSavings); $rec.Confidence = $lsaConfidence; $rec.Tier = 2

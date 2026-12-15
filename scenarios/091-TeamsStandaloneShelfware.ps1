@@ -83,6 +83,20 @@
         $tsAnnual = [math]::Round($tsCost * 12, 2)
         $tsName = Resolve-SkuFriendlyName $tsSku
 
+        # Audit finding 32: where this license is what keeps a telephone service working, it is not put forward. Asked before
+        # every return below: the arms that book nothing feed the same "reclaim" package.
+        $phoneGate091 = Get-LoaTeamsPhoneGate -Ctx $ctx -Tenant $tenant -PriorResults $priorResults -RemovedSkus @($tsSku)
+        if ($phoneGate091.State -eq 'Calls') { return $null }
+        if ($phoneGate091.Blocked) {
+            $tsPriceLabel = if ($tsCost -gt 0) { " ($([char]0x20AC)$($tsCost.ToString('N2', [cultureinfo]::InvariantCulture))/mo)" } else { "" }
+            $rec = [Recommendation]::new()
+            $rec.Tag = 'TEAMS_STANDALONE_SHELFWARE'
+            $rec.Text = "Holds $tsName$tsPriceLabel with 0 Teams activity. Reclaiming it is not proposed while the telephone service is open.$($phoneGate091.Note)"
+            $rec.Tier = 2
+            Set-LoaTeamsPhoneHold -Rec $rec -RemovedSkus @($tsSku)
+            return $rec
+        }
+
         # Price guard (adversarial review item 5, mirrors 275-StandaloneExoShelfware's
         # bonus-1 guard): must fire BEFORE the reclaim branch below can emit a Tier-1 rec
         # with Savings=0 for an unpriced SKU -- OutputWriter's Tier-1 override would then
@@ -187,7 +201,8 @@
             # after the co-held branch below. Label, figure and Savings are untouched.
             $moneyLine091 = " Annual savings: $([char]0x20AC)$($tsAnnual.ToString('N2', [cultureinfo]::InvariantCulture))."
             $rec.Text = "Holds $(Resolve-SkuFriendlyName $tsSku) ($([char]0x20AC)$($tsCost.ToString('N2', [cultureinfo]::InvariantCulture))/mo) with 0 Teams activity, and no use of the bundled $idleWorkloadsList either. Reclaiming this license may be worth considering.$tsDeviceCaveat$spAttributionNote"
-            $rec.Savings = $tsAnnual; $rec.Confidence = 'Medium'; $rec.Tier = 1
+            $rec.Text += $phoneGate091.Note
+            $rec.Savings = $tsAnnual; $rec.Confidence = if ($phoneGate091.State -eq 'Quiet') { 'Review' } else { 'Medium' }; $rec.Tier = 1
             # BF-146 producer stamp (batch-B class (b)). Inside the reclaim branch, which is
             # the only arm that books euros -- $tsAnnual is guaranteed positive here by the
             # price guard at :86. It stays correct through the DR-001 co-held demotion just
@@ -229,7 +244,7 @@
             }
             # PR S6 -- MONEY SENTENCE LAST (same class as the reclaim arm above): the device
             # caveat trailed the per-SKU "Annual cost:" sentence and cost this card its chip.
-            $rec.Text = "Holds $(Resolve-SkuFriendlyName $tsSku) ($([char]0x20AC)$($tsCost.ToString('N2', [cultureinfo]::InvariantCulture))/mo) with 0 Teams activity, $bundledClause091$tsDeviceCaveat Annual cost: $([char]0x20AC)$($tsAnnual.ToString('N2', [cultureinfo]::InvariantCulture))."
+            $rec.Text = "Holds $(Resolve-SkuFriendlyName $tsSku) ($([char]0x20AC)$($tsCost.ToString('N2', [cultureinfo]::InvariantCulture))/mo) with 0 Teams activity, $bundledClause091$tsDeviceCaveat$($phoneGate091.Note) Annual cost: $([char]0x20AC)$($tsAnnual.ToString('N2', [cultureinfo]::InvariantCulture))."
             $rec.Savings = 0; $rec.Confidence = 'Review'; $rec.Tier = 2
         }
         return $rec

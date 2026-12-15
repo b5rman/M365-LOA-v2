@@ -6,6 +6,34 @@ Newest first. Every entry records what changed for the assessments a customer se
 Pester test count the change was gated on. The current release is summarised in
 [README.md](README.md#version); everything else lives here.
 
+### Unreleased -- Changes that would end a user's telephone service are held back for review
+
+- The amounts below are EUR per year, retail excluding VAT, on synthetic data. No new permission and no new data is collected.
+
+- Teams Phone needs a license with Teams and Phone System. Before, six assessments could propose to take one away without reading the telephone evidence, or read it only in part: Teams unbundling (090), standalone Teams shelfware (091), Exchange-only downgrade (256), legacy service account (130), forwarding mailbox (135), never activated (271).
+
+- Now such a change is held: Tier 2, Review, EUR 0, no license claimed, not in a remediation package. The card says which license the telephone service rests on and what would be missing. Assessment 271 never booked a saving; it now names no target.
+
+- A hold applies when the account has a separate telephone license (Teams Phone, Teams Phone Mobile or Business Voice) and what stays is not shown to include both Teams and Phone System. A quiet period does not release it.
+
+- For Phone System that is part of an E5-class suite, recorded PSTN or Direct Routing calls withdraw 090, 091 and 256 (no card), and hold 130, 135 and 271. A calling plan beside it, or call records that are missing or incomplete, also hold the change.
+
+- Where both call logs are complete and hold no call, the proposal and any saving stay, at Review, and the card adds: "No PSTN or Direct Routing calls were recorded during the period checked. Before switching, verify that no assigned telephone number or operational phone service depends on Teams."
+
+- The Exchange-only downgrade (256) writes no card on any recorded call, also without a telephone license.
+
+- An E5-class suite whose own Phone System plan is switched off for the user is treated as having none, unless calls were recorded or the account holds a calling plan or a separate telephone license.
+
+- Examples: Microsoft 365 E5 with 3 recorded calls on an incomplete log was EUR 690.48 per year, now EUR 0. Office 365 E5 with 3 recorded calls was EUR 479.88, now EUR 0. Microsoft 365 E5 without call records was EUR 93.48, now EUR 0. Microsoft 365 E5 with two complete logs and no call stays at EUR 93.48, now at Review.
+
+- An account's total can also rise. When the Teams swap is held, a later assessment that keeps the telephone service can book instead. Microsoft 365 E3 with Teams Phone was EUR 38.88 (swap to the edition without Teams), now EUR 371.64 (Office 365 E1, which includes Teams).
+
+- The calling plan assessment (105) mentions the Teams swap only where 090 books it.
+
+- Not covered yet: the zero-activity (050), shared mailbox (020), frontline (080) and guest review (125) assessments and the right-sizing view can still propose a license without Teams or Phone System on an account with telephone use. Assigned telephone numbers are not read.
+
+- **Verified.** Tests: the test suite in CI on this change, 20,225 passed, 0 failed, 2 skipped of 20,227 across 114 containers (the run before it: 20,004 across 113). The analyzer check passed. The seat sweep against 8a1dde3 over 533,500 synthetic cases passed: 41,910 differ, 7,518 rows lower (-2,962,535.28 EUR across the synthetic cases) and 672 rows higher (+204,445.44 EUR). All 672 hold Office 365 E3 or Microsoft 365 E3 with Teams Phone: the Teams swap is held there and the move to Office 365 E1, which includes Teams, is booked instead. The sweep does not run the remediation plan, so tests/TeamsPhoneDependency.Tests.ps1 (222 tests) covers that. Not tried against a live tenant.
+
 ### v0.9.241 -- The Office E3 to E1 downgrade is booked only when stored OneDrive data is shown to fit; a licensed account without the license right to keep its mailbox or OneDrive data gets a warning; changes that would take away an account's only Exchange data loss prevention right are held back for review; the background-sync card counts SharePoint shares and page visits as activity, and two cards stand down beside a duplicate-license removal; the two premium DLP reviews say when a policy runs in simulation mode; the F3 to F1 downgrade is held where the mailbox may still be needed
 
 - Amounts are EUR per year, retail excluding VAT, on synthetic data. No new permission. Only the Exchange data loss prevention check reads more than before (see its entry below).

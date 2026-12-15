@@ -150,7 +150,10 @@ BeforeAll {
     }
     function script:Invoke-RlpShape {
         param([Parameter(Mandatory)][string[]]$Skus, [Parameter(Mandatory)][string]$Shape)
-        return Invoke-RlpSet (New-RlpShapeSeat -Skus $Skus -Shape $Shape)
+        $seat = New-RlpShapeSeat -Skus $Skus -Shape $Shape
+        # Microsoft 365 E5 with its own Phone System plan switched off: without a call log its Exchange-only move is held otherwise (audit finding 32).
+        if ($Skus -contains 'SPE_E5') { $seat.Tenant.UserLicenseOffTokensMap = @{ $seat.Ctx.UPN = @{ 'SPE_E5' = @('MCOEV') } } }
+        return Invoke-RlpSet $seat
     }
 
     # The cards of the closed class (or of other tags) of a run, in tag order, as a leading-comma array.

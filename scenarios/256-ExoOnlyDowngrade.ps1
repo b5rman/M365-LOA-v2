@@ -401,6 +401,12 @@
         } else { @() }
         if ($e3ToE1DlpBlockedSkus256 -contains $userSuite) { return $null }
         if ($audioConfClaimedSkus256 -contains $userSuite) { return $null }
+        # Audit finding 32: a Teams swap held back over the telephone service names its suite the same way. A standalone Exchange
+        # plan takes the same Teams away, so the reason is said once.
+        $phoneBlockedSkus256 = if ($priorResults.ContainsKey('TEAMS_UNBUNDLING')) {
+            @($priorResults['TEAMS_UNBUNDLING'] | ForEach-Object { if ($_.Metadata -and $_.Metadata.ContainsKey('TeamsPhoneBlockedSkus')) { $_.Metadata['TeamsPhoneBlockedSkus'] } })
+        } else { @() }
+        if ($phoneBlockedSkus256 -contains $userSuite) { return $null }
         # BF-158 / BF-160, same placement rule and same reason: 090 and 085 each price ONE
         # licence and stamp it, so each claim is tested against the suite THIS scenario
         # priced rather than against the tag alone.
@@ -475,6 +481,10 @@
             $ctx.TeamsMeetingsOrganized -gt 0 -or
             ((Get-AuditLogCopilotHostCount -Ctx $ctx -Tenant $tenant -Host 'Teams') -gt 0)) { return $null }
         if ($ctx.EmailTotal -le 0) { return $null }
+        # Audit finding 32 (owner decision 2026-12-14): a recorded telephone call contradicts "email only" whatever licenses
+        # stay. The Teams counters above never see a PSTN or Direct Routing call. One call on a partial log is enough.
+        $pstnEvidence256 = Test-HasPstnEvidence -Ctx $ctx -Tenant $tenant
+        if ($pstnEvidence256.Authoritative -and $pstnEvidence256.HasUsage) { return $null }
 
         # PR #158 (cubic finding 6) -- SUPERSEDES the RC2 note this replaces, which read: "a
         # failed teamsDeviceUsage download leaves all three flags $false, so the gate simply
@@ -930,6 +940,18 @@
         # the parenthetical, never render a factually false "(EUR 0.00/mo)".
         $suitePriceLabel = if ($currentPrice -gt 0) { " ($([char]0x20AC)$($currentPrice.ToString('N2', [cultureinfo]::InvariantCulture))/mo)" } else { "" }
 
+        # Audit finding 32: a standalone Exchange plan carries neither Teams nor Phone System. Asked before every card below. The
+        # stored-data and DLP reasons stay on the card and keep their own markers.
+        $phoneGate256 = Get-LoaTeamsPhoneGate -Ctx $ctx -Tenant $tenant -PriorResults $priorResults -RemovedSkus @($userSuite) -TargetSkus @($targetSku)
+        if ($phoneGate256.Blocked) {
+            $phoneRec = [Recommendation]::new()
+            $phoneRec.Tag = 'EXO_ONLY_DOWNGRADE'
+            $phoneRec.Text = "Holds $(Resolve-SkuFriendlyName $userSuite)$suitePriceLabel but shows activity in email only$actNote. A move to a standalone Exchange Online plan is not proposed while the telephone service is open.$($phoneGate256.Note)$(if ($odBlocked256) { $odNote256 })$($dlpGate256.Note)"
+            Set-LoaTeamsPhoneHold -Rec $phoneRec -RemovedSkus @($userSuite)
+            if ($dlpBlocked256) { $phoneRec.Metadata['ExchangeDlpBlockedSkus'] = [string[]]@($userSuite) }
+            return $phoneRec
+        }
+
         # BF-020 (this scenario's site of the class fixed for 255/265 in a8f6d59): Windows 365
         # Enterprise (Cloud PC) requires Intune + Entra ID P1 + Windows 10/11 Enterprise
         # (150-CloudPcUtilization.ps1:52-71). A standalone Exchange Online plan includes NONE
@@ -1059,7 +1081,8 @@
                 $cpcRec.Metadata['RemediationIneligible'] = $true
                 $cpcRec.Metadata['ExchangeDlpBlockedSkus'] = [string[]]@($userSuite)
             }
-            $cpcRec.Text += $dlpGate256.Note
+            # The request to check the numbers belongs to a move that is proposed, so not beside a held DLP right.
+            $cpcRec.Text += if ($dlpBlocked256) { $dlpGate256.Note } else { "$($dlpGate256.Note)$($phoneGate256.Note)" }
             $cpcRec.Savings = 0
             $cpcRec.Confidence = 'Review'
             $cpcRec.Tier = 2
@@ -1108,9 +1131,9 @@
             # gate-on card does not render "actions.  Potential". Gate-off stays a single
             # space before the money sentence (byte-identical to the pre-xref form once the
             # TrimStart undoes moneyTail256's baked-in leading space).
-            $rec.Text = "Holds $(Resolve-SkuFriendlyName $userSuite)$suitePriceLabel but shows activity in email only$actNote -- zero Teams, desktop apps, SharePoint, or OneDrive. $(Resolve-SkuFriendlyName $targetSku) ($([char]0x20AC)$($targetPrice.ToString('N2', [cultureinfo]::InvariantCulture))/mo) may be worth considering.$routingNote$caUnknownNote256$mdoPrecautionNote$complianceNote$survivorNote256$odNote256$odDisclosure256$odKeeperClause256$mamNote256$exoTeamsAddonNote$($dlpGate256.Note) ${e5Xref256}$($moneyTail256.TrimStart())"
+            $rec.Text = "Holds $(Resolve-SkuFriendlyName $userSuite)$suitePriceLabel but shows activity in email only$actNote -- zero Teams, desktop apps, SharePoint, or OneDrive. $(Resolve-SkuFriendlyName $targetSku) ($([char]0x20AC)$($targetPrice.ToString('N2', [cultureinfo]::InvariantCulture))/mo) may be worth considering.$routingNote$caUnknownNote256$mdoPrecautionNote$complianceNote$survivorNote256$odNote256$odDisclosure256$odKeeperClause256$mamNote256$exoTeamsAddonNote$($dlpGate256.Note)$($phoneGate256.Note) ${e5Xref256}$($moneyTail256.TrimStart())"
             # a deduction, a policy whose reach is open, and an UNKNOWN read are each evidence of less strength than the figure alone
-            $rec.Savings = if ($mamWithhold256) { [decimal]0 } else { $netAnnualSave }; $rec.Confidence = if ($mamForcesReview256) { 'Review' } else { 'Medium' }; $rec.Tier = 2
+            $rec.Savings = if ($mamWithhold256) { [decimal]0 } else { $netAnnualSave }; $rec.Confidence = if ($mamForcesReview256 -or $phoneGate256.State -eq 'Quiet') { 'Review' } else { 'Medium' }; $rec.Tier = 2
         } else {
             $uncertainNote = if ($hasDesktopActivation) {
                 " Desktop Office is activated on at least one Windows/Mac device despite zero desktop app usage in the report window -- a real dependency the activity report cannot see may exist; verify before any change."
@@ -1144,7 +1167,7 @@
             $moveLine256 = if ($dlpBlocked256) {
                 "A standalone $(Resolve-SkuFriendlyName $targetSku) carries no Exchange data loss prevention right, so the move is not proposed while this is open."
             } else { "A standalone $(Resolve-SkuFriendlyName $targetSku) may be worth reviewing." }
-            $moveLine256 += $dlpGate256.Note
+            $moveLine256 += if ($dlpBlocked256) { $dlpGate256.Note } else { "$($dlpGate256.Note)$($phoneGate256.Note)" }
             $rec.Text = "Holds $(Resolve-SkuFriendlyName $userSuite)$suitePriceLabel but shows activity in email only$actNote. $moveLine256$routingNote$uncertainNote$caUnknownNote256$mdoPrecautionNote$mdoUnpricedNote$bundleUnknownNote$complianceNote$survivorNote256$odNote256$mamNoteNoFigure256$exoTeamsAddonNote${e5Xref256}$annualCostSplice256"
             $rec.Savings = 0; $rec.Confidence = 'Review'; $rec.Tier = 2
         }

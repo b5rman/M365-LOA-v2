@@ -5492,6 +5492,149 @@ function Get-PstnUnmeasuredCause {
     return ''
 }
 
+# Part numbers that give a person a telephone service and are bought beside a license with Teams: Teams Phone in every
+# spelling, Teams Phone with a calling plan, Teams Phone Mobile and the Business Voice bundles.
+# PHONESYSTEM_VIRTUALUSER (a resource account), Teams Rooms and Teams Shared Devices (MCOCAP) are no personal voice license.
+$script:LoaVoiceLicensePattern = '^(MCOEV|TEAMS_PHONE_STANDARD$|MCOTEAMS_ESSENTIALS$|Operator_Connect_Mobile$|BUSINESS_VOICE)'
+# The ones shown to carry Phone System. Mobile and Business Voice have no plan data, so they prove a need, never a supply.
+$script:LoaPhoneSystemLicensePattern = '^(MCOEV|TEAMS_PHONE_STANDARD$|MCOTEAMS_ESSENTIALS$)'
+$script:LoaCallingMinutesPattern = 'CALLING_?MINUTES'
+# Suites that include Phone System and have no plan row in the catalogue. They prove a need, never a supply. The student-use A5
+# editions are not here: Microsoft's service-plan table lists no MCOEV on them, nor on the G5 without Phone System.
+$script:LoaUncataloguedPhoneSuites = @(
+    'MICROSOFT_365_E7', 'Microsoft_365_E5', 'SPE_E5_USGOV_GCCHIGH', 'M365_G5_GCC', 'M365_G5_GOV'
+    'ENTERPRISEPREMIUM_FACULTY', 'ENTERPRISEPREMIUM_STUDENT', 'ENTERPRISEPREMIUM_GOV', 'ENTERPRISEPREMIUM_NOPSTNCONF_NOPBI_GOV'
+)
+
+function Test-LoaLicenseSupplies {
+    # Does this license carry Teams (TEAMS1) or Phone System (MCOEV) for a person, by its OWN catalogue row or part number?
+    # No alias of the edition: a canonical base says nothing about what this edition holds. A Teams Rooms license never does.
+    param([string]$Sku, [ValidateSet('TEAMS1', 'MCOEV')][string]$Token, [AllowNull()] $SkuData)
+    if (-not $Sku -or (Test-SkuIsTeamsRoomsLicense -Sku $Sku)) { return $false }
+    if ($Token -eq 'MCOEV' -and $Sku -match $script:LoaPhoneSystemLicensePattern) { return $true }
+    if ($Token -eq 'TEAMS1') { return (Test-SkuListHasTeamsBase -SkuList @($Sku) -SkuData $SkuData) }
+    $rows = Get-LoaDlpValue -Source $SkuData -Name 'SuiteIncludes'
+    return [bool]($rows -and $rows.ContainsKey($Sku) -and @($rows[$Sku]) -contains $Token)
+}
+
+function Get-LoaTeamsPhoneGate {
+    <#
+    .SYNOPSIS
+        Whether a change may take Teams or Phone System away from an account, and the words (audit finding 32).
+    .DESCRIPTION
+        Teams Phone needs a license with Teams AND Phone System. RemovedSkus is what the card takes away, TargetSkus what it
+        puts in place. State, first match wins:
+        - None:  no voice license is held, or the only one is an E5 whose own Phone System plan is shown to be switched off,
+                 with no recorded call and no calling plan.
+        - Kept:  Teams and Phone System are both shown to remain.
+        - Calls: built-in Phone System would be lost or cut off, and a PSTN or Direct Routing call was recorded (a partial log
+                 proves a call, never the absence of one). Blocked.
+        - Held:  a separate voice license is held; or a calling plan sits beside the built-in Phone System; or no call was
+                 seen and the logs do not prove a zero. Blocked.
+        - Quiet: built-in Phone System only, and a proven zero. The caller may book, at Review, with Note.
+        The need is read from every license held: an earlier card that claims the Teams Phone license removes a supplier, not
+        the need. A license remains only when this card does not remove it, no earlier booked card claims it, both
+        switched-off-plan maps were read and its own plan is not off; anything unknown counts as not shown.
+        A proven zero needs the call data, all three completeness flags explicitly true and an authoritative zero:
+        Test-HasPstnEvidence alone reads a missing flag as complete, and its Complete is true on the proxy as well.
+        Note starts with a space and is '' for None and Kept. CallsRecorded is set in every state.
+    #>
+    param(
+        [Parameter(Mandatory)] $Ctx,
+        [Parameter(Mandatory)][hashtable]$Tenant,
+        [AllowNull()] $PriorResults,
+        [AllowEmptyCollection()][AllowNull()][string[]]$RemovedSkus = @(),
+        [AllowEmptyCollection()][AllowNull()][string[]]$TargetSkus = @()
+    )
+    $clean = { param($Names) @($Names | ForEach-Object { ("$_" -replace '[\u200B\uFEFF]', '').Trim() } | Where-Object { $_ }) }
+    $held = & $clean $Ctx.SkuList
+    $removed = & $clean $RemovedSkus
+    $targets = & $clean $TargetSkus
+    $skuData = Get-LoaDlpValue -Source $Tenant -Name 'SkuData'
+    $evidence = Test-HasPstnEvidence -Ctx $Ctx -Tenant $Tenant
+    $calls = [bool]($evidence.Authoritative -and $evidence.HasUsage)
+    $answer = @{ State = 'None'; Blocked = $false; CallsRecorded = $calls; Note = '' }
+
+    $separate = @($held | Where-Object { $_ -match $script:LoaVoiceLicensePattern })
+    $builtIn = @($held | Where-Object { $_ -notin $separate -and ($_ -in $script:LoaUncataloguedPhoneSuites -or (Test-LoaLicenseSupplies -Sku $_ -Token 'MCOEV' -SkuData $skuData)) })
+    $callingSet = Get-LoaDlpValue -Source $skuData -Name 'CallingPlanSkus'
+    $plans = @($held | Where-Object { ($callingSet -and $callingSet.Contains($_)) -or $_ -like 'MCOPSTN*' -or $_ -match $script:LoaCallingMinutesPattern })
+    $mapsRead = (Get-LoaDlpValue -Source $Tenant -Name 'UserDisabledPlansMap') -is [System.Collections.IDictionary] -and
+                (Get-LoaDlpValue -Source $Tenant -Name 'UserLicenseOffTokensMap') -is [System.Collections.IDictionary]
+    $off = if ($mapsRead) { Get-LoaUserLicenseOffEntry -Ctx $Ctx -Tenant $Tenant } else { $null }
+    $isOff = { param([string]$Sku, [string]$Token) [bool]($off -and $off.Contains($Sku) -and @($off[$Sku]) -contains $Token) }
+    if ($separate.Count -eq 0 -and $plans.Count -eq 0 -and -not $calls) {
+        $builtIn = @($builtIn | Where-Object { -not (& $isOff $_ 'MCOEV') })
+    }
+    if ($separate.Count -eq 0 -and $builtIn.Count -eq 0) { return $answer }
+
+    # Assigned before use: the helper returns the set behind a unary comma.
+    $claimedRaw = Get-PriorClaimedSkus -PriorResults $(if ($null -eq $PriorResults) { @{} } else { $PriorResults })
+    $claimed = & $clean $claimedRaw
+    $staying = @(if ($mapsRead) { $held | Where-Object { $_ -notin $removed -and $_ -notin $claimed } })
+    $remains = @{}
+    foreach ($token in 'TEAMS1', 'MCOEV') {
+        $remains[$token] = @($targets | Where-Object { Test-LoaLicenseSupplies -Sku $_ -Token $token -SkuData $skuData }).Count -gt 0 -or
+            @($staying | Where-Object { (Test-LoaLicenseSupplies -Sku $_ -Token $token -SkuData $skuData) -and -not (& $isOff $_ $token) }).Count -gt 0
+    }
+    if ($remains['TEAMS1'] -and $remains['MCOEV']) { $answer.State = 'Kept'; return $answer }
+
+    $lost = if (-not $remains['TEAMS1'] -and -not $remains['MCOEV']) { 'Teams or Phone System' } elseif (-not $remains['TEAMS1']) { 'Teams' } else { 'Phone System' }
+    $after = "After this change no license on the account is shown to keep $lost, which the telephone service needs."
+    $verify = 'Verify the telephone service of this account first.'
+    $suiteFact = if ($builtIn.Count -eq 0) { '' } else { "$(Format-LicenseNameList -Skus $builtIn) $(if ($builtIn.Count -eq 1) { 'includes' } else { 'include' }) Phone System" }
+    if ($builtIn.Count -gt 0 -and $calls) {
+        $answer.State = 'Calls'; $answer.Blocked = $true
+        $answer.Note = " Telephone calls were recorded for this account, and $suiteFact. $after $verify"
+        return $answer
+    }
+    if ($separate.Count -gt 0) {
+        $answer.State = 'Held'; $answer.Blocked = $true
+        $answer.Note = " This account holds $(Format-LicenseNameList -Skus $separate). $after $verify"
+        return $answer
+    }
+    if ($plans.Count -gt 0) {
+        $answer.State = 'Held'; $answer.Blocked = $true
+        $extra = @($plans | Where-Object { $_ -notin $builtIn })
+        $minutesFact = if ($extra.Count -gt 0) { ", and this account also holds $(Format-LicenseNameList -Skus $extra)" }
+            elseif ($plans.Count -eq $builtIn.Count) { ' and calling minutes' }
+            else { ", and $(Format-LicenseNameList -Skus $plans) $(if ($plans.Count -eq 1) { 'includes' } else { 'include' }) calling minutes" }
+        $answer.Note = " $suiteFact$minutesFact. $after $verify"
+        return $answer
+    }
+    $flagsTrue = @('PstnDataComplete', 'PstnDirectRoutingLoaded', 'PstnDirectRoutingComplete' | Where-Object { $Tenant[$_] -is [bool] -and $Tenant[$_] }).Count -eq 3
+    $provenZero = $flagsTrue -and $Tenant['PstnCallProfile'] -is [System.Collections.IDictionary] -and
+        $evidence.Authoritative -and $evidence.Complete -and -not $evidence.HasUsage -and $evidence.CallCount -eq 0
+    if (-not $provenZero) {
+        $cause = Get-PstnUnmeasuredCause -Tenant $Tenant
+        if (-not $cause) { $cause = 'the call records are not shown to be complete' }
+        $answer.State = 'Held'; $answer.Blocked = $true
+        $answer.Note = " $suiteFact. No PSTN or Direct Routing calls were seen, but $cause, so calls cannot be ruled out. $after $verify"
+        return $answer
+    }
+    $answer.State = 'Quiet'
+    # The owner's sentence of 2026-12-14, word for word.
+    $answer.Note = ' No PSTN or Direct Routing calls were recorded during the period checked. Before switching, verify that no assigned telephone number or operational phone service depends on Teams.'
+    return $answer
+}
+
+function Set-LoaTeamsPhoneHold {
+    <#
+    .SYNOPSIS
+        Turns a card into one held over the telephone service: Tier 2, Review, EUR 0, not for remediation (finding 32).
+    .DESCRIPTION
+        Tier 2 is not a detail: the row builder fills a Tier-1 zero with the whole annual cost. The card claims no license and
+        names no swap target, so later cards read the licenses as staying. The caller writes the text, which quotes no saving.
+    #>
+    param([Parameter(Mandatory)] $Rec, [AllowEmptyCollection()][string[]]$RemovedSkus = @())
+    $Rec.Savings = [decimal]0
+    $Rec.Confidence = 'Review'
+    $Rec.Tier = 2
+    foreach ($key in 'FlaggedSkus', 'SwapTargetSku', 'WholeStackRemovedSkus', 'ExchangeTargetSkus', 'HoldBlocked') { [void]$Rec.Metadata.Remove($key) }
+    $Rec.Metadata['RemediationIneligible'] = $true
+    $Rec.Metadata['TeamsPhoneBlockedSkus'] = [string[]]@($RemovedSkus)
+}
+
 function Get-ComplianceNettingAddon {
     <#
     .SYNOPSIS
@@ -11734,7 +11877,8 @@ function Test-LoaPlanHoldsMailbox {
         no size and no flag answers $false. Where the archive rides on an expanded entitlement (a Plan 2, sized
         or auto-expanding) that plan must have its OWN archive plan on, which only the per-license switched-off map shows
         (the per-user set reads the archive as on while another license provides it); without that map nothing is shown
-        and the answer is $false. Plan 1's native 50 GB archive is part of its mailbox plan and is judged on size alone.
+        and the answer is $false. Plan 1's native 50 GB archive is part of its mailbox plan and is judged on size alone,
+        once the per-user switched-off set is there: without that set the entitlement is unknown and the answer is $false.
     #>
     param(
         [Parameter(Mandatory)] $Ctx,
@@ -13247,6 +13391,8 @@ Export-ModuleMember -Function @(
     'Test-HasPstnEvidence',
     'Test-HoldsTelephonyLicence',
     'Get-PstnUnmeasuredCause',
+    'Get-LoaTeamsPhoneGate',
+    'Set-LoaTeamsPhoneHold',
     'Test-PstnDataComplete',
     'Get-ComplianceNettingAddon',
     'Get-MailboxQuotaGB',

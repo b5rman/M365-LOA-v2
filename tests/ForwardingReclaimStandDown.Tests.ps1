@@ -248,7 +248,7 @@ BeforeDiscovery {
         @{ Def = 'PBI_PPU_SHELFWARE';    Tag = 'PBI_PPU_SHELFWARE';     Shape = 'exForwardPbiNoEvents';    Stack = @('SPE_E3', 'PBI_PREMIUM_PER_USER'); Family = 'Enterprise'; Pstn = $false; Fig = 249.60 }
         @{ Def = 'INTUNE_DEVICE_STALE';  Tag = 'INTUNE_DEVICE_STALE';   Shape = 'exForwardStaleDevice';    Stack = @('SPE_E3', 'INTUNE_A_D'); Family = 'Enterprise'; Pstn = $false; Fig = 21.84 }
         @{ Def = 'VISIO_SEEDED';         Tag = 'VISIO_SEEDED';          Shape = 'exForwardMobile';         Stack = @('O365_BUSINESS_PREMIUM', 'VISIOONLINE_PLAN1'); Family = 'Enterprise'; Pstn = $false; Fig = 51.60 }
-        @{ Def = 'ENTRA_SUITE_OVERLAP';  Tag = 'INTUNE_SUITE_OVERLAP';  Shape = 'exForwardArchiveWarning'; Stack = @('SPE_E5', 'INTUNE_SUITE'); Family = 'Enterprise'; Pstn = $false; Fig = 104.40 }
+        @{ Def = 'ENTRA_SUITE_OVERLAP';  Tag = 'INTUNE_SUITE_OVERLAP';  Shape = 'exForwardArchiveWarning'; Stack = @('SPE_E5', 'INTUNE_SUITE'); Family = 'Enterprise'; Pstn = $true; Fig = 104.40 }
         @{ Def = 'AUDIO_CONF_SHELFWARE'; Tag = 'AUDIO_CONF_SHELFWARE';  Shape = 'exForwardArchiveWarning'; Stack = @('SPE_E5'); Family = 'Enterprise'; Pstn = $true; Fig = 0; NoInternalControl = $true }
         @{ Def = 'E3_TO_E1';             Tag = 'E3_TO_E1';              Shape = 'exForwardEmailOnly';      Stack = @('SPE_E3'); Family = 'Enterprise'; Pstn = $false; Fig = 371.64 }
         @{ Def = 'BIZ_PREMIUM_WASTE';    Tag = 'BIZ_PREMIUM_WASTE';     Shape = 'exForwardArchiveWarning'; Stack = @('SPB'); Family = 'Enterprise'; Pstn = $false; Fig = 76.32 }

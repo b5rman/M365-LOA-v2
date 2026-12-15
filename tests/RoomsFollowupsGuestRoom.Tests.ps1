@@ -79,7 +79,9 @@ BeforeAll {
             [switch]$CaScope,
             [switch]$NeverSignedIn,
             [int]$SignInDaysAgo = 20,
-            [switch]$Pstn
+            [switch]$Pstn,
+            # Microsoft 365 E5 with its own Phone System plan switched off: without a call log its swaps are held otherwise (audit finding 32).
+            [switch]$PhoneOff
         )
         # -Evidence (2026-11-22) builds a guest whose mailbox type the audit did not establish, on one of the four paths; the type is blank on all of them.
         if ($Evidence) { $Mailbox = 'NoExchange' }
@@ -130,6 +132,7 @@ BeforeAll {
             TenantFamily = $Family
             ComplianceData = @{ Loaded = $true; DlpPoliciesLoaded = $true; DlpReadState = 'Complete'; DlpPolicies = @() }
         }
+        if ($PhoneOff) { $tenant.UserLicenseOffTokensMap = @{ $Upn = @{ 'SPE_E5' = @('MCOEV') } } }
         # -Pstn is the sweep grid's PstnData-on tenant: the call report was read and the seat made no call, so a sign-in card may book a licence that carries telephony (without it 030 and 040 hedge to Savings 0).
         if ($Pstn) {
             $tenant.AvailableData = @($tenant.AvailableData) + 'PstnData'
@@ -285,7 +288,7 @@ BeforeAll {
             'd' { @{ Skus = @('Microsoft_Teams_Rooms_Pro', 'SPE_E5'); Mailbox = 'RoomMailbox'; UserType = 'Member'; Upn = 'd@contoso.com' } }
             'e' { @{ Skus = @('Microsoft_Teams_Rooms_Pro'); Mailbox = 'NoExchange'; UserType = 'Guest'; Upn = 'e@contoso.com'; Evidence = 'NoMailboxObject' } }
         }
-        $seat = New-RfgSeat -Skus $spec.Skus -Mailbox $spec.Mailbox -UserType $spec.UserType -Upn $spec.Upn -Evidence ([string]$spec.Evidence)
+        $seat = New-RfgSeat -Skus $spec.Skus -Mailbox $spec.Mailbox -UserType $spec.UserType -Upn $spec.Upn -Evidence ([string]$spec.Evidence) -PhoneOff:($Name -eq 'c')
         $run = Invoke-RfgSet -Seat $seat
         return @{ Seat = $seat; Recs = $run.Recs; Row = $run.Row }
     }
@@ -1066,8 +1069,8 @@ Describe 'GUEST_ROOM_REVIEW -- a guest whose mailbox type the audit did not esta
         @{ Evidence = 'AbsentFromCompletedSweep' }
         @{ Evidence = 'OnPremisesMailUser' }
     ) {
-        $seat = New-RfgSeat -Skus @('Microsoft_Teams_Rooms_Pro', 'SPE_E5') -Evidence $Evidence
-        $twinSeat = New-RfgSeat -Skus @('SPE_E5') -Evidence $Evidence
+        $seat = New-RfgSeat -Skus @('Microsoft_Teams_Rooms_Pro', 'SPE_E5') -Evidence $Evidence -PhoneOff
+        $twinSeat = New-RfgSeat -Skus @('SPE_E5') -Evidence $Evidence -PhoneOff
         $run = Invoke-RfgSet -Seat $seat
         $twin = Invoke-RfgSet -Seat $twinSeat
         [decimal]$seat.Ctx.AnnualCost | Should -Be 1148.88d
@@ -1180,7 +1183,7 @@ Describe 'GUEST_ROOM_REVIEW -- a guest whose mailbox type the audit did not esta
     ) {
         $lines = [System.Collections.Generic.List[string]]::new()
         foreach ($evidence in @('ExchangeNotCollected', 'NoMailboxObject', 'AbsentFromCompletedSweep', 'OnPremisesMailUser')) {
-            $run = Invoke-RfgSet -Seat (New-RfgSeat -Skus $Skus -Evidence $evidence)
+            $run = Invoke-RfgSet -Seat (New-RfgSeat -Skus $Skus -Evidence $evidence -PhoneOff)
             @($run.Recs | Where-Object { $_.Tag -eq $script:rfgTag }).Count | Should -Be 0 -Because "$Name / $evidence : no Rooms licence, no classification card"
             $lines.Add("$evidence => " + ((Get-RfgCardLines -Recs $run.Recs) -join ' ## ') + ' => row ' + $run.Row.$($script:rfgMoney).ToString([cultureinfo]::InvariantCulture))
         }
