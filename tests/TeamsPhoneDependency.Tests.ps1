@@ -301,6 +301,8 @@ Describe 'Each card asks the gate on every arm (audit finding 32)' {
         @{ Card = '256'; Name = 'E3 + Teams Phone'; Skus = @('SPE_E3', 'MCOEV'); Log = 'pstn' }
         @{ Card = '256'; Name = 'E3 alone'; Skus = @('SPE_E3'); Log = 'pstn' }
         @{ Card = '090'; Name = 'E5 beside a second Teams license'; Skus = @('SPE_E5', 'Microsoft_Teams_EEA_New'); Log = 'pstn' }
+        # The Teams half sits on E3 and the phone half on another suite, which 090's own older call check does not look at.
+        @{ Card = '090'; Name = 'E3 + E5 without Teams'; Skus = @('SPE_E3', 'Microsoft_365_E5_(no_Teams)'); Log = 'pstn' }
     ) {
         (Invoke-TpCard -Number $Card -Seat (New-TpSeat -Skus $Skus -Log $Log)).Count | Should -Be 0
     }
@@ -396,6 +398,30 @@ Describe 'Each card asks the gate on every arm (audit finding 32)' {
             $card.Confidence | Should -Be 'Review'
             $card.Text | Should -Match 'is named while the telephone service is open\.'
             $card.Text | Should -Not -Match '/mo\)'
+        }
+    }
+
+    It '271 is at Review only where the telephone service is open, on an account whose last license change is known (log <Log>)' -ForEach @(
+        @{ Log = 'none'; Confidence = 'Review' }, @{ Log = 'zero'; Confidence = 'Medium' }
+    ) {
+        $seat = New-TpSeat -Skus 'SPE_E5' -Log $Log
+        $seat.Ctx.LastLicenseChange = '2025-01-01T00:00:00Z'
+        (Invoke-TpCard -Number '271' -Seat $seat)[0].Confidence | Should -Be $Confidence
+    }
+
+    It '135 on a dormant forwarding E5, log <Log>: books <Amount> and asks to verify the number = <Asks>' -ForEach @(
+        @{ Log = 'zero'; Amount = 732.48d; Asks = $true }, @{ Log = 'none'; Amount = 0d; Asks = $false }, @{ Log = 'pstn'; Amount = 0d; Asks = $false }
+    ) {
+        $seat = New-TpSeat -Skus 'SPE_E5' -Log $Log -Forward
+        $seat.Ctx.IsDormant = $true; $seat.Ctx.DaysSinceSignIn = 200
+        $card = (Invoke-TpCard -Number '135' -Seat $seat)[0]
+        $card.Text | Should -Match 'with no interactive sign-in'
+        $card.Savings | Should -Be ([decimal]$Amount)
+        $card.Confidence | Should -Be 'Review'
+        $card.Text.Contains($script:tpSentence) | Should -Be $Asks
+        if (-not $Asks) {
+            Assert-TpHeld $card @('SPE_E5')
+            $card.Text | Should -Match 'that conversion is not proposed while this is open\.'
         }
     }
 
