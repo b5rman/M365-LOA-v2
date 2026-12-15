@@ -328,15 +328,39 @@ Describe 'Card 265 keeps the mailbox on a standalone Exchange Online plan' {
         $rec = script:Invoke-265 $c
         @($rec.Metadata['ReliedUponSkus']) | Should -Be @('EXCHANGEENTERPRISE')
         $rec.Savings | Should -Be 76.32d
+        $rec.Text | Should -Not -Match 'auto-expanding'
         $c.ArchiveSizeMB = 102400.1d
         script:Assert-Held (script:Invoke-265 $c)
     }
 
-    # The collector reads an archive's size only where auto-expansion is off, so this is the shape a real run has.
-    It 'holds where the Plan 2 archive is auto-expanding and so has no size' {
+    # The collector reads an archive's size only where auto-expansion is off, so an auto-expanding archive has no size in
+    # a real run. Owner ruling 2026-12-15: a kept Plan 2 carries the mailbox and the archive, so the downgrade books.
+    It 'books where the kept Plan 2 has an auto-expanding archive, whose size is not read' {
         $c = script:New-F3Ctx @('SPE_F1', 'EXCHANGEENTERPRISE'); $c.HasArchiveMailbox = $true; $c.ArchiveStatus = 'Active'
         $c.AutoExpandingArchive = $true
-        script:Assert-Held (script:Invoke-265 $c)
+        $c.ArchiveSizeMB | Should -BeNullOrEmpty
+        $rec = script:Invoke-265 $c
+        $rec.Savings | Should -Be 76.32d
+        @($rec.Metadata['ReliedUponSkus']) | Should -Be @('EXCHANGEENTERPRISE')
+        $rec.Text | Should -BeLikeExactly '*Email stays on *(Plan 2): keep that license. The archive is auto-expanding, so its size was not read, and it stays on *(Plan 2).*'
+        $rec.Text | Should -Not -BeLike "*$($script:manual)*"
+        $rec.Text | Should -Not -Match 'no saving is booked'
+    }
+
+    # The controls: the same archive is held where no plan that stays can carry it, so the hold the ruling lifts is the
+    # one that fires here.
+    It 'still holds the same auto-expanding archive when <Name>' -ForEach @(
+        @{ Name = 'no standalone plan stays'; Skus = @('SPE_F1'); ArchivePlanOff = $false }
+        @{ Name = 'only Plan 1 stays, which cannot carry an auto-expanding archive'; Skus = @('SPE_F1', 'EXCHANGESTANDARD'); ArchivePlanOff = $false }
+        @{ Name = 'the Plan 2 archive plan is switched off'; Skus = @('SPE_F1', 'EXCHANGEENTERPRISE'); ArchivePlanOff = $true }
+    ) {
+        $c = script:New-F3Ctx $Skus; $c.HasArchiveMailbox = $true; $c.ArchiveStatus = 'Active'; $c.AutoExpandingArchive = $true
+        $t = script:New-F3Tenant
+        if ($ArchivePlanOff) { $t.UserDisabledPlansMap = @{ $script:upn = @('EXCHANGE_ARCHIVE') } }
+        $rec = script:Invoke-265 -Ctx $c -Tenant $t
+        script:Assert-Held $rec
+        $rec.Text | Should -BeLike '*An archive mailbox is active.*'
+        $rec.Text | Should -Not -Match 'auto-expanding, so its size was not read'
     }
 
     It 'holds, and records the plan as held, when <Name>' -ForEach @(
@@ -349,7 +373,7 @@ Describe 'Card 265 keeps the mailbox on a standalone Exchange Online plan' {
         @{ Name = 'the stored mail size was not read'; Set = { param($c) $c.Mailbox = $null } }
         @{ Name = 'the archive size was not read'; Set = { param($c) $c.HasArchiveMailbox = $true; $c.ArchiveStatus = 'Active' } }
         @{ Name = 'the archive is larger than Plan 1 holds'; Set = { param($c) $c.HasArchiveMailbox = $true; $c.ArchiveStatus = 'Active'; $c.ArchiveSizeMB = 51200.1d } }
-        @{ Name = 'the archive is auto-expanding'; Set = { param($c) $c.AutoExpandingArchive = $true; $c.ArchiveSizeMB = 10d } }
+        @{ Name = 'the archive is auto-expanding, and so has no size'; Set = { param($c) $c.AutoExpandingArchive = $true } }
         @{ Name = 'the archive sits beside an on-premises mailbox'; Set = { param($c) $c.HasCrossPremisesArchive = $true; $c.ArchiveSizeMB = 10d } }
         @{ Name = 'the Exchange sweep did not connect'; Tenant = @{ ExoConnected = $false } }
     ) {

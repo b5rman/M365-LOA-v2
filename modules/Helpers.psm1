@@ -11727,9 +11727,9 @@ function Test-LoaPlanHoldsMailbox {
     .DESCRIPTION
         $false unless the stored mail size was read and fits (50 GB on Plan 1, 100 GB on Plan 2). With an active
         archive the archive size must also be read and fit the plan's own archive entitlement. An archive beside an
-        on-premises mailbox is not judged, and an auto-expanding one needs the expanded entitlement. The collector reads
-        an archive's size only where auto-expansion is off, so an auto-expanding archive has no size here and is not
-        shown to fit any plan.
+        on-premises mailbox is not judged. An auto-expanding archive is carried by an expanded entitlement (Plan 2 with
+        its archive plan on) whatever its size, and by nothing else (owner ruling 2026-12-15): the collector reads an
+        archive's size only where auto-expansion is off, so an auto-expanding archive has none here.
     #>
     param(
         [Parameter(Mandatory)] $Ctx,
@@ -11740,10 +11740,13 @@ function Test-LoaPlanHoldsMailbox {
     $bytes = Get-LoaStoredMailByteCount -Ctx $Ctx
     if (-not $limit -or $null -eq $bytes -or $bytes -gt $limit) { return $false }
     if (-not (Test-LoaArchiveInUse -Ctx $Ctx)) { return $true }
-    if ($Ctx.HasCrossPremisesArchive -eq $true -or $null -eq $Ctx.ArchiveSizeMB) { return $false }
+    if ($Ctx.HasCrossPremisesArchive -eq $true) { return $false }
+    $autoExpanding = $Ctx.AutoExpandingArchive -eq $true
+    if (-not $autoExpanding -and $null -eq $Ctx.ArchiveSizeMB) { return $false }
     $entitlement = Get-RetainedArchiveEntitlement -Ctx $Ctx -Tenant $Tenant -RetainedSkus @($Sku) -SkuData $Tenant.SkuData
+    if ($autoExpanding) { return $entitlement.State -eq 'Expanded' }
     if ($entitlement.State -eq 'Expanded') { return [decimal]$Ctx.ArchiveSizeMB -le $entitlement.InitialLimitMB }
-    if ($entitlement.State -ne 'Native50' -or $Ctx.AutoExpandingArchive -eq $true) { return $false }
+    if ($entitlement.State -ne 'Native50') { return $false }
     return [decimal]$Ctx.ArchiveSizeMB -le $entitlement.NativeLimitMB
 }
 

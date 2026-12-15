@@ -243,6 +243,11 @@
             $carrierNames265 = @($relied265 | Select-Object -Skip 1 | ForEach-Object { Resolve-SkuFriendlyName $_ }) -join ' and '
             " The mailbox stays on $(Resolve-SkuFriendlyName $relied265[0]) and the Exchange data loss prevention right on ${carrierNames265}: keep these licenses."
         } else { '' }
+        # An auto-expanding archive has no size in the data (the collector reads one only where auto-expansion is off). The plan that keeps
+        # the mailbox keeps the archive too (owner ruling 2026-12-15), and the card says both.
+        if ($mailboxStays265 -and $ctx.AutoExpandingArchive -eq $true) {
+            $keepNote265 += " The archive is auto-expanding, so its size was not read, and it stays on $(Resolve-SkuFriendlyName $mailbox265)."
+        }
         if ($mailboxStays265 -or -not $need265.HasMailbox) { $manualNote265 = '' }
         if ($f3CpcBlocks) {
             $rec = [Recommendation]::new()
