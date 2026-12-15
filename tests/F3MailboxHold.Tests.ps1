@@ -322,23 +322,20 @@ Describe 'Card 265 keeps the mailbox on a standalone Exchange Online plan' {
         $rec.Savings | Should -Be 76.32d
     }
 
-    It 'relies on Plan 2 for an archive within <Name>' -ForEach @(
-        @{ Name = 'its first 100 GB'; Expanding = $false; SizeMB = 102400d }
-        @{ Name = '1.5 TB where auto-expansion is shown'; Expanding = $true; SizeMB = 1572864d }
-    ) {
+    It 'relies on Plan 2 for an archive within its first 100 GB, and holds one above it' {
         $c = script:New-F3Ctx @('SPE_F1', 'EXCHANGEENTERPRISE'); $c.HasArchiveMailbox = $true; $c.ArchiveStatus = 'Active'
-        $c.ArchiveSizeMB = $SizeMB; $c.AutoExpandingArchive = $Expanding
+        $c.ArchiveSizeMB = 102400d
         $rec = script:Invoke-265 $c
         @($rec.Metadata['ReliedUponSkus']) | Should -Be @('EXCHANGEENTERPRISE')
         $rec.Savings | Should -Be 76.32d
+        $c.ArchiveSizeMB = 102400.1d
+        script:Assert-Held (script:Invoke-265 $c)
     }
 
-    It 'holds when the archive is <Name>' -ForEach @(
-        @{ Name = 'over 100 GB with no auto-expansion shown'; Expanding = $false; SizeMB = 102400.1d }
-        @{ Name = 'over 1.5 TB'; Expanding = $true; SizeMB = 1572864.1d }
-    ) {
+    # The collector reads an archive's size only where auto-expansion is off, so this is the shape a real run has.
+    It 'holds where the Plan 2 archive is auto-expanding and so has no size' {
         $c = script:New-F3Ctx @('SPE_F1', 'EXCHANGEENTERPRISE'); $c.HasArchiveMailbox = $true; $c.ArchiveStatus = 'Active'
-        $c.ArchiveSizeMB = $SizeMB; $c.AutoExpandingArchive = $Expanding
+        $c.AutoExpandingArchive = $true
         script:Assert-Held (script:Invoke-265 $c)
     }
 

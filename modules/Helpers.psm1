@@ -11657,9 +11657,6 @@ $script:LoaIdleMailboxMaxBytes = [long]104857600
 # What the primary mailbox of each standalone Exchange Online plan holds.
 $script:LoaExchangePlanMailboxBytes = @{ EXCHANGESTANDARD = [long]50GB; EXCHANGEENTERPRISE = [long]100GB }
 
-# The archive with auto-expanding archiving turned on: 1.5 TB (Microsoft Learn, Exchange Online limits).
-$script:LoaAutoExpandedArchiveMaxMB = [decimal]1572864
-
 function Test-LoaArchiveInUse {
     param([Parameter(Mandatory)] $Ctx)
     return [bool]($Ctx.HasArchiveMailbox -eq $true -or "$($Ctx.ArchiveStatus)" -eq 'Active' -or
@@ -11730,8 +11727,9 @@ function Test-LoaPlanHoldsMailbox {
     .DESCRIPTION
         $false unless the stored mail size was read and fits (50 GB on Plan 1, 100 GB on Plan 2). With an active
         archive the archive size must also be read and fit the plan's own archive entitlement. An archive beside an
-        on-premises mailbox is not judged, and an auto-expanding one needs the expanded entitlement. Above the initial
-        100 GB an archive fits only where the mailbox shows auto-expansion, up to 1.5 TB.
+        on-premises mailbox is not judged, and an auto-expanding one needs the expanded entitlement. The collector reads
+        an archive's size only where auto-expansion is off, so an auto-expanding archive has no size here and is not
+        shown to fit any plan.
     #>
     param(
         [Parameter(Mandatory)] $Ctx,
@@ -11744,10 +11742,7 @@ function Test-LoaPlanHoldsMailbox {
     if (-not (Test-LoaArchiveInUse -Ctx $Ctx)) { return $true }
     if ($Ctx.HasCrossPremisesArchive -eq $true -or $null -eq $Ctx.ArchiveSizeMB) { return $false }
     $entitlement = Get-RetainedArchiveEntitlement -Ctx $Ctx -Tenant $Tenant -RetainedSkus @($Sku) -SkuData $Tenant.SkuData
-    if ($entitlement.State -eq 'Expanded') {
-        $limitMB = if ($Ctx.AutoExpandingArchive -eq $true) { $script:LoaAutoExpandedArchiveMaxMB } else { $entitlement.InitialLimitMB }
-        return [decimal]$Ctx.ArchiveSizeMB -le $limitMB
-    }
+    if ($entitlement.State -eq 'Expanded') { return [decimal]$Ctx.ArchiveSizeMB -le $entitlement.InitialLimitMB }
     if ($entitlement.State -ne 'Native50' -or $Ctx.AutoExpandingArchive -eq $true) { return $false }
     return [decimal]$Ctx.ArchiveSizeMB -le $entitlement.NativeLimitMB
 }
