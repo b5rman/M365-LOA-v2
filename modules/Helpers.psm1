@@ -11729,9 +11729,10 @@ function Test-LoaPlanHoldsMailbox {
         archive the archive size must also be read and fit the plan's own archive entitlement. An archive beside an
         on-premises mailbox is not judged. An auto-expanding archive is carried by a Plan 2 whatever its size, and by
         nothing else (owner ruling 2026-12-15): the collector reads an archive's size only where auto-expansion is off,
-        so an auto-expanding archive has none here. Either way the plan must have its OWN archive plan on, which only the
-        per-license switched-off map shows (the per-user set reads the archive as on while another license provides it);
-        without that map nothing is shown and the answer is $false.
+        so an auto-expanding archive has none here. Where the archive rides on an expanded entitlement (a Plan 2, sized
+        or auto-expanding) that plan must have its OWN archive plan on, which only the per-license switched-off map shows
+        (the per-user set reads the archive as on while another license provides it); without that map nothing is shown
+        and the answer is $false. Plan 1's native 50 GB archive is part of its mailbox plan and is judged on size alone.
     #>
     param(
         [Parameter(Mandatory)] $Ctx,

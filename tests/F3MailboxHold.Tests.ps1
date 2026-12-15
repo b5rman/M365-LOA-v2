@@ -409,6 +409,7 @@ Describe 'Card 265 keeps the mailbox on a standalone Exchange Online plan' {
         $c = script:New-F3Ctx @('SPE_F1', 'EXCHANGEENTERPRISE'); $c.HasArchiveMailbox = $true; $c.ArchiveStatus = 'Active'; & $Set $c
         $with = script:New-F3Tenant
         Test-LoaPlanHoldsMailbox -Ctx $c -Tenant $with -Sku 'EXCHANGEENTERPRISE' | Should -BeTrue
+        (script:Invoke-265 -Ctx $c -Tenant $with).Savings | Should -Be 76.32d
         $without = script:New-F3Tenant; & $Break $without
         Test-LoaPlanHoldsMailbox -Ctx $c -Tenant $without -Sku 'EXCHANGEENTERPRISE' | Should -BeFalse
         script:Assert-Held (script:Invoke-265 -Ctx $c -Tenant $without)
