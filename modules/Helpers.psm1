@@ -11874,7 +11874,8 @@ function Test-LoaPlanHoldsMailbox {
         no size and no flag answers $false. Where the archive rides on an expanded entitlement (a Plan 2, sized
         or auto-expanding) that plan must have its OWN archive plan on, which only the per-license switched-off map shows
         (the per-user set reads the archive as on while another license provides it); without that map nothing is shown
-        and the answer is $false. Plan 1's native 50 GB archive is part of its mailbox plan and is judged on size alone.
+        and the answer is $false. Plan 1's native 50 GB archive is part of its mailbox plan and is judged on size alone,
+        once the per-user switched-off set is there: without that set the entitlement is unknown and the answer is $false.
     #>
     param(
         [Parameter(Mandatory)] $Ctx,
