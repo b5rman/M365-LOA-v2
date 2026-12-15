@@ -11727,10 +11727,11 @@ function Test-LoaPlanHoldsMailbox {
     .DESCRIPTION
         $false unless the stored mail size was read and fits (50 GB on Plan 1, 100 GB on Plan 2). With an active
         archive the archive size must also be read and fit the plan's own archive entitlement. An archive beside an
-        on-premises mailbox is not judged. An auto-expanding archive is carried by a Plan 2 whose own archive plan is
-        on (read for that licence, since the per-user set shows the archive as on while another licence provides it)
-        whatever its size, and by nothing else (owner ruling 2026-12-15): the collector reads an archive's size only
-        where auto-expansion is off, so an auto-expanding archive has none here.
+        on-premises mailbox is not judged. An auto-expanding archive is carried by a Plan 2 whatever its size, and by
+        nothing else (owner ruling 2026-12-15): the collector reads an archive's size only where auto-expansion is off,
+        so an auto-expanding archive has none here. Either way the plan must have its OWN archive plan on, which only the
+        per-license switched-off map shows (the per-user set reads the archive as on while another license provides it);
+        without that map nothing is shown and the answer is $false.
     #>
     param(
         [Parameter(Mandatory)] $Ctx,
@@ -11745,8 +11746,11 @@ function Test-LoaPlanHoldsMailbox {
     $autoExpanding = $Ctx.AutoExpandingArchive -eq $true
     if (-not $autoExpanding -and $null -eq $Ctx.ArchiveSizeMB) { return $false }
     $entitlement = Get-RetainedArchiveEntitlement -Ctx $Ctx -Tenant $Tenant -RetainedSkus @($Sku) -SkuData $Tenant.SkuData
-    if ($autoExpanding) { return ($entitlement.State -eq 'Expanded' -and $entitlement.HasPlan2 -and -not (Test-LicenseArchivePlanOff -Ctx $Ctx -Tenant $Tenant -Sku $Sku)) }
-    if ($entitlement.State -eq 'Expanded') { return [decimal]$Ctx.ArchiveSizeMB -le $entitlement.InitialLimitMB }
+    $ownArchiveOn = $Tenant -is [System.Collections.IDictionary] -and $Tenant.Contains('UserLicenseOffTokensMap') -and
+        $Tenant['UserLicenseOffTokensMap'] -is [System.Collections.IDictionary] -and
+        -not (Test-LicenseArchivePlanOff -Ctx $Ctx -Tenant $Tenant -Sku $Sku)
+    if ($autoExpanding) { return ($entitlement.State -eq 'Expanded' -and $entitlement.HasPlan2 -and $ownArchiveOn) }
+    if ($entitlement.State -eq 'Expanded') { return ($ownArchiveOn -and ([decimal]$Ctx.ArchiveSizeMB -le $entitlement.InitialLimitMB)) }
     if ($entitlement.State -ne 'Native50') { return $false }
     return [decimal]$Ctx.ArchiveSizeMB -le $entitlement.NativeLimitMB
 }

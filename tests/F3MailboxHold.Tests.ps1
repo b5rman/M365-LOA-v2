@@ -383,6 +383,37 @@ Describe 'Card 265 keeps the mailbox on a standalone Exchange Online plan' {
         @($booked.Metadata['ReliedUponSkus']) | Should -Be @('EXCHANGEENTERPRISE')
     }
 
+    # The same blind spot sat one line below, in the sized branch (Fable re-read of 2026-12-15): a sized archive is not
+    # auto-expanding, so the flag is off and the size is read, which a run produces.
+    It 'holds a sized archive too where the Plan 2 has its own archive plan switched off, and books without that' {
+        $skus = @('SPE_F1', 'EXCHANGEENTERPRISE', 'EXCHANGEARCHIVE_ADDON')
+        $off = @{ EXCHANGEENTERPRISE = @('EXCHANGE_ARCHIVE') }
+        $c = script:New-F3Ctx $skus $off; $c.HasArchiveMailbox = $true; $c.ArchiveStatus = 'Active'; $c.ArchiveSizeMB = 61440d
+        $t = script:New-F3Tenant -OffTokens $off
+        Test-LoaPlanHoldsMailbox -Ctx $c -Tenant $t -Sku 'EXCHANGEENTERPRISE' | Should -BeFalse
+        script:Assert-Held (script:Invoke-265 -Ctx $c -Tenant $t)
+        $control = script:New-F3Ctx $skus; $control.HasArchiveMailbox = $true; $control.ArchiveStatus = 'Active'; $control.ArchiveSizeMB = 61440d
+        $booked = script:Invoke-265 -Ctx $control
+        $booked.Savings | Should -Be 76.32d
+        @($booked.Metadata['ReliedUponSkus']) | Should -Be @('EXCHANGEENTERPRISE')
+    }
+
+    # Decision 2: where continued coverage cannot be established, the card holds. Without the per-license map the Plan 2's
+    # own archive plan cannot be shown to be on (the DLP carrier gate of the same card asks for the maps the same way).
+    It 'holds the <Shape> archive where the per-license switched-off map is <Map>' -ForEach @(
+        @{ Shape = 'sized'; Map = 'missing'; Set = { param($c) $c.ArchiveSizeMB = 51200d }; Break = { param($t) $t.Remove('UserLicenseOffTokensMap') } }
+        @{ Shape = 'sized'; Map = 'null'; Set = { param($c) $c.ArchiveSizeMB = 51200d }; Break = { param($t) $t['UserLicenseOffTokensMap'] = $null } }
+        @{ Shape = 'auto-expanding'; Map = 'missing'; Set = { param($c) $c.AutoExpandingArchive = $true }; Break = { param($t) $t.Remove('UserLicenseOffTokensMap') } }
+        @{ Shape = 'auto-expanding'; Map = 'null'; Set = { param($c) $c.AutoExpandingArchive = $true }; Break = { param($t) $t['UserLicenseOffTokensMap'] = $null } }
+    ) {
+        $c = script:New-F3Ctx @('SPE_F1', 'EXCHANGEENTERPRISE'); $c.HasArchiveMailbox = $true; $c.ArchiveStatus = 'Active'; & $Set $c
+        $with = script:New-F3Tenant
+        Test-LoaPlanHoldsMailbox -Ctx $c -Tenant $with -Sku 'EXCHANGEENTERPRISE' | Should -BeTrue
+        $without = script:New-F3Tenant; & $Break $without
+        Test-LoaPlanHoldsMailbox -Ctx $c -Tenant $without -Sku 'EXCHANGEENTERPRISE' | Should -BeFalse
+        script:Assert-Held (script:Invoke-265 -Ctx $c -Tenant $without)
+    }
+
     It 'does not count a Plan 1 whose catalogue row names the expanded archive as a Plan 2' {
         $catalogue = $script:sku.Clone()
         $catalogue['SuiteIncludes'] = $script:sku.SuiteIncludes.Clone()
@@ -390,12 +421,13 @@ Describe 'Card 265 keeps the mailbox on a standalone Exchange Online plan' {
         $t = script:New-F3Tenant; $t.SkuData = $catalogue
         $c = script:New-F3Ctx @('SPE_F1', 'EXCHANGESTANDARD'); $c.HasArchiveMailbox = $true; $c.ArchiveStatus = 'Active'
         (Get-RetainedArchiveEntitlement -Ctx $c -Tenant $t -RetainedSkus @('EXCHANGESTANDARD') -SkuData $catalogue).State | Should -Be 'Expanded'
+        Get-LoaExchangeMailboxRight -Ctx ([pscustomobject]@{ SkuList = @('EXCHANGESTANDARD'); UPN = $script:upn }) -Tenant $t | Should -Be 'Entitled'
         $c.AutoExpandingArchive = $true
         Test-LoaPlanHoldsMailbox -Ctx $c -Tenant $t -Sku 'EXCHANGESTANDARD' | Should -BeFalse
         script:Assert-Held (script:Invoke-265 -Ctx $c -Tenant $t)
     }
 
-    It 'says the archive stays on the Plan 2 on the Cloud PC card and on a held guest card too' {
+    It 'says the archive stays on the Plan 2 on the Cloud PC card and on a booked guest card whose Plan 2 carries the right' {
         $c = script:New-F3Ctx @('SPE_F1', 'EXCHANGEENTERPRISE'); $c.HasArchiveMailbox = $true; $c.ArchiveStatus = 'Active'; $c.AutoExpandingArchive = $true
         $c.HasCpcEnterprise = $true
         $cpc = script:Invoke-265 $c
