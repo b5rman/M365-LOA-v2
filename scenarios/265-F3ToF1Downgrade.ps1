@@ -221,6 +221,8 @@
             # A plan that keeps the mailbox is found but not relied on only for the guest: no license that stays carries the DLP right.
             $keeper265 = if ($mailbox265) { " $(Resolve-SkuFriendlyName $mailbox265) keeps the mailbox, but no license that stays is shown to keep the Exchange data loss prevention right." }
                          else { ' No other license on this account is shown to keep the mailbox.' }
+            # The manual check is for a change that would remove the last mailbox entitlement, which a kept plan rules out.
+            if ($mailbox265) { $manualNote265 = '' }
             $rec = [Recommendation]::new()
             $rec.Text = "Holds $f3Name ($([char]0x20AC)$($f3Price.ToString('N2', [cultureinfo]::InvariantCulture))/mo) but $activity265 The mailbox may still be needed.$reasonText265$keeper265 $f1Name provides no mailbox entitlement. Moving to it is not proposed and no saving is booked.$cpcClause265$stayHoldNote265$manualNote265"
             $rec.Savings = 0; $rec.Confidence = 'Review'; $rec.Tier = 2

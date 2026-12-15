@@ -282,7 +282,10 @@ Describe 'Card 265 keeps the mailbox on a standalone Exchange Online plan' {
         @($rec.Metadata['MailboxHeldSkus']) | Should -Be @('EXCHANGESTANDARD')
         $rec.Text | Should -BeLikeExactly '*(Plan 1) keeps the mailbox, but no license that stays is shown to keep the Exchange data loss prevention right.*'
         $rec.Text | Should -Not -Match 'No other license on this account is shown to keep the mailbox'
-        (script:Invoke-265 -Ctx (script:New-F3Ctx) -Prior @{ GUEST_REVIEW = @($guest) }).Text | Should -Match 'No other license on this account is shown to keep the mailbox'
+        $rec.Text | Should -Not -BeLike "*$($script:manual)*"
+        $without = (script:Invoke-265 -Ctx (script:New-F3Ctx) -Prior @{ GUEST_REVIEW = @($guest) }).Text
+        $without | Should -Match 'No other license on this account is shown to keep the mailbox'
+        $without | Should -BeLikeExactly "*$($script:manual)*"
     }
 
     It 'names the kept plan on the Cloud PC card too, and leaves the manual check off it' {
