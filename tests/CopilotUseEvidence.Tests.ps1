@@ -859,6 +859,7 @@ Describe 'Finding 31 plan changes: Business Premium, and the cards that book not
         @{ Name = 'labels exist';       Labels = @{ SensitivityLabelsLoaded = $true; SensitivityLabelCount = 2 };  Asks = $true;  Unread = $false }
         @{ Name = 'no labels';          Labels = @{ SensitivityLabelsLoaded = $true; SensitivityLabelCount = 0 };  Asks = $false; Unread = $false }
         @{ Name = 'labels not read';    Labels = @{ SensitivityLabelsLoaded = $false; SensitivityLabelCount = 0 }; Asks = $true;  Unread = $true }
+        @{ Name = 'no read flag';       Labels = @{ SensitivityLabelCount = 0 };                                   Asks = $true;  Unread = $true }
         @{ Name = 'no count in a read'; Labels = @{ SensitivityLabelsLoaded = $true };                             Asks = $true;  Unread = $true }
     ) {
         $seat = New-CuePlanSeat -Plan 260 -Cells @{ Word = '2026-12-10' }
@@ -932,6 +933,25 @@ Describe 'Finding 31 plan changes: the right-sizing view, from the CSV row' {
         $target.TargetTier | Should -BeExactly 'E1'
         $target.BlockCodes | Should -Not -Contain 'RECENT_COPILOT_USE'
         (Get-CueTarget (Invoke-CueSet (New-CuePlanSeat -Plan $Plan -Cells @{ Excel = '2026-12-10' }))).TargetBaseSku | Should -BeExactly 'SPE_E3'
+    }
+    It 'a Cloud PC user is not moved to Office 365 E1, which lacks what the Cloud PC needs' {
+        $cloudPc = @{ HasCpcEnterprise = $true }
+        $open = Get-CueTarget (Invoke-CueSet (New-CuePlanSeat -Plan f3 -Cells $null -Set $cloudPc -Copilot 'CPC_E_2C_8GB_128GB', 'Microsoft_365_Copilot'))
+        $open.TargetTier | Should -BeExactly 'F3' -Because 'the control: F3 carries the Windows 365 prerequisites'
+        $target = Get-CueTarget (Invoke-CueSet (New-CuePlanSeat -Plan f3 -Cells @{ Word = '2026-12-10' } -Set $cloudPc -Copilot 'CPC_E_2C_8GB_128GB', 'Microsoft_365_Copilot'))
+        $target.TargetBaseSku | Should -BeExactly 'SPE_E3'
+        $target.DeltaBaseAnnualEUR | Should -Be 0
+        $target.BlockCodes | Should -Contain 'RECENT_COPILOT_USE'
+    }
+    It 'a plan that stays because Frontline does not fit is under review, not validated: <Plan> with <Name>' -ForEach @(
+        foreach ($plan in '081', '081f1', '265') { @{ Plan = $plan; Name = 'Word'; Cells = @{ Word = '2026-12-10' } }, @{ Plan = $plan; Name = 'an unreadable date'; Cells = @{ Excel = 'x' } } }
+    ) {
+        (Get-CueTarget (Invoke-CueSet (New-CuePlanSeat -Plan $Plan -Cells $null))).TargetTier | Should -BeIn 'F1', 'F3' -Because 'the control picks a Frontline plan'
+        $target = Get-CueTarget (Invoke-CueSet (New-CuePlanSeat -Plan $Plan -Cells $Cells))
+        $target.TargetBaseSku | Should -BeExactly $(if ($Plan -eq '265') { 'SPE_F1' } else { 'STANDARDPACK' })
+        $target.Confidence | Should -BeExactly 'Review'
+        $target.CorrectlySized | Should -BeFalse
+        $target.Evidence | Should -BeLike '*recent Copilot use is recorded or cannot be ruled out*'
     }
     It 'matches each of several apps on the web' {
         $two = @{ WebApps = [string[]]@('Word', 'Excel'); MobileApps = [string[]]@('Outlook', 'PowerPoint'); UsesMobile = $true }

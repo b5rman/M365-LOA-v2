@@ -504,7 +504,8 @@ function Get-UsageBaseTier {
     }
     # Audit finding 31: no Frontline plan fits recent Copilot use, so the next plan up is the candidate. Whether that one fits is asked of
     # the target itself (Build-TargetLicenseModel), as on the cards: 080 is held there, and 255 or 145 may still book.
-    if ($copilot.InUse -and $tier -in 'F1', 'F3') { $tier = if ($family -eq 'Business') { 'BusinessBasic' } else { 'E1' } }
+    $copilotLift = $copilot.InUse -and $tier -in 'F1', 'F3'
+    if ($copilotLift) { $tier = if ($family -eq 'Business') { 'BusinessBasic' } else { 'E1' } }
 
     # Accuracy-fold blockers -- MUST run BEFORE the right-size cap: a floor can RAISE a candidate,
     # and the cap below still has the final word (it can never let a floor push a target upward).
@@ -529,8 +530,12 @@ function Get-UsageBaseTier {
     $tgtRank = if ($script:TlTierRank.ContainsKey($tier)) { $script:TlTierRank[$tier] } else { 0 }
     if ($tgtRank -ge $curRank) { $tier = $CurrentTier }
 
+    # The plan that follows a Frontline plan is no smaller than the one held, or lacks what a Cloud PC needs (the F3 floor above says
+    # nothing of E1): the row stays on its plan for review, as its card does, and is not called validated.
+    $copilotStay = $copilotLift -and ($tier -eq $CurrentTier -or @($fl.Codes) -contains 'VDI_OR_CLOUD_PC')
+
     return [pscustomobject]@{
-        Tier = $tier; Teams = $teamsPos
+        Tier = $tier; Teams = $teamsPos; CopilotStay = [bool]$copilotStay
         Blocked = [bool]$fl.Blocked; BlockCodes = [string[]]@($fl.Codes); BlockReason = [string]$fl.Reason
         FloorTier = [string]$fl.FloorTier; Review = [bool]$fl.Review
         ForceWithTeamsBound = [bool]$forceBound
@@ -1357,7 +1362,7 @@ function Build-TargetLicenseModel {
     # Audit finding 31: the zeros this view reads are not the whole story where the account recently used Copilot. Either an idle-account
     # card says so (Helpers' Set-LoaCopilotUseHold writes the sentence), or the same rule as the cards finds that this target lacks what
     # the use needs. An export without the 'Copilot Plan Evidence' column has the sentence alone.
-    $copilotHeld = (Get-RowField $UserRow 'Assessment') -match 'This card proposes no license change until that use is reviewed\.'
+    $copilotHeld = $usage.CopilotStay -or (Get-RowField $UserRow 'Assessment') -match 'This card proposes no license change until that use is reviewed\.'
     if (-not $copilotHeld -and $tgt.TargetSku -ne $cur.BaseSku) {
         $copilotApps = @(((Get-RowField $UserRow 'Web Apps Used') + ',' + (Get-RowField $UserRow 'Mobile Apps Used')) -split ',' | ForEach-Object { $_.Trim() } | Where-Object { $_ })
         $copilotHeld = (Get-LoaCopilotPlanGate -Evidence (ConvertFrom-LoaCopilotPlanEvidence -Text (Get-RowField $UserRow 'Copilot Plan Evidence')) -ClientApps $copilotApps -TargetSku "$($tgt.TargetSku)").Blocked
