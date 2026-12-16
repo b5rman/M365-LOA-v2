@@ -1364,7 +1364,8 @@ function Build-TargetLicenseModel {
     # Audit finding 31: the zeros this view reads are not the whole story where the account recently used Copilot. Either an idle-account
     # card says so (Helpers' Set-LoaCopilotUseHold writes the sentence), or the same rule as the cards finds that this target lacks what
     # the use needs. An export without the 'Copilot Plan Evidence' column has the sentence alone.
-    $copilotHeld = -not $IgnoreCopilot -and ($usage.CopilotStay -or (Get-RowField $UserRow 'Assessment') -match 'This card proposes no license change until that use is reviewed\.')
+    $idleHold = -not $IgnoreCopilot -and (Get-RowField $UserRow 'Assessment') -match 'This card proposes no license change until that use is reviewed\.'
+    $copilotHeld = $idleHold -or $usage.CopilotStay
     if (-not $IgnoreCopilot -and -not $copilotHeld) {
         $copilotApps = @(((Get-RowField $UserRow 'Web Apps Used') + ',' + (Get-RowField $UserRow 'Mobile Apps Used')) -split ',' | ForEach-Object { $_.Trim() } | Where-Object { $_ })
         $copilotHeld = (Get-LoaCopilotPlanGate -Evidence (ConvertFrom-LoaCopilotPlanEvidence -Text (Get-RowField $UserRow 'Copilot Plan Evidence')) -ClientApps $copilotApps -TargetSku "$($tgt.TargetSku)").Blocked
@@ -1372,9 +1373,11 @@ function Build-TargetLicenseModel {
     if ($copilotHeld) {
         # Copilot use withholds something only where the same row without it names a plan that takes something away: a lower plan, or the
         # edition without Teams. A hold, telephone service, missing data or a plan that costs no less leaves that row on the plan held, and
-        # the same plan in its edition with Teams takes nothing away. That row's own answer is given then.
+        # the same plan in its edition with Teams takes nothing away. That row's own answer is given then. Beside an idle-account card no
+        # other license is named at all, not even that edition.
         $without = Build-TargetLicenseModel -UserRow $UserRow -SkuData $SkuData -PlanContext $PlanContext -IgnoreCopilot
-        if ($without.TargetTier -eq $cur.Tier -and ($without.TargetTeams -ne 'NoTeams' -or $cur.Teams -eq 'NoTeams')) { return $without }
+        $losesNothing = $without.TargetTier -eq $cur.Tier -and ($without.TargetTeams -ne 'NoTeams' -or $cur.Teams -eq 'NoTeams')
+        if ($losesNothing -and -not ($idleHold -and $without.TargetBaseSku -ne $cur.BaseSku)) { return $without }
         $row.Blocked = $true
         $row.BlockCodes = [string[]]@(@($row.BlockCodes) + 'RECENT_COPILOT_USE')
         $row.Evidence = 'Usage-based downgrade withheld -- recent Copilot use is recorded or cannot be ruled out, and the usage figures this view reads do not include it. Target base kept as current pending review.'

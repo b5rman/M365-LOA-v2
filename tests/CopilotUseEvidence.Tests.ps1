@@ -1074,6 +1074,29 @@ Describe 'Finding 31 plan changes: the right-sizing view, from the CSV row' {
             $target.BlockCodes | Should -Not -Contain 'RECENT_COPILOT_USE'
         }
     }
+    It 'names no other license beside an idle-account card, and gives another reason where that keeps the plan' {
+        $run = Invoke-CueSet (New-CuePlanSeat -Plan 279 -Cells @{ Excel = '2026-12-10' })
+        $sentence = 'This card proposes no license change until that use is reviewed.'
+        (Get-Content -Raw (Join-Path $script:cueRoot 'modules/Helpers.psm1')) | Should -BeLike "*$sentence*" -Because 'the card writes this text'
+        $run.Csv.'Teams: Team Chat' = '20'
+        $run.Csv.'Assigned Licenses' = 'Office_365_F3_EEA_(no_Teams); Microsoft_365_Copilot'
+        $run.Csv.Assessment = 'Text that says nothing of Copilot.'
+        (Get-CueTarget $run).TargetBaseSku | Should -BeExactly 'DESKLESSPACK' -Because 'the control names the cheaper edition with Teams'
+        $run.Csv.Assessment = $sentence
+        $target = Get-CueTarget $run
+        $target.TargetBaseSku | Should -BeExactly 'Office_365_F3_EEA_(no_Teams)'
+        $target.DeltaBaseAnnualEUR | Should -Be 0
+        $target.BlockCodes | Should -Contain 'RECENT_COPILOT_USE'
+        # An older export has the sentence and no evidence column.
+        $run.Csv.'Copilot Plan Evidence' = ''
+        (Get-CueTarget $run).TargetBaseSku | Should -BeExactly 'Office_365_F3_EEA_(no_Teams)'
+        (Get-CueTarget $run).BlockCodes | Should -Contain 'RECENT_COPILOT_USE'
+        # A plan that has nothing cheaper beside it is not called withheld.
+        $run.Csv.'Assigned Licenses' = 'DESKLESSPACK; Microsoft_365_Copilot'
+        $target = Get-CueTarget $run
+        $target.TargetBaseSku | Should -BeExactly 'DESKLESSPACK'
+        $target.Evidence | Should -Not -Match 'withheld'
+    }
     It 'asks about the edition without Teams only where it costs less' {
         # Without Teams, Microsoft 365 F3 costs less than with Teams and Office 365 F3 costs more.
         $run = Invoke-CueSet (New-CuePlanSeat -Plan 279 -Cells @{ Word = '2026-12-10' })
