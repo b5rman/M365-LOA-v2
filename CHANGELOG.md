@@ -6,6 +6,20 @@ Newest first. Every entry records what changed for the assessments a customer se
 Pester test count the change was gated on. The current release is summarised in
 [README.md](README.md#version); everything else lives here.
 
+### Unreleased -- The Intune card appears for every standalone Intune license
+
+- No new permission is needed and no new data is collected. The checks used synthetic data. The card books EUR 0.
+
+- Before: the Intune shelfware card (225), which flags an account that holds a standalone Intune or Enterprise Mobility + Security license with 0 enrolled devices, did not appear for Intune Plan 1 and six other standalone Intune licenses unless another license on the account brought Intune. Example: Office 365 E1 with Intune Plan 1.
+
+- Now: the card appears for each of the ten standalone Intune and Enterprise Mobility + Security licenses the assessment knows.
+
+- Now: where the card is new, it does not change the row's category when another assessment that books a saving fired. Savings, costs and category amounts do not change. An account that had "No Findings" can now show "Intune Shelfware".
+
+- Now: the government per-device Intune license gets the per-device wording. Beside Microsoft 365 E3 it had the per-user wording.
+
+- Now: the card about enrolled devices with web-only use appears only when both the Microsoft 365 Apps report and the Teams device report were loaded. Before, a report that did not load was read as no desktop or mobile use.
+
 ### Unreleased -- Recent Copilot use keeps a person's licenses
 
 - Amounts are in EUR per year, retail excluding VAT. The checks used synthetic data. No new permission is needed and no new data is collected.

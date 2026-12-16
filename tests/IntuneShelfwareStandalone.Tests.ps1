@@ -27,9 +27,9 @@ BeforeAll {
     $script:issDeviceText = 'User holds a per-device Intune license but has 0 enrolled devices. The device account or shared/kiosk terminal may have been retired -- review whether the license can be released.'
 
     # One person: mail, SharePoint and web apps used, no desktop or mobile app. -Unread: the device inventory did not load.
-    # -TeamsDesktop: Teams ran on Windows, which rules a frontline plan out and leaves the E3 to E1 move.
+    # -NoReport: a usage report that did not load, so no row and no token. -TeamsDesktop: Teams ran on Windows, which rules a frontline plan out and leaves the E3 to E1 move.
     function script:Get-IssRun {
-        param([string[]]$Skus, [int]$Devices = 0, [switch]$Unread, [switch]$TeamsDesktop)
+        param([string[]]$Skus, [int]$Devices = 0, [switch]$Unread, [switch]$TeamsDesktop, [switch]$TeamsWeb, [string]$NoReport)
         $upn = $script:issUpn
         $inventory = @{
             LkpUserObj = @{ $upn = [pscustomobject]@{ DisplayName = 'Seat'; Department = 'Sales'; UserType = 'Member'; AccountEnabled = $true; CreatedDateTime = '2020-01-15T00:00:00Z' } }
@@ -48,6 +48,8 @@ BeforeAll {
         $lookups.Mailbox = @{ $upn = [pscustomobject]@{ 'Storage Used (Byte)' = (10 * 1MB); 'Item Count' = 10; 'Has Archive' = 'False' } }
         $lookups.M365App = @{ $upn = [pscustomobject]@{ 'User Principal Name' = $upn; 'Windows' = 'No'; 'Mac' = 'No'; 'Mobile' = 'No'; 'Web' = 'Yes'; 'Word (Web)' = 'Yes' } }
         if ($TeamsDesktop) { $lookups.TeamsDevice[$upn] = [pscustomobject]@{ 'User Principal Name' = $upn; 'Used Web' = 'No'; 'Used Windows' = 'Yes'; 'Used iOS' = 'No' } }
+        if ($TeamsWeb) { $lookups.TeamsDevice[$upn] = [pscustomobject]@{ 'User Principal Name' = $upn; 'Used Web' = 'Yes'; 'Used Windows' = 'No'; 'Used iOS' = 'No' } }
+        if ($NoReport) { $lookups[@{ M365AppUsageData = 'M365App'; TeamsDeviceData = 'TeamsDevice' }[$NoReport]] = @{} }
         $entra = @{ AdminRoles = @{}; PimEligibleRoles = $null; PimActiveRoles = $null; CaDataLoaded = $true; ManagedDeviceCount = @{}; ManagedDevices = @{} }
         if ($Devices) {
             $entra.ManagedDeviceCount[$upn] = $Devices
@@ -55,7 +57,7 @@ BeforeAll {
         }
         $tenant = @{
             SkuData = $script:issSku; ReportPeriod = 'D90'; InactiveSignInDays = 90; TenantFamily = 'Enterprise'; BusinessFamilyProvisioned = 10; Lookups = $lookups
-            AvailableData = [string[]]@('SignInData', 'ActivityData', 'ActivationsData', 'CopilotData', 'M365AppUsageData', 'EmailAppUsageData', 'TeamsDeviceData')
+            AvailableData = [string[]]@('SignInData', 'ActivityData', 'ActivationsData', 'CopilotData', 'M365AppUsageData', 'EmailAppUsageData', 'TeamsDeviceData' | Where-Object { $_ -ne $NoReport })
             UserDisabledPlansMap = $inventory.UserDisabledPlansMap; ExoConnected = $true; ExoDataPopulated = $true; MdoCoverageChecked = $true; CaDataLoaded = $true
             ManagedDevicesLoaded = -not $Unread
             ComplianceData = @{ Loaded = $true; DlpPoliciesLoaded = $true; DlpReadState = 'Complete'; DlpPolicies = @() }
@@ -107,7 +109,16 @@ Describe 'Card 225 appears for every standalone Intune license with no enrolled 
         $run.Cards.Count | Should -Be 1
         $run.Cards[0].Text | Should -BeLike 'User holds a standalone Intune/EMS license, and 2 enrolled devices are actively managed*100% web-only M365 app access*'
         $run.Cards[0].Savings | Should -Be 0
+        (Get-IssRun -Skus 'SPE_E3', 'INTUNE_A' -Devices 2).Cards.Count | Should -Be 1 -Because 'the same suite with a per-user license does get it'
         (Get-IssRun -Skus 'SPE_E3', 'INTUNE_A_D_GOV' -Devices 2).Cards.Count | Should -Be 0
+    }
+    It 'no web-only card when the <NoReport> report did not load, though the other shows web use' -ForEach @(
+        @{ NoReport = 'M365AppUsageData'; TeamsWeb = $true }, @{ NoReport = 'TeamsDeviceData'; TeamsWeb = $false }
+    ) {
+        $run = Get-IssRun -Skus 'STANDARDPACK', 'INTUNE_A' -Devices 2 -NoReport $NoReport -TeamsWeb:$TeamsWeb
+        ($run.Ctx.UsesWeb -or $run.Ctx.TeamsUsesWeb) | Should -BeTrue -Because 'the report that loaded shows web use'
+        $run.Cards.Count | Should -Be 0
+        (Get-IssRun -Skus 'STANDARDPACK', 'INTUNE_A' -NoReport $NoReport -TeamsWeb:$TeamsWeb).Cards.Count | Should -Be 1 -Because 'the zero-device card reads neither report'
     }
     It 'no card without a standalone license, or when the device inventory did not load (control)' {
         (Get-IssRun -Skus 'STANDARDPACK').Cards.Count | Should -Be 0
@@ -122,9 +133,11 @@ Describe 'Card 225 moves no figure where it is new' {
     It 'Office 365 E3 (no Teams) + <_>: the row stays with the E3 to E1 card that books the money' -ForEach 'INTUNE_A', 'INTUNE_SMB', 'INTUNE_A_D_GOV' {
         $run = Get-IssRun -Skus 'Office_365_E3_(no_Teams)', $_ -TeamsDesktop
         $run.Cards.Count | Should -Be 1
+        $run.Cards[0].Priority | Should -Be 282
         $booked = @($run.Recs | Where-Object { $_.Savings -gt 0 })
         $booked.Tag | Should -BeExactly 'E3_TO_E1' -Because 'the seat needs a money card that runs after 225'
         $run.Row.'Assessment Category' | Should -BeExactly 'E3 to E1 Review'
+        $run.Row.'Assessment Tier' | Should -Be $booked.Tier
         $run.Row.'Estimated Annual Savings (EUR)' | Should -Be $booked.Savings
         $lines = @(& $script:issSummary { param($row) Get-LoaTierDisplayTable -UserRows @($row) } $run.Row | Where-Object { $_.Amount -gt 0 -and $_.Kind -ne 'view' })
         $lines.Count | Should -Be 1
