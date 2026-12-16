@@ -26,7 +26,7 @@
         # grace-band watch), untouched by this fix.
         # 2026-10-09 hold ruling: a removal that waits on a litigation hold (Metadata.HoldBlocked) is not a claim against this card -- its remedy keeps the Exchange plan and archive.
         if ((Test-FullCostRemovalClaimed $priorResults -HoldSafe) -or
-            $priorResults.ContainsKey('NO_ACTIVITY') -or $priorResults.ContainsKey('BACKGROUND_SYNC') -or
+            (Test-LoaIdleCardPresent $priorResults) -or   # finding 31: one held over recent Copilot use does not count
             $priorResults.ContainsKey('ONBOARDING_WATCH')) { return $null }
         # A BOOKED WHOLE-ACCOUNT SHARED-MAILBOX ROUTE (2026-11-23, one of the three double claims tracked after PR #420). 020-SharedMailbox (its removal, and its replacement with a standalone Defender for Office 365 P1 where such a policy covers the mailbox) and
         # 025-NonHumanPremium (the switch to Exchange Online Plan 2) both run before this card and price the WHOLE account: the suite this card would consolidate is inside their figure. The two

@@ -145,7 +145,7 @@ BeforeAll {
 
 Describe '135 nets the cards booked before it -- the real Evaluate with hand-built earlier cards' {
     It 'with nothing booked before, it books the whole licence and says nothing about other assessments' {
-        $recs = Invoke-Fr135 -Shape 'exForwardEmailOnly' -Skus @('SPE_E3')
+        $recs = Invoke-Fr135 -Shape 'exForwardEmailOnlyInbound' -Skus @('SPE_E3')
         $recs.Count | Should -Be 1
         $recs[0].Savings | Should -Be (476.04d)
         $recs[0].Confidence | Should -Be 'Medium'
@@ -157,7 +157,7 @@ Describe '135 nets the cards booked before it -- the real Evaluate with hand-bui
         # A card at 0 beside it counts for nothing: the sentence stays singular.
         $prior = @{ 'FRONTLINE' = @(New-FrPrior -Tag 'FRONTLINE' -Savings 302.76d -Flagged @('SPE_E3'))
                     'FRONTLINE_BLOCKED' = @(New-FrPrior -Tag 'FRONTLINE_BLOCKED' -Savings 0) }
-        $recs = Invoke-Fr135 -Shape 'exForwardEmailOnly' -Skus @('SPE_E3') -Prior $prior
+        $recs = Invoke-Fr135 -Shape 'exForwardEmailOnlyInbound' -Skus @('SPE_E3') -Prior $prior
         $recs[0].Savings | Should -Be (173.28d)
         $recs[0].Confidence | Should -Be 'Medium' -Because 'the netting is arithmetic, not a second doubt about the conversion'
         [string]$recs[0].Text | Should -BeLike "*Converting to a free Mail Contact is an option. $(Get-FrAddUp -Prior 302.76d -Increment 173.28d -Whole 476.04d)*"
@@ -168,7 +168,7 @@ Describe '135 nets the cards booked before it -- the real Evaluate with hand-bui
             'DUPLICATE'      = @(New-FrPrior -Tag 'DUPLICATE' -Savings 82.8d -Flagged @('EXCHANGEENTERPRISE'))
             'INACTIVE_ADDON' = @(New-FrPrior -Tag 'INACTIVE_ADDON' -Savings 50.00 -Flagged @('VISIOCLIENT'))
         }
-        $recs = Invoke-Fr135 -Shape 'exForwardEmailOnly' -Skus @('SPE_E3') -Prior $prior
+        $recs = Invoke-Fr135 -Shape 'exForwardEmailOnlyInbound' -Skus @('SPE_E3') -Prior $prior
         $recs[0].Savings | Should -Be (343.24d)
         [string]$recs[0].Text | Should -BeLike "*$(Get-FrAddUp -Prior 132.8d -Increment 343.24d -Whole 476.04d -Plural)*"
     }
@@ -176,14 +176,14 @@ Describe '135 nets the cards booked before it -- the real Evaluate with hand-bui
     It 'reads only cards that BOOK at Tier 2 or better: a Savings-0 card and a Tier-3 compliance card are not netted' {
         $zero = New-FrPrior -Tag 'FRONTLINE_BLOCKED' -Savings 0
         $comp = New-FrPrior -Tag 'CA_COMPLIANCE' -Savings 75.00 -Tier 3
-        $recs = Invoke-Fr135 -Shape 'exForwardEmailOnly' -Skus @('SPE_E3') -Prior @{ 'FRONTLINE_BLOCKED' = @($zero); 'CA_COMPLIANCE' = @($comp) }
+        $recs = Invoke-Fr135 -Shape 'exForwardEmailOnlyInbound' -Skus @('SPE_E3') -Prior @{ 'FRONTLINE_BLOCKED' = @($zero); 'CA_COMPLIANCE' = @($comp) }
         $recs[0].Savings | Should -Be (476.04d)
         [string]$recs[0].Text | Should -Not -BeLike '*before this one*'
     }
 
     It 'when the earlier cards already count the whole licence it books nothing, at Review, and says why' {
         $prior = @{ 'DORMANT' = @(New-FrPrior -Tag 'DORMANT' -Savings 476.04 -Tier 1 -Flagged @('SPE_E3')) }
-        $recs = Invoke-Fr135 -Shape 'exForwardEmailOnly' -Skus @('SPE_E3') -Prior $prior
+        $recs = Invoke-Fr135 -Shape 'exForwardEmailOnlyInbound' -Skus @('SPE_E3') -Prior $prior
         $recs[0].Savings | Should -Be ([decimal]0)
         $recs[0].Confidence | Should -Be 'Review'
         [string]$recs[0].Text | Should -BeLike "*$(Get-FrCounted -Whole 476.04)*"
@@ -200,7 +200,7 @@ Describe '135 nets the cards booked before it -- the real Evaluate with hand-bui
 
     It 'CONTROL (internal forward): the conversion does not apply, so there is nothing to net and no netting sentence' {
         $prior = @{ 'FRONTLINE' = @(New-FrPrior -Tag 'FRONTLINE' -Savings 302.76 -Flagged @('SPE_E3')) }
-        $recs = Invoke-Fr135 -Shape 'exForwardEmailOnly' -Skus @('SPE_E3') -Prior $prior -Override @{ ForwardingIsExternal = $false; ForwardingTarget = 'colleague@contoso.com' }
+        $recs = Invoke-Fr135 -Shape 'exForwardEmailOnlyInbound' -Skus @('SPE_E3') -Prior $prior -Override @{ ForwardingIsExternal = $false; ForwardingTarget = 'colleague@contoso.com' }
         $recs[0].Savings | Should -Be ([decimal]0)
         [string]$recs[0].Text | Should -BeLike '*the free Mail Contact conversion does not apply*'
         [string]$recs[0].Text | Should -Not -BeLike '*before this one*'
@@ -208,7 +208,7 @@ Describe '135 nets the cards booked before it -- the real Evaluate with hand-bui
 
     It 'CONTROL (the legacy fork): beside a fired legacy-protocol card the legacy wording carries the netting, not the plain one' {
         $legacy = New-FrPrior -Tag 'LEGACY_SERVICE' -Savings 434.04d
-        $recs = Invoke-Fr135 -Shape 'exForwardEmailOnly' -Skus @('SPE_E3') -Prior @{ 'LEGACY_SERVICE' = @($legacy) }
+        $recs = Invoke-Fr135 -Shape 'exForwardEmailOnlyInbound' -Skus @('SPE_E3') -Prior @{ 'LEGACY_SERVICE' = @($legacy) }
         $recs[0].Savings | Should -Be ([decimal]42.00)
         $recs[0].Confidence | Should -Be 'Review'
         [string]$recs[0].Text | Should -BeLike '*is an option only if this account no longer needs to sign in through a legacy protocol.*'
@@ -228,36 +228,37 @@ Describe '135 nets the cards booked before it -- the real Evaluate with hand-bui
 # the forward set on top. 250's Audio Conferencing card books nothing beside an internal forward either --
 # there 180's booked voice-edition swap stands it down -- so it has no internal-forward control.
 BeforeDiscovery {
-    $fwdOnTop = @{ ForwardingTarget = 'ext@partner.example'; ForwardingIsExternal = $true; DeliverAndForward = $false; EmailIntensity = 'Low' }
+    $fwdOnTop = @{ ForwardingTarget = 'ext@partner.example'; ForwardingIsExternal = $true; DeliverAndForward = $false; EmailIntensity = 'Low'
+        Email = @{ 'Send Count' = 0; 'Receive Count' = 7; 'Read Count' = 0 }; EmailSend = 0; EmailReceive = 7; EmailTotal = 7 }
     $script:frConsumers = @(
-        @{ Def = 'SECURITY_GAP';         Tag = 'DEFENDER_REVIEW';       Shape = 'exForwardArchiveWarning'; Stack = @('SPE_E3', 'MDATP_XPLAT', 'THREAT_INTELLIGENCE', 'ATA', 'ADALLOM_STANDALONE'); Family = 'Enterprise'; Pstn = $false; Fig = 72.60 }
-        @{ Def = 'BIZ_DOWNGRADE';        Tag = 'BIZ_DOWNGRADE';         Shape = 'exForwardMobile';         Stack = @('O365_BUSINESS_PREMIUM'); Family = 'Enterprise'; Pstn = $false; Fig = 76.44 }
-        @{ Def = 'PBI_REVIEW';           Tag = 'PBI_OVERLAP';           Shape = 'exForwardMobile';         Stack = @('SPE_E3', 'POWER_BI_PRO', 'PBI_PREMIUM_PER_USER'); Family = 'Enterprise'; Pstn = $false; Fig = 145.20 }
-        @{ Def = 'E5_VOICE';             Tag = 'E5_VOICE';              Shape = 'exForwardArchiveWarning'; Stack = @('SPE_E5'); Family = 'Enterprise'; Pstn = $true; Fig = 77.28 }
-        @{ Def = 'BUNDLE';               Tag = 'BUNDLE';                Shape = 'exForwardArchiveWarning'; Stack = @('ENTERPRISEPACK', 'EMS', 'WIN10_PRO_ENT_SUB'); Family = 'Enterprise'; Pstn = $false; Fig = 69.12 }
-        @{ Def = 'ARBITRAGE';            Tag = 'E1_TO_BASIC';           Shape = 'exForwardArchiveWarning'; Stack = @('STANDARDPACK'); Family = 'Business'; Pstn = $false; Fig = 27.96 }
-        @{ Def = 'ARBITRAGE';            Tag = 'APPS_ARBITRAGE';        Shape = 'exForwardArchiveWarning'; Stack = @('OFFICESUBSCRIPTION'); Family = 'Business'; Pstn = $false; Fig = 55.44 }
-        @{ Def = 'FRANKENSTEIN';         Tag = 'BIZ_PREMIUM_INVERSION'; Shape = 'exForwardArchiveWarning'; Stack = @('O365_BUSINESS_PREMIUM', 'AAD_PREMIUM', 'INTUNE_A'); Family = 'Enterprise'; Pstn = $false; Fig = 83.40 }
-        @{ Def = 'FRANKENSTEIN';         Tag = 'FRANKENSTEIN_BUNDLE';   Shape = 'exForwardArchiveWarning'; Stack = @('O365_BUSINESS_ESSENTIALS', 'O365_BUSINESS'); Family = 'Enterprise'; Pstn = $false; Fig = 62.16 }
-        @{ Def = 'ENTRA_P2_DOWNGRADE';   Tag = 'ENTRA_P2_DOWNGRADE';    Shape = 'exForwardArchiveWarning'; Stack = @('SPE_E3', 'AAD_PREMIUM_P2'); Family = 'Enterprise'; Pstn = $false; Fig = 32.76 }
-        @{ Def = 'EXO_KIOSK';            Tag = 'EXO_KIOSK';             Shape = 'exForwardEmailOnly';      Stack = @('EXCHANGESTANDARD'); Family = 'Enterprise'; Pstn = $false; Fig = 21.24 }
+        @{ Def = 'SECURITY_GAP';         Tag = 'DEFENDER_REVIEW';       Shape = 'exForwardArchiveWarningInbound'; Stack = @('SPE_E3', 'MDATP_XPLAT', 'THREAT_INTELLIGENCE', 'ATA', 'ADALLOM_STANDALONE'); Family = 'Enterprise'; Pstn = $false; Fig = 72.60 }
+        @{ Def = 'BIZ_DOWNGRADE';        Tag = 'BIZ_DOWNGRADE';         Shape = 'exForwardMobileInbound';         Stack = @('O365_BUSINESS_PREMIUM'); Family = 'Enterprise'; Pstn = $false; Fig = 76.44 }
+        @{ Def = 'PBI_REVIEW';           Tag = 'PBI_OVERLAP';           Shape = 'exForwardMobileInbound';         Stack = @('SPE_E3', 'POWER_BI_PRO', 'PBI_PREMIUM_PER_USER'); Family = 'Enterprise'; Pstn = $false; Fig = 145.20 }
+        @{ Def = 'E5_VOICE';             Tag = 'E5_VOICE';              Shape = 'exForwardArchiveWarningInbound'; Stack = @('SPE_E5'); Family = 'Enterprise'; Pstn = $true; Fig = 77.28 }
+        @{ Def = 'BUNDLE';               Tag = 'BUNDLE';                Shape = 'exForwardArchiveWarningInbound'; Stack = @('ENTERPRISEPACK', 'EMS', 'WIN10_PRO_ENT_SUB'); Family = 'Enterprise'; Pstn = $false; Fig = 69.12 }
+        @{ Def = 'ARBITRAGE';            Tag = 'E1_TO_BASIC';           Shape = 'exForwardArchiveWarningInbound'; Stack = @('STANDARDPACK'); Family = 'Business'; Pstn = $false; Fig = 27.96 }
+        @{ Def = 'ARBITRAGE';            Tag = 'APPS_ARBITRAGE';        Shape = 'exForwardArchiveWarningInbound'; Stack = @('OFFICESUBSCRIPTION'); Family = 'Business'; Pstn = $false; Fig = 55.44 }
+        @{ Def = 'FRANKENSTEIN';         Tag = 'BIZ_PREMIUM_INVERSION'; Shape = 'exForwardArchiveWarningInbound'; Stack = @('O365_BUSINESS_PREMIUM', 'AAD_PREMIUM', 'INTUNE_A'); Family = 'Enterprise'; Pstn = $false; Fig = 83.40 }
+        @{ Def = 'FRANKENSTEIN';         Tag = 'FRANKENSTEIN_BUNDLE';   Shape = 'exForwardArchiveWarningInbound'; Stack = @('O365_BUSINESS_ESSENTIALS', 'O365_BUSINESS'); Family = 'Enterprise'; Pstn = $false; Fig = 62.16 }
+        @{ Def = 'ENTRA_P2_DOWNGRADE';   Tag = 'ENTRA_P2_DOWNGRADE';    Shape = 'exForwardArchiveWarningInbound'; Stack = @('SPE_E3', 'AAD_PREMIUM_P2'); Family = 'Enterprise'; Pstn = $false; Fig = 32.76 }
+        @{ Def = 'EXO_KIOSK';            Tag = 'EXO_KIOSK';             Shape = 'exForwardEmailOnlyInbound';      Stack = @('EXCHANGESTANDARD'); Family = 'Enterprise'; Pstn = $false; Fig = 21.24 }
         @{ Def = 'ARCHIVE_WASTE';        Tag = 'REDUNDANT_ARCHIVE';     Shape = 'nonGuestEmailOnly';       Stack = @('EXCHANGEENTERPRISE', 'EXCHANGEARCHIVE'); Family = 'Enterprise'; Pstn = $true; Fig = 31.20; Override = $fwdOnTop }
-        @{ Def = 'WINDOWS_WASTE';        Tag = 'WINDOWS_WASTE';         Shape = 'exForwardMac';            Stack = @('STANDARDPACK', 'WIN10_PRO_ENT_SUB'); Family = 'Enterprise'; Pstn = $false; Fig = 83.16 }
-        @{ Def = 'CLOUD_PC';             Tag = 'CPC_DORMANT';           Shape = 'exForwardCpcIdle';        Stack = @('SPE_E3', 'CPC_E_2C_8GB_128GB'); Family = 'Enterprise'; Pstn = $false; Fig = 452.40 }
-        @{ Def = 'PBI_SHELFWARE';        Tag = 'PBI_SHELFWARE';         Shape = 'exForwardPbiNoEvents';    Stack = @('SPE_E3', 'POWER_BI_PRO'); Family = 'Enterprise'; Pstn = $false; Fig = 145.20 }
-        @{ Def = 'PBI_PPU_SHELFWARE';    Tag = 'PBI_PPU_SHELFWARE';     Shape = 'exForwardPbiNoEvents';    Stack = @('SPE_E3', 'PBI_PREMIUM_PER_USER'); Family = 'Enterprise'; Pstn = $false; Fig = 249.60 }
-        @{ Def = 'INTUNE_DEVICE_STALE';  Tag = 'INTUNE_DEVICE_STALE';   Shape = 'exForwardStaleDevice';    Stack = @('SPE_E3', 'INTUNE_A_D'); Family = 'Enterprise'; Pstn = $false; Fig = 21.84 }
-        @{ Def = 'VISIO_SEEDED';         Tag = 'VISIO_SEEDED';          Shape = 'exForwardMobile';         Stack = @('O365_BUSINESS_PREMIUM', 'VISIOONLINE_PLAN1'); Family = 'Enterprise'; Pstn = $false; Fig = 51.60 }
-        @{ Def = 'ENTRA_SUITE_OVERLAP';  Tag = 'INTUNE_SUITE_OVERLAP';  Shape = 'exForwardArchiveWarning'; Stack = @('SPE_E5', 'INTUNE_SUITE'); Family = 'Enterprise'; Pstn = $true; Fig = 104.40 }
-        @{ Def = 'AUDIO_CONF_SHELFWARE'; Tag = 'AUDIO_CONF_SHELFWARE';  Shape = 'exForwardArchiveWarning'; Stack = @('SPE_E5'); Family = 'Enterprise'; Pstn = $true; Fig = 0; NoInternalControl = $true }
-        @{ Def = 'E3_TO_E1';             Tag = 'E3_TO_E1';              Shape = 'exForwardEmailOnly';      Stack = @('SPE_E3'); Family = 'Enterprise'; Pstn = $false; Fig = 371.64 }
-        @{ Def = 'BIZ_PREMIUM_WASTE';    Tag = 'BIZ_PREMIUM_WASTE';     Shape = 'exForwardArchiveWarning'; Stack = @('SPB'); Family = 'Enterprise'; Pstn = $false; Fig = 76.32 }
+        @{ Def = 'WINDOWS_WASTE';        Tag = 'WINDOWS_WASTE';         Shape = 'exForwardMacInbound';            Stack = @('STANDARDPACK', 'WIN10_PRO_ENT_SUB'); Family = 'Enterprise'; Pstn = $false; Fig = 83.16 }
+        @{ Def = 'CLOUD_PC';             Tag = 'CPC_DORMANT';           Shape = 'exForwardCpcIdleInbound';        Stack = @('SPE_E3', 'CPC_E_2C_8GB_128GB'); Family = 'Enterprise'; Pstn = $false; Fig = 452.40 }
+        @{ Def = 'PBI_SHELFWARE';        Tag = 'PBI_SHELFWARE';         Shape = 'exForwardPbiNoEventsInbound';    Stack = @('SPE_E3', 'POWER_BI_PRO'); Family = 'Enterprise'; Pstn = $false; Fig = 145.20 }
+        @{ Def = 'PBI_PPU_SHELFWARE';    Tag = 'PBI_PPU_SHELFWARE';     Shape = 'exForwardPbiNoEventsInbound';    Stack = @('SPE_E3', 'PBI_PREMIUM_PER_USER'); Family = 'Enterprise'; Pstn = $false; Fig = 249.60 }
+        @{ Def = 'INTUNE_DEVICE_STALE';  Tag = 'INTUNE_DEVICE_STALE';   Shape = 'exForwardStaleDeviceInbound';    Stack = @('SPE_E3', 'INTUNE_A_D'); Family = 'Enterprise'; Pstn = $false; Fig = 21.84 }
+        @{ Def = 'VISIO_SEEDED';         Tag = 'VISIO_SEEDED';          Shape = 'exForwardMobileInbound';         Stack = @('O365_BUSINESS_PREMIUM', 'VISIOONLINE_PLAN1'); Family = 'Enterprise'; Pstn = $false; Fig = 51.60 }
+        @{ Def = 'ENTRA_SUITE_OVERLAP';  Tag = 'INTUNE_SUITE_OVERLAP';  Shape = 'exForwardArchiveWarningInbound'; Stack = @('SPE_E5', 'INTUNE_SUITE'); Family = 'Enterprise'; Pstn = $true; Fig = 104.40 }
+        @{ Def = 'AUDIO_CONF_SHELFWARE'; Tag = 'AUDIO_CONF_SHELFWARE';  Shape = 'exForwardArchiveWarningInbound'; Stack = @('SPE_E5'); Family = 'Enterprise'; Pstn = $true; Fig = 0; NoInternalControl = $true }
+        @{ Def = 'E3_TO_E1';             Tag = 'E3_TO_E1';              Shape = 'exForwardEmailOnlyInbound';      Stack = @('SPE_E3'); Family = 'Enterprise'; Pstn = $false; Fig = 371.64 }
+        @{ Def = 'BIZ_PREMIUM_WASTE';    Tag = 'BIZ_PREMIUM_WASTE';     Shape = 'exForwardArchiveWarningInbound'; Stack = @('SPB'); Family = 'Enterprise'; Pstn = $false; Fig = 76.32 }
         # Card 265 keeps the mailbox of a forwarding account on a standalone plan (owner, 2026-12-14), so the F3 downgrade books only beside one that can hold it.
         # A member with Teams use: beside the plan, the guest review or the no-activity card would take the account first.
         @{ Def = 'F3_TO_F1';             Tag = 'F3_TO_F1';              Shape = 'gMbxBigFwd';              Stack = @('DESKLESSPACK', 'EXCHANGESTANDARD'); Family = 'Enterprise'; Pstn = $false; Fig = 11.40
             Override = @{ IsGuest = $false; TeamsChatMsg = 5; HasAnyActivity = $true; MailboxSizeMB = 1; Mailbox = [pscustomobject]@{ 'Storage Used (Byte)' = '1048576' } } }
         @{ Def = 'EXO_SHELFWARE';        Tag = 'EXO_SHELFWARE';         Shape = 'gMbxBigFwd';              Stack = @('EXCHANGESTANDARD'); Family = 'Enterprise'; Pstn = $false; Fig = 42.00 }
-        @{ Def = 'BUNDLE_OPPORTUNITY';   Tag = 'BUNDLE_OPPORTUNITY';    Shape = 'exForwardArchiveWarning'; Stack = @('EXCHANGESTANDARD', 'O365_BUSINESS'); Family = 'Business'; Pstn = $false; Fig = 27.72 }
+        @{ Def = 'BUNDLE_OPPORTUNITY';   Tag = 'BUNDLE_OPPORTUNITY';    Shape = 'exForwardArchiveWarningInbound'; Stack = @('EXCHANGESTANDARD', 'O365_BUSINESS'); Family = 'Business'; Pstn = $false; Fig = 27.72 }
     )
     $script:frConsumersWithControl = @($script:frConsumers | Where-Object { -not $_.NoInternalControl })
 }
@@ -299,16 +300,16 @@ Describe 'The cards that run after 135 stand down beside its booked conversion -
         @{ Family = 'Enterprise' }
         @{ Family = 'Business' }
     ) {
-        $r = Invoke-FrSeat -Shape 'exForwardMobile' -Skus @('EXCHANGESTANDARD', 'O365_BUSINESS') -Family $Family
+        $r = Invoke-FrSeat -Shape 'exForwardMobileInbound' -Skus @('EXCHANGESTANDARD', 'O365_BUSINESS') -Family $Family
         @(Get-FrRecs $r.Recs 'FORWARDING_MAILBOX')[0].Savings | Should -BeGreaterThan 0
         @(Get-FrRecs $r.Recs 'STANDALONE_APPS').Count | Should -Be 0
         @(Get-FrRecs $r.Recs 'BUNDLE_OPPORTUNITY' | Where-Object { $_.Savings -gt 0 }).Count | Should -Be 0 -Because '278 stands down beside the booked conversion as well'
-        $control = Invoke-FrSeat -Shape 'exForwardMobile' -Skus @('EXCHANGESTANDARD', 'O365_BUSINESS') -Family $Family -Override @{ ForwardingIsExternal = $false; ForwardingTarget = 'colleague@contoso.com' }
+        $control = Invoke-FrSeat -Shape 'exForwardMobileInbound' -Skus @('EXCHANGESTANDARD', 'O365_BUSINESS') -Family $Family -Override @{ ForwardingIsExternal = $false; ForwardingTarget = 'colleague@contoso.com' }
         @(Get-FrRecs $control.Recs 'STANDALONE_APPS').Count + @(Get-FrRecs $control.Recs 'BUNDLE_OPPORTUNITY').Count | Should -BeGreaterThan 0 -Because 'beside an internal forward the conversion is off the table, and the apps card or the consolidation it defers to stays'
     }
 
     It '271''s right-size closing stands down too, beside the conversion that takes the licence away (<Shape>)' -ForEach @(
-        @{ Shape = 'exForwardEmailOnly'; Stack = @('SPE_E3') }
+        @{ Shape = 'exForwardEmailOnlyInbound'; Stack = @('SPE_E3') }
     ) {
         $r = Invoke-FrSeat -Shape $Shape -Skus $Stack
         @(Get-FrRecs $r.Recs 'FORWARDING_MAILBOX')[0].Savings | Should -BeGreaterThan 0

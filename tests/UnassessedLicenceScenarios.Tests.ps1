@@ -110,6 +110,8 @@ BeforeAll {
         foreach ($k in $script:ulGrid.Tenant.Keys) { $tenant[$k] = Copy-UlValue -Value $script:ulGrid.Tenant[$k] }
         $tenant.SkuData = $script:ulSku; $tenant.TenantFamily = $Family
         $tenant.Lookups = @{ Activations = @{} }; $tenant.UserLicenseOffTokensMap = @{}
+        # Microsoft 365 E5 without a call log is held over its Phone System (audit finding 32). These seats test other rules, so that plan is off.
+        if ($Skus -contains 'SPE_E5') { $tenant.UserLicenseOffTokensMap = @{ ($ctx.UPN) = @{ 'SPE_E5' = [string[]]@('MCOEV') } } }
         if ($Pstn) {
             $tenant.AvailableData = @($tenant.AvailableData) + 'PstnData'
             foreach ($k in $script:ulGrid.TenantWithPstn.Keys) { $tenant[$k] = Copy-UlValue -Value $script:ulGrid.TenantWithPstn[$k] }
@@ -1469,7 +1471,7 @@ Describe '010-DisabledAccount, 030-NeverSignedIn and 040-Dormant -- the routes t
         [decimal]$row.'Unassessed Licence Claimed (EUR)' | Should -Be $script:ccDynYear
     }
 
-    It '<Name>: a card the PSTN hedge zeroes (a telephony licence, the call log unmeasured) does not claim -- no marker, no stamp, no figure, and the not-assessed sentence it always had' -ForEach @(
+    It '<Name>: a card held over the telephone service (finding 32) does not claim -- no marker, no stamp, no figure, and it is the card of the seat without the licence' -ForEach @(
         @{ Name = '030 flat NEVER_SIGNED_IN'; Def = 'NEVER_SIGNED_IN'; Tag = 'NEVER_SIGNED_IN'; Shape = 'nonGuestNever' }
         @{ Name = '030 flat NEVER_SIGNED_IN on a confirmed hold'; Def = 'NEVER_SIGNED_IN'; Tag = 'NEVER_SIGNED_IN'; Shape = 'nonGuestNeverHold' }
         @{ Name = '040 base DORMANT'; Def = 'DORMANT'; Tag = 'DORMANT'; Shape = 'nonGuestDormant' }
@@ -1477,7 +1479,7 @@ Describe '010-DisabledAccount, 030-NeverSignedIn and 040-Dormant -- the routes t
     ) {
         $skus = @('SPE_E3', 'MCOEV', $script:ulDyn)
         $card = Get-UlCard -Def $Def -Tag $Tag -Shape $Shape -Skus $skus
-        $card.Text | Should -BeLike '*NOTE: this account holds a telephony license*' -Because 'non-vacuity: the hedge fired'
+        $card.Text | Should -BeLike '*Verify the telephone service of this account first.*' -Because 'non-vacuity: the card is held'
         $card.Savings | Should -Be 0
         $card.Tier | Should -Be 2 -Because 'a zeroed Tier-1 rec would be re-inflated to the full AnnualCost by the row builder'
         $card.Confidence | Should -Be 'Review'
@@ -1487,13 +1489,11 @@ Describe '010-DisabledAccount, 030-NeverSignedIn and 040-Dormant -- the routes t
         $row = Get-CcRow -Shape $Shape -Skus $skus
         [decimal]$row.'Unassessed Licence Claimed (EUR)' | Should -Be 0
         [decimal]$row.'Unassessed Licence Cost (EUR)' | Should -Be $script:ccDynYear -Because 'the licence is still counted in the spend'
-        # A card that books nothing does not say the licence is in its figure: it keeps the not-assessed sentence, and apart from that one
-        # sentence it is the card of the seat without the licence, to the byte (the hedge NOTE included).
+        # A held card has no figure, so it says nothing of what the figure would leave out: it is the card of the seat without the licence, to the byte.
         ([regex]::Matches($card.Text, [regex]::Escape($script:ccClaimNeedle))).Count | Should -Be 0 -Because "$Name : a hedged card claims nothing, so it never says the licence is in its figure"
-        ([regex]::Matches($card.Text, $script:ccNotAssessedNeedle)).Count | Should -Be 1 -Because "$Name : it keeps the sentence it always had"
         $twin = Get-UlCard -Def $Def -Tag $Tag -Shape $Shape -Skus @('SPE_E3', 'MCOEV')
-        $twin.Text | Should -BeLike '*NOTE: this account holds a telephony license*' -Because 'non-vacuity: the twin is hedged too'
-        $card.Text.Replace((Get-UlClause -Skus $skus), '') | Should -BeExactly $twin.Text -Because "$Name : removing the one sentence gives the seat without the licence"
+        $twin.Text | Should -BeLike '*Verify the telephone service of this account first.*' -Because 'non-vacuity: the twin is held too'
+        $card.Text | Should -BeExactly $twin.Text -Because "$Name : the card of the seat without the licence"
     }
 
     It 'the automation cards, the conversions, STALE_SIGNIN and the admin base card never carry the claim marker, with the licence beside the suite or alone' -ForEach @(

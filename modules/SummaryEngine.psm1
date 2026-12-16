@@ -482,7 +482,7 @@ function Get-LoaTierDisplayTable {
         (& $def 2 'Suite Inversion' 'E3 + Add-Ons to E5 Upgrade (cheaper as E5)' 'E3 + Add-Ons -> E5 Upgrade (cheaper as E5)' @('SUITE_INVERSION', 'E5_CONSOLIDATION'))
         (& $def 2 'Bundle Consolidation' 'O365+EMS+Windows to M365 Bundle (cheaper combined)' 'O365+EMS+Windows -> M365 Bundle (cheaper combined)' @('BUNDLE'))
         (& $def 2 'License Arbitrage' 'License Arbitrage (E1 to Business Basic, E3 to E1, E3 to Business Premium, Apps Enterprise to Apps Business)' 'License arbitrage (E1->Basic, E3->E1, E3->Biz Premium, Apps Enterprise->Business)' @('E1_TO_BASIC', 'E3_TO_E1', 'E3_TO_BP', 'APPS_ARBITRAGE'))
-        (& $def 2 'E3 to E1 Review' 'E3 to E1 Review (web/mobile only, mailbox <50 GB)' 'E3 -> E1 review (web/mobile only, mailbox <50 GB)')
+        (& $def 2 'E3 to E1 Review' 'E3 to E1 Review (no desktop app use, mailbox <50 GB)' 'E3 -> E1 review (no desktop app use, mailbox <50 GB)')
         (& $def 2 'Inactive Audio Conferencing' 'Inactive Audio Conferencing (E5-bundled; standalone add-ons under Unused Premium Add-Ons)' 'Inactive Audio Conferencing (E5-bundled)' @('AUDIO_CONF_SHELFWARE'))
         (& $def 2 @('Teams Phone Review', 'Calling Plan Right-Sizing') 'Teams Phone / Calling Plan Review (unused or oversized PSTN)' 'Teams Phone / Calling Plan review (unused or oversized PSTN)' @('TEAMS_PHONE', 'TEAMS_PHONE_RIGHTSIZE', 'CALLING_PLAN_SHELFWARE', 'PSTN_RIGHTSIZE'))
         (& $def 2 'Exchange Kiosk Candidate' 'Web-Only Mailbox (EXO Plan 1, <2 GB)' 'Web-Only Mailbox (EXO Plan 1, <2 GB)' @('EXO_KIOSK'))
@@ -501,14 +501,14 @@ function Get-LoaTierDisplayTable {
         (& $def 2 'Power BI PPU Activity Review' 'Power BI PPU Right-Sizing (unused, or no Premium Per User workspace used)' 'Power BI PPU right-sizing (unused / no PPU work)' @('PBI_PPU_SHELFWARE', 'PBI_PPU_TO_PRO'))
         (& $def 2 'Power BI Review' 'Power BI PPU Standalone to Add-On (Pro from suite)' 'PBI PPU Standalone -> Add-On (Pro from suite)' @('PBI_OVERLAP'))
         (& $def 2 'Admin Review' 'Admin Review (admin account on paid productivity SKU)' 'Admin review (admin on paid productivity SKU)' @('ADMIN_REVIEW'))
-        (& $def 2 'Forwarding Mailbox' 'Forwarding Mailbox (forward-only or low-activity forwarding)' 'Forwarding mailbox' @('FORWARDING_MAILBOX'))
+        (& $def 2 'Forwarding Mailbox' 'Forwarding Mailbox (mailbox forwarding, low mail or no recent sign-in)' 'Forwarding mailbox' @('FORWARDING_MAILBOX'))
         (& $def 2 'Non-Human Add-On' 'Non-Human Add-On (Copilot/Visio/PBI/Project on shared/room)' 'Non-human add-on (Copilot/Visio/PBI/Project)' @('NON_HUMAN_ADDON'))
         (& $def 2 'Stale Sign-In' 'Stale Sign-In (workload activity but no recent sign-in)' 'Stale Sign-In (workload activity, no recent SI)' @('STALE_SIGNIN'))
         # 100's cards are all Tier 2: the reclaim card (the whole Copilot licence) and the watchlist card, which books 0
         # (owner decision 2026-11-09, D-3: a count row of the Tier 2 section; the co-fired money on its rows is the
         # residual line's). Until then both sat under Tier 1, the watchlist as an "advisory" line.
-        (& $def 2 'Copilot Reclaim' 'Copilot Reclaim (zero usage & zero readiness)' 'Copilot reclaim (zero usage/readiness)')
-        (& $def 2 'Copilot At Risk' 'Copilot At Risk (Copilot adoption to review, active in M365)' 'Copilot at risk (Copilot adoption to review)')
+        (& $def 2 'Copilot Reclaim' 'Copilot Reclaim (no use in the report period)' 'Copilot reclaim (no use in the report period)')
+        (& $def 2 'Copilot At Risk' 'Copilot At Risk (Copilot adoption to review)' 'Copilot at risk (Copilot adoption to review)')
     )
     $covered = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
     foreach ($d in $defs) { foreach ($c in $d.Categories) { [void]$covered.Add($c) } }
@@ -589,7 +589,7 @@ function Get-LoaTierDisplayTable {
     $rows.Add([PSCustomObject]@{ Section = 'Tier 2'; Kind = 'view-header'; Label = 'Detail views -- overlap with totals; do not add'; TxtLabel = 'Detail views -- overlap with totals; do not add'; Users = ''; Amount = $null; Blank = ''; Categories = @(); Tier = '2' })
     $views = @(
         @{ Tags = @('E1_TO_BASIC');      Label = 'O365 E1 to Business Basic (same features, lower cost)';  Txt = 'O365 E1 -> Biz Basic (same features, lower cost)';  Whole = $false }
-        @{ Tags = @('E3_TO_E1');         Label = 'E3 to E1 (web/mobile only, mailbox <50 GB)';            Txt = 'O365 E3 -> E1 (web/mobile only, mailbox <50 GB)';  Whole = $false }
+        @{ Tags = @('E3_TO_E1');         Label = 'E3 to E1 (no desktop app use, mailbox <50 GB)';         Txt = 'E3 -> E1 (no desktop app use, mailbox <50 GB)';  Whole = $false }
         @{ Tags = @('E3_TO_BP');         Label = 'M365 E3 to Business Premium (<300 seats, cheaper)';     Txt = 'M365 E3 -> Biz Premium (<300 seats, cheaper)';     Whole = $false }
         @{ Tags = @('APPS_ARBITRAGE');   Label = 'Apps Enterprise to Apps Business (under 300-seat cap)'; Txt = 'Apps Enterprise -> Apps Business (<300 seats)';    Whole = $false }
         @{ Tags = @('FRONTLINE_RESCUE'); Label = 'Frontline License blocked to E1/Basic alternative';     Txt = 'F-License blocked -> E1/Basic alternative';        Whole = $true }
@@ -1673,7 +1673,7 @@ function Build-ExecutiveSummary {
     # union the heatmap uses) counts every holder regardless of which scenario won primary.
     $cpTotal = & $tagCount @('COPILOT_ACTIVE', 'COPILOT_WATCHLIST', 'COPILOT_RECLAIM')
     & $addRow "Copilot" "Total Copilot Holders" $cpTotal "" ""
-    & $addRow "Copilot" "Active Users (Copilot usage detected)" (& $tagCount @('COPILOT_ACTIVE')) "" ""
+    & $addRow "Copilot" "Active Users (Copilot use confirmed)" (& $tagCount @('COPILOT_ACTIVE')) "" ""
     # Finding #3 (2026-07-20, narrow scope): COPILOT_WATCHLIST is unconditionally
     # Savings=0/Hygiene (100-CopilotAdoption.ps1 sets $rec.Savings = 0 on every branch),
     # so the $tagSavings figure previously shown here was ALWAYS some other finding's
@@ -1683,8 +1683,8 @@ function Build-ExecutiveSummary {
     # audit log shows interacting without a verified prompt and the holders whose usage report was never downloaded (100's unmeasured arm,
     # a Review card that asks for the usage to be verified and asserts no non-use), so no aggregate line may say "zero Copilot" or call them
     # enablement candidates. The dashboard reads this category and the pre-PR-3 one (an older exec CSV).
-    & $addRow "Copilot" "Watchlist (Copilot adoption to review, active M365)" (& $tagCount @('COPILOT_WATCHLIST')) "" ""
-    & $addRow "Copilot" "Reclaim (zero Copilot, zero M365)" (& $tagCount @('COPILOT_RECLAIM')) (& $tagSavings @('COPILOT_RECLAIM')) ""
+    & $addRow "Copilot" "Watchlist (Copilot adoption to review)" (& $tagCount @('COPILOT_WATCHLIST')) "" ""
+    & $addRow "Copilot" "Reclaim (no use in the report period)" (& $tagCount @('COPILOT_RECLAIM')) (& $tagSavings @('COPILOT_RECLAIM')) ""
     # The Purview audit log's view of the same holders (PR 3). Count-only, like every row of this tier (no Amount, no subtotal): a state row that says
     # how much of the log was read, then the buckets of Get-LoaCopilotAuditView over the holders $cpTotal counts. Written ONLY outside the Unread
     # state, so a run on which no activity type is confirmed yet writes none of it; the .txt twin under COPILOT RECLAIM PIPELINE reads the same
@@ -1712,7 +1712,7 @@ function Build-ExecutiveSummary {
     & $addRow "Risk" "Dormant Admin Accounts" (& $catCount "Dormant Admin Review") "" ""
     & $addRow "Risk" "Automation Accounts" (& $catCount "Automation Account") "" ""
     & $addRow "Risk" "Legacy Service Accounts" (& $tagCount @('LEGACY_SERVICE')) "" ""
-    & $addRow "Risk" "Forwarding-Only Mailbox (replace with Mail Contact)" (& $tagCount @('FORWARDING_MAILBOX')) "" ""
+    & $addRow "Risk" "Mailbox Forwarding Review" (& $tagCount @('FORWARDING_MAILBOX')) "" ""
     & $addRow "Risk" "Mailbox Storage Warning" (& $tagCount @('MAILBOX_STORAGE')) "" ""
     & $addRow "Risk" "Archive Storage Warning" (& $tagCount @('ARCHIVE_STORAGE')) "" ""
     & $addRow "Risk" "OneDrive Storage Warning" (& $tagCount @('ONEDRIVE_STORAGE')) "" ""
@@ -2114,8 +2114,7 @@ function Export-OptimizationSummaryText {
     $redundantArchive    = & $tagCount @('REDUNDANT_ARCHIVE')
     $intuneShelfware     = & $tagCount @('INTUNE_SHELFWARE')
     $mdmMamWaste         = 0  # no dedicated scenario yet in v0.8
-    $forwardingWaste     = & $tagCount @('FORWARDING_MAILBOX')
-    $forwardingReview    = 0   # forward-only vs low-activity split was text-based, not tagged
+    $forwardingReview    = & $tagCount @('FORWARDING_MAILBOX')   # every card of the tag, the ones that book nothing included
     # The paid / free-SKU-only split of the 'Disabled Account' primaries (2026-10-01). It
     # used to be hard-coded (free 0, paid = all), so a tenant whose disabled accounts all held
     # free SKUs only read "license cost is wasted" for every one of them. A row is
@@ -2144,18 +2143,24 @@ function Export-OptimizationSummaryText {
     # Audit finding 37: a card held over the Exchange DLP right says so in the gate's own words. That account is neither
     # removable cost nor a hold review, whichever tag the row names.
     $isDlpReview = { param($row) "$($row.'Assessment')" -match 'is not proposed while this is open\.[^|]*Verify the remaining Exchange DLP licence' }
+    # Audit finding 32: likewise for a disabled account whose card waits on its telephone service. One held for both counts as DLP review,
+    # and one whose hold marker is unresolved as well counts here: both questions are open, and its card names this one.
+    $isPhoneReview = { param($row) -not (& $isDlpReview $row) -and
+        "$($row.'Remediation Ineligible Tags')" -match '(^|;)\s*(DISABLED_|INACTIVE_HOLD)' -and "$($row.'Assessment')" -match 'Verify the telephone service of this account first\.' }
     $disabledDlpReview = @($UserRows | Where-Object { $_.'Assessment Category' -eq 'Disabled Account' -and (& $isDlpReview $_) }).Count
-    $disabledHoldReview = @($UserRows | Where-Object { $_.'Assessment Category' -eq 'Disabled Account' -and (& $isHoldReview $_) -and -not (& $isDlpReview $_) }).Count
+    $disabledPhoneReview = @($UserRows | Where-Object { $_.'Assessment Category' -eq 'Disabled Account' -and (& $isPhoneReview $_) }).Count
+    $disabledHoldReview = @($UserRows | Where-Object { $_.'Assessment Category' -eq 'Disabled Account' -and (& $isHoldReview $_) -and -not (& $isDlpReview $_) -and -not (& $isPhoneReview $_) }).Count
     $disabledFreeSku     = 0
     if ($null -ne $disabledFreeSkuSet) {
-        $disabledFreeSku = @($UserRows | Where-Object { $_.'Assessment Category' -eq 'Disabled Account' -and -not (& $isHoldReview $_) -and -not (& $isDlpReview $_) } | Where-Object {
+        $disabledFreeSku = @($UserRows | Where-Object { $_.'Assessment Category' -eq 'Disabled Account' -and -not (& $isHoldReview $_) -and -not (& $isDlpReview $_) -and -not (& $isPhoneReview $_) } | Where-Object {
             $heldSkus = @("$($_.'Assigned Licenses')" -split ';\s*' | ForEach-Object { $_.Trim() } | Where-Object { $_ })
             $heldSkus.Count -gt 0 -and @($heldSkus | Where-Object { -not (Test-SkuRecognisedFree -Sku $_ -SkuData $disabledCatalogue -FreeSkuSet $disabledFreeSkuSet) }).Count -eq 0
         }).Count
     }
-    $disabledPaid        = $disabledCount - $disabledFreeSku - $disabledHoldReview - $disabledDlpReview
+    $disabledPaid        = $disabledCount - $disabledFreeSku - $disabledHoldReview - $disabledDlpReview - $disabledPhoneReview
     $disabledHoldTail    = if ($disabledHoldReview -gt 0) { ", $disabledHoldReview in hold review" } else { '' }
     if ($disabledDlpReview -gt 0) { $disabledHoldTail += ", $disabledDlpReview in data loss prevention review" }
+    if ($disabledPhoneReview -gt 0) { $disabledHoldTail += ", $disabledPhoneReview in telephone service review" }
     $phoneNoPlan         = & $tagCount @('TEAMS_PHONE')
     $callingPlanWaste    = & $tagCount @('CALLING_PLAN_SHELFWARE')
     $aiAddonOverlap      = & $tagCount @('AI_ADDON_OVERLAP')
@@ -2657,7 +2662,7 @@ function Export-OptimizationSummaryText {
         # anywhere. "may be attributed" is true in all of those; the confident form is not.
         [void]$sb.AppendLine("    Unused premium add-ons                 : $shelfwareTagCount flagged (no separate amount is shown here; amounts may be attributed to each user's primary finding)")
     }
-    [void]$sb.AppendLine("    Copilot reclaim (zero usage/readiness) : $E$($copilotReclaimSav.ToString('N2'))  ($copilotReclaim users)")
+    [void]$sb.AppendLine("    Copilot reclaim (no use in the report period) : $E$($copilotReclaimSav.ToString('N2'))  ($copilotReclaim users)")
     # The same neutral label as the TIER 1 line above (owner decision 2026-10-24, ledger I3-5), one space before the colon.
     # 2026-11-09: the watchlist card books 0, so the money on these rows is a co-fired finding's and sits on the Tier 2
     # residual line; the old "[advisory -- not in subtotal]" tail became false when the subtotals started following the
@@ -2711,8 +2716,7 @@ function Export-OptimizationSummaryText {
     [void]$sb.AppendLine("  Over-licensed archive        : $overLicensedArchive <- Exchange Online Archiving add-on unused (small mailbox, no archive)")
     [void]$sb.AppendLine("  Intune shelfware (0 devices) : $intuneShelfware <- Intune/EMS entitlement but zero enrolled devices in Intune")
     [void]$sb.AppendLine("  MDM/MAM waste (web-only)     : $mdmMamWaste <- Intune/EMS entitlement on web-only users (no devices to manage)")
-    [void]$sb.AppendLine("  Forwarding mailbox waste      : $forwardingWaste <- paid license only used for mail forwarding; consider whether a Mail Contact or transport rule may suffice")
-    [void]$sb.AppendLine("  Forwarding mailbox review     : $forwardingReview <- active user with forward-only config and low exchange activity")
+    [void]$sb.AppendLine("  Mailbox forwarding review     : $forwardingReview <- mailbox that forwards its mail, with low mail activity or no recent sign-in; check whether it is still needed")
     [void]$sb.AppendLine("")
 
     # ── ACCOUNT & ROLE FLAGS ──
@@ -2736,6 +2740,9 @@ function Export-OptimizationSummaryText {
     if ($disabledDlpReview -gt 0) {
         [void]$sb.AppendLine("  Disabled accounts (DLP review)  : $disabledDlpReview <- removing the license is held until Exchange data loss prevention coverage is settled; no saving counted")
     }
+    if ($disabledPhoneReview -gt 0) {
+        [void]$sb.AppendLine("  Disabled accounts (telephone)   : $disabledPhoneReview <- removing the license is held until the telephone service is verified; no saving counted")
+    }
     [void]$sb.AppendLine("  Room/Equipment mailboxes     : $roomCount <- only need a Room license")
     [void]$sb.AppendLine("")
 
@@ -2755,10 +2762,10 @@ function Export-OptimizationSummaryText {
     # ── RIGHT-SIZING OPPORTUNITIES (expanded) ──
     [void]$sb.AppendLine("RIGHT-SIZING OPPORTUNITIES:")
     [void]$sb.AppendLine("  Frontline candidates (E3/E5) : $frontlineCandidate <- premium suite but only web/mobile usage")
-    [void]$sb.AppendLine("  Frontline blocked (archive)  : $frontlineBlocked <- fits frontline profile but archive mailbox prevents downgrade")
+    [void]$sb.AppendLine("  Frontline blocked            : $frontlineBlocked <- fits frontline profile, but the card names what prevents the downgrade")
     [void]$sb.AppendLine("  Business Basic candidates    : $businessDowngrade <- Business Standard but only web/mobile usage")
     [void]$sb.AppendLine("  E1 -> Business Basic arbitrage : $e1Downgrade <- O365 E1 costs more than Business Basic for identical capabilities")
-    [void]$sb.AppendLine("  O365 E3 -> E1 downgrade        : $o365E3Downgrade <- O365 E3 but web/mobile only, no desktop apps, mailbox < 50 GB")
+    [void]$sb.AppendLine("  E3 -> E1 downgrade             : $o365E3Downgrade <- E3 with no desktop app use, mailbox < 50 GB")
     [void]$sb.AppendLine("  E3 -> Business Premium         : $e3ToBP <- M365 E3 under 300-seat cap, mailbox < 50 GB, cheaper as Business Premium")
     [void]$sb.AppendLine("  Inactive Audio Conferencing    : $e5VoiceWaste <- E5-bundled variant: full E5 but 0 calls and 0 meetings organized; standalone add-on findings are listed under Unused Premium Add-Ons")
     [void]$sb.AppendLine("  Apps Ent -> Apps Business       : $appArbitrage <- Apps for Enterprise under 300-seat cap, identical to cheaper Apps for Business")
@@ -2809,8 +2816,8 @@ function Export-OptimizationSummaryText {
     # verified prompt and the holders whose usage report never downloaded (100's unmeasured arm asks for the usage to be verified and asserts no non-use), so
     # no aggregate line may say "zero Copilot" or call them enablement candidates. The parser (M365-AssessmentDoc.ps1) reads the counts off the labels, which
     # did not change.
-    [void]$sb.AppendLine("  +-- WATCHLIST (at risk)         : $copilotAtRiskTag <- Copilot adoption to review, active in M365 workloads")
-    [void]$sb.AppendLine("  +-- RECLAIM (no readiness)      : $copilotReclaimTag <- zero Copilot AND zero workload activity; candidate for reassignment")
+    [void]$sb.AppendLine("  +-- WATCHLIST (at risk)         : $copilotAtRiskTag <- Copilot adoption to review")
+    [void]$sb.AppendLine("  +-- RECLAIM (no recent use)     : $copilotReclaimTag <- no Copilot use and no workload activity in the report period; candidate for reassignment")
     [void]$sb.AppendLine("  +-- Prerequisite missing        : $copilotPrereq <- Copilot assigned without qualifying base license")
     [void]$sb.AppendLine("  +-- Copilot Studio              : $copilotStudioUsers <- admin/developer tool, separate from productivity Copilot")
     # The Purview audit log's view of the same holders (PR 3), straight after the last tree line and only outside the Unread state: the builder's gate is the
@@ -2824,8 +2831,8 @@ function Export-OptimizationSummaryText {
             [void]$sb.AppendLine("  +-- $($cpAuditTxtBucket.TxtLabel.PadRight($cpAuditTxtPad)): $($cpAuditTxtBucket.Users) <- $($cpAuditTxtBucket.TxtNote)")
         }
     }
-    [void]$sb.AppendLine("  Reclaim savings                : $E$($copilotReclaimSavTag.ToString('N2'))/yr  (immediate -- no usage, no readiness)")
-    [void]$sb.AppendLine("  Watchlist (at risk)             : $copilotAtRiskTag users  (Copilot adoption to review, active in M365 workloads)")
+    [void]$sb.AppendLine("  Reclaim savings                : $E$($copilotReclaimSavTag.ToString('N2'))/yr  (immediate -- no use in the report period)")
+    [void]$sb.AppendLine("  Watchlist (at risk)             : $copilotAtRiskTag users  (Copilot adoption to review)")
     [void]$sb.AppendLine("")
     [void]$sb.AppendLine("  Power BI Pro (Premium Cap.)  : $pbiProReview <- consumers may use Free; creators/publishers still need Pro")
     [void]$sb.AppendLine("  Power BI Pro unused (activity log) : $pbiActivityUnused <- no activity recorded in the collected log (up to 27 days)")
@@ -3101,10 +3108,10 @@ function Export-OptimizationSummaryText {
     [void]$sb.AppendLine("    deleting the user account while the hold is active converts it to a free")
     [void]$sb.AppendLine("    Inactive Mailbox that retains all content for eDiscovery.")
     [void]$sb.AppendLine("    Disabled accounts with only free SKUs (EUR 0 cost) are flagged for hygiene, not waste.")
-    [void]$sb.AppendLine("  - Forwarding Mailbox Waste: mailboxes with auto-forwarding configured (ForwardingAddress")
-    [void]$sb.AppendLine("    or ForwardingSmtpAddress) where the user is dormant or has no activity. These mailboxes")
-    [void]$sb.AppendLine("    exist only to relay mail and can be replaced by a free Mail Contact, shared mailbox,")
-    [void]$sb.AppendLine("    or Exchange transport rule -- eliminating the license cost entirely.")
+    [void]$sb.AppendLine("  - Mailbox Forwarding Review: mailboxes with auto-forwarding configured (ForwardingAddress")
+    [void]$sb.AppendLine("    or ForwardingSmtpAddress) with low mail activity or no recent sign-in. Check whether the")
+    [void]$sb.AppendLine("    mailbox is still needed. A saving is counted only where the email activity report shows")
+    [void]$sb.AppendLine("    nothing sent and nothing read; savings on the account may come from another assessment.")
     [void]$sb.AppendLine("  - Business 300-Seat Limit: Business-family SKUs (Business Basic/Standard/Premium)")
     [void]$sb.AppendLine("    share a contractual 300-seat limit, counted on seats PROVISIONED rather than")
     [void]$sb.AppendLine("    assigned -- suspended and trial seats occupy it too. Purchasing is checked per")

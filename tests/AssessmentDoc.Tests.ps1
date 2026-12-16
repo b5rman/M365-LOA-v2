@@ -1093,7 +1093,7 @@ Describe 'M365-AssessmentDoc.ps1 -- the Copilot pipeline block parse (the +-- tr
 
         $script:dash = [string][char]0x2014   # the " -- " the parser puts between a count and its note ("$count -- $note")
         # What the parser must read from each block: label -> value, in order. Written once here so every It reads the same table.
-        $script:cpTreeLabels = @('Properly licensed', 'KEEP (active usage)', 'WATCHLIST (at risk)', 'RECLAIM (no readiness)', 'Prerequisite missing', 'Copilot Studio', 'Reclaim savings', 'Watchlist (at risk)')
+        $script:cpTreeLabels = @('Properly licensed', 'KEEP (active usage)', 'WATCHLIST (at risk)', 'RECLAIM (no recent use)', 'Prerequisite missing', 'Copilot Studio', 'Reclaim savings', 'Watchlist (at risk)')
     }
 
     It 'E1: the real block (Unread) parses every tree line once -- 3 holders, active 1 / watchlist 1 / reclaim 1, eight items, none starting with "+--", no audit-log item' {
@@ -1217,7 +1217,7 @@ Describe 'M365-AssessmentDoc.ps1 -- the Copilot pipeline block parse (the +-- tr
         $r.copilot.reclaimCount | Should -Be 1
         $labels = @($r.copilot.items | ForEach-Object { $_[0] })
         $labels.Count | Should -Be 8 -Because 'the tree line WATCHLIST (at risk) was read twice by the unanchored second pattern, which also kept its glyph prefix in the label'
-        ($labels -join '|') | Should -BeExactly ($script:cpTreeLabels -join '|')
+        ($labels -join '|') | Should -BeExactly (($script:cpTreeLabels -replace 'no recent use', 'no readiness') -join '|')
         $keep = @($r.copilot.items | Where-Object { $_[0] -ceq 'KEEP (active usage)' })
         $keep[0][1] | Should -BeExactly ("1 $($script:dash) Copilot activity detected across M365 apps")
     }

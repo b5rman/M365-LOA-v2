@@ -2,7 +2,7 @@
 .SYNOPSIS
     Compare synthetic audit outputs from a trusted Git commit and the working tree.
 .EXAMPLE
-    ./tools/Compare-AssessmentOutputs.ps1 -BaselineRef 05c07b11fb6b69e18e78eb560128bb59d228553b -OutputDirectory ./output/parity-01
+    ./tools/Compare-AssessmentOutputs.ps1 -BaselineRef 6c0c96d86f1bc850acf9593edb58e3f84395f600 -OutputDirectory ./output/parity-01
 .DESCRIPTION
     Requires a fresh output directory. Compare every original field and typed finding,
     target-license result and full raw remediation plan including both lanes.

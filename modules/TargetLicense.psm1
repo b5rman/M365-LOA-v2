@@ -335,6 +335,10 @@ function Test-TlFlag {
     return ((('' + $Value).Trim().ToLowerInvariant()) -in @('yes', 'true', '1', 'y'))
 }
 
+# Audit finding 32. The tags whose package takes a license other than the base away from the account.
+$script:TL_LicenseRemovalTags = @('DUPLICATE', 'DUPLICATE_REVIEW', 'TEAMS_STANDALONE_SHELFWARE', 'TEAMS_PHONE_RIGHTSIZE', 'SUITE_INVERSION')
+$script:TlTelephoneFact = 'the licenses held include Teams Phone, a calling plan or calling minutes beside Phone System, or Phone System with calls recorded or not ruled out, and the target is not shown to keep both Teams and Phone System'
+
 # The block code of a row whose 'Litigation Hold' flag is set, from its 'Mailbox Hold Evidence' cell (Helpers
 # Get-LoaHoldEvidenceLabel writes it). Exact strings only: a blank or unknown value, or an export without the column,
 # is unestablished. The cell chooses the WORDS alone -- whether the row is blocked is the flag's question.
@@ -451,7 +455,8 @@ function Get-TlMeasuredSum {
 # There is deliberately no Business-E5 rung: heavy usage on a Business holder caps at their current
 # Business tier instead of crossing into Enterprise E5.
 function Get-UsageBaseTier {
-    param([object]$UserRow, [string]$CurrentTier, $SkuData, [string]$CurrentBaseSku = '')
+    # -IgnoreCopilot: the answer as if no recent Copilot use were recorded, to tell whether that use is what keeps the plan.
+    param([object]$UserRow, [string]$CurrentTier, $SkuData, [string]$CurrentBaseSku = '', [switch]$IgnoreCopilot)
 
     $usesDesktop = Test-TlFlag (Get-TlCell $UserRow 'Uses Desktop Apps')
     $mailboxMB   = Get-TlMeasuredNumber (Get-TlCell $UserRow 'Mailbox Size (MB)')      # R1
@@ -469,7 +474,10 @@ function Get-UsageBaseTier {
                     'Teams: Calls','Teams: Meetings','Teams: Meetings Organized')
 
     $family = if ($CurrentTier -in @('BusinessPremium', 'BusinessStandard', 'BusinessBasic')) { 'Business' } else { 'Enterprise' }
-    $teamsPos = if ($null -eq $teamsSum) {
+    # Audit finding 31: Copilot use in Teams, or use that may have been there, says the same as no measurement: keep the position held.
+    $copilot = ConvertFrom-LoaCopilotPlanEvidence -Text $(if ($IgnoreCopilot) { '' } else { Get-RowField $UserRow 'Copilot Plan Evidence' })
+    $copilotTeams = $copilot.Apps -contains 'Teams' -or $copilot.Unreadable.Count -gt 0 -or $copilot.Unnamed -or ($copilot.AuditPrompt -and $copilot.Apps.Count -eq 0)
+    $teamsPos = if ($null -eq $teamsSum -or ($teamsSum -le 0 -and $copilotTeams)) {
         if (Test-TlNoTeams -Held $CurrentBaseSku -SkuData $SkuData) { 'NoTeams' } else { 'WithTeams' }
     } elseif ($teamsSum -gt 0) { 'WithTeams' } else { 'NoTeams' }
 
@@ -495,6 +503,10 @@ function Get-UsageBaseTier {
     } else {
         $tier = 'F3'
     }
+    # Audit finding 31: no move down to a Frontline plan fits recent Copilot use, so the next plan up is the candidate. Whether that one
+    # fits is asked of the target itself (Build-TargetLicenseModel), as on the cards: 080 is held there, and 255 or 145 may still book.
+    $copilotLift = $copilot.InUse -and $tier -in 'F1', 'F3'
+    if ($copilotLift) { $tier = if ($family -eq 'Business') { 'BusinessBasic' } else { 'E1' } }
 
     # Accuracy-fold blockers -- MUST run BEFORE the right-size cap: a floor can RAISE a candidate,
     # and the cap below still has the final word (it can never let a floor push a target upward).
@@ -519,8 +531,12 @@ function Get-UsageBaseTier {
     $tgtRank = if ($script:TlTierRank.ContainsKey($tier)) { $script:TlTierRank[$tier] } else { 0 }
     if ($tgtRank -ge $curRank) { $tier = $CurrentTier }
 
+    # The plan after a Frontline plan is no smaller than the one held, or lacks what a Cloud PC needs (the F3 floor above says nothing of
+    # E1): nothing is left to propose. The view has no E3 step, so it shows nothing where card 080 moves a Cloud PC user from E5 to E3.
+    $copilotStay = $copilotLift -and ($tier -eq $CurrentTier -or @($fl.Codes) -contains 'VDI_OR_CLOUD_PC')
+
     return [pscustomobject]@{
-        Tier = $tier; Teams = $teamsPos
+        Tier = $tier; Teams = $teamsPos; CopilotStay = [bool]$copilotStay
         Blocked = [bool]$fl.Blocked; BlockCodes = [string[]]@($fl.Codes); BlockReason = [string]$fl.Reason
         FloorTier = [string]$fl.FloorTier; Review = [bool]$fl.Review
         ForceWithTeamsBound = [bool]$forceBound
@@ -1209,7 +1225,8 @@ function Build-TargetLicenseModel {
     param(
         [Parameter(Mandatory)][object]$UserRow,
         [Parameter(Mandatory)]$SkuData,
-        [Parameter()][hashtable]$PlanContext = @{}
+        [Parameter()][hashtable]$PlanContext = @{},
+        [switch]$IgnoreCopilot   # the row as if no recent Copilot use were recorded (audit finding 31); only this function passes it
     )
     $upn  = (Get-RowField $UserRow 'User Principal Name').ToLower()
     $name = Get-RowField $UserRow 'Display Name'
@@ -1325,7 +1342,7 @@ function Build-TargetLicenseModel {
     # -- Assessed: usage tier -> target -> price -> compliance -> clamp -> slices -> realization --
     # -CurrentBaseSku feeds Task 13b's A2 entitlement floor (Get-TeamsDependentAddonNote -ReplacedSku)
     # and the unmeasured-Teams keep-current read; omitting it silently disables both.
-    $usage = Get-UsageBaseTier -UserRow $UserRow -CurrentTier $cur.Tier -SkuData $SkuData -CurrentBaseSku $cur.BaseSku
+    $usage = Get-UsageBaseTier -UserRow $UserRow -CurrentTier $cur.Tier -SkuData $SkuData -CurrentBaseSku $cur.BaseSku -IgnoreCopilot:$IgnoreCopilot
     $row.RetainedAddOns = $retained
     # Accuracy fold (E2): carry the machine-stable codes + floor onto the row for EVERY branch below,
     # because a DISCLOSURE-only code fires on rows that are not blocked at all (A6/A3/A4). BlockCodes
@@ -1343,6 +1360,54 @@ function Build-TargetLicenseModel {
     }
 
     $tgt = Resolve-TargetBaseSku -Tier $usage.Tier -Teams $usage.Teams -Family $family -CurrentCanonical $cur.Canonical -SkuData $SkuData
+
+    # Audit finding 31: the zeros this view reads are not the whole story where the account recently used Copilot. Either an idle-account
+    # card says so (Helpers' Set-LoaCopilotUseHold writes the sentence), or the same rule as the cards finds that this target lacks what
+    # the use needs. An export without the 'Copilot Plan Evidence' column has the sentence alone.
+    $idleHold = -not $IgnoreCopilot -and (Get-RowField $UserRow 'Assessment') -match 'This card proposes no license change until that use is reviewed\.'
+    $copilotHeld = $idleHold -or $usage.CopilotStay
+    if (-not $IgnoreCopilot -and -not $copilotHeld) {
+        $copilotApps = @(((Get-RowField $UserRow 'Web Apps Used') + ',' + (Get-RowField $UserRow 'Mobile Apps Used')) -split ',' | ForEach-Object { $_.Trim() } | Where-Object { $_ })
+        $copilotHeld = (Get-LoaCopilotPlanGate -Evidence (ConvertFrom-LoaCopilotPlanEvidence -Text (Get-RowField $UserRow 'Copilot Plan Evidence')) -ClientApps $copilotApps -TargetSku "$($tgt.TargetSku)").Blocked
+    }
+    if ($copilotHeld) {
+        # Copilot use withholds something only where the same row without it names a plan that takes something away: a lower plan, or the
+        # edition without Teams. A hold, telephone service, missing data or a plan that costs no less leaves that row on the plan held, and
+        # the same plan in its edition with Teams takes nothing away. That row's own answer is given then. Beside an idle-account card no
+        # other license is named at all, not even that edition.
+        $without = Build-TargetLicenseModel -UserRow $UserRow -SkuData $SkuData -PlanContext $PlanContext -IgnoreCopilot
+        $losesNothing = $without.TargetTier -eq $cur.Tier -and ($without.TargetTeams -ne 'NoTeams' -or $cur.Teams -eq 'NoTeams')
+        if ($losesNothing -and -not ($idleHold -and $without.TargetBaseSku -ne $cur.BaseSku)) { return $without }
+        $row.Blocked = $true
+        $row.BlockCodes = [string[]]@(@($row.BlockCodes) + 'RECENT_COPILOT_USE')
+        $row.Evidence = 'Usage-based downgrade withheld -- recent Copilot use is recorded or cannot be ruled out, and the usage figures this view reads do not include it. Target base kept as current pending review.'
+        $row.Confidence = 'Review'; $row.CorrectlySized = $false
+        $row.TargetStack = $stackAll
+        return [PSCustomObject]$row
+    }
+
+    # Audit finding 32: the target must keep the telephone service the account depends on. The same gate as the cards, fed from this
+    # row: the evidence column, the licenses held and this exact target. A package that removes a license of its own leaves nothing to
+    # rely on beside the base, so no license that stays counts then.
+    if ($tgt.TargetSku -ne $cur.BaseSku) {
+        $disabledCell = if ($UserRow.PSObject.Properties['Disabled Plans']) { "$($UserRow.'Disabled Plans')" } else { $null }
+        $phone = Get-LoaTeamsPhoneExportGate -HeldSkus $assigned -BaseSku $cur.BaseSku -TargetSku $tgt.TargetSku -SkuData $SkuData `
+            -Evidence (Get-RowField $UserRow 'Telephone Activity Evidence') -DisabledPlans $disabledCell `
+            -OthersLeave:(@($tags | Where-Object { $script:TL_LicenseRemovalTags -contains $_ }).Count -gt 0)
+        if ($phone.Blocked) {
+            $row.Blocked = $true
+            $row.BlockCodes = [string[]]@(@($row.BlockCodes) + 'TELEPHONE_SERVICE')
+            $row.Evidence = "Usage-based downgrade withheld -- $($script:TlTelephoneFact). Target base kept as current pending review."
+            $row.Confidence = 'Review'; $row.CorrectlySized = $false
+            $row.TargetStack = $stackAll
+            return [PSCustomObject]$row
+        }
+        if ($phone.State -eq 'Quiet') {
+            $usage.Review = $true
+            $usage.BlockReason = @($usage.BlockReason, 'no telephone call was recorded during the period checked; before switching, verify that no assigned telephone number or operational phone service depends on Teams' | Where-Object { $_ }) -join ' -- '
+        }
+    }
+
     $addon = Get-TargetComplianceAddon -UserRow $UserRow -CurrentCanonical $cur.Canonical -TargetCanonical (Resolve-SkuCanonical -Held $tgt.TargetSku -SkuData $SkuData) -SkuData $SkuData
     $row.ComplianceAddOnMonthlyEUR = [decimal]$addon.MonthlyEUR
     $row.ComplianceAddOnParts      = [string[]]$addon.Parts

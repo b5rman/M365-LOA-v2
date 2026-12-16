@@ -430,6 +430,19 @@
         $guestDlpStack125 = Get-PaidSkuStack -Ctx $ctx -Tenant $tenant
         $guestDlpGate125 = Get-LoaExchangeDlpMoveGate -Ctx $ctx -Tenant $tenant -PriorResults $priorResults -RemovedSkus @($guestDlpStack125)
 
+        # THE TELEPHONE SERVICE (audit finding 32). Every route of this card takes away or replaces each license, so the question is the
+        # same on every arm. A held card states who holds what and why nothing is proposed, with no route and no figure. A quiet
+        # suite without a separate voice license keeps its figure; Invoke-Scenarios adds the request to verify the number.
+        $guestPhoneGate125 = Get-LoaTeamsPhoneGate -Ctx $ctx -Tenant $tenant -PriorResults $priorResults -RemovedSkus @($ctx.SkuList)
+        $guestPhoneHold125 = {
+            param($Card)
+            if (-not $guestPhoneGate125.Blocked) { return }
+            Set-LoaRemovalHold -Rec $Card -Gate (Join-LoaRemovalGate -Dlp $guestDlpGate125 -Phone $guestPhoneGate125) -RemovedSkus @($guestDlpStack125) `
+                -Lead ("External/guest user holding a paid license ($E$($ctx.AnnualCost.ToString('N2', [cultureinfo]::InvariantCulture))/yr).$contextStr" +
+                    "B2B guests can access shared Teams and SharePoint resources via their home tenant license. $unassessedSentence125").TrimEnd() `
+                -Keep "$guestDepUnmeasuredNote$guestDataAtRiskNote$guestArchiveAtRiskNote125" -Proposal 'Removing or replacing the license'
+        }
+
         # THE MONEY SENTENCE of the arms that book: as it was, or -- on a held card -- why it is held and the figure for comparison only.
         $guestMoneySentence125 = {
             param([decimal]$Amount)
@@ -1695,6 +1708,7 @@
                 $rec.Confidence = 'Review'
                 $rec.Tier = 2
                 if ($guestDlpGate125.Blocked) { $rec.Text = $rec.Text.TrimEnd() + $guestDlpGate125.Note; $rec.Metadata['RemediationIneligible'] = $true; $rec.Metadata['ExchangeDlpBlockedSkus'] = [string[]]@($guestDlpStack125) }
+                & $guestPhoneHold125 $rec
                 return (& $guestFinish125 $rec)
             }
             # No dependencies -- full removal candidate. Ord 44 (RC1 fold-in): when the guest
@@ -1736,6 +1750,10 @@
             # is not positive: strict D1), so every unread card keeps its text and its confidence byte for byte; a Power Apps launch or a flow authoring event implies it. The
             # figure is untouched: this arm is Tier 1 and a Tier-1 card is never zeroed in place.
             $guestAuditHumanUse125 = Test-AuditLogHumanUse -Ctx $ctx -Tenant $tenant
+            # Audit finding 31: Copilot use in the usage report is activity in the same two places. The figure is untouched here as well:
+            # the removal rests on the guest's status, not on an idle account (owner ruling 1 below).
+            $guestCopilotUse125 = Get-LoaCopilotUse -Usage $ctx.CopilotUsage
+            if ($guestCopilotUse125.Confirmed) { [void]$activityParts.Add("Copilot: $($guestCopilotUse125.Detail)") }
             # Audit-log PR 2 (Task 9b; the owner's standing rule of 2026-08-28, "maximize usable signals": a card must not ask the reader to establish a fact the audit already
             # collected). The activity sentence below says THAT this guest is at work and asks what the access is used for; when the confirmed audit log is what shows it, the
             # sentence after it says WHAT the log shows, once, in the words every other card uses (Helpers' Get-AuditLogUseItem: "4 agent interactions observed in the last 90
@@ -1751,10 +1769,11 @@
                 $guestAuditItem125 = Get-AuditLogUseItem -Ctx $ctx -Tenant $tenant -Families @('copilot')
                 if (-not [string]::IsNullOrWhiteSpace($guestAuditItem125)) { $guestAuditSentence125 = "The audit log shows $guestAuditItem125 by this guest. " }
             }
-            $activityClause = if ($ctx.HasAnyActivity -or $guestHumanTeams -or $guestAuditHumanUse125) {
+            $activityClause = if ($ctx.HasAnyActivity -or $guestHumanTeams -or $guestAuditHumanUse125 -or $guestCopilotUse125.Confirmed) {
                 $partsStr = if ($activityParts.Count -gt 0) { " ($($activityParts -join ', '))" } else { "" }
                 "This guest holds $($ctx.LicenseFriendly) and shows activity in the period$partsStr -- review what that access is used for before treating the license as removable. $guestAuditSentence125"
             } else { "" }
+            if ($guestCopilotUse125.InUse -and -not $guestCopilotUse125.Confirmed) { $activityClause += "$($guestCopilotUse125.Sentence) " }
             # SIG-04 (signal sweep 2026-08-28): this branch used to assert "No ...
             # dependencies detected" as a determined negative on data that was never
             # collected, the owner principle's exact prohibition. The axis flags are now
@@ -1787,7 +1806,7 @@
             # verdict and the rendered evidence cannot diverge again.
             # SIG-04: an unmeasured dependency axis also demotes -- Confidence is evidence
             # strength, and "no dependencies" is only partially evidenced there.
-            $rec.Confidence = if ($guestDlpGate125.Blocked -or $guestUnmeasuredAxes.Count -gt 0 -or $ctx.HasAnyActivity -or $guestHumanTeams -or $guestAuditHumanUse125) { 'Review' } else { 'High' }
+            $rec.Confidence = if ($guestDlpGate125.Blocked -or $guestUnmeasuredAxes.Count -gt 0 -or $ctx.HasAnyActivity -or $guestHumanTeams -or $guestAuditHumanUse125 -or $guestCopilotUse125.InUse) { 'Review' } else { 'High' }
             $rec.Tier = if ($guestDlpGate125.Blocked) { 2 } else { 1 }
             # Tier-1 stamping convention (see the covered-outright arm above): Savings is the
             # account's whole AnnualCost, so this claims the whole PAID stack. The free-SKU
@@ -1804,6 +1823,7 @@
             # A card that books because a free licence stays names the licence that carries the right.
             $rec.Text = $rec.Text.TrimEnd() + $guestDlpGate125.Note
         }
+        & $guestPhoneHold125 $rec
         return (& $guestFinish125 $rec)
     }
 }

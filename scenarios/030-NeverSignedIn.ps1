@@ -159,7 +159,8 @@
                     # was tried and reverted: it left dangling prose on real cards
                     # ("conversion would free approximately"), and [\d.,]+ can eat a
                     # sentence period, merging two bullets (the PR #107 class).
-                    $hr.Text += " NOTE: this account holds a telephony license and $pstnCause030, so whether the line is in active use could not be checked. No saving is claimed until that is confirmed, and any amounts above are shown for comparison only -- review the account's call history before acting."
+                    # Where the telephone gate blocks, Invoke-Scenarios adds its sentence, which names the license; one note is enough.
+                    if (-not $dlpGate030.Phone.Blocked) { $hr.Text += " NOTE: this account holds a telephony license and $pstnCause030, so whether the line is in active use could not be checked. No saving is claimed until that is confirmed, and any amounts above are shown for comparison only -- review the account's call history before acting." }
                     # Tier-1 stamping convention (tracker
                     # 2026-09-01-tier1-supersede-vs-partial-claim, written down at
                     # OutputWriter's Tier-1 override): a card that has just been zeroed
@@ -311,8 +312,8 @@
         # entitlement (e.g., F3 + F5 Security Add-on already includes Entra P2 + MDO P2).
         # Audit finding 37: asked once for the arms below that remove the licenses, and once for the arms whose proposal keeps
         # the mailbox or its work running (a conversion, an automation account): those are never dead.
-        $dlpGate030     = Get-LoaExchangeDlpRemovalGate -Ctx $ctx -Tenant $tenant -PriorResults $priorResults -RemovedSkus @($ctx.SkuList)
-        $dlpGateStays030 = Get-LoaExchangeDlpRemovalGate -Ctx $ctx -Tenant $tenant -PriorResults $priorResults -RemovedSkus @($ctx.SkuList) -StaysInUse
+        $dlpGate030     = Get-LoaRemovalGate -Ctx $ctx -Tenant $tenant -PriorResults $priorResults -RemovedSkus @($ctx.SkuList)
+        $dlpGateStays030 = Get-LoaRemovalGate -Ctx $ctx -Tenant $tenant -PriorResults $priorResults -RemovedSkus @($ctx.SkuList) -StaysInUse
         
         $caCount = if ($ctx.CaPolicies) { @($ctx.CaPolicies -split ';' | Where-Object { $_.Trim() }).Count } else { 0 }
         $mdoCount = if ($ctx.MdoCoverageNonBuiltIn -and $ctx.MdoPolicyCoverage) {
@@ -562,7 +563,7 @@
             # for the later cards that stay actionable under the hold. An unverified hold never stamps.
             if ($rec.Savings -gt 0 -and $hold030Verdict.Confirmed) { $rec.Metadata['HoldBlocked'] = $true }
             if ($dlpGateStays030.Blocked) {
-                Set-LoaExchangeDlpRemovalHold -Rec $rec -Gate $dlpGateStays030 -RemovedSkus @($ctx.SkuList) `
+                Set-LoaRemovalHold -Rec $rec -Gate $dlpGateStays030 -RemovedSkus @($ctx.SkuList) `
                     -Lead "No interactive sign-in on record, but the non-interactive sign-in log shows active unattended use.$($ctx.NiEvidence)$patternNote Review the account's purpose." `
                     -Keep "$rcvNote$teamsClientCaveat030$($hold030Verdict.Suffix)$dataBackupNote"
             }
@@ -602,7 +603,7 @@
             # for the later cards that stay actionable under the hold. An unverified hold never stamps.
             if ($rec.Savings -gt 0 -and $hold030Pattern.Confirmed) { $rec.Metadata['HoldBlocked'] = $true }
             if ($dlpGateStays030.Blocked) {
-                Set-LoaExchangeDlpRemovalHold -Rec $rec -Gate $dlpGateStays030 -RemovedSkus @($ctx.SkuList) `
+                Set-LoaRemovalHold -Rec $rec -Gate $dlpGateStays030 -RemovedSkus @($ctx.SkuList) `
                     -Lead "Possible automation account -- $patternSignal detected. No interactive sign-in on record. Review the account's purpose." `
                     -Keep "$($hold030Pattern.Suffix)$dataBackupNote"
             }
@@ -746,7 +747,7 @@
                 } elseif ($rcvOversize) {
                     "an Exchange Online Plan 2 license to keep the primary-mailbox capacity entitlement (Plan 1 plus the Archiving add-on does not raise the 50 GB primary cap)"
                 } else {
-                    "an Exchange Online Plan 2$(if (-not $dlpGateStays030.Blocked) { ' (or Plan 1 + Archiving add-on)' }) license to keep the archive entitlement"
+                    "an Exchange Online Plan 2$(if (-not $dlpGateStays030.DlpBlocked) { ' (or Plan 1 + Archiving add-on)' }) license to keep the archive entitlement"
                 }
                 # PR S3 (Task 3, filed item (b) from S2's Fable review): this block is the
                 # BYTE TWIN of 040-Dormant.ps1's blocked-variant reclaim clause, and it was
@@ -830,6 +831,12 @@
                 # withheld, conversion still the advice -- the PSTN-unmeasured hedge below) must NOT be read
                 # that way. The Savings axis cannot tell the two apart; this stamp can.
                 $rec.Metadata['ConversionBlocked'] = $true
+                # Audit finding 32: while the telephone service is open the card keeps its facts and drops both options and their amounts.
+                if ($dlpGateStays030.Phone.Blocked) {
+                    Set-LoaRemovalHold -Rec $rec -Gate $dlpGateStays030 -RemovedSkus @($ctx.SkuList) -Proposal 'A conversion to a shared mailbox' `
+                        -Lead "Distribution-shape mailbox -- 0 sent / $([int]$ctx.EmailReceive) received in ${rpd}d, $mbDisplay retained, and no interactive sign-in on record. ${mailFlowRecency030}$($archiveRetentionFact030.TrimStart())".TrimEnd() `
+                        -Keep " The conversion is also blocked: $($blockerParts -join '; and ')."
+                }
                 $results.Add($rec)
                 & $applyPstnHedge030 $results; return $results.ToArray()
             }
@@ -912,7 +919,7 @@
                     if ($rec.Savings -gt 0) { $rec.Metadata['FlaggedSkus'] = [string[]](Get-PaidSkuStack -Ctx $ctx -Tenant $tenant) }
                 }
                 if ($dlpGateStays030.Blocked) {
-                    Set-LoaExchangeDlpRemovalHold -Rec $rec -Gate $dlpGateStays030 -RemovedSkus @($ctx.SkuList) `
+                    Set-LoaRemovalHold -Rec $rec -Gate $dlpGateStays030 -RemovedSkus @($ctx.SkuList) `
                         -Lead "Distribution-shape mailbox -- 0 sent / $([int]$ctx.EmailReceive) received in ${rpd}d, $mbDisplay retained, and no interactive sign-in on record. $mailFlowRecency030".TrimEnd() `
                         -Keep "$teamsClientCaveat030$odConversionNote030"
                 }
@@ -1172,7 +1179,7 @@
                 "$activityLine$signInQualifier$costSentence030$dynamics030$teamsClientCaveat030$($hold030.Suffix)$dataBackupNote"
             }
             if ($dlpGate030.Blocked) {
-                Set-LoaExchangeDlpRemovalHold -Rec $rec -Gate $dlpGate030 -RemovedSkus @($ctx.SkuList) -Lead "$activityLine$signInQualifier" `
+                Set-LoaRemovalHold -Rec $rec -Gate $dlpGate030 -RemovedSkus @($ctx.SkuList) -Lead "$activityLine$signInQualifier" `
                     -Keep "$policyWarning$teamsClientCaveat030$($hold030.Suffix)$dataBackupNote"
             }
             $results.Add($rec)

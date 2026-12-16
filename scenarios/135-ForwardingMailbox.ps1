@@ -169,6 +169,37 @@
         $heldClause135 = "A free Mail Contact would remove the mailbox and the license, so that conversion is not proposed while this is open.$heldNote135"
         $internalFwdClause = 'The target is another recipient inside your tenant, so the free Mail Contact conversion does not apply -- review whether this mailbox is still needed rather than treating it as a direct reclaim.'
 
+        # Audit finding 29 (owner, 2026-12-15): the conversion takes the mailbox away, so both arms book it only where the email
+        # report shows a measured 0 for sends AND for reads. One send or one read holds it, and so does a count the report does
+        # not give: UserContext's counters read that as 0. Received mail does not hold it, since a forward receives mail by
+        # nature, and neither does an unread receive count: the card then states no mail total. The report does not say who or what sent a message (it may be the forward), and the card says so.
+        $mail135 = Get-LoaMailCountReading -Ctx $ctx
+        # Audit finding 31: Copilot activity that could not be dated withholds the conversion the same way, and is said as that.
+        # Confirmed Copilot use is app use beyond email (Get-HumanAppUseEvidence).
+        $copilotUse135 = Get-LoaCopilotUse -Usage $ctx.CopilotUsage
+        $copilotUndated135 = $copilotUse135.InUse -and -not $copilotUse135.Confirmed
+        $mailHeld135 = -not $mail135.InteractionClear -or $copilotUndated135
+        $mailRowAbsent135 = $mail135.Send.State -eq 'RowAbsent'
+        $mailFacts135 = [System.Collections.Generic.List[string]]::new()
+        $mailActions135 = @(
+            if ($mail135.Send.Value -gt 0) { Get-LoaCountPhrase -Count $mail135.Send.Value -Singular 'send action' }
+            if ($mail135.Read.Value -gt 0) { Get-LoaCountPhrase -Count $mail135.Read.Value -Singular 'read action' }
+        )
+        if ($mailActions135.Count -gt 0) { $mailFacts135.Add("The email activity report recorded $($mailActions135 -join ' and ') during the reporting period.") }
+        if ($mail135.Send.Value -gt 0) { $mailFacts135.Add('The send count does not identify who or what sent the mail.') }
+        $mailUnread135 = @(foreach ($name135 in 'Send', 'Read') { if ($mail135[$name135].State -in 'ColumnAbsent', 'ValueUnread') { $name135.ToLowerInvariant() } })
+        if ($mailUnread135.Count -gt 0) { $mailFacts135.Add("The email activity report gives no valid $($mailUnread135 -join ' or ') count for this mailbox.") }
+        # What the card says where the mail evidence is the only thing that holds the conversion. A conversion another gate holds
+        # is not offered as an option.
+        if ($copilotUndated135) { $mailFacts135.Add($copilotUse135.Sentence) }
+        $mailOnlyClause135 = if (-not $isExternalFwd) {
+            $internalFwdClause
+        } elseif ($held135) {
+            "No savings are counted for converting this mailbox. $heldClause135"
+        } else {
+            "No savings are counted for converting this mailbox. A free Mail Contact could handle forwarding alone. Review whether anyone or any application still needs the mailbox.$(if ($legacyFired135) { " $legacyActivityCaveat135" })"
+        }
+
         # BF-074: TeamsMeetingsOrganized is NOT one of TeamsTotal's four summands
         # (UserContext.psm1:193 = chat + private chat + calls + meetings ATTENDED), so an
         # account whose live human signal is an organized meeting registers nowhere in this
@@ -207,17 +238,9 @@
             # so folding the client booleans in here would widen this gate onto a
             # newly-populated field and suppress savings on web-client users. Defensible (040
             # does include them) but a separate and larger decision than this fix.
-            # BF-073 (cubic r1, P1): mail reads join the human-evidence gate BF-074 built here.
-            # EmailRead is a separate UserContext field from EmailTotal's Send + Receive sum
-            # (UserContext.psm1:177 vs :178), and this branch's own entry condition can be met
-            # with EmailTotal 0 -- so a forward-only mailbox somebody is demonstrably OPENING
-            # had no term anywhere in this file and booked the entire external reclaim. Same
-            # reasoning BF-073 applied in 040/050: receiving is done TO a mailbox, opening a
-            # message is something a person does.
-            $hasMailReads135 = ([int]$ctx.EmailRead -gt 0)
+            # Mail reads (BF-073) and sends are judged above, for both arms ($mailHeld135).
             $dormantEvidenceParts135 = [System.Collections.Generic.List[string]]::new()
             foreach ($tp135 in $humanTeamsParts135) { [void]$dormantEvidenceParts135.Add($tp135) }
-            if ($hasMailReads135) { [void]$dormantEvidenceParts135.Add("$(Get-LoaCountPhrase -Count ([int]$ctx.EmailRead) -Singular 'message' -Plural 'messages') read in the mailbox") }
             # cubic r1 P2: name WHEN the counters occurred. "live ... participation" reads as
             # current or sign-in-window activity, but every counter here comes from the M365
             # activity reports for the selected reporting period (team-feedback precedent on
@@ -227,21 +250,19 @@
             # Get-HumanAppUseEvidence, the builder 130 reads) are a person at work too -- a Mail
             # Contact would remove them with the account. They get their own clause: the Cloud PC
             # hours and Power BI views come from their own reports' windows (Office on the web from the
-            # selected period's apps report), so that clause claims no window, while the Teams and mail
+            # selected period's apps report), so that clause claims no window, while the Teams
             # evidence keeps its reporting-period claim (cubic, PR #334).
             $appUse135 = @(Get-HumanAppUseEvidence -Ctx $ctx -Tenant $tenant)
-            $evidenceKinds135 = [System.Collections.Generic.List[string]]::new()
-            if ($humanTeams135)   { [void]$evidenceKinds135.Add('Teams participation') }
-            if ($hasMailReads135) { [void]$evidenceKinds135.Add('mailbox read activity') }
             $evidenceClauses135 = [System.Collections.Generic.List[string]]::new()
-            if ($evidenceKinds135.Count -gt 0) { [void]$evidenceClauses135.Add("$($evidenceKinds135 -join ' and ') in the selected M365 reporting period ($($dormantEvidenceParts135 -join ', '))") }
+            if ($humanTeams135) { [void]$evidenceClauses135.Add("Teams participation in the selected M365 reporting period ($($dormantEvidenceParts135 -join ', '))") }
             if ($appUse135.Count -gt 0) { [void]$evidenceClauses135.Add("app use beyond email ($($appUse135 -join ', '))") }
 
             $dormantSavings135 = $reclaimSavings
             $dormantConfidence135 = $recConfidence
             $forwardOnlyClause135 = ' This mailbox appears to exist only to forward email.'
             $actionClause = if ($isExternalFwd) { 'Converting to a free Mail Contact or shared mailbox is an option.' } else { $internalFwdClause }
-            if ($humanTeams135 -or $hasMailReads135 -or $appUse135.Count -gt 0) {
+            $inUse135 = $humanTeams135 -or $appUse135.Count -gt 0
+            if ($inUse135) {
                 $dormantSavings135 = [decimal]0
                 $dormantConfidence135 = 'Review'
                 $forwardOnlyClause135 = ''
@@ -261,9 +282,18 @@
                 # one 45-word bullet; the booking consequence is its own sentence now.
                 $actionClause = "This account also shows $($evidenceClauses135 -join ' and '), which an interactive sign-in record does not capture. The license is serving more than the forwarding mailbox, so its full cost is not booked as reclaimable. $inUseAction135 Review whether the forwarding rule itself is still needed and whether the activity profile suggests right-sizing instead."
                 if ($legacyFired135 -and $isExternalFwd) { $actionClause = "$actionClause $legacyActivityCaveat135" }
+            } elseif ($mailHeld135) {
+                $dormantSavings135 = [decimal]0
+                $dormantConfidence135 = 'Review'
+                $forwardOnlyClause135 = ''
+                $actionClause = $mailOnlyClause135
+            }
+            if ($mailHeld135) {
+                if ($mailRowAbsent135) { $mailFacts135.Add('The email activity report holds no row for the mailbox.') }
+                $actionClause = "$($mailFacts135 -join ' ') $actionClause"
             }
             if ($held135) {
-                $actionClause = if ($dormantSavings135 -gt 0) { $heldClause135 } else { "$actionClause$heldNote135" }
+                $actionClause = if ($dormantSavings135 -gt 0) { $heldClause135 } elseif ($mailHeld135 -and $isExternalFwd -and -not $inUse135) { $actionClause } else { "$actionClause$heldNote135" }
                 $dormantSavings135 = [decimal]0
                 $dormantConfidence135 = 'Review'
                 # A telephone service that may be in use is more than forwarding.
@@ -303,6 +333,9 @@
             if ($rec.Savings -gt 0 -and $ctx.IsLitigationHold) { $rec.Metadata['HoldBlocked'] = $true }
             if ($phoneGate135.Blocked) { Set-LoaTeamsPhoneHold -Rec $rec -RemovedSkus @($ctx.SkuList) }
             if ($dlpBlocked135) { $rec.Metadata['RemediationIneligible'] = $true; $rec.Metadata['ExchangeDlpBlockedSkus'] = [string[]]@($ctx.SkuList) }
+            # The tag's remediation step replaces the mailbox, so a card that does not propose that stays out of its package. A
+            # conversion the earlier cards already count in full is still proposed.
+            if ($mailHeld135 -or $inUse135 -or -not $isExternalFwd) { $rec.Metadata['RemediationIneligible'] = $true }
             return $rec
         }
 
@@ -355,8 +388,17 @@
             } else {
                 'Converting to a free Mail Contact is an option.'
             }
+            if ($mailHeld135) {
+                if (-not $hasOtherWorkloadActivity) {
+                    $branchSavings = [decimal]0
+                    $branchConfidence = 'Review'
+                    $actionClause = $mailOnlyClause135
+                }
+                # An absent row is stated by the lead sentence below.
+                if ($mailFacts135.Count -gt 0) { $actionClause = "$($mailFacts135 -join ' ') $actionClause" }
+            }
             if ($held135) {
-                $actionClause = if ($branchSavings -gt 0) { $heldClause135 } else { "$actionClause$heldNote135" }
+                $actionClause = if ($branchSavings -gt 0) { $heldClause135 } elseif ($mailHeld135 -and $isExternalFwd -and -not $hasOtherWorkloadActivity) { $actionClause } else { "$actionClause$heldNote135" }
                 $branchSavings = [decimal]0
                 $branchConfidence = 'Review'
             }
@@ -380,17 +422,20 @@
             # has no row for the account at all (UserContext writes "if ($em) { .. } else { 0 }"), so a
             # zero was printed as a count where nothing may have been counted. Named from the data:
             # a positive total keeps the old words; a zero from the account's own row says nothing was sent
-            # or received in the report period; an absent row says only that the report holds no row.
+            # or received in the report period; an absent row says only that the report holds no row. Where the
+            # row does not give both counts there is no total to state (audit finding 29), and none is.
             # The absent-row sentence states the fact and draws no conclusion from it, because the repo
             # reads that case two ways (a user absent from a report that DID load is a measured zero, and
             # UserContext stamps the EmailActivity marker for the same case), so the card claims neither
             # "nothing was sent" nor "it could not be measured". The total is sent + received and reads are
             # not in it, so the zero sentence says "sent or received". Text only: the figure, tier and
             # confidence above do not read this.
-            $mailVolume135 = if ($ctx.EmailTotal -gt 0) {
-                " with low exchange activity ($(Get-LoaCountPhrase -Count $ctx.EmailTotal -Singular 'email' -Plural 'emails'))"
-            } elseif (Test-ActivityReportRowAbsent -Ctx $ctx -Source Email) {
+            $mailVolume135 = if ($mailRowAbsent135) {
                 ', and the email activity report holds no row for the mailbox'
+            } elseif ($mail135.Send.State -ne 'Measured' -or $mail135.Receive.State -ne 'Measured') {
+                ''
+            } elseif ($ctx.EmailTotal -gt 0) {
+                " with low exchange activity ($(Get-LoaCountPhrase -Count $ctx.EmailTotal -Singular 'email' -Plural 'emails'))"
             } else {
                 ', and no email was sent or received in the report period'
             }
@@ -407,6 +452,8 @@
             if ($rec.Savings -gt 0 -and $ctx.IsLitigationHold) { $rec.Metadata['HoldBlocked'] = $true }
             if ($phoneGate135.Blocked) { Set-LoaTeamsPhoneHold -Rec $rec -RemovedSkus @($ctx.SkuList) }
             if ($dlpBlocked135) { $rec.Metadata['RemediationIneligible'] = $true; $rec.Metadata['ExchangeDlpBlockedSkus'] = [string[]]@($ctx.SkuList) }
+            # As in the dormant arm: no conversion proposed, no conversion package.
+            if ($mailHeld135 -or $hasOtherWorkloadActivity -or -not $isExternalFwd) { $rec.Metadata['RemediationIneligible'] = $true }
             return $rec
         }
 

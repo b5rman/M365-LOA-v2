@@ -162,6 +162,15 @@ BeforeAll {
             $tenant.UserDisabledPlansMap = @{ $upn = $maps.Flat }
             $tenant.UserLicenseOffTokensMap = @{ $upn = $maps.OffMap }
         }
+        # Microsoft 365 E5 without a call log is held over its Phone System (finding 32). These seats test what the Rooms license supplies, so
+        # that plan is off on the suite.
+        if ($Skus -contains 'SPE_E5') {
+            $offEntry = @{}
+            if ($tenant.UserLicenseOffTokensMap.ContainsKey($upn)) { foreach ($offSku in @($tenant.UserLicenseOffTokensMap[$upn].Keys)) { $offEntry[$offSku] = [string[]]@($tenant.UserLicenseOffTokensMap[$upn][$offSku]) } }
+            $offEntry['SPE_E5'] = [string[]]@(@($offEntry['SPE_E5'] | Where-Object { $_ }) + 'MCOEV')
+            $tenant.UserLicenseOffTokensMap = @{ $upn = $offEntry }
+            if (-not $tenant.ContainsKey('UserDisabledPlansMap')) { $tenant.UserDisabledPlansMap = @{} }
+        }
         foreach ($traitName in $traits) {
             if (-not $grid.Traits.ContainsKey($traitName)) { throw "the grid has no trait '$traitName'" }
             $bag = $grid.Traits[$traitName]
@@ -1426,9 +1435,9 @@ Describe 'Scenario 125 reads a Teams Rooms licence as no supplier of a guest''s 
         $emptyResult[0].Savings | Should -Be ([decimal]$empty.Ctx.AnnualCost) -Because "non-vacuity: an empty set filters the token, so nothing supplies P1 and the card is the whole account: $($emptyResult[0].Text)"
     }
 
-    It 'the netting of a guest on a shared mailbox holding Teams Rooms Pro, Plan 1 and Teams Phone does not depend on a policy in scope: <Seat> books <Expected> with and without one' -ForEach @(
-        @{ Seat = 'a mailbox of 58 GB'; Shape = 'gSharedMbxBig'; Expected = [decimal]480.00 }
-        @{ Seat = 'a mailbox on litigation hold'; Shape = 'gSharedMbxHold'; Expected = 489.6d }
+    It 'the netting of a guest on a shared mailbox holding Teams Rooms Pro, Plan 1 and Teams Phone is held over the telephone service with and without a policy in scope (finding 32): <Seat>, the row is the Teams Phone swap alone' -ForEach @(
+        @{ Seat = 'a mailbox of 58 GB'; Shape = 'gSharedMbxBig' }
+        @{ Seat = 'a mailbox on litigation hold'; Shape = 'gSharedMbxHold' }
     ) {
         foreach ($scoped in @($false, $true)) {
             $extra = @()
@@ -1437,16 +1446,16 @@ Describe 'Scenario 125 reads a Teams Rooms licence as no supplier of a guest''s 
             $run = Get-RwaRun -Skus @('EXCHANGESTANDARD', 'Microsoft_Teams_Rooms_Pro', 'MCOEV') -Shape $Shape -ExtraTraits $extra
             if ($scoped) { $run.Ctx.CaPolicies | Should -Not -BeNullOrEmpty -Because "$label : non-vacuity" }
             else { ([string]$run.Ctx.CaPolicies) | Should -BeNullOrEmpty -Because "$label : non-vacuity" }
-            # Beside scenario 105's stamped Teams Phone swap (the netting of this lane, 2026-11-22) the guest card books the REMAINDER of the route and the row is the route once: the
-            # figure a policy in scope must not move is the row, and the card is that figure less the swap already put forward.
+            # Scenario 105's swap keeps the telephone service (Teams Shared Devices includes Teams Phone); the guest route would end it, so that card books nothing.
             $swap = @(Get-RwaCards -Recs $run.Recs -Tags @('TEAMS_PHONE_RIGHTSIZE'))
             $swap.Count | Should -Be 1 -Because "$label : the Teams Phone swap books beside the guest card"
             $swap[0].Savings | Should -BeOfType ([decimal])
             $swap[0].Savings | Should -Be (74.4d) -Because "$label : (8.70 - 2.50) x 12"
             $card = Get-Rwa125Card -Run $run -Where $label
             $card.Savings | Should -BeOfType ([decimal])
-            $card.Savings | Should -Be ($Expected - 74.4d) -Because "$label : $($card.Text)"
-            Assert-RwaRow -Run $run -Amount $Expected -Where $label
+            $card.Savings | Should -Be 0 -Because "$label : $($card.Text)"
+            $card.Metadata['TeamsPhoneBlockedSkus'] | Should -Contain 'MCOEV'
+            Assert-RwaRow -Run $run -Amount 74.4d -Where $label
         }
     }
 }

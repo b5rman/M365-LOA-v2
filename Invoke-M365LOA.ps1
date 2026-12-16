@@ -57,7 +57,7 @@ using module .\modules\Classes.psm1
     The Secure profile does not generate Word reports.
 .PARAMETER AssessmentTextMode
     Reviewed is the default. It appends two display columns and uses the reviewed report wording.
-    Legacy keeps the original 124-column CSV and report presentation.
+    Legacy keeps the original 126-column CSV and report presentation.
 .PARAMETER NoHeatmap
     Skip automatic heatmap HTML generation after CSV export.
 .PARAMETER RestorePrivacySetting
@@ -331,6 +331,8 @@ $_requiredCtxProps = @(
     'IsB2BInvitedGuest',
     'ExternalUserState',
     'ArchiveSizeMB',
+    'TelephoneActivityEvidence',
+    'CopilotPlanEvidence',
     'UnassessedAnnualCost',
     'UnassessedSkus',
     'PpAppLaunches',
@@ -1079,6 +1081,11 @@ foreach ($upn in $allUPNs) {
         # Test-AuditLogAbsenceMeasurable says is measurable (else the field stays blank). It writes nothing and logs nothing: the user principal name
         # is only its lookup key.
         Set-AuditLogContextFields -Ctx $ctx -Upn $upn -Tenant $TenantContext
+
+        # -- Telephone calls (audit finding 32): the 'Telephone Activity Evidence' cell, from the logs the scenarios read --
+        $ctx.TelephoneActivityEvidence = Get-LoaTelephoneActivityEvidence -Ctx $ctx -Tenant $TenantContext
+        # -- Recent Copilot use (audit finding 31): the 'Copilot Plan Evidence' cell, after the audit-log fields it reads --
+        $ctx.CopilotPlanEvidence = Get-LoaCopilotPlanEvidence -Ctx $ctx -Tenant $TenantContext
 
         # -- Power BI activity evidence (pre-computed, Stage 3f-bis) --
         # Assigned HERE and not in Build-UserContext, which receives no Power BI data: adding

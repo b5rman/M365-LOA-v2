@@ -84,7 +84,8 @@ BeforeAll {
             HighPrivRoles = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
             LkpLicAssignment = @{}; SkuIdToPartNumber = @{}; GroupNameCache = @{}; SubscribedSkus = @()
         }
-        $mail = if ($Forward) { @(2, 0, 0) } elseif ($Quiet) { @(0, 0, 0) } else { @(40, 300, 200) }
+        # A forward that only receives: one that sends is held on that (audit finding 29).
+        $mail = if ($Forward) { @(0, 2, 0) } elseif ($Quiet) { @(0, 0, 0) } else { @(40, 300, 200) }
         $lookups = @{
             ActiveUser = @{ $upn = [pscustomobject]@{ 'User Principal Name' = $upn; 'Is Deleted' = 'False' } }
             Email = @{ $upn = [pscustomobject]@{ 'Send Count' = $mail[0]; 'Receive Count' = $mail[1]; 'Read Count' = $mail[2] } }
@@ -111,6 +112,55 @@ BeforeAll {
         if ($Pop3) { $ctx.EmailApp = [pscustomobject]@{ 'POP3 App' = 'True' }; $ctx.EmailClientsStr = 'POP3' }
         if ($Forward) { $ctx.ForwardingTarget = 'x@fabrikam.example'; $ctx.ForwardingIsExternal = -not $Internal; $ctx.DeliverAndForward = $false }
         return @{ Ctx = $ctx; Tenant = $tenant; Inventory = $inventory }
+    }
+    # The seat of one removal or right-size card: the same account as New-TpSeat builds, with the fields that make that card speak.
+    function script:New-TpShape {
+        param([string]$Shape, [string[]]$Skus, [string]$Log = 'zero', [hashtable]$Off = @{})
+        $seat = New-TpSeat -Skus $Skus -Log $Log -Off $Off -Quiet:($Shape -in 'disabled', 'idle', 'idleFlat', 'sync', 'never', 'dormant', 'dormantAdmin', 'dormantAdminBot', 'room', 'idleCloudPc', 'idleArchive', 'idleNoApps', 'idleCpcNoApps', 'neverBot', 'neverAdminBot', 'neverReceives', 'dormantBot', 'dormantReceives', 'neverMail', 'dormantMail', 'neverArchive', 'neverBig', 'dormantArchive', 'dormantBig', 'disabledArchive', 'disabledNoSize')
+        $c = $seat.Ctx
+        $noUnattended = { $c.LastNonInteractiveSignIn = ''; $c.DaysSinceNonInteractive = ''; $c.HasRecentNonInteractive = $false }
+        $bot = { $c.LastNonInteractiveSignIn = [DateTime]::UtcNow.AddDays(-3).ToString('yyyy-MM-dd'); $c.DaysSinceNonInteractive = 3; $c.HasRecentNonInteractive = $true; $c.NiSignatureVerdict = 'Automation'; $c.NiEvidence = ' The log shows steady unattended traffic.' }
+        $admin = { $c.IsAdmin = $true; $c.AdminRoles = 'Exchange Administrator'; $c.AdminRolesDisplay = 'Exchange Administrator' }
+        $receives = { $c.EmailReceive = 40; $c.EmailTotal = 40; $c.EmailRead = 0; $c.EmailSend = 0 }
+        switch ($Shape) {
+            'disabled'       { $c.IsAccountEnabled = $false }
+            'disabledShared' { $c.IsAccountEnabled = $false; $c.MailboxType = 'SharedMailbox'; $c.IsSharedMailbox = $true }
+            'shared'         { $c.MailboxType = 'SharedMailbox'; $c.IsSharedMailbox = $true }
+            'sharedBig'      { $c.MailboxType = 'SharedMailbox'; $c.IsSharedMailbox = $true; $c.MailboxSizeMB = 60000 }
+            'idle'           { }
+            'idleFlat'       { $c.DaysSinceSignIn = 45 }
+            'sync'           { $c.DaysSinceSignIn = 45; $c.ODSynced = 5; $c.ODTotal = 5; $c.HasAnyActivity = $true }
+            'never'          { $c.LastSignIn = ''; $c.DaysSinceSignIn = ''; & $noUnattended }
+            'dormant'        { $c.IsDormant = $true; $c.DaysSinceSignIn = 200; & $noUnattended }
+            'dormantAdmin'   { $c.IsDormant = $true; $c.DaysSinceSignIn = 200; & $noUnattended; $c.IsAdmin = $true; $c.AdminRoles = 'Exchange Administrator'; $c.AdminRolesDisplay = 'Exchange Administrator' }
+            'neverBot'       { $c.LastSignIn = ''; $c.DaysSinceSignIn = ''; & $bot }
+            'neverAdminBot'  { $c.LastSignIn = ''; $c.DaysSinceSignIn = ''; & $bot; & $admin }
+            'neverReceives'  { $c.LastSignIn = ''; $c.DaysSinceSignIn = ''; & $noUnattended; & $receives }
+            'dormantBot'     { $c.IsDormant = $true; $c.DaysSinceSignIn = 200; & $bot }
+            'dormantReceives' { $c.IsDormant = $true; $c.DaysSinceSignIn = 200; & $noUnattended; & $receives }
+            'neverMail'      { $c.LastSignIn = ''; $c.DaysSinceSignIn = ''; & $noUnattended; & $receives; $c.EmailReceive = 400; $c.EmailTotal = 400; $c.MailboxSizeMB = 1500 }
+            'dormantMail'    { $c.IsDormant = $true; $c.DaysSinceSignIn = 200; & $noUnattended; & $receives; $c.EmailReceive = 400; $c.EmailTotal = 400; $c.MailboxSizeMB = 1500 }
+            'neverArchive'   { $c.LastSignIn = ''; $c.DaysSinceSignIn = ''; & $noUnattended; & $receives; $c.EmailReceive = 400; $c.EmailTotal = 400; $c.MailboxSizeMB = 1500; $c.HasArchiveMailbox = $true; $c.ArchiveStatus = 'Active' }
+            'neverBig'       { $c.LastSignIn = ''; $c.DaysSinceSignIn = ''; & $noUnattended; & $receives; $c.EmailReceive = 400; $c.EmailTotal = 400; $c.MailboxSizeMB = 60000 }
+            'dormantArchive' { $c.IsDormant = $true; $c.DaysSinceSignIn = 200; & $noUnattended; & $receives; $c.EmailReceive = 400; $c.EmailTotal = 400; $c.MailboxSizeMB = 1500; $c.HasArchiveMailbox = $true; $c.ArchiveStatus = 'Active' }
+            'dormantBig'     { $c.IsDormant = $true; $c.DaysSinceSignIn = 200; & $noUnattended; & $receives; $c.EmailReceive = 400; $c.EmailTotal = 400; $c.MailboxSizeMB = 60000 }
+            'sharedArchive'  { $c.MailboxType = 'SharedMailbox'; $c.IsSharedMailbox = $true; $c.HasArchiveMailbox = $true; $c.ArchiveStatus = 'Active' }
+            'sharedNoSize'   { $c.MailboxType = 'SharedMailbox'; $c.IsSharedMailbox = $true; $c.MailboxSizeMB = $null; $c.HasArchiveMailbox = $true; $c.ArchiveStatus = 'Active' }
+            'disabledNoSize' { $c.IsAccountEnabled = $false; $c.MailboxType = 'SharedMailbox'; $c.IsSharedMailbox = $true; $c.MailboxSizeMB = $null; $c.HasArchiveMailbox = $true; $c.ArchiveStatus = 'Active' }
+            'disabledArchive' { $c.IsAccountEnabled = $false; $c.MailboxType = 'SharedMailbox'; $c.IsSharedMailbox = $true; $c.HasArchiveMailbox = $true; $c.ArchiveStatus = 'Active' }
+            'web'            { $c.UsesWeb = $true; $c.MissingDataSources = [string[]]@() }
+            'webArchive'     { $c.UsesWeb = $true; $c.HasArchiveMailbox = $true; $c.ArchiveStatus = 'Active'; $c.ArchiveSizeMB = 500 }
+            'guest'          { $c.IsGuest = $true; $c.UserType = 'Guest' }
+            'room'           { $c.MailboxType = 'RoomMailbox'; $c.IsRoomOrEquipment = $true; $c.IsAccountEnabled = $false; $c.LastSignIn = ''; $c.DaysSinceSignIn = ''; & $noUnattended }
+            'dormantAdminBot' { $c.IsDormant = $true; $c.DaysSinceSignIn = 200; $c.DaysSinceNonInteractive = 3; $c.HasRecentNonInteractive = $true; $c.NiSignatureVerdict = 'Automation'; $c.NiEvidence = ' The log shows steady unattended traffic.'; $c.IsAdmin = $true; $c.AdminRoles = 'Exchange Administrator'; $c.AdminRolesDisplay = 'Exchange Administrator' }
+            'roomSignIn'     { $c.MailboxType = 'RoomMailbox'; $c.IsRoomOrEquipment = $true }
+            'idleCloudPc'    { $c.HasCpcEnterprise = $true }
+            'idleArchive'    { $c.HasArchiveMailbox = $true; $c.ArchiveStatus = 'Active' }
+            'idleNoApps'     { $seat.Tenant.AvailableData = [string[]]@($seat.Tenant.AvailableData | Where-Object { $_ -ne 'M365AppUsageData' }) }
+            'idleCpcNoApps'  { $c.HasCpcEnterprise = $true; $seat.Tenant.AvailableData = [string[]]@($seat.Tenant.AvailableData | Where-Object { $_ -ne 'M365AppUsageData' }) }
+            default          { throw "unknown shape $Shape" }
+        }
+        return $seat
     }
     function script:Invoke-TpCard {
         param([string]$Number, $Seat, [hashtable]$Prior = @{})
@@ -500,6 +550,27 @@ Describe 'Each card asks the gate on every arm (audit finding 32)' {
         if (-not $Internal) { $card.Text | Should -Match 'that conversion is not proposed while this is open\.' }
     }
 
+    # Audit finding 29 holds the conversion on the mail, finding 32 on the telephone service: one card, both reasons, the telephone sentence once.
+    It '135 states both reasons on a <Arm> card where the mailbox is in use (<Name>) and the telephone question is open, log <Log>' -ForEach @(
+        foreach ($arm in 'low-mail', 'dormant', 'internal') {
+            foreach ($log in 'pstn', 'none') {
+                @{ Arm = $arm; Log = $log; Name = 'one send'; Send = '1'; Read = '0'; Says = 'recorded 1 send action during the reporting period\.' }
+                @{ Arm = $arm; Log = $log; Name = 'one read'; Send = '0'; Read = '1'; Says = 'recorded 1 read action during the reporting period\.' }
+                @{ Arm = $arm; Log = $log; Name = 'no send count'; Send = ''; Read = '0'; Says = 'gives no valid send count for this mailbox\.' }
+            }
+        }
+    ) {
+        $seat = New-TpSeat -Skus 'SPE_E5' -Log $Log -Forward -Internal:($Arm -eq 'internal')
+        $seat.Ctx.Email.'Send Count' = $Send; $seat.Ctx.Email.'Read Count' = $Read
+        if ($Arm -eq 'dormant') { $seat.Ctx.IsDormant = $true; $seat.Ctx.DaysSinceSignIn = 200 }
+        $card = (Invoke-TpCard -Number '135' -Seat $seat)[0]
+        Assert-TpHeld $card @('SPE_E5')
+        $card.Text | Should -Match $Says
+        [regex]::Matches($card.Text, 'Verify the telephone service of this account first\.').Count | Should -Be 1
+        $card.Text | Should -Not -Match 'could handle forwarding alone|is an option' -Because 'a conversion the telephone service holds is not offered'
+        if ($Arm -ne 'internal') { $card.Text | Should -Match 'that conversion is not proposed while this is open\.' }
+    }
+
     It '(control) 130 and 135 book as before on an account without a voice license' {
         (Invoke-TpCard -Number '130' -Seat (New-TpSeat -Skus 'SPE_E3' -Log 'none' -Pop3))[0].Savings | Should -Be 434.04d
         $card = (Invoke-TpCard -Number '135' -Seat (New-TpSeat -Skus 'SPE_E3' -Log 'none' -Forward))[0]
@@ -565,22 +636,553 @@ Describe 'The whole scenario set, the row and the remediation package (audit fin
     }
 }
 
+Describe 'A removal asks the telephone gate too (finding 32, the remaining routes)' {
+    It '<Name>: <State>' -ForEach @(
+        # The licenses of a shared phone and of a call queue or auto attendant prove a telephone service only where the change takes them away.
+        @{ Name = 'a resource account loses its license'; Skus = @('PHONESYSTEM_VIRTUALUSER'); Log = 'zero'; State = 'Held' }
+        @{ Name = 'a resource account loses its license, calls recorded'; Skus = @('PHONESYSTEM_VIRTUALUSER'); Log = 'pstn'; State = 'Calls' }
+        @{ Name = 'a resource account with a calling plan'; Skus = @('PHONESYSTEM_VIRTUALUSER', 'MCOPSTN2'); Log = 'none'; State = 'Held' }
+        @{ Name = 'a call queue account that also holds E3'; Skus = @('SPE_E3', 'PHONESYSTEM_VIRTUALUSER'); Log = 'zero'; State = 'Held' }
+        @{ Name = 'an auto attendant account that also holds E5'; Skus = @('SPE_E5', 'PHONESYSTEM_VIRTUALUSER'); Log = 'zero'; State = 'Held' }
+        @{ Name = 'a shared phone'; Skus = @('MCOCAP'); Log = 'zero'; State = 'Held' }
+        @{ Name = 'a shared phone beside Exchange Online Plan 1'; Skus = @('MCOCAP', 'EXCHANGESTANDARD'); Log = 'none'; State = 'Held' }
+        @{ Name = 'only E3 goes from a call queue account'; Skus = @('SPE_E3', 'PHONESYSTEM_VIRTUALUSER'); Removed = @('SPE_E3'); Log = 'none'; State = 'None' }
+        @{ Name = 'a calling plan goes while calls were recorded'; Skus = @('SPE_E3', 'MCOPSTN1'); Log = 'pstn'; State = 'Calls' }
+        @{ Name = 'a calling plan stays while calls were recorded'; Skus = @('SPE_E3', 'MCOPSTN1'); Removed = @('SPE_E3'); Log = 'pstn'; State = 'None' }
+        @{ Name = 'a calling plan without Phone System and without a call'; Skus = @('SPE_E3', 'MCOPSTN1'); Log = 'zero'; State = 'None' }
+        @{ Name = 'E3 + Teams Phone, quiet'; Skus = @('SPE_E3', 'MCOEV'); Log = 'zero'; State = 'Held' }
+        @{ Name = 'E5 + calling plan, quiet'; Skus = @('SPE_E5', 'MCOPSTN1'); Log = 'zero'; State = 'Held' }
+        @{ Name = 'E5 alone, quiet'; Skus = @('SPE_E5'); Log = 'zero'; State = 'Quiet' }
+        @{ Name = 'E5 alone, no log'; Skus = @('SPE_E5'); Log = 'none'; State = 'Held' }
+        @{ Name = 'E3 without a telephone license, a conference recorded'; Skus = @('SPE_E3'); Log = 'conference'; State = 'None' }
+    ) {
+        $gone = if ($Removed) { $Removed } else { $Skus }
+        $gate = Get-TpGate -Skus $Skus -Removed $gone -Log $Log
+        $gate.State | Should -BeExactly $State
+        $gate.Blocked | Should -Be ($State -in 'Held', 'Calls')
+        if ($gate.Blocked) { $gate.Note | Should -Match 'Verify the telephone service of this account first\.$' }
+    }
+
+    It 'a Teams Rooms license keeps the telephone service of a room device (<Room>) and never that of a person' -ForEach @(@{ Room = $true; State = 'Kept' }, @{ Room = $false; State = 'Held' }) {
+        $ctx = [UserContext]::new(); $ctx.UPN = $script:tpUpn; $ctx.SkuList = @('SPE_E5', 'Microsoft_Teams_Rooms_Pro'); $ctx.IsRoomOrEquipment = $Room
+        $tenant = @{ SkuData = $script:tpSku; AvailableData = [string[]]@('ActivityData'); UserDisabledPlansMap = @{}; UserLicenseOffTokensMap = @{} }
+        (Get-LoaTeamsPhoneGate -Ctx $ctx -Tenant $tenant -PriorResults @{} -RemovedSkus @('SPE_E5')).State | Should -BeExactly $State
+    }
+
+    It 'every license 080 can move to keeps the Teams position of the source and none includes Phone System, so one answer serves all its cards' {
+        $errors = $null
+        $ast = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $script:tpRoot 'scenarios\080-FrontlinePipeline.ps1'), [ref]$null, [ref]$errors)
+        @($errors).Count | Should -Be 0
+        $assigned = @($ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.AssignmentStatementAst] -and $n.Left.Extent.Text -match '^\$(f3TargetSku|f1TargetSku|e3TargetSku|cpcE3Sku080|rescueSku)$' }, $true))
+        $named = @($assigned | ForEach-Object { $_.Right.FindAll({ param($n) $n -is [System.Management.Automation.Language.StringConstantExpressionAst] }, $true) } | ForEach-Object { $_.Value } | Sort-Object -Unique)
+        # A new variable for a target has to join the list above: every *Sku variable of the file that is set to a part number is one of them.
+        $others = @($ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.AssignmentStatementAst] -and $n.Left.Extent.Text -match '^\$\w*(Target|Rescue|E3|F3|F1)\w*Sku(080)?$' }, $true) | ForEach-Object { $_.Left.Extent.Text } | Sort-Object -Unique)
+        ($others -join ',') | Should -BeExactly '$cpcE3Sku080,$e3TargetSku,$f1TargetSku,$f3TargetSku,$rescueSku,$targetSku'
+        $copies = @($ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.AssignmentStatementAst] -and $n.Left.Extent.Text -eq '$targetSku' }, $true) | ForEach-Object { $_.Right.Extent.Text } | Sort-Object -Unique)
+        ($copies -join ',') | Should -BeExactly '$f1TargetSku,$f3TargetSku' -Because '$targetSku only repeats a target named above'
+        $with = 'SPE_F1', 'M365_F1', 'SPE_E3', 'STANDARDPACK', 'O365_BUSINESS_ESSENTIALS'
+        $without = 'Microsoft_365_F3_EEA_(no_Teams)', 'Microsoft_365_F1_EEA_(no_Teams)', 'Microsoft_365_E3_(no_Teams)', 'Office_365_E1_(no_Teams)', 'Microsoft_365_Business_Basic_EEA_(no_Teams)'
+        ($named -join ',') | Should -BeExactly ((@($with + $without) | Sort-Object -Unique) -join ',')
+        foreach ($sku in $with + $without) {
+            (Get-TpGate -Skus @('SPE_E5', 'MCOEV') -Removed @('SPE_E5') -Targets @($sku) -Log pstn).State | Should -BeExactly $(if ($sku -in $with) { 'Kept' } else { 'Calls' }) -Because $sku
+            (Get-TpGate -Skus @('SPE_E5') -Removed @('SPE_E5') -Targets @($sku) -Log pstn).State | Should -BeExactly 'Calls' -Because "$sku has no Phone System"
+        }
+    }
+
+    It 'keeps the two reasons apart: Exchange DLP <Dlp>, telephone <Phone>' -ForEach @(
+        @{ Dlp = $true; Phone = $true }, @{ Dlp = $true; Phone = $false }, @{ Dlp = $false; Phone = $true }, @{ Dlp = $false; Phone = $false }
+    ) {
+        $seat = New-TpShape -Shape disabled -Skus @('SPE_E5') -Log $(if ($Phone) { 'pstn' } else { 'zero' })
+        $seat.Ctx.ForwardingTarget = 'x@fabrikam.example'   # never a dead account, so the Exchange DLP question is asked
+        if ($Dlp) { $seat.Tenant.ComplianceData = @{ Loaded = $false } }
+        $gate = Get-LoaRemovalGate -Ctx $seat.Ctx -Tenant $seat.Tenant -PriorResults @{} -RemovedSkus @('SPE_E5')
+        $gate.Blocked | Should -Be ($Dlp -or $Phone)
+        $gate.DlpBlocked | Should -Be $Dlp
+        $gate.Phone.Blocked | Should -Be $Phone
+        if (-not $gate.Blocked) { return }
+        $rec = New-TpPrior -Tag 'DISABLED_ACCOUNT' -Savings 732.48 -Flagged @('SPE_E5')
+        Set-LoaRemovalHold -Rec $rec -Gate $gate -RemovedSkus @('SPE_E5') -Lead 'Account sign-in is blocked.'
+        $rec.Savings | Should -Be 0
+        $rec.Tier | Should -Be 2
+        $rec.Metadata['RemediationIneligible'] | Should -BeTrue
+        $rec.Metadata.ContainsKey('FlaggedSkus') | Should -BeFalse
+        $rec.Metadata.ContainsKey('ExchangeDlpBlockedSkus') | Should -Be $Dlp
+        $rec.Metadata.ContainsKey('TeamsPhoneBlockedSkus') | Should -Be $Phone
+    }
+
+    It 'only the question that blocks speaks on a held card, and a missing tenant does not stop the card' {
+        $dlp = [PSCustomObject]@{ Blocked = $false; Note = ' Another license keeps the right.' }
+        (Join-LoaRemovalGate -Dlp $dlp -Phone ([PSCustomObject]@{ Blocked = $true; Note = ' Calls were recorded.' })).Note | Should -BeExactly ' Calls were recorded.'
+        (Join-LoaRemovalGate -Dlp $dlp -Phone ([PSCustomObject]@{ Blocked = $false; Note = ' Quiet.' })).Note | Should -BeExactly ' Another license keeps the right.'
+        $dlp.Blocked = $true
+        (Join-LoaRemovalGate -Dlp $dlp -Phone ([PSCustomObject]@{ Blocked = $true; Note = ' Calls were recorded.' })).Note | Should -BeExactly ' Another license keeps the right. Calls were recorded.'
+        $seat = New-TpShape -Shape disabled -Skus @('SPE_E3', 'MCOEV') -Log zero
+        (Get-LoaRemovalGate -Ctx $seat.Ctx -Tenant $null -PriorResults @{} -RemovedSkus @('SPE_E3', 'MCOEV')).Phone.Blocked | Should -BeTrue
+    }
+
+    It 'the remediation plan explains the right-sizing block in the words of the model' {
+        $model = [System.IO.File]::ReadAllText((Join-Path $script:tpRoot 'modules\TargetLicense.psm1'))
+        $plan = [System.IO.File]::ReadAllText((Join-Path $script:tpRoot 'postprocess\M365-RemediationPlan.ps1'))
+        $fact = [regex]::Match($model, "TlTelephoneFact = '([^']+)'").Groups[1].Value
+        $fact | Should -Not -BeNullOrEmpty
+        [regex]::Match($plan, "'TELEPHONE_SERVICE': '([^']+)'").Groups[1].Value | Should -BeExactly $fact
+    }
+}
+
+Describe 'Every card that removes or replaces a suite, per call log (finding 32, the remaining routes)' {
+    It '<Card> <Shape>, <Name>, log <Log>: held' -ForEach @(
+        foreach ($case in @(
+            @{ Card = '010'; Shape = 'disabled'; Tag = 'DISABLED_ACCOUNT' }, @{ Card = '010'; Shape = 'disabledShared'; Tag = 'DISABLED_SHARED_MAILBOX' }
+            @{ Card = '020'; Shape = 'shared'; Tag = 'SHARED_MAILBOX' }, @{ Card = '025'; Shape = 'sharedBig'; Tag = 'NON_HUMAN_PREMIUM' }
+            @{ Card = '030'; Shape = 'never'; Tag = 'NEVER_SIGNED_IN' }, @{ Card = '040'; Shape = 'dormant'; Tag = 'DORMANT' }, @{ Card = '040'; Shape = 'dormantAdmin'; Tag = 'DORMANT_ADMIN' }
+            @{ Card = '040'; Shape = 'dormantAdminBot'; Tag = 'AUTOMATION_ACCOUNT' }
+            @{ Card = '050'; Shape = 'idleFlat'; Tag = 'NO_ACTIVITY' }, @{ Card = '050'; Shape = 'sync'; Tag = 'BACKGROUND_SYNC' }
+            @{ Card = '125'; Shape = 'guest'; Tag = 'GUEST_REVIEW' }, @{ Card = '160'; Shape = 'room'; Tag = 'ROOM_EQUIPMENT' }
+        )) {
+            foreach ($stack in @(@{ Name = 'E5'; Skus = @('SPE_E5'); Logs = @('none', 'zeroDrCut') }, @{ Name = 'E3 + Teams Phone'; Skus = @('SPE_E3', 'MCOEV'); Logs = @('zero', 'none') }, @{ Name = 'E5 + calling plan'; Skus = @('SPE_E5', 'MCOPSTN1'); Logs = @('zero') })) {
+                foreach ($log in $stack.Logs) { $case + @{ Name = $stack.Name; Skus = $stack.Skus; Log = $log } }
+            }
+            # A recorded call contradicts 030, 040 and 050: covered below.
+            if ($case.Card -notin '030', '040', '050') { $case + @{ Name = 'E5'; Skus = @('SPE_E5'); Log = 'pstn' }; $case + @{ Name = 'E5'; Skus = @('SPE_E5'); Log = 'drCut' }; $case + @{ Name = 'E3 + Teams Phone'; Skus = @('SPE_E3', 'MCOEV'); Log = 'pstn' } }
+        }
+        @{ Card = '050'; Shape = 'idle'; Tag = 'NO_ACTIVITY'; Name = 'E5'; Skus = @('SPE_E5'); Log = 'none' }
+        @{ Card = '050'; Shape = 'idle'; Tag = 'NO_ACTIVITY'; Name = 'E5 + calling plan'; Skus = @('SPE_E5', 'MCOPSTN1'); Log = 'zero' }
+        @{ Card = '050'; Shape = 'idleCloudPc'; Tag = 'NO_ACTIVITY'; Name = 'E5 + Cloud PC'; Skus = @('SPE_E5', 'CPC_E_2C_8GB_128GB'); Log = 'none' }
+        @{ Card = '050'; Shape = 'idleArchive'; Tag = 'NO_ACTIVITY'; Name = 'E5 with an archive E1 cannot hold'; Skus = @('SPE_E5'); Log = 'none' }
+        @{ Card = '050'; Shape = 'idleNoApps'; Tag = 'NO_ACTIVITY'; Name = 'E5, app usage unread'; Skus = @('SPE_E5'); Log = 'none' }
+        @{ Card = '050'; Shape = 'idleCpcNoApps'; Tag = 'NO_ACTIVITY'; Name = 'E5 + Cloud PC, app usage unread'; Skus = @('SPE_E5', 'CPC_E_2C_8GB_128GB'); Log = 'none' }
+        @{ Card = '160'; Shape = 'roomSignIn'; Tag = 'ROOM_EQUIPMENT'; Name = 'E5'; Skus = @('SPE_E5'); Log = 'none' }
+        @{ Card = '160'; Shape = 'roomSignIn'; Tag = 'ROOM_EQUIPMENT'; Name = 'E3 + Teams Phone'; Skus = @('SPE_E3', 'MCOEV'); Log = 'zero' }
+        @{ Card = '080'; Shape = 'web'; Tag = 'FRONTLINE_BLOCKED'; Name = 'E5'; Skus = @('SPE_E5'); Log = 'none' }
+        @{ Card = '080'; Shape = 'web'; Tag = 'FRONTLINE_BLOCKED'; Name = 'E5'; Skus = @('SPE_E5'); Log = 'pstn' }
+        @{ Card = '080'; Shape = 'web'; Tag = 'FRONTLINE_BLOCKED'; Name = 'E5 without Teams + Teams'; Skus = @('Microsoft_365_E5_(no_Teams)', 'Microsoft_Teams_EEA_New'); Log = 'pstn' }
+        @{ Card = '080'; Shape = 'webArchive'; Tag = 'FRONTLINE_BLOCKED'; Name = 'E5'; Skus = @('SPE_E5'); Log = 'pstn' }
+        @{ Card = '080'; Shape = 'webArchive'; Tag = 'FRONTLINE_BLOCKED'; Name = 'Office 365 E5'; Skus = @('ENTERPRISEPREMIUM'); Log = 'none' }
+    ) {
+        $cards = Invoke-TpCard -Number $Card -Seat (New-TpShape -Shape $Shape -Skus $Skus -Log $Log)
+        @($cards | Where-Object { $_.Savings -gt 0 }).Count | Should -Be 0
+        $held = @($cards | Where-Object { $_.Tag -eq $Tag -or (-not $_.Tag -and $Card -in '025', '030', '040', '125', '160') })
+        $held.Count | Should -Be 1
+        $rec = $held[0]
+        $rec.Savings | Should -Be 0
+        $rec.Tier | Should -Be 2
+        $rec.Confidence | Should -Be 'Review'
+        $rec.Metadata['RemediationIneligible'] | Should -BeTrue
+        @($rec.Metadata['TeamsPhoneBlockedSkus'] | Where-Object { $_ }).Count | Should -BeGreaterThan 0
+        foreach ($key in 'FlaggedSkus', 'SwapTargetSku', 'WholeStackRemovedSkus', 'HoldBlocked', 'RightSizeTargetSku', 'ClaimsUnassessedCost') { $rec.Metadata.ContainsKey($key) | Should -BeFalse -Because "a held card claims nothing ($key)" }
+        $rec.Text | Should -Match 'Verify the telephone service of this account first\.'
+        $rec.Text | Should -Not -Match '(?i)savings:|candidate for removal|consider removing|reassigning the license|remove the license entirely|may be worth considering|would free|comparison only|considering license removal|consider Exchange Online Plan 2|/mo\)'
+        $rec.Text | Should -Not -Match ([regex]::Escape($script:tpSentence))
+        foreach ($key in 'ArchiveCapacityBasis', 'RequiredArchiveSkus') { $rec.Metadata.ContainsKey($key) | Should -BeFalse -Because 'it describes a target that is not proposed' }
+        if ($Shape -eq 'idleArchive') { $rec.Text | Should -Match 'service of this account first\. The move is also not viable as it stands: an active archive mailbox is provisioned' }
+        if ($Shape -like '*NoApps') { $rec.Text | Should -Match 'app usage could not be measured this run'; $rec.Text | Should -Not -Match 'No M365 workload activity detected' }
+    }
+
+    It '<Card> <Shape>, E5 with two complete logs and no call: books <Amount> at Review and asks to verify the number once' -ForEach @(
+        @{ Card = '010'; Shape = 'disabled'; Tag = 'DISABLED_ACCOUNT'; Amount = 732.48d }, @{ Card = '010'; Shape = 'disabledShared'; Tag = 'DISABLED_SHARED_MAILBOX'; Amount = 732.48d }
+        @{ Card = '020'; Shape = 'shared'; Tag = 'SHARED_MAILBOX'; Amount = 732.48d }, @{ Card = '025'; Shape = 'sharedBig'; Tag = 'NON_HUMAN_PREMIUM'; Amount = 649.68d }
+        @{ Card = '030'; Shape = 'never'; Tag = 'NEVER_SIGNED_IN'; Amount = 732.48d }, @{ Card = '040'; Shape = 'dormant'; Tag = 'DORMANT'; Amount = 732.48d }, @{ Card = '040'; Shape = 'dormantAdmin'; Tag = 'DORMANT_ADMIN'; Amount = 732.48d }
+        @{ Card = '050'; Shape = 'idle'; Tag = 'NO_ACTIVITY'; Amount = 628.08d }, @{ Card = '050'; Shape = 'idleFlat'; Tag = 'NO_ACTIVITY'; Amount = 732.48d }, @{ Card = '050'; Shape = 'sync'; Tag = 'BACKGROUND_SYNC'; Amount = 732.48d }
+        @{ Card = '080'; Shape = 'web'; Tag = 'FRONTLINE'; Amount = 623.4d }, @{ Card = '080'; Shape = 'webArchive'; Tag = 'FRONTLINE_RESCUE'; Amount = 628.08d }
+        @{ Card = '160'; Shape = 'room'; Tag = 'ROOM_EQUIPMENT'; Amount = 732.48d }
+    ) {
+        $run = Invoke-TpChain -Seat (New-TpShape -Shape $Shape -Skus @('SPE_E5') -Log zero)
+        $cards = @($run.Recs | Where-Object { $_.Tag -eq $Tag -and $_.Savings -gt 0 })
+        $cards.Count | Should -Be 1
+        $cards[0].Savings | Should -Be $Amount
+        $cards[0].Confidence | Should -Be 'Review'
+        ([regex]::Matches($cards[0].Text, [regex]::Escape($script:tpSentence))).Count | Should -Be 1
+        # The dashboards lift a callout out of the bullets and read the amount from a closing money sentence: both stay behind the request.
+        $at = $cards[0].Text.IndexOf($script:tpSentence)
+        foreach ($mark in 'IMPORTANT: ', 'CAUTION: ', 'Potential savings: ', 'Potential annual savings: ') { $p0 = $cards[0].Text.IndexOf($mark); if ($p0 -ge 0) { $at | Should -BeLessThan $p0 -Because $mark } }
+        $run.Money | Should -BeGreaterOrEqual $Amount
+    }
+
+    It 'the guest card on a quiet E5 stays at Review and asks to verify the number once' {
+        $run = Invoke-TpChain -Seat (New-TpShape -Shape guest -Skus @('SPE_E5') -Log zero)
+        $card = @($run.Recs | Where-Object { $_.Tag -eq 'GUEST_REVIEW' })[0]
+        $card.Savings | Should -BeGreaterThan 0
+        $card.Confidence | Should -Be 'Review'
+        ([regex]::Matches($card.Text, [regex]::Escape($script:tpSentence))).Count | Should -Be 1
+    }
+
+    It '(control) <Card> <Shape> on Microsoft 365 E3 without a telephone license, log <Log>: books <Amount> as before' -ForEach @(
+        foreach ($log in 'zero', 'none') {
+            @{ Card = '010'; Shape = 'disabled'; Log = $log; Amount = 476.04d }; @{ Card = '020'; Shape = 'shared'; Log = $log; Amount = 476.04d }; @{ Card = '030'; Shape = 'never'; Log = $log; Amount = 476.04d }
+            @{ Card = '040'; Shape = 'dormant'; Log = $log; Amount = 476.04d }; @{ Card = '050'; Shape = 'idleFlat'; Log = $log; Amount = 476.04d }; @{ Card = '050'; Shape = 'sync'; Log = $log; Amount = 476.04d }
+            @{ Card = '080'; Shape = 'web'; Log = $log; Amount = 366.96d }; @{ Card = '160'; Shape = 'room'; Log = $log; Amount = 476.04d }
+        }
+        @{ Card = '010'; Shape = 'disabled'; Log = 'pstn'; Amount = 476.04d }
+    ) {
+        $all = Invoke-TpCard -Number $Card -Seat (New-TpShape -Shape $Shape -Skus @('SPE_E3') -Log $Log)
+        $cards = @($all | Where-Object { $_.Savings -gt 0 })
+        $cards.Count | Should -Be 1
+        $cards[0].Savings | Should -Be $Amount
+        $cards[0].Metadata.ContainsKey('TeamsPhoneBlockedSkus') | Should -BeFalse
+        $cards[0].Text | Should -Not -Match 'telephone'
+    }
+
+    It '(control) 080 moves Microsoft 365 E3 with Teams Phone to F3, log <Log>: F3 has Teams and Teams Phone stays' -ForEach @(@{ Log = 'pstn' }, @{ Log = 'none' }) {
+        $cards = Invoke-TpCard -Number '080' -Seat (New-TpShape -Shape web -Skus @('SPE_E3', 'MCOEV') -Log $Log)
+        $cards.Count | Should -Be 1
+        $cards[0].Tag | Should -BeExactly 'FRONTLINE'
+        $cards[0].Savings | Should -Be 366.96d
+    }
+
+    It 'a disabled E5 whose own Phone System plan is off books without a call log' {
+        $rec = (Invoke-TpCard -Number '010' -Seat (New-TpShape -Shape disabled -Skus @('SPE_E5') -Log none -Off @{ 'SPE_E5' = [string[]]@('MCOEV') }))[0]
+        $rec.Savings | Should -Be 732.48d
+        $rec.Text | Should -Not -Match 'telephone'
+    }
+
+    It '050 <Shape> on <Name>: a recorded call (<Log>) withdraws it' -ForEach @(
+        foreach ($shape in 'idle', 'idleFlat', 'sync') { foreach ($log in 'pstn', 'dr', 'pstnCut') { @{ Shape = $shape; Name = 'E5'; Skus = @('SPE_E5'); Log = $log } } }
+        @{ Shape = 'idleCloudPc'; Name = 'E5 + Cloud PC'; Skus = @('SPE_E5', 'CPC_E_2C_8GB_128GB'); Log = 'pstn' }
+        # A standalone voice license with calls reads Held, not Calls: the recorded call decides, not the state.
+        foreach ($shape in 'idleFlat', 'sync') { @{ Shape = $shape; Name = 'E3 + Teams Phone'; Skus = @('SPE_E3', 'MCOEV'); Log = 'pstn' }; @{ Shape = $shape; Name = 'E3'; Skus = @('SPE_E3'); Log = 'pstn' } }
+    ) {
+        (Invoke-TpCard -Number '050' -Seat (New-TpShape -Shape $Shape -Skus $Skus -Log $Log)).Count | Should -Be 0
+    }
+
+    It '050 writes its stored-data card only where no call was recorded (<Log>)' -ForEach @(@{ Log = 'pstn'; Count = 0 }, @{ Log = 'zero'; Count = 1 }) {
+        $seat = New-TpShape -Shape idle -Skus @('SPE_E3', 'MCOEV') -Log $Log; $seat.Ctx.MailboxSizeMB = 20000
+        $cards = Invoke-TpCard -Number '050' -Seat $seat
+        @($cards | Where-Object { $_.Tag -eq 'COLD_STORAGE' }).Count | Should -Be $Count
+    }
+
+    It '050 keeps the move to Office 365 E1 that keeps the telephone service, and names the calls: <Log>' -ForEach @(
+        @{ Log = 'pstn'; Says = 'and 3 telephone calls were recorded' }, @{ Log = 'zero'; Says = '' }, @{ Log = 'none'; Says = '' }
+    ) {
+        $cards = Invoke-TpCard -Number '050' -Seat (New-TpShape -Shape idle -Skus @('SPE_E3', 'MCOEV') -Log $Log)
+        $cards.Count | Should -Be 1
+        $cards[0].Savings | Should -Be 371.64d
+        if ($Says) { $cards[0].Text | Should -BeLike "*$Says*" } else { $cards[0].Text | Should -Not -Match 'telephone' }
+    }
+
+    It 'a removal card that books beside an open telephone question is held by the engine, whatever its scenario did' {
+        $map = & (Get-Module Helpers) { $script:LoaPhoneRemovalCardTags }
+        $tags = @($map.Keys | Where-Object { $map[$_] } | Sort-Object)
+        ($tags -join ',') | Should -BeExactly 'AUTOMATION_ACCOUNT,BACKGROUND_SYNC,DISABLED_ACCOUNT,DISABLED_ACCOUNT_REVIEW,DISABLED_SHARED_MAILBOX,DORMANT,DORMANT_ADMIN,GUEST_REVIEW,INACTIVE_HOLD,NEVER_SIGNED_IN,NO_ACTIVITY,NON_HUMAN_PREMIUM,SHARED_MAILBOX,SHARED_MAILBOX_RETAIN,SHARED_MBX_CANDIDATE'
+        foreach ($tag in $tags) {
+            $careless = @{ Tag = $tag; Category = 'x'; Tier = 1; Confidence = 'High'; Priority = 10; DependsOn = @(); Evaluate = {
+                param($ctx, $priorResults, $tenant)
+                $rec = [Recommendation]::new(); $rec.Tag = $tag; $rec.Text = 'The license may be a candidate for removal. Potential annual savings: 732.48.'; $rec.Savings = 732.48d; $rec.Tier = 1; $rec.Confidence = 'High'
+                $rec.Metadata['FlaggedSkus'] = [string[]]@($ctx.SkuList); return $rec
+            }.GetNewClosure() }
+            foreach ($case in @(@{ Log = 'pstn'; Held = $true }, @{ Log = 'none'; Held = $true }, @{ Log = 'zero'; Held = $false })) {
+                $seat = New-TpShape -Shape disabled -Skus @('SPE_E5') -Log $case.Log
+                $rec = @(Invoke-Scenarios -Scenarios @($careless) -Context $seat.Ctx -TenantContext $seat.Tenant)[0]
+                $rec.Savings | Should -Be $(if ($case.Held) { [decimal]0 } else { 732.48d })
+                $rec.Confidence | Should -Be 'Review'
+                if ($case.Held) {
+                    $rec.Tier | Should -Be 2
+                    $rec.Metadata['RemediationIneligible'] | Should -BeTrue
+                    $rec.Metadata.ContainsKey('FlaggedSkus') | Should -BeFalse
+                    $rec.Text | Should -Not -Match 'candidate for removal|savings'
+                }
+            }
+        }
+    }
+
+    It 'a card of <Card> carries one telephone note, whatever its arm books: <Shape>, <Name>, log <Log>' -ForEach @(
+        foreach ($case in @(@{ Card = '030'; Shape = 'never' }, @{ Card = '030'; Shape = 'neverBot' }, @{ Card = '030'; Shape = 'neverAdminBot' }, @{ Card = '030'; Shape = 'neverReceives' }, @{ Card = '030'; Shape = 'neverMail' }
+            @{ Card = '040'; Shape = 'dormant' }, @{ Card = '040'; Shape = 'dormantBot' }, @{ Card = '040'; Shape = 'dormantAdmin' }, @{ Card = '040'; Shape = 'dormantAdminBot' }, @{ Card = '040'; Shape = 'dormantReceives' }, @{ Card = '040'; Shape = 'dormantMail' })) {
+            foreach ($stack in @(@{ Name = 'E5'; Skus = @('SPE_E5') }, @{ Name = 'E3 + Teams Phone'; Skus = @('SPE_E3', 'MCOEV') }, @{ Name = 'resource account license'; Skus = @('SPE_E3', 'PHONESYSTEM_VIRTUALUSER') })) { $case + $stack + @{ Log = 'none' } }
+        }
+    ) {
+        $run = Invoke-TpChain -Seat (New-TpShape -Shape $Shape -Skus $Skus -Log $Log)
+        $cards = @($run.Recs | Where-Object { $_.Tag -in 'NEVER_SIGNED_IN', 'DORMANT', 'DORMANT_ADMIN', 'AUTOMATION_ACCOUNT', 'SHARED_MBX_CANDIDATE' })
+        $cards.Count | Should -BeGreaterThan 0
+        if ($Shape -like '*Mail') { @($cards.Tag) | Should -Contain 'SHARED_MBX_CANDIDATE' }
+        foreach ($card in $cards) {
+            $card.Savings | Should -Be 0
+            $card.Metadata['RemediationIneligible'] | Should -BeTrue
+            [regex]::Matches($card.Text, 'Verify the telephone service of this account first\.').Count | Should -Be 1 -Because $card.Text
+            $card.Text | Should -Not -Match 'holds a telephony license|comparison only|(?i)savings: '
+            if ($card.Text -notmatch 'is not proposed while this is open') { $card.Text | Should -Not -Match 'After this change|The change would remove' }
+        }
+    }
+
+    It 'a card that books nothing suggests no replacement while the telephone service is open, and does without one: <Shape>, <Name>' -ForEach @(
+        @{ Shape = 'neverArchive'; Tag = 'SHARED_MBX_CANDIDATE'; Advice = 'conversion would free|Option 2'; Fact = 'in-place archive'; Name = 'E5'; Skus = @('SPE_E5') }
+        @{ Shape = 'neverBig'; Tag = 'SHARED_MBX_CANDIDATE'; Advice = 'conversion would free|Option 2'; Fact = 'over the 50 GB'; Name = 'E5'; Skus = @('SPE_E5') }
+        @{ Shape = 'dormantArchive'; Tag = 'SHARED_MBX_CANDIDATE'; Advice = 'conversion would free|Option 2'; Fact = 'in-place archive'; Name = 'E5'; Skus = @('SPE_E5') }
+        @{ Shape = 'dormantBig'; Tag = 'SHARED_MBX_CANDIDATE'; Advice = 'conversion would free|Option 2'; Fact = 'over the 50 GB'; Name = 'E5'; Skus = @('SPE_E5') }
+        @{ Shape = 'sharedNoSize'; Tag = 'SHARED_MAILBOX_RETAIN'; Advice = 'before removing the license'; Fact = 'size unknown'; Name = 'E5'; Skus = @('SPE_E5') }
+        @{ Shape = 'disabledNoSize'; Tag = 'DISABLED_SHARED_MAILBOX'; Advice = 'before removing the license'; Fact = 'size unknown'; Name = 'E5'; Skus = @('SPE_E5') }
+        @{ Shape = 'sharedArchive'; Tag = 'SHARED_MAILBOX_RETAIN'; Advice = 'consider an Exchange Online Plan 2'; Fact = 'Removing the license will disable the archive'; Name = 'E5'; Skus = @('SPE_E5') }
+        @{ Shape = 'disabledArchive'; Tag = 'DISABLED_SHARED_MAILBOX'; Advice = 'Consider Exchange Online Plan'; Fact = 'Keeping that license keeps the archive'; Name = 'E5'; Skus = @('SPE_E5') }
+        @{ Shape = 'disabledArchive'; Tag = 'DISABLED_SHARED_MAILBOX'; Advice = 'consider an Exchange Online Plan 2'; Fact = 'Removing the license will disable the archive'; Name = 'F3 + Teams Phone'; Skus = @('SPE_F1', 'MCOEV'); Control = @('SPE_F1') }
+        @{ Shape = 'disabledArchive'; Tag = 'DISABLED_SHARED_MAILBOX'; Advice = 'Consider whether the licenses it holds'; Fact = 'None of its licenses hosts a mailbox'; Name = 'Teams Phone alone'; Skus = @('MCOEV'); Control = @('POWER_BI_PRO') }
+    ) {
+        foreach ($open in $true, $false) {
+            # The control: an E5 with two complete quiet logs, or the same seat without the Teams Phone license.
+            $seatSkus = if ($open -or -not $Control) { $Skus } else { $Control }
+            $card = @((Invoke-TpChain -Seat (New-TpShape -Shape $Shape -Skus $seatSkus -Log $(if ($open) { 'none' } else { 'zero' }))).Recs | Where-Object { $_.Tag -eq $Tag })
+            $card.Count | Should -Be 1
+            $card[0].Savings | Should -Be 0
+            $card[0].Text | Should -Match $Fact
+            if (-not $open) { $card[0].Text | Should -Match $Advice; continue }
+            if ($Shape -like '*NoSize') { $card[0].Text | Should -Match 'The mailbox has an active in-place archive\.' }
+            $card[0].Text | Should -Not -Match "$Advice|/mo|/yr|Exchange Online Plan|add-on is still needed"
+            [regex]::Matches($card[0].Text, 'Verify the telephone service of this account first\.').Count | Should -Be 1
+            $card[0].Metadata['RemediationIneligible'] | Should -BeTrue
+            if ($Tag -eq 'SHARED_MBX_CANDIDATE') { $card[0].Metadata['ConversionBlocked'] | Should -BeTrue }
+        }
+    }
+
+    It 'every card 080 returns after it asked the gate leaves through the one block that holds it' {
+        $errors = $null
+        $ast = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $script:tpRoot 'scenarios\080-FrontlinePipeline.ps1'), [ref]$null, [ref]$errors)
+        @($errors).Count | Should -Be 0
+        $block = @($ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.AssignmentStatementAst] -and $n.Left.Extent.Text -eq '$finish080' }, $true))
+        $block.Count | Should -Be 1
+        # Every $results.Add / bare output would be another exit: the file returns its one card.
+        $exits = @($ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.ReturnStatementAst] -and $n.Extent.StartOffset -gt $block[0].Extent.EndOffset }, $true) | ForEach-Object { $_.Extent.Text })
+        @($exits | Where-Object { $_ -like 'return (& $finish080 *' }).Count | Should -BeGreaterThan 10
+        @($exits | Where-Object { $_ -notlike 'return (& $finish080 *' -and $_ -ne 'return $null' }) | Should -BeNullOrEmpty
+    }
+
+    It 'a card that proposes no change is not told about "this change"' {
+        $run = Invoke-TpChain -Seat (New-TpShape -Shape never -Skus @('SPE_E5') -Log pstn)
+        $card = @($run.Recs | Where-Object { $_.Tag -eq 'NEVER_SIGNED_IN' })[0]
+        $card.Text | Should -Match 'Without its licenses the account has nothing shown to keep Teams or Phone System, which the telephone service needs\. Verify the telephone service of this account first\.'
+        $card.Text | Should -Not -Match 'After this change'
+    }
+
+    It 'a conversion to a shared mailbox held over the telephone service is blocked, so a card that keeps the license may speak beside it' {
+        $rec = New-TpPrior -Tag 'SHARED_MBX_CANDIDATE' -Savings 580.44 -Flagged @('SPE_E3', 'MCOEV')
+        Test-SharedMbxConversionClaimed -PriorResults @{ SHARED_MBX_CANDIDATE = @($rec) } -IncludeHedged | Should -BeTrue
+        Set-LoaTeamsPhoneHold -Rec $rec -RemovedSkus @('SPE_E3', 'MCOEV')
+        Test-SharedMbxConversionClaimed -PriorResults @{ SHARED_MBX_CANDIDATE = @($rec) } -IncludeHedged | Should -BeFalse
+    }
+
+    It '160 says what the room holds: <Name>' -ForEach @(
+        @{ Name = 'Teams Phone only'; Skus = @('SPE_E3', 'MCOEV'); Rooms = $false }, @{ Name = 'a Teams Rooms license'; Skus = @('SPE_E3', 'Microsoft_Teams_Rooms_Pro'); Rooms = $true }
+    ) {
+        $text = (Invoke-TpCard -Number '160' -Seat (New-TpShape -Shape room -Skus $Skus -Log zero))[0].Text
+        if ($Rooms) { $text | Should -Match 'has a Teams Rooms license but also carries' } else { $text | Should -Not -Match 'has a Teams Rooms license' }
+    }
+}
+
+Describe 'The remaining routes through the row, the export and the remediation plan (finding 32)' {
+    It '<Shape> on <Name>, log <Log>: the row books <Money> from <Earning>' -ForEach @(
+        foreach ($log in 'pstn', 'dr', 'none') { foreach ($shape in 'disabled', 'disabledShared') { @{ Shape = $shape; Name = 'E5'; Skus = @('SPE_E5'); Log = $log; Money = 0d; Earning = '' } } }
+        @{ Shape = 'disabled'; Name = 'E3 + Teams Phone'; Skus = @('SPE_E3', 'MCOEV'); Log = 'zero'; Money = 0d; Earning = '' }
+        @{ Shape = 'shared'; Name = 'E5'; Skus = @('SPE_E5'); Log = 'pstn'; Money = 77.28d; Earning = 'AUDIO_CONF_SHELFWARE' }
+        @{ Shape = 'shared'; Name = 'E5'; Skus = @('SPE_E5'); Log = 'none'; Money = 0d; Earning = '' }
+        @{ Shape = 'sharedBig'; Name = 'E5'; Skus = @('SPE_E5'); Log = 'pstn'; Money = 0d; Earning = '' }
+        @{ Shape = 'idle'; Name = 'E5'; Skus = @('SPE_E5'); Log = 'pstn'; Money = 77.28d; Earning = 'AUDIO_CONF_SHELFWARE' }
+        @{ Shape = 'idle'; Name = 'E5'; Skus = @('SPE_E5'); Log = 'none'; Money = 0d; Earning = '' }
+        @{ Shape = 'idle'; Name = 'E3 + Teams Phone'; Skus = @('SPE_E3', 'MCOEV'); Log = 'pstn'; Money = 371.64d; Earning = 'NO_ACTIVITY' }
+        @{ Shape = 'sync'; Name = 'E5'; Skus = @('SPE_E5'); Log = 'pstn'; Money = 77.28d; Earning = 'AUDIO_CONF_SHELFWARE' }
+        @{ Shape = 'sync'; Name = 'E3 + Teams Phone'; Skus = @('SPE_E3', 'MCOEV'); Log = 'none'; Money = 0d; Earning = '' }
+        @{ Shape = 'web'; Name = 'E5'; Skus = @('SPE_E5'); Log = 'pstn'; Money = 77.28d; Earning = 'AUDIO_CONF_SHELFWARE' }
+        @{ Shape = 'web'; Name = 'E5'; Skus = @('SPE_E5'); Log = 'none'; Money = 0d; Earning = '' }
+        @{ Shape = 'guest'; Name = 'E5'; Skus = @('SPE_E5'); Log = 'pstn'; Money = 77.28d; Earning = 'AUDIO_CONF_SHELFWARE' }
+        @{ Shape = 'room'; Name = 'E5'; Skus = @('SPE_E5'); Log = 'pstn'; Money = 0d; Earning = '' }
+        @{ Shape = 'never'; Name = 'E3 + Teams Phone'; Skus = @('SPE_E3', 'MCOEV'); Log = 'zero'; Money = 0d; Earning = '' }
+        @{ Shape = 'never'; Name = 'E5'; Skus = @('SPE_E5'); Log = 'pstn'; Money = 0d; Earning = '' }
+        @{ Shape = 'dormant'; Name = 'E3 + Teams Phone'; Skus = @('SPE_E3', 'MCOEV'); Log = 'zero'; Money = 0d; Earning = '' }
+        @{ Shape = 'dormant'; Name = 'E5'; Skus = @('SPE_E5'); Log = 'none'; Money = 0d; Earning = '' }
+        @{ Shape = 'disabled'; Name = 'a call queue account'; Skus = @('SPE_E3', 'PHONESYSTEM_VIRTUALUSER'); Log = 'zero'; Money = 0d; Earning = '' }
+        @{ Shape = 'disabled'; Name = 'a resource account'; Skus = @('PHONESYSTEM_VIRTUALUSER'); Log = 'none'; Money = 0d; Earning = '' }
+    ) {
+        $run = Invoke-TpChain -Seat (New-TpShape -Shape $Shape -Skus $Skus -Log $Log)
+        $run.Money | Should -Be $Money
+        $run.Earning | Should -BeExactly $Earning
+        $removal = @('Reclaim disabled-account licenses', 'Unlicense disabled shared mailboxes', 'Unlicense active shared mailboxes', 'Right-size non-human to EXO Plan 2', 'Reclaim never-used licenses', 'Reclaim dormant-user licenses',
+            'Reclaim abandoned-device licenses', 'Downgrade web/mobile-only to F-series', 'Downgrade archive-holders to E1/Basic', 'Reclaim guest-account licenses', 'Right-size resource-account licensing', 'Reclaim held disabled accounts')
+        if ($Earning -ne 'NO_ACTIVITY') { $removal += 'Reclaim zero-activity licenses' }
+        foreach ($action in $run.Packages) { $action | Should -Not -BeIn $removal }
+    }
+}
+
+Describe 'All booked cards of an account together keep its telephone service (finding 32)' {
+    # Each card can be safe alone and unsafe beside another, so the question goes to the END STATE: every license any booked card takes away, every license any
+    # of them puts in place, asked to the gate as one change. A card this table does not know fails the test: say what it removes and puts in place.
+    BeforeAll {
+        $script:tpTargets = @{
+            NO_ACTIVITY = @('STANDARDPACK'); E3_TO_E1 = @('STANDARDPACK'); FRONTLINE = @('SPE_F1'); FRONTLINE_RESCUE = @('STANDARDPACK')
+            AUDIO_CONF_SHELFWARE = @('SPE_E5_NOPSTNCONF'); E5_VOICE = @('SPE_E5_NOPSTNCONF'); SUITE_INVERSION = @('SPE_E5')
+            # Teams Shared Devices includes Teams Phone (Microsoft Learn, "Teams Phone licensing"); the gate reads it as no personal license, so its content stands in.
+            TEAMS_PHONE_RIGHTSIZE = @('MCOEV'); DUPLICATE = @(); CALLING_PLAN_SHELFWARE = @(); PSTN_RIGHTSIZE = @('MCOPSTN1')
+        }
+        # What the card itself must name, so a card that changes its target fails here and not in front of a customer.
+        $script:tpNames = @{ TEAMS_PHONE_RIGHTSIZE = 'only need Teams Shared Devices' }
+    }
+    It '<Name>, log <Log>: no set of booked cards takes away Teams, Phone System or a calling plan in use' -ForEach @(
+        foreach ($stack in @(@{ Name = 'E5'; Skus = @('SPE_E5') }, @{ Name = 'E3 + Teams Phone'; Skus = @('SPE_E3', 'MCOEV') }, @{ Name = 'E5 + Teams Phone'; Skus = @('SPE_E5', 'MCOEV') },
+                @{ Name = 'E5 + calling plan'; Skus = @('SPE_E5', 'MCOPSTN1') }, @{ Name = 'E3 + Teams Phone + calling plan'; Skus = @('SPE_E3', 'MCOEV', 'MCOPSTN2') })) {
+            foreach ($log in 'pstn', 'drCut', 'none') { $stack + @{ Log = $log } }
+        }
+    ) {
+        $booked = 0
+        foreach ($shape in 'disabled', 'disabledShared', 'shared', 'sharedBig', 'idle', 'idleFlat', 'sync', 'never', 'dormant', 'dormantAdmin', 'web', 'webArchive', 'guest', 'room') {
+            $seat = New-TpShape -Shape $shape -Skus $Skus -Log $Log
+            $cards = @((Invoke-TpChain -Seat $seat).Recs | Where-Object { $_.Savings -gt 0 })
+            if ($cards.Count -eq 0) { continue }
+            $booked++
+            $gone = @(); $new = @()
+            foreach ($card in $cards) {
+                $script:tpTargets.ContainsKey($card.Tag) | Should -BeTrue -Because "$shape on $Name books $($card.Tag), which this table does not know"
+                $taken = @($card.Metadata['FlaggedSkus'] | Where-Object { $_ })
+                if ($card.Tag -eq 'NO_ACTIVITY') { $card.Metadata['RightSizeTargetSku'] | Should -BeExactly 'STANDARDPACK'; $taken = @($Skus | Where-Object { $_ -like 'SPE_*' }) }
+                $taken.Count | Should -BeGreaterThan 0 -Because "$($card.Tag) names what it takes away"
+                foreach ($target in $script:tpTargets[$card.Tag]) {
+                    $name = if ($script:tpNames.ContainsKey($card.Tag)) { $script:tpNames[$card.Tag] } else { Resolve-SkuFriendlyName $target }
+                    $card.Text.Contains($name) | Should -BeTrue -Because "$($card.Tag) proposes '$name': $($card.Text)"
+                }
+                $gone += $taken; $new += $script:tpTargets[$card.Tag]
+            }
+            $end = Get-LoaTeamsPhoneGate -Ctx $seat.Ctx -Tenant $seat.Tenant -PriorResults @{} -RemovedSkus @($gone | Select-Object -Unique) -TargetSkus @($new | Select-Object -Unique)
+            $end.State | Should -BeExactly 'Kept' -Because "$shape on $Name books $(@($cards.Tag) -join ', ')"
+            $plans = @($gone | Where-Object { $_ -like 'MCOPSTN*' })
+            # Direct Routing calls run without a calling plan, so 105 may still reclaim an unused one there.
+            if ($plans.Count -and $Log -ne 'drCut') { @($new | Where-Object { $_ -like 'MCOPSTN*' }).Count | Should -BeGreaterThan 0 -Because "$shape on $Name loses $($plans -join ', ')" }
+        }
+        if ($Log -eq 'pstn') { $booked | Should -BeGreaterThan 0 -Because 'non-vacuity: some seats still book a card that keeps the service' }
+    }
+}
+
+Describe 'The summary text counts a disabled account held over its telephone service apart (finding 32)' {
+    It 'is neither paid waste, nor free, nor a hold review; the control stays paid waste' {
+        Import-Module "$PSScriptRoot\..\modules\SummaryEngine.psm1" -Force -DisableNameChecking
+        $rows = foreach ($case in @(
+            @{ Upn = 'e5@contoso.com'; Skus = @('SPE_E5'); Log = 'pstn' }, @{ Upn = 'phone@contoso.com'; Skus = @('SPE_E3', 'MCOEV'); Log = 'zero' }
+            @{ Upn = 'queue@contoso.com'; Skus = @('PHONESYSTEM_VIRTUALUSER'); Log = 'none' }, @{ Upn = 'noexo@contoso.com'; Skus = @('SPE_E5'); Log = 'none'; NoExo = $true }
+            @{ Upn = 'paid@contoso.com'; Skus = @('SPE_E3'); Log = 'none' }
+        )) {
+            $seat = New-TpShape -Shape disabled -Skus $case.Skus -Log $case.Log
+            if ($case.NoExo) { $seat.Tenant.ExoConnected = $false }
+            $row = (Invoke-TpChain -Seat $seat).Row
+            $row.'User Principal Name' = $case.Upn
+            $row
+        }
+        @($rows)[3].'Remediation Ineligible Tags' | Should -Match 'DISABLED_ACCOUNT_REVIEW'
+        $folder = Join-Path $TestDrive 'phone-summary'; New-Item -ItemType Directory -Path $folder -Force | Out-Null
+        $free = [System.Collections.Generic.HashSet[string]]::new([string[]]@('PHONESYSTEM_VIRTUALUSER'))
+        $inventory = @{ FreeSkuSet = $free; SkuData = $script:tpSku }
+        $summary = Build-ExecutiveSummary -UserRows $rows -SkuInventoryData $inventory -SubscribedSkus @()
+        $file = Export-OptimizationSummaryText -UserRows $rows -SummaryRows $summary -SubscribedSkus @() -OutputFolder $folder -Timestamp '20261216_000000' -SkuInventoryData $inventory 6> $null
+        $text = Get-Content -LiteralPath $file -Raw -Encoding UTF8
+        $text | Should -Match 'Disabled accounts \(paid SKU\) : 1 '
+        $text | Should -Match 'Disabled accounts \(telephone\)\s+: 4 '
+        $text | Should -Match ', 4 in telephone service review\)'
+        $text | Should -Not -Match 'Disabled accounts \(hold review\)'
+    }
+}
+
+Describe 'Telephone Activity Evidence: its column of the export (finding 32)' {
+    BeforeAll { $script:tpColumn = 'Telephone Activity Evidence' }
+
+    It 'log <Log> reads "<Label>"' -ForEach @(
+        foreach ($log in 'pstn', 'dr', 'conference', 'pstnCut', 'drCut') { @{ Log = $log; Label = 'Calls recorded' } }
+        foreach ($log in 'zero', 'noEntry') { @{ Log = $log; Label = "No calls recorded $([char]0x2014) complete" } }
+        foreach ($log in 'zeroCpCut', 'zeroDrOff', 'zeroDrCut', 'cpNull', 'cpAbsent', 'drOffAbsent', 'drNull', 'drAbsent') { @{ Log = $log; Label = 'Incomplete' } }
+        @{ Log = 'none'; Label = 'Not collected' }
+    ) {
+        $seat = New-TpSeat -Skus @('SPE_E5') -Log $Log
+        $seat.Ctx.TeamsCalls = 4   # calls between Teams users are no telephone evidence
+        Get-LoaTelephoneActivityEvidence -Ctx $seat.Ctx -Tenant $seat.Tenant | Should -BeExactly $Label
+    }
+
+    It 'the audit stamps it for every user before the scenarios and the row, and checks at the start that the field exists' {
+        $errors = $null
+        $ast = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $script:tpRoot 'Invoke-M365LOA.ps1'), [ref]$null, [ref]$errors)
+        @($errors).Count | Should -Be 0
+        $stamp = @($ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.AssignmentStatementAst] -and $n.Left.Extent.Text -eq '$ctx.TelephoneActivityEvidence' }, $true))
+        $stamp.Count | Should -Be 1
+        @($stamp[0].Right.FindAll({ param($n) $n -is [System.Management.Automation.Language.CommandAst] }, $true))[0].GetCommandName() | Should -BeExactly 'Get-LoaTelephoneActivityEvidence'
+        foreach ($name in 'Invoke-Scenarios', 'Build-UserRow') {
+            $calls = @($ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.CommandAst] -and $n.GetCommandName() -eq $name -and $n.Extent.Text -match '\$ctx\b' }, $true))
+            $calls.Count | Should -BeGreaterThan 0
+            foreach ($call in $calls) { $stamp[0].Extent.StartOffset | Should -BeLessThan $call.Extent.StartOffset -Because $name }
+        }
+        $required = @($ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.AssignmentStatementAst] -and $n.Left.Extent.Text -eq '$_requiredCtxProps' }, $true))[0]
+        @($required.FindAll({ param($n) $n -is [System.Management.Automation.Language.StringConstantExpressionAst] }, $true).Value) | Should -Contain 'TelephoneActivityEvidence'
+    }
+
+    It 'closes the row, survives the export, and is blank where nothing stamped it' {
+        $seat = New-TpSeat -Skus @('SPE_E5') -Log zero
+        $blank = Build-UserRow -Context $seat.Ctx -Recommendations @() -PrimaryCategory 'OK' -SkuInventoryData $seat.Inventory
+        $blank.$($script:tpColumn) | Should -BeExactly ''
+        $seat.Ctx.TelephoneActivityEvidence = Get-LoaTelephoneActivityEvidence -Ctx $seat.Ctx -Tenant $seat.Tenant
+        $row = Build-UserRow -Context $seat.Ctx -Recommendations @() -PrimaryCategory 'OK' -SkuInventoryData $seat.Inventory
+        $names = @($row.PSObject.Properties.Name)
+        $names.Count | Should -Be 126
+        $names[-2] | Should -BeExactly $script:tpColumn
+        $path = Join-Path $TestDrive 'phone.csv'
+        @($row) | Export-Csv -LiteralPath $path -Encoding utf8BOM
+        @(Import-Csv -LiteralPath $path)[0].$($script:tpColumn) | Should -BeExactly "No calls recorded $([char]0x2014) complete"
+    }
+
+    It 'the right-sizing view reads the switched-off plan as the row builder writes it: <Name>, <Outcome>' -ForEach @(
+        @{ Name = 'E5, Phone System off'; Skus = @('SPE_E5'); Off = @{ 'SPE_E5' = [string[]]@('SWAY', 'MCOEV') }; Cell = 'MCOEV; SWAY'; Outcome = 635.04d }
+        @{ Name = 'E3 + Teams Phone, the Teams Phone plan off'; Skus = @('SPE_E3', 'MCOEV'); Off = @{ 'MCOEV' = [string[]]@('MCOEV') }; Cell = 'MCOEV'; Outcome = 0d }
+        @{ Name = 'E3 + Teams Phone, another plan off'; Skus = @('SPE_E3', 'MCOEV'); Off = @{ 'SPE_E3' = [string[]]@('SWAY') }; Cell = 'SWAY'; Outcome = 366.96d }
+        @{ Name = 'E3 + Teams Phone, nothing off'; Skus = @('SPE_E3', 'MCOEV'); Off = @{}; Cell = ''; Outcome = 366.96d }
+    ) {
+        $seat = New-TpSeat -Skus $Skus -Log none -Off $Off
+        $seat.Ctx.TelephoneActivityEvidence = Get-LoaTelephoneActivityEvidence -Ctx $seat.Ctx -Tenant $seat.Tenant
+        $row = Build-UserRow -Context $seat.Ctx -Recommendations @() -PrimaryCategory 'OK' -SkuInventoryData $seat.Inventory
+        $row.'Disabled Plans' | Should -BeExactly $Cell
+        $row.'Missing Data Sources' = ''
+        (Build-TargetLicenseModel -UserRow (@($row) | ConvertTo-Csv | ConvertFrom-Csv) -SkuData $script:tpSku).DeltaBaseAnnualEUR | Should -Be $Outcome
+    }
+
+    It 'the right-sizing view on <Name>, evidence "<Evidence>": <Outcome>' -ForEach @(
+        foreach ($cell in 'Calls recorded', 'Incomplete', 'Not collected', '', 'No calls recorded', 'no calls recorded - complete', '(no column)') { @{ Name = 'E5'; Skus = @('SPE_E5'); Evidence = $cell; Outcome = 'withheld' } }
+        @{ Name = 'E5'; Skus = @('SPE_E5'); Evidence = "No calls recorded $([char]0x2014) complete"; Outcome = '635.04' }
+        @{ Name = 'E5 + calling plan'; Skus = @('SPE_E5', 'MCOPSTN1'); Evidence = "No calls recorded $([char]0x2014) complete"; Outcome = 'withheld' }
+        @{ Name = 'E3 + Teams Phone, to a base with Teams'; Skus = @('SPE_E3', 'MCOEV'); Evidence = 'Calls recorded'; Outcome = '366.96' }
+        @{ Name = 'E3 + Teams Phone, its plan switched off in the export'; Skus = @('SPE_E3', 'MCOEV'); Evidence = 'Calls recorded'; Disabled = 'MCOEV'; Outcome = 'withheld' }
+        @{ Name = 'E5, its Phone System switched off in the export'; Skus = @('SPE_E5'); Evidence = 'Not collected'; Disabled = 'MCOEV; SWAY'; Outcome = '635.04'; NoPhone = $true }
+        @{ Name = 'E5 + Teams Phone, one of the two plans switched off'; Skus = @('SPE_E5', 'MCOEV'); Evidence = 'Not collected'; Disabled = 'MCOEV'; Outcome = 'withheld' }
+        @{ Name = 'E5 + Teams Phone the plan removes as a duplicate'; Skus = @('SPE_E5', 'MCOEV'); Evidence = 'Calls recorded'; Tags = 'DUPLICATE'; Outcome = 'withheld' }
+        @{ Name = 'E3 + Teams Phone another card folds into a suite'; Skus = @('SPE_E3', 'MCOEV'); Evidence = 'Calls recorded'; Tags = 'SUITE_INVERSION'; Outcome = 'withheld' }
+        @{ Name = 'E3 without a telephone license'; Skus = @('SPE_E3'); Evidence = 'Not collected'; Outcome = '378.60' }
+    ) {
+        $seat = New-TpSeat -Skus $Skus -Log zero
+        $row = Build-UserRow -Context $seat.Ctx -Recommendations @() -PrimaryCategory 'OK' -SkuInventoryData $seat.Inventory
+        $row.'Missing Data Sources' = ''
+        if ($Evidence -eq '(no column)') { $row = $row | Select-Object -Property * -ExcludeProperty $script:tpColumn } else { $row | Add-Member -NotePropertyName $script:tpColumn -NotePropertyValue $Evidence -Force }
+        if ($Disabled) { $row.'Disabled Plans' = $Disabled }
+        if ($Tags) { $row.'All Tags' = $Tags }
+        $model = Build-TargetLicenseModel -UserRow (@($row) | ConvertTo-Csv | ConvertFrom-Csv) -SkuData $script:tpSku
+        if ($Outcome -eq 'withheld') {
+            $model.DeltaBaseAnnualEUR | Should -Be 0
+            $model.TargetBaseSku | Should -BeExactly $Skus[0]
+            $model.Blocked | Should -BeTrue
+            $model.BlockCodes | Should -Contain 'TELEPHONE_SERVICE'
+            $model.Evidence | Should -Match 'the licenses held include Teams Phone, a calling plan or calling minutes beside Phone System, or Phone System with calls recorded or not ruled out, and the target is not shown to keep both Teams and Phone System'
+            $model.Evidence | Should -Not -Match 'has a telephone service'
+            $model.Confidence | Should -Be 'Review'
+            return
+        }
+        $model.DeltaBaseAnnualEUR | Should -Be ([decimal]::Parse($Outcome, [cultureinfo]::InvariantCulture))
+        $model.BlockCodes | Should -Not -Contain 'TELEPHONE_SERVICE'
+        if ($Skus -contains 'SPE_E5' -and -not $NoPhone) { $model.Confidence | Should -Be 'Review'; $model.Evidence | Should -Match 'verify that no assigned telephone number or operational phone service depends on Teams' }
+    }
+}
+
 Describe 'The seat sweep reaches the telephone checks (audit finding 32)' {
     BeforeAll {
         $root = $script:tpRoot
         $jobPath = Join-Path $TestDrive 'phone-job.json'; $outPath = Join-Path $TestDrive 'phone-seats.json'; $wrapper = Join-Path $TestDrive 'phone-wrapper.ps1'
         @{ Root = $root; GridPath = "$root\tools\SeatSweep.Grid.psd1"; OutPath = $outPath; Label = 'phone'
            ScannerPath = "$root\tests\ScenarioTagScanner.psm1"; Families = @('Enterprise'); PstnData = @($true, $false)
-           Shapes = @('gMbx', 'nonGuestEmailEntitled', 'nonGuestEmailEntitledCalls', 'nonGuestEmailEntitledE5PhoneOff', 'exMeasuredLegacyCalls', 'exForwardEmailOnlyCalls')
+           Shapes = @('gMbx', 'nonGuestEmailEntitled', 'nonGuestEmailEntitledCalls', 'nonGuestEmailEntitledE5PhoneOff', 'exMeasuredLegacyCalls', 'exForwardEmailOnlyCalls',
+                      'nonGuestNoActCalls', 'nonGuestOdSyncStaleCalls', 'nonGuestSharedMbxIdleCalls', 'nonGuestSharedMbxBigCalls', 'disabledPlainCalls', 'exMeasuredWebCalls', 'gMbxCalls', 'roomDisabledCalls')
            Stacks = @('SPE_E3+MCOEV', 'ENTERPRISEPACK+MCOEV', 'Microsoft_Teams_EEA_New+MCOEV', 'SPE_E3+Microsoft_Teams_EEA_New+MCOEV', 'Microsoft_365_E5_(no_Teams)+Microsoft_Teams_EEA_New',
-                      'SPE_E5+MCOPSTN1', 'SPE_E5+Operator_Connect_Mobile', 'SPE_E5') } | ConvertTo-Json | Set-Content -LiteralPath $jobPath -Encoding utf8
+                      'SPE_E5+MCOPSTN1', 'SPE_E5+Operator_Connect_Mobile', 'SPE_E5', 'SPE_E3+PHONESYSTEM_VIRTUALUSER', 'MCOCAP+EXCHANGESTANDARD') } | ConvertTo-Json | Set-Content -LiteralPath $jobPath -Encoding utf8
         Set-Content -LiteralPath $wrapper -Encoding utf8 -Value @("using module '$root\modules\Classes.psm1'", "& '$root\tools\SeatSweep.Worker.ps1' -JobPath '$jobPath'", 'exit $LASTEXITCODE')
         $script:tpSweepLog = & pwsh -NoProfile -File $wrapper 2>&1
         $script:tpSweep = Get-Content -LiteralPath $outPath -Raw | ConvertFrom-Json
     }
 
     It 'evaluates every asked seat without a scenario error' {
-        @($script:tpSweep.seats).Count | Should -Be 96 -Because (@($script:tpSweepLog) -join "`n")
+        @($script:tpSweep.seats).Count | Should -Be 280 -Because (@($script:tpSweepLog) -join "`n")
         $script:tpSweep.scenarioErrors | Should -Be 0
     }
 
@@ -600,6 +1202,19 @@ Describe 'The seat sweep reaches the telephone checks (audit finding 32)' {
         @{ Tag = 'EXO_ONLY_DOWNGRADE'; Stack = 'Microsoft_365_E5_(no_Teams)+Microsoft_Teams_EEA_New'; Shape = 'nonGuestEmailEntitledCalls'; Pstn = $true; Outcome = 'absent' }
         @{ Tag = 'LEGACY_SERVICE'; Stack = 'SPE_E5'; Shape = 'exMeasuredLegacyCalls'; Pstn = $true; Outcome = 'held' }
         @{ Tag = 'FORWARDING_MAILBOX'; Stack = 'SPE_E5'; Shape = 'exForwardEmailOnlyCalls'; Pstn = $true; Outcome = 'held' }
+        # The remaining routes: with calls, then the same seat without a call log (the axis switches the recorded calls off with it).
+        @{ Tag = 'NO_ACTIVITY'; Stack = 'SPE_E5'; Shape = 'nonGuestNoActCalls'; Pstn = $true; Outcome = 'absent' }
+        @{ Tag = 'NO_ACTIVITY'; Stack = 'SPE_E5'; Shape = 'nonGuestNoActCalls'; Pstn = $false; Outcome = 'held' }
+        @{ Tag = 'BACKGROUND_SYNC'; Stack = 'SPE_E3+MCOEV'; Shape = 'nonGuestOdSyncStaleCalls'; Pstn = $true; Outcome = 'absent' }
+        @{ Tag = 'BACKGROUND_SYNC'; Stack = 'SPE_E5'; Shape = 'nonGuestOdSyncStaleCalls'; Pstn = $false; Outcome = 'held' }
+        @{ Tag = 'SHARED_MAILBOX'; Stack = 'SPE_E5'; Shape = 'nonGuestSharedMbxIdleCalls'; Pstn = $true; Outcome = 'held' }
+        @{ Tag = 'NON_HUMAN_PREMIUM'; Stack = 'SPE_E5'; Shape = 'nonGuestSharedMbxBigCalls'; Pstn = $true; Outcome = 'held' }
+        @{ Tag = 'DISABLED_ACCOUNT'; Stack = 'SPE_E5'; Shape = 'disabledPlainCalls'; Pstn = $true; Outcome = 'held' }
+        @{ Tag = 'DISABLED_ACCOUNT'; Stack = 'SPE_E3+PHONESYSTEM_VIRTUALUSER'; Shape = 'disabledPlainCalls'; Pstn = $false; Outcome = 'held' }
+        @{ Tag = 'SHARED_MAILBOX'; Stack = 'MCOCAP+EXCHANGESTANDARD'; Shape = 'nonGuestSharedMbxIdleCalls'; Pstn = $true; Outcome = 'held' }
+        @{ Tag = 'FRONTLINE_BLOCKED'; Stack = 'SPE_E5'; Shape = 'exMeasuredWebCalls'; Pstn = $true; Outcome = 'held' }
+        @{ Tag = 'GUEST_REVIEW'; Stack = 'SPE_E5'; Shape = 'gMbxCalls'; Pstn = $true; Outcome = 'held' }
+        @{ Tag = 'ROOM_EQUIPMENT'; Stack = 'SPE_E5'; Shape = 'roomDisabledCalls'; Pstn = $true; Outcome = 'held' }
     ) {
         $seat = @($script:tpSweep.seats | Where-Object { $_.shape -eq $Shape -and $_.stack -eq $Stack -and [bool]$_.pstn -eq $Pstn })
         $seat.Count | Should -Be 1

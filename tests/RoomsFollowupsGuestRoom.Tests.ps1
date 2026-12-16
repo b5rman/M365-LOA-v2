@@ -132,7 +132,7 @@ BeforeAll {
             TenantFamily = $Family
             ComplianceData = @{ Loaded = $true; DlpPoliciesLoaded = $true; DlpReadState = 'Complete'; DlpPolicies = @() }
         }
-        if ($PhoneOff) { $tenant.UserLicenseOffTokensMap = @{ $Upn = @{ 'SPE_E5' = @('MCOEV') } } }
+        $tenant.UserLicenseOffTokensMap = if ($PhoneOff) { @{ $Upn = @{ 'SPE_E5' = @('MCOEV') } } } else { @{} }
         # -Pstn is the sweep grid's PstnData-on tenant: the call report was read and the seat made no call, so a sign-in card may book a licence that carries telephony (without it 030 and 040 hedge to Savings 0).
         if ($Pstn) {
             $tenant.AvailableData = @($tenant.AvailableData) + 'PstnData'
@@ -416,7 +416,7 @@ Describe 'GUEST_ROOM_REVIEW -- scenario 125 alone on a guest-typed room mailbox 
     }
 
     It '(control) a guest-typed room WITHOUT a Teams Rooms licence takes the arms it always took: no new card, the guest card as before' {
-        $seat = New-RfgSeat -Skus @('SPE_E5') -Mailbox RoomMailbox -UserType Guest
+        $seat = New-RfgSeat -Skus @('SPE_E5') -Mailbox RoomMailbox -UserType Guest -PhoneOff
         $run = Invoke-RfgSet -Seat $seat
         @($run.Recs | Where-Object { $_.Tag -eq $script:rfgTag }).Count | Should -Be 0 -Because 'a room mailbox alone is not the conflict: the Rooms licence is the other half'
         $guestCards = Get-RfgCards -Recs $run.Recs -Tags @('GUEST_REVIEW')
@@ -431,14 +431,15 @@ Describe 'GUEST_ROOM_REVIEW -- scenario 125 alone on a guest-typed room mailbox 
         Assert-RfgRowMoney -Row $run.Row -Amount 690.48d -Where 'guest room, SPE_E5 alone'
     }
 
-    It '(control) Teams Shared Devices (MCOCAP) is not a Teams Rooms licence: a guest-typed room that holds it takes the guest card as before' {
+    It '(control) Teams Shared Devices (MCOCAP) is not a Teams Rooms licence: a guest-typed room that holds it takes the guest card, held over the shared phone (finding 32)' {
         (Test-SkuIsTeamsRoomsLicense -Sku 'MCOCAP') | Should -BeFalse -Because 'a different product; the one set of the twelve does not name it'
         $seat = New-RfgSeat -Skus @('MCOCAP') -Mailbox RoomMailbox -UserType Guest
         $run = Invoke-RfgSet -Seat $seat
         @($run.Recs | Where-Object { $_.Tag -eq $script:rfgTag }).Count | Should -Be 0
         $guestCards = Get-RfgCards -Recs $run.Recs -Tags @('GUEST_REVIEW')
         $guestCards.Count | Should -Be 1
-        (Get-RfgTextHash $guestCards[0].Text) | Should -BeExactly '9593532F17EB4FCEA068F344118B4E5884F05A3173B95E406723FA42E3F78D20'
+        $guestCards[0].Text | Should -Match 'The change would remove Microsoft Teams Shared Devices, which serves a call queue, an auto attendant or a shared phone\. Verify the telephone service of this account first\.'
+        $guestCards[0].Metadata['RemediationIneligible'] | Should -BeTrue
         Assert-RfgRowMoney -Row $run.Row -Amount 0 -Where 'guest room, MCOCAP alone'
     }
 
@@ -1302,10 +1303,10 @@ Describe 'GUEST_ROOM_REVIEW -- a guest whose mailbox type the audit did not esta
         @{ Evidence = 'NoMailboxObject'; Name = 'Plan 1 + Rooms Pro'; Skus = @('Microsoft_Teams_Rooms_Pro', 'EXCHANGESTANDARD'); TwinSkus = @('EXCHANGESTANDARD'); GuestAmount = 42.00d }
         @{ Evidence = 'AbsentFromCompletedSweep'; Name = 'Plan 1 + Rooms Pro'; Skus = @('Microsoft_Teams_Rooms_Pro', 'EXCHANGESTANDARD'); TwinSkus = @('EXCHANGESTANDARD'); GuestAmount = 42.00d }
         @{ Evidence = 'OnPremisesMailUser'; Name = 'Plan 1 + Rooms Pro'; Skus = @('Microsoft_Teams_Rooms_Pro', 'EXCHANGESTANDARD'); TwinSkus = @('EXCHANGESTANDARD'); GuestAmount = 42.00d }
-        @{ Evidence = 'ExchangeNotCollected'; Name = 'Plan 1 + Teams Phone + Rooms Pro'; Skus = @('Microsoft_Teams_Rooms_Pro', 'EXCHANGESTANDARD', 'MCOEV'); TwinSkus = @('EXCHANGESTANDARD', 'MCOEV'); GuestAmount = 146.40d }
-        @{ Evidence = 'NoMailboxObject'; Name = 'Plan 1 + Teams Phone + Rooms Pro'; Skus = @('Microsoft_Teams_Rooms_Pro', 'EXCHANGESTANDARD', 'MCOEV'); TwinSkus = @('EXCHANGESTANDARD', 'MCOEV'); GuestAmount = 146.40d }
-        @{ Evidence = 'AbsentFromCompletedSweep'; Name = 'Plan 1 + Teams Phone + Rooms Pro'; Skus = @('Microsoft_Teams_Rooms_Pro', 'EXCHANGESTANDARD', 'MCOEV'); TwinSkus = @('EXCHANGESTANDARD', 'MCOEV'); GuestAmount = 146.40d }
-        @{ Evidence = 'OnPremisesMailUser'; Name = 'Plan 1 + Teams Phone + Rooms Pro'; Skus = @('Microsoft_Teams_Rooms_Pro', 'EXCHANGESTANDARD', 'MCOEV'); TwinSkus = @('EXCHANGESTANDARD', 'MCOEV'); GuestAmount = 146.40d }
+        @{ Evidence = 'ExchangeNotCollected'; Name = 'Plan 1 + Power BI Pro + Rooms Pro'; Skus = @('Microsoft_Teams_Rooms_Pro', 'EXCHANGESTANDARD', 'POWER_BI_PRO'); TwinSkus = @('EXCHANGESTANDARD', 'POWER_BI_PRO'); GuestAmount = 187.20d }
+        @{ Evidence = 'NoMailboxObject'; Name = 'Plan 1 + Power BI Pro + Rooms Pro'; Skus = @('Microsoft_Teams_Rooms_Pro', 'EXCHANGESTANDARD', 'POWER_BI_PRO'); TwinSkus = @('EXCHANGESTANDARD', 'POWER_BI_PRO'); GuestAmount = 187.20d }
+        @{ Evidence = 'AbsentFromCompletedSweep'; Name = 'Plan 1 + Power BI Pro + Rooms Pro'; Skus = @('Microsoft_Teams_Rooms_Pro', 'EXCHANGESTANDARD', 'POWER_BI_PRO'); TwinSkus = @('EXCHANGESTANDARD', 'POWER_BI_PRO'); GuestAmount = 187.20d }
+        @{ Evidence = 'OnPremisesMailUser'; Name = 'Plan 1 + Power BI Pro + Rooms Pro'; Skus = @('Microsoft_Teams_Rooms_Pro', 'EXCHANGESTANDARD', 'POWER_BI_PRO'); TwinSkus = @('EXCHANGESTANDARD', 'POWER_BI_PRO'); GuestAmount = 187.20d }
     ) {
         $seat = New-RfgSeat -Skus $Skus -Evidence $Evidence -CaScope
         $twinSeat = New-RfgSeat -Skus $TwinSkus -Evidence $Evidence -CaScope

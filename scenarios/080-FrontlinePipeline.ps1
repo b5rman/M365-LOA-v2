@@ -182,6 +182,23 @@
         $f1TargetSku = if ($srcNoTeams080) { 'Microsoft_365_F1_EEA_(no_Teams)' } else { 'M365_F1' }
         $f3FriendlyName = Resolve-SkuFriendlyName $f3TargetSku
 
+        # Audit finding 32. Every target of this card keeps the Teams position of the source and none includes Phone System, so F3
+        # answers for all of them (pinned in tests/TeamsPhoneDependency.Tests.ps1). Every card from here on leaves through this block.
+        $phone080 = Get-LoaTeamsPhoneGate -Ctx $ctx -Tenant $tenant -PriorResults $priorResults -RemovedSkus @($userPremiumSku) -TargetSkus @($f3TargetSku)
+        $finish080 = {
+            param($Card)
+            if (-not $phone080.Blocked) { return $Card }
+            if ($Card.Tag -eq 'FRONTLINE_BLOCKED') {
+                $Card.Text = $Card.Text.TrimEnd() + $phone080.Note
+            } else {
+                $Card.Tag = 'FRONTLINE_BLOCKED'
+                $Card.Text = "Has $currentSuiteName and only uses web/mobile apps. A move to a smaller license is not proposed while this is open.$($phone080.Note)"
+            }
+            foreach ($key in 'ArchiveCapacityBasis', 'RequiredArchiveSkus', 'PlanTargetSku') { [void]$Card.Metadata.Remove($key) }   # they describe the target
+            Set-LoaTeamsPhoneHold -Rec $Card -RemovedSkus @($userPremiumSku)
+            return $Card
+        }
+
         # A co-held standalone Apps SKU independently entitles desktop Office regardless of
         # what happens to $userPremiumSku -- the "F3 deactivates Office" warnings below must
         # not assert that unconditionally when this account also holds one (issue #45).
@@ -223,7 +240,7 @@
             }
             $rec.Text = "Has $currentSuiteName ($([char]0x20AC)$($currentPrice.ToString('N2', [cultureinfo]::InvariantCulture))/mo) and only uses web/mobile apps, which would otherwise suit a Frontline plan$holdBlock080"
             $rec.Savings = 0; $rec.Confidence = 'Review'; $rec.Tier = 2
-            return $rec
+            return (& $finish080 $rec)
         }
 
         # Held Cloud-PC-prerequisite licences, resolved ONCE for GUARD 1's dependency check
@@ -282,7 +299,7 @@
                 if ($tenant -and $tenant['IncludeAssessmentText']) { $rec.Metadata.Presentation = @{ BlockReason='Size' } }
                 $rec.Text = "Has $currentSuiteName ($([char]0x20AC)$($currentPrice.ToString('N2', [cultureinfo]::InvariantCulture))/mo) and only uses web/mobile apps. $archiveSizeSentence080, but the primary mailbox size could not be measured this run -- whether a rescue target (E1/Business Basic) fits under its quota cannot be verified. Confirm the mailbox size before considering any change."
                 $rec.Savings = 0; $rec.Confidence = 'Review'; $rec.Tier = 2
-                return $rec
+                return (& $finish080 $rec)
             }
             if ($null -eq $ctx.MailboxSizeMB -or $ctx.MailboxSizeMB -lt 45000) {
                 # A licence a prior card already books for REMOVAL cannot be a survivor
@@ -376,10 +393,11 @@
                         if ($tenant -and $tenant['IncludeAssessmentText']) { $rec.Metadata.Presentation = @{ BlockReason='Cloud' } }
                         $rec.Text = "Has $currentSuiteName and only uses web/mobile apps. This account has archive coverage requirements ($mbDisp; $archiveSizeText080), so $f3FriendlyName is not suitable, and it also holds a $cpcG1Label080 license. The licensing data available to this audit holds no bundle detail for this license edition, so whether the current suite supplies the Cloud PC's licensing prerequisites could not be confirmed and is assumed as a precaution -- an E1/Business Basic rescue is not proposed, and no savings figure is booked here.$cpcG1CondFigure080"
                         $rec.Savings = 0; $rec.Confidence = 'Review'; $rec.Tier = 2
-                        return $rec
+                        return (& $finish080 $rec)
                     }
                     if ($cpcE3Save080 -gt 0) {
                         $rec.Tag = 'FRONTLINE_RESCUE'; $rec.Category = 'Frontline Right-Sizing'
+                        $rec.Metadata['PlanTargetSku'] = $cpcE3Sku080   # keeps the desktop apps: what Set-LoaCopilotPlanHold asks
                         $rec.Text = "Has $currentSuiteName ($([char]0x20AC)$($currentPrice.ToString('N2', [cultureinfo]::InvariantCulture))/mo) but only uses web/mobile apps. This account has archive coverage requirements ($mbDisp; $archiveSizeText080), so $f3FriendlyName is not suitable, and it also holds a $cpcG1Label080 license -- $currentSuiteName supplies Cloud PC licensing prerequisites (Windows 10/11 Enterprise, Microsoft Intune and Entra ID P1) that an E1/Business Basic rescue would remove, breaking the Cloud PC assignment. $cpcE3Name080 ($([char]0x20AC)$($cpcE3Price080.ToString('N2', [cultureinfo]::InvariantCulture))/mo) keeps both the archive rights and the Cloud PC prerequisites. A downgrade may be worth considering. Potential savings: $([char]0x20AC)$([math]::Round($currentPrice - $cpcE3Price080, 2).ToString('N2', [cultureinfo]::InvariantCulture))/mo ($([char]0x20AC)$($cpcE3Save080.ToString('N2', [cultureinfo]::InvariantCulture))/yr)."
                         $rec.Savings = $cpcE3Save080; $rec.Confidence = 'Medium'; $rec.Tier = 2
                         if (-not ($exoDataVerified080 -or $holdAnswered080)) {
@@ -388,7 +406,7 @@
                         } else {
                             $rec.Metadata.FlaggedSkus = [string[]]@($userPremiumSku)
                         }
-                        return $rec
+                        return (& $finish080 $rec)
                     }
                     $rec.Tag = 'FRONTLINE_BLOCKED'; $rec.Category = 'Frontline Right-Sizing'
                     if ($tenant -and $tenant['IncludeAssessmentText']) { $rec.Metadata.Presentation = @{ BlockReason='CloudArchive' } }
@@ -399,7 +417,7 @@
                         $rec.Text = "Has $currentSuiteName ($([char]0x20AC)$($currentPrice.ToString('N2', [cultureinfo]::InvariantCulture))/mo) and only uses web/mobile apps. This account has archive coverage requirements ($mbDisp; $archiveSizeText080), so $f3FriendlyName is not suitable, and it also holds a $cpcG1Label080 license -- $currentSuiteName supplies Cloud PC licensing prerequisites that an E1/Business Basic rescue would remove. No lower-cost target satisfies both the archive and the Cloud PC prerequisites at current pricing, so the current suite appears to be the fitting tier for this combination -- review whether the archive and the Cloud PC are both still required."
                     }
                     $rec.Savings = 0; $rec.Confidence = 'Review'; $rec.Tier = 2
-                    return $rec
+                    return (& $finish080 $rec)
                 }
 
                 $tenantFamily = if ($tenant.ContainsKey('TenantFamily')) { $tenant.TenantFamily } else { 'Enterprise' }
@@ -604,7 +622,7 @@
                     if ($tenant -and $tenant['IncludeAssessmentText']) { $rec.Metadata.Presentation = @{ BlockReason='Bundle' } }
                     $rec.Text = "Has $currentSuiteName and only uses web/mobile apps. $archiveSizeSentence080. The licensing data available to this audit holds no bundle detail for this license edition, so any identity or security add-ons it includes could not be netted out and no savings figure is stated here."
                     $rec.Savings = 0; $rec.Confidence = 'Review'; $rec.Tier = 2
-                    return $rec
+                    return (& $finish080 $rec)
                 }
                 # Build each archive-safe target from explicit purchasable components. A
                 # catalogue row authored at zero is known; an absent row is not a free SKU.
@@ -703,7 +721,7 @@
                 if ($selected080) {
                     # Audit finding 37: asked against what the rescue buys. Held, the card claims no license.
                     $dlpGate080 = Get-LoaExchangeDlpMoveGate -Ctx $ctx -Tenant $tenant -PriorResults $priorResults -RemovedSkus @($userPremiumSku) -TargetSkus ([string[]]@($selected080.PurchaseSkus))
-                    if ($dlpGate080.Blocked) { return (& $newDlpHeld080 $dlpGate080) }
+                    if ($dlpGate080.Blocked) { return (& $finish080 (& $newDlpHeld080 $dlpGate080)) }
                     $targetName080 = Resolve-SkuFriendlyName $selected080.BaseSku
                     $targetPrice080 = [decimal]$selected080.Monthly
                     $targetQuota080 = if ($selected080.BaseSku -eq $f3TargetSku) {
@@ -741,6 +759,7 @@
                     }
                     $rec = [Recommendation]::new()
                     $rec.Tag = 'FRONTLINE_RESCUE'; $rec.Category = 'Frontline Right-Sizing'
+                    $rec.Metadata['PlanTargetSku'] = [string]$selected080.BaseSku   # the plan itself: F3 can win over E1 or Business Basic
                     $rec.Text = "Has $currentSuiteName ($([char]0x20AC)$($currentPrice.ToString('N2', [cultureinfo]::InvariantCulture))/mo) but only uses web/mobile apps. $capacityText080. $targetCostSentence080$retainedEoaCostDisclosure080$complianceText080$($dlpGate080.Note) A downgrade may be worth considering."
                     if ($winActTotal -gt 1) {
                         $rec.Text += " Office is activated on $winActTotal Windows/Mac devices; confirm this account's desktop Office needs before changing licences."
@@ -759,7 +778,7 @@
                             $rec.Metadata.RequiredArchiveSkus = [string[]]@($eoaSku080)
                         }
                     }
-                    return $rec
+                    return (& $finish080 $rec)
                 }
 
                 $pricedEligible080 = @($expandedCandidates080 | Where-Object PriceKnown)
@@ -786,7 +805,7 @@
                 }
                 $rec.Text += "$mdoReviewNote080$caUnknownNote080"
                 $rec.Savings = 0; $rec.Confidence = 'Review'; $rec.Tier = 2
-                return $rec
+                return (& $finish080 $rec)
             }
             # No rescue path (mailbox too large) - emit BLOCKED
             $rec = [Recommendation]::new()
@@ -794,7 +813,7 @@
             if ($tenant -and $tenant['IncludeAssessmentText']) { $rec.Metadata.Presentation = @{ BlockReason='ArchiveSize' } }
             $rec.Text = "Has $currentSuiteName and only uses web/mobile apps, with archive coverage requirements and a $mbDisp mailbox. $archiveSizeSentence080. $f3FriendlyName Exchange Kiosk caps the primary mailbox at 2 GB and includes no archive natively -- at this mailbox size, F3 is not a viable target on storage grounds alone, independent of the archive. Migrating or removing the archive would not by itself resolve the primary mailbox size gap; this account does not appear to be an F-series candidate on storage grounds."
             $rec.Savings = 0; $rec.Confidence = 'Review'; $rec.Tier = 2
-            return $rec
+            return (& $finish080 $rec)
         }
 
         # -- GUARD 2: Multi-PC gate - Office activated on 2+ Windows/Mac devices --
@@ -824,7 +843,7 @@
                 $rec.Metadata['RemediationIneligible'] = $true
                 $rec.Metadata['ExchangeDlpBlockedSkus'] = [string[]]@($userPremiumSku)
             }
-            return $rec
+            return (& $finish080 $rec)
         }
 
         # -- GUARD 3: a Cloud PC whose licensing prerequisites come from a suite -> recommend
@@ -862,6 +881,7 @@
                 $cpcSkuName = ($cpcNamedSkus080 | ForEach-Object { Resolve-SkuFriendlyName $_ }) -join '; '
                 $rec = [Recommendation]::new()
                 $rec.Tag = 'FRONTLINE'; $rec.Category = 'Frontline Right-Sizing'
+                $rec.Metadata['PlanTargetSku'] = $e3TargetSku   # this arm moves to E3, not to a Frontline plan
                 # Code-review follow-up (cubic, PR #142): see FRONTLINE_RESCUE's identical note above.
                 $rec.Metadata.FlaggedSkus = [string[]]@($userPremiumSku)
                 # Task C9 fix wave 1 (FIX 1 re-sweep): "but E3 avoids..." was a bare
@@ -891,7 +911,7 @@
                     $rec.Text += " Hold status could not be verified this run (Exchange Online mailbox data is not available for this account) -- confirm no hold or retention policy applies before downgrading."
                     $rec.Savings = [decimal]0; $rec.Confidence = 'Review'
                 }
-                return $rec
+                return (& $finish080 $rec)
             }
             # Post-review fix (batch C independent review, MEDIUM): an UNPRICED variant
             # target must not silently drop the finding -- every sibling price guard in
@@ -905,7 +925,7 @@
                 $rec.Metadata.FlaggedSkus = [string[]]@($userPremiumSku)
                 $rec.Text = "Has $currentSuiteName ($([char]0x20AC)$($currentPrice.ToString('N2', [cultureinfo]::InvariantCulture))/mo) but only uses web/mobile apps, and also holds a $cpcEditionLabel080 license -- the right-sized alternative for a Cloud PC user is $e3TargetName, which has no price in the current catalogue, so the saving from a move could not be quantified. Review once current pricing for that edition is confirmed."
                 $rec.Savings = 0; $rec.Confidence = 'Review'; $rec.Tier = 2
-                return $rec
+                return (& $finish080 $rec)
             }
             # A priced, non-positive delta means the held suite IS the E3 target (or cheaper).
             # For an ENTERPRISE Cloud PC holder the pre-existing silence stands: the standard
@@ -940,7 +960,7 @@
             $rec.Text = "Has $currentSuiteName ($([char]0x20AC)$($currentPrice.ToString('N2', [cultureinfo]::InvariantCulture))/mo) and only uses web/mobile apps, but $($unmeasuredParts -join ' and ') could not be measured this run -- the 2 GB Frontline kiosk ceiling cannot be verified. Confirm before considering any change."
             $rec.Savings = 0; $rec.Confidence = 'Review'; $rec.Tier = 2
             $rec.Metadata.FlaggedSkus = [string[]]@($userPremiumSku)
-            return $rec
+            return (& $finish080 $rec)
         }
 
         # -- Standard F3/F1 recommendation --
@@ -1011,7 +1031,7 @@
             $rec.Metadata.FlaggedSkus = [string[]]@($userPremiumSku)
             $rec.Text = "Has $currentSuiteName ($([char]0x20AC)$($currentPrice.ToString('N2', [cultureinfo]::InvariantCulture))/mo) but only uses web/mobile apps. The matching Frontline edition for this license, $targetName, has no price in the current catalogue, so the saving from a downgrade could not be quantified. Review once current pricing for that edition is confirmed."
             $rec.Savings = 0; $rec.Confidence = 'Review'; $rec.Tier = 2
-            return $rec
+            return (& $finish080 $rec)
         }
 
         # F3/F1 lack Microsoft Defender for Office 365 (Plan 1); every E3/E5-family suite and
@@ -1160,7 +1180,7 @@
                 $rec.Metadata.FlaggedSkus = [string[]]@($userPremiumSku)
                 $rec.Text = "Has $currentSuiteName ($([char]0x20AC)$($currentPrice.ToString('N2', [cultureinfo]::InvariantCulture))/mo) but only uses web/mobile apps. A downgrade to $targetName ($([char]0x20AC)$($targetPrice.ToString('N2', [cultureinfo]::InvariantCulture))/mo) would leave no saving once the Defender for Office 365 (MDO P1) replacement cost ($([char]0x20AC)$($mdoPrecautionAmount080.ToString('N2', [cultureinfo]::InvariantCulture))/mo) is allowed for. Defender for Office 365 policy coverage could not be evaluated this run, so that cost has been assumed as a precaution rather than confirmed. Review whether this account is genuinely in Defender for Office 365 policy scope -- if it is not, the downgrade would be worth about $([char]0x20AC)$($savingsWithoutPrecaution080.ToString('N2', [cultureinfo]::InvariantCulture))/yr."
                 $rec.Savings = 0; $rec.Confidence = 'Review'; $rec.Tier = 2
-                return $rec
+                return (& $finish080 $rec)
             }
             return $null
         }
@@ -1305,12 +1325,13 @@
 
         # Audit finding 37: Frontline plans carry no Exchange DLP right (asked before either text branch is written).
         $dlpGate080 = Get-LoaExchangeDlpMoveGate -Ctx $ctx -Tenant $tenant -PriorResults $priorResults -RemovedSkus @($userPremiumSku) -TargetSkus @($targetSku)
-        if ($dlpGate080.Blocked) { return (& $newDlpHeld080 $dlpGate080) }
+        if ($dlpGate080.Blocked) { return (& $finish080 (& $newDlpHeld080 $dlpGate080)) }
 
         $rec = [Recommendation]::new()
         $rec.Tag = 'FRONTLINE'; $rec.Category = 'Frontline Right-Sizing'
         # Code-review follow-up (cubic, PR #142): see FRONTLINE_RESCUE's identical note above.
         $rec.Metadata.FlaggedSkus = [string[]]@($userPremiumSku)
+        $rec.Metadata['PlanTargetSku'] = $targetSku   # F3 or F1
         if ($tenant -and $tenant['IncludeAssessmentText']) { $rec.Metadata.Presentation = @{ Target=$targetName } }
         if ($winActTotal -gt 0) {
             # A co-held standalone Apps SKU (issue #45) means this downgrade would NOT
@@ -1354,6 +1375,6 @@
             " Potential savings if confirmed: $([char]0x20AC)$([math]::Round($currentPrice - $targetPrice - $mdoAddon, 2).ToString('N2', [cultureinfo]::InvariantCulture))/mo ($([char]0x20AC)$($savings.ToString('N2', [cultureinfo]::InvariantCulture))/yr)."
         }
         $rec.Text += $moneyLine080
-        return $rec
+        return (& $finish080 $rec)
     }
 }

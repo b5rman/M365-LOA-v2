@@ -112,7 +112,16 @@
             $bbQuotaGB = Get-MailboxQuotaGB -SkuData $tenant.SkuData -Skus @('O365_BUSINESS_ESSENTIALS')
             [void]$tradeoffs.Add("mailbox $mbDisp exceeds the 50 GB cap on E1 (Business Basic now allows up to $bbQuotaGB GB, so it may still fit there)")
         }
-        if ($ctx.ArchiveStatus -eq 'Active')  { [void]$tradeoffs.Add("archive is capped at 50 GB on E1/Business Basic (no auto-expanding archive) -- add Exchange Online Archiving or keep a plan with expandable archive if more capacity is needed") }
+        # What this run could not read is named below instead of vanishing from the list. Nothing is asked of a mailbox that is not
+        # in Exchange Online, or of an account without one.
+        $naUnchecked = [System.Collections.Generic.List[string]]::new()
+        $naMailboxOpen = (Test-HasMailboxEvidence -Ctx $ctx) -and -not (Test-NoCloudMailbox -Ctx $ctx)
+        if ($naMailboxOpen -and $null -eq $ctx.MailboxSizeMB) { $naUnchecked.Add('mailbox size') }
+        $naExoVerified = Test-ExoDataVerified -Tenant $tenant -Ctx $ctx
+        # Without the Exchange reading, the mailbox usage report can still show an archive; it cannot rule one out.
+        $naArchive = $ctx.ArchiveStatus -eq 'Active' -or (-not $naExoVerified -and $ctx.HasArchiveMailbox)
+        if ($naMailboxOpen -and -not $naExoVerified -and -not $naArchive) { $naUnchecked.Add('archive') }
+        if ($naArchive)                       { [void]$tradeoffs.Add("archive is capped at 50 GB on E1/Business Basic (no auto-expanding archive) -- add Exchange Online Archiving or keep a plan with expandable archive if more capacity is needed") }
         if ($ctx.HasCpcEnterprise)            { [void]$tradeoffs.Add("Cloud PC Enterprise assigned (requires E3+ as base; downgrade would unbind it)") }
         if ($ctx.CaPolicies) {
             $caCount = @($ctx.CaPolicies -split ';' | Where-Object { $_.Trim() }).Count
@@ -120,8 +129,16 @@
         }
         if ($ctx.MdoCoverageNonBuiltIn -and $ctx.MdoPolicyCoverage) {
             $mdoCount = @($ctx.MdoPolicyCoverage -split ';\s*' | Where-Object { $_.Trim() -and $_.Trim() -ne 'BuiltInProtection' }).Count
-            if ($mdoCount -gt 0) { [void]$tradeoffs.Add("$mdoCount MDO $(if ($mdoCount -eq 1) { 'policy' } else { 'policies' }) require MDO P1 (add standalone or scope-exclude)") }
+            # A partly read policy list shows this user in scope, but not of how many policies.
+            $mdoAtLeast = if ($tenant.ContainsKey('MdoCoverageChecked') -and -not $tenant.MdoCoverageChecked) { 'at least ' } else { '' }
+            if ($mdoCount -gt 0) { [void]$tradeoffs.Add("$mdoAtLeast$mdoCount MDO $(if ($mdoCount -eq 1) { 'policy' } else { 'policies' }) require MDO P1 (add standalone or scope-exclude)") }
         }
+        if ($tenant.ContainsKey('CaDataLoaded') -and -not $tenant.CaDataLoaded) { $naUnchecked.Add('Conditional Access policies') }
+        # A partly read Defender policy list that shows this user in scope is the "at least" trade-off above.
+        if ($tenant.ContainsKey('MdoCoverageChecked') -and -not $tenant.MdoCoverageChecked -and -not $ctx.MdoCoverageNonBuiltIn -and $ctx.MailboxLocation -ne 'None') {
+            $naUnchecked.Add('Defender for Office 365 policies')
+        }
+        $naUncheckedNote = if ($naUnchecked.Count -gt 0) { " Trade-offs not checked for this account: $($naUnchecked -join ', '). Verify them before choosing a target." } else { "" }
 
         # Replace the generic "may still be active" hedge with the actual measured signal.
         # UsesWeb/UsesMobile + WebApps/MobileApps come from the M365 Apps Usage report,
@@ -384,16 +401,21 @@
         # telephone service. The activation facts stay; the targets, their trade-offs and the co-held advice do not.
         $naPhoneGate = Get-LoaTeamsPhoneGate -Ctx $ctx -Tenant $tenant -PriorResults $priorResults -RemovedSkus $naMatchedAppsSkus -TargetSkus @('STANDARDPACK', 'O365_BUSINESS_ESSENTIALS')
 
+        # Audit finding 31: neither named target has desktop apps. The question is the same for both, so one of them answers.
+        $naCopilotGate = Get-LoaCopilotPlanGateForUser -Ctx $ctx -Tenant $tenant -TargetSku 'STANDARDPACK'
+
         $closingText = if ($naPhoneGate.Blocked) {
             " No right-size to $naE1Name or $naBasicName is named while the telephone service is open.$($naPhoneGate.Note)$($naDlpGate.Note)"
         } elseif ($naDlpGate.Blocked) {
             " No right-size to $naE1Name or $naBasicName is named: neither carries the Exchange data loss prevention right.$($naDlpGate.Note)"
+        } elseif ($naCopilotGate.Blocked) {
+            " $(Get-LoaCopilotEvidenceSentence -Ctx $ctx -Tenant $tenant) No right-size to $naE1Name or $naBasicName is named until that use is reviewed: neither has desktop apps."
         } elseif ($naPriorTarget) {
             " A specific right-size target for this user is assessed separately on this user's card -- the no-activation evidence above supports that assessment; review the two together rather than choosing a target from this finding alone.$verifyClause$naCoHeldNote"
         } elseif ($tradeoffs.Count -gt 0) {
-            " Right-size candidates: $naE1Label or $naBasicLabel -- web apps only; the two differ in price and family, so compare both against current cost.$tradeoffNote$verifyClause$naCoHeldNote"
+            " Right-size candidates: $naE1Label or $naBasicLabel -- web apps only; the two differ in price and family, so compare both against current cost.$tradeoffNote$naUncheckedNote$verifyClause$naCoHeldNote"
         } else {
-            " Right-size candidates, if desktop apps are not needed: $naE1Label or $naBasicLabel -- the two differ in price and family, so compare both against current cost.$verifyClause$naCoHeldNote"
+            " Right-size candidates, if desktop apps are not needed: $naE1Label or $naBasicLabel -- the two differ in price and family, so compare both against current cost.$naUncheckedNote$verifyClause$naCoHeldNote"
         }
         # A proven zero keeps the candidates, with the same request to check the numbers first as on the cards that book. Also where
         # another card names the target: not every one of those reads the telephone evidence (080 does not).
@@ -406,8 +428,8 @@
         $rec.Text       = "No desktop Office activations on any tracked platform.$webMobileStatement$licenseAge$naAgeUnknownNote$closingText"
         $rec.Savings    = 0
         # Audit finding 37: this tag's remediation step right-sizes to one of those two plans.
-        if ($naDlpGate.Blocked -or $naPhoneGate.Blocked) { $rec.Metadata['RemediationIneligible'] = $true }
-        if ($tenant -and $tenant['IncludeAssessmentText']) { $rec.Metadata.Presentation = @{ DlpBlocked=$naDlpGate.Blocked; PhoneBlocked=$naPhoneGate.Blocked } }
+        if ($naDlpGate.Blocked -or $naPhoneGate.Blocked -or $naCopilotGate.Blocked) { $rec.Metadata['RemediationIneligible'] = $true }
+        if ($tenant -and $tenant['IncludeAssessmentText']) { $rec.Metadata.Presentation = @{ DlpBlocked=$naDlpGate.Blocked; PhoneBlocked=$naPhoneGate.Blocked; CopilotBlocked=$naCopilotGate.Blocked; Unchecked=$naUnchecked.ToArray() } }
         # BF-032: an unmeasured assignment age is an evidence gap, which is what Confidence
         # measures in this repo -- the finding may simply be premature.
         $rec.Confidence = if ($naAgeUnknown) { 'Review' } else { 'Medium' }
@@ -421,7 +443,7 @@
         # and the stronger did not for structurally the same overlap. The Basic behaviour is
         # unchanged by construction (a co-held Basic always satisfies the second disjunct).
         # rec.Savings is 0 on every path in this file, so nothing moves financially.
-        if ($naBridgeSku -or $naHeldBasic -or $naDlpGate.Blocked -or $naPhoneGate.Blocked -or $naPhoneQuiet) { $rec.Confidence = 'Review' }
+        if ($naBridgeSku -or $naHeldBasic -or $naDlpGate.Blocked -or $naPhoneGate.Blocked -or $naCopilotGate.Blocked -or $naPhoneQuiet) { $rec.Confidence = 'Review' }
         return $rec
     }
 }

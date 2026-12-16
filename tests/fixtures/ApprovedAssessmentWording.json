@@ -1,6 +1,7 @@
 {
-  "baseline": "05c07b11fb6b69e18e78eb560128bb59d228553b",
+  "baseline": "6c0c96d86f1bc850acf9593edb58e3f84395f600",
   "Evidence": {
+    "Current base SPE_E3 (E3, WithTeams) at EUR 39.67/mo -- usage indicates F3 (WithTeams). Target SPE_F1 at EUR 10.82/mo -- base delta EUR 28.85/mo (EUR 346.20/yr). Note: a standalone Teams-dependent add-on is held, so a no-Teams target base is not offered.": "Current base Microsoft 365 E3 (E3, WithTeams) at EUR 39.67/mo -- usage indicates F3 (WithTeams). Target Microsoft 365 F3 at EUR 10.82/mo -- base delta EUR 28.85/mo (EUR 346.20/yr). Note: a standalone Teams-dependent add-on is held, so a no-Teams target base is not offered.",
     "Current base SPE_E3 at EUR 39.67/mo -- identified E3 target (SPE_E3) prices at EUR 39.67/mo: already at or below the target rung cost -- validated.": "Current base Microsoft 365 E3 at EUR 39.67/mo -- identified E3 target (Microsoft 365 E3) prices at EUR 39.67/mo: already at or below the target rung cost -- validated.",
     "Current base SPE_E5 at EUR 61.04/mo -- identified E5 target (SPE_E5) prices at EUR 61.04/mo: already at or below the target rung cost -- validated.": "Current base Microsoft 365 E5 at EUR 61.04/mo -- identified E5 target (Microsoft 365 E5) prices at EUR 61.04/mo: already at or below the target rung cost -- validated.",
     "Current base ENTERPRISEPACK at EUR 27.58/mo -- identified E3 target (ENTERPRISEPACK) prices at EUR 27.58/mo: already at or below the target rung cost -- validated.": "Current base Office 365 E3 at EUR 27.58/mo -- identified E3 target (Office 365 E3) prices at EUR 27.58/mo: already at or below the target rung cost -- validated.",

@@ -8,9 +8,135 @@ Pester test count the change was gated on. The current release is summarised in
 
 ## Unreleased
 
-- New audits default to `-AssessmentTextMode Reviewed` for standalone and combined user summaries with supporting evidence in Excel and the dashboard. Reviewed CSV files retain all 124 existing fields and add `Assessment Summary` and `Assessment Details`. Legacy remains available for fixed-width integrations.
+- New audits default to `-AssessmentTextMode Reviewed` for standalone and combined user summaries with supporting evidence in Excel and the dashboard. Reviewed CSV files retain all 126 existing fields and add `Assessment Summary` and `Assessment Details`. Legacy remains available for fixed-width integrations.
 - Added shared wording for the remediation dashboard and Word proposal. The reports present checks before actions, distinguish alternatives from included savings and keep existing progress keys.
 - Added synthetic regression comparisons for ordered findings, original export columns, target licences and remediation plans. Run `tools/Measure-AssessmentSummaries.ps1` on a reviewed CSV to check readability without printing account text.
+
+### Unreleased -- A smaller plan is proposed to a recent Copilot user only where it keeps what the use needs
+
+- Amounts are in EUR per year, retail excluding VAT. The checks used synthetic data. No new permission is needed and no new data is collected.
+
+- Before, assessments that proposed a smaller plan because a person works only in mail or on the web did not read recent Copilot use. They could book a move to an Exchange Online plan, a Frontline plan or Office 365 E1 for a person who had just used Copilot in Word or Excel.
+
+- Now one rule applies for a person with recent Copilot use, from the plan that is proposed. For Office 365 E1 or Microsoft 365 Business Basic (255, 190, 145, and 080 where an archive must be kept), the amount stays only where each of Word, Excel, PowerPoint, OneNote and Outlook used with Copilot also shows web or mobile use of the same app. Otherwise the card is held.
+
+- For that person a move to Microsoft 365 F3 or F1 (080, 081, 265) is held. So is a move to an Exchange Online plan alone (256) and the removal of the Exchange Online plan (275).
+
+- A move that keeps the desktop apps keeps its amount, such as 080 to Microsoft 365 E3 for a Cloud PC user.
+
+- Held means the card stays at Tier 2 and Review with EUR 0, in no remediation package.
+
+- A Copilot date that cannot be read, use that names no app, and a verified prompt that only the audit log shows also hold a move to E1 or Business Basic. Copilot use only in Chat, Edge, Loop or Teams does not.
+
+- Business Premium to Business Standard (260) keeps its amount, at Review, and asks you to check sensitivity labels, unless the tenant is shown to have none.
+
+- Never activated (271) and standalone apps (279) name no smaller plan where the rule holds it.
+
+- The E3 to E1 card (255) says "uses only web/mobile apps" only where such use was recorded. Otherwise it says the account shows no desktop Office use. This wording also changes for accounts without Copilot.
+
+- The right-sizing view applies the same rule and names no plan without Teams after Copilot use in Teams. Where only the Frontline plan is held, it can show Office 365 E1 or Business Basic instead. This includes accounts whose OneDrive report is missing, because the Frontline plan depends on that report and the view's E1 estimate does not.
+
+- The export has one new last column, "Copilot Plan Evidence", for example "Recent use: Word; Not readable: Excel". It holds app names and a status, never prompt content. The customer workbook leaves it out.
+
+- Unchanged: a Copilot date older than the report period protects nothing. An account without a row in the Copilot report, and without a verified prompt in the audit log, keeps its booking.
+
+- Examples, all with Microsoft 365 Copilot. Microsoft 365 E3 (no Teams), only email, Copilot in Word: was 354.36, now 0 (256). Microsoft 365 E3, Word on the web, Copilot in Word: stays 371.64 (255); with Copilot in Excel: was 371.64, now 0. Business Standard, Word on the web, Copilot in Outlook: was 76.44, now 0 (145). Exchange Online Plan 1 without mail use: was 42.00, now 0 (275).
+
+- An amount can also go up. Where a Frontline card is held, a later card that fits the use can book instead, for example 366.96 (Microsoft 365 F3) becomes 371.64 (Office 365 E1).
+
+- Known limit: the Copilot report does not say whether the desktop, web or mobile app was used, so the rule rests on the Microsoft 365 Apps report.
+
+- **Verified.** Tests: the test suite in CI on this change, 20,969 passed, 0 failed, 2 skipped of 20,971 across 117 containers (master before it: 20,808 of 20,810 across 117). The analyzer check passed. The seat sweep against a27e7d9 over 590,564 synthetic cases passed: 3,472 rows are lower and 328 higher, and every one of them is an account with Copilot use. Known issue, older than this change: on Office 365 E3 with Teams Phone and Power BI Pro, the move to a larger suite (085) and the move to E1 (190) can both book although they are alternatives. That now also happens on 4 synthetic accounts with Copilot use (285.24 together). Not tried against a live tenant.
+
+### Unreleased -- The Intune card appears for every standalone Intune license
+
+- No new permission is needed and no new data is collected. The checks used synthetic data. The card books EUR 0.
+
+- Before: the Intune shelfware card (225), which flags an account that holds a standalone Intune or Enterprise Mobility + Security license with 0 enrolled devices, did not appear for Intune Plan 1 and six other standalone Intune licenses unless another license on the account brought Intune. Example: Office 365 E1 with Intune Plan 1.
+
+- Now: the card appears for each of the ten standalone Intune and Enterprise Mobility + Security licenses the assessment knows.
+
+- Now: where the card is new, it does not change the row's category when another assessment that books a saving fired. Savings, costs and category amounts do not change. An account that had "No Findings" can now show "Intune Shelfware".
+
+- Now: the government per-device Intune license gets the per-device wording. Beside Microsoft 365 E3 it had the per-user wording.
+
+- Now: the part of the card about enrolled devices with web-only use can appear for those seven licenses too, except for the government per-device license. It needs both the Microsoft 365 Apps report and the Teams device report, as for the other licenses.
+
+### Unreleased -- Six assessments say what they could not check instead of reading it as a zero
+
+- All six assessments book EUR 0, before and after. No saving changes. No new permission is needed and no new data is collected.
+
+- Never activated (271). Before, the trade-offs for mailbox size, archive, Conditional Access and Defender for Office 365 disappeared from the card when their data was not collected. Now one sentence names the trade-offs that were not checked for this account. Where Exchange Online data was not read but the mailbox usage report shows an archive, the archive trade-off is listed. Where only part of the Defender for Office 365 policies was read, the number of policies reads "at least N".
+
+- SharePoint underutilization (245). The card still stays away from users of the desktop Office apps. Before, without the Microsoft 365 Apps usage report, it appeared for them too, without a word. Now it still appears, and it says that desktop use could not be checked.
+
+- Intune shelfware (225), for the part that says a user with enrolled devices uses Microsoft 365 apps on the web only. Before, it could appear with only one of the two reports it rests on (Microsoft 365 Apps usage and Teams device usage). Now it appears only when both reports were read.
+
+- Device-managed account (028). Before, without the Intune device inventory the card said nothing about devices. Now it says enrollment could not be checked and asks you to verify that a device is enrolled and in service.
+
+- Copilot Studio (100). Before, the card said "no sign-in activity detected" when the sign-in data was not available, and also for an account with a recorded non-interactive sign-in or workload activity. Now it says the sign-in data was not available, or names what was recorded. Both cases are at Review.
+
+- Unlicensed data (155), for accounts with mailbox data. Before, without the mailbox type, the card read as if the mailbox belonged to a person. Now it says the type was not established and that the mailbox may be a shared, room or equipment mailbox. Up to 50 GB those need no license, and the 30-day deletion and the conversion to a shared mailbox would then not apply. Above 50 GB they need a license too.
+
+- When all data was collected, the cards read as before, except the Copilot Studio case with a non-interactive sign-in or workload activity.
+
+- **Verified.** Tests: the test suite in CI on this change, 20,808 passed, 0 failed, 2 skipped of 20,810 across 117 containers (the run before it: 20,773 across 116). The analyzer check passed. The seat sweep against 9520439 over 579,484 synthetic cases passed: 1,430 differ, all in the wording of the never-activated assessment, no row higher or lower. It does not reach the new wording of the other five; the tests do.
+
+### Unreleased -- Recent Copilot use keeps a person's licenses
+
+- Amounts are in EUR per year, retail excluding VAT. The checks used synthetic data. No new permission is needed and no new data is collected.
+
+- Before: the Copilot reclaim assessment (100) did not read all columns of Microsoft's Copilot usage report. A person who only used Copilot Chat for work or web, Edge or the Microsoft 365 app, or who only showed prompts or active days, was booked as unused.
+
+- Before: the never-signed-in (030), dormant (040) and no-activity (050) assessments, background sync included, booked the whole license cost, or a move to a smaller plan, on an account whose Copilot use was recent.
+
+- Now: a recent date in Teams, Word, Excel, PowerPoint, Outlook, OneNote or Loop, work Chat, or a verified prompt in the audit log keeps the Copilot license as Copilot Active.
+
+- Now: web Chat, Edge, the Microsoft 365 app, the total date, prompt counts or active days alone give Copilot At Risk, Review, EUR 0, in no remediation package. The card asks how the account uses Copilot.
+
+- Now: a date or count that cannot be read or placed in the report period also gives Review, EUR 0. The card calls it uncertain, not use. "Recent" means inside the report's own period, up to its refresh date.
+
+- Now: recent or uncertain Copilot use holds the cards of 030, 040 and 050. The card stays, at Review, Tier 2, EUR 0, in no remediation package. Cards that propose a smaller plan stand down beside a held mailbox conversion. Savings that only compare licenses, such as a duplicate, are still reported.
+
+- The forwarding mailbox (135) and legacy service account (130) assessments book nothing beside Copilot use. The guest review (125) names it and goes to Review; its amount does not change. Teams unbundling (090), standalone Teams shelfware (091) and the Exchange-only downgrade (256) count a recent Teams Copilot date as Teams use.
+
+- Savings can go up in two cases. An old Copilot date alone no longer protects a license: an idle account with only a Word date from a year ago books EUR 327.60, where it booked 0. And a duplicate license, or a cheaper bundle for licenses held separately, is now reported beside a held no-activity card that booked nothing or less before.
+
+- An account missing from a loaded usage report keeps its booking, and the card says the report has no row for it.
+
+- Examples: Microsoft 365 E3 with Copilot, Word used four days before the report date. Never signed in, or last sign-in 120 or 60 days ago: was 803.64, now 0. Signed in six days ago with no other activity: was 371.64, now 0. An empty report row: 327.60, unchanged.
+
+- The dashboard shows "Review" for Copilot use that does not show whether the paid features are used. "Copilot Active Apps" lists only apps used in the report period. The summary says "Copilot use confirmed", "Copilot adoption to review" and "no use in the report period".
+
+- The assessments that propose a smaller plan because a person works only in mail or on the web are covered by the entry on smaller plans and Copilot use.
+
+- **Verified.** Tests: the test suite in CI on this change, 20,771 passed, 0 failed, 2 skipped of 20,773 across 116 containers (the run before it: 20,647 across 115). The analyzer check passed. The seat sweep against f15a785 over 579,484 synthetic cases passed: 6,908 differ, 3,424 rows lower (-1,139,587.68 EUR across the synthetic cases), 304 rows higher (+33,675.84 EUR, the licenses named above as duplicates and bundles), no new license over-claim.
+
+### Unreleased -- A forwarding mailbox's license saving is held unless the email activity report shows zero sends and zero reads
+
+- The amounts below are EUR per year, retail excluding VAT, on synthetic data. No new permission and no new data is collected.
+
+- The forwarding mailbox assessment (135) proposes a free Mail Contact for a mailbox that forwards its mail to an external address, and counts the account's whole license cost as a saving. A Mail Contact takes the mailbox away. Before, it did not look at sent mail, and for an account that still signs in it did not look at read mail either.
+
+- Now it counts that saving only where the email activity report shows zero sends and zero reads for the period. One send or one read holds it, and so does a missing report row, a missing column, or a send or read count that is blank or not a whole number. Received mail does not hold it.
+
+- Held means: the card stays, at Review, Tier 2, EUR 0, and says what was recorded or what is missing. Where sends were recorded, it also says that the count does not identify who or what sent the mail.
+
+- Every 135 card that does not propose the conversion is left out of the remediation package "Replace forward-only mailboxes". That now includes accounts with Teams or other app use and forwards to an internal address, which were listed there at EUR 0 before.
+
+- The standalone Exchange assessment (275) proposes to remove the license of a mailbox that forwards only where the report shows zero sends, zero receives and zero reads. Without that, it would have counted the held saving again as "zero email activity" on a missing count.
+
+- The usage observation (280) and the Exchange Kiosk assessment (205) quote no mail count on a forwarding mailbox whose send or receive count the report does not give.
+
+- The summary says "Mailbox Forwarding Review", and the dashboard describes the tile as a review, instead of "waste" and "replace with Mail Contact". The text summary has one forwarding line instead of two.
+
+- Examples: Exchange Online Plan 1 with 3 sent, 7 received, 65 read was EUR 42.00, now EUR 21.24 (the move to Exchange Kiosk) where the email app report and the absence of an archive were read. Microsoft 365 E3 with the same mail was EUR 476.04, now EUR 38.88 (the edition without Teams). Exchange Online Plan 1 with 7 received and nothing sent or read: EUR 42.00, unchanged.
+
+- No account's total rises in the synthetic cases.
+
+- Not settled: Microsoft does not document whether a forwarded message counts as a send in this report. If it does, a mailbox that only forwards reads Review at EUR 0.
+
+- **Verified.** Tests: the test suite in CI on this change, 20,315 passed, 0 failed, 2 skipped of 20,317 across 115 containers (the run before it: 20,227 across 114). The analyzer check passed. The seat sweep against 05c07b1 over 557,700 synthetic cases passed: 24,524 differ, 18,400 rows lower (-3,827,650.08 EUR across the synthetic cases), none higher, no new license over-claim.
 
 ### Unreleased -- Changes that would end a user's telephone service are held back for review
 
@@ -36,9 +162,35 @@ Pester test count the change was gated on. The current release is summarised in
 
 - The calling plan assessment (105) mentions the Teams swap only where 090 books it.
 
-- Not covered yet: the zero-activity (050), shared mailbox (020), frontline (080) and guest review (125) assessments and the right-sizing view can still propose a license without Teams or Phone System on an account with telephone use. Assigned telephone numbers are not read.
+- The same hold now applies to the disabled account (010), shared mailbox (020), shared mailbox on a premium license (025), never signed in (030), dormant (040), no activity (050), frontline (080), guest review (125) and room and equipment (160) assessments, and to the right-sizing view.
 
-- **Verified.** Tests: the test suite in CI on this change, 20,225 passed, 0 failed, 2 skipped of 20,227 across 114 containers (the run before it: 20,004 across 113). The analyzer check passed. The seat sweep against 8a1dde3 over 533,500 synthetic cases passed: 41,910 differ, 7,518 rows lower (-2,962,535.28 EUR across the synthetic cases) and 672 rows higher (+204,445.44 EUR). All 672 hold Office 365 E3 or Microsoft 365 E3 with Teams Phone: the Teams swap is held there and the move to Office 365 E1, which includes Teams, is booked instead. The sweep does not run the remediation plan, so tests/TeamsPhoneDependency.Tests.ps1 (222 tests) covers that. Not tried against a live tenant.
+- A held card also suggests no smaller or cheaper license.
+
+- A blocked sign-in is not read as proof that a telephone service has ended. A disabled account with a telephone license or an E5-class suite is held too where the call records are not complete.
+
+- The license of a resource account (call queue, auto attendant) or of a shared phone is held when an assessment would remove it.
+
+- A calling plan is held when calls were recorded and the account has no other telephone license.
+
+- The no-activity assessment (050) writes no card when a call was recorded and the card would say the account is unused, including the background-sync card. A move that keeps the telephone service stays, and its card names the calls.
+
+- Examples, Microsoft 365 E5 with 3 recorded calls: disabled account (010) EUR 732.48 to EUR 0; shared mailbox (020) EUR 732.48 to EUR 0; shared mailbox on a premium license (025) EUR 649.68 to EUR 0; guest review (125) EUR 690.48 to EUR 0; room (160) EUR 732.48 to EUR 0; no activity (050), EUR 628.08, now writes no card.
+
+- Microsoft 365 E3 with Teams Phone and two complete call logs without a call: dormant (040) and never signed in (030) go from EUR 580.44 to EUR 0. The right-sizing view on Microsoft 365 E5 goes from EUR 635.04 to EUR 0 where calls were recorded or the call records are not complete.
+
+- The per-user CSV and the workbook have a new last column, "Telephone Activity Evidence". Its values are "Calls recorded", "No calls recorded — complete", "Incomplete" or "Not collected". The right-sizing view reads it.
+
+- An older export without this column, or a blank cell, is never read as zero calls.
+
+- The executive summary lists disabled accounts held over their telephone service on a line of their own, not as paid waste.
+
+- Assigned telephone numbers are not read. Conference dial-ins count as calls.
+
+- A calling plan on a suite without Phone System and without a recorded call is assessed as before.
+
+- **Verified, the first assessments.** Tests: the test suite in CI on this change, 20,225 passed, 0 failed, 2 skipped of 20,227 across 114 containers (the run before it: 20,004 across 113). The analyzer check passed. The seat sweep against 8a1dde3 over 533,500 synthetic cases passed: 41,910 differ, 7,518 rows lower (-2,962,535.28 EUR across the synthetic cases) and 672 rows higher (+204,445.44 EUR). All 672 hold Office 365 E3 or Microsoft 365 E3 with Teams Phone: the Teams swap is held there and the move to Office 365 E1, which includes Teams, is booked instead. The sweep does not run the remediation plan, so tests/TeamsPhoneDependency.Tests.ps1 (222 tests) covers that. Not tried against a live tenant.
+
+- **Verified, the remaining assessments.** Tests: the test suite in CI on this part, before the forwarding change (the entry above) was merged in, 20,537 passed, 0 failed, 2 skipped of 20,539 across 114 containers (the run before it: 20,227 across 114). The analyzer check passed. The seat sweep against 05c07b1 over 546,244 synthetic cases passed: 56,944 differ; 25,124 rows lower (-13,085,003.52 EUR across the synthetic cases) and 328 rows higher (+19,899.36 EUR). On each of the 328, a card is held or withdrawn over the telephone service, and a later card then counts a change that leaves the account a license with Phone System. 144 are shared mailboxes with Microsoft 365 E5 with calling minutes and a duplicate license or add-on. 116 are Microsoft 365 E3 (no Teams) with Teams Phone, where the move to Office 365 E1 (no Teams) is counted instead of a frontline license. 64 are guests with Teams Shared Devices and Exchange Online Plan 1. 4 are accounts with recorded calls and an unused add-on or duplicate. The sweep does not run the remediation plan; tests/TeamsPhoneDependency.Tests.ps1 (549 tests) covers that. Not tried against a live tenant.
 
 ### v0.9.241 -- The Office E3 to E1 downgrade is booked only when stored OneDrive data is shown to fit; a licensed account without the license right to keep its mailbox or OneDrive data gets a warning; changes that would take away an account's only Exchange data loss prevention right are held back for review; the background-sync card counts SharePoint shares and page visits as activity, and two cards stand down beside a duplicate-license removal; the two premium DLP reviews say when a policy runs in simulation mode; the F3 to F1 downgrade is held where the mailbox may still be needed
 

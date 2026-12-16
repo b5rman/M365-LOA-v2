@@ -97,6 +97,8 @@ BeforeAll {
         $tenant.SkuData = $script:gdSkuData; $tenant.TenantFamily = 'Enterprise'
         $tenant.ComplianceData = @{ Loaded = $true; DlpPoliciesLoaded = $true; DlpReadState = 'Complete'; DlpPolicies = @() }
         $tenant.Lookups = @{ Activations = @{} }; $tenant.UserLicenseOffTokensMap = @{}
+        # Microsoft 365 E5 without a call log is held over its Phone System (finding 32). These seats test other rules, so that plan is off.
+        if ($Skus -contains 'SPE_E5') { $tenant.UserLicenseOffTokensMap = @{ ($ctx.UPN) = @{ 'SPE_E5' = [string[]]@('MCOEV') } }; $tenant.UserDisabledPlansMap = @{} }
         foreach ($tk in $tenantData.Keys) { $tenant[$tk] = Copy-GdValue -Value $tenantData[$tk] }
         foreach ($tok in $tenantTokens) { if (@($tenant.AvailableData) -notcontains $tok) { $tenant.AvailableData = @($tenant.AvailableData) + $tok } }
         foreach ($tk in $TenantOverride.Keys) { $tenant[$tk] = $TenantOverride[$tk] }

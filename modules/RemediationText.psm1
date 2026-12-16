@@ -161,7 +161,7 @@ $script:templates = @{
     COPILOT_WATCHLIST = @{
         Title = 'Review Copilot adoption'
         Lead = 'This adoption review includes no savings.'
-        Action = 'Discuss the use case with the user and offer training if appropriate. Otherwise consider reassigning the seat.'
+        Action = 'Establish which paid features the user needs. Consider training or reassignment only after resolving gaps in the usage evidence.'
         Verify = 'Check adoption again with the owner.'
     }
     UNASSIGNED_POOL = @{
@@ -601,7 +601,7 @@ $script:checkWording = @{
     'Manager confirmation per user' =
         'Ask each manager whether the account is still needed.'
     'Adoption/training decision per user' =
-        'Choose an adoption or training plan for each account.'
+        'Identify the work that depends on Copilot and any gaps in the usage evidence.'
     'Confirm account is not pre-provisioned for planned onboarding' =
         'Check whether the account is reserved for an upcoming start date.'
     'Check Power Platform / Copilot web usage manually (invisible to reports)' =
@@ -806,7 +806,7 @@ function Get-LoaRemediationText {
             'COPILOT_WATCHLIST' {
                 $lead = 'Existing Copilot spending is under review. Training or reassignment produces no direct saving in this package.'
                 if (!$question -or $question -ceq 'Train this user or reassign the Copilot seat?') {
-                    $question = 'Does the user have a suitable task for Copilot?'
+                    $question = 'Which tasks require the paid Copilot features?'
                 }
             }
             'DUPLICATE' {

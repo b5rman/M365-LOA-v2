@@ -162,7 +162,7 @@
         # this downgrade live -- see its docstring.
         # 2026-10-09 hold ruling: a removal that waits on a litigation hold (Metadata.HoldBlocked) is not a claim against this card -- its remedy keeps the Exchange plan and archive.
         if ((Test-DormancyRemovalPresent $priorResults -HoldSafe) -or
-            $priorResults.ContainsKey('NO_ACTIVITY') -or $priorResults.ContainsKey('BACKGROUND_SYNC') -or
+            (Test-LoaIdleCardPresent $priorResults) -or   # finding 31: one held over recent Copilot use does not count
             (Test-SharedMbxConversionClaimed $priorResults) -or
             $priorResults.ContainsKey('ONBOARDING_WATCH')) { return $null }
 

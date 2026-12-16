@@ -1096,6 +1096,8 @@ Describe 'M365-SummaryXLS.ps1 -- the audit-log evidence columns stay out of the 
             # Not audit-log evidence: the routing marker of audit finding 01 (column 123), hidden on the same rule.
             'Remediation Ineligible Tags'
         )
+        # Everything the customer must not see: those fifteen, which stand together, and column 126 (audit finding 31) at the end of the row.
+        $script:hiddenColumns = $script:auditColumns + 'Copilot Plan Evidence'
         function script:Get-ExpectedCustomerHeader([string]$Header) {
             switch ($Header) {
                 'Estimated Annual Savings (EUR)' { 'Potential Annual Savings (€)' }
@@ -1186,33 +1188,34 @@ Describe 'M365-SummaryXLS.ps1 -- the audit-log evidence columns stay out of the 
     It 'User Report has none of the fourteen and keeps every other column in its order' {
         $internal = Get-SheetHeaders -Path $script:internalFile -Sheet 'User Report'
         $customer = Get-SheetHeaders -Path $script:customerFile -Sheet 'User Report'
-        @($customer | Where-Object { $script:auditColumns -contains $_ }) | Should -BeNullOrEmpty
-        $customer.Count | Should -Be ($internal.Count - 15)
-        $customer | Should -Be @($internal | Where-Object { $script:auditColumns -notcontains $_ } | ForEach-Object { Get-ExpectedCustomerHeader $_ })
+        @($customer | Where-Object { $script:hiddenColumns -contains $_ }) | Should -BeNullOrEmpty
+        $internal[-1] | Should -BeExactly 'Copilot Plan Evidence' -Because 'non-vacuity: the internal workbook carries it'
+        $customer.Count | Should -Be ($internal.Count - 16)
+        $customer | Should -Be @($internal | Where-Object { $script:hiddenColumns -notcontains $_ } | ForEach-Object { Get-ExpectedCustomerHeader $_ })
     }
 
     It 'A category tab this script keeps (Dormant) has none of the fourteen and keeps every other column in its order' {
         $internal = Get-SheetHeaders -Path $script:internalFile -Sheet 'Dormant'
         $customer = Get-SheetHeaders -Path $script:customerFile -Sheet 'Dormant'
         $customer | Should -Not -BeNullOrEmpty
-        @($customer | Where-Object { $script:auditColumns -contains $_ }) | Should -BeNullOrEmpty
-        $customer | Should -Be @($internal | Where-Object { $script:auditColumns -notcontains $_ } | ForEach-Object { Get-ExpectedCustomerHeader $_ })
+        @($customer | Where-Object { $script:hiddenColumns -contains $_ }) | Should -BeNullOrEmpty
+        $customer | Should -Be @($internal | Where-Object { $script:hiddenColumns -notcontains $_ } | ForEach-Object { Get-ExpectedCustomerHeader $_ })
     }
 
     It 'A category tab this script rebuilds (Compliance Gap) has none of the fourteen and keeps every other column in its order' {
         $internal = Get-SheetHeaders -Path $script:internalFile -Sheet 'Compliance Gap'
         $customer = Get-SheetHeaders -Path $script:customerFile -Sheet 'Compliance Gap'
         $customer | Should -Not -BeNullOrEmpty
-        @($customer | Where-Object { $script:auditColumns -contains $_ }) | Should -BeNullOrEmpty
-        $customer | Should -Be @($internal | Where-Object { $script:auditColumns -notcontains $_ } | ForEach-Object { Get-ExpectedCustomerHeader $_ })
+        @($customer | Where-Object { $script:hiddenColumns -contains $_ }) | Should -BeNullOrEmpty
+        $customer | Should -Be @($internal | Where-Object { $script:hiddenColumns -notcontains $_ } | ForEach-Object { Get-ExpectedCustomerHeader $_ })
     }
 
     It 'A category tab this script does not manage (Guest Account Review) has none of the fourteen either' {
         $internal = Get-SheetHeaders -Path $script:internalFile -Sheet 'Guest Account Review'
         $customer = Get-SheetHeaders -Path $script:customerFile -Sheet 'Guest Account Review'
         $customer | Should -Not -BeNullOrEmpty
-        @($customer | Where-Object { $script:auditColumns -contains $_ }) | Should -BeNullOrEmpty
-        $customer | Should -Be @($internal | Where-Object { $script:auditColumns -notcontains $_ } | ForEach-Object { Get-ExpectedCustomerHeader $_ })
+        @($customer | Where-Object { $script:hiddenColumns -contains $_ }) | Should -BeNullOrEmpty
+        $customer | Should -Be @($internal | Where-Object { $script:hiddenColumns -notcontains $_ } | ForEach-Object { Get-ExpectedCustomerHeader $_ })
     }
 
     It 'Leaves the rows and the neighbouring columns intact on User Report and on the kept tab' {

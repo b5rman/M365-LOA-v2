@@ -123,7 +123,7 @@ Describe 'Synthetic assessment cases' {
         $grid = @(Invoke-AssessmentGrid)
         $grid.Count | Should -Be 306
         @($grid.CaseId | Sort-Object -Unique).Count | Should -Be 306
-        @($grid | Where-Object { @($_.Row.psobject.Properties).Count -ne 124 }).Count | Should -Be 0
+        @($grid | Where-Object { @($_.Row.psobject.Properties).Count -ne 126 }).Count | Should -Be 0
         $grid[0].Row.'Assigned Licenses' | Should -Be 'SPE_E3'
         $grid[7].Row.'Assigned Licenses' | Should -Be 'SPE_E3; MCOEV'
         $grid[0].Row.'License Friendly Names' | Should -BeExactly 'Microsoft 365 E3'

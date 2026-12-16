@@ -194,6 +194,9 @@
         $m365AppMeasured050 = $tenant -and $tenant.ContainsKey('AvailableData') -and
                               (@($tenant.AvailableData) -contains 'M365AppUsageData')
 
+        # What removing every license would do to a telephone service, and whether a telephone call was recorded (audit finding 32).
+        $phone050 = Get-LoaTeamsPhoneGate -Ctx $ctx -Tenant $tenant -PriorResults $priorResults -RemovedSkus @($ctx.SkuList)
+
         # Check for any workload activity
         if ($ctx.HasAnyActivity -or $hasHumanTeams050 -or $hasMailReads050 -or $hasAuditHumanUse050) {
             # -- Passive OneDrive Sync detection ("Ghost in the Machine") --
@@ -218,6 +221,9 @@
                 $ctx.EmailTotal -eq 0 -and $ctx.TeamsTotal -eq 0 -and $ctx.SPTotal -le 0 -and $spReading050 -ne 'Used' -and
                 -not $hasHumanTeams050 -and -not $hasMailReads050 -and -not $hasAuditHumanUse050 -and
                 -not $ctx.UsesDesktop -and -not $ctx.UsesWeb -and -not $ctx.UsesMobile)
+            # Audit finding 32 (owner, 2026-12-15): somebody who calls has not abandoned the device. The recorded call decides, not
+            # the gate's state: a standalone voice license with calls reads Held.
+            if ($isPassiveSyncOnly -and $phone050.CallsRecorded) { return $null }
             if ($isPassiveSyncOnly -and $ctx.AnnualCost -gt 0 -and $ctx.ActiveUser) {
                 # BF-133 (a): a Cloud PC on this seat makes the Cloud PC the story, and
                 # 150-CloudPcUtilization is the scenario that assesses it. 150 defers on the
@@ -352,9 +358,9 @@
                 # not a licence, and the convention puts them outside itself for that reason.
                 if ($rec.Savings -gt 0) { $rec.Metadata['FlaggedSkus'] = [string[]](Get-PaidSkuStack -Ctx $ctx -Tenant $tenant) }
                 # Audit finding 37: the license goes, so the mailbox keeps the Exchange DLP right unless it is retired.
-                $dlpGateBg050 = Get-LoaExchangeDlpRemovalGate -Ctx $ctx -Tenant $tenant -PriorResults $priorResults -RemovedSkus @($ctx.SkuList)
+                $dlpGateBg050 = Get-LoaRemovalGate -Ctx $ctx -Tenant $tenant -PriorResults $priorResults -RemovedSkus @($ctx.SkuList)
                 if ($dlpGateBg050.Blocked) {
-                    Set-LoaExchangeDlpRemovalHold -Rec $rec -Gate $dlpGateBg050 -RemovedSkus @($ctx.SkuList) `
+                    Set-LoaRemovalHold -Rec $rec -Gate $dlpGateBg050 -RemovedSkus @($ctx.SkuList) `
                         -Lead "OneDrive synced $(Get-LoaCountPhrase -Count $ctx.ODSynced -Singular 'file') in the background and no other activity was recorded.$spNote050 Review device status and whether the account is actively used." `
                         -Keep "$($hold050bg.Suffix)"
                 }
@@ -489,23 +495,12 @@
             }
         }
 
-        # Copilot caveat -- data-gated three-state treatment (T3).
-        # The v1 Copilot usage report (getMicrosoft365CopilotUsageUserDetail) this tool
-        # downloads and parses via Get-CopilotActiveApps ALREADY captures web-based Copilot
-        # Chat for licensed users: its 'Copilot Chat Last Activity Date' column spans Teams,
-        # Outlook, m365.cloud.microsoft/chat, Microsoft Edge and the Microsoft 365 Copilot
-        # app (verified against Microsoft Learn's report schema, 2026-07-21). The old blanket
-        # note asserting "web-based Copilot Chat activity is not captured in standard app
-        # usage reports" was therefore false. Instead of asserting an unmeasured surface,
-        # cross-check the Copilot data the audit already collected for this same user
-        # (mirroring 100-CopilotAdoption's CopilotData-token gate). Three states:
-        #   (a) measured AND active -> genuine activity evidence that qualifies the
-        #       zero-workload reading; keep the Review demotion.
-        #   (b) measured AND zero    -> the report covers every Copilot surface (incl. web
-        #       Copilot Chat), so a measured zero corroborates the finding; NO demotion --
-        #       the false web-chat rationale was the only reason the old note demoted.
-        #   (c) not measured (Copilot report failed to download this run) -> honest hedge,
-        #       Review retained.
+        # Copilot caveat: what the Copilot usage report says about this same user (T3, reworked by audit finding 31). It covers
+        # every Copilot surface of a licensed user, web Copilot Chat included, so a measured zero corroborates the finding.
+        # Recent use has no note here: Invoke-Scenarios holds the whole card on it (Helpers' Set-LoaCopilotUseHold).
+        #   measured, no use in the period -> corroborates; no demotion. An older date is named.
+        #   measured, no row for the user  -> said plainly; the booking is kept (06b is on hold).
+        #   not measured (the report failed to download this run) -> honest hedge, Review.
         $copilotNote = ""
         $copilotDemotes = $false
         # Leading comma forces the empty-array else-branch to stay a real array rather than
@@ -519,27 +514,22 @@
         } else { , @() }
         $hasCopilot = @($ctx.SkuList | Where-Object { $_ -in $copilotSkuSets }).Count -gt 0
         if ($hasCopilot) {
-            $copilotActiveApps050 = @(Get-CopilotActiveApps -CopilotUsage $ctx.CopilotUsage)
+            $copilotUse050 = Get-LoaCopilotUse -Usage $ctx.CopilotUsage
             # Same CopilotData-token gate 100-CopilotAdoption uses: absent when the volatile
             # Copilot report failed to download (ctx.CopilotUsage is then null and "no
             # activity" is unmeasured, not confirmed).
             $copilotMeasured050 = ($tenant -and $tenant.ContainsKey('AvailableData') -and @($tenant.AvailableData) -contains 'CopilotData')
-            # PR S3 (Task 3, the round-4 D8 residual): states (a) and (c) close with an
-            # action, so both take the $rightSize050Fired PARALLEL forms (the $storageWarning
-            # / $complianceNote idiom). State (b) closes with a FINDING ("consistent with the
-            # zero-activity reading") and names no action at all, so it has no removal verb
-            # to key and stays a single form on both paths -- deliberately, not by omission.
-            # Both removal forms are byte-identical to their pre-S3 selves (pinned tests).
-            if ($copilotActiveApps050.Count -gt 0) {
-                $copilotNote = if ($rightSize050Fired) {
-                    " Note: the Copilot usage report shows recent activity for this account (active in: $(($copilotActiveApps050 | Sort-Object) -join ', ')). Copilot use suggests the account is not fully inactive -- review the Copilot Adoption findings for this user before changing the license."
+            # PR S3 (Task 3, the round-4 D8 residual): the unmeasured state closes with an action, so it takes the
+            # $rightSize050Fired PARALLEL forms (the $storageWarning / $complianceNote idiom). The measured states name no
+            # action, so they stay a single form on both paths.
+            if ($copilotMeasured050) {
+                $copilotNote = if ($copilotUse050.State -eq 'NoRow') {
+                    " Note: the Copilot usage report has no row for this account, so it neither shows nor rules out Copilot use."
+                } elseif ($copilotUse050.LastOldDate) {
+                    " Note: the Copilot usage report shows no use in its period. $($copilotUse050.Sentence)"
                 } else {
-                    " Note: the Copilot usage report shows recent activity for this account (active in: $(($copilotActiveApps050 | Sort-Object) -join ', ')). Copilot use suggests the account is not fully inactive -- review the Copilot Adoption findings for this user before removing the license."
+                    " Note: Copilot usage was also measured for this account across all Copilot surfaces (including web Copilot Chat) and none was found, consistent with the zero-activity reading."
                 }
-                $copilotDemotes = $true
-            } elseif ($copilotMeasured050) {
-                $copilotNote = " Note: Copilot usage was also measured for this account across all Copilot surfaces (including web Copilot Chat) and none was found, consistent with the zero-activity reading."
-                $copilotDemotes = $false
             } else {
                 $copilotNote = if ($rightSize050Fired) {
                     " Note: user holds a Copilot license, but the Copilot usage report was not collected this run, so Copilot activity could not be measured -- verify Copilot usage before changing the license."
@@ -703,6 +693,7 @@
             } else {
                 "a Cloud PC is assigned to the account ($activityStr)"
             }
+            if ($phone050.CallsRecorded) { $noActEvidenceClause050 += " and $(Get-LoaCountPhrase -Count $phone050.CallCount -Singular 'telephone call was' -Plural 'telephone calls were') recorded" }
 
             # BF-132: $ctx.MonthlyCost is the sum of EVERY held SKU, so a held Cloud PC's own
             # price sat inside both right-size deltas below -- while the same sentence tells the
@@ -1304,13 +1295,28 @@
             # (the arms that book a delta rely on the NoActRightsizeSave hatch, which
             # OutputWriter reads only in the presence of a Tier-1 rec).
             $rec.Tier = if ($cpcSeatReleased050) { 2 } else { 1 }
+            # Audit finding 32: a move is judged on what it keeps. Where it would end the telephone service, a recorded call withdraws
+            # the whole finding, and otherwise the card is held below. A proven zero keeps the saving and asks to verify the number.
+            $phoneMove050 = if ($rec.Metadata['RightSizeTargetSku']) {
+                Get-LoaTeamsPhoneGate -Ctx $ctx -Tenant $tenant -PriorResults $priorResults -RemovedSkus @($noActBaseSku) -TargetSkus @($rec.Metadata['RightSizeTargetSku'])
+            } else { @{ State = 'None'; Blocked = $false; CallsRecorded = $false; Note = '' } }
+            if ($phoneMove050.Blocked -and $phoneMove050.CallsRecorded) { return $null }
+            $heldLead050 = if ($m365AppMeasured050) { "No M365 workload activity detected, but $noActEvidenceClause050." }
+                else { "No email, Teams, OneDrive or SharePoint activity was recorded, but $noActEvidenceClause050. Microsoft 365 app usage could not be measured this run." }
+            Add-LoaTeamsPhoneVerifyNote -Rec $rec -Gate $phoneMove050
+            if ($phoneMove050.Blocked -and $e3TargetSku -and $rec.Metadata['RightSizeTargetSku'] -eq $e3TargetSku) {
+                Set-LoaRemovalHold -Rec $rec -Gate (Join-LoaRemovalGate -Dlp @{ Blocked = $false; Note = '' } -Phone $phoneMove050) -RemovedSkus @($noActBaseSku) `
+                    -Proposal "A move to $e3TargetName" -Lead $heldLead050 -Keep "$storageWarning$powerPlatNote$copilotNote"
+                $rec.Metadata['NoActRightsizeSave'] = [decimal]0
+            }
             # Audit finding 37: Office 365 E1 carries no Exchange DLP right. The mailbox keeps operating, so this is a move.
             if ($e1TargetSku -and $rec.Metadata['RightSizeTargetSku'] -eq $e1TargetSku) {
-                $dlpGateE1050 = Get-LoaExchangeDlpMoveGate -Ctx $ctx -Tenant $tenant -PriorResults $priorResults -RemovedSkus @($noActBaseSku) -TargetSkus @($e1TargetSku)
-                if ($dlpGateE1050.Blocked -and $netSave -gt 0 -and $m365AppMeasured050) {
-                    Set-LoaExchangeDlpRemovalHold -Rec $rec -Gate $dlpGateE1050 -RemovedSkus @($noActBaseSku) -Proposal "A move to $e1TargetName" `
-                        -Lead "No M365 workload activity detected, but $noActEvidenceClause050." `
-                        -Keep "$holdUnverifiedNote$storageWarning$powerPlatNote$copilotNote"
+                $dlpGateE1050 = Get-LoaRemovalGate -Ctx $ctx -Tenant $tenant -PriorResults $priorResults -RemovedSkus @($noActBaseSku) -TargetSkus @($e1TargetSku)
+                # Over the telephone service every arm is rewritten: the ones that book nothing still name the replacement and an amount.
+                if ($dlpGateE1050.Phone.Blocked -or ($dlpGateE1050.Blocked -and $netSave -gt 0 -and $m365AppMeasured050)) {
+                    Set-LoaRemovalHold -Rec $rec -Gate $dlpGateE1050 -RemovedSkus @($noActBaseSku) -Proposal "A move to $e1TargetName" `
+                        -Lead $heldLead050 `
+                        -Keep "$(if ($e1Blocked -and $dlpGateE1050.Phone.Blocked) { " The move is also not viable as it stands: $($blockers -join '; ')." })$holdUnverifiedNote$storageWarning$powerPlatNote$copilotNote"
                     $rec.Metadata['NoActRightsizeSave'] = [decimal]0
                     $rec.Metadata.Remove('RightSizeTargetSku')
                 } elseif ($dlpGateE1050.Blocked) {
@@ -1347,6 +1353,7 @@
             # Savings are identical either way (both demote/keep). Adopting the helper's
             # order here removes a needless inconsistency between this scenario and
             # 030/040 for that unreachable-in-production case.
+            if ($phone050.CallsRecorded) { return $null }   # finding 32: a telephone call was recorded, so the account is not idle
             $hold050 = Get-HoldDisclosure -Ctx $ctx -Tenant $tenant
             # The confirmed-hold CAUTION text carries an extra scenario-specific fact the
             # helper's generic wording doesn't: this account stays ENABLED (not deleted),
@@ -1404,12 +1411,12 @@
                 # convention entirely (they carry the NoActRightsizeSave delta hatch).
                 if ($rec.Savings -gt 0) { $rec.Metadata['FlaggedSkus'] = [string[]](Get-PaidSkuStack -Ctx $ctx -Tenant $tenant) }
             }
-            # Audit finding 37, for the arm above that removes the license.
-            if ($rec.Savings -gt 0) {
-                $dlpGate050 = Get-LoaExchangeDlpRemovalGate -Ctx $ctx -Tenant $tenant -PriorResults $priorResults -RemovedSkus @($ctx.SkuList)
+            # Audit findings 37 and 32, for the arm above that removes the license; the second also where an arm only talks about removal.
+            if ($rec.Savings -gt 0 -or $phone050.Blocked) {
+                $dlpGate050 = Get-LoaRemovalGate -Ctx $ctx -Tenant $tenant -PriorResults $priorResults -RemovedSkus @($ctx.SkuList)
                 if ($dlpGate050.Blocked) {
-                    Set-LoaExchangeDlpRemovalHold -Rec $rec -Gate $dlpGate050 -RemovedSkus @($ctx.SkuList) `
-                        -Lead 'No M365 workload activity detected in report period.' -Keep "$storageWarning$powerPlatNote$copilotNote$holdWarning"
+                    Set-LoaRemovalHold -Rec $rec -Gate $dlpGate050 -RemovedSkus @($ctx.SkuList) `
+                        -Lead $(if ($m365AppMeasured050) { 'No M365 workload activity detected in report period.' } else { 'No email, Teams, OneDrive or SharePoint activity was recorded for this account, and Microsoft 365 app usage could not be measured this run.' }) -Keep "$storageWarning$powerPlatNote$copilotNote$holdWarning"
                 }
             }
             $results.Add($rec)
@@ -1425,7 +1432,8 @@
         # user's assessment. Firing this branch with its OWN hold-aware text -- regardless
         # of which sibling branch fired -- keeps the finding visible without repeating the
         # unsafe "convert + remove" advice under a confirmed hold.
-        if (($null -ne $ctx.MailboxSizeMB -and $ctx.MailboxSizeMB -gt 10240) -or ($null -ne $ctx.ODStorageMB -and $ctx.ODStorageMB -gt 51200)) {
+        # Audit finding 31: not beside recent Copilot use. The account is not idle, so its mailbox is not cold.
+        if (-not $phone050.CallsRecorded -and -not (Get-LoaCopilotUse -Usage $ctx.CopilotUsage).InUse -and (($null -ne $ctx.MailboxSizeMB -and $ctx.MailboxSizeMB -gt 10240) -or ($null -ne $ctx.ODStorageMB -and $ctx.ODStorageMB -gt 51200))) {
             $coldDetails = @()
             if ($null -ne $ctx.MailboxSizeMB -and $ctx.MailboxSizeMB -gt 10240) { $coldDetails += "Mailbox: $([math]::Round($ctx.MailboxSizeMB / 1024, 1)) GB" }
             if ($null -ne $ctx.ODStorageMB -and $ctx.ODStorageMB -gt 51200) { $coldDetails += "OneDrive: $([math]::Round($ctx.ODStorageMB / 1024, 1)) GB" }
@@ -1485,7 +1493,9 @@
                 # the licence clause moves, and on the right-size form it defers rather than
                 # restating the sibling's target (which varies by leg, and is stated once on
                 # the card that actually owns the figure).
-                $coldLicenceAdvice = if ($rightSize050Fired) {
+                $coldLicenceAdvice = if ($phone050.Blocked -and -not $rightSize050Fired) {
+                    "Migrating OneDrive content to a SharePoint Archive site may be worth considering. Removing the license is not proposed while this is open.$($phone050.Note)"
+                } elseif ($rightSize050Fired) {
                     "Consider converting the mailbox to Shared or Inactive and migrating OneDrive content to a SharePoint Archive site. The license itself is covered by this account's separate right-size assessment, which keeps a license in place."
                 } else {
                     "Consider converting the mailbox to Shared or Inactive, migrating OneDrive content to a SharePoint Archive site, and removing the license."

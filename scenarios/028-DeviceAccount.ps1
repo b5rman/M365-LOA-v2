@@ -75,6 +75,9 @@
                     $deviceFragment = " -- $($ctx.ManagedDeviceCount) $deviceWord, sync date unknown"
                 }
             }
+        } else {
+            # The card still holds (the license shape is measured), but it says nothing of devices it never read.
+            $deviceFragment = ' -- Intune device enrollment could not be checked this run'
         }
 
         # 2. Policy-scope phrase + advisory path-guidance (only when there's a scope to talk about)
@@ -129,6 +132,8 @@
             }
             # Active device-managed account with a recently-syncing device --
             # no extra action needed.
+        } else {
+            $actionFragment = ' Verify that a device is enrolled and in service before any change.'
         }
 
         $rec = [Recommendation]::new()

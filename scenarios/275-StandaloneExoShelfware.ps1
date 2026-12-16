@@ -268,6 +268,10 @@
             return $rec
         }
 
+        # Audit finding 29: a mailbox that forwards is proposed for removal only on measured zeros for sends, receives and reads: the
+        # counters above read a missing count as 0. 135 holds its conversion on a missing send or read count, which releases this card.
+        if ($ctx.ForwardingTarget -and -not (Get-LoaMailCountReading -Ctx $ctx).AllZero) { return $null }
+
         $dlpGate275 = if ($userExo -eq 'EXCHANGEENTERPRISE') {
             Get-LoaExchangeDlpGate -Ctx $ctx -Tenant $tenant -PriorResults $priorResults -RemovedSkus @($userExo)
         } else { @{ Blocked = $false; Note = '' } }

@@ -14,7 +14,8 @@
         if (Test-DisabledForRemoval $priorResults) { return $null }
         # Defer to 050-NoActivity (Priority 50): a user already flagged for FULL license
         # removal (zero workload activity) must not also get a partial Pro-removal rec.
-        if ($priorResults.ContainsKey('NO_ACTIVITY') -or $priorResults.ContainsKey('BACKGROUND_SYNC')) { return $null }
+        # Audit finding 31: a card 050 held over recent Copilot use is no reason to stand down; this saving reads licenses, not use.
+        if (Test-LoaIdleCardPresent $priorResults) { return $null }
         # A full-cost Tier-1 removal (030/040) already claims the whole AnnualCost, Pro's
         # euros included (review 2026-07 S5) -- see Test-FullCostRemovalClaimed's docstring.
         # 2026-10-09 hold ruling: a removal that waits on a litigation hold (Metadata.HoldBlocked) is not a claim against this card -- its remedy keeps the Exchange plan and archive.

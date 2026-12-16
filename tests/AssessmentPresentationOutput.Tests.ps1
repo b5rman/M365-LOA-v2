@@ -26,21 +26,26 @@ Describe 'Final account export' {
     It 'keeps C02 through C05 financials, field order and warnings in a CSV round trip' {
         $seats.Count | Should -Be 4
         $expected = @{
-            gMbxCaMdo=@(440.76d,'Power Platform','phone')
+            # Telephone safeguards defer guest replacement. The E1 change keeps phone service.
+            gMbxCaMdo=@(273.96d,'Office 365 E1','Defer the guest license replacement until phone coverage')
             nonGuestEmailOnly=@(371.64d,'E1','unknown')
             nonGuestSharedMbxHold=@(0,'hold','77.28')
             nonGuestDormantAdminHold=@(152.88d,'hold','22.92')
         }
         foreach ($seat in $seats) {
             $r=$seat.Row
-            @($r.PSObject.Properties).Count | Should -Be 124
+            @($r.PSObject.Properties).Count | Should -Be 126
+            if ($seat.Shape -eq 'gMbxCaMdo') {
+                $r.'Savings Breakdown' | Should -BeExactly 'E3_TO_E1=273.96'
+                $r.'Remediation Ineligible Tags' | Should -Match 'GUEST_REVIEW'
+            }
             $snapshot=ConvertTo-Json $r -Depth 4 -Compress
             $result=Add-LoaAssessmentPresentation -Context $seat.Context -Recommendations $seat.Recommendations -Row $r -ReportPeriod D90
             $result | Should -Be 'Reviewed'
             $r.'Estimated Annual Savings (EUR)' | Should -Be $expected[$seat.Shape][0]
             $r.'Assessment Summary' | Should -Match $expected[$seat.Shape][1]
             $r.'Assessment Summary' | Should -Match $expected[$seat.Shape][2]
-            @($r.PSObject.Properties).Count | Should -Be 126
+            @($r.PSObject.Properties).Count | Should -Be 128
             ($r | Select-Object -Property * -ExcludeProperty 'Assessment Summary','Assessment Details' | ConvertTo-Json -Depth 4 -Compress) | Should -BeExactly $snapshot
         }
         $export = Export-LicenseOptimizationCsv -Rows $seats.Row -OutputFolder $TestDrive

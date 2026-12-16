@@ -11,6 +11,42 @@ BeforeAll {
     }
 }
 Describe 'Account advice from measured evidence' {
+    It 'preserves the Copilot hold on <_> without offering a license change' -ForEach 'NO_ACTIVITY','DORMANT','FRONTLINE_BLOCKED','E3_TO_E1','NEVER_ACTIVATED' {
+        $params=New-WordingExample @{Tags=@($_,'COPILOT_ACTIVE');Context=@{};Facts=@{}}
+        $meta=$params.Recommendations[0].Metadata
+        $meta.RemediationIneligible=$true
+        if ($_ -eq 'NEVER_ACTIVATED') { $meta.Presentation.CopilotBlocked=$true } else { $meta.CopilotUseHeld=$true }
+        $result=New-LoaAssessmentPresentation @params
+        $result.Summary | Should -Match 'Defer .*Review Copilot use'
+        $result.Summary | Should -Not -Match 'may fit|no Copilot activity|annual estimate'
+        $result.Details | Should -Match 'preserve the access'
+    }
+    It 'distinguishes <state> evidence from zero usage' -ForEach @(
+        @{state='Uncertain'; expected='review period'}
+        @{state='Other'; expected='paid features'}
+        @{state='NoRow'; expected='no entry'}
+    ) {
+        $result=Show-Advisory COPILOT_WATCHLIST @{} @{COPILOT_WATCHLIST=@{Measured=$true;UsageState=$state}}
+        $result.Summary | Should -Match $expected
+        $result.Summary | Should -Not -Match 'training|no Copilot activity'
+    }
+    It 'holds back the mailbox conversion when forwarding coexists with mail activity' {
+        $p=New-WordingExample @{Tags=@('FORWARDING_MAILBOX');Context=@{EmailRead=1;ForwardingIsExternal=$true};Facts=@{}}
+        $p.Recommendations[0].Metadata.RemediationIneligible=$true
+        $result=New-LoaAssessmentPresentation @p
+        $result.Summary | Should -Match 'read activity'
+        $result.Summary | Should -Not -Match 'mail contact'
+    }
+    It 'does not assume deletion for an unverified mailbox type' {
+        $result=Show-Advisory UNLICENSED_DATA @{MailboxSizeMB=45} @{UNLICENSED_DATA=@{TypeUnknown=$true;Mail=$true}}
+        $result.Summary | Should -Match 'mailbox type is unknown'
+        $result.Summary | Should -Not -Match 'permanent deletion'
+    }
+    It 'keeps unmeasured checks visible' {
+        (Show-Advisory SPO_PLAN_MISMATCH @{} @{} @{Apps=$false}).Summary | Should -Match 'Desktop app use could not'
+        (Show-Advisory DEVICE_ACCOUNT @{} @{} @{Devices=$false}).Summary | Should -Match 'could not verify Intune'
+        (Show-Advisory NEVER_ACTIVATED @{} @{NEVER_ACTIVATED=@{Unchecked=@('Conditional Access policies')}}).Summary | Should -Match 'could not verify Conditional Access'
+    }
     It 'supports every displayed finding on its own and keeps all details alongside another finding' {
         $keys = (Get-LoaTagDisplay).DisplayMap.Keys
         $keys.Count | Should -BeGreaterThan 130

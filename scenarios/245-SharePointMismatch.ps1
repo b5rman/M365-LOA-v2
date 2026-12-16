@@ -43,6 +43,11 @@
         $pstnEvidence245 = Test-HasPstnEvidence -Ctx $ctx -Tenant $tenant
         if ($pstnEvidence245.Authoritative -and $pstnEvidence245.HasUsage) { return $null }  # Confirmed active PSTN calling
         if ($ctx.UsesDesktop) { return $null }                 # Desktop app activations (E3+ feature)
+        # Without the apps usage report that line cannot fire for anyone, so the card says the question is open. The report, not
+        # this user's row: no row in a report that loaded is a measured zero.
+        $desktopOpenNote = if (@($tenant.AvailableData) -notcontains 'M365AppUsageData') {
+            " Desktop Office app use could not be checked this run, so it is not known whether this user needs the suite for the desktop apps."
+        } else { "" }
 
         # Resolve the friendly name of the assigned SKU that actually carries SharePoint
         # Plan 2 (data-driven via SuiteIncludes, not a hardcoded partnumber list) so the
@@ -54,7 +59,7 @@
         $skuName = Resolve-SkuFriendlyName $spPlan2Sku
         $rpDays = if ($tenant -and $tenant.ContainsKey('ReportPeriod')) { $tenant.ReportPeriod -replace '\D','' } else { '90' }
         $rec = [Recommendation]::new()
-        $rec.Text = "Holds $skuName which includes SharePoint Plan 2, but shows zero SharePoint activity (no files viewed, edited, or shared) in the last $rpDays days. If SharePoint collaboration is not part of this user's workflow, a license with fewer collaboration features may be more cost-effective -- this observation may support a broader right-sizing review."
+        $rec.Text = "Holds $skuName which includes SharePoint Plan 2, but shows zero SharePoint activity (no files viewed, edited, or shared) in the last $rpDays days. If SharePoint collaboration is not part of this user's workflow, a license with fewer collaboration features may be more cost-effective -- this observation may support a broader right-sizing review.$desktopOpenNote"
         $rec.Savings = 0; $rec.Confidence = 'Review'; $rec.Tier = 2
         return $rec
     }

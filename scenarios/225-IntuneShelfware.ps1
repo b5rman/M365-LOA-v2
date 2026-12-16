@@ -20,11 +20,11 @@
         # Get-IntuneStandaloneSkus (single source of truth shared with 227-
         # IntuneEnrollmentGap.ps1 -- was an inline literal with a "keep in sync" comment
         # on each side, which is exactly the drift that caused verified finding #17).
-        # INTUNE_A_D is the per-device license -- still shelfware when the device count is 0.
+        # INTUNE_A_D and INTUNE_A_D_GOV are the per-device licenses -- still shelfware when the device count is 0.
         $intuneStandaloneSkus = Get-IntuneStandaloneSkus
         $matchedIntuneSkus = @($ctx.SkuList | Where-Object { $_ -in $intuneStandaloneSkus })
         if ($matchedIntuneSkus.Count -eq 0) { return $null }
-        $hasDeviceLicenseOnly = ($matchedIntuneSkus.Count -eq 1 -and $matchedIntuneSkus[0] -eq 'INTUNE_A_D')
+        $hasDeviceLicenseOnly = @($matchedIntuneSkus | Where-Object { $_ -notin @('INTUNE_A_D', 'INTUNE_A_D_GOV') }).Count -eq 0
         # EMS / EMS E5 are SUITES -- Intune is only ONE of several workloads. Distinguish them
         # from the standalone per-user Intune license so the "remove the license" advice does not
         # read as dropping only Intune when it would actually strip the suite's identity and
@@ -32,14 +32,20 @@
         # and Defender for Cloud Apps).
         $matchedEmsSuite = @($matchedIntuneSkus | Where-Object { $_ -in @('EMS','EMSPREMIUM') })
 
-        # Require Intune capability to be present (INTUNE_A_D may not register IntunePlan1, so
-        # admit it explicitly so device-license shelfware is still flagged).
+        # Holding one of these licenses is the whole condition. Capabilities['IntunePlan1'] must not gate the card: of these licenses
+        # the catalogue gives it to EMS and EMS E5 only, so beside a suite without Intune no standalone per-user Intune license ever got the card.
+        # It decides the priority instead. Where the card is new it takes 282, the informational band after 281-OverlappingLicense
+        # (110-ComplianceGaps and 150-CloudPcUtilization do the same): it books nothing, so it must not take the row's category and
+        # tier, and with them the line the summary counts the money on, from a later card that books a saving.
         $hasIntuneCap = ($ctx.Capabilities -and $ctx.Capabilities['IntunePlan1'] -eq $true)
-        if (-not $hasIntuneCap -and -not $hasDeviceLicenseOnly) { return $null }
+        $isPerDeviceAlone = ($matchedIntuneSkus.Count -eq 1 -and $matchedIntuneSkus[0] -eq 'INTUNE_A_D')
+        $cardPriority = if ($hasIntuneCap -or $isPerDeviceAlone) { 225 } else { 282 }
 
         $results = [System.Collections.Generic.List[Recommendation]]::new()
         $managedDevicesLoaded = if ($tenant.ContainsKey('ManagedDevicesLoaded')) { $tenant.ManagedDevicesLoaded } else { $false }
         $userManagedDevices = $ctx.ManagedDeviceCount
+        # "100% web-only" below is a zero in two reports. One that did not load reads as a zero too, so both must have loaded.
+        $appReportsLoaded = @($tenant.AvailableData) -contains 'M365AppUsageData' -and @($tenant.AvailableData) -contains 'TeamsDeviceData'
 
         if ($managedDevicesLoaded -and $userManagedDevices -eq 0) {
             # Tier 1: zero enrolled devices - standalone Intune/EMS is pure shelfware
@@ -275,7 +281,7 @@
             # not overwritten.
             if ($matchedEmsSuite.Count -gt 0) { $rec.Confidence = 'Review' }
             $results.Add($rec)
-        } elseif ($managedDevicesLoaded -and $userManagedDevices -gt 0 -and -not $hasDeviceLicenseOnly -and -not $ctx.UsesDesktop -and -not $ctx.UsesMobile -and -not $ctx.TeamsUsesDesktop -and -not $ctx.TeamsUsesMobile -and ($ctx.UsesWeb -or $ctx.TeamsUsesWeb)) {
+        } elseif ($appReportsLoaded -and $managedDevicesLoaded -and $userManagedDevices -gt 0 -and -not $hasDeviceLicenseOnly -and -not $ctx.UsesDesktop -and -not $ctx.UsesMobile -and -not $ctx.TeamsUsesDesktop -and -not $ctx.TeamsUsesMobile -and ($ctx.UsesWeb -or $ctx.TeamsUsesWeb)) {
             # Tier 2: devices ARE enrolled (verified via ManagedDevicesLoaded), but user never
             # touches desktop/mobile apps -- Intune's device/app management capability is unutilized.
             # Requires managedDevicesLoaded=true so we never assert "unutilized" on unverifiable data
@@ -299,6 +305,7 @@
         }
 
         if ($results.Count -eq 0) { return $null }
+        foreach ($rec in $results) { $rec.Priority = $cardPriority }
         return $results.ToArray()
     }
 }

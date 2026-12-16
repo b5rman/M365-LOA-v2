@@ -1,6 +1,7 @@
 # 100-CopilotAdoption.ps1 - Copilot 3-tier adoption pipeline
 # Source: M365-LOA.ps1 lines 4996-5110
-# 3-tier pipeline: PREREQUISITE MISSING -> RECLAIM (no workload) -> WATCHLIST (active workloads) -> ACTIVE
+# 3-tier pipeline: PREREQUISITE MISSING -> RECLAIM (no Copilot use, no workload) -> WATCHLIST (active workloads, or Copilot use that
+# does not establish the paid features) -> ACTIVE (use in an app, work Chat, or a verified prompt in the audit log)
 # Also handles: Security Copilot, Copilot Studio, Teams Premium + Copilot overlap
 @{
     Tag = 'COPILOT'; Category = 'Copilot Adoption'; Tier = 2; Confidence = 'Medium'; Priority = 100
@@ -237,12 +238,14 @@
                 # never had.
                 $copilotActiveApps = [System.Collections.Generic.List[string]]::new()
                 @(Get-CopilotActiveApps -CopilotUsage $copilotRow) | ForEach-Object { $copilotActiveApps.Add($_) }
+                # Audit finding 31: what the whole row says about use in its own period, beyond the eight app columns above.
+                $copilotUse = Get-LoaCopilotUse -Usage $copilotRow
                 # Audit-log PR 3 (spec 6.4, owner decision 2026-10-18): THE veto. A holder the usage report shows idle but the Purview audit log shows PROMPTING is active.
                 # Helpers' Test-AuditLogCopilotPromptVerified is $true only for a verified prompt on a loaded collection whose copilot family is confirmed (strict D1): a Copilot
                 # interaction without a verified prompt, an agent interaction, an agent authoring event and an other-identity record are no proof of Copilot use, so they never
                 # make a holder active. The veto can only withdraw the reclaim below (or the card an idle holder would otherwise get), so it moves money down and never up.
                 $copilotPromptVerified100 = Test-AuditLogCopilotPromptVerified -Ctx $ctx -Tenant $tenant
-                $copilotActive = $copilotActiveApps.Count -gt 0 -or $copilotPromptVerified100
+                $copilotActive = $copilotUse.State -eq 'Qualifying' -or $copilotPromptVerified100
 
                 # Workload readiness: is this user actively using M365 base apps?
                 # BF-048: HasAnyActivity excludes TeamsMeetingsOrganized (not one of TeamsTotal's
@@ -273,7 +276,7 @@
 
                 # Was Copilot usage actually measured this run? The Copilot report can
                 # fail to download (CopilotData token withheld by Get-AvailableDataTokens); when
-                # it does, $copilotRow is null, so the usage report adds no app to $copilotActive
+                # it does, $copilotRow is null, so the usage report adds nothing to $copilotActive
                 # (only the audit-log veto above can still make it true) and its silence is
                 # indistinguishable from genuine non-use. The RECLAIM branch must not assert
                 # confirmed-zero usage and book full savings on unmeasured data. (audit #8)
@@ -330,14 +333,14 @@
                     # OutputWriter's 'Copilot Active Apps' CSV column has its own call).
                     $ctx.CopilotActiveApps = ($copilotActiveApps | Sort-Object) -join ", "
                     # rec.Text carries recency per app (the per-app last-activity dates were
-                    # previously fetched but discarded) -- most recent first, unparseable
-                    # dates render as bare app names last (no fabricated "today").
+                    # previously fetched but discarded) -- most recent first.
                     $recencyDetail = @(Get-CopilotActiveApps -CopilotUsage $copilotRow -WithRecency)
-                    $annotated = ($recencyDetail | Sort-Object -Stable { if ($null -eq $_.DaysAgo) { [int]::MaxValue } else { $_.DaysAgo } } | ForEach-Object {
-                        if ($null -eq $_.DaysAgo) { $_.App }
-                        elseif ($_.DaysAgo -eq 0)  { "$($_.App) (today)" }
+                    $annotated = ($recencyDetail | Sort-Object -Stable DaysAgo | ForEach-Object {
+                        if ($_.DaysAgo -eq 0)      { "$($_.App) (today)" }
                         else                       { "$($_.App) ($($_.DaysAgo)d ago)" }
                     }) -join ", "
+                    if (-not $annotated) { $annotated = $copilotUse.Detail }   # no app column carries it: work Chat, or a column that came twice
+                    elseif ($copilotUse.Detail -match 'work Chat' -and 'Chat' -notin $copilotActiveApps) { $annotated += ', work Chat' }
                     # Audit-log PR 3 (spec 6.4): when the log shows Copilot interactions the card says how much it saw -- the intensity sentence ("The audit log shows N Copilot
                     # interactions on M days observed in the last 90 days, K with accessed resources, P prompts.") and, where the log carries a host list, the host sentence ("Most used
                     # in Teams (12), Word (3) and Chat (2), with 2 other hosts."), each a sentence of its own (the page turns every sentence into a bullet and a semicolon into a comma) and
@@ -347,19 +350,19 @@
                     $copilotAuditSplice100 = if ($copilotAuditText100) { " $copilotAuditText100" } else { '' }
                     $rec = [Recommendation]::new()
                     $rec.Tag = 'COPILOT_ACTIVE'; $rec.Category = 'Copilot Active'
-                    if ($copilotActiveApps.Count -gt 0) {
+                    if ($copilotUse.State -eq 'Qualifying') {
                         $rec.Text = "$copilotVariant license assigned, active in: $annotated. Monitor adoption depth for ROI.$copilotAuditSplice100$copilotMailboxNote"
                     } else {
                         # The veto ALONE made this holder active (the usage report shows no app). The lead says what the usage report said, and follows $copilotMeasured the way the
                         # reclaim and watchlist arms do (review finding R2): a report that was downloaded and is silent says so; a report that never downloaded says THAT, in the
                         # literal M365-Heatmap.ps1 matches ('Copilot usage report was unavailable', which it already reads off the unmeasured reclaim and watchlist arms), so the
                         # dashboard's measured flag stays consistent on such a run. $ctx.CopilotActiveApps stays '' above: that CSV column reports the usage report, not the log.
-                        $copilotUsageLead100 = if ($copilotMeasured) { 'The usage report showed no Copilot activity.' } else { 'The Copilot usage report was unavailable this run.' }
+                        $copilotUsageLead100 = if ($copilotUse.InUse) { $copilotUse.Sentence } elseif ($copilotMeasured) { 'The usage report showed no Copilot activity.' } else { 'The Copilot usage report was unavailable this run.' }
                         $rec.Text = "$copilotVariant license assigned. $copilotUsageLead100$copilotAuditSplice100 Monitor adoption depth for ROI.$copilotMailboxNote"
                     }
                     $rec.Savings = 0; $rec.Confidence = 'High'; $rec.Tier = 2
                     $results.Add($rec)
-                } elseif (-not $workloadReady) {
+                } elseif (-not $workloadReady -and -not $copilotUse.InUse) {
                     # RECLAIM - zero Copilot AND zero workload activity. Money-bearing (both its
                     # measured and unmeasured-usage forms are the same reclaim advice) -- deferred when a
                     # full-cost removal already claimed this account (see $deferMoneyToRemoval above). The
@@ -377,7 +380,9 @@
                     if (-not $deferMoneyToRemoval) {
                         $rec = [Recommendation]::new()
                         $rec.Tag = 'COPILOT_RECLAIM'; $rec.Category = 'Copilot Reclaim'
-                        if ($tenant -and $tenant['IncludeAssessmentText']) { $rec.Metadata.Presentation = @{ Measured=$copilotMeasured; Onboarding=$onboardingWatch } }
+                        # Audit finding 31: an older date, or no row in a loaded report, is said on the card. The booking stays.
+                        $cpReportNote = if ($copilotMeasured -and $copilotUse.Sentence) { " $($copilotUse.Sentence)" } else { '' }
+                        if ($tenant -and $tenant['IncludeAssessmentText']) { $rec.Metadata.Presentation = @{ Measured=$copilotMeasured; Onboarding=$onboardingWatch; UsageState=$copilotUse.State; LastOldDate=$copilotUse.LastOldDate } }
                         if ($onboardingWatch) {
                             # BF-012: the finding stays VISIBLE (the add-on and its cost are
                             # still named, so the at-risk spend is not lost from the
@@ -389,7 +394,8 @@
                             $rec.Text = "$copilotVariant $cpPriceTagYr is assigned and no Copilot or M365 workload activity has been recorded yet.$cpUnpricedNote$onboardingWatchNote"
                             $rec.Savings = 0; $rec.Confidence = 'Review'; $rec.Tier = 2
                         } elseif ($copilotMeasured) {
-                            $rec.Text = "$copilotVariant $cpPriceTag assigned but zero Copilot activity AND zero M365 workload activity. User shows no readiness for AI-assisted productivity. Reallocating to a more active user may be worth considering.$cpReclaimTail"
+                            $cpLead = if ($copilotUse.LastOldDate) { 'assigned but no Copilot activity and no M365 workload activity in the report period.' } else { 'assigned but zero Copilot activity AND zero M365 workload activity. User shows no readiness for AI-assisted productivity.' }
+                            $rec.Text = "$copilotVariant $cpPriceTag $cpLead Reallocating to a more active user may be worth considering.$cpReportNote$cpReclaimTail"
                             $rec.Savings = if ($copilotPriced) { $copilotAnnual } else { 0 }; $rec.Confidence = if ($copilotPriced) { 'High' } else { 'Review' }; $rec.Tier = 2
                             # BF-146 producer stamp (batch-B class (b)). $copilotSku is the ONE
                             # Copilot seat this scenario prices (:92-96, priced-preferred
@@ -409,7 +415,8 @@
                     }
                 } else {
                     # WATCHLIST - Copilot adoption to review: active workloads, and either no Copilot activity in the usage report (a training candidate), usage that
-                    # could not be measured (verify first), or Copilot use only the audit log shows (the evidence sentences below).
+                    # could not be measured (verify first), or Copilot use only the audit log shows (the evidence sentences below). Also any account, idle or not, whose usage
+                    # report shows use that does not establish the paid features, or that cannot be placed in the report period (audit finding 31).
                     $wlParts = [System.Collections.Generic.List[string]]::new()
                     if ($ctx.EmailTotal -gt 0) { [void]$wlParts.Add("$(Get-LoaCountPhrase -Count $ctx.EmailTotal -Singular 'email' -Plural 'emails')") }
                     # BF-145: same second half as BF-048 below -- routing the reader here is
@@ -450,11 +457,12 @@
                         if ($copilotUse100.State -eq 'Positive') { $wlAuditText100 += ' None of the Copilot interactions is a verified prompt.' }
                         if (Test-AuditLogFirstPartyAgentUse -Ctx $ctx -Tenant $tenant) { $wlAuditText100 += ' The interactions with Microsoft first-party agents show activity, but do not establish use of the paid Microsoft 365 Copilot license.' }
                     }
-                    $wlLead100 = "assigned, and the user is active in M365 workloads$wlDetail. No Copilot activity recorded in the usage report."
+                    $wlNoUse100 = if ($copilotUse.LastOldDate) { "No Copilot activity recorded in the report period. $($copilotUse.Sentence)" } else { 'No Copilot activity recorded in the usage report.' }
+                    $wlLead100 = "assigned, and the user is active in M365 workloads$wlDetail. $wlNoUse100"
 
                     $rec = [Recommendation]::new()
                     $rec.Tag = 'COPILOT_WATCHLIST'; $rec.Category = 'Copilot At Risk'
-                    if ($tenant -and $tenant['IncludeAssessmentText']) { $rec.Metadata.Presentation = @{ Measured=$copilotMeasured; AuditUse=($copilotUse100.State -eq 'Positive'); AnnualCost=$(if ($copilotPriced) { $copilotAnnual }) } }
+                    if ($tenant -and $tenant['IncludeAssessmentText']) { $rec.Metadata.Presentation = @{ Measured=$copilotMeasured; UsageState=$copilotUse.State; LastOldDate=$copilotUse.LastOldDate; AuditUse=($copilotUse100.State -eq 'Positive'); AnnualCost=$(if ($copilotPriced) { $copilotAnnual }) } }
                     # RC2 (finding #34): mirrors the RECLAIM branch's own $copilotMeasured
                     # check above -- when the Copilot report failed to download, "no Copilot
                     # activity" is unmeasured, not confirmed, so a genuinely active
@@ -462,7 +470,15 @@
                     # The unmeasured notice below keeps the parenthesis "(the Copilot usage report was unavailable)" byte for byte: M365-Heatmap.ps1's
                     # availability flag ($copilotUsageMeasured) matches the phrase "Copilot usage report was unavailable" on the cards of a run, so the
                     # dashboard still reads such a run as unmeasured (plan finding T1).
-                    if ($copilotMeasured) {
+                    if ($copilotUse.InUse) {
+                        # Audit finding 31: use that does not establish the paid features, or that cannot be placed in the period. The
+                        # license is protected and nothing is booked, whatever the workloads show. No training advice and no at-risk
+                        # figure: this person uses Copilot, or may.
+                        $wlUseNote100 = if ($copilotUse.State -eq 'Other') { ' This does not show whether the paid Copilot features are used.' } else { '' }
+                        $rec.Text = "$copilotVariant $cpPriceTag assigned. $($copilotUse.Sentence)$wlUseNote100$wlAuditText100 Confirm how the account uses Copilot before any decision on the license.$copilotMailboxNote"
+                        $rec.Confidence = 'Review'
+                        $rec.Metadata['RemediationIneligible'] = $true
+                    } elseif ($copilotMeasured) {
                         $rec.Text = "$copilotVariant $cpPriceTag $wlLead100$wlAuditText100 Candidate for enablement/training before reclaiming.$cpAtRiskTail$copilotMailboxNote"
                         $rec.Confidence = 'Medium'
                     } else {
@@ -632,7 +648,19 @@
         if ($hasCopilotStudio -and -not ($hasCopilotProd -or $hasCopilotBusiness)) {
             $rec = [Recommendation]::new()
             $rec.Tag = 'COPILOT_STUDIO'; $rec.Category = 'Copilot Adoption'
-            if ($ctx.LastSignIn -eq "") {
+            # A failed sign-in collection leaves LastSignIn empty for every account, so "no sign-in" needs the data to be loaded.
+            # It also needs no other sign of use: an account behind a service signs in non-interactively only.
+            $studioSeen = @(
+                if ($ctx.LastNonInteractiveSignIn) { "a non-interactive sign-in on $($ctx.LastNonInteractiveSignIn)" }
+                if ($ctx.HasAnyActivity) { 'workload activity' }
+            ) -join ' and '
+            if (-not $ctx.SignInDataLoaded) {
+                $rec.Text = "Copilot Studio license assigned. Sign-in data was not available this run, so whether the license is used could not be checked. Studio is an admin/developer tool for building chatbots; productivity metrics do not apply. Monitor via Teams admin center."
+                $rec.Confidence = 'Review'
+            } elseif ($ctx.LastSignIn -eq "" -and $studioSeen) {
+                $rec.Text = "Copilot Studio license assigned. No interactive sign-in is on record, but the audit recorded $studioSeen. Review whether the license is actively used."
+                $rec.Confidence = 'Review'
+            } elseif ($ctx.LastSignIn -eq "") {
                 $rec.Text = "Copilot Studio license assigned but no sign-in activity detected. Review whether the license is actively used, or consider reallocating."
                 $rec.Confidence = 'Medium'
             } else {
