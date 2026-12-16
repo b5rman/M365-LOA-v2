@@ -1,12 +1,18 @@
 name: Seat Sweep
 
-# The differential seat sweep (tools/Invoke-SeatSweep.ps1) on every pull request that touches what it reads (the
+# The differential seat sweep (tools/Invoke-SeatSweep.ps1) for every pull request that touches what it reads (the
 # paths below): the pull request's tree against its base branch, over the whole grid. The check fails on what must be fixed before the
 # merge -- an invariant failure, a new licence over-claim, a card newly naming a licence the seat does not hold -- and
 # annotates what must be fixed or explained in the pull request (review items, advisories, new shared claims, rows
 # moved); tools/Invoke-SeatSweepGate.ps1 applies those rules (Get-SeatSweepGate in tools/SeatSweep.Compare.psm1).
 # The text is written for whoever implements the pull request, a coding session included: the errors and warnings
 # are its to fix, and the log ends with the command that reproduces the sweep.
+#
+# The sweep runs ON DEMAND (tools/SeatSweep.Ci.ps1). The run a push starts sweeps nothing: it restates the stored
+# verdict when no file the sweep reads has changed on either side, and otherwise FAILS as "not swept". Once the review
+# is done, re-running that job (gh run rerun <run-id> --failed) sweeps. A push that lands while a sweep is running
+# queues behind it, so a push that changed nothing swept turns green on its own when that sweep ends. A stored PASS is
+# restated, not re-swept, for a week; to force a fresh sweep, delete the runner's tool-cache folder seat-sweep-store.
 on:
   # No base-branch filter, as in pester.yml: a stacked pull request targets the branch below it, and is swept against it.
   pull_request:
@@ -34,11 +40,9 @@ on:
 permissions:
   contents: read
 
-# One sweep per pull request: a newer push cancels the sweep still running for it, so a superseded push does not hold
-# a runner for the length of a sweep.
-concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+# No concurrency group, on purpose: a newer push must not cancel a sweep, whose verdict it may well reuse. The one
+# seat-sweep runner takes the jobs in turn. A sweep made obsolete by a later change to the swept files is cancelled by
+# hand.
 
 jobs:
   sweep:
@@ -73,6 +77,7 @@ jobs:
           LOA_BASE_REF: ${{ github.base_ref }}
           LOA_SHA: ${{ github.sha }}
           LOA_PR_NUMBER: ${{ github.event.pull_request.number }}
+          LOA_RUN_ATTEMPT: ${{ github.run_attempt }}
         run: |
           $ErrorActionPreference = 'Stop'
           $out = Join-Path $env:RUNNER_TEMP 'seat-sweep'
@@ -83,16 +88,17 @@ jobs:
           }
           $baseline = $parents[0]
           $workers = [Math]::Max(1, [Math]::Floor(([Environment]::ProcessorCount - 1) / 2))
-          Write-Host "Sweeping PR #$env:LOA_PR_NUMBER (merge $env:LOA_SHA) against $env:LOA_BASE_REF at $baseline with $workers worker(s) per tree on $([Environment]::ProcessorCount) logical processors"
-          # The sweep exits 0 on PASS, 2 on FAIL (the report is written first) and 1 when it could not run. The gate step
-          # below reads the report and decides the check, so a FAIL does not stop this step's job here.
-          ./tools/Invoke-SeatSweep.ps1 -BaselineRef $baseline -BaselineLabel "$env:LOA_BASE_REF@$($baseline.Substring(0, 7))" -CandidateLabel "PR #$env:LOA_PR_NUMBER" `
-              -OutputDirectory $out -WorkersPerTree $workers -TimeoutSeconds 7200
-          Write-Host "Invoke-SeatSweep exited $LASTEXITCODE"
-          exit 0
+          Write-Host "PR #$env:LOA_PR_NUMBER (merge $env:LOA_SHA) against $env:LOA_BASE_REF at $baseline, $workers worker(s) per tree on $([Environment]::ProcessorCount) logical processors, attempt $env:LOA_RUN_ATTEMPT"
+          # 0 with a report (reused, or swept: a FAIL verdict too, which the gate step below judges); 1 when there is
+          # none -- not asked for yet, or the sweep could not run. The store stays on this runner between jobs.
+          ./tools/SeatSweep.Ci.ps1 -Baseline $baseline -Candidate $env:LOA_SHA -RunAttempt $env:LOA_RUN_ATTEMPT `
+              -BaselineLabel "$env:LOA_BASE_REF@$($baseline.Substring(0, 7))" -CandidateLabel "PR #$env:LOA_PR_NUMBER" `
+              -StoreDirectory (Join-Path $env:RUNNER_TOOL_CACHE 'seat-sweep-store') -OutputDirectory $out -WorkersPerTree $workers -TimeoutSeconds 7200
+          exit $LASTEXITCODE
 
+      # Skipped only when no sweep was asked for. Any other way to get here without a report fails in the gate.
       - name: Hold the pull request to the sweep
-        if: always() && steps.sweep.conclusion != 'skipped'
+        if: always() && steps.sweep.conclusion != 'skipped' && steps.sweep.outputs.state != 'not-requested'
         shell: pwsh
         env:
           LOA_BASE_REF: ${{ github.base_ref }}
@@ -103,7 +109,7 @@ jobs:
 
       # The full report below the gate in the job summary; GitHub refuses a step summary above 1 MiB, so a longer one is cut.
       - name: Add the report to the job summary
-        if: always() && steps.sweep.conclusion != 'skipped'
+        if: always() && steps.sweep.conclusion != 'skipped' && steps.sweep.outputs.state != 'not-requested'
         shell: pwsh
         run: |
           $md = Join-Path (Join-Path $env:RUNNER_TEMP 'seat-sweep') 'seat-sweep.md'
@@ -114,7 +120,7 @@ jobs:
 
       # The report and the logs. The two runs (run-*.json, several hundred MB each on the whole grid) stay on the runner.
       - name: Upload the sweep report
-        if: always() && steps.sweep.conclusion != 'skipped'
+        if: always() && steps.sweep.conclusion != 'skipped' && steps.sweep.outputs.state != 'not-requested'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: seat-sweep

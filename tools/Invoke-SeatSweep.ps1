@@ -39,6 +39,10 @@
 .PARAMETER BaselineRef
     Instead of a path: a git ref of the candidate repository (master, a tag, a SHA), exported
     with `git archive` into the output directory and swept from there.
+.PARAMETER BaselineRunPath
+    A run JSON of the baseline tree from an earlier sweep: the baseline is then read from it and no baseline worker
+    starts. The CALLER vouches that it is the same grid, the same sweep code and the same swept files, made the same
+    day (tools/SeatSweep.Ci.ps1 keys its store on exactly that).
 .PARAMETER CandidatePath
     The candidate tree. Defaults to the repository this script lives in.
 .PARAMETER GridPath
@@ -89,6 +93,7 @@ param(
     [Parameter(Mandatory, ParameterSetName = 'Path')][string]$BaselinePath,
     [Parameter(Mandatory, ParameterSetName = 'Ref')][string]$BaselineRef,
     [string]$CandidatePath = (Split-Path -Parent $PSScriptRoot),
+    [string]$BaselineRunPath,
     [string]$GridPath = (Join-Path $PSScriptRoot 'SeatSweep.Grid.psd1'),
     [string]$OutputDirectory,
     [string]$BaselineLabel,
@@ -157,6 +162,7 @@ if ($PSCmdlet.ParameterSetName -eq 'Ref') {
     if (-not $BaselineLabel) { $BaselineLabel = Split-Path -Leaf $baselineRoot }
 }
 Test-SweepTree -Path $baselineRoot -What 'Baseline'
+if ($BaselineRunPath -and -not (Test-Path -LiteralPath $BaselineRunPath -PathType Leaf)) { throw "Baseline run not found: $BaselineRunPath" }
 if (-not $CandidateLabel) { $CandidateLabel = Split-Path -Leaf $candidateRoot }
 
 # -SkipLimitCheck (PowerShell 7.2, hence the #Requires line): the grid is past the data-file size cap
@@ -258,7 +264,7 @@ function Wait-SweepJob {
 }
 
 $jobs = @(
-    for ($i = 0; $i -lt $WorkersPerTree; $i++) { New-SweepJob -Side 'baseline' -Root $baselineRoot -Label $BaselineLabel -SliceIndex $i -SliceCount $WorkersPerTree }
+    if (-not $BaselineRunPath) { for ($i = 0; $i -lt $WorkersPerTree; $i++) { New-SweepJob -Side 'baseline' -Root $baselineRoot -Label $BaselineLabel -SliceIndex $i -SliceCount $WorkersPerTree } }
     for ($i = 0; $i -lt $WorkersPerTree; $i++) { New-SweepJob -Side 'candidate' -Root $candidateRoot -Label $CandidateLabel -SliceIndex $i -SliceCount $WorkersPerTree }
 )
 $baselineJobs = @($jobs | Where-Object { $_.Side -eq 'baseline' })
@@ -286,7 +292,16 @@ function Read-SweepTreeRun {
     Write-Host "[$Side] $($TreeJobs.Count) slices merged: $(@($merged.seats).Count) seats -> $path"
     return [PSCustomObject]@{ Run = $merged; Path = $path }
 }
-$baselineRead = Read-SweepTreeRun -TreeJobs $baselineJobs -Side 'baseline'
+if ($BaselineRunPath) {
+    $saved = [System.IO.File]::ReadAllText($BaselineRunPath, [System.Text.Encoding]::UTF8) | ConvertFrom-Json
+    # The report names the two sides of THIS sweep; the seats and file hashes are the saved ones.
+    $saved.label = $BaselineLabel
+    $saved.root = $baselineRoot
+    Write-Host "[$BaselineLabel] not swept: $(@($saved.seats).Count) seats read from $BaselineRunPath"
+    $baselineRead = [PSCustomObject]@{ Run = $saved; Path = $BaselineRunPath }
+} else {
+    $baselineRead = Read-SweepTreeRun -TreeJobs $baselineJobs -Side 'baseline'
+}
 $candidateRead = Read-SweepTreeRun -TreeJobs $candidateJobs -Side 'candidate'
 $baselineRun = $baselineRead.Run
 $candidateRun = $candidateRead.Run
@@ -329,7 +344,7 @@ if ($PassThru) {
         directory = $outDir; json = $jsonPath; markdown = $mdPath
         baselineRun = $baselineRead.Path; candidateRun = $candidateRead.Path
         # One log per worker: a string for one worker per tree (as before), the list of slice logs for more.
-        baselineLog = $(if ($baselineJobs.Count -eq 1) { $baselineJobs[0].Log } else { @($baselineJobs | ForEach-Object Log) })
+        baselineLog = $(if ($BaselineRunPath) { $null } elseif ($baselineJobs.Count -eq 1) { $baselineJobs[0].Log } else { @($baselineJobs | ForEach-Object Log) })
         candidateLog = $(if ($candidateJobs.Count -eq 1) { $candidateJobs[0].Log } else { @($candidateJobs | ForEach-Object Log) })
     })
     $diff
