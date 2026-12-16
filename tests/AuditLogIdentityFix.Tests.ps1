@@ -293,6 +293,8 @@ BeforeAll {
         $seat.HasExchangeEntitlement = $true
         $seat.ActiveUser = [pscustomobject]@{ 'User Principal Name' = $script:idfUpn }
         $seat.MissingDataSources = [string[]]@()
+        # The account's own row in the usage report, with no activity on it (audit finding 31: a missing row is said on the card).
+        $seat.CopilotUsage = [pscustomobject]@{ 'Report Refresh Date' = '2026-10-16'; 'Report Period' = '90'; 'Last Activity Date' = '' }
         foreach ($name in $Set.Keys) { $seat.$name = $Set[$name] }
         return $seat
     }
@@ -1707,7 +1709,7 @@ Describe 'Scenario 100 source -- the caveat is decided by the Helpers reader, sp
         @($script:idfAst100Strings | Where-Object { $_.Value -like '*establish use of the paid*' }).Count | Should -Be 1 -Because 'COPILOT_ACTIVE, RECLAIM and the other cards carry no caveat'
         @($script:idfAst100Strings | Where-Object { $_.Value -eq " $($script:idfCaveat)" }).Count | Should -Be 1
         $splices = @($script:idfAst100.FindAll({ param($node) $node -is [System.Management.Automation.Language.VariableExpressionAst] -and $node.VariablePath.UserPath -ceq 'wlAuditText100' }, $true) | Where-Object { $_.Parent -is [System.Management.Automation.Language.ExpandableStringExpressionAst] })
-        $splices.Count | Should -Be 2 -Because 'the measured and the unavailable-report WATCHLIST forms both splice the audit text'
+        $splices.Count | Should -Be 3 -Because 'the measured, the unavailable-report and the unestablished-use (audit finding 31) WATCHLIST forms splice the audit text'
         $forms = @($splices | ForEach-Object { $_.Parent.Value })
         @($forms | Where-Object { $_ -like '*Candidate for enablement/training before reclaiming.*' }).Count | Should -Be 1
         @($forms | Where-Object { $_ -like '*Copilot usage could not be measured from the usage report (the Copilot usage report was unavailable)*' }).Count | Should -Be 1

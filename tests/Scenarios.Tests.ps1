@@ -4155,6 +4155,7 @@ Describe 'Scenario evaluation -- 100-CopilotAdoption' {
         $ctx.SkuList = @('SPE_E3', 'Microsoft_365_Copilot')
         $ctx.HasAnyActivity = $true
         $ctx.CopilotUsage = [PSCustomObject]@{
+            'Report Refresh Date' = '2025-03-20'; 'Report Period' = '90'
             'Microsoft Teams Copilot Last Activity Date' = '2025-03-20'
             'Word Copilot Last Activity Date'            = ''
         }
@@ -4174,6 +4175,7 @@ Describe 'Scenario evaluation -- 100-CopilotAdoption' {
         $ctx.SkuList = @('SPE_E3', 'Microsoft_365_Copilot')
         $ctx.HasAnyActivity = $true
         $ctx.CopilotUsage = [PSCustomObject]@{
+            'Report Refresh Date' = '2025-03-22'; 'Report Period' = '90'
             'Excel Copilot Last Activity Date'   = '2025-03-20'
             'Outlook Copilot Last Activity Date' = '2025-03-21'
             'Copilot Chat Last Activity Date'    = '2025-03-22'
@@ -4195,6 +4197,7 @@ Describe 'Scenario evaluation -- 100-CopilotAdoption' {
         $ctx.SkuList = @('SPE_E3', 'Microsoft_365_Copilot')
         $ctx.HasAnyActivity = $true
         $ctx.CopilotUsage = [PSCustomObject]@{
+            'Report Refresh Date' = [datetime]::UtcNow.ToString('yyyy-MM-dd'); 'Report Period' = '90'
             'Excel Copilot Last Activity Date'            = [datetime]::UtcNow.AddDays(-85).ToString('yyyy-MM-dd')
             'Microsoft Teams Copilot Last Activity Date'  = [datetime]::UtcNow.AddDays(-3).ToString('yyyy-MM-dd')
             'Copilot Chat Last Activity Date'             = [datetime]::UtcNow.ToString('yyyy-MM-dd')
@@ -4207,21 +4210,21 @@ Describe 'Scenario evaluation -- 100-CopilotAdoption' {
         $ctx.CopilotActiveApps | Should -Be 'Chat, Excel, Teams'
     }
 
-    It 'COPILOT_ACTIVE renders an unparseable activity date as a bare app name, listed last' {
-        # RC2 discipline: an unreadable date must not masquerade as "today" -- the app
-        # still counts as active (non-empty cell) but gets no fabricated recency claim.
+    It 'COPILOT_ACTIVE leaves out an app whose activity date cannot be read' {
+        # RC2 discipline: an unreadable date must not masquerade as "today". Since audit finding 31 it is
+        # no confirmed use either, so the app is not named; the readable one keeps the holder active.
         $ctx = New-BaseUserContext
         $ctx.SkuList = @('SPE_E3', 'Microsoft_365_Copilot')
         $ctx.HasAnyActivity = $true
         $ctx.CopilotUsage = [PSCustomObject]@{
+            'Report Refresh Date' = [datetime]::UtcNow.ToString('yyyy-MM-dd'); 'Report Period' = '90'
             'Word Copilot Last Activity Date'             = 'not-a-date'
             'Microsoft Teams Copilot Last Activity Date'  = [datetime]::UtcNow.AddDays(-2).ToString('yyyy-MM-dd')
         }
         $results = Invoke-Scenarios -Scenarios @($script:scenario100) -Context $ctx -TenantContext $script:tenant
         $active = $results | Where-Object { $_.Tag -eq 'COPILOT_ACTIVE' }
         $active | Should -Not -BeNullOrEmpty
-        $active.Text | Should -Match ([regex]::Escape('active in: Teams (2d ago), Word.'))
-        $active.Text | Should -Not -Match ([regex]::Escape('Word ('))
+        $active.Text | Should -Match ([regex]::Escape('active in: Teams (2d ago).'))
     }
 
     It 'COPILOT_SECURITY next to M365 E5 carries the packaging-2026 inclusion advisory (savings stay 0)' {
@@ -6224,7 +6227,7 @@ Describe 'Copilot cards disclose the Exchange Online mailbox prerequisite' {
 
     It 'COPILOT_ACTIVE names the unmet mailbox prerequisite instead of only reporting adoption' {
         $ctx = New-CopilotContext -Location 'OnPremises'
-        $ctx.CopilotUsage = [PSCustomObject]@{ 'Microsoft Teams Copilot Last Activity Date' = (Get-Date).ToString('yyyy-MM-dd') }
+        $ctx.CopilotUsage = [PSCustomObject]@{ 'Report Refresh Date' = (Get-Date).ToString('yyyy-MM-dd'); 'Report Period' = '90'; 'Microsoft Teams Copilot Last Activity Date' = (Get-Date).ToString('yyyy-MM-dd') }
         $rec = Get-CopilotRec -Ctx $ctx -Tag 'COPILOT_ACTIVE'
         $rec.Count | Should -BeGreaterThan 0 -Because 'the fixture must actually reach the ACTIVE branch'
         $rec[0].Text | Should -BeLike '*no Exchange Online mailbox*'
@@ -6237,7 +6240,7 @@ Describe 'Copilot cards disclose the Exchange Online mailbox prerequisite' {
 
     It 'COPILOT_ACTIVE keeps its Confidence -- the note changes the conclusion, not the evidence' {
         $ctx = New-CopilotContext -Location 'OnPremises'
-        $ctx.CopilotUsage = [PSCustomObject]@{ 'Microsoft Teams Copilot Last Activity Date' = (Get-Date).ToString('yyyy-MM-dd') }
+        $ctx.CopilotUsage = [PSCustomObject]@{ 'Report Refresh Date' = (Get-Date).ToString('yyyy-MM-dd'); 'Report Period' = '90'; 'Microsoft Teams Copilot Last Activity Date' = (Get-Date).ToString('yyyy-MM-dd') }
         $rec = Get-CopilotRec -Ctx $ctx -Tag 'COPILOT_ACTIVE'
         $rec[0].Confidence | Should -Be 'High'
         $rec[0].Savings | Should -Be 0
@@ -6245,7 +6248,7 @@ Describe 'Copilot cards disclose the Exchange Online mailbox prerequisite' {
 
     It 'COPILOT_WATCHLIST says so too -- training cannot fix a structural prerequisite' {
         $ctx = New-CopilotContext -Location 'OnPremises'
-        $ctx.CopilotUsage = [PSCustomObject]@{ 'Microsoft Teams Copilot Last Activity Date' = '' }
+        $ctx.CopilotUsage = [PSCustomObject]@{ 'Report Refresh Date' = '2026-07-15'; 'Report Period' = '90'; 'Microsoft Teams Copilot Last Activity Date' = '' }
         $ctx.EmailTotal = 200; $ctx.TeamsChatMsg = 50; $ctx.HasAnyActivity = $true
         $rec = Get-CopilotRec -Ctx $ctx -Tag 'COPILOT_WATCHLIST'
         $rec.Count | Should -BeGreaterThan 0 -Because 'the fixture must actually reach the WATCHLIST branch'
@@ -6274,7 +6277,7 @@ Describe 'Copilot cards disclose the Exchange Online mailbox prerequisite' {
         # is migrated" is only right for the first; an account with no mailbox anywhere needs
         # one provisioned. The wording has to cover both, since the gate does.
         $ctx = New-CopilotContext -Location 'None'
-        $ctx.CopilotUsage = [PSCustomObject]@{ 'Microsoft Teams Copilot Last Activity Date' = (Get-Date).ToString('yyyy-MM-dd') }
+        $ctx.CopilotUsage = [PSCustomObject]@{ 'Report Refresh Date' = (Get-Date).ToString('yyyy-MM-dd'); 'Report Period' = '90'; 'Microsoft Teams Copilot Last Activity Date' = (Get-Date).ToString('yyyy-MM-dd') }
         $rec = Get-CopilotRec -Ctx $ctx -Tag 'COPILOT_ACTIVE'
         $rec.Count | Should -BeGreaterThan 0
         $rec[0].Text | Should -BeLike '*provisioned or migrated*'
@@ -6287,7 +6290,7 @@ Describe 'Copilot cards disclose the Exchange Online mailbox prerequisite' {
         # not-wasted counterweight ("still works on other cloud content"), and
         # provisioned-or-migrated.
         $ctx = New-CopilotContext -Location 'OnPremises'
-        $ctx.CopilotUsage = [PSCustomObject]@{ 'Microsoft Teams Copilot Last Activity Date' = (Get-Date).ToString('yyyy-MM-dd') }
+        $ctx.CopilotUsage = [PSCustomObject]@{ 'Report Refresh Date' = (Get-Date).ToString('yyyy-MM-dd'); 'Report Period' = '90'; 'Microsoft Teams Copilot Last Activity Date' = (Get-Date).ToString('yyyy-MM-dd') }
         $rec = Get-CopilotRec -Ctx $ctx -Tag 'COPILOT_ACTIVE'
         $rec.Count | Should -BeGreaterThan 0
         $rec[0].Text | Should -BeLike '*still works on other cloud content*'
@@ -6301,7 +6304,7 @@ Describe 'Copilot cards disclose the Exchange Online mailbox prerequisite' {
 
     It 'Stays silent for a Cloud mailbox -- the prerequisite is met, so there is nothing to say' {
         $ctx = New-CopilotContext -Location 'Cloud'
-        $ctx.CopilotUsage = [PSCustomObject]@{ 'Microsoft Teams Copilot Last Activity Date' = (Get-Date).ToString('yyyy-MM-dd') }
+        $ctx.CopilotUsage = [PSCustomObject]@{ 'Report Refresh Date' = (Get-Date).ToString('yyyy-MM-dd'); 'Report Period' = '90'; 'Microsoft Teams Copilot Last Activity Date' = (Get-Date).ToString('yyyy-MM-dd') }
         $rec = Get-CopilotRec -Ctx $ctx -Tag 'COPILOT_ACTIVE'
         $rec[0].Text | Should -Not -BeLike '*Exchange Online mailbox*'
     }
@@ -6309,7 +6312,7 @@ Describe 'Copilot cards disclose the Exchange Online mailbox prerequisite' {
     It 'Stays silent when the mailbox location is Unknown (RC2: unmeasured is not a finding)' {
         # A failed recipient sweep must never manufacture a prerequisite warning.
         $ctx = New-CopilotContext -Location 'Unknown'
-        $ctx.CopilotUsage = [PSCustomObject]@{ 'Microsoft Teams Copilot Last Activity Date' = (Get-Date).ToString('yyyy-MM-dd') }
+        $ctx.CopilotUsage = [PSCustomObject]@{ 'Report Refresh Date' = (Get-Date).ToString('yyyy-MM-dd'); 'Report Period' = '90'; 'Microsoft Teams Copilot Last Activity Date' = (Get-Date).ToString('yyyy-MM-dd') }
         $rec = Get-CopilotRec -Ctx $ctx -Tag 'COPILOT_ACTIVE'
         $rec[0].Text | Should -Not -BeLike '*Exchange Online mailbox*'
     }
@@ -18170,7 +18173,7 @@ Describe 'Batch 2 -- 100-CopilotAdoption canonical SKU-set regressions' {
         $ctx = New-BaseUserContext
         $ctx.SkuList = @('SPE_E3', 'Microsoft_365_Copilot', 'Teams_Premium_(for_Departments)')
         $ctx.HasAnyActivity = $true
-        $ctx.CopilotUsage = [PSCustomObject]@{ 'Microsoft Teams Copilot Last Activity Date' = '2025-03-20' }
+        $ctx.CopilotUsage = [PSCustomObject]@{ 'Report Refresh Date' = '2025-03-20'; 'Report Period' = '90'; 'Microsoft Teams Copilot Last Activity Date' = '2025-03-20' }
         $ctx.TeamsMeetingsOrganized = 0
         $results = Invoke-Scenarios -Scenarios @($script:b2s100) -Context $ctx -TenantContext $script:b2Tenant
         $overlap = $results | Where-Object { $_.Tag -eq 'AI_ADDON_OVERLAP' }
@@ -18189,7 +18192,7 @@ Describe 'Batch 2 -- 100-CopilotAdoption canonical SKU-set regressions' {
         $ctx = New-BaseUserContext
         $ctx.SkuList = @('SPE_E3', 'Microsoft_365_Copilot', 'Microsoft_Teams_Premium')
         $ctx.HasAnyActivity = $true
-        $ctx.CopilotUsage = [PSCustomObject]@{ 'Microsoft Teams Copilot Last Activity Date' = '2025-03-20' }
+        $ctx.CopilotUsage = [PSCustomObject]@{ 'Report Refresh Date' = '2025-03-20'; 'Report Period' = '90'; 'Microsoft Teams Copilot Last Activity Date' = '2025-03-20' }
         $ctx.TeamsMeetingsOrganized = 3
         $results = Invoke-Scenarios -Scenarios @($script:b2s100) -Context $ctx -TenantContext $script:b2Tenant
         $review = $results | Where-Object { $_.Tag -eq 'AI_OVERLAP_REVIEW' }
@@ -18207,7 +18210,7 @@ Describe 'Batch 2 -- 100-CopilotAdoption canonical SKU-set regressions' {
         $ctx = New-BaseUserContext
         $ctx.SkuList = @('SPE_E3', 'Microsoft_365_Copilot', 'Teams_Premium_for_Faculty')
         $ctx.HasAnyActivity = $true
-        $ctx.CopilotUsage = [PSCustomObject]@{ 'Microsoft Teams Copilot Last Activity Date' = '2025-03-20' }
+        $ctx.CopilotUsage = [PSCustomObject]@{ 'Report Refresh Date' = '2025-03-20'; 'Report Period' = '90'; 'Microsoft Teams Copilot Last Activity Date' = '2025-03-20' }
         $ctx.TeamsMeetingsOrganized = 0
         { Invoke-Scenarios -Scenarios @($script:b2s100) -Context $ctx -TenantContext $script:b2Tenant } | Should -Not -Throw
         $results = Invoke-Scenarios -Scenarios @($script:b2s100) -Context $ctx -TenantContext $script:b2Tenant
@@ -18218,7 +18221,7 @@ Describe 'Batch 2 -- 100-CopilotAdoption canonical SKU-set regressions' {
         $ctx = New-BaseUserContext
         $ctx.SkuList = @('SPE_E3', 'Microsoft_365_Copilot', 'Microsoft_Teams_Premium')
         $ctx.HasAnyActivity = $true
-        $ctx.CopilotUsage = [PSCustomObject]@{ 'Microsoft Teams Copilot Last Activity Date' = '2025-03-20' }
+        $ctx.CopilotUsage = [PSCustomObject]@{ 'Report Refresh Date' = '2025-03-20'; 'Report Period' = '90'; 'Microsoft Teams Copilot Last Activity Date' = '2025-03-20' }
         $ctx.TeamsMeetingsOrganized = 0
         $tenant = New-TestTenantContext
         $skuDataNoKey = $script:minimalSkuData.Clone()
@@ -20207,28 +20210,27 @@ Describe 'Scenario evaluation -- 050-NoActivity Copilot web-chat caveat (T3, dat
         $src | Should -Not -Match 'not captured in standard app usage reports'
     }
 
-    It 'State (a) flat-removal: Copilot measured AND active -> surfaces the measured activity, keeps Review, no false caveat' {
+    It 'State (a) flat-removal: Copilot measured AND active -> the card is held on the measured activity and books nothing (audit finding 31)' {
         $ctx = New-B4FlatRemovalContext
         $ctx.SkuList = @('SPE_E3', 'Microsoft_365_Copilot')
         $ctx.IsLitigationHold = $false
-        $ctx.CopilotUsage = [PSCustomObject]@{ 'Copilot Chat Last Activity Date' = '2025-03-22' }
+        $ctx.CopilotUsage = [PSCustomObject]@{ 'Report Refresh Date' = '2025-03-22'; 'Report Period' = '90'; 'Copilot Chat Last Activity Date' = '2025-03-22' }
         $tenant = New-TestTenantContext   # AvailableData includes CopilotData
         $results = Invoke-Scenarios -Scenarios @($script:cwc050) -Context $ctx -TenantContext $tenant
         $rec = $results | Where-Object { $_.Tag -eq 'NO_ACTIVITY' }
         $rec | Should -Not -BeNullOrEmpty
-        $rec.Confidence | Should -Be 'Review' -Because 'measured Copilot activity qualifies the zero-workload reading, so the demotion is kept'
-        $rec.Text | Should -Match 'Copilot usage report shows recent activity'
-        $rec.Text | Should -Match 'Chat'
+        $rec.Confidence | Should -Be 'Review'
+        $rec.Text | Should -Match 'Copilot use is recorded in the 90-day report period: Chat\.'
         $rec.Text | Should -Not -Match 'not captured in standard app usage reports'
-        $rec.Savings | Should -Be $ctx.AnnualCost
-        $rec.Tier | Should -Be 1
+        $rec.Savings | Should -Be 0
+        $rec.Tier | Should -Be 2
     }
 
     It 'State (b) flat-removal: Copilot measured AND zero activity -> corroborating note, NO demotion (High), no false caveat' {
         $ctx = New-B4FlatRemovalContext
         $ctx.SkuList = @('SPE_E3', 'Microsoft_365_Copilot')
         $ctx.IsLitigationHold = $false
-        $ctx.CopilotUsage = $null
+        $ctx.CopilotUsage = [PSCustomObject]@{ 'Report Refresh Date' = '2025-03-22'; 'Report Period' = '90'; 'Last Activity Date' = '' }
         $tenant = New-TestTenantContext   # CopilotData present -> measured
         $results = Invoke-Scenarios -Scenarios @($script:cwc050) -Context $ctx -TenantContext $tenant
         $rec = $results | Where-Object { $_.Tag -eq 'NO_ACTIVITY' }
@@ -20264,7 +20266,7 @@ Describe 'Scenario evaluation -- 050-NoActivity Copilot web-chat caveat (T3, dat
         $ctx.SkuList = @('SPE_E5', 'Microsoft_365_Copilot'); $ctx.AnnualCost = 700; $ctx.MonthlyCost = [math]::Round(700 / 12, 2)
         $ctx.HasCpcEnterprise = $false
         $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
-        $ctx.CopilotUsage = $null
+        $ctx.CopilotUsage = [PSCustomObject]@{ 'Report Refresh Date' = '2025-03-22'; 'Report Period' = '90'; 'Last Activity Date' = '' }
         $tenant = New-TestTenantContext   # CopilotData present -> measured
         $results = Invoke-Scenarios -Scenarios @($script:cwc050) -Context $ctx -TenantContext $tenant
         $rec = $results | Where-Object { $_.Tag -eq 'NO_ACTIVITY' }
@@ -29050,7 +29052,7 @@ Describe 'Task D2 -- full-cost-removal deference sweep + 245 PSTN evidence gate'
     Context 'Final-review fix: 100/150 deference scoped to money-bearing branches only' {
         It 'a) COPILOT_ACTIVE still fires under a prior NO_ACTIVITY right-size rec (Tier 1, Metadata.NoActRightsizeSave=50) for a user with a real Copilot usage row -- the Copilot usage report is a structurally independent signal from ctx.HasAnyActivity' {
             $f = New-D2Copilot100Fixture
-            $f.Ctx.CopilotUsage = [PSCustomObject]@{ 'Copilot Chat Last Activity Date' = '2025-03-22' }
+            $f.Ctx.CopilotUsage = [PSCustomObject]@{ 'Report Refresh Date' = '2025-03-22'; 'Report Period' = '90'; 'Word Copilot Last Activity Date' = '2025-03-22' }
             $priorRec = [Recommendation]::new()
             $priorRec.Tag = 'NO_ACTIVITY'; $priorRec.Savings = 100; $priorRec.Tier = 1; $priorRec.Confidence = 'High'
             $priorRec.Metadata['NoActRightsizeSave'] = [decimal]50
@@ -46626,8 +46628,10 @@ Describe 'Wave 3 / BF-076 -- an E3 Unattended suite is never priced as a Copilot
     }
 
     It '050 no longer calls an SPE_E3_RPA1 holder a Copilot licence holder, and no longer demotes on it' {
+        # The report row of a person whose Copilot licence is gone: the report keeps such rows for 180 days. It is empty here,
+        # since recent use would hold the card whatever is licensed today (audit finding 31).
         $ctx = New-W3FlatRemovalCtx -SkuList @('SPE_E3_RPA1')
-        $ctx.CopilotUsage = [PSCustomObject]@{ 'Copilot Chat Last Activity Date' = '2025-03-22' }
+        $ctx.CopilotUsage = [PSCustomObject]@{ 'Report Refresh Date' = '2025-03-22'; 'Report Period' = '90'; 'Copilot Chat Last Activity Date' = '' }
         $results = @(Invoke-Scenarios -Scenarios @($script:w3s050) -Context $ctx -TenantContext $script:w3Tenant)
         $rec = $results | Where-Object { $_.Tag -eq 'NO_ACTIVITY' }
         $rec | Should -Not -BeNullOrEmpty
@@ -46635,14 +46639,18 @@ Describe 'Wave 3 / BF-076 -- an E3 Unattended suite is never priced as a Copilot
         $rec.Confidence | Should -Be 'High' -Because 'the Copilot note was the only thing demoting this reading, and it was about a SKU that is not Copilot'
     }
 
-    It 'CONTROL: 050 still surfaces measured Copilot activity for a real Copilot holder, and still demotes' {
+    It 'CONTROL: 050 still surfaces the Copilot reading for a real Copilot holder, and recent use holds the card' {
         $ctx = New-W3FlatRemovalCtx -SkuList @('SPE_E3', 'Microsoft_365_Copilot')
-        $ctx.CopilotUsage = [PSCustomObject]@{ 'Copilot Chat Last Activity Date' = '2025-03-22' }
+        $ctx.CopilotUsage = [PSCustomObject]@{ 'Report Refresh Date' = '2025-03-22'; 'Report Period' = '90'; 'Copilot Chat Last Activity Date' = '2025-03-22' }
         $results = @(Invoke-Scenarios -Scenarios @($script:w3s050) -Context $ctx -TenantContext $script:w3Tenant)
         $rec = $results | Where-Object { $_.Tag -eq 'NO_ACTIVITY' }
         $rec | Should -Not -BeNullOrEmpty
-        $rec.Text | Should -Match 'Copilot usage report shows recent activity'
+        $rec.Text | Should -Match 'Copilot use is recorded'
         $rec.Confidence | Should -Be 'Review'
+        $rec.Savings | Should -Be 0
+        $ctx.CopilotUsage.'Copilot Chat Last Activity Date' = ''
+        $idle = @(Invoke-Scenarios -Scenarios @($script:w3s050) -Context $ctx -TenantContext $script:w3Tenant) | Where-Object { $_.Tag -eq 'NO_ACTIVITY' }
+        $idle.Text | Should -Match 'Copilot usage was also measured' -Because 'the RPA1 holder above gets no such note'
     }
 
     It 'BF-076b: the canonical lists keep precedence over the -match COPILOT residual' {
@@ -59704,7 +59712,7 @@ Describe 'PR-B -- coherence-logic fixes (B5 / B1 / A2 / A3)' {
             $ctx = New-BaseUserContext
             $ctx.SkuList = @('SPE_E3', 'Microsoft_365_Copilot', $TpSku)
             $ctx.HasAnyActivity = $true
-            $ctx.CopilotUsage = [PSCustomObject]@{ 'Microsoft Teams Copilot Last Activity Date' = '2025-03-20' }
+            $ctx.CopilotUsage = [PSCustomObject]@{ 'Report Refresh Date' = '2025-03-20'; 'Report Period' = '90'; 'Microsoft Teams Copilot Last Activity Date' = '2025-03-20' }
             $ctx.TeamsMeetingsOrganized = $Meetings
             return $ctx
         }
@@ -60534,7 +60542,7 @@ Describe 'PR-B Grok round -- the OneDrive warning travels with the conversion of
         $ctx = New-BaseUserContext
         $ctx.SkuList = @('SPE_E3', 'Microsoft_365_Copilot', 'Microsoft_Teams_Premium')
         $ctx.HasAnyActivity = $true
-        $ctx.CopilotUsage = [PSCustomObject]@{ 'Microsoft Teams Copilot Last Activity Date' = '2025-03-20' }
+        $ctx.CopilotUsage = [PSCustomObject]@{ 'Report Refresh Date' = '2025-03-20'; 'Report Period' = '90'; 'Microsoft Teams Copilot Last Activity Date' = '2025-03-20' }
         $ctx.TeamsMeetingsOrganized = 0
         $stub = @{
             Tag = 'ONBOARDING_WATCH'; Category = 'Onboarding Watch'; Tier = 2; Confidence = 'Review'; Priority = 9999

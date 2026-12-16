@@ -36,8 +36,9 @@
 #
 # The grid started as the PR #255 review sweep (laneE-adv7, 16,168 seats), ported verbatim except
 # for two shape names (gNoMbxOd5g / gNoMbxCaOd5g, which the prototype called *BigOd* while
-# setting 5 GB), and has been extended since. CURRENT TOTAL: 557,700 seats
-# (507 shapes x 275 stacks x 2 families x 2 PstnData states) -- audit finding 29 (who uses a forwarding mailbox: nine traits with the raw
+# setting 5 GB), and has been extended since. CURRENT TOTAL: 566,500 seats
+# (515 shapes x 275 stacks x 2 families x 2 PstnData states) -- audit finding 31 (recent Copilot use: three traits with the raw usage report row
+# and eight shapes; no stack; 557,700 seats before it) -- audit finding 29 (who uses a forwarding mailbox: nine traits with the raw
 # email report row and 22 shapes; no stack; 533,500 seats before it) -- audit finding 32 (a telephone service that needs Teams and Phone System: the worker op _PstnCalls, two traits,
 # four shapes and seven stacks; 515,632 seats before it) -- card 265's mailbox facts (owner, 2026-12-14: five traits and seven shapes; the two DLP guest shapes gained the mailbox usage row; f1Fit now carries the
 # measured email counts and the mailbox usage row the downgrade reads; 508,128 seats before it) -- audit finding 37, the removals and conversions (nine
@@ -544,6 +545,10 @@
         # row is missing and stamps '<Source>Activity' into MissingDataSources; Get-Intensity puts a
         # total of 0 in 'Low', so an absent email row still reads Low.
         emailNoRow     = @{ Email = $null; EmailIntensity = 'Low'; MissingDataSources = @('EmailActivity') }
+        # Audit finding 31: the account's row in the Copilot usage report -- use in an app, use in Edge alone, and only an old date.
+        copWord        = @{ CopilotUsage = @{ 'User Principal Name' = 'testuser@contoso.com'; 'Report Refresh Date' = '2026-12-14'; 'Report Period' = '90'; 'Last Activity Date' = '2026-12-10'; 'Word Copilot Last Activity Date' = '2026-12-10'; 'Prompts submitted for All Apps' = '5' } }
+        copEdge        = @{ CopilotUsage = @{ 'User Principal Name' = 'testuser@contoso.com'; 'Report Refresh Date' = '2026-12-14'; 'Report Period' = '90'; 'Last Activity Date' = '2026-12-10'; 'Edge Last Activity Date' = '2026-12-10'; 'Prompts submitted for All Apps' = '5' } }
+        copOld         = @{ CopilotUsage = @{ 'User Principal Name' = 'testuser@contoso.com'; 'Report Refresh Date' = '2026-12-14'; 'Report Period' = '90'; 'Last Activity Date' = '2025-11-05'; 'Word Copilot Last Activity Date' = '2025-11-05'; 'Prompts submitted for All Apps' = '0' } }
         # Audit finding 29: 135 books only on an email report row that gives a measured 0 for sends and for reads, so a forward needs
         # the raw row beside the counters the other traits set. Each goes LAST in its shape. fwdSends and fwdAppSends are the rows of
         # emailOnly (50 / 100) and of webOnly and mobileOnly (20 / 80).
@@ -2006,6 +2011,16 @@
         exForwardBlankSendTeamsWeb         = @('exchangeRows', 'b2bFwd', 'fwdTeamsWeb', 'fwdBlankSend')
         exForwardNoRowTeamsWeb             = @('emailNoRow', 'b2bFwd', 'fwdTeamsWeb')
         exForwardZeroTeamsWeb              = @('exchangeRows', 'b2bFwd', 'fwdTeamsWeb', 'fwdZero')
+        # Audit finding 31: recent Copilot use on the routes that read the account as idle (050 twice, 030, 040 and the sync seat), and on
+        # the guest, the seat where 100's own reclaim books. copOld is the one that may go up: an old date is no recent use.
+        nonGuestNoActCopWord               = @('copWord')
+        nonGuestNoActCopEdge               = @('copEdge')
+        nonGuestNoActCopOld                = @('copOld')
+        nonGuestNeverCopWord               = @('never', 'copWord')
+        nonGuestDormantCopWord             = @('dormant', 'copWord')
+        nonGuestOdSyncStaleCopWord         = @('odSyncOnly', 'syncStaleSignIn', 'copWord')
+        gNoMbxCopEdge                      = @('guest', 'noMbx', 'copEdge')
+        gNoMbxCopOld                       = @('guest', 'noMbx', 'copOld')
     }
 
     # -- stacks: held partnumbers per seat, in the prototype's order --

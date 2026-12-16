@@ -210,6 +210,7 @@ function Invoke-Scenarios {
                 if ($rec.Priority -eq 0)  { $rec.Priority   = $scenario.Priority }
                 # Audit finding 37: after the defaults above, so the tag and tier it reads are the card's own.
                 Add-LoaExchangeDlpRemovalNote -Rec $rec -Ctx $Context -Tenant $TenantContext -PriorResults $priorResults
+                Set-LoaCopilotUseHold -Rec $rec -Ctx $Context -Tenant $TenantContext   # finding 31: last, so it sees what the other questions left
 
                 $allResults.Add($rec)
                 $scenariosFired++

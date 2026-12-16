@@ -1734,6 +1734,10 @@
             # is not positive: strict D1), so every unread card keeps its text and its confidence byte for byte; a Power Apps launch or a flow authoring event implies it. The
             # figure is untouched: this arm is Tier 1 and a Tier-1 card is never zeroed in place.
             $guestAuditHumanUse125 = Test-AuditLogHumanUse -Ctx $ctx -Tenant $tenant
+            # Audit finding 31: Copilot use in the usage report is activity in the same two places. The figure is untouched here as well:
+            # the removal rests on the guest's status, not on an idle account (owner ruling 1 below).
+            $guestCopilotUse125 = Get-LoaCopilotUse -Usage $ctx.CopilotUsage
+            if ($guestCopilotUse125.InUse) { [void]$activityParts.Add($guestCopilotUse125.Phrase) }
             # Audit-log PR 2 (Task 9b; the owner's standing rule of 2026-08-28, "maximize usable signals": a card must not ask the reader to establish a fact the audit already
             # collected). The activity sentence below says THAT this guest is at work and asks what the access is used for; when the confirmed audit log is what shows it, the
             # sentence after it says WHAT the log shows, once, in the words every other card uses (Helpers' Get-AuditLogUseItem: "4 agent interactions observed in the last 90
@@ -1749,7 +1753,7 @@
                 $guestAuditItem125 = Get-AuditLogUseItem -Ctx $ctx -Tenant $tenant -Families @('copilot')
                 if (-not [string]::IsNullOrWhiteSpace($guestAuditItem125)) { $guestAuditSentence125 = "The audit log shows $guestAuditItem125 by this guest. " }
             }
-            $activityClause = if ($ctx.HasAnyActivity -or $guestHumanTeams -or $guestAuditHumanUse125) {
+            $activityClause = if ($ctx.HasAnyActivity -or $guestHumanTeams -or $guestAuditHumanUse125 -or $guestCopilotUse125.InUse) {
                 $partsStr = if ($activityParts.Count -gt 0) { " ($($activityParts -join ', '))" } else { "" }
                 "This guest holds $($ctx.LicenseFriendly) and shows activity in the period$partsStr -- review what that access is used for before treating the license as removable. $guestAuditSentence125"
             } else { "" }
@@ -1785,7 +1789,7 @@
             # verdict and the rendered evidence cannot diverge again.
             # SIG-04: an unmeasured dependency axis also demotes -- Confidence is evidence
             # strength, and "no dependencies" is only partially evidenced there.
-            $rec.Confidence = if ($guestDlpGate125.Blocked -or $guestUnmeasuredAxes.Count -gt 0 -or $ctx.HasAnyActivity -or $guestHumanTeams -or $guestAuditHumanUse125) { 'Review' } else { 'High' }
+            $rec.Confidence = if ($guestDlpGate125.Blocked -or $guestUnmeasuredAxes.Count -gt 0 -or $ctx.HasAnyActivity -or $guestHumanTeams -or $guestAuditHumanUse125 -or $guestCopilotUse125.InUse) { 'Review' } else { 'High' }
             $rec.Tier = if ($guestDlpGate125.Blocked) { 2 } else { 1 }
             # Tier-1 stamping convention (see the covered-outright arm above): Savings is the
             # account's whole AnnualCost, so this claims the whole PAID stack. The free-SKU

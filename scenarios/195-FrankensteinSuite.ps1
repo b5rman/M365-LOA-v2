@@ -31,7 +31,7 @@
         $forwardingClaim195 = Test-ForwardingReclaimBooked $priorResults
         $forwardingClaimHoldSafe195 = Test-ForwardingReclaimBooked $priorResults -HoldSafe
         if ($dormancyClaimHoldSafe195 -or
-            $priorResults.ContainsKey('NO_ACTIVITY') -or $priorResults.ContainsKey('BACKGROUND_SYNC') -or
+            (Test-LoaIdleCardPresent $priorResults) -or   # finding 31: one held over recent Copilot use does not count
             $priorResults.ContainsKey('ONBOARDING_WATCH')) { return $null }
         # LEGACY_SERVICE (2026-10-02, the opposite-Exchange-routes follow-up; found in round 1):
         # 130 books this whole stack against one Exchange plan, so a consolidation into Business

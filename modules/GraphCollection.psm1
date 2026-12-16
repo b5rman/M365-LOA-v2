@@ -353,6 +353,8 @@ function Get-GraphReports {
             $copilotJson = ConvertFrom-Json $copilotRaw
             $copilotUsageDetail = @($copilotJson.value | ForEach-Object {
                 [PSCustomObject]@{
+                    'Report Refresh Date'                        = $_.reportRefreshDate
+                    'Report Period'                              = @($_.copilotActivityUserDetailsByPeriod)[0].reportPeriod
                     'User Principal Name'                        = $_.userPrincipalName
                     'Display Name'                               = $_.displayName
                     'Last Activity Date'                         = $_.lastActivityDate

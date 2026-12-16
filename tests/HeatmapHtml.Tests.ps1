@@ -4431,7 +4431,7 @@ Describe 'M365-Heatmap.ps1 -- universal sortable table headers (task K)' {
             $script:kSrc.Contains("onclick=`"sortCapTable('$k')`" data-capcol=`"$k`"") | Should -BeTrue `
                 -Because "the $k workload column header must be clickable"
         }
-        $script:kSrc.Contains("const CAP_RANK = { 'High': 6, 'Medium': 5, 'Active': 4, 'Low': 3, 'Unused': 2, 'No license': 1, 'N/A': 0 }") |
+        $script:kSrc.Contains("const CAP_RANK = { 'High': 6, 'Medium': 5, 'Active': 4, 'Low': 3, 'Review': 2.5, 'Unused': 2, 'No license': 1, 'N/A': 0 }") |
             Should -BeTrue -Because 'the ordering has to follow the legend printed above the table'
         # The rank reads the label capCellUser() produces, so a new cell state cannot drift away
         # from this ordering unnoticed.
@@ -6309,7 +6309,7 @@ $interactionEntry = @{ CopilotInteractions = 8; CopilotDaysActive = 3; CopilotDa
                        CopilotGroundedInteractions = 0; CopilotPrompts = ''; CopilotPromptsVerified = $false }
 $confirmed = @('copilot')
 $tpSkus = @('SPE_E3', 'Microsoft_365_Copilot', 'Microsoft_Teams_Premium')
-$usageReport = [PSCustomObject]@{ 'Microsoft Teams Copilot Last Activity Date' = (Get-Date).AddDays(-2).ToString('yyyy-MM-dd'); 'Word Copilot Last Activity Date' = (Get-Date).AddDays(-5).ToString('yyyy-MM-dd') }
+$usageReport = [PSCustomObject]@{ 'Report Refresh Date' = (Get-Date).ToString('yyyy-MM-dd'); 'Report Period' = '90'; 'Microsoft Teams Copilot Last Activity Date' = (Get-Date).AddDays(-2).ToString('yyyy-MM-dd'); 'Word Copilot Last Activity Date' = (Get-Date).AddDays(-5).ToString('yyyy-MM-dd') }
 $out = [ordered]@{}
 $out.wlUnmeasured = @(1..2 | ForEach-Object { New-CaRealRow -Upn "wlu$_@contoso.com" -Active $true -WithCopilotData $false })
 $out.reclaimUnmeasured = @(1..2 | ForEach-Object { New-CaRealRow -Upn "rcu$_@contoso.com" -Active $false -WithCopilotData $false })
@@ -6323,6 +6323,19 @@ $out.activeMeasured = @(1..2 | ForEach-Object { New-CaRealRow -Upn "vem$_@contos
 # confirmed Copilot interactions and no verified prompt (WATCHLIST), and a holder the usage report lists apps for (the master-identity control, with the same add-on).
 $out.mxVeto = @(New-CaRealRow -Upn 'mxveto1@contoso.com' -Active $false -WithCopilotData $true -AuditEntry $promptEntry -ConfirmedFamilies $confirmed -CoverageConfirmed $true -Skus $tpSkus -Scenarios @($s095 + $s100))
 $out.mxWatch = @(New-CaRealRow -Upn 'mxwatch1@contoso.com' -Active $true -WithCopilotData $true -AuditEntry $interactionEntry -ConfirmedFamilies $confirmed -CoverageConfirmed $true)
+# Audit finding 31: web Chat alone (the shared Chat column lists it as an app), Edge alone and a date that cannot be read, in a run of their own.
+function New-CaUse { param([hashtable]$Cells) $Cells['Report Refresh Date'] = '2026-12-14'; $Cells['Report Period'] = '90'; [PSCustomObject]$Cells }
+$webChat = New-CaUse @{ 'Copilot Chat Last Activity Date' = '2026-12-10'; 'Copilot Chat Web Last Activity Date' = '2026-12-10' }
+$edgeUse = New-CaUse @{ 'Edge Last Activity Date' = '2026-12-10' }
+$unplaced = New-CaUse @{ 'Word Copilot Last Activity Date' = 'soon' }
+$wordUse = New-CaUse @{ 'Word Copilot Last Activity Date' = '2026-12-10' }
+$out.reviewUse = @(
+    (New-CaRealRow -Upn 'ruweb@contoso.com' -Active $true -WithCopilotData $true -CopilotUsage $webChat)
+    (New-CaRealRow -Upn 'ruedge@contoso.com' -Active $false -WithCopilotData $true -CopilotUsage $edgeUse)
+    (New-CaRealRow -Upn 'rudate@contoso.com' -Active $true -WithCopilotData $true -CopilotUsage $unplaced)
+    (New-CaRealRow -Upn 'ruidle@contoso.com' -Active $true -WithCopilotData $true)
+    (New-CaRealRow -Upn 'ruword@contoso.com' -Active $true -WithCopilotData $true -CopilotUsage $wordUse -Skus $tpSkus -Scenarios @($s095 + $s100))
+)
 $out.mxUsage = @(New-CaRealRow -Upn 'mxusage1@contoso.com' -Active $true -WithCopilotData $true -CopilotUsage $usageReport -Skus $tpSkus -Scenarios @($s095 + $s100))
 [System.IO.File]::WriteAllText('__OUT__', ($out | ConvertTo-Json -Depth 4), (New-Object System.Text.UTF8Encoding $false))
 '@
@@ -6540,6 +6553,30 @@ $out.mxUsage = @(New-CaRealRow -Upn 'mxusage1@contoso.com' -Active $true -WithCo
             @($usage.'All Tags' -split ';\s*') | Should -Contain 'INACTIVE_ADDON'
             $usage.'Copilot Active Apps' | Should -BeExactly 'Teams; Word' -Because 'the usage report listed these apps'
             $usage.Assessment | Should -BeLike '*M365 Copilot license assigned, active in: Teams (*), Word (*). Monitor adoption depth for ROI.'
+        }
+
+        It 'audit finding 31: use that does not establish the paid features is Review in the matrix and is not counted active, on rows the real scenario wrote' {
+            $html = Invoke-CaPage -Rows @($script:caReal.reviewUse) -Extra @([PSCustomObject]@{ Tier = 'Copilot'; Category = 'Active Users (Copilot usage detected)'; Users = '1'; 'Annual Amount (EUR)' = ''; 'Pct of Spend' = '' })
+            @($script:caReal.reviewUse | Where-Object { $_.'User Principal Name' -eq 'ruweb@contoso.com' })[0].'Copilot Active Apps' | Should -BeExactly 'Chat' -Because 'the column keeps saying what the report lists'
+            $users = @(Get-CaConst -Html $html -Name 'CAP_USERS' | ConvertFrom-Json)
+            foreach ($case in @(@('ruweb', $false, 'Review'), @('ruedge', $false, 'Review'), @('rudate', $false, 'Review'), @('ruidle', $false, ''), @('ruword', $true, ''))) {
+                $user = @($users | Where-Object { $_.upn -eq "$($case[0])@contoso.com" })
+                $user.Count | Should -Be 1 -Because "$($case[0]) is in the matrix"
+                $user[0].coU | Should -Be $case[1] -Because $case[0]
+                $user[0].coI | Should -BeExactly $case[2] -Because $case[0]
+            }
+            $roi = Get-CaRoi -Html $html
+            ($roi.total, $roi.active, $roi.reviewUse) | Should -Be @(5, 1, 3)
+            @((Get-CaRoi -Html $script:caPageWlMeasured).PSObject.Properties.Name) | Should -Not -Contain 'reviewUse' -Because 'a run without such a holder keeps the page it had'
+            if ($script:hasNode) {
+                $labels = Get-CaMatrixLabels -Markup (Invoke-CaMatrix -Html $html)
+                foreach ($case in @(@('ruweb', 'Review'), @('ruedge', 'Review'), @('rudate', 'Review'), @('ruidle', 'Unused'), @('ruword', 'Active'))) { @($labels["$($case[0])@contoso.com"])[5] | Should -BeExactly $case[1] -Because $case[0] }
+                $hero = Invoke-CaHero -Html $html
+                $hero | Should -BeLike '*Confirmed use (90d)*1 of 5 confirmed &middot; 3 more with other or uncertain use*'
+                $hero | Should -BeLike '*Most Copilot licenses in this tenant show no confirmed use in the last 90d. 3 more holder(s) show other use*'
+                $hero | Should -Not -BeLike '*ver used it*'
+                $hero | Should -Not -BeLike '*no recorded use*'
+            }
         }
 
         It 'the matrix flag on REAL rows: coU is true for the verified-prompt holder and for the usage-report holder, false for the confirmed WATCHLIST holder' {

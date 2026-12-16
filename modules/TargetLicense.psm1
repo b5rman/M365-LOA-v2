@@ -1342,6 +1342,17 @@ function Build-TargetLicenseModel {
         return [PSCustomObject]$row
     }
 
+    # Audit finding 31: the zeros this view reads are not the whole story where the card found recent Copilot use (Helpers'
+    # Set-LoaCopilotUseHold writes the sentence).
+    if ((Get-RowField $UserRow 'Assessment') -match 'This card proposes no license change until that use is reviewed\.') {
+        $row.Blocked = $true
+        $row.BlockCodes = [string[]]@(@($row.BlockCodes) + 'RECENT_COPILOT_USE')
+        $row.Evidence = 'Usage-based downgrade withheld -- the Microsoft 365 workloads read as idle, but recent Copilot use is recorded or cannot be ruled out. Target base kept as current pending review.'
+        $row.Confidence = 'Review'; $row.CorrectlySized = $false
+        $row.TargetStack = $stackAll
+        return [PSCustomObject]$row
+    }
+
     $tgt = Resolve-TargetBaseSku -Tier $usage.Tier -Teams $usage.Teams -Family $family -CurrentCanonical $cur.Canonical -SkuData $SkuData
     $addon = Get-TargetComplianceAddon -UserRow $UserRow -CurrentCanonical $cur.Canonical -TargetCanonical (Resolve-SkuCanonical -Held $tgt.TargetSku -SkuData $SkuData) -SkuData $SkuData
     $row.ComplianceAddOnMonthlyEUR = [decimal]$addon.MonthlyEUR

@@ -1020,7 +1020,7 @@ BeforeAll {
         return $t
     }
     $cpBusiness = @('SPB', 'MICROSOFT_365_COPILOT_FOR_BUSINESS')
-    $cpApps = [PSCustomObject]@{ 'Microsoft Teams Copilot Last Activity Date' = '2026-10-15'; 'Word Copilot Last Activity Date' = '2026-10-10' }
+    $cpApps = [PSCustomObject]@{ 'Report Refresh Date' = '2026-10-15'; 'Report Period' = '90'; 'Microsoft Teams Copilot Last Activity Date' = '2026-10-15'; 'Word Copilot Last Activity Date' = '2026-10-10' }
     $cpNoMailbox = @{ MailboxType = ''; MailboxLocation = 'None'; HasExchangeEntitlement = $false; MailboxSizeMB = $null }
     $cpWork = @{ HasAnyActivity = $true; EmailTotal = 45; EmailSend = 20; EmailReceive = 25; TeamsChatMsg = 12 }
     $cpWide = @{ HasAnyActivity = $true; EmailTotal = 1234; EmailSend = 600; EmailReceive = 634; EmailRead = 99; TeamsChatMsg = 40; TeamsMeetings = 12; TeamsMeetingsOrganized = 3; SPTotal = 20; ODTotal = 30 }

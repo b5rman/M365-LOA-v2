@@ -1214,6 +1214,13 @@ foreach ($r in $rows) {
     if ($upn -and -not $rowsByUpn.ContainsKey($upn)) { $rowsByUpn[$upn] = $r }
 }
 
+# Audit finding 31: a Copilot At Risk card that shows Copilot use which does not establish the paid features, or which could not be placed
+# in the report period. Scenario 100 ends that card, and no other, with this request.
+function Test-CopilotReviewUse {
+    param($Row)
+    return ($Row.'All Tags' -match '(^|;)\s*COPILOT_WATCHLIST\s*(;|$)' -and $Row.'Assessment' -match 'Confirm how the account uses Copilot before any decision on the license')
+}
+
 $capUsers = @($userData | Sort-Object Savings -Descending | ForEach-Object {
     $u = $_
     if ($rowsByUpn.ContainsKey($u.UPN)) {
@@ -1221,9 +1228,10 @@ $capUsers = @($userData | Sort-Object Savings -Descending | ForEach-Object {
         # Copilot is USED in the Provisioned vs Used matrix when the usage report lists an app for the account OR the row carries
         # COPILOT_ACTIVE: the card reports the person at work and the column reports the usage report, and the two can differ (a prompt
         # the audit log verified is a person at work with this column blank). The tag is an exact token after the '; ' split, like every
-        # tag read on this page. Scenario 100 writes COPILOT_ACTIVE only when the usage report lists an app and OutputWriter writes the
-        # column from the same list, so on a row written that way the tag leg adds nothing and the flag is what the column alone gave.
-        $coUsed = [bool]($r.'Copilot Active Apps' -and $r.'Copilot Active Apps' -ne '')
+        # tag read on this page. Audit finding 31: a holder at risk with use that does not establish the paid features, or that could not
+        # be dated, is neither used nor unused. The cell says Review, and the executive summary and the Copilot tab do not count them active.
+        $coReview = Test-CopilotReviewUse -Row $r
+        $coUsed = -not $coReview -and [bool]($r.'Copilot Active Apps' -and $r.'Copilot Active Apps' -ne '')
         if (-not $coUsed) { $coUsed = @("$($r.'All Tags')" -split ';\s*' | ForEach-Object { $_.Trim() }) -contains 'COPILOT_ACTIVE' }
         [PSCustomObject]@{
             n   = $u.Name
@@ -1248,6 +1256,7 @@ $capUsers = @($userData | Sort-Object Savings -Descending | ForEach-Object {
             spI = if ($r.'SharePoint Intensity') { $r.'SharePoint Intensity' } else { '' }
             co  = [bool]($r.'License Friendly Names' -match 'Copilot')
             coU = $coUsed
+            coI = if ($coReview) { 'Review' } else { '' }
             adm = if ($r.'Admin Privilege Level') { $r.'Admin Privilege Level' } else { '' }
         }
     }
@@ -1741,6 +1750,9 @@ $copilotRoiFields = [ordered]@{
     apps      = $cpAppStats
     measured  = $copilotUsageMeasured
 }
+# Audit finding 31: written only when there are such holders, since "ever used it" and "no recorded use" would be false for them.
+$copilotReviewUse = @($copilotHolders | Where-Object { Test-CopilotReviewUse -Row $_ }).Count
+if ($copilotReviewUse -gt 0) { $copilotRoiFields['reviewUse'] = $copilotReviewUse }
 if ($copilotAuditState -ne 'Unread') {
     $copilotRoiFields['auditState']         = $copilotAuditState
     $copilotRoiFields['auditReason']        = $copilotAuditReason
@@ -2467,7 +2479,7 @@ $copilotTabBtnHtml
       </div>
     </div>
     <div style="font-size:11px;color:var(--text-dim);margin-bottom:8px">
-      <span style="display:inline-block;width:10px;height:10px;background:#ffd166;border-radius:3px;vertical-align:middle"></span> Low &nbsp;
+      <span style="display:inline-block;width:10px;height:10px;background:#ffd166;border-radius:3px;vertical-align:middle"></span> Low or Review &nbsp;
       <span style="display:inline-block;width:10px;height:10px;background:#ef6ea7;border-radius:3px;vertical-align:middle"></span> Unused &nbsp;
       <span style="display:inline-block;width:10px;height:10px;background:#5b89b6;border-radius:3px;vertical-align:middle"></span> No license &nbsp;
       <span style="display:inline-block;width:10px;height:10px;background:rgba(61,218,215,.20);border-radius:3px;vertical-align:middle"></span> Medium &nbsp;
@@ -2576,7 +2588,7 @@ function capCellUser(prov, used, intensity) {
     return { bg:'rgba(61,218,215,.25)', text:'#3ddad7', label:lbl };
   }
   if (prov && !used) {
-    if (intensity === 'Low') return { bg:'rgba(255,209,102,.25)', text:'#ffd166', label:'Low' };
+    if (intensity === 'Low' || intensity === 'Review') return { bg:'rgba(255,209,102,.25)', text:'#ffd166', label:intensity };
     return { bg:'rgba(239,110,167,.25)', text:'#ef6ea7', label:'Unused' };
   }
   return { bg:'rgba(91,137,182,.25)', text:'#5b89b6', label:'No license' };
@@ -3123,7 +3135,10 @@ function renderCopilotHero() {
   const isGrowing = canVerdict && trendMagnitudeOk && trendChange >= 0.25;
   const isDeclining = canVerdict && trendMagnitudeOk && trendBase > 0 && trendChange <= -0.25;
 
-  let kpiHtml = kpi('Ever used (' + COPILOT_PERIOD_LABEL + ')', everPct + '%', d.active + ' of ' + d.total + ' touched it once');
+  const reviewUse = Number(d.reviewUse) || 0;
+  let kpiHtml = reviewUse > 0
+    ? kpi('Confirmed use (' + COPILOT_PERIOD_LABEL + ')', everPct + '%', d.active + ' of ' + d.total + ' confirmed &middot; ' + reviewUse + ' more with other or uncertain use')
+    : kpi('Ever used (' + COPILOT_PERIOD_LABEL + ')', everPct + '%', d.active + ' of ' + d.total + ' touched it once');
   if (stats && stats.enabledNow > 0) {
     const enabledDelta = stats.enabledNow - stats.enabledFirst;
     // Peak week renders only when a true 7-day window exists (n>=7) -- a window
@@ -3179,7 +3194,10 @@ function renderCopilotHero() {
     // Audit-log PR 3 (cubic, PR #367): outside the Unread state a holder the confirmed audit log shows using Copilot without a verified prompt is
     // counted on the watchlist, not as active, so "ever used it" and "no recorded use at all" would be false for that holder. There the verdict
     // names the two readings it rests on; an Unread page keeps the verdict it always had, byte for byte.
-    if (d.auditState === 'Observed' || d.auditState === 'Measured') {
+    if (reviewUse > 0) {
+      verdictTitle = 'Fewer than half show <span class="cp-em">confirmed use</span>';
+      verdictSub = 'Most Copilot licenses in this tenant show no confirmed use in the last ' + COPILOT_PERIOD_LABEL + '. ' + reviewUse + ' more holder(s) show other use, such as web Chat or Edge, or use that could not be dated.';
+    } else if (d.auditState === 'Observed' || d.auditState === 'Measured') {
       verdictTitle = 'Fewer than half show <span class="cp-em">confirmed use</span>';
       verdictSub = 'Most Copilot licenses in this tenant show no Copilot activity in the usage report in the last ' + COPILOT_PERIOD_LABEL + ' and no verified prompt in the audit log.';
     } else {
@@ -4681,7 +4699,7 @@ const CAP_KEYS = [
   {k:'dt',kU:'dtU',kI:null, label:'Desktop'},
   {k:'od',kU:'odU',kI:'odI',label:'OneDrive'},
   {k:'sp',kU:'spU',kI:'spI',label:'SharePoint'},
-  {k:'co',kU:'coU',kI:null, label:'Copilot'}
+  {k:'co',kU:'coU',kI:'coI',label:'Copilot'}
 ];
 
 function sortCapTable(col) {
@@ -4699,7 +4717,7 @@ function sortCapTable(col) {
 // rank therefore follows the legend printed above the table. capCellUser() is the single
 // source of that label, so an unrecognised state ranks below every known one rather than
 // silently taking some other state's place.
-const CAP_RANK = { 'High': 6, 'Medium': 5, 'Active': 4, 'Low': 3, 'Unused': 2, 'No license': 1, 'N/A': 0 };
+const CAP_RANK = { 'High': 6, 'Medium': 5, 'Active': 4, 'Low': 3, 'Review': 2.5, 'Unused': 2, 'No license': 1, 'N/A': 0 };
 function capCellRank(u, key) {
   const ck = CAP_KEYS.filter(c => c.k === key)[0];
   if (!ck) return 0;
@@ -4856,7 +4874,7 @@ function showTileGuide() {
     'Web-Only Mailbox':'Web-only access with minimal mailbox usage. A lighter plan provides the same functionality at lower cost.',
     'Forwarding Mailbox Review':'The mailbox forwards its mail. Check whether anyone or any application still needs it. The amount covers all savings of the accounts on this tile, and part of it can come from other findings.',
     'Savings from other findings on review-only accounts':'An account whose main finding is a review that books no savings of its own (for example an admin, stale sign-in or Copilot adoption review) can still carry savings from another finding. Those savings are counted once, on this tile of the account\'s own tier, so the category tiles of a tier and this tile add up to that tier\'s total. The accounts are also counted on their own review tiles, so this count is an overlapping subset and is not added to theirs.',
-    'Copilot At Risk':'Copilot adoption to review: the user is active in M365 workloads, and either no Copilot activity was recorded in the usage report, Copilot usage could not be measured from the usage report, or the confirmed audit log shows Copilot activity the card describes. Enablement or training may drive adoption.',
+    'Copilot At Risk':'Copilot adoption to review: the user is active in M365 workloads, and either no Copilot activity was recorded in the usage report, Copilot usage could not be measured from the usage report, or the confirmed audit log shows Copilot activity the card describes. It also holds accounts whose recorded use, such as web Chat or Edge, does not show whether the paid features are used, or could not be dated: confirm how they use Copilot first. Enablement or training may drive adoption.',
     'Licensing Compliance':'User is targeted by security policies but lacks the required license entitlement. Either add the entitlement or exclude the user from the policies.',
     'Unlicensed CA Scope':'Account has no licence and is in Conditional Access scope. Buying Entra ID P1 for a license-less account is rarely realistic -- exclude it from the policies, or license the account first.',
     'Data Gap':'Incomplete data available for this user. Assessment findings may not reflect full usage.',
@@ -5027,6 +5045,7 @@ function showTileGuide() {
   html += '<tr><td style="padding:4px 8px;width:120px"><span style="display:inline-block;background:rgba(61,218,215,.45);color:var(--p-teal);border-radius:4px;padding:2px 8px;font-size:10px;font-weight:600">High</span></td><td style="padding:4px 8px;color:#999">Provisioned and actively used with high intensity ' + USAGE_PERIOD_TEXT + '.</td></tr>';
   html += '<tr><td style="padding:4px 8px"><span style="display:inline-block;background:rgba(61,218,215,.22);color:var(--p-teal);border-radius:4px;padding:2px 8px;font-size:10px;font-weight:600">Medium</span></td><td style="padding:4px 8px;color:#999">Provisioned and used, but with moderate activity levels.</td></tr>';
   html += '<tr><td style="padding:4px 8px"><span style="display:inline-block;background:rgba(255,209,102,.25);color:#ffd166;border-radius:4px;padding:2px 8px;font-size:10px;font-weight:600">Low</span></td><td style="padding:4px 8px;color:#999">Provisioned with minimal activity detected. Review whether the workload is still needed.</td></tr>';
+  html += '<tr><td style="padding:4px 8px"><span style="display:inline-block;background:rgba(255,209,102,.25);color:#ffd166;border-radius:4px;padding:2px 8px;font-size:10px;font-weight:600">Review</span></td><td style="padding:4px 8px;color:#999">Copilot only: use is recorded that does not show whether the paid features are used, or that could not be dated.</td></tr>';
   html += '<tr><td style="padding:4px 8px"><span style="display:inline-block;background:rgba(239,110,167,.25);color:#ef6ea7;border-radius:4px;padding:2px 8px;font-size:10px;font-weight:600">Unused</span></td><td style="padding:4px 8px;color:#999">Provisioned but zero activity ' + USAGE_PERIOD_TEXT + '. License cost with no usage.</td></tr>';
   html += '<tr><td style="padding:4px 8px"><span style="display:inline-block;background:var(--overlay-soft);color:var(--text-dim);border-radius:4px;padding:2px 8px;font-size:10px;font-weight:600">N/A</span></td><td style="padding:4px 8px;color:#999">Workload not provisioned for this user.</td></tr>';
   html += '</table></div>';

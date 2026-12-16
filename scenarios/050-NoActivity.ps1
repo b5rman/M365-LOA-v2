@@ -488,23 +488,12 @@
             }
         }
 
-        # Copilot caveat -- data-gated three-state treatment (T3).
-        # The v1 Copilot usage report (getMicrosoft365CopilotUsageUserDetail) this tool
-        # downloads and parses via Get-CopilotActiveApps ALREADY captures web-based Copilot
-        # Chat for licensed users: its 'Copilot Chat Last Activity Date' column spans Teams,
-        # Outlook, m365.cloud.microsoft/chat, Microsoft Edge and the Microsoft 365 Copilot
-        # app (verified against Microsoft Learn's report schema, 2026-07-21). The old blanket
-        # note asserting "web-based Copilot Chat activity is not captured in standard app
-        # usage reports" was therefore false. Instead of asserting an unmeasured surface,
-        # cross-check the Copilot data the audit already collected for this same user
-        # (mirroring 100-CopilotAdoption's CopilotData-token gate). Three states:
-        #   (a) measured AND active -> genuine activity evidence that qualifies the
-        #       zero-workload reading; keep the Review demotion.
-        #   (b) measured AND zero    -> the report covers every Copilot surface (incl. web
-        #       Copilot Chat), so a measured zero corroborates the finding; NO demotion --
-        #       the false web-chat rationale was the only reason the old note demoted.
-        #   (c) not measured (Copilot report failed to download this run) -> honest hedge,
-        #       Review retained.
+        # Copilot caveat: what the Copilot usage report says about this same user (T3, reworked by audit finding 31). It covers
+        # every Copilot surface of a licensed user, web Copilot Chat included, so a measured zero corroborates the finding.
+        # Recent use has no note here: Invoke-Scenarios holds the whole card on it (Helpers' Set-LoaCopilotUseHold).
+        #   measured, no use in the period -> corroborates; no demotion. An older date is named.
+        #   measured, no row for the user  -> said plainly; the booking is kept (06b is on hold).
+        #   not measured (the report failed to download this run) -> honest hedge, Review.
         $copilotNote = ""
         $copilotDemotes = $false
         # Leading comma forces the empty-array else-branch to stay a real array rather than
@@ -518,27 +507,22 @@
         } else { , @() }
         $hasCopilot = @($ctx.SkuList | Where-Object { $_ -in $copilotSkuSets }).Count -gt 0
         if ($hasCopilot) {
-            $copilotActiveApps050 = @(Get-CopilotActiveApps -CopilotUsage $ctx.CopilotUsage)
+            $copilotUse050 = Get-LoaCopilotUse -Usage $ctx.CopilotUsage
             # Same CopilotData-token gate 100-CopilotAdoption uses: absent when the volatile
             # Copilot report failed to download (ctx.CopilotUsage is then null and "no
             # activity" is unmeasured, not confirmed).
             $copilotMeasured050 = ($tenant -and $tenant.ContainsKey('AvailableData') -and @($tenant.AvailableData) -contains 'CopilotData')
-            # PR S3 (Task 3, the round-4 D8 residual): states (a) and (c) close with an
-            # action, so both take the $rightSize050Fired PARALLEL forms (the $storageWarning
-            # / $complianceNote idiom). State (b) closes with a FINDING ("consistent with the
-            # zero-activity reading") and names no action at all, so it has no removal verb
-            # to key and stays a single form on both paths -- deliberately, not by omission.
-            # Both removal forms are byte-identical to their pre-S3 selves (pinned tests).
-            if ($copilotActiveApps050.Count -gt 0) {
-                $copilotNote = if ($rightSize050Fired) {
-                    " Note: the Copilot usage report shows recent activity for this account (active in: $(($copilotActiveApps050 | Sort-Object) -join ', ')). Copilot use suggests the account is not fully inactive -- review the Copilot Adoption findings for this user before changing the license."
+            # PR S3 (Task 3, the round-4 D8 residual): the unmeasured state closes with an action, so it takes the
+            # $rightSize050Fired PARALLEL forms (the $storageWarning / $complianceNote idiom). The measured states name no
+            # action, so they stay a single form on both paths.
+            if ($copilotMeasured050) {
+                $copilotNote = if ($copilotUse050.State -eq 'NoRow') {
+                    " Note: the Copilot usage report has no row for this account, so it neither shows nor rules out Copilot use."
+                } elseif ($copilotUse050.LastOldDate) {
+                    " Note: the Copilot usage report shows no use in its period. $($copilotUse050.Sentence)"
                 } else {
-                    " Note: the Copilot usage report shows recent activity for this account (active in: $(($copilotActiveApps050 | Sort-Object) -join ', ')). Copilot use suggests the account is not fully inactive -- review the Copilot Adoption findings for this user before removing the license."
+                    " Note: Copilot usage was also measured for this account across all Copilot surfaces (including web Copilot Chat) and none was found, consistent with the zero-activity reading."
                 }
-                $copilotDemotes = $true
-            } elseif ($copilotMeasured050) {
-                $copilotNote = " Note: Copilot usage was also measured for this account across all Copilot surfaces (including web Copilot Chat) and none was found, consistent with the zero-activity reading."
-                $copilotDemotes = $false
             } else {
                 $copilotNote = if ($rightSize050Fired) {
                     " Note: user holds a Copilot license, but the Copilot usage report was not collected this run, so Copilot activity could not be measured -- verify Copilot usage before changing the license."
@@ -1423,7 +1407,8 @@
         # user's assessment. Firing this branch with its OWN hold-aware text -- regardless
         # of which sibling branch fired -- keeps the finding visible without repeating the
         # unsafe "convert + remove" advice under a confirmed hold.
-        if (($null -ne $ctx.MailboxSizeMB -and $ctx.MailboxSizeMB -gt 10240) -or ($null -ne $ctx.ODStorageMB -and $ctx.ODStorageMB -gt 51200)) {
+        # Audit finding 31: not beside recent Copilot use. The account is not idle, so its mailbox is not cold.
+        if (-not (Get-LoaCopilotUse -Usage $ctx.CopilotUsage).InUse -and (($null -ne $ctx.MailboxSizeMB -and $ctx.MailboxSizeMB -gt 10240) -or ($null -ne $ctx.ODStorageMB -and $ctx.ODStorageMB -gt 51200))) {
             $coldDetails = @()
             if ($null -ne $ctx.MailboxSizeMB -and $ctx.MailboxSizeMB -gt 10240) { $coldDetails += "Mailbox: $([math]::Round($ctx.MailboxSizeMB / 1024, 1)) GB" }
             if ($null -ne $ctx.ODStorageMB -and $ctx.ODStorageMB -gt 51200) { $coldDetails += "OneDrive: $([math]::Round($ctx.ODStorageMB / 1024, 1)) GB" }
