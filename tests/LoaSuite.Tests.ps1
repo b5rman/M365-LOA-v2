@@ -1336,6 +1336,27 @@ Describe 'LoaSuite run files and report' {
     }
 }
 
+Describe 'LoaSuite limits -- the shard limit and the cap of the CI job' {
+    It 'the CI job leaves the suite at least 15 minutes beyond the limit of one shard' {
+        # Were the job stopped first, the run would end without naming the shard that was too slow.
+        $parseErrors = $null
+        $ast = [System.Management.Automation.Language.Parser]::ParseFile($script:runner, [ref]$null, [ref]$parseErrors)
+        @($parseErrors).Count | Should -Be 0 -Because 'the runner must parse'
+        $parameter = @($ast.ParamBlock.Parameters | Where-Object { $_.Name.VariablePath.UserPath -eq 'TimeoutSeconds' })
+        $parameter.Count | Should -Be 1
+        $shardSeconds = [int]$parameter[0].DefaultValue.SafeGetValue()
+
+        $workflow = Get-Content -LiteralPath (Join-Path $script:repoRoot '.github/workflows/pester.yml') -Raw
+        $caps = [regex]::Matches($workflow, '(?m)^    timeout-minutes: (\d+)\s*$')
+        $caps.Count | Should -Be 1 -Because 'the workflow has one job, and that job has a cap'
+        $calls = [regex]::Matches($workflow, '(?m)^\s+\./tools/Invoke-LoaSuite\.ps1 .*$')
+        $calls.Count | Should -Be 1
+        $calls[0].Value | Should -Not -Match '-Timeout' -Because 'the default read above must be the limit CI runs with'
+
+        (([int]$caps[0].Groups[1].Value * 60) - $shardSeconds) | Should -BeGreaterOrEqual 900
+    }
+}
+
 Describe 'Invoke-LoaSuite -- the runner as a process' {
     BeforeAll {
         # Ten runs are started together and each It reads one of them: what takes time here is starting pwsh,
