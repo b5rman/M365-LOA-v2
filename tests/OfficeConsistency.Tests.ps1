@@ -8,14 +8,17 @@ Describe 'Customer Office reports' {
         $stamp='20260721_124546'
     }
 
-    It 'publishes a validated assessment sheet for a no-findings audit with <pool> in pool savings and <rooms> in Teams Rooms savings' -ForEach @(
-        @{pool=0d;rooms=0d;tiles=$false}
-        @{pool=41.37d;rooms=0d;tiles=$true}
-        @{pool=17.25d;rooms=32.12d;tiles=$false}
+    It 'publishes a validated assessment sheet for <category> with <pool> in pool savings and <rooms> in Teams Rooms savings' -ForEach @(
+        @{category='No Findings';pool=0d;rooms=0d;tiles=$false}
+        @{category='No Findings';pool=41.37d;rooms=0d;tiles=$true}
+        @{category='No Findings';pool=17.25d;rooms=32.12d;tiles=$false}
+        @{category='Copilot Active';pool=0d;rooms=0d;tiles=$true}
+        @{category='Copilot Active';pool=41.37d;rooms=0d;tiles=$true}
+        @{category='Copilot Active';pool=17.25d;rooms=0d;tiles=$false}
     ) -Skip:(-not (Get-Module -ListAvailable ImportExcel)) {
         Import-Module "$root/modules/Helpers.psm1" -DisableNameChecking
         Import-Module "$root/modules/ReportSnapshot.psm1" -DisableNameChecking
-        $dir=(New-Item -ItemType Directory -Path "$TestDrive/empty-$pool").FullName
+        $dir=(New-Item -ItemType Directory -Path "$TestDrive/empty-$category-$pool").FullName
         $row=[pscustomobject]@{
             'User Principal Name'='none@example.invalid';'Display Name'='No findings';Department='IT'
             'Annual License Cost (EUR)'=600;'Monthly License Cost (EUR)'=50
@@ -24,6 +27,11 @@ Describe 'Customer Office reports' {
             'Estimated Annual Savings (EUR)'=0;'Estimated Compliance Cost (EUR)'=0
             'Assessment Category'='No Findings';'Assessment Tier'='';'All Tags'='';'Assessment'=''
             'Exchange Intensity'='Low';'Teams Intensity'='Low';'OneDrive Intensity'='Low';'SharePoint Intensity'='Low'
+        }
+        if ($category -eq 'Copilot Active') {
+            $row.'Assessment Category'=$category
+            $row.'All Tags'='COPILOT_ACTIVE'
+            $row.'Assessment'='Copilot usage was recorded.'
         }
         $source=Export-LicenseOptimizationXlsx -UserRows @($row) -SummaryRows @($summary) -OutputFolder $dir -Timestamp $stamp 6>$null
         $snapshot=Get-LoaReportAccountIndex @($row)
@@ -38,8 +46,13 @@ Describe 'Customer Office reports' {
         $book=Open-ExcelPackage -Path $files.LicenseAssessment
         try {
             $sheet=$book.Workbook.Worksheets['Assessments']
-            $sheet.Cells[2,1].Text | Should -Be 'No Findings'
-            $sheet.Cells[2,2].Value | Should -Be 1
+            if ($category -eq 'No Findings') {
+                $sheet.Cells[2,1].Text | Should -Be 'No Findings'
+                $sheet.Cells[2,2].Value | Should -Be 1
+            } else {
+                $sheet.Cells[2,1].Text | Should -BeNullOrEmpty
+                $book.Workbook.Worksheets['User Report'].Dimension.End.Row | Should -Be 2
+            }
             $sheet.Drawings.Count | Should -Be 0
         } finally { $book.Dispose() }
         $snapshot.Facts.Potential+=0.01d

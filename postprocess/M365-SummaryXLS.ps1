@@ -658,14 +658,16 @@ function Set-LoaSavingsView {
     if (!$rows.Count -and $Sheet.Cells[2,1].Text -eq 'No Findings') {
         $rows.Add(@('No Findings',($Accounts.Dimension.End.Row-1),0))
     }
-    if (!$rows.Count) { return }
+    # The pivot can contain only Copilot Active accounts, filtered above.
+    # Keep one blank table row so tenant totals stay outside the category chart.
+    $lastCategoryRow=[math]::Max(2,$rows.Count+1)
     $oldEnd=$Sheet.Dimension.End.Row
     if ($Sheet.Tables.Count -and $oldEnd -gt 1) {
         $oldEnd=$Sheet.Tables[0].Address.End.Row
-        if ($oldEnd -lt $rows.Count+1) { $Sheet.InsertRow($oldEnd,($rows.Count+1-$oldEnd)) }
-        if ($oldEnd -gt $rows.Count+1) { $Sheet.DeleteRow(($rows.Count+2),($oldEnd-$rows.Count-1)) }
+        if ($oldEnd -lt $lastCategoryRow) { $Sheet.InsertRow($oldEnd,($lastCategoryRow-$oldEnd)) }
+        if ($oldEnd -gt $lastCategoryRow) { $Sheet.DeleteRow(($lastCategoryRow+1),($oldEnd-$lastCategoryRow)) }
     }
-    $Sheet.Cells[2,1,$Sheet.Dimension.End.Row,3].Clear()
+    if ($Sheet.Dimension.End.Row -ge 2) { $Sheet.Cells[2,1,$Sheet.Dimension.End.Row,3].Clear() }
     $r=2
     # Exact savings stay primary. Within a tie retain the paired heatmap's
     # order, including split and residual rows. Rebuild the same tie keys
@@ -683,7 +685,7 @@ function Set-LoaSavingsView {
         $r++
     }
     Set-LoaCustomerHeaders $Sheet 2 'Accounts'
-    if (!$Sheet.Tables.Count) { $Sheet.Tables.Add($Sheet.Cells[1,1,($r-1),3],'RecSummary').TableStyle='Medium6' }
+    if (!$Sheet.Tables.Count) { $Sheet.Tables.Add($Sheet.Cells[1,1,$lastCategoryRow,3],'RecSummary').TableStyle='Medium6' }
     $Sheet.Column(1).Width=62; $Sheet.Column(2).Width=16; $Sheet.Column(3).Width=34
     $r+=2
     $Sheet.Cells[$r,1].Value='Annual amounts at full precision'
