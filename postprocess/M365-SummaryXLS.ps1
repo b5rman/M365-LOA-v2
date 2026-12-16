@@ -436,6 +436,38 @@ $tierCellColors = @{
     '3' = [System.Drawing.Color]::FromArgb(245, 205, 220)  # deep pink -- compliance, usually a cost
 }
 
+# Keep in sync with the standalone workbook pass. EPPlus AutoSize measures widths
+# before wrapping and cannot fit multiline rows. Leave room for word wrapping.
+function Set-LoaAssessmentLayout {
+    param([OfficeOpenXml.ExcelWorksheet]$Worksheet)
+    $widths = @{ 'Assessment Summary' = 55; 'Assessment Details' = 85 }
+    $columns = @{}
+    for ($c = 1; $c -le $Worksheet.Dimension.End.Column; $c++) {
+        $header = $Worksheet.Cells[1, $c].Text
+        if ($widths.ContainsKey($header)) { $columns[$c] = $widths[$header] }
+    }
+    if ($columns.Count -ne 2) { return }
+    $last = $Worksheet.Dimension.End.Row
+    if ($last -lt 2) { return }
+    foreach ($c in $columns.Keys) {
+        $Worksheet.Column($c).Width = $columns[$c]
+        $style = $Worksheet.Cells[2, $c, $last, $c].Style
+        $style.WrapText = $true
+        $style.VerticalAlignment = 'Top'
+    }
+    for ($r = 2; $r -le $last; $r++) {
+        $lines = 1
+        foreach ($c in $columns.Keys) {
+            $count = 0
+            foreach ($line in ($Worksheet.Cells[$r, $c].Text -split "\n")) {
+                $count += [math]::Max(1.0, [math]::Ceiling($line.Length / ($columns[$c] * 0.8d)))
+            }
+            $lines = [math]::Max($lines, $count)
+        }
+        $Worksheet.Row($r).Height = [math]::Min(409.0, 4 + 16 * $lines)
+    }
+}
+
 # Applies the two assessment fills to one worksheet: the category cell by $catCellColors and
 # the tier cell by $tierCellColors, each located by the same dual header names Pass 1 uses.
 #
@@ -833,6 +865,7 @@ if ($tabRebuildData.Count -gt 0) {
             # them through the same helper Pass 1 uses, or every rebuilt topic tab ships with an
             # uncoloured category and tier column while User Report shows both.
             $null = Set-LoaAssessmentFills -Worksheet $ws
+            Set-LoaAssessmentLayout $ws
             $_.Save()
             $_.Dispose()
         }

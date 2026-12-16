@@ -356,6 +356,7 @@ $assessableRows = @($rows | Where-Object {
     return $true
 })
 
+$hasAssessmentDisplay = $rows.Count -gt 0 -and $rows[0].PSObject.Properties['Assessment Summary'] -and $rows[0].PSObject.Properties['Assessment Details']
 $userData = foreach ($r in $assessableRows) {
     $cat  = $r.'Assessment Category'
     $cost = Parse-Decimal $r.'Annual License Cost (EUR)'
@@ -398,7 +399,7 @@ $userData = foreach ($r in $assessableRows) {
     $rowTier = if ($r.PSObject.Properties['Assessment Tier']) { "$($r.'Assessment Tier')".Trim() } else { '' }
     $rowPrimary = Get-LoaPrimaryTag -AllTags "$allTagsRaw" -Category "$cat"
 
-    [PSCustomObject]@{
+    $account = [ordered]@{
         UPN      = $r.'User Principal Name'
         Name     = $r.'Display Name'
         Dept     = if ($r.'Department') { $r.'Department' } else { '(No Department)' }
@@ -436,6 +437,11 @@ $userData = foreach ($r in $assessableRows) {
         # is evidence about a Pro HOLDER and noise about an account holding no Power BI.
         PbiEntitlement = if ($r.PSObject.Properties['Power BI Entitlement'] -and $r.'Power BI Entitlement') { $r.'Power BI Entitlement' } else { '' }
     }
+    if ($hasAssessmentDisplay) {
+        $account.AssessmentSummary = $r.'Assessment Summary'
+        $account.AssessmentDetails = $r.'Assessment Details'
+    }
+    [pscustomobject]$account
 }
 $userData = @($userData)
 if ($env:LOA_OUTPUT_PROFILE -eq 'Secure') {
@@ -1364,9 +1370,11 @@ function To-JsonString([object]$obj) {
 # USERS embed until it is named here as well -- which is why the four Power BI columns, and
 # the entitlement verdict beside them, appear in both places. The modal reads only what this
 # Select-Object emits.
+$userProjection = @{}
+if (-not $hasAssessmentDisplay) { $userProjection.ExcludeProperty = 'AssessmentSummary','AssessmentDetails' }
 $topUsers = @($userData | Sort-Object Savings -Descending |
-    Select-Object Name, UPN, Dept, Cost, Savings, CompCost, Category, Tier, Primary, Tags, RawTags, Licenses, Unlicensed, Rec, AdminPriv, CpApps, Conf,
-                  PbiRole, PbiEvents, PbiLast, PbiClients, PbiEntitlement)
+    Select-Object @userProjection Name, UPN, Dept, Cost, Savings, CompCost, Category, Tier, Primary, Tags, RawTags, Licenses, Unlicensed, Rec, AdminPriv, CpApps, Conf,
+                  AssessmentSummary, AssessmentDetails, PbiRole, PbiEvents, PbiLast, PbiClients, PbiEntitlement)
 
 $skuJs = @($skuData | ForEach-Object {
     $catArr = @($_.Categories.GetEnumerator() | Sort-Object Value -Descending | Select-Object -First 5 |
@@ -2187,6 +2195,10 @@ tr.clickable-row:hover td{background:rgba(61,218,215,.06)}
 .modal-field .mf-label{font-size:11px;text-transform:uppercase;letter-spacing:.5px;color:var(--text-dim);margin-bottom:3px;font-weight:600}
 .modal-field .mf-value{font-size:13px;color:var(--text-primary);line-height:1.5}
 .modal-rec{background:var(--navy-surface);border:1px solid var(--navy-border);border-radius:8px;padding:14px;font-size:13px;line-height:1.6;color:var(--text-secondary);white-space:pre-wrap;word-break:break-word}
+.modal-rec p{margin:0 0 12px}
+.modal-rec summary{cursor:pointer;color:var(--p-teal);font-weight:600;padding:6px 0}
+.modal-rec details[open] summary{margin-bottom:8px}
+.modal-rec details{cursor:auto}
 .modal-divider{border:none;border-top:1px solid var(--navy-border);margin:16px 0}
 /* Utilities */
 .text-muted{color:var(--text-dim)}
@@ -4333,6 +4345,23 @@ function pbiActivitySection(u) {
     </div>`;
 }
 
+function formatAccountAssessment(u) {
+  const legacy = () => formatRec(u.Rec, u.RawTags, u.Category);
+  if (typeof u.AssessmentSummary !== 'string' || typeof u.AssessmentDetails !== 'string'
+      || new URLSearchParams(window.location?.search).get('demo') === '1') return legacy();
+  const tags = Array.isArray(u.RawTags) ? u.RawTags : (u.RawTags ? [u.RawTags] : []);
+  const parts = u.AssessmentDetails.split(' | ');
+  if (parts.length !== tags.length || parts.some(p => !p.trim())) return legacy();
+
+  const cards = formatRec(u.AssessmentDetails, tags, u.Category);
+  const summary = u.AssessmentSummary.trim();
+  if (!summary || summary.includes(' | ') || (parts.length === 1 && summary === parts[0].trim())) return cards;
+  // Keep the warning in reading order. Only detail cards go through the callout formatter.
+  const lead = summary.split(/\r?\n\s*\r?\n/).map(p => '<p>' + escHtml(p) + '</p>').join('');
+  const count = tags.filter((t, i) => i === 0 || t !== 'COPILOT_ACTIVE').length;
+  return lead + '<details><summary>Supporting findings (' + count + ')</summary>' + cards + '</details>';
+}
+
 function showUserDetail(u) {
   const pbiHtml = pbiActivitySection(u);
   const licenses = (u.Licenses||'').split(';').map(l => l.trim()).filter(l => l);
@@ -4379,7 +4408,7 @@ function showUserDetail(u) {
     <hr class="modal-divider">
     <div class="modal-field">
       <div class="mf-label">Assessments</div>
-      <div class="modal-rec" style="margin-top:6px">${formatRec(u.Rec, u.RawTags, u.Category)}</div>
+      <div class="modal-rec" style="margin-top:6px">${formatAccountAssessment(u)}</div>
     </div>`;
   if (activeTileIdx >= 0) {
     setTimeout(function() { mb.style.cursor = 'pointer'; mb.dataset.backTile = activeTileIdx; }, 0);
@@ -4403,7 +4432,7 @@ function closeModal() {
 
 document.addEventListener('keydown', function(e) { if (e.key === 'Escape') closeModal(); });
 document.getElementById('modal-box').addEventListener('click', function(e) {
-  if (e.target.closest('tr') || e.target.closest('a')) return;
+  if (e.target.closest('tr') || e.target.closest('a') || e.target.closest('details')) return;
   const bt = this.dataset.backTile;
   if (bt != null) { var ti = parseInt(bt, 10); if (!isNaN(ti)) { e.stopPropagation(); showTileModal(ti); return; } }
   const bs = this.dataset.backSku;

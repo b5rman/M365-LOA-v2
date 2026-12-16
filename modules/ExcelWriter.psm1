@@ -98,6 +98,68 @@ function Set-XlsCurrencyFormat {
     }
 }
 
+# Keep in sync with the standalone workbook pass. EPPlus AutoSize measures widths
+# before wrapping and cannot fit multiline rows. Leave room for word wrapping.
+function Set-LoaAssessmentLayout {
+    param([OfficeOpenXml.ExcelWorksheet]$Worksheet)
+    $widths = @{ 'Assessment Summary' = 55; 'Assessment Details' = 85 }
+    $columns = @{}
+    for ($c = 1; $c -le $Worksheet.Dimension.End.Column; $c++) {
+        $header = $Worksheet.Cells[1, $c].Text
+        if ($widths.ContainsKey($header)) { $columns[$c] = $widths[$header] }
+    }
+    if ($columns.Count -ne 2) { return }
+    $last = $Worksheet.Dimension.End.Row
+    if ($last -lt 2) { return }
+    foreach ($c in $columns.Keys) {
+        $Worksheet.Column($c).Width = $columns[$c]
+        $style = $Worksheet.Cells[2, $c, $last, $c].Style
+        $style.WrapText = $true
+        $style.VerticalAlignment = 'Top'
+    }
+    for ($r = 2; $r -le $last; $r++) {
+        $lines = 1
+        foreach ($c in $columns.Keys) {
+            $count = 0
+            foreach ($line in ($Worksheet.Cells[$r, $c].Text -split "\n")) {
+                $count += [math]::Max(1.0, [math]::Ceiling($line.Length / ($columns[$c] * 0.8d)))
+            }
+            $lines = [math]::Max($lines, $count)
+        }
+        $Worksheet.Row($r).Height = [math]::Min(409.0, 4 + 16 * $lines)
+    }
+}
+
+# A single projection feeds User Report and the category tabs. Keep the unmodified
+# assessment on the source row for the CSV and every downstream machine reader.
+function ConvertTo-LoaAssessmentRow {
+    param($Row)
+    $summary = [string]$Row.PSObject.Properties['Assessment Summary']?.Value
+    $details = [string]$Row.PSObject.Properties['Assessment Details']?.Value
+    $tags = [string]$Row.PSObject.Properties['All Tags']?.Value
+    if ($summary.Contains(' | ')) { $summary = '' }
+    $parts = $details.Split(' | ', [StringSplitOptions]::None)
+    $noFinding = -not $tags.Trim() -and $Row.'Assessment Category' -in 'No Findings','Unlicensed'
+    if ($noFinding -and $summary.Trim() -and -not $details.Trim()) {
+        $details = ''
+    } elseif (-not $tags.Trim() -or $parts.Count -ne $tags.Split(';').Count -or @($parts -match '^\s*$').Count) {
+        $summary = ''
+        $details = [string]$Row.Assessment
+    } else {
+        $details = $parts -join "`n`n"
+    }
+    $result = [ordered]@{}
+    foreach ($p in $Row.PSObject.Properties) {
+        if ($p.Name -eq 'Assessment') {
+            $result['Assessment Summary'] = $summary
+            $result['Assessment Details'] = $details
+        } elseif ($p.Name -notin 'Savings Breakdown','Assessment Summary','Assessment Details') {
+            $result[$p.Name] = $p.Value
+        }
+    }
+    [pscustomobject]$result
+}
+
 # ── Public function ─────────────────────────────────────────────────────────────
 function Export-LicenseOptimizationXlsx {
 <#
@@ -176,7 +238,12 @@ function Export-LicenseOptimizationXlsx {
     # Export-Excel row-object site below that exports $UserRows wholesale (the "User Report"
     # sheet and the category tabs) -- Select-Object -ExcludeProperty on an absent property is
     # a documented no-op, not a throw, and preserves every other column's order.
-    $xlsxUserRows = @($UserRows | Select-Object -ExcludeProperty 'Savings Breakdown')
+    $reviewed = $UserRows[0].PSObject.Properties['Assessment Summary'] -and $UserRows[0].PSObject.Properties['Assessment Details']
+    if ($reviewed) {
+        $xlsxUserRows = @(foreach ($row in $UserRows) { ConvertTo-LoaAssessmentRow $row })
+    } else {
+        $xlsxUserRows = @($UserRows | Select-Object -ExcludeProperty 'Savings Breakdown','Assessment Summary','Assessment Details')
+    }
 
     $xlFile = Join-Path $OutputFolder "M365_LicenseOptimization_$Timestamp.xlsx"
     if ($env:LOA_OUTPUT_PROFILE -eq 'Secure') {
@@ -207,6 +274,7 @@ function Export-LicenseOptimizationXlsx {
         -TableName "UserReport" -TableStyle Medium6 `
         -FreezeTopRow -AutoFilter -AutoSize -PassThru | ForEach-Object {
         $ws = $_.Workbook.Worksheets["User Report"]
+        if ($reviewed) { Set-LoaAssessmentLayout $ws }
         $ws.TabColor = [System.Drawing.Color]::FromArgb(68,114,196)
 
         [int]$headerRow = $ws.Dimension.Start.Row
@@ -318,6 +386,7 @@ function Export-LicenseOptimizationXlsx {
                 -TableName $tblName -TableStyle Medium6 `
                 -FreezeTopRow -AutoFilter -AutoSize -PassThru | ForEach-Object {
                 $ws = $_.Workbook.Worksheets[$catTab.Name]
+                if ($reviewed) { Set-LoaAssessmentLayout $ws }
                 $ws.TabColor = $catTab.Color
                 Set-XlsCurrencyFormat $ws
                 $_.Save()
