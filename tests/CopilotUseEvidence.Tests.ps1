@@ -49,7 +49,7 @@ BeforeDiscovery {
         @{ Route = 'never';   Tag = 'NEVER_SIGNED_IN'; Master = '803.64'; Lead = 'No interactive sign-in is on record' }
         @{ Route = 'dormant'; Tag = 'DORMANT';         Master = '803.64'; Lead = 'No interactive sign-in for 120 days' }
         @{ Route = 'idle60';  Tag = 'NO_ACTIVITY';     Master = '803.64'; Lead = 'No email, Teams, OneDrive or SharePoint activity was recorded' }
-        @{ Route = 'sync';    Tag = 'BACKGROUND_SYNC'; Master = '803.64'; Lead = 'OneDrive synced 40 files in the background' }
+        @{ Route = 'sync';    Tag = 'BACKGROUND_SYNC'; Master = '803.64'; Lead = 'OneDrive synced 40 files in the background.' }
         @{ Route = 'idle6';   Tag = 'NO_ACTIVITY';     Master = '371.64'; Lead = 'No email, Teams, OneDrive or SharePoint activity was recorded' }
     )
     $script:cueRouteSignals = @(foreach ($route in $script:cueRoutes) {
@@ -375,6 +375,7 @@ Describe 'Finding 31 card 100' {
         $run = Invoke-CueSet (New-CueSeat -Copilot (Get-CueRow -Cells @{ Word = '2025-11-05'; Last = '2025-11-05' })) -Only 'COPILOT'
         Assert-CueMoney $run '327.60'
         (Get-CueCard $run 'COPILOT_RECLAIM')[0].Text | Should -BeLike '*last recorded Copilot activity was on 05/11/2025, before the 90-day report period*'
+        (Get-CueCard $run 'COPILOT_RECLAIM')[0].Text | Should -Not -Match 'zero Copilot activity|no readiness' -Because 'there was use, before the period'
         $run.Row.'Copilot Active Apps' | Should -BeExactly ''
         $run.Row.'Copilot Last Activity' | Should -BeExactly '2025-11-05' -Because 'the column reports the cell'
     }
@@ -449,20 +450,21 @@ Describe 'Finding 31 the idle-account cards' {
         $card.Count | Should -Be 1 -Because 'the seat reads as automation'
         Assert-CueHeld $card[0] -Because $Route
         $card[0].Text | Should -BeLike '*may run automated work*'
-        $run.Csv.'Savings Breakdown' | Should -Not -Match 'AUTOMATION_ACCOUNT'
+        Assert-CueMoney $run '0'
     }
     It 'a distribution-shape mailbox on the <Route> route is not converted' -ForEach @(@{ Route = 'never' }, @{ Route = 'dormant' }) {
         $shape = @{ EmailReceive = 500; EmailTotal = 500; EmailIntensity = 'High'; HasAnyActivity = $true; MailboxSizeMB = 2000 }
-        (Invoke-CueSet (New-CueSeat -Route $Route -Copilot (Get-CueRow) -Set $shape)).Row.'Estimated Annual Savings (EUR)' | Should -BeGreaterThan 0 -Because 'the control books'
+        Assert-CueMoney (Invoke-CueSet (New-CueSeat -Route $Route -Copilot (Get-CueRow) -Set $shape)) '803.64'
         $run = Invoke-CueSet (New-CueSeat -Route $Route -Copilot (Get-CueRow -Cells @{ Word = '2026-12-10' }) -Set $shape)
         $card = Get-CueCard $run 'SHARED_MBX_CANDIDATE'
         $card.Count | Should -Be 1 -Because 'the seat has the shape'
         Assert-CueHeld $card[0] -Because $Route
         $card[0].Text | Should -BeLike '*received 500 emails*'
-        $card[0].Metadata['ConversionBlocked'] | Should -BeTrue -Because 'nothing is converted'
-        # What stays is card 090's own finding: no Teams use beside 500 emails.
-        $run.Csv.'Savings Breakdown' | Should -BeExactly 'TEAMS_UNBUNDLING=38.88'
-        @(Get-CuePackages $run) | Should -Not -Match 'shared|[Dd]ormant|never'
+        $card[0].Metadata.ContainsKey('ConversionBlocked') | Should -BeFalse -Because 'that marker would let 090, 256 and 260 propose a smaller plan beside it'
+        Assert-CueMoney $run '0'
+        @(Get-CuePackages $run).Count | Should -Be 0
+        $duplicate = Invoke-CueSet (New-CueSeat -Route $Route -Skus 'SPE_E3', 'Microsoft_365_Copilot', 'EMS' -Copilot (Get-CueRow -Cells @{ Word = '2026-12-10' }) -Set $shape)
+        $duplicate.Csv.'Savings Breakdown' | Should -BeExactly 'DUPLICATE=131.04' -Because 'a duplicate license is one whatever the mailbox does'
     }
     It 'an Exchange DLP hold and the Copilot hold stand on one card' {
         $card = Get-CueCard (Invoke-CueSet (New-CueSeat -Route 'idle60' -Copilot (Get-CueRow -Cells @{ Word = '2026-12-10' }) -DlpCovered)) 'NO_ACTIVITY'
@@ -489,13 +491,14 @@ Describe 'Finding 31 the idle-account cards' {
         $forward = @{ ForwardingTarget = 'desk@partner.example'; ForwardingIsExternal = $true; DeliverAndForward = $false; EmailIntensity = 'Low' }
         $control = Invoke-CueSet (New-CueSeat -Route $Route -Copilot (Get-CueRow) -Set $forward) -Only 'FORWARDING_MAILBOX'
         Assert-CueMoney $control '803.64'
-        foreach ($case in @(@('Word', '2026-12-10', 'Copilot (Word)'), @('Edge', '2026-12-10', 'Copilot (Edge)'), @('Word', 'soon', 'possible Copilot use that could not be dated'))) {
+        foreach ($case in @(@('Word', '2026-12-10', 'Copilot (Word)'), @('Edge', '2026-12-10', 'Copilot (Edge)'), @('Word', 'soon', 'recent Copilot use is uncertain'))) {
             $run = Invoke-CueSet (New-CueSeat -Route $Route -Copilot (Get-CueRow -Cells @{ $case[0] = $case[1] }) -Set $forward)
             $card = Get-CueCard $run 'FORWARDING_MAILBOX'
             $card[0].Savings | Should -Be 0 -Because $case[2]
             $card[0].Confidence | Should -Be 'Review'
             $card[0].Metadata['RemediationIneligible'] | Should -BeTrue
             $card[0].Text.Contains($case[2]) | Should -BeTrue -Because $card[0].Text
+            if ($case[1] -eq 'soon') { $card[0].Text | Should -Not -Match 'also shows|active non-email|argues against' -Because 'an unreadable date is no confirmed use' }
             Assert-CueMoney $run '0'
         }
     }
@@ -512,8 +515,33 @@ Describe 'Finding 31 the idle-account cards' {
         $idle.Confidence | Should -Be 'High' -Because 'the control is an idle guest'
         $idle.Text | Should -Not -Match 'shows activity'
         $used.Confidence | Should -Be 'Review'
-        $used.Text | Should -BeLike '*shows activity in the period (Copilot (Word))*'
+        $used.Text | Should -BeLike '*shows activity in the period (Copilot: Word)*'
+        $undated = & $of @{ Word = 'soon' }
+        $undated.Confidence | Should -Be 'Review'
+        $undated.Text | Should -BeLike '*recent Copilot use is uncertain*'
+        $undated.Text | Should -Not -Match 'shows activity'
         $used.Savings | Should -Be $idle.Savings -Because 'the removal rests on the guest status (owner ruling)'
+    }
+    It 'a mailbox read over POP3 is not cut down to a mail plan beside Copilot use (card 130)' {
+        $legacy = @{ EmailSend = 50; EmailReceive = 100; EmailRead = 0; EmailTotal = 150; EmailIntensity = 'Medium'; HasAnyActivity = $true; EmailApp = [pscustomobject]@{ 'POP3 App' = 'True' } }
+        $of = { param($cells) Invoke-CueSet (New-CueSeat -Route 'idle6' -AllMeasured -Copilot (Get-CueRow -Cells $cells) -Set $legacy) -Only 'LEGACY_SERVICE' }
+        $control = & $of @{}
+        (Get-CueCard $control 'LEGACY_SERVICE')[0].Savings | Should -BeGreaterThan 0 -Because 'the control books'
+        foreach ($case in @(@('Word', '2026-12-10', 'Copilot (Word)'), @('Word', 'soon', 'recent Copilot use is uncertain'))) {
+            $run = & $of @{ $case[0] = $case[1] }
+            Assert-CueMoney $run '0'
+            (Get-CueCard $run 'LEGACY_SERVICE')[0].Text.Contains($case[2]) | Should -BeTrue -Because (Get-CueCard $run 'LEGACY_SERVICE')[0].Text
+        }
+    }
+    It 'a Teams Copilot date is Teams use for <Card>' -ForEach @(
+        @{ Card = 'the suite without Teams (090)'; Tag = 'TEAMS_UNBUNDLING'; Skus = 'SPE_E3', 'Microsoft_365_Copilot' }
+        @{ Card = 'standalone Teams shelfware (091)'; Tag = 'TEAMS_STANDALONE_SHELFWARE'; Skus = 'Microsoft_Teams_EEA_New', 'Microsoft_365_Copilot' }
+        @{ Card = 'the Exchange-only plan (256)'; Tag = 'EXO_ONLY_DOWNGRADE'; Skus = 'SPE_E3', 'Microsoft_365_Copilot' }
+    ) {
+        $of = { param($cells) Get-CueCard (Invoke-CueSet (New-CueSeat -Route 'active' -AllMeasured -Skus $Skus -Copilot (Get-CueRow -Cells $cells)) -Only $Tag) $Tag }
+        (& $of @{ Word = '2026-12-10' }).Count | Should -Be 1 -Because 'Copilot in Word says nothing about Teams'
+        (& $of @{ Teams = '2025-11-05' }).Count | Should -Be 1 -Because 'an old date is no recent use'
+        (& $of @{ Teams = '2026-12-10' }).Count | Should -Be 0
     }
     It 'use in the last 90 days protects an account that holds no Copilot license today' {
         $run = Invoke-CueSet (New-CueSeat -Route 'idle60' -Skus 'SPE_E3' -Copilot (Get-CueRow -Cells @{ Word = '2026-12-10' }))

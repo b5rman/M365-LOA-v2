@@ -1347,7 +1347,7 @@ function Build-TargetLicenseModel {
     if ((Get-RowField $UserRow 'Assessment') -match 'This card proposes no license change until that use is reviewed\.') {
         $row.Blocked = $true
         $row.BlockCodes = [string[]]@(@($row.BlockCodes) + 'RECENT_COPILOT_USE')
-        $row.Evidence = 'Usage-based downgrade withheld -- the Microsoft 365 workloads read as idle, but recent Copilot use is recorded or cannot be ruled out. Target base kept as current pending review.'
+        $row.Evidence = 'Usage-based downgrade withheld -- recent Copilot use is recorded or cannot be ruled out, and the usage figures this view reads do not include it. Target base kept as current pending review.'
         $row.Confidence = 'Review'; $row.CorrectlySized = $false
         $row.TargetStack = $stackAll
         return [PSCustomObject]$row

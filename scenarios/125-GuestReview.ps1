@@ -1737,7 +1737,7 @@
             # Audit finding 31: Copilot use in the usage report is activity in the same two places. The figure is untouched here as well:
             # the removal rests on the guest's status, not on an idle account (owner ruling 1 below).
             $guestCopilotUse125 = Get-LoaCopilotUse -Usage $ctx.CopilotUsage
-            if ($guestCopilotUse125.InUse) { [void]$activityParts.Add($guestCopilotUse125.Phrase) }
+            if ($guestCopilotUse125.Confirmed) { [void]$activityParts.Add("Copilot: $($guestCopilotUse125.Detail)") }
             # Audit-log PR 2 (Task 9b; the owner's standing rule of 2026-08-28, "maximize usable signals": a card must not ask the reader to establish a fact the audit already
             # collected). The activity sentence below says THAT this guest is at work and asks what the access is used for; when the confirmed audit log is what shows it, the
             # sentence after it says WHAT the log shows, once, in the words every other card uses (Helpers' Get-AuditLogUseItem: "4 agent interactions observed in the last 90
@@ -1753,10 +1753,11 @@
                 $guestAuditItem125 = Get-AuditLogUseItem -Ctx $ctx -Tenant $tenant -Families @('copilot')
                 if (-not [string]::IsNullOrWhiteSpace($guestAuditItem125)) { $guestAuditSentence125 = "The audit log shows $guestAuditItem125 by this guest. " }
             }
-            $activityClause = if ($ctx.HasAnyActivity -or $guestHumanTeams -or $guestAuditHumanUse125 -or $guestCopilotUse125.InUse) {
+            $activityClause = if ($ctx.HasAnyActivity -or $guestHumanTeams -or $guestAuditHumanUse125 -or $guestCopilotUse125.Confirmed) {
                 $partsStr = if ($activityParts.Count -gt 0) { " ($($activityParts -join ', '))" } else { "" }
                 "This guest holds $($ctx.LicenseFriendly) and shows activity in the period$partsStr -- review what that access is used for before treating the license as removable. $guestAuditSentence125"
             } else { "" }
+            if ($guestCopilotUse125.InUse -and -not $guestCopilotUse125.Confirmed) { $activityClause += "$($guestCopilotUse125.Sentence) " }
             # SIG-04 (signal sweep 2026-08-28): this branch used to assert "No ...
             # dependencies detected" as a determined negative on data that was never
             # collected, the owner principle's exact prohibition. The axis flags are now

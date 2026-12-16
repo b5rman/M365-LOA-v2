@@ -806,7 +806,7 @@ Describe 'M365-Heatmap.ps1 -- Copilot tab is conditional on HELD Copilot license
         $rows = @(New-HeatmapUserRow -Upn 'a@c.com' -Name 'Alice' -Category 'Disabled Account' -AllTags 'DISABLED_ACCOUNT' -Savings '500')
         $summary = @(
             [PSCustomObject]@{ Tier = 'Copilot'; Category = 'Total Copilot Holders'; Users = '0'; 'Annual Amount (EUR)' = ''; 'Pct of Spend' = '' }
-            [PSCustomObject]@{ Tier = 'Copilot'; Category = 'Active Users (Copilot usage detected)'; Users = '0'; 'Annual Amount (EUR)' = ''; 'Pct of Spend' = '' }
+            [PSCustomObject]@{ Tier = 'Copilot'; Category = 'Active Users (Copilot use confirmed)'; Users = '0'; 'Annual Amount (EUR)' = ''; 'Pct of Spend' = '' }
         )
         $html = Invoke-Heatmap -Rows $rows -Folder (Join-Path $TestDrive 'cptab-state1-const') -SummaryRows $summary
 
@@ -1476,14 +1476,14 @@ Describe 'M365-Heatmap.ps1 -- tag-based tile membership' {
         $carTiles[0].users | Should -Be 1
     }
 
-    It 'The Copilot At Risk tile of the rendered page carries the subtitle "Copilot adoption to review, active in M365", not the old zero-usage one (owner decision 2026-10-24)' {
+    It 'The Copilot At Risk tile of the rendered page carries the subtitle "Copilot adoption to review", not the old zero-usage one (owner decision 2026-10-24)' {
         $rows = @(
             (New-HeatmapUserRow -Upn 'w@c.com' -Name 'Watch' -Category 'Copilot At Risk' -AllTags 'COPILOT_WATCHLIST' -Savings '0' -Tier '2')
         )
         $html = Invoke-Heatmap -Rows $rows -Folder (Join-Path $TestDrive 'tile-watchlist-desc')
         $carTiles = @(Get-Tiles $html | Where-Object { $_.label -eq 'Copilot At Risk' })
         $carTiles.Count | Should -Be 1
-        $carTiles[0].desc | Should -BeExactly 'Copilot adoption to review, active in M365'
+        $carTiles[0].desc | Should -BeExactly 'Copilot adoption to review'
         $html | Should -Not -Match 'Zero usage, active in M365'
         $html | Should -Not -Match 'Zero Copilot usage'
     }
@@ -2790,7 +2790,7 @@ Describe 'M365-Heatmap.ps1 -- tile route gate: countOnly/advisory flags (task A3
         (ConvertTo-StableDecimal $tile.savings) | Should -Be 0
         $tile.countOnly | Should -Be $true
         $tile.PSObject.Properties['advisory'] | Should -BeNullOrEmpty -Because 'no advisory money bucket exists'
-        $tile.desc | Should -Be 'Copilot adoption to review, active in M365' -Because 'the review wording survives'
+        $tile.desc | Should -Be 'Copilot adoption to review' -Because 'the review wording survives'
         (ConvertTo-StableDecimal (@($tiles | Where-Object { $_.kind -eq 'residual' -and $_.tier -eq 2 })[0].savingsExact)) | Should -Be 150
     }
 
@@ -3228,13 +3228,13 @@ Describe 'M365-Heatmap.ps1 -- $_autoTileDesc / tileDefs subtitles (guide-refresh
     It "The 'Copilot Watchlist' and 'Copilot At Risk' subtitles say adoption to review -- never zero usage, never decline (owner decision 2026-10-24, ledger I3-5)" {
         # The watchlist population holds holders whose usage report never downloaded and holders the confirmed audit log shows using Copilot, so it establishes no zero usage.
         $script:autoTileDescBody | Should -Not -Match "'Copilot Watchlist'\s*=\s*'Copilot usage declining'"
-        $script:autoTileDescBody | Should -Match "'Copilot Watchlist'\s*=\s*'Copilot adoption to review, active in M365'"
-        $script:autoTileDescBody | Should -Match "'Copilot At Risk'\s*=\s*'Copilot adoption to review, active in M365'"
+        $script:autoTileDescBody | Should -Match "'Copilot Watchlist'\s*=\s*'Copilot adoption to review'"
+        $script:autoTileDescBody | Should -Match "'Copilot At Risk'\s*=\s*'Copilot adoption to review'"
         $script:autoTileDescBody | Should -Not -Match "(?i)'Copilot (Watchlist|At Risk)'\s*=\s*'[^']*zero"
     }
 
     It "The predefined 'Copilot At Risk' tile's Desc says adoption to review, never zero usage (owner decision 2026-10-24)" {
-        $script:heatmapSrc3 | Should -Match "Label='Copilot At Risk';\s+Desc='Copilot adoption to review, active in M365';"
+        $script:heatmapSrc3 | Should -Match "Label='Copilot At Risk';\s+Desc='Copilot adoption to review';"
         $script:heatmapSrc3 | Should -Not -Match "Label='Copilot At Risk';\s+Desc='Zero"
     }
 
@@ -3242,7 +3242,7 @@ Describe 'M365-Heatmap.ps1 -- $_autoTileDesc / tileDefs subtitles (guide-refresh
         $entry = [regex]::Match($script:heatmapSrc3, "'Copilot At Risk':'((?:[^'\\]|\\.)*)'")
         $entry.Success | Should -BeTrue -Because 'the guide (actionMap) must carry exactly this entry'
         $text = $entry.Groups[1].Value
-        $text | Should -Match '^Copilot adoption to review: the user is active in M365 workloads, and either '
+        $text | Should -Match '^Copilot adoption to review\. For a user who is active in M365 workloads, either '
         $text | Should -Match 'no Copilot activity was recorded in the usage report,' -Because 'case 1: the report was read and holds no activity'
         $text | Should -Match 'Copilot usage could not be measured from the usage report,' -Because 'case 2: the report was not available'
         $text | Should -Match 'or the confirmed audit log shows Copilot activity the card describes\.' -Because 'case 3: the confirmed log shows activity, which the card describes'
@@ -6092,7 +6092,7 @@ Describe 'M365-Heatmap.ps1 -- the Copilot audit-log state, the gated holder fiel
                     (New-CaHolder -Upn 'lr5@contoso.com' -Name 'LR5')
                 )
             }
-            $lowReachActive = [PSCustomObject]@{ Tier = 'Copilot'; Category = 'Active Users (Copilot usage detected)'; Users = '1'; 'Annual Amount (EUR)' = ''; 'Pct of Spend' = '' }
+            $lowReachActive = [PSCustomObject]@{ Tier = 'Copilot'; Category = 'Active Users (Copilot use confirmed)'; Users = '1'; 'Annual Amount (EUR)' = ''; 'Pct of Spend' = '' }
             $script:caLowReachObserved = Invoke-CaPage -Rows (New-CaLowReachHolders) -State $script:caObservedCoverage -Extra @($lowReachActive)
             $script:caLowReachMeasured = Invoke-CaPage -Rows (New-CaLowReachHolders) -State $script:caMeasured -Extra @($lowReachActive)
             $script:caLowReachUnread = Invoke-CaPage -Rows (New-CaLowReachHolders) -Extra @($lowReachActive)
@@ -6131,9 +6131,9 @@ Describe 'M365-Heatmap.ps1 -- the Copilot audit-log state, the gated holder fiel
 
     Context 'the Watchlist category: the page reads the new key, else the old one an older executive summary carries' {
         It 'reads <Name>' -ForEach @(
-            @{ Name = 'the new key'; Rows = @(@{ C = 'Watchlist (Copilot adoption to review, active M365)'; U = '3' }); Expected = 3 }
+            @{ Name = 'the new key'; Rows = @(@{ C = 'Watchlist (Copilot adoption to review)'; U = '3' }); Expected = 3 }
             @{ Name = 'the old key (an older executive-summary CSV)'; Rows = @(@{ C = 'Watchlist (zero Copilot, active M365)'; U = '2' }); Expected = 2 }
-            @{ Name = 'the new key when both are present'; Rows = @(@{ C = 'Watchlist (zero Copilot, active M365)'; U = '2' }, @{ C = 'Watchlist (Copilot adoption to review, active M365)'; U = '5' }); Expected = 5 }
+            @{ Name = 'the new key when both are present'; Rows = @(@{ C = 'Watchlist (zero Copilot, active M365)'; U = '2' }, @{ C = 'Watchlist (Copilot adoption to review)'; U = '5' }); Expected = 5 }
             @{ Name = 'neither key as 0'; Rows = @(); Expected = 0 }
         ) {
             $extra = @($Rows | ForEach-Object { [PSCustomObject]@{ Tier = 'Copilot'; Category = $_.C; Users = $_.U; 'Annual Amount (EUR)' = ''; 'Pct of Spend' = '' } })
@@ -6556,7 +6556,7 @@ $out.mxUsage = @(New-CaRealRow -Upn 'mxusage1@contoso.com' -Active $true -WithCo
         }
 
         It 'audit finding 31: use that does not establish the paid features is Review in the matrix and is not counted active, on rows the real scenario wrote' {
-            $html = Invoke-CaPage -Rows @($script:caReal.reviewUse) -Extra @([PSCustomObject]@{ Tier = 'Copilot'; Category = 'Active Users (Copilot usage detected)'; Users = '1'; 'Annual Amount (EUR)' = ''; 'Pct of Spend' = '' })
+            $html = Invoke-CaPage -Rows @($script:caReal.reviewUse) -Extra @([PSCustomObject]@{ Tier = 'Copilot'; Category = 'Active Users (Copilot use confirmed)'; Users = '1'; 'Annual Amount (EUR)' = ''; 'Pct of Spend' = '' })
             @($script:caReal.reviewUse | Where-Object { $_.'User Principal Name' -eq 'ruweb@contoso.com' })[0].'Copilot Active Apps' | Should -BeExactly 'Chat' -Because 'the column keeps saying what the report lists'
             $users = @(Get-CaConst -Html $html -Name 'CAP_USERS' | ConvertFrom-Json)
             foreach ($case in @(@('ruweb', $false, 'Review'), @('ruedge', $false, 'Review'), @('rudate', $false, 'Review'), @('ruidle', $false, ''), @('ruword', $true, ''))) {

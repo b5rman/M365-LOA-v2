@@ -174,7 +174,11 @@
         # not give: UserContext's counters read that as 0. Received mail does not hold it, since a forward receives mail by
         # nature, and neither does an unread receive count: the card then states no mail total. The report does not say who or what sent a message (it may be the forward), and the card says so.
         $mail135 = Get-LoaMailCountReading -Ctx $ctx
-        $mailHeld135 = -not $mail135.InteractionClear
+        # Audit finding 31: Copilot activity that could not be dated withholds the conversion the same way, and is said as that.
+        # Confirmed Copilot use is app use beyond email (Get-HumanAppUseEvidence).
+        $copilotUse135 = Get-LoaCopilotUse -Usage $ctx.CopilotUsage
+        $copilotUndated135 = $copilotUse135.InUse -and -not $copilotUse135.Confirmed
+        $mailHeld135 = -not $mail135.InteractionClear -or $copilotUndated135
         $mailRowAbsent135 = $mail135.Send.State -eq 'RowAbsent'
         $mailFacts135 = [System.Collections.Generic.List[string]]::new()
         $mailActions135 = @(
@@ -187,6 +191,7 @@
         if ($mailUnread135.Count -gt 0) { $mailFacts135.Add("The email activity report gives no valid $($mailUnread135 -join ' or ') count for this mailbox.") }
         # What the card says where the mail evidence is the only thing that holds the conversion. A conversion another gate holds
         # is not offered as an option.
+        if ($copilotUndated135) { $mailFacts135.Add($copilotUse135.Sentence) }
         $mailOnlyClause135 = if (-not $isExternalFwd) {
             $internalFwdClause
         } elseif ($held135) {

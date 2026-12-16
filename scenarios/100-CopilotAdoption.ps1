@@ -339,7 +339,7 @@
                         if ($_.DaysAgo -eq 0)      { "$($_.App) (today)" }
                         else                       { "$($_.App) ($($_.DaysAgo)d ago)" }
                     }) -join ", "
-                    if ($copilotUse.WorkChat -and 'Chat' -notin $copilotActiveApps) { $annotated = (@($annotated, 'work Chat') | Where-Object { $_ }) -join ', ' }
+                    if (-not $annotated) { $annotated = $copilotUse.Detail }   # work Chat alone: no app column carries it
                     # Audit-log PR 3 (spec 6.4): when the log shows Copilot interactions the card says how much it saw -- the intensity sentence ("The audit log shows N Copilot
                     # interactions on M days observed in the last 90 days, K with accessed resources, P prompts.") and, where the log carries a host list, the host sentence ("Most used
                     # in Teams (12), Word (3) and Chat (2), with 2 other hosts."), each a sentence of its own (the page turns every sentence into a bullet and a semicolon into a comma) and
@@ -392,7 +392,8 @@
                             $rec.Text = "$copilotVariant $cpPriceTagYr is assigned and no Copilot or M365 workload activity has been recorded yet.$cpUnpricedNote$onboardingWatchNote"
                             $rec.Savings = 0; $rec.Confidence = 'Review'; $rec.Tier = 2
                         } elseif ($copilotMeasured) {
-                            $rec.Text = "$copilotVariant $cpPriceTag assigned but zero Copilot activity AND zero M365 workload activity. User shows no readiness for AI-assisted productivity. Reallocating to a more active user may be worth considering.$cpReportNote$cpReclaimTail"
+                            $cpLead = if ($copilotUse.LastOldDate) { 'assigned but no Copilot activity and no M365 workload activity in the report period.' } else { 'assigned but zero Copilot activity AND zero M365 workload activity. User shows no readiness for AI-assisted productivity.' }
+                            $rec.Text = "$copilotVariant $cpPriceTag $cpLead Reallocating to a more active user may be worth considering.$cpReportNote$cpReclaimTail"
                             $rec.Savings = if ($copilotPriced) { $copilotAnnual } else { 0 }; $rec.Confidence = if ($copilotPriced) { 'High' } else { 'Review' }; $rec.Tier = 2
                             # BF-146 producer stamp (batch-B class (b)). $copilotSku is the ONE
                             # Copilot seat this scenario prices (:92-96, priced-preferred

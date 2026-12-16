@@ -311,7 +311,10 @@
         # works in a browser, on a Cloud PC or in Power BI is not advised down to a bare mailbox.
         # Helpers' Get-HumanAppUseEvidence decides and words them; 135 reads the same builder.
         foreach ($lsaAppUse in @(Get-HumanAppUseEvidence -Ctx $ctx -Tenant $tenant)) { [void]$lsaOtherWork.Add($lsaAppUse) }
-        $lsaActivityContradicts = ($lsaOtherWork.Count -gt 0)
+        # Audit finding 31: Copilot activity that could not be dated books nothing either, and is said as that, never as use.
+        $lsaCopilotUse = Get-LoaCopilotUse -Usage $ctx.CopilotUsage
+        $lsaActivityContradicts = ($lsaOtherWork.Count -gt 0) -or $lsaCopilotUse.InUse
+        $lsaContradiction = if ($lsaOtherWork.Count -gt 0) { 'the non-email activity named below contradicts the Exchange-only premise' } else { 'the Copilot activity named below may contradict the Exchange-only premise' }
         # DO THE TWO CARDS DESCRIBE THE SAME MOVE? Everything this scenario says or subtracts about
         # 120 hangs off this one question, so it is asked once. 120 always proposes Plan 2 -> Plan 1.
         # That is the same move as this card's only when this card is ALSO targeting Plan 1 and 120
@@ -399,7 +402,7 @@
                 " Exchange Plan 2's price is not in the current price list, so a savings figure cannot be calculated. Review the Plan 2 price before quantifying this opportunity."
             } elseif ($lsaSavings -gt 0) {
                 if ($lsaActivityContradicts) {
-                    " Moving to Exchange Plan 2 would otherwise save about $([char]0x20AC)$($lsaSavings.ToString('N2', [cultureinfo]::InvariantCulture))/yr -- shown for comparison only and not booked here: the non-email activity named below contradicts the Exchange-only premise."
+                    " Moving to Exchange Plan 2 would otherwise save about $([char]0x20AC)$($lsaSavings.ToString('N2', [cultureinfo]::InvariantCulture))/yr -- shown for comparison only and not booked here: $lsaContradiction."
                 } elseif ($lsaGuestReviewClaimed130) {
                     # The guest-review stand-down's voice AND its reason, in one sentence like the
                     # contradiction twin above; the Plan-1 arm below carries the same words. A card that
@@ -508,7 +511,7 @@
                 # blocked twin stating its own reason meant the card carried that reason
                 # twice, since the tail follows it too. Edit them together.
                 $savingsNote = if ($lsaSavings -gt 0) {
-                    if ($lsaActivityContradicts) { " Moving to Exchange Plan 1 would otherwise save about $([char]0x20AC)$($lsaSavings.ToString('N2', [cultureinfo]::InvariantCulture))/yr -- shown for comparison only and not booked here: the non-email activity named below contradicts the Exchange-only premise." }
+                    if ($lsaActivityContradicts) { " Moving to Exchange Plan 1 would otherwise save about $([char]0x20AC)$($lsaSavings.ToString('N2', [cultureinfo]::InvariantCulture))/yr -- shown for comparison only and not booked here: $lsaContradiction." }
                     elseif ($lsaGuestReviewClaimed130) { " Moving to Exchange Plan 1 would otherwise save about $([char]0x20AC)$($lsaSavings.ToString('N2', [cultureinfo]::InvariantCulture))/yr -- shown for comparison only and not booked here: a separate guest account review already puts this account's licenses forward." }
                     elseif ($lsaArchiveTargetDiverges) { " The $([char]0x20AC)$($lsaSavings.ToString('N2', [cultureinfo]::InvariantCulture))/yr whole-stack difference is shown for comparison only and is not booked here." }
                     elseif ($lsaDlpGate130.Blocked) { " Moving to Exchange Plan 1 would otherwise save about $([char]0x20AC)$($lsaSavings.ToString('N2', [cultureinfo]::InvariantCulture))/yr -- shown for comparison only and not booked here." }
@@ -560,7 +563,7 @@
             $lsaSavings = 0
             # "beyond email", not "in the period": the Cloud PC hours and Power BI events come from
             # their own reports' windows, not the M365 reporting period the workload counters use.
-            $lsaWorkloadNote = " This account also shows activity beyond email ($($lsaOtherWork -join ', ')). A working user, not just a background integration, may be behind the legacy-protocol pattern. That activity contradicts the Exchange-only premise, so no savings are booked here -- review what the account actually needs before considering an Exchange-only plan."
+            $lsaWorkloadNote = if ($lsaOtherWork.Count -eq 0) { " $($lsaCopilotUse.Sentence) No savings are booked here -- review what the account actually needs before considering an Exchange-only plan." } else { " This account also shows activity beyond email ($($lsaOtherWork -join ', ')). A working user, not just a background integration, may be behind the legacy-protocol pattern. That activity contradicts the Exchange-only premise, so no savings are booked here -- review what the account actually needs before considering an Exchange-only plan." }
             $lsaConfidence = 'Review'
         }
 

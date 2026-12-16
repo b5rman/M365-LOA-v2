@@ -63,6 +63,7 @@
             $ctx.TeamsUsesDesktop -or $ctx.TeamsUsesWeb -or $ctx.TeamsUsesMobile -or
             ($ctx.TeamsPlatStr -and $ctx.TeamsPlatStr -ne '') -or
             $ctx.TeamsMeetingsOrganized -gt 0 -or
+            'Teams' -in (Get-LoaCopilotUse -Usage $ctx.CopilotUsage).Apps -or   # audit finding 31: the usage report's Teams date says the same
             ((Get-AuditLogCopilotHostCount -Ctx $ctx -Tenant $tenant -Host 'Teams') -gt 0)) { return $null }
 
         # BF-057 text lockstep (RC2 rule): every branch below asserts "0 Teams activity". That

@@ -572,7 +572,7 @@ $tileDefs = @(
     [PSCustomObject]@{ Label='Bundle Opportunity';      Desc='Standalone apps cheaper as suite'; CatKey='bundle.opportunity';               TagKey=@('BUNDLE_OPPORTUNITY');     Color='#ffd166'; Tier=2 }
     [PSCustomObject]@{ Label='Web-Only Mailbox'; Desc='Web-only usage, <2 GB mailbox';  CatKey='^exchange.kiosk.candidate$';         TagKey=@('EXO_KIOSK');              Color='#ffd166'; Tier=2 }
     [PSCustomObject]@{ Label='Forwarding Mailbox Review'; Desc='Mailbox forwarding configured';  CatKey='^forwarding.mailbox$';            TagKey=@('FORWARDING_MAILBOX');     Color='#ffd166'; Tier=2 }
-    [PSCustomObject]@{ Label='Copilot At Risk';        Desc='Copilot adoption to review, active in M365'; CatKey='^copilot.at.risk$';            TagKey=@('COPILOT_WATCHLIST');      Color='#ffd166'; Tier=2 }
+    [PSCustomObject]@{ Label='Copilot At Risk';        Desc='Copilot adoption to review'; CatKey='^copilot.at.risk$';            TagKey=@('COPILOT_WATCHLIST');      Color='#ffd166'; Tier=2 }
 
     # ── Tier 3: Compliance & review (no direct savings) ──────────────────────
     [PSCustomObject]@{ Label='Licensing Compliance';      Desc='Missing CA/MDO entitlement';        CatKey='licensing.compliance|compliance.gap'; TagKey=@('COMPLIANCE_GAP','PIM_COMPLIANCE','CA_COMPLIANCE','MDO_COMPLIANCE','CA_MDO_COMBINED','RISK_CA_COMPLIANCE'); Color='#ff9f80'; Tier=3; LicenseFilter='licensed'; LicenseFilterTags=@('CA_COMPLIANCE','CA_MDO_COMBINED','RISK_CA_COMPLIANCE') }
@@ -646,7 +646,7 @@ $_autoTileDesc = @{
     'No Desktop'                       = 'Web-only Office usage detected'
     'Mobile Only'                      = 'Mobile-only Office usage detected'
     'Copilot'                          = 'Copilot license holder'
-    'Copilot Watchlist'                = 'Copilot adoption to review, active in M365'
+    'Copilot Watchlist'                = 'Copilot adoption to review'
     'Copilot Prerequisite'             = 'Missing prerequisite for Copilot'
     'Copilot Studio'                   = 'Copilot Studio license holder'
     'AI Add-On Overlap'                = 'AI add-on covered by existing suite'
@@ -696,7 +696,7 @@ $_autoTileDesc = @{
     'Business Premium Review'          = 'Business Premium, security features unused'
     'Copilot Adoption'                 = 'Copilot license holder'
     'Copilot Active'                   = 'Active Copilot user (any secondary savings shown)'
-    'Copilot At Risk'                  = 'Copilot adoption to review, active in M365'
+    'Copilot At Risk'                  = 'Copilot adoption to review'
     'Defender Overlap'                 = 'Defender add-on covered by E5 suite'
     'E3 to E1 Review'                  = 'E3, web-only with small mailbox'
     'Exchange Kiosk Candidate'         = 'EXO Plan 1 OWA-only, under 2 GB'
@@ -1741,10 +1741,11 @@ $copilotUsageMeasured = -not (@($copilotHolders) | Where-Object { $_.'Assessment
 # the per-process one a hashtable always had). medianInteractions is $null unless the state is Measured and a holder qualifies (JSON null).
 $copilotRoiFields = [ordered]@{
     total     = $copilotHolders.Count
-    active    = if ($copilotRoi.ContainsKey('Active Users (Copilot usage detected)')) { [int]$copilotRoi['Active Users (Copilot usage detected)'] } else { 0 }
+    # Audit finding 31 renamed two categories. The new key first, then the ones an older executive-summary CSV still carries.
+    active    = [int](@('Active Users (Copilot use confirmed)', 'Active Users (Copilot usage detected)' | Where-Object { $copilotRoi.ContainsKey($_) } | ForEach-Object { $copilotRoi[$_] })[0])
     # The Watchlist category was renamed in audit-log PR 3 (review findings R3 and Q1: the population holds holders whose usage report never
     # downloaded, so it asserts no non-use): the new key first, else the old one an older executive-summary CSV still carries.
-    watchlist = if ($copilotRoi.ContainsKey('Watchlist (Copilot adoption to review, active M365)')) { [int]$copilotRoi['Watchlist (Copilot adoption to review, active M365)'] } elseif ($copilotRoi.ContainsKey('Watchlist (zero Copilot, active M365)')) { [int]$copilotRoi['Watchlist (zero Copilot, active M365)'] } else { 0 }
+    watchlist = [int](@('Watchlist (Copilot adoption to review)', 'Watchlist (Copilot adoption to review, active M365)', 'Watchlist (zero Copilot, active M365)' | Where-Object { $copilotRoi.ContainsKey($_) } | ForEach-Object { $copilotRoi[$_] })[0])
     reclaim   = if ($copilotRoi.ContainsKey('Reclaim (zero Copilot, zero M365)'))    { [int]$copilotRoi['Reclaim (zero Copilot, zero M365)'] }    else { 0 }
     annualInvestment = $copilotAnnualInvestment
     apps      = $cpAppStats
@@ -4874,7 +4875,7 @@ function showTileGuide() {
     'Web-Only Mailbox':'Web-only access with minimal mailbox usage. A lighter plan provides the same functionality at lower cost.',
     'Forwarding Mailbox Review':'The mailbox forwards its mail. Check whether anyone or any application still needs it. The amount covers all savings of the accounts on this tile, and part of it can come from other findings.',
     'Savings from other findings on review-only accounts':'An account whose main finding is a review that books no savings of its own (for example an admin, stale sign-in or Copilot adoption review) can still carry savings from another finding. Those savings are counted once, on this tile of the account\'s own tier, so the category tiles of a tier and this tile add up to that tier\'s total. The accounts are also counted on their own review tiles, so this count is an overlapping subset and is not added to theirs.',
-    'Copilot At Risk':'Copilot adoption to review: the user is active in M365 workloads, and either no Copilot activity was recorded in the usage report, Copilot usage could not be measured from the usage report, or the confirmed audit log shows Copilot activity the card describes. It also holds accounts whose recorded use, such as web Chat or Edge, does not show whether the paid features are used, or could not be dated: confirm how they use Copilot first. Enablement or training may drive adoption.',
+    'Copilot At Risk':'Copilot adoption to review. For a user who is active in M365 workloads, either no Copilot activity was recorded in the usage report, Copilot usage could not be measured from the usage report, or the confirmed audit log shows Copilot activity the card describes. It also holds accounts whose recorded use, such as web Chat or Edge, does not show whether the paid features are used, or could not be dated: confirm how they use Copilot first. Enablement or training may drive adoption.',
     'Licensing Compliance':'User is targeted by security policies but lacks the required license entitlement. Either add the entitlement or exclude the user from the policies.',
     'Unlicensed CA Scope':'Account has no licence and is in Conditional Access scope. Buying Entra ID P1 for a license-less account is rarely realistic -- exclude it from the policies, or license the account first.',
     'Data Gap':'Incomplete data available for this user. Assessment findings may not reflect full usage.',

@@ -479,6 +479,7 @@
             $ctx.TeamsUsesDesktop -or $ctx.TeamsUsesWeb -or $ctx.TeamsUsesMobile -or
             ($ctx.TeamsPlatStr -and $ctx.TeamsPlatStr -ne '') -or
             $ctx.TeamsMeetingsOrganized -gt 0 -or
+            'Teams' -in (Get-LoaCopilotUse -Usage $ctx.CopilotUsage).Apps -or   # audit finding 31: the usage report's Teams date says the same
             ((Get-AuditLogCopilotHostCount -Ctx $ctx -Tenant $tenant -Host 'Teams') -gt 0)) { return $null }
         if ($ctx.EmailTotal -le 0) { return $null }
         # Audit finding 32 (owner decision 2026-12-14): a recorded telephone call contradicts "email only" whatever licenses
