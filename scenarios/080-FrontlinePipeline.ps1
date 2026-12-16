@@ -194,6 +194,7 @@
                 $Card.Tag = 'FRONTLINE_BLOCKED'
                 $Card.Text = "Has $currentSuiteName and only uses web/mobile apps. A move to a smaller license is not proposed while this is open.$($phone080.Note)"
             }
+            foreach ($key in 'ArchiveCapacityBasis', 'RequiredArchiveSkus') { [void]$Card.Metadata.Remove($key) }   # they describe the target
             Set-LoaTeamsPhoneHold -Rec $Card -RemovedSkus @($userPremiumSku)
             return $Card
         }

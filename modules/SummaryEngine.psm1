@@ -2144,7 +2144,8 @@ function Export-OptimizationSummaryText {
     # Audit finding 37: a card held over the Exchange DLP right says so in the gate's own words. That account is neither
     # removable cost nor a hold review, whichever tag the row names.
     $isDlpReview = { param($row) "$($row.'Assessment')" -match 'is not proposed while this is open\.[^|]*Verify the remaining Exchange DLP licence' }
-    # Audit finding 32: likewise for a disabled account whose card waits on its telephone service. One held for both counts as DLP review.
+    # Audit finding 32: likewise for a disabled account whose card waits on its telephone service. One held for both counts as DLP review,
+    # and one whose hold marker is unresolved as well counts here: both questions are open, and its card names this one.
     $isPhoneReview = { param($row) -not (& $isDlpReview $row) -and
         "$($row.'Remediation Ineligible Tags')" -match '(^|;)\s*(DISABLED_|INACTIVE_HOLD)' -and "$($row.'Assessment')" -match 'Verify the telephone service of this account first\.' }
     $disabledDlpReview = @($UserRows | Where-Object { $_.'Assessment Category' -eq 'Disabled Account' -and (& $isDlpReview $_) }).Count

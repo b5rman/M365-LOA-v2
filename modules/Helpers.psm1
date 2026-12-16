@@ -5728,12 +5728,13 @@ function Get-LoaRemovalGate {
     #>
     param(
         [Parameter(Mandatory)] $Ctx,
-        [Parameter(Mandatory)][hashtable]$Tenant,
+        [AllowNull()] $Tenant,
         [AllowNull()] $PriorResults,
         [AllowEmptyCollection()][string[]]$RemovedSkus = @(),
         [AllowEmptyCollection()][string[]]$TargetSkus = @(),
         [switch]$StaysInUse
     )
+    if ($null -eq $Tenant) { $Tenant = @{} }   # nothing was read: both gates then answer as unread
     $dlp = if ($TargetSkus.Count -gt 0) {
         Get-LoaExchangeDlpMoveGate -Ctx $Ctx -Tenant $Tenant -PriorResults $PriorResults -RemovedSkus $RemovedSkus -TargetSkus $TargetSkus
     } else {
@@ -5748,7 +5749,8 @@ function Join-LoaRemovalGate {
     return @{
         Blocked = [bool]($Dlp.Blocked -or $Phone.Blocked); DlpBlocked = [bool]$Dlp.Blocked; Phone = $Phone
         DlpNote = "$($Dlp.Note)"; State = $Dlp.State; Survivors = $Dlp.Survivors
-        Note = "$($Dlp.Note)$(if ($Phone.Blocked) { $Phone.Note })"
+        # On a held card only the question that blocks speaks; an answered one adds nothing to "not proposed while this is open".
+        Note = if ($Phone.Blocked) { "$(if ($Dlp.Blocked) { $Dlp.Note })$($Phone.Note)" } else { "$($Dlp.Note)" }
     }
 }
 
@@ -5789,7 +5791,8 @@ function Add-LoaTeamsPhoneRemovalNote {
     .DESCRIPTION
         A booked card on a quiet suite goes to Review with the request to verify the number. A card that removes everything and
         books nothing gets the gate's sentence and leaves the remediation package where the telephone service would end. The
-        booked arms are held by their own scenarios, which know the facts to keep. A right-size card is left to its own gate.
+        booked arms are held by their own scenarios, which know the facts to keep; one that forgets is held here, with the bare
+        reason, so no arm can book the removal. A right-size card is left to its own gate.
     #>
     param([Parameter(Mandatory)] $Rec, [Parameter(Mandatory)] $Ctx, [AllowNull()] $Tenant, [AllowNull()] $PriorResults)
     if (-not $Tenant -or -not $script:LoaPhoneRemovalCardTags.ContainsKey("$($Rec.Tag)") -or $Rec.Metadata.ContainsKey('TeamsPhoneBlockedSkus')) { return }
@@ -5799,8 +5802,13 @@ function Add-LoaTeamsPhoneRemovalNote {
     if (@($removed).Count -eq 0) { return }
     $gate = Get-LoaTeamsPhoneGate -Ctx $Ctx -Tenant $Tenant -PriorResults $PriorResults -RemovedSkus @($removed)
     if ($gate.State -eq 'Quiet') { Add-LoaTeamsPhoneVerifyNote -Rec $Rec -Gate $gate; return }
-    if (-not $all -or -not $gate.Blocked -or $Rec.Savings -gt 0) { return }
-    $Rec.Text = $Rec.Text.TrimEnd() + $gate.Note
+    if (-not $all -or -not $gate.Blocked) { return }
+    if ($Rec.Savings -gt 0) {
+        $Rec.Text = "Removing the license is not proposed while this is open.$($gate.Note)"
+    } elseif ($Rec.Text -notmatch 'holds a telephony license and ') {   # the note of 030 and 040 says the same already
+        # Such a card may propose no change, so the sentence speaks of the licenses and not of "this change".
+        $Rec.Text = $Rec.Text.TrimEnd() + $gate.Note.Replace(' After this change no license on the account is shown to keep ', ' Without its licenses the account has nothing shown to keep ')
+    }
     Set-LoaTeamsPhoneHold -Rec $Rec -RemovedSkus @($removed)
 }
 

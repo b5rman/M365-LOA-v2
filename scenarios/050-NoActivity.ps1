@@ -1316,25 +1316,27 @@
                 Get-LoaTeamsPhoneGate -Ctx $ctx -Tenant $tenant -PriorResults $priorResults -RemovedSkus @($noActBaseSku) -TargetSkus @($rec.Metadata['RightSizeTargetSku'])
             } else { @{ State = 'None'; Blocked = $false; CallsRecorded = $false; Note = '' } }
             if ($phoneMove050.Blocked -and $phoneMove050.CallsRecorded) { return $null }
+            $heldLead050 = if ($m365AppMeasured050) { "No M365 workload activity detected, but $noActEvidenceClause050." }
+                else { "No email, Teams, OneDrive or SharePoint activity was recorded, but $noActEvidenceClause050. Microsoft 365 app usage could not be measured this run." }
             Add-LoaTeamsPhoneVerifyNote -Rec $rec -Gate $phoneMove050
             if ($phoneMove050.Blocked -and $e3TargetSku -and $rec.Metadata['RightSizeTargetSku'] -eq $e3TargetSku) {
                 Set-LoaRemovalHold -Rec $rec -Gate (Join-LoaRemovalGate -Dlp @{ Blocked = $false; Note = '' } -Phone $phoneMove050) -RemovedSkus @($noActBaseSku) `
-                    -Proposal "A move to $e3TargetName" -Lead "No M365 workload activity detected, but $noActEvidenceClause050." -Keep "$storageWarning$powerPlatNote$copilotNote"
+                    -Proposal "A move to $e3TargetName" -Lead $heldLead050 -Keep "$storageWarning$powerPlatNote$copilotNote"
                 $rec.Metadata['NoActRightsizeSave'] = [decimal]0
             }
             # Audit finding 37: Office 365 E1 carries no Exchange DLP right. The mailbox keeps operating, so this is a move.
             if ($e1TargetSku -and $rec.Metadata['RightSizeTargetSku'] -eq $e1TargetSku) {
                 $dlpGateE1050 = Get-LoaRemovalGate -Ctx $ctx -Tenant $tenant -PriorResults $priorResults -RemovedSkus @($noActBaseSku) -TargetSkus @($e1TargetSku)
-                if ($dlpGateE1050.Blocked -and $netSave -gt 0 -and $m365AppMeasured050) {
+                # Over the telephone service every arm is rewritten: the ones that book nothing still name the replacement and an amount.
+                if ($dlpGateE1050.Phone.Blocked -or ($dlpGateE1050.Blocked -and $netSave -gt 0 -and $m365AppMeasured050)) {
                     Set-LoaRemovalHold -Rec $rec -Gate $dlpGateE1050 -RemovedSkus @($noActBaseSku) -Proposal "A move to $e1TargetName" `
-                        -Lead "No M365 workload activity detected, but $noActEvidenceClause050." `
+                        -Lead $heldLead050 `
                         -Keep "$holdUnverifiedNote$storageWarning$powerPlatNote$copilotNote"
                     $rec.Metadata['NoActRightsizeSave'] = [decimal]0
                     $rec.Metadata.Remove('RightSizeTargetSku')
                 } elseif ($dlpGateE1050.Blocked) {
                     $rec.Text = $rec.Text.TrimEnd() + $dlpGateE1050.Note
                     $rec.Metadata['RemediationIneligible'] = $true
-                    if ($dlpGateE1050.Phone.Blocked) { Set-LoaTeamsPhoneHold -Rec $rec -RemovedSkus @($noActBaseSku) }
                 }
             }
             $results.Add($rec)
