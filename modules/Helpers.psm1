@@ -2548,7 +2548,7 @@ function Test-LoaMailboxRetired {
     foreach ($used in 'UsesDesktop', 'UsesWeb', 'UsesMobile', 'TeamsUsesDesktop', 'TeamsUsesWeb', 'TeamsUsesMobile') {
         if ($Ctx.$used) { return $false }
     }
-    if (@(Get-HumanAppUseEvidence -Ctx $Ctx -Tenant $Tenant).Count -gt 0) { return $false }
+    if (@(Get-HumanAppUseEvidence -Ctx $Ctx -Tenant $Tenant).Count -gt 0 -or (Get-LoaCopilotUse -Usage $Ctx.CopilotUsage).InUse) { return $false }
     return $true
 }
 
@@ -3298,6 +3298,8 @@ function Get-HumanAppUseEvidence {
           IsNullOrWhiteSpace idiom, never `-ne ''`), with a singular and an 'under 0.1' floor.
         - Power BI: Test-HasHumanPbiSignal (Viewer or Author role AND events) and its phrase --
           events the log could not tie to a person ('Unknown') are not a person.
+        - Copilot: the usage report's own reading (Get-LoaCopilotUse, audit finding 31), confirmed use only. Use that could not be
+          dated is no evidence of a person at work, so 130, 135 and the dead-account test ask for it themselves and book nothing on it.
         - Audit log (audit-log PR 2, spec 6.1; strict D1): the LAST item, and ONE item however
           many of the six legs are positive -- Power Apps launches, flow authoring events, agent
           interactions, agent authoring events, Copilot interactions and (the Copilot identity
@@ -3337,6 +3339,11 @@ function Get-HumanAppUseEvidence {
         }
     }
     if (Test-HasHumanPbiSignal -Ctx $Ctx) { Get-HumanPbiSignalPhrase -Ctx $Ctx -Tenant $Tenant }
+    $copilotRow = $Ctx.PSObject.Properties['CopilotUsage']
+    if ($copilotRow) {
+        $copilotUse = Get-LoaCopilotUse -Usage $copilotRow.Value
+        if ($copilotUse.Confirmed) { "Copilot ($($copilotUse.Detail))" }
+    }
     # The audit log, last and as ONE item (see .DESCRIPTION): '' unless a confirmed family shows a positive count on a loaded collection.
     $auditUse = Get-AuditLogUseItem -Ctx $Ctx -Tenant $Tenant
     if (-not [string]::IsNullOrWhiteSpace($auditUse)) { $auditUse }
@@ -4667,6 +4674,184 @@ function Test-IdentityOnlyLicenseStack {
     return ($paid.Count -gt 0 -and $paidIdentity.Count -eq $paid.Count)
 }
 
+# -- Copilot use (audit finding 31) ------------------------------------------------------------------------------------------
+$script:LoaCopilotLongestPeriodDays = 180   # the longest period the usage report offers
+$script:LoaCopilotDateFormats = [string[]]@('yyyy-MM-dd', "yyyy-MM-dd'T'HH:mm:ssK", "yyyy-MM-dd'T'HH:mm:ss.FFFFFFFK")
+# Report-column order is the contract (OutputWriter joins the plain list verbatim into the 'Copilot Active Apps' CSV column,
+# which the heatmap regex-parses).
+$script:LoaCopilotAppColumns = @(
+    @{ App = 'Teams';      Column = 'Microsoft Teams Copilot Last Activity Date' }
+    @{ App = 'Word';       Column = 'Word Copilot Last Activity Date' }
+    @{ App = 'Excel';      Column = 'Excel Copilot Last Activity Date' }
+    @{ App = 'PowerPoint'; Column = 'PowerPoint Copilot Last Activity Date' }
+    @{ App = 'Outlook';    Column = 'Outlook Copilot Last Activity Date' }
+    @{ App = 'OneNote';    Column = 'OneNote Copilot Last Activity Date' }
+    @{ App = 'Loop';       Column = 'Loop Copilot Last Activity Date' }
+    @{ App = 'Chat';       Column = 'Copilot Chat Last Activity Date' }
+)
+
+function Get-LoaCopilotWindow {
+    # The days one Copilot usage report row covers, from its own refresh date (the last day) and period. $null = cannot be read.
+    param($Usage)
+    $last = ConvertTo-LoaCopilotDate -Value $Usage.'Report Refresh Date'
+    $days = 0
+    if ($null -eq $last -or -not [int]::TryParse("$($Usage.'Report Period')".Trim(), [System.Globalization.NumberStyles]::None, [cultureinfo]::InvariantCulture, [ref]$days)) { return $null }
+    if ($days -lt 1 -or $days -gt $script:LoaCopilotLongestPeriodDays) { return $null }
+    return @{ First = $last.AddDays(1 - $days); Last = $last; Days = $days }
+}
+
+function ConvertTo-LoaCopilotDate {
+    # An ISO date as a UTC day, or $null: 03/04/2026 does not say which number is the month.
+    param($Value)
+    if ($Value -is [datetime]) { return $(if ($Value.Kind -eq [System.DateTimeKind]::Local) { $Value.ToUniversalTime().Date } else { $Value.Date }) }
+    $parsed = [datetime]::MinValue
+    if ([datetime]::TryParseExact("$Value".Trim(), $script:LoaCopilotDateFormats, [cultureinfo]::InvariantCulture,
+            ([System.Globalization.DateTimeStyles]::AssumeUniversal -bor [System.Globalization.DateTimeStyles]::AdjustToUniversal), [ref]$parsed)) { return $parsed.Date }
+    return $null
+}
+
+function Get-LoaCopilotDatePlace {
+    # Where a date cell lies: 'Blank', 'In' the report period, 'Before' it, or 'Unplaced' (unreadable, after the refresh, or no window).
+    param($Value, $Window)
+    if ([string]::IsNullOrWhiteSpace("$Value")) { return 'Blank' }
+    $day = ConvertTo-LoaCopilotDate -Value $Value
+    if ($null -eq $day -or $null -eq $Window -or $day -gt $Window.Last) { return 'Unplaced' }
+    if ($day -lt $Window.First) { return 'Before' }
+    return 'In'
+}
+
+function Get-LoaCopilotUse {
+    <#
+    .SYNOPSIS
+        What one user's Copilot usage report row says about recent use (audit finding 31). The one reader of that question.
+    .DESCRIPTION
+        Every column whose name ends in 'Last Activity Date' or starts with 'Prompts submitted' or 'Active Usage Days' is read, so a
+        column this tool has never seen counts as use and is never silence. A date counts inside the row's own report period
+        (Get-LoaCopilotWindow); the counts are for that period by definition. State, strongest first:
+        - Qualifying: an app date (Teams, Word, Excel, PowerPoint, Outlook, OneNote, Loop), or a work Chat date or prompt. It keeps
+                      the license. It is no proof of a paid feature: the Teams and Outlook dates include web Chat used there.
+        - Other:      any other use: web Chat, Edge, the Microsoft 365 app, the shared Chat column, the aggregate date, the counts.
+        - Uncertain:  a filled date or count that cannot be read or placed. It protects the license and is no confirmed use.
+        - None:       a row without any of these. LastOldDate is the latest date before the period, if there is one.
+        - NoRow:      the report holds no row for the user ($null).
+        InUse is true for the first three: it protects. Confirmed is true for the first two: only then may a card say Copilot was used.
+        Detail lists the confirmed use ('Word, work Chat'). TeamsNotIdle is true for a Teams date in the period or one that cannot be
+        placed: a card that takes Teams away asks it. Sentence is '' for None without an old date.
+        The live service and Microsoft's documentation spell three columns differently (2026-12-16); both are read.
+    #>
+    param($Usage)
+    $use = [pscustomobject]@{ State = 'None'; InUse = $false; Confirmed = $false; TeamsNotIdle = $false; Detail = ''; LastOldDate = $null; Sentence = '' }
+    if (-not $Usage) {
+        $use.State = 'NoRow'; $use.Sentence = 'The Copilot usage report has no row for this account.'
+        return $use
+    }
+    $window = Get-LoaCopilotWindow -Usage $Usage
+    $qualifying = [System.Collections.Generic.List[string]]::new(); $other = [System.Collections.Generic.List[string]]::new(); $counts = [System.Collections.Generic.List[string]]::new()
+    $aggregate = $false; $uncertain = $false
+    $cells = if ($Usage -is [System.Collections.IDictionary]) { ([pscustomobject]$Usage).PSObject.Properties } else { $Usage.PSObject.Properties }
+    foreach ($property in $cells) {
+        $name = $property.Name -replace '_\d+$'   # the collector numbers a column name that comes twice
+        $isDate = $name -match 'Last Activity Date$'
+        if ($isDate) {
+            $place = Get-LoaCopilotDatePlace -Value $property.Value -Window $window
+            if ($name -match '^Microsoft Teams ' -and $place -in 'In', 'Unplaced') { $use.TeamsNotIdle = $true }
+            if ($place -eq 'Unplaced') { $uncertain = $true }
+            elseif ($place -eq 'Before') {
+                $day = ConvertTo-LoaCopilotDate -Value $property.Value
+                if ($null -eq $use.LastOldDate -or $day -gt $use.LastOldDate) { $use.LastOldDate = $day }
+            }
+            if ($place -ne 'In') { continue }
+        } elseif ($name -match '^(Prompts submitted|Active Usage Days)') {
+            if ([string]::IsNullOrWhiteSpace("$($property.Value)")) { continue }
+            $count = 0L
+            if (-not [long]::TryParse("$($property.Value)".Trim(), [System.Globalization.NumberStyles]::None, [cultureinfo]::InvariantCulture, [ref]$count)) { $uncertain = $true; continue }
+            if ($count -eq 0) { continue }
+        } else { continue }
+
+        $app = if ($isDate) { @($script:LoaCopilotAppColumns | Where-Object { $_.Column -eq $name -and $_.App -ne 'Chat' })[0] }
+        if ($app) { $qualifying.Add($app.App) }
+        elseif ($name -match 'Chat \(?work\)?') { $qualifying.Add('work Chat') }
+        elseif ($name -match 'Chat \(?web\)?') { $other.Add('web Chat') }
+        elseif ($name -match '^Microsoft 365 (App|Copilot) ') { $other.Add('the Microsoft 365 app') }
+        elseif ($name -eq 'Last Activity Date') { $aggregate = $true }
+        elseif ($isDate) { $other.Add(($name -replace '^Copilot (?=Chat)|( Copilot)? Last Activity Date$')) }
+        elseif ($name -match '^Active') { $counts.Add((Get-LoaCountPhrase -Count $count -Singular 'active day')) }
+        elseif ($name -match 'all apps$') { $counts.Add((Get-LoaCountPhrase -Count $count -Singular 'prompt')) }
+        else { $other.Add("$($name -replace '^Prompts submitted (for )?')") }
+    }
+    $period = if ($window) { "$($window.Days)-day report period" } else { 'report period' }
+    if ($qualifying.Count -gt 0) {
+        $use.State = 'Qualifying'
+        $use.Detail = @($qualifying | Select-Object -Unique) -join ', '
+    } elseif ($other.Count -gt 0 -or $counts.Count -gt 0 -or $aggregate) {
+        $use.State = 'Other'
+        $parts = @($other | Select-Object -Unique) + @($counts)
+        if ($parts.Count -eq 0) { $parts = @('an activity date with no app named') }
+        $use.Detail = $parts -join ', '
+    } elseif ($uncertain) {
+        $use.State = 'Uncertain'
+        $use.Sentence = 'The Copilot usage report holds an activity date or count for this account that could not be placed in its report period, so recent Copilot use is uncertain.'
+    } elseif ($null -ne $use.LastOldDate) {
+        $use.Sentence = "The last recorded Copilot activity was on $($use.LastOldDate.ToString('dd/MM/yyyy', [cultureinfo]::InvariantCulture)), before the $period."
+    }
+    $use.Confirmed = $use.State -in 'Qualifying', 'Other'
+    if ($use.Confirmed) { $use.Sentence = "Copilot use is recorded in the ${period}: $($use.Detail)." }
+    $use.InUse = $use.State -in 'Qualifying', 'Other', 'Uncertain'
+    return $use
+}
+
+# The cards that propose removing or changing all licenses because the account looks idle: 030, 040 and 050, in every arm.
+$script:LoaIdleAccountCardTags = 'NEVER_SIGNED_IN', 'DORMANT', 'DORMANT_ADMIN', 'AUTOMATION_ACCOUNT', 'SHARED_MBX_CANDIDATE', 'NO_ACTIVITY', 'BACKGROUND_SYNC'
+
+function Set-LoaCopilotUseHold {
+    <#
+    .SYNOPSIS
+        Recent Copilot use holds an idle-account card: Tier 2, Review, EUR 0, no claim, not for remediation (audit finding 31).
+    .DESCRIPTION
+        Called by Invoke-Scenarios for every card, after the Exchange DLP and telephone notes, so every arm of 030, 040 and 050 is
+        covered. The usage report (Get-LoaCopilotUse, uncertain use included) or a verified prompt in the audit log holds it. The
+        card keeps the observation and any question another gate left open, and drops the proposal with its amounts.
+        Metadata.CopilotUseHeld lets the cards that read licenses alone speak beside a held card 050 (Test-LoaIdleCardPresent).
+    #>
+    param([Parameter(Mandatory)] $Rec, [Parameter(Mandatory)] $Ctx, [AllowNull()] $Tenant)
+    if ("$($Rec.Tag)" -notin $script:LoaIdleAccountCardTags) { return }
+    $use = Get-LoaCopilotUse -Usage $Ctx.CopilotUsage
+    $evidence = if ($use.InUse) { $use.Sentence } elseif (Test-AuditLogCopilotPromptVerified -Ctx $Ctx -Tenant $Tenant) { 'The audit log shows a verified Copilot prompt for this account.' } else { return }
+    $signIn = if ("$($Ctx.LastSignIn)") { "No interactive sign-in for $(Get-LoaCountPhrase -Count ([long]$Ctx.DaysSinceSignIn) -Singular 'day')." } else { 'No interactive sign-in is on record.' }
+    $lead = switch ("$($Rec.Tag)") {
+        'DORMANT_ADMIN'        { "$signIn Consider whether the admin role is still needed." }
+        'AUTOMATION_ACCOUNT'   { "$signIn The account may run automated work. Review its purpose." }
+        'SHARED_MBX_CANDIDATE' { "$signIn The mailbox received $(Get-LoaCountPhrase -Count ([long]$Ctx.EmailReceive) -Singular 'email') and sent none." }
+        'NO_ACTIVITY'          { 'No email, Teams, OneDrive or SharePoint activity was recorded in the report period.' }
+        'BACKGROUND_SYNC'      { "OneDrive synced $(Get-LoaCountPhrase -Count ([long]$Ctx.ODSynced) -Singular 'file') in the background." }
+        default                { $signIn }
+    }
+    # A question the Exchange DLP or the telephone gate left open on this card stays on it, in its own words.
+    $open = @([regex]::Matches($Rec.Text, 'Verify the (remaining Exchange DLP licence|telephone service)[^.]*\.') | ForEach-Object { $_.Value } | Select-Object -Unique)
+    $Rec.Text = (@($lead, $evidence, 'This card proposes no license change until that use is reviewed.') + $open) -join ' '
+    $Rec.Savings = [decimal]0
+    $Rec.Confidence = 'Review'
+    $Rec.Tier = 2
+    foreach ($key in 'FlaggedSkus', 'ClaimsUnassessedCost', 'HoldBlocked', 'NoActRightsizeSave', 'RightSizeTargetSku', 'SwapTargetSku', 'WholeStackRemovedSkus', 'ExchangeTargetSkus') { [void]$Rec.Metadata.Remove($key) }
+    $Rec.Metadata['RemediationIneligible'] = $true
+    $Rec.Metadata['CopilotUseHeld'] = $true
+    # No ConversionBlocked on a held conversion: that marker lets the cards that propose a smaller plan speak, which would contradict
+    # this card (Test-SharedMbxConversionClaimed reads CopilotUseHeld as a claim).
+    [void]$Rec.Metadata.Remove('ConversionBlocked')
+}
+
+function Test-LoaIdleCardPresent {
+    # For a card whose saving reads licenses alone and no usage: is there a card 050 to stand down beside? Presence-based whatever it
+    # booked (owner decision BF-051), except a card held over recent Copilot use: that account is not idle, and the held card carries
+    # no right-size figure that would replace the row's sum.
+    param($PriorResults)
+    foreach ($tag in 'NO_ACTIVITY', 'BACKGROUND_SYNC') {
+        if (-not $PriorResults.ContainsKey($tag)) { continue }
+        if (@($PriorResults[$tag] | Where-Object { -not ($_.Metadata -is [System.Collections.IDictionary] -and $_.Metadata['CopilotUseHeld'] -eq $true) }).Count -gt 0) { return $true }
+    }
+    return $false
+}
+
 function Get-CopilotActiveApps {
     <#
     .SYNOPSIS
@@ -4688,15 +4873,16 @@ function Get-CopilotActiveApps {
         When set, returns PSCustomObject[] of @{App; DaysAgo} instead of plain names.
         DaysAgo = whole days between the app's last-activity date and -Now (floored,
         clamped to 0 for a future-dated row -- clock skew must never read negative);
-        $null when the date exists but is unparseable (an unreadable date must not
-        masquerade as "today"). Sorting is the caller's presentation choice.
+        Sorting is the caller's presentation choice.
     .PARAMETER Now
         Injectable clock for DaysAgo math (default [datetime]::UtcNow) -- test hook,
         mirrors Build-UserContext's injectable $Now.
     .OUTPUTS
         Default: string[] of clean app names (Teams, Word, Excel, PowerPoint, Outlook,
-        OneNote, Loop, Chat), in report-column order, limited to apps with a non-empty
-        last-activity date. Empty array when CopilotUsage is $null/absent.
+        OneNote, Loop, Chat), in report-column order, limited to apps whose last-activity
+        date lies in the row's own report period (audit finding 31: the service keeps a date
+        whatever the period is, so an old or unplaced date is no recent use). Empty array
+        when CopilotUsage is $null/absent.
         With -WithRecency: PSCustomObject[] of @{App; DaysAgo} for the same apps, same order.
     #>
     param(
@@ -4704,42 +4890,20 @@ function Get-CopilotActiveApps {
         [switch]$WithRecency,
         [datetime]$Now = [datetime]::UtcNow
     )
-    # Report-column order is the contract (OutputWriter joins the plain list verbatim
-    # into the 'Copilot Active Apps' CSV column, which the heatmap regex-parses).
-    $appColumns = @(
-        @{ App = 'Teams';      Column = 'Microsoft Teams Copilot Last Activity Date' }
-        @{ App = 'Word';       Column = 'Word Copilot Last Activity Date' }
-        @{ App = 'Excel';      Column = 'Excel Copilot Last Activity Date' }
-        @{ App = 'PowerPoint'; Column = 'PowerPoint Copilot Last Activity Date' }
-        @{ App = 'Outlook';    Column = 'Outlook Copilot Last Activity Date' }
-        @{ App = 'OneNote';    Column = 'OneNote Copilot Last Activity Date' }
-        @{ App = 'Loop';       Column = 'Loop Copilot Last Activity Date' }
-        @{ App = 'Chat';       Column = 'Copilot Chat Last Activity Date' }
-    )
-    if (-not $WithRecency) {
-        $apps = [System.Collections.Generic.List[string]]::new()
-        if (-not $CopilotUsage) { return $apps.ToArray() }
-        foreach ($entry in $appColumns) {
-            if ($CopilotUsage.($entry.Column)) { [void]$apps.Add($entry.App) }
-        }
-        return $apps.ToArray()
-    }
+    $apps = [System.Collections.Generic.List[string]]::new()
     $detail = [System.Collections.Generic.List[object]]::new()
-    if (-not $CopilotUsage) { return $detail.ToArray() }
-    foreach ($entry in $appColumns) {
-        $rawDate = $CopilotUsage.($entry.Column)
-        if (-not $rawDate) { continue }
-        $daysAgo = $null
-        $parsed = [datetime]::MinValue
-        if ([datetime]::TryParse([string]$rawDate,
-                [System.Globalization.CultureInfo]::InvariantCulture,
-                ([System.Globalization.DateTimeStyles]::AssumeUniversal -bor [System.Globalization.DateTimeStyles]::AdjustToUniversal),
-                [ref]$parsed)) {
-            $daysAgo = [int][math]::Max(0, [math]::Floor(($Now.ToUniversalTime() - $parsed).TotalDays))
+    if ($CopilotUsage) {
+        $window = Get-LoaCopilotWindow -Usage $CopilotUsage
+        foreach ($entry in $script:LoaCopilotAppColumns) {
+            $rawDate = $CopilotUsage.($entry.Column)
+            if ((Get-LoaCopilotDatePlace -Value $rawDate -Window $window) -ne 'In') { continue }
+            $daysAgo = [int][math]::Max(0, [math]::Floor(($Now.ToUniversalTime() - (ConvertTo-LoaCopilotDate -Value $rawDate)).TotalDays))
+            [void]$apps.Add($entry.App)
+            [void]$detail.Add([PSCustomObject]@{ App = $entry.App; DaysAgo = $daysAgo })
         }
-        [void]$detail.Add([PSCustomObject]@{ App = $entry.App; DaysAgo = $daysAgo })
     }
-    return $detail.ToArray()
+    if ($WithRecency) { return $detail.ToArray() }
+    return $apps.ToArray()
 }
 
 function Get-TenantFamilyInfo {
@@ -12249,8 +12413,8 @@ function Test-SharedMbxConversionClaimed {
 
         TWO READINGS, and picking the wrong one costs real money in opposite directions.
 
-        DEFAULT -- SAVINGS-AWARE: a candidate is a claim only when it books Savings -gt 0
-        (and is not blocked). This is the repo's class-(a) rule, "a blocked or hedged prior
+        DEFAULT -- SAVINGS-AWARE: a candidate is a claim when it books Savings -gt 0
+        (and is not blocked), or when it is held over recent Copilot use (below). This is the repo's class-(a) rule, "a blocked or hedged prior
         is not a claim", and it is the reading every consumer wants unless it has a specific
         conflict with the conversion. 040/030 zero the figure on their PSTN-unmeasured hedge
         -- the seat holds a telephony licence and the call log was never collected, so the
@@ -12260,6 +12424,12 @@ function Test-SharedMbxConversionClaimed {
         CallRecords consent. The E3-to-E1 downgrade and the idle add-on reclaim are SAFE on
         exactly that shape (they keep the phone licence), and a hedged candidate books
         nothing, so there is no double count to prevent.
+
+        HELD OVER RECENT COPILOT USE (Metadata.CopilotUseHeld, audit finding 31): a claim under both readings above although it books
+        nothing. The account is under review, and a smaller plan read off its quiet mailbox would contradict the held card.
+        Set-LoaCopilotUseHold takes ConversionBlocked off such a card, so the BLOCKED rule below does not apply to it.
+        -ExceptCopilotHeld leaves this rule out; only Test-FullCostRemovalClaimed passes it. A held DORMANT or NEVER_SIGNED_IN card
+        is no claim there either, so its consumers speak beside all of 030's and 040's held cards alike.
 
         -IncludeHedged -- STAMP-AWARE: a candidate is a claim unless it carries
         Metadata.ConversionBlocked, whatever it books. Only for a consumer whose own remedy
@@ -12283,14 +12453,16 @@ function Test-SharedMbxConversionClaimed {
         Test-SkuClaimedByPrior pattern: a private copy of a single-claimant predicate is
         the drift that hid BF-008.
     #>
-    param($priorResults, [switch]$IncludeHedged)
+    param($priorResults, [switch]$IncludeHedged, [switch]$ExceptCopilotHeld)
     if ($null -eq $priorResults -or -not $priorResults.ContainsKey('SHARED_MBX_CANDIDATE')) { return $false }
     $smcHedgedCounts = [bool]$IncludeHedged
+    $smcHeldCounts = -not $ExceptCopilotHeld
     return (@($priorResults['SHARED_MBX_CANDIDATE'] | Where-Object {
         $mdProp = $_.PSObject.Properties['Metadata']
         $smcBlocked = ($mdProp -and ($mdProp.Value -is [System.Collections.IDictionary]) -and
                        $mdProp.Value.ContainsKey('ConversionBlocked') -and $mdProp.Value['ConversionBlocked'] -eq $true)
-        (-not $smcBlocked) -and ($smcHedgedCounts -or $_.Savings -gt 0)
+        $smcCopilotHeld = $mdProp -and ($mdProp.Value -is [System.Collections.IDictionary]) -and $mdProp.Value['CopilotUseHeld'] -eq $true
+        (-not $smcBlocked) -and ($smcHedgedCounts -or $_.Savings -gt 0 -or ($smcHeldCounts -and $smcCopilotHeld))
     }).Count -gt 0)
 }
 
@@ -12443,8 +12615,8 @@ function Test-FullCostRemovalClaimed {
         here, so this helper was blind to a seat those same two scenarios had already
         claimed -- and the claim is exactly the kind this predicate exists to catch, since
         converting the mailbox takes the license away. Delegated to
-        Test-SharedMbxConversionClaimed, called with its SAVINGS-AWARE default, so the
-        "Savings ALONE" rule above holds for it too: a hedged candidate (the
+        Test-SharedMbxConversionClaimed, called with its SAVINGS-AWARE default and
+        -ExceptCopilotHeld, so the "Savings ALONE" rule above holds for it too: a hedged candidate (the
         PSTN-unmeasured arm, which cannot cost the conversion yet) books nothing and is
         therefore not a claim, exactly like a Savings=0 DORMANT card. A blocked candidate
         is excluded as well. Only 090 and 260 want the stamp-aware reading, and they ask
@@ -12475,7 +12647,7 @@ function Test-FullCostRemovalClaimed {
         if (-not $priorResults.ContainsKey($t)) { continue }
         if (@($priorResults[$t] | Where-Object { $_.Savings -gt 0 -and -not ($holdSafeOn -and (Test-LoaHoldBlockedRec $_)) }).Count -gt 0) { return $true }
     }
-    if (Test-SharedMbxConversionClaimed $priorResults) { return $true }
+    if (Test-SharedMbxConversionClaimed $priorResults -ExceptCopilotHeld) { return $true }
     return $false
 }
 
@@ -13330,8 +13502,8 @@ function Get-MailboxFlowRecencyNote {
                            carried a date and this run could not read it, so claiming the
                            reports "record no send or read" would assert a measured absence
                            about data that was never measured (the RC2 class). Get-CopilotActiveApps
-                           in this same file holds the identical line -- an unreadable date
-                           leaves DaysAgo $null rather than collapsing into a real value.
+                           in this same file holds the identical line -- an app with an unreadable
+                           date is not listed rather than given a made-up value.
           3. NO DATE    -- row present, the Exchange date genuinely blank. A MEASURED absence,
                            not a gap -- but it must never read as "no mail arrived", so the
                            sentence says that received mail alone does not set that date
@@ -13445,7 +13617,7 @@ function Get-MailboxFlowRecencyNote {
     # PR #219). A blank cell is a measured absence; a value this run could not read is an
     # unmeasured one, and saying the reports "record no send or read" about it asserts a
     # measurement that never happened -- the RC2 class. Get-CopilotActiveApps (this file)
-    # holds the same line for the same reason: an unreadable date leaves DaysAgo $null.
+    # holds the same line for the same reason: an app with an unreadable date is not listed.
     $dt = [datetime]::MinValue
     $hasRawDate = -not [string]::IsNullOrWhiteSpace($rawDate)
     $parsed = $hasRawDate -and
@@ -13604,6 +13776,9 @@ Export-ModuleMember -Function @(
     'Get-HumanAppUseEvidence',
     'Get-AutomationOverrideNote',
     'Test-IdentityOnlyLicenseStack',
+    'Get-LoaCopilotUse',
+    'Set-LoaCopilotUseHold',
+    'Test-LoaIdleCardPresent',
     'Get-CopilotActiveApps',
     'Get-TenantFamilyInfo',
     'Resolve-SkuCanonicalBase',

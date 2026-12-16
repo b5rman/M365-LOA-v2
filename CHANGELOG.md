@@ -6,6 +6,36 @@ Newest first. Every entry records what changed for the assessments a customer se
 Pester test count the change was gated on. The current release is summarised in
 [README.md](README.md#version); everything else lives here.
 
+### Unreleased -- Recent Copilot use keeps a person's licenses
+
+- Amounts are in EUR per year, retail excluding VAT. The checks used synthetic data. No new permission is needed and no new data is collected.
+
+- Before: the Copilot reclaim assessment (100) did not read all columns of Microsoft's Copilot usage report. A person who only used Copilot Chat for work or web, Edge or the Microsoft 365 app, or who only showed prompts or active days, was booked as unused.
+
+- Before: the never-signed-in (030), dormant (040) and no-activity (050) assessments, background sync included, booked the whole license cost, or a move to a smaller plan, on an account whose Copilot use was recent.
+
+- Now: a recent date in Teams, Word, Excel, PowerPoint, Outlook, OneNote or Loop, work Chat, or a verified prompt in the audit log keeps the Copilot license as Copilot Active.
+
+- Now: web Chat, Edge, the Microsoft 365 app, the total date, prompt counts or active days alone give Copilot At Risk, Review, EUR 0, in no remediation package. The card asks how the account uses Copilot.
+
+- Now: a date or count that cannot be read or placed in the report period also gives Review, EUR 0. The card calls it uncertain, not use. "Recent" means inside the report's own period, up to its refresh date.
+
+- Now: recent or uncertain Copilot use holds the cards of 030, 040 and 050. The card stays, at Review, Tier 2, EUR 0, in no remediation package. Cards that propose a smaller plan stand down beside a held mailbox conversion. Savings that only compare licenses, such as a duplicate, are still reported.
+
+- The forwarding mailbox (135) and legacy service account (130) assessments book nothing beside Copilot use. The guest review (125) names it and goes to Review; its amount does not change. Teams unbundling (090), standalone Teams shelfware (091) and the Exchange-only downgrade (256) count a recent Teams Copilot date as Teams use.
+
+- Savings can go up in two cases. An old Copilot date alone no longer protects a license: an idle account with only a Word date from a year ago books EUR 327.60, where it booked 0. And a duplicate license, or a cheaper bundle for licenses held separately, is now reported beside a held no-activity card that booked nothing or less before.
+
+- An account missing from a loaded usage report keeps its booking, and the card says the report has no row for it.
+
+- Examples: Microsoft 365 E3 with Copilot, Word used four days before the report date. Never signed in, or last sign-in 120 or 60 days ago: was 803.64, now 0. Signed in six days ago with no other activity: was 371.64, now 0. An empty report row: 327.60, unchanged.
+
+- The dashboard shows "Review" for Copilot use that does not show whether the paid features are used. "Copilot Active Apps" lists only apps used in the report period. The summary says "Copilot use confirmed", "Copilot adoption to review" and "no use in the report period".
+
+- Not settled: the E3 to E1 (255), Exchange-only (256), frontline (080, 081) and standalone Exchange (275) assessments can still propose a smaller plan for a person who uses Copilot and works only in mail or on the web.
+
+- **Verified.** Tests: the test suite in CI on this change, 20,771 passed, 0 failed, 2 skipped of 20,773 across 116 containers (the run before it: 20,647 across 115). The analyzer check passed. The seat sweep against f15a785 over 579,484 synthetic cases passed: 6,908 differ, 3,424 rows lower (-1,139,587.68 EUR across the synthetic cases), 304 rows higher (+33,675.84 EUR, the licenses named above as duplicates and bundles), no new license over-claim.
+
 ### Unreleased -- A forwarding mailbox's license saving is held unless the email activity report shows zero sends and zero reads
 
 - The amounts below are EUR per year, retail excluding VAT, on synthetic data. No new permission and no new data is collected.

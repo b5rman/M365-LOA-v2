@@ -23,8 +23,9 @@
         # beside one would show euros the row does not book. 050's released Cloud PC arm is Tier 2
         # and carries the stamp as a marker only (Build-UserRow reads it from Tier-1 cards, so that
         # row still sums); the defer stays presence-based there too, under the same decision. Do
-        # not make this savings-aware.
-        if ($priorResults.ContainsKey('NO_ACTIVITY') -or $priorResults.ContainsKey('BACKGROUND_SYNC')) { return $null }
+        # not make this savings-aware. A card held over recent Copilot use carries no such stamp.
+        # Audit finding 31: a card 050 held over recent Copilot use is no reason to stand down; this saving reads licenses, not use.
+        if (Test-LoaIdleCardPresent $priorResults) { return $null }
         # A full-cost Tier-1 removal (030/040) already claims the user's entire AnnualCost,
         # so a partial duplicate-removal rec on the same row would be contradictory.
         # STALE_SIGNIN is deliberately excluded from this check -- see

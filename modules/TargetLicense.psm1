@@ -1346,6 +1346,17 @@ function Build-TargetLicenseModel {
         return [PSCustomObject]$row
     }
 
+    # Audit finding 31: the zeros this view reads are not the whole story where the card found recent Copilot use (Helpers'
+    # Set-LoaCopilotUseHold writes the sentence).
+    if ((Get-RowField $UserRow 'Assessment') -match 'This card proposes no license change until that use is reviewed\.') {
+        $row.Blocked = $true
+        $row.BlockCodes = [string[]]@(@($row.BlockCodes) + 'RECENT_COPILOT_USE')
+        $row.Evidence = 'Usage-based downgrade withheld -- recent Copilot use is recorded or cannot be ruled out, and the usage figures this view reads do not include it. Target base kept as current pending review.'
+        $row.Confidence = 'Review'; $row.CorrectlySized = $false
+        $row.TargetStack = $stackAll
+        return [PSCustomObject]$row
+    }
+
     $tgt = Resolve-TargetBaseSku -Tier $usage.Tier -Teams $usage.Teams -Family $family -CurrentCanonical $cur.Canonical -SkuData $SkuData
 
     # Audit finding 32: the target must keep the telephone service the account depends on. The same gate as the cards, fed from this

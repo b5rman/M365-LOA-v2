@@ -211,6 +211,7 @@ function Invoke-Scenarios {
                 # Audit finding 37: after the defaults above, so the tag and tier it reads are the card's own.
                 Add-LoaExchangeDlpRemovalNote -Rec $rec -Ctx $Context -Tenant $TenantContext -PriorResults $priorResults
                 Add-LoaTeamsPhoneRemovalNote -Rec $rec -Ctx $Context -Tenant $TenantContext -PriorResults $priorResults   # finding 32
+                Set-LoaCopilotUseHold -Rec $rec -Ctx $Context -Tenant $TenantContext   # finding 31: last, so it sees what the other questions left
 
                 $allResults.Add($rec)
                 $scenariosFired++

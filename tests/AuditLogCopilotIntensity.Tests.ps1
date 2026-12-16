@@ -1614,7 +1614,7 @@ Describe 'Scenario 100 (PR 3, Task 3) -- the veto, the intensity sentences and t
         $script:ci100Active = @{ HasAnyActivity = $true; EmailSend = 60; EmailReceive = 40; EmailTotal = 100; TeamsChatMsg = 12 }
         $script:ci100NoMailbox = @{ MailboxType = ''; MailboxLocation = 'None'; HasExchangeEntitlement = $false; MailboxSizeMB = $null }
         $script:ci100Guest = @{ IsGuest = $true; UserType = 'Guest'; IsGuestWithLicense = $true }
-        $script:ci100UsageApps = [pscustomobject]@{ 'Microsoft Teams Copilot Last Activity Date' = '2026-10-15'; 'Word Copilot Last Activity Date' = '2026-10-10' }
+        $script:ci100UsageApps = [pscustomobject]@{ 'Report Refresh Date' = '2026-10-15'; 'Report Period' = '90'; 'Microsoft Teams Copilot Last Activity Date' = '2026-10-15'; 'Word Copilot Last Activity Date' = '2026-10-10' }
 
         # Master's scenario 100: the immutable base commit of PR 3, written to a scratch file the fixtures can load.
         $script:ci100BaseCommit = '4254313'
@@ -1698,6 +1698,8 @@ Describe 'Scenario 100 (PR 3, Task 3) -- the veto, the intensity sentences and t
             $ctx.HasExchangeEntitlement = $true
             $ctx.ActiveUser = [pscustomobject]@{ 'User Principal Name' = $script:ciUpn }
             $ctx.MissingDataSources = [string[]]@()
+            # The holder's own row in a loaded usage report, with no activity on it (audit finding 31: a missing row is said on the card).
+            if (-not $Unmeasured) { $ctx.CopilotUsage = [pscustomobject]@{ 'Report Refresh Date' = '2026-10-16'; 'Report Period' = '90'; 'Last Activity Date' = '' } }
             foreach ($name in $Set.Keys) { $ctx.$name = $Set[$name] }
             return [pscustomobject]@{ Ctx = $ctx; Tenant = $tenant }
         }
@@ -2421,13 +2423,13 @@ Describe 'Scenario 100 (PR 3, Task 3) -- the veto, the intensity sentences and t
             ($calls[0].Extent.Text -replace '\s+', ' ') | Should -BeExactly 'Get-AuditLogUseItem -Ctx $ctx -Tenant $tenant'
             $lead = $script:ci100Ast.FindAll({ param($node) $node -is [System.Management.Automation.Language.AssignmentStatementAst] -and $node.Left -is [System.Management.Automation.Language.VariableExpressionAst] -and $node.Left.VariablePath.UserPath -eq 'wlLead100' }, $true)
             @($lead).Count | Should -Be 1
-            @($lead)[0].Right.Extent.Text | Should -BeExactly '"assigned, and the user is active in M365 workloads$wlDetail. No Copilot activity recorded in the usage report."' -Because 'the lead is the owner''s wording on every run: a fixed string, with no condition on the audit evidence'
+            @($lead)[0].Right.Extent.Text | Should -BeExactly '"assigned, and the user is active in M365 workloads$wlDetail. $wlNoUse100"' -Because 'the lead is the owner''s wording on every run: a fixed string, with no condition on the audit evidence'
             $keyed = @($script:ci100Ast.FindAll({ param($node) $node -is [System.Management.Automation.Language.VariableExpressionAst] -and $node.VariablePath.UserPath -ceq 'wlCopilotItem100' }, $true))
             $keyed.Count | Should -Be 0 -Because 'the copilot-family item that used to key the split lead is gone'
         }
 
         It '$copilotActive is the usage report''s apps OR the veto, and $workloadReady is the audit reading beside the other activity (nothing else reads the audit reading)' {
-            Get-Ci100AssignmentText -Variable 'copilotActive' | Should -BeExactly '$copilotActiveApps.Count -gt 0 -or $copilotPromptVerified100'
+            Get-Ci100AssignmentText -Variable 'copilotActive' | Should -BeExactly '$copilotUse.State -eq ''Qualifying'' -or $copilotPromptVerified100'
             Get-Ci100AssignmentText -Variable 'workloadReady' | Should -BeLike '*-or $auditHumanUse100'
             $reads = @($script:ci100Ast.FindAll({ param($node) $node -is [System.Management.Automation.Language.VariableExpressionAst] -and $node.VariablePath.UserPath -eq 'auditHumanUse100' }, $true))
             $reads.Count | Should -Be 2 -Because 'the assignment and the one read in the workload gate: a third mention would be a guard term that cannot fail beside the gate (PR 2''s term at the reclaim, which moved here)'
@@ -2475,6 +2477,7 @@ Describe 'Task 4 -- 125 and 095 name what the CONFIRMED audit log shows: 125 the
             $seat.HasExchangeEntitlement = $true
             $seat.ActiveUser = [pscustomobject]@{ 'User Principal Name' = $script:ciUpn }
             $seat.MissingDataSources = [string[]]@()
+            $seat.CopilotUsage = [pscustomobject]@{ 'Report Refresh Date' = '2026-10-16'; 'Report Period' = '90'; 'Last Activity Date' = '' }
             foreach ($name in $Set.Keys) { $seat.$name = $Set[$name] }
             return $seat
         }
@@ -2776,6 +2779,7 @@ Describe 'Task 4 -- D1: a confirmed agent AUTHORING event keeps the seat off Mic
             $seat.HasExchangeEntitlement = $true
             $seat.ActiveUser = [pscustomobject]@{ 'User Principal Name' = $script:ciUpn }
             $seat.MissingDataSources = [string[]]@()
+            $seat.CopilotUsage = [pscustomobject]@{ 'Report Refresh Date' = '2026-10-16'; 'Report Period' = '90'; 'Last Activity Date' = '' }
             $seat.UsesWeb = $true
             $seat.M365App = [pscustomobject]@{ 'User Principal Name' = $script:ciUpn }
             $seat.HasAnyActivity = $true

@@ -195,6 +195,8 @@ BeforeAll {
         $seat.HasExchangeEntitlement = $true
         $seat.ActiveUser = [pscustomobject]@{ 'User Principal Name' = $script:ksUpn }
         $seat.MissingDataSources = [string[]]@()
+        # The account's own row in the usage report, with no activity on it (audit finding 31: a missing row is said on the card).
+        $seat.CopilotUsage = [pscustomobject]@{ 'Report Refresh Date' = '2026-10-16'; 'Report Period' = '90'; 'Last Activity Date' = '' }
         if ($OdSync) { $seat.ODSynced = 5; $seat.ODTotal = 5; $seat.HasAnyActivity = $true }
         if ($MeetingsOrganized -gt 0) { $seat.TeamsMeetingsOrganized = $MeetingsOrganized }
         return $seat

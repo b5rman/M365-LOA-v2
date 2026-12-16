@@ -507,8 +507,8 @@ function Get-LoaTierDisplayTable {
         # 100's cards are all Tier 2: the reclaim card (the whole Copilot licence) and the watchlist card, which books 0
         # (owner decision 2026-11-09, D-3: a count row of the Tier 2 section; the co-fired money on its rows is the
         # residual line's). Until then both sat under Tier 1, the watchlist as an "advisory" line.
-        (& $def 2 'Copilot Reclaim' 'Copilot Reclaim (zero usage & zero readiness)' 'Copilot reclaim (zero usage/readiness)')
-        (& $def 2 'Copilot At Risk' 'Copilot At Risk (Copilot adoption to review, active in M365)' 'Copilot at risk (Copilot adoption to review)')
+        (& $def 2 'Copilot Reclaim' 'Copilot Reclaim (no use in the report period)' 'Copilot reclaim (no use in the report period)')
+        (& $def 2 'Copilot At Risk' 'Copilot At Risk (Copilot adoption to review)' 'Copilot at risk (Copilot adoption to review)')
     )
     $covered = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
     foreach ($d in $defs) { foreach ($c in $d.Categories) { [void]$covered.Add($c) } }
@@ -1673,7 +1673,7 @@ function Build-ExecutiveSummary {
     # union the heatmap uses) counts every holder regardless of which scenario won primary.
     $cpTotal = & $tagCount @('COPILOT_ACTIVE', 'COPILOT_WATCHLIST', 'COPILOT_RECLAIM')
     & $addRow "Copilot" "Total Copilot Holders" $cpTotal "" ""
-    & $addRow "Copilot" "Active Users (Copilot usage detected)" (& $tagCount @('COPILOT_ACTIVE')) "" ""
+    & $addRow "Copilot" "Active Users (Copilot use confirmed)" (& $tagCount @('COPILOT_ACTIVE')) "" ""
     # Finding #3 (2026-07-20, narrow scope): COPILOT_WATCHLIST is unconditionally
     # Savings=0/Hygiene (100-CopilotAdoption.ps1 sets $rec.Savings = 0 on every branch),
     # so the $tagSavings figure previously shown here was ALWAYS some other finding's
@@ -1683,8 +1683,8 @@ function Build-ExecutiveSummary {
     # audit log shows interacting without a verified prompt and the holders whose usage report was never downloaded (100's unmeasured arm,
     # a Review card that asks for the usage to be verified and asserts no non-use), so no aggregate line may say "zero Copilot" or call them
     # enablement candidates. The dashboard reads this category and the pre-PR-3 one (an older exec CSV).
-    & $addRow "Copilot" "Watchlist (Copilot adoption to review, active M365)" (& $tagCount @('COPILOT_WATCHLIST')) "" ""
-    & $addRow "Copilot" "Reclaim (zero Copilot, zero M365)" (& $tagCount @('COPILOT_RECLAIM')) (& $tagSavings @('COPILOT_RECLAIM')) ""
+    & $addRow "Copilot" "Watchlist (Copilot adoption to review)" (& $tagCount @('COPILOT_WATCHLIST')) "" ""
+    & $addRow "Copilot" "Reclaim (no use in the report period)" (& $tagCount @('COPILOT_RECLAIM')) (& $tagSavings @('COPILOT_RECLAIM')) ""
     # The Purview audit log's view of the same holders (PR 3). Count-only, like every row of this tier (no Amount, no subtotal): a state row that says
     # how much of the log was read, then the buckets of Get-LoaCopilotAuditView over the holders $cpTotal counts. Written ONLY outside the Unread
     # state, so a run on which no activity type is confirmed yet writes none of it; the .txt twin under COPILOT RECLAIM PIPELINE reads the same
@@ -2662,7 +2662,7 @@ function Export-OptimizationSummaryText {
         # anywhere. "may be attributed" is true in all of those; the confident form is not.
         [void]$sb.AppendLine("    Unused premium add-ons                 : $shelfwareTagCount flagged (no separate amount is shown here; amounts may be attributed to each user's primary finding)")
     }
-    [void]$sb.AppendLine("    Copilot reclaim (zero usage/readiness) : $E$($copilotReclaimSav.ToString('N2'))  ($copilotReclaim users)")
+    [void]$sb.AppendLine("    Copilot reclaim (no use in the report period) : $E$($copilotReclaimSav.ToString('N2'))  ($copilotReclaim users)")
     # The same neutral label as the TIER 1 line above (owner decision 2026-10-24, ledger I3-5), one space before the colon.
     # 2026-11-09: the watchlist card books 0, so the money on these rows is a co-fired finding's and sits on the Tier 2
     # residual line; the old "[advisory -- not in subtotal]" tail became false when the subtotals started following the
@@ -2816,8 +2816,8 @@ function Export-OptimizationSummaryText {
     # verified prompt and the holders whose usage report never downloaded (100's unmeasured arm asks for the usage to be verified and asserts no non-use), so
     # no aggregate line may say "zero Copilot" or call them enablement candidates. The parser (M365-AssessmentDoc.ps1) reads the counts off the labels, which
     # did not change.
-    [void]$sb.AppendLine("  +-- WATCHLIST (at risk)         : $copilotAtRiskTag <- Copilot adoption to review, active in M365 workloads")
-    [void]$sb.AppendLine("  +-- RECLAIM (no readiness)      : $copilotReclaimTag <- zero Copilot AND zero workload activity; candidate for reassignment")
+    [void]$sb.AppendLine("  +-- WATCHLIST (at risk)         : $copilotAtRiskTag <- Copilot adoption to review")
+    [void]$sb.AppendLine("  +-- RECLAIM (no recent use)     : $copilotReclaimTag <- no Copilot use and no workload activity in the report period; candidate for reassignment")
     [void]$sb.AppendLine("  +-- Prerequisite missing        : $copilotPrereq <- Copilot assigned without qualifying base license")
     [void]$sb.AppendLine("  +-- Copilot Studio              : $copilotStudioUsers <- admin/developer tool, separate from productivity Copilot")
     # The Purview audit log's view of the same holders (PR 3), straight after the last tree line and only outside the Unread state: the builder's gate is the
@@ -2831,8 +2831,8 @@ function Export-OptimizationSummaryText {
             [void]$sb.AppendLine("  +-- $($cpAuditTxtBucket.TxtLabel.PadRight($cpAuditTxtPad)): $($cpAuditTxtBucket.Users) <- $($cpAuditTxtBucket.TxtNote)")
         }
     }
-    [void]$sb.AppendLine("  Reclaim savings                : $E$($copilotReclaimSavTag.ToString('N2'))/yr  (immediate -- no usage, no readiness)")
-    [void]$sb.AppendLine("  Watchlist (at risk)             : $copilotAtRiskTag users  (Copilot adoption to review, active in M365 workloads)")
+    [void]$sb.AppendLine("  Reclaim savings                : $E$($copilotReclaimSavTag.ToString('N2'))/yr  (immediate -- no use in the report period)")
+    [void]$sb.AppendLine("  Watchlist (at risk)             : $copilotAtRiskTag users  (Copilot adoption to review)")
     [void]$sb.AppendLine("")
     [void]$sb.AppendLine("  Power BI Pro (Premium Cap.)  : $pbiProReview <- consumers may use Free; creators/publishers still need Pro")
     [void]$sb.AppendLine("  Power BI Pro unused (activity log) : $pbiActivityUnused <- no activity recorded in the collected log (up to 27 days)")

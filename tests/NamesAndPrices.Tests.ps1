@@ -852,7 +852,7 @@ Describe 'Copilot reclaim 2026-10-12 -- 100''s COPILOT_RECLAIM stands down besid
     }
 
     It 'leaves the Savings-0 information cards untouched beside the booked removal: an active Copilot row still gets COPILOT_ACTIVE and a working mailbox still gets COPILOT_WATCHLIST' {
-        $row = [PSCustomObject]@{ 'Word Copilot Last Activity Date' = (Get-Date).ToUniversalTime().AddDays(-3).ToString('yyyy-MM-dd') }
+        $row = [PSCustomObject]@{ 'Report Refresh Date' = (Get-Date).ToString('yyyy-MM-dd'); 'Report Period' = '90'; 'Word Copilot Last Activity Date' = (Get-Date).ToUniversalTime().AddDays(-3).ToString('yyyy-MM-dd') }
         $active = Get-CpRecs -Booked 458.52 -CopilotRow $row
         $activeCards = @($active | Where-Object { $_.Tag -eq 'COPILOT_ACTIVE' })
         $activeCards.Count | Should -Be 1 -Because 'the usage trail is an information card, not a money claim'

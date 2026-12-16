@@ -4760,6 +4760,7 @@ Describe 'Get-CopilotActiveApps (Copilot Adoption tab click-fix follow-up, 2026-
 
     It 'Returns clean app names in report-column order for the apps with activity' {
         $cu = [PSCustomObject]@{
+            'Report Refresh Date' = '2025-03-22'; 'Report Period' = '90'
             'Microsoft Teams Copilot Last Activity Date' = '2025-03-20'
             'Word Copilot Last Activity Date'            = ''
             'Excel Copilot Last Activity Date'           = '2025-03-21'
@@ -4778,7 +4779,7 @@ Describe 'Get-CopilotActiveApps (Copilot Adoption tab click-fix follow-up, 2026-
         # (-replace ' Copilot Last Activity Date','') never matched
         # 'Copilot Chat Last Activity Date' because 'Copilot' sits at the START of that
         # column name, not immediately before 'Last Activity Date'.
-        $cu = [PSCustomObject]@{ 'Copilot Chat Last Activity Date' = '2025-03-22' }
+        $cu = [PSCustomObject]@{ 'Report Refresh Date' = '2025-03-22'; 'Report Period' = '90'; 'Copilot Chat Last Activity Date' = '2025-03-22' }
         $apps = Get-CopilotActiveApps -CopilotUsage $cu
         $apps | Should -Be @('Chat')
         $apps | Should -Not -Contain 'Copilot Chat Last Activity Date'
@@ -4786,6 +4787,7 @@ Describe 'Get-CopilotActiveApps (Copilot Adoption tab click-fix follow-up, 2026-
 
     It '-WithRecency returns App + DaysAgo objects in report-column order (injectable -Now)' {
         $cu = [PSCustomObject]@{
+            'Report Refresh Date' = '2026-07-15'; 'Report Period' = '90'
             'Microsoft Teams Copilot Last Activity Date' = '2026-07-12'
             'Excel Copilot Last Activity Date'           = '2026-06-01'
             'Copilot Chat Last Activity Date'            = '2026-07-15'
@@ -4799,17 +4801,15 @@ Describe 'Get-CopilotActiveApps (Copilot Adoption tab click-fix follow-up, 2026-
         $detail[2].App | Should -Be 'Chat';   $detail[2].DaysAgo | Should -Be 0
     }
 
-    It '-WithRecency returns DaysAgo $null (not a fake 0) for an unparseable activity date' {
-        $cu = [PSCustomObject]@{ 'Word Copilot Last Activity Date' = 'not-a-date' }
+    It '-WithRecency lists no app for an unparseable activity date (audit finding 31: it is no recent use)' {
+        $cu = [PSCustomObject]@{ 'Report Refresh Date' = '2026-07-15'; 'Report Period' = '90'; 'Word Copilot Last Activity Date' = 'not-a-date' }
         $now = [datetime]::new(2026, 7, 15, 0, 0, 0, [System.DateTimeKind]::Utc)
         $detail = @(Get-CopilotActiveApps -CopilotUsage $cu -WithRecency -Now $now)
-        $detail.Count | Should -Be 1
-        $detail[0].App | Should -Be 'Word'
-        $detail[0].DaysAgo | Should -BeNullOrEmpty -Because 'an unreadable date must not masquerade as "today"'
+        $detail.Count | Should -Be 0 -Because 'an unreadable date must not masquerade as "today"'
     }
 
     It '-WithRecency clamps a future-dated activity (clock skew) to 0, never negative' {
-        $cu = [PSCustomObject]@{ 'Loop Copilot Last Activity Date' = '2026-07-16' }
+        $cu = [PSCustomObject]@{ 'Report Refresh Date' = '2026-07-16'; 'Report Period' = '90'; 'Loop Copilot Last Activity Date' = '2026-07-16' }
         $now = [datetime]::new(2026, 7, 15, 0, 0, 0, [System.DateTimeKind]::Utc)
         $detail = @(Get-CopilotActiveApps -CopilotUsage $cu -WithRecency -Now $now)
         $detail[0].DaysAgo | Should -Be 0
@@ -4817,6 +4817,7 @@ Describe 'Get-CopilotActiveApps (Copilot Adoption tab click-fix follow-up, 2026-
 
     It 'Without -WithRecency the plain string[] contract is unchanged (CSV column consumers)' {
         $cu = [PSCustomObject]@{
+            'Report Refresh Date' = '2026-07-15'; 'Report Period' = '90'
             'Microsoft Teams Copilot Last Activity Date' = '2026-07-12'
             'Copilot Chat Last Activity Date'            = '2026-07-15'
         }
