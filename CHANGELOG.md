@@ -30,7 +30,31 @@ Pester test count the change was gated on. The current release is summarised in
 
 - The calling plan assessment (105) mentions the Teams swap only where 090 books it.
 
-- Not covered yet: the zero-activity (050), shared mailbox (020), frontline (080) and guest review (125) assessments and the right-sizing view can still propose a license without Teams or Phone System on an account with telephone use. Assigned telephone numbers are not read.
+- The same hold now applies to the disabled account (010), shared mailbox (020), shared mailbox on a premium license (025), never signed in (030), dormant (040), no activity (050), frontline (080), guest review (125) and room and equipment (160) assessments, and to the right-sizing view.
+
+- A held card also suggests no smaller or cheaper license.
+
+- A blocked sign-in is not read as proof that a telephone service has ended. A disabled account with a telephone license or an E5-class suite is held too where the call records are not complete.
+
+- The license of a resource account (call queue, auto attendant) or of a shared phone is held when an assessment would remove it.
+
+- A calling plan is held when calls were recorded and the account has no other telephone license.
+
+- The no-activity assessment (050) writes no card when a call was recorded and the card would say the account is unused, including the background-sync card. A move that keeps the telephone service stays, and its card names the calls.
+
+- Examples, Microsoft 365 E5 with 3 recorded calls: disabled account (010) EUR 732.48 to EUR 0; shared mailbox (020) EUR 732.48 to EUR 0; shared mailbox on a premium license (025) EUR 649.68 to EUR 0; guest review (125) EUR 690.48 to EUR 0; room (160) EUR 732.48 to EUR 0; no activity (050), EUR 628.08, now writes no card.
+
+- Microsoft 365 E3 with Teams Phone and two complete call logs without a call: dormant (040) and never signed in (030) go from EUR 580.44 to EUR 0. The right-sizing view on Microsoft 365 E5 goes from EUR 635.04 to EUR 0 where calls were recorded or the call records are not complete.
+
+- The per-user CSV and the workbook have a new last column, "Telephone Activity Evidence". Its values are "Calls recorded", "No calls recorded — complete", "Incomplete" or "Not collected". The right-sizing view reads it.
+
+- An older export without this column, or a blank cell, is never read as zero calls.
+
+- The executive summary lists disabled accounts held over their telephone service on a line of their own, not as paid waste.
+
+- Assigned telephone numbers are not read. Conference dial-ins count as calls.
+
+- A calling plan on a suite without Phone System and without a recorded call is assessed as before.
 
 - **Verified.** Tests: the test suite in CI on this change, 20,225 passed, 0 failed, 2 skipped of 20,227 across 114 containers (the run before it: 20,004 across 113). The analyzer check passed. The seat sweep against 8a1dde3 over 533,500 synthetic cases passed: 41,910 differ, 7,518 rows lower (-2,962,535.28 EUR across the synthetic cases) and 672 rows higher (+204,445.44 EUR). All 672 hold Office 365 E3 or Microsoft 365 E3 with Teams Phone: the Teams swap is held there and the move to Office 365 E1, which includes Teams, is booked instead. The sweep does not run the remediation plan, so tests/TeamsPhoneDependency.Tests.ps1 (222 tests) covers that. Not tried against a live tenant.
 
