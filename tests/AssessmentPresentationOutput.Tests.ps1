@@ -5,6 +5,16 @@ BeforeAll {
     $seats = @(Invoke-AssessmentGrid -CaseId 'gMbxCaMdo/SPE_E3+MCOEV','nonGuestEmailOnly/SPE_E3','nonGuestSharedMbxHold/SPE_E5','nonGuestDormantAdminHold/O365_BUSINESS_PREMIUM')
 }
 Describe 'Final account export' {
+    It 'defaults new audits to Reviewed and keeps an explicit Legacy rollback in both output profiles' {
+        # Exercise the shipped parameter binder without running collection or connecting to a tenant.
+        $scriptPath=Join-Path $PSScriptRoot '../Invoke-M365LOA.ps1'
+        $ast=[Management.Automation.Language.Parser]::ParseFile($scriptPath,[ref]$null,[ref]$null)
+        $bind=[scriptblock]::Create($ast.ParamBlock.Extent.Text + [Environment]::NewLine + '$AssessmentTextMode')
+        foreach ($profileName in 'Standard','Secure') {
+            (& $bind -OutputFolder $TestDrive -OutputProfile $profileName) | Should -BeExactly 'Reviewed'
+            (& $bind -OutputFolder $TestDrive -OutputProfile $profileName -AssessmentTextMode Legacy) | Should -BeExactly 'Legacy'
+        }
+    }
     It 'reports an unavailable Copilot report from the actual watchlist scenario' {
         $case=Invoke-AssessmentGrid -CaseId 'nonGuestActive/SPE_E3+Microsoft_365_Copilot' -WithoutCopilotReport
         $case.Row.'All Tags' | Should -Match COPILOT_WATCHLIST

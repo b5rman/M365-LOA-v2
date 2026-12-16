@@ -53,7 +53,7 @@ using module .\modules\Classes.psm1
 .PARAMETER VerboseLog
     Enable DEBUG-level logging for per-user/per-scenario tracing.
 .PARAMETER AssessmentTextMode
-    Reviewed appends two display columns and uses the reviewed report wording.
+    Reviewed is the default. It appends two display columns and uses the reviewed report wording.
     Legacy keeps the original 124-column CSV and report presentation.
 .PARAMETER NoHeatmap
     Skip automatic heatmap HTML generation after CSV export.
@@ -118,7 +118,7 @@ param(
     [ValidateSet('Standard','Secure')]
     [string]$OutputProfile = 'Standard',
     [ValidateSet('Legacy','Reviewed')]
-    [string]$AssessmentTextMode = 'Legacy'
+    [string]$AssessmentTextMode = 'Reviewed'
 )
 
 # PowerShell 7.7 or later only (README, Requirements). On .NET 11 a double converts to a decimal exactly, so a money figure

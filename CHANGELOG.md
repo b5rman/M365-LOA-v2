@@ -8,7 +8,7 @@ Pester test count the change was gated on. The current release is summarised in
 
 ## Unreleased
 
-- Added `-AssessmentTextMode Reviewed` for standalone and combined user summaries with supporting evidence in Excel and the dashboard. Reviewed CSV files retain all 124 existing fields and add `Assessment Summary` and `Assessment Details`. Legacy remains available for fixed-width integrations.
+- New audits default to `-AssessmentTextMode Reviewed` for standalone and combined user summaries with supporting evidence in Excel and the dashboard. Reviewed CSV files retain all 124 existing fields and add `Assessment Summary` and `Assessment Details`. Legacy remains available for fixed-width integrations.
 - Added shared wording for the remediation dashboard and Word proposal. The reports present checks before actions, distinguish alternatives from included savings and keep existing progress keys.
 - Added synthetic regression comparisons for ordered findings, original export columns, target licences and remediation plans. Run `tools/Measure-AssessmentSummaries.ps1` on a reviewed CSV to check readability without printing account text.
 

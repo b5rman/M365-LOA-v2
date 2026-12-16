@@ -225,7 +225,7 @@ asks for it, and send that password by a different channel than the package.
 | Parameter | Default | Description |
 |-----------|---------|-------------|
 | `-ReportPeriod` | D90 | Usage window: D7, D30, D90, D180 |
-| `-AssessmentTextMode` | Legacy | Select `Reviewed` for customer summaries, supporting details and revised remediation guidance. |
+| `-AssessmentTextMode` | Reviewed | Select `Legacy` to retain the original presentation and 124-column CSV. |
 | `-OutputFolder` | `<script folder>\output` | Folder for output files (created if missing) |
 | `-OutputProfile` | Standard | `Standard` or `Secure`. `Secure` writes a separate run folder with three customer deliverables, prints a concise console and needs the ImportExcel module; see [Standard and Secure output profiles](#standard-and-secure-output-profiles) |
 | `-InactiveSignInDays` | 30 | Days without sign-in before an account counts as dormant (1-365) |
@@ -245,9 +245,9 @@ asks for it, and send that password by a different channel than the package.
 | `-KeepHashedUPNs` | Off | Do not turn user-name hiding off while collecting, for a run where hidden user names are acceptable or required. With `-RestorePrivacySetting` too, nothing is unhidden and the close-out still runs |
 | `-PriorReportPath` | (none) | A previous run's main CSV, for the delta file |
 
-**Previewing the revised assessment and remediation text**
+**Assessment and remediation text**
 
-Run `./Invoke-M365LOA.ps1 -AssessmentTextMode Reviewed` with your usual audit options. Use a new output folder to keep prior deliverables intact. The setting controls both Standard and Secure reports. The audit evaluates the same rules and uses the same prices, account totals, target licences and remediation assignments in both modes.
+New audits use `Reviewed` by default. Use a new output folder to keep prior deliverables intact. The setting controls both Standard and Secure reports. The audit evaluates the same rules and uses the same prices, account totals, target licences and remediation assignments in both modes.
 
 The original CSV fields stay in their existing order, including `Assessment` and `All Tags`. Reviewed mode appends two fields after column 124, `Mailbox Hold Evidence`.
 
