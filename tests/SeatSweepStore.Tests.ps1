@@ -270,13 +270,13 @@ Describe 'SeatSweep.Ci.ps1 -- when it sweeps, and what it restates' {
         $calls[1].ContainsKey('BaselineRunPath') | Should -BeFalse
         $calls[1].WorkersPerTree | Should -Be 3
     }
-    It 'gives <State> for a verdict <Days> days old' -ForEach @(@{ Days = 6; State = 'reused' }, @{ Days = 8; State = 'not-requested' }) {
-        $store = Join-Path $TestDrive "ci-store-age-$Days"
+    It 'gives <State> for a verdict <Hours> hours old' -ForEach @(@{ Hours = 23; State = 'reused' }, @{ Hours = 25; State = 'not-requested' }) {
+        $store = Join-Path $TestDrive "ci-store-age-$Hours"
         $calls = [System.Collections.Generic.List[object]]::new()
         $null = Invoke-Ci $script:ciRepo $script:cBase $script:cHead 2 $store (New-FakeSweeper $calls)
         $meta = (Get-ChildItem (Join-Path $store 'verdicts') -Recurse -Filter meta.json).FullName
         $record = Get-Content -LiteralPath $meta -Raw | ConvertFrom-Json
-        $record.savedUtc = [datetime]::UtcNow.AddDays(-$Days).ToString('o')
+        $record.savedUtc = [datetime]::UtcNow.AddHours(-$Hours).ToString('o')
         [System.IO.File]::WriteAllText($meta, ($record | ConvertTo-Json))
         (Invoke-Ci $script:ciRepo $script:cBase $script:cDocs 1 $store (New-FakeSweeper $calls)).State | Should -Be $State
     }

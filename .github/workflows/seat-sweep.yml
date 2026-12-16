@@ -13,7 +13,7 @@ name: Seat Sweep
 # otherwise FAILS as "not swept". Once the review
 # is done, re-running that job (gh run rerun <run-id> --failed) sweeps. A push that lands while a sweep is running
 # queues behind it, so a push that changed nothing swept turns green on its own when that sweep ends. A stored PASS is
-# restated, not re-swept, for a week; to force a fresh sweep, delete the runner's tool-cache folder seat-sweep-store.
+# restated, not re-swept, for 24 hours; to force a fresh sweep, delete the runner's tool-cache folder seat-sweep-store.
 on:
   # No base-branch filter, as in pester.yml: a stacked pull request targets the branch below it, and is swept against it.
   pull_request:

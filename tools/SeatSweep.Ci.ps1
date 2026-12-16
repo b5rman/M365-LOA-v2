@@ -52,8 +52,9 @@ $utf8NoBom = [System.Text.UTF8Encoding]::new($false)
 Import-Module (Join-Path $PSScriptRoot 'SeatSweep.Store.psm1') -Force
 Import-Module (Join-Path $PSScriptRoot 'SeatSweep.Compare.psm1') -Force
 
-# A verdict is restated for a week at most: a sweep reads today's date, and a date in a rule or the catalogue can pass.
-$verdictMaxAgeDays = 7
+# A verdict is restated for 24 hours at most (owner): a sweep reads today's date, and a date in a rule or the catalogue
+# can pass, so an older result is swept again rather than repeated.
+$verdictMaxAgeDays = 1
 # Saved base results are reused only early enough that the sweep ends on the same UTC day. Some card texts print an age
 # in days, so seats evaluated after midnight would differ from yesterday's saved ones and fail an unchanged card.
 $baseReuseBeforeHourUtc = 21
