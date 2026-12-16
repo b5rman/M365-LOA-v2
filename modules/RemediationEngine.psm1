@@ -137,6 +137,53 @@ function Get-PaybackBand {
     return 'none'
 }
 
+# Join by object identity, not UPN. A row can appear in both lanes, or have no UPN.
+# Aggregate after the engine has chosen the final membership. Never serialize source rows.
+function Get-RemPresentationCounts($Members, $RowsByMember) {
+    $counts = @{ Total=0; Measured=0; OnPremises=0; Below50=0; Below2=0; Missing=0
+        Files=0; Phones=0; Priced=0; Web=0; DesktopActivation=0; AppUnknown=0
+        Multiple=0; Conflicting=0; Blocked=0; Archive=0; Admin=0; Risk=0; MailUnknown=0
+        Synchronized=0; Incoming=0 }
+    foreach ($member in $Members) {
+        $r = $RowsByMember[$member]
+        if (!$r) { continue }
+        $counts.Total++
+        $tags = $r.'All Tags' -split '\s*;\s*'
+        $gaps = $r.'Missing Data Sources' -split '\s*;\s*'
+        $size = "$($r.'Mailbox Size (MB)')".Trim()
+        if ($r.'Mailbox Location' -eq 'OnPremises') { $counts.OnPremises++ }
+        elseif ($size -match '^\d+(?:[.,]\d+)?$' -and $gaps -notcontains 'MailboxUsage' -and $r.'Mailbox Location' -ne 'None') {
+            $mb = 0d
+            if ([decimal]::TryParse($size.Replace(',','.'), [Globalization.NumberStyles]::AllowDecimalPoint,
+                    [cultureinfo]::InvariantCulture, [ref]$mb)) {
+                $counts.Measured++
+                if ($mb -lt 51200) { $counts.Below50++ }
+                if ($mb -lt 2048) { $counts.Below2++ }
+                if ($Members.Count -eq 1) { $counts.SingleSize = $mb }
+            } else { $counts.Missing++ }
+        } else { $counts.Missing++ }
+        if ($r.'Has Archive Mailbox' -in 'True','Yes' -or $r.'Archive Status' -eq 'Active') { $counts.Archive++ }
+        if ("$($r.'OneDrive File Count')" -match '^[1-9]\d*$' -and $gaps -notcontains 'OneDriveUsage') {
+            $counts.Files++
+            if ($Members.Count -eq 1) { $counts.SingleFiles = $r.'OneDrive File Count' }
+        }
+        if ("$($r.'OneDrive: Synced')" -match '^[1-9]\d*$') { $counts.Synchronized++ }
+        if ($gaps -contains 'EmailActivity' -or "$($r.'Exchange: Received')" -notmatch '^\d+$') { $counts.MailUnknown++ }
+        elseif ("$($r.'Exchange: Received')" -match '^[1-9]\d*$') { $counts.Incoming++ }
+        if ($tags -contains 'TEAMS_PHONE' -or $member.Licenses -match '\bTeams Phone\b') { $counts.Phones++ }
+        if ($tags -contains 'RISK_CA_COMPLIANCE') { $counts.Risk++ }
+        if ($tags -contains 'ADMIN_REVIEW') { $counts.Admin++ }
+        if ($member.SavingsEUR -gt 0) { $counts.Priced++ }
+        if ($gaps -contains 'M365AppPlatform' -or "$($r.'Uses Desktop Apps')" -notin 'True','False') { $counts.AppUnknown++ }
+        elseif ("$($r.'Uses Desktop Apps')" -eq 'False' -and ($r.'Web Apps Used' -or $r.'Mobile Apps Used')) { $counts.Web++ }
+        if ($r.'Activated Platforms' -match 'Windows|Mac') { $counts.DesktopActivation++ }
+        if ($r.'Remediation Ineligible Tags') { $counts.Blocked++ }
+        if ($tags -contains 'BIZ_DOWNGRADE' -and $tags -contains 'BIZ_PREMIUM_INVERSION') { $counts.Conflicting++ }
+        if (@($r.'Savings Breakdown' -split ';' | Where-Object { $_ -match '=' }).Count -gt 1) { $counts.Multiple++ }
+    }
+    if ($counts.Total -eq $Members.Count -and $counts.Total) { return $counts }
+}
+
 function Build-RemediationPlan {
     <#
     .SYNOPSIS
@@ -265,6 +312,7 @@ function Build-RemediationPlan {
     # Committed (the sellable number) and Additional, and can invent a divergence note. Keyed by
     # ordinal rather than UPN because a blank/duplicate UPN must not merge two rows' attributions.
     $savTagByRow = @{}
+    if ($IncludePresentation) { $displayRows = @{} }
     # THE STEP MUST BE SAFE TO FOLLOW (owner ruling 2026-11-22, the follow-up to PR #419). A row is filed under ONE package, its first earning tag, with its whole
     # figure. On a room or equipment account 070's duplicate card can book a standalone as covered by a suite while 160's room card books the removal of a license on
     # the same account -- the covering suite among the candidates. The duplicate package's step ('remove the standalone already included in the assigned suite') then
@@ -343,12 +391,7 @@ function Build-RemediationPlan {
             SavingsEUR = $savings
             # Detail-view enrichment (renderer's per-user modal). Property-guarded:
             # synthetic test rows and trimmed CSVs may omit these columns.
-            # Prefer the friendly-name column ('License Friendly Names') over the raw
-            # SKU part numbers ('Assigned Licenses'); fall back to the raw column when
-            # the friendly column is absent/empty (older or trimmed exports).
-            Licenses      = if ($row.PSObject.Properties['License Friendly Names'] -and "$($row.'License Friendly Names')".Trim()) { "$($row.'License Friendly Names')" }
-                            elseif ($row.PSObject.Properties['Assigned Licenses']) { "$($row.'Assigned Licenses')" }
-                            else { '' }
+            Licenses      = Format-LoaLicenseList $row.PSObject.Properties['Assigned Licenses']?.Value $row.PSObject.Properties['License Friendly Names']?.Value
             AnnualCostEUR = if ($row.PSObject.Properties['Annual License Cost (EUR)']) { ConvertTo-RemDecimal $row.'Annual License Cost (EUR)' } else { [decimal]0 }
             # Dual-key (2026-07-18): 'Assessment' is the post-rename CSV column; 'Recommendation' keeps
             # pre-rename CSVs re-runnable through the remediation post-processors.
@@ -394,6 +437,7 @@ function Build-RemediationPlan {
 
         # Optional display transport only. Rec remains the source for every engine decision.
         if ($IncludePresentation -and $row.PSObject.Properties['Assessment Details']) {
+            $displayRows[$userObj] = $row
             $userObj.AssessmentDetails = [string]$row.'Assessment Details'
             if ($row.PSObject.Properties['Assessment Summary']) {
                 $userObj.AssessmentSummary = [string]$row.'Assessment Summary'
@@ -457,6 +501,14 @@ function Build-RemediationPlan {
         # mapped savings action claimed this row (Unplanned / compliance-only), which is exactly the
         # "no attribution" answer that pass needs.
         $savTagByRow[$rowOrdinal] = @{ Tag = "$savTag"; Savings = $savings }
+
+        # Translate archived error evidence only after the raw recommendation
+        # has been used for attribution. Never edit the original CSV row.
+        if ($row.PSObject.Properties['License Errors']?.Value) {
+            foreach ($field in 'Rec','AssessmentSummary','AssessmentDetails') {
+                if ($userObj[$field]) { $userObj[$field] = Format-LoaLicenseErrorEvidence $userObj[$field] $row.'License Errors' }
+            }
+        }
 
         if ($savTag -or $compTag) {
             $rowUpn = "$($userObj.UPN)".Trim()
@@ -585,7 +637,7 @@ function Build-RemediationPlan {
             # "unassigned" lives on the modal's column header now, not every row (2026-07-13, Bruno ask)
             # A licence with seats left out says how many are unassigned in all, so the paid count is not read as every one.
             $seatText = if ($paidPool.NotCounted -gt 0) { "$avail paid of $($paidPool.Available) seat(s)" } else { "$avail seat(s)" }
-            $poolSkus.Add(@{ UPN = "$($s.'SkuPartNumber')"; Name = "$($s.'Friendly Name')"; Dept = $seatText; SavingsEUR = $skuSave })
+            $poolSkus.Add(@{ UPN = "$($s.'SkuPartNumber')"; Name = Format-LoaLicenseList $s.SkuPartNumber $s.'Friendly Name'; Dept = $seatText; SavingsEUR = $skuSave })
             # The paid renewal date: the end of a trial is no deadline for a true-down.
             if ("$($s.'Subscription Status')" -eq 'Enabled' -and $paidPool.PaidRenewal) {
                 $dt = [datetime]::MinValue
@@ -640,7 +692,7 @@ function Build-RemediationPlan {
         foreach ($s in $SkuRows) {
             $roomsPart = "$($s.'SkuPartNumber')"
             $roomsPriceByPart[$roomsPart] = ConvertTo-RemDecimal $s.'Monthly Unit Price (EUR)'
-            $roomsNameByPart[$roomsPart]  = "$($s.'Friendly Name')"
+            $roomsNameByPart[$roomsPart]  = Format-LoaLicenseList $roomsPart $s.'Friendly Name'
         }
         $roomsPriceOf = { param($part) if ($roomsPriceByPart.ContainsKey("$part")) { $roomsPriceByPart["$part"] } else { [decimal]0 } }.GetNewClosure()
         $rooms = Get-TeamsRoomsBasicOpportunity -Skus $SkuRows -PriceOf $roomsPriceOf
@@ -762,7 +814,11 @@ function Build-RemediationPlan {
         # the exception named and counted, then the review instruction. Counted over the members the package lists.
         $jointCount = @($accUsers | Where-Object { $_ -is [System.Collections.IDictionary] -and $_.Contains('JointReview') -and $_['JointReview'] }).Count
         $pkgSteps = "$($def.Steps)"
-        if ($IncludePresentation) { $displayEvidence = @{ ExchangeVerified = $exoVerified } }
+        if ($IncludePresentation) {
+            $displayEvidence = @{ ExchangeVerified = $exoVerified }
+            $counts = Get-RemPresentationCounts $accUsers $displayRows
+            if ($counts) { $displayEvidence.Counts = $counts }
+        }
         if (-not $isCompliance -and $jointCount -gt 0) {
             if ($IncludePresentation) { $displayEvidence.JointCount = $jointCount }
             $pkgSteps = if ($jointCount -ge $accUsers.Count) { $jointReviewStep }

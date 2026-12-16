@@ -556,7 +556,7 @@ Describe 'Build-RemediationPlan -- grouping and single-claimant rule' {
         $u.Licenses | Should -Be 'Microsoft 365 E3; Visio Plan 2'
     }
 
-    It 'Falls back to Assigned Licenses when the friendly-name column is empty' {
+    It 'Resolves Assigned Licenses through the catalogue when the friendly-name column is empty' {
         $row = [PSCustomObject]@{
             'User Principal Name' = 'a@c.com'; 'Display Name' = 'A'; 'Department' = 'IT'
             'All Tags' = 'DISABLED_ACCOUNT'
@@ -565,11 +565,14 @@ Describe 'Build-RemediationPlan -- grouping and single-claimant rule' {
             'Assigned Licenses' = 'SPE_E3'
             'License Friendly Names' = ''
             'Annual License Cost (EUR)' = '500'
-            'Assessment' = 'x'
+            'License Errors' = 'POWER_BI_PRO: CountViolation'
+            'Assessment' = 'License assignment failed: POWER_BI_PRO: CountViolation.'
         }
         $plan = Build-RemediationPlan -UserRows @($row) -ActionData $script:actionData -Config $script:cfg
         $u = ($plan.Phases | Where-Object Number -eq 1).Packages[0].Users[0]
-        $u.Licenses | Should -Be 'SPE_E3'
+        $u.Licenses | Should -Be 'Microsoft 365 E3'
+        $u.Rec | Should -BeExactly 'License assignment failed: Power BI Pro: CountViolation.'
+        $row.Assessment | Should -BeExactly 'License assignment failed: POWER_BI_PRO: CountViolation.'
     }
 
     It 'Defaults enrichment fields when the columns are absent (minimal fixture rows)' {
@@ -2116,6 +2119,10 @@ Describe 'Spec Lane B -- RemediationActions.json EX-07(a)/EX-14 text sweep' {
             , @('Zero email and OneDrive usage confirmed over 90 days', 'Zero email and OneDrive usage confirmed over 90 days; the mailbox is no longer required, or stays on the mailbox license the assessment names')
         )
         $holdCheckSteps = @(
+            # Product labels only. The instructions and their conditions stay pinned.
+            , @('Teams Phone (MCOEV) for Teams Shared Devices (MCOCAP)', 'Microsoft Teams Phone Standard for Microsoft Teams Shared Devices')
+            , @('do NOT apply MCOCAP', 'do not apply Microsoft Teams Shared Devices')
+            , @('Domestic and International Calling Plan (MCOPSTN2) for the Domestic Calling Plan (MCOPSTN1)', 'Domestic and International Calling Plan for the Domestic Calling Plan')
             , @('verify no litigation hold;', 'verify that no hold or retention policy applies;')
             , @('verify no litigation hold or active archive;', 'verify that no hold or retention policy applies and there is no active archive;')
             , @('Verify hold status in EXO; remove license where no hold applies', 'Verify hold and retention status; remove license where no hold or retention policy applies')

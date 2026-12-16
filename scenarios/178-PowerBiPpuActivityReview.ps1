@@ -754,6 +754,9 @@
                 $rec.Text = "$lead178$truncAbsence178$truncVerify178$groupNote178$tail178"
                 $rec.Savings = 0
             }
+            if ($tenant -and $tenant['IncludeAssessmentText']) {
+                $rec.Metadata.Presentation = @{ Complete=$complete178; WindowDays=$days178 }
+            }
             return $rec
         }
 

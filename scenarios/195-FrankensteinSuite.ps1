@@ -361,6 +361,13 @@
                     # BF-066: TEAMS_UNBUNDLING joins the same fork (see its note above) --
                     # identical treatment, identical reason.
                     $rec.Savings = if ($bpInvZeroFork) { 0 } else { $bpInvSavings }
+                    if ($tenant -and $tenant['IncludeAssessmentText']) {
+                        $rec.Metadata.Presentation = @{
+                            Included=$addonNames
+                            Separate=$(if ($uncoveredBizAddons.Count) { $uncoveredNames })
+                            Target=$bpTargetName195
+                        }
+                    }
                     # Confidence follows the same fork (cubic, PR #128). Normally this repo
                     # treats Confidence as EVIDENCE STRENGTH, not amount -- so a note that
                     # merely adds context must NOT demote. This case is different in kind: the

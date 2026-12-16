@@ -250,9 +250,9 @@ Describe 'Word money from the same run: written under <Producer>, read under <Re
     }
 
     It 'prints the headline figures rounded to whole euros' {
-        $script:doc.Runs | Should -Contain "$($script:wmEuro)123.457"
-        $script:doc.Runs | Should -Contain "$($script:wmEuro)98.765"
-        $script:doc.Runs | Should -Contain "$($script:wmEuro)4.568/yr"
+        $script:doc.Runs | Should -Contain "$($script:wmEuro)123,457"
+        $script:doc.Runs | Should -Contain "$($script:wmEuro)98,765"
+        $script:doc.Runs | Should -Contain "$($script:wmEuro)4,568/yr"
         $script:doc.Runs | Should -Not -Contain "$($script:wmEuro)123"
     }
 }
@@ -276,7 +276,7 @@ Describe 'Word money: cents and zero' -Skip:(-not $script:wmCanRender) {
         Assert-WmAmount $doc.Payload 'complianceCostAmount' 0
         $doc.Runs | Should -Contain "$($script:wmEuro)0"
         $doc.Runs | Should -Contain "$($script:wmEuro)0/yr"
-        $doc.Text | Should -Match 'Estimated Compliance Remediation Cost'
+        $doc.Text | Should -Match 'Potential Compliance Costs'
         $doc.Text | Should -Match 'No add-on license cost is booked for compliance findings in this assessment'
         $doc.Text | Should -Not -Match 'Not available'
     }
@@ -296,8 +296,8 @@ Describe 'Word money from partial and earlier inputs' -Skip:(-not $script:wmCanR
         Assert-WmAmount $doc.Payload 'optimizationPotentialAmount' 98765.43d
         Assert-WmAmount $doc.Payload 'complianceCostAmount' 4567.89d
         ($doc.Payload.optimizationPotentialExact -replace '[^\d]', '') | Should -Be '9876543'
-        $doc.Runs | Should -Contain "$($script:wmEuro)123.457"
-        $doc.Runs | Should -Contain "$($script:wmEuro)4.568/yr"
+        $doc.Runs | Should -Contain "$($script:wmEuro)123,457"
+        $doc.Runs | Should -Contain "$($script:wmEuro)4,568/yr"
     }
 
     It 'text only, written under de-CH: reads the apostrophe-grouped amounts whole' {
@@ -306,14 +306,14 @@ Describe 'Word money from partial and earlier inputs' -Skip:(-not $script:wmCanR
         $doc = Invoke-WmDoc -Folder $only.Dir -Summary $only.Txt -Culture 'de-DE'
         Assert-WmAmount $doc.Payload 'totalAnnualSpendAmount' 123456.78d
         Assert-WmAmount $doc.Payload 'optimizationPotentialAmount' 98765.43d
-        $doc.Runs | Should -Contain "$($script:wmEuro)98.765"
+        $doc.Runs | Should -Contain "$($script:wmEuro)98,765"
     }
 
     It 'earlier run with its account report: the compliance total is the sum of that report' {
         $old = Copy-WmRun -Run $script:base -Name 'wm-legacy-users' -Parts @('Heatmap', 'UserCsv') -EditText $script:dropCompliance
         $doc = Invoke-WmDoc -Folder $old.Dir -Summary $old.Txt -Culture 'en-US'
         Assert-WmAmount $doc.Payload 'complianceCostAmount' 4567.89d
-        $doc.Runs | Should -Contain "$($script:wmEuro)4.568/yr"
+        $doc.Runs | Should -Contain "$($script:wmEuro)4,568/yr"
     }
 
     It 'earlier run with only its dashboard: the figures are the dashboard''s complete amounts' {
@@ -322,7 +322,7 @@ Describe 'Word money from partial and earlier inputs' -Skip:(-not $script:wmCanR
         $doc.Payload.complianceCostAmount | Should -BeNullOrEmpty -Because 'a whole-euro dashboard figure is not an exact amount'
         ($doc.Payload.complianceCost -replace '[^\d]', '') | Should -Be '4568'
         $doc.Payload.complianceCostUnavailable | Should -BeFalse
-        $doc.Text | Should -Match '4.568/yr'
+        $doc.Text | Should -Match '4,568/yr'
         ($doc.Payload.totalAnnualSpend -replace '[^\d]', '') | Should -Be '123457'
     }
 
@@ -549,7 +549,7 @@ Describe 'Word money: a summary text written under <Producer>, read alone' -Skip
         Assert-WmAmount $script:alone.Payload 'totalAnnualSpendAmount' 1234567.89d
         Assert-WmAmount $script:alone.Payload 'optimizationPotentialAmount' 987654.32d
         Assert-WmAmount $script:alone.Payload 'complianceCostAmount' 456789.12d
-        $script:alone.Runs | Should -Contain "$($script:wmEuro)1.234.568"
+        $script:alone.Runs | Should -Contain "$($script:wmEuro)1,234,568"
     }
 
     It 'lists the dormant account in the tier table with its whole amount, and reconciles' {
@@ -568,9 +568,9 @@ Describe 'Word money: what the generator prints for a payload' -Skip:(-not $scri
             optimizationPotential = "$($script:e)2"; optimizationPotentialAmount = 98765.43d
             optimizationPotentialExact = "$($script:e)3,00"; otherSavings = "$($script:e)4,00"
         }
-        $doc.Runs | Should -Contain "$($script:e)123.457"
-        $doc.Runs | Should -Contain "$($script:e)98.765"
-        $doc.Text | Should -Match ([regex]::Escape("Unassigned pool = $($script:e)98.765,43"))
+        $doc.Runs | Should -Contain "$($script:e)123,457"
+        $doc.Runs | Should -Contain "$($script:e)98,765"
+        $doc.Text | Should -Match ([regex]::Escape("Unassigned licenses = $($script:e)98,765"))
         $doc.Runs | Should -Not -Contain "$($script:e)1"
         $doc.Runs | Should -Not -Contain "$($script:e)2"
     }
@@ -578,17 +578,17 @@ Describe 'Word money: what the generator prints for a payload' -Skip:(-not $scri
     It 'earlier payload: the box shows the headline text and the equation the exact-cents text' {
         $doc = Invoke-WmRender @{ optimizationPotential = "$($script:e)4.479"; optimizationPotentialExact = "$($script:e)4.479,20"; otherSavings = "$($script:e)4,00" }
         $doc.Runs | Should -Contain "$($script:e)4.479"
-        $doc.Text | Should -Match ([regex]::Escape("Unassigned pool = $($script:e)4.479,20"))
+        $doc.Text | Should -Match ([regex]::Escape("Unassigned licenses = $($script:e)4.479,20"))
     }
 
     It 'earlier payload without an exact figure: the equation uses the headline text' {
         $doc = Invoke-WmRender @{ optimizationPotential = "$($script:e)4.479"; otherSavings = "$($script:e)4,00" }
-        $doc.Text | Should -Match ([regex]::Escape("Unassigned pool = $($script:e)4.479"))
+        $doc.Text | Should -Match ([regex]::Escape("Unassigned licenses = $($script:e)4.479"))
     }
 
     It 'no potential at all: the equation shows a dash, never zero' {
         $doc = Invoke-WmRender @{ otherSavings = "$($script:e)4,00" }
-        $doc.Text | Should -Match ([regex]::Escape('Unassigned pool = ' + [char]0x2014))
+        $doc.Text | Should -Match ([regex]::Escape('Unassigned licenses = ' + [char]0x2014))
         $doc.Text | Should -Not -Match 'Total Annual Spend\n'
     }
 
@@ -604,6 +604,6 @@ Describe 'Word money: what the generator prints for a payload' -Skip:(-not $scri
 
     It 'shows no compliance box for a payload that says nothing about compliance' {
         $doc = Invoke-WmRender @{ totalAnnualSpendAmount = 10 }
-        $doc.Text | Should -Not -Match 'Estimated Compliance Remediation Cost'
+        $doc.Text | Should -Not -Match 'Potential Compliance Costs'
     }
 }

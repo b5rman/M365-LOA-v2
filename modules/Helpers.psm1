@@ -767,6 +767,63 @@ function Resolve-SkuFriendlyName {
     return $clean
 }
 
+# Standalone renderers can run without Initialize-SkuData. Read names only, without
+# initializing pricing, changing the audit catalogue or resetting the run logger.
+$script:reportNames = $null
+function Get-LoaReportLicenseNames {
+    if ($script:SkuData -and $script:SkuData.FriendlyNames) { return $script:SkuData.FriendlyNames }
+    if ($null -eq $script:reportNames) {
+        $script:reportNames = @{}
+        $file = Join-Path $PSScriptRoot '../data/M365SkuData.json'
+        if (Test-Path -LiteralPath $file) {
+            try {
+                $catalogue = Get-Content -LiteralPath $file -Raw -Encoding UTF8 -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop
+                foreach ($entry in $catalogue.skuFriendlyNames.PSObject.Properties) {
+                    $script:reportNames[$entry.Name] = $entry.Value
+                }
+            } catch { Write-Warning 'License names could not be loaded. Keeping the labels from the export.' }
+        }
+    }
+    return $script:reportNames
+}
+
+function Format-LoaLicenseList {
+    param([string]$Assigned, [string]$Friendly, [switch]$Errors)
+    $value = if ([string]::IsNullOrWhiteSpace($Friendly)) { $Assigned } else { $Friendly }
+    if ([string]::IsNullOrWhiteSpace($value)) { return '' }
+    $names = Get-LoaReportLicenseNames
+    # Older samples put the test stack in the name column. Only interpret a plus
+    # when the actual assignments confirm the stack. Product names can contain +.
+    if ($value.Contains('+') -and $value -eq (($Assigned -split ';\s*') -join '+')) { $value = $Assigned }
+    $labels = foreach ($part in ($value -split ';\s*')) {
+        $token = $part.Trim() -replace '[\u200B\uFEFF]', ''
+        if (!$token) { continue }
+        $suffix = ''
+        if (($Errors -and $token -match '^([^:]+)(:.*)$') -or
+            (!$Errors -and $token -match '^(.+?)(\s+\(\d+ plans? disabled\))$')) {
+            $token = $Matches[1].Trim()
+            $suffix = $Matches[2]
+        }
+        $name = $names[$token]
+        if ($name) { "$name$suffix" } else { $part.Trim() }
+    }
+    return $labels -join '; '
+}
+
+# Archived exports can repeat individual "PART: error" entries inside a longer
+# assessment. Match only evidence from that row, never arbitrary words in prose.
+function Format-LoaLicenseErrorEvidence {
+    param([string]$Text, [string]$Errors)
+    if (!$Text -or !$Errors) { return $Text }
+    foreach ($entry in ($Errors -split ';\s*')) {
+        if ($entry -match '^[^:]+:\s*\S' -and $Text.Contains($entry)) {
+            $label = Format-LoaLicenseList $entry -Errors
+            $Text = [regex]::Replace($Text, '(?<![\w.-])' + [regex]::Escape($entry) + '(?!\w)', { $label })
+        }
+    }
+    return $Text
+}
+
 function Get-SkuMonthlyPrice {
     param([string]$SkuPartNumber)
     if ($script:SkuData.MonthlyPrices.ContainsKey($SkuPartNumber)) { return [decimal]$script:SkuData.MonthlyPrices[$SkuPartNumber] }
@@ -13354,6 +13411,8 @@ Export-ModuleMember -Function @(
     'Download-GraphReport',
     'Download-GraphReportNoPeriod',
     'Resolve-SkuFriendlyName',
+    'Format-LoaLicenseList',
+    'Format-LoaLicenseErrorEvidence',
     'Get-SkuMonthlyPrice',
     'Get-CpcFamilyFloorPrice',
     'Test-CpcEnterpriseSku',

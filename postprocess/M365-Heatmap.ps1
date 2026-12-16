@@ -49,7 +49,8 @@ param(
     [string]$ReportCsv   = "",
     [string]$SummaryCsv  = "",
     [string]$HtmlOutput  = "",
-    [string]$ReportPeriod = "D90"
+    [string]$ReportPeriod = "D90",
+    [hashtable]$ReportSnapshot
 )
 
 # PowerShell 7.7 or later only (README, Requirements). On .NET 11 a double converts to a decimal exactly, so a money figure
@@ -315,6 +316,7 @@ if ($env:LOA_RUNTIME_HOST -eq 'MemoryV1') {
 } else {
     Import-Module "$repoRoot\modules\TagDisplay.psm1" -Force -DisableNameChecking
 }
+$auditDate = Get-LoaReportAuditDate -ReportCsv $ReportCsv
 $_tagDisplayMap = (Get-LoaTagDisplay).DisplayMap
 # Route gate (PR A 2026-07-24, task A3, items 19a/23): bound here, ahead of the tile-build
 # loop (its $route lookup) that consumes it, next to the existing DisplayMap binding. A second
@@ -346,6 +348,9 @@ $_tagRouteMap = (Get-LoaTagDisplay).RouteMap
 # Deliberately NOT applied to the spend/pool KPIs or the Copilot tab -- those aggregate over
 # all $rows by design (a pure row contributes 0 to both money KPIs anyway).
 $assessableRows = @($rows | Where-Object {
+    if ($ReportSnapshot -and $ReportSnapshot.ContainsKey('DisplayIds')) {
+        return $ReportSnapshot.DisplayIds.ContainsKey(([string]$_.'User Principal Name').Trim())
+    }
     $_cat = $_.'Assessment Category'
     if ($_cat -eq 'No Findings' -or $_cat -eq '' -or $_cat -eq 'Unlicensed') { return $false }
     if ($_cat -eq 'Copilot Active') {
@@ -411,7 +416,7 @@ $userData = foreach ($r in $assessableRows) {
         Primary  = $rowPrimary
         Tags     = $secondaryCats
         RawTags  = $rawTagArr
-        Licenses = $r.'License Friendly Names'
+        Licenses = Format-LoaLicenseList $r.'Assigned Licenses' $r.PSObject.Properties['License Friendly Names']?.Value
         Unlicensed = ("$($r.'Assigned Licenses')" -eq '[UNLICENSED]' -or "$($r.'Assigned Licenses')" -eq '[NOT IN DIRECTORY]')
         Rec      = $rec
         AdminPriv = if ($r.'Admin Privilege Level') { $r.'Admin Privilege Level' } else { '' }
@@ -440,6 +445,11 @@ $userData = foreach ($r in $assessableRows) {
     if ($hasAssessmentDisplay) {
         $account.AssessmentSummary = $r.'Assessment Summary'
         $account.AssessmentDetails = $r.'Assessment Details'
+    }
+    if ($r.PSObject.Properties['License Errors']?.Value) {
+        foreach ($field in 'Rec','AssessmentSummary','AssessmentDetails') {
+            if ($account[$field]) { $account[$field] = Format-LoaLicenseErrorEvidence $account[$field] $r.'License Errors' }
+        }
     }
     [pscustomobject]$account
 }
@@ -509,7 +519,7 @@ foreach ($u in $userData) {
         $skuRollup[$lic].Categories[$c] += $share
     }
 }
-$skuData = @($skuRollup.Values | Sort-Object Waste -Descending | Select-Object -First 20)
+$skuData = @($skuRollup.Values | Sort-Object -Stable -Culture en-US -CaseSensitive @{Expression='Waste'; Descending=$true},License | Select-Object -First 20)
 
 # ── Quick-win category tiles ──────────────────────────────────────────────────
 # CatKey  : regex applied to per-user 'Assessment Category' field
@@ -701,7 +711,7 @@ $_autoTileDesc = @{
     'Archive Waste'                    = 'Archive add-on redundant or unused'
     'Business Premium Review'          = 'Business Premium, security features unused'
     'Copilot Adoption'                 = 'Copilot license holder'
-    'Copilot Active'                   = 'Active Copilot user (any secondary savings shown)'
+    'Copilot Active'                   = 'Primary finding only · see adoption for all holders'
     'Copilot At Risk'                  = 'Copilot adoption to review, active in M365'
     'Defender Overlap'                 = 'Defender add-on covered by E5 suite'
     'E3 to E1 Review'                  = 'E3, web-only with small mailbox'
@@ -1127,9 +1137,9 @@ if ($_claimProblems.Count -gt 0) {
 
 # Sort: active finding tiles first (by display savings, then users), then the residual tiles by tier, zero tiles last.
 $tileData = @($tileData |
-    Sort-Object @{Expression={if ($_.users -gt 0 -or $_.savings -gt 0) { 0 } else { 1 }}},
+    Sort-Object -Stable -Culture en-US -CaseSensitive @{Expression={if ($_.users -gt 0 -or $_.savings -gt 0) { 0 } else { 1 }}},
                @{Expression='savings'; Descending=$true},
-               @{Expression='users'; Descending=$true})
+               @{Expression='users'; Descending=$true},base,tier,key,label)
 $_activeTiles = @($tileData | Where-Object { $_.users -gt 0 -or $_.savings -gt 0 })
 $_zeroTiles = @($tileData | Where-Object { -not ($_.users -gt 0 -or $_.savings -gt 0) })
 $tileData = @($_activeTiles) + @($residualTiles) + @($_zeroTiles)
@@ -1220,7 +1230,10 @@ foreach ($r in $rows) {
     if ($upn -and -not $rowsByUpn.ContainsKey($upn)) { $rowsByUpn[$upn] = $r }
 }
 
-$capUsers = @($userData | Sort-Object Savings -Descending | ForEach-Object {
+# Both account views use the same order, including ties and missing display names.
+$orderedUsers = @($userData | Sort-Object -Stable -Culture en-US -CaseSensitive @{Expression='Savings'; Descending=$true},
+    { if ($_.Name) { $_.Name } else { $_.UPN } },UPN)
+$capUsers = @($orderedUsers | ForEach-Object {
     $u = $_
     if ($rowsByUpn.ContainsKey($u.UPN)) {
         $r = $rowsByUpn[$u.UPN]
@@ -1340,18 +1353,18 @@ $_kpiPoolR    = [math]::Round($unassignedWaste, 0)
 $_kpiRoomsR   = [math]::Round($roomsSavings, 0)
 $_kpiPerUserR = [math]::Round($kpiSavingsPot, 0) - $_kpiPoolR - $_kpiRoomsR
 # Named in the tooltip only when the tenant has a Rooms amount, so every other tenant's tooltip reads as before.
-$_kpiRoomsTip = if ($roomsSavings -gt 0) { " + Teams Rooms Pro to Basic: &euro;$([string]::Format('{0:N0}', $_kpiRoomsR))" } else { '' }
+$_kpiRoomsTip = if ($roomsSavings -gt 0) { " + Teams Rooms Pro to Basic: &euro;$([string]::Format([cultureinfo]::InvariantCulture, '{0:N0}', $_kpiRoomsR))" } else { '' }
 # The Total Annual Spend tile's tooltip: per-user assigned (the assessable cost), then the two counted-not-assessed terms
 # when the tenant has them, then the pool. A tenant with neither term reads exactly as before.
-$_kpiAssignedTip = [string]::Format('{0:N0}', $kpiTotalSpend - $unassignedWaste - $spendDynamics - $spendTenantLevel)
+$_kpiAssignedTip = [string]::Format([cultureinfo]::InvariantCulture, '{0:N0}', $kpiTotalSpend - $unassignedWaste - $spendDynamics - $spendTenantLevel)
 $_kpiSpendTermsTip = ''
 if ($spendDynamics -gt 0) {
     # Counted, and partly BOOKED when a sign-in-based removal claims some of it: the headline holds that part through the user rows, so the tooltip must
     # not call the whole amount unassessed. Neither the spend KPI's value nor the savings KPI moves; only this sentence.
-    if ($spendDynamicsClaimed -gt 0) { $_kpiSpendTermsTip += " + Dynamics 365 licences (counted): &euro;$([string]::Format('{0:N0}', $spendDynamics)), of which &euro;$([string]::Format('{0:N0}', $spendDynamicsClaimed)) is booked for removal" }
-    else { $_kpiSpendTermsTip += " + Dynamics 365 licences (counted, not assessed): &euro;$([string]::Format('{0:N0}', $spendDynamics))" }
+    if ($spendDynamicsClaimed -gt 0) { $_kpiSpendTermsTip += " + Dynamics 365 licences (counted): &euro;$([string]::Format([cultureinfo]::InvariantCulture, '{0:N0}', $spendDynamics)), of which &euro;$([string]::Format([cultureinfo]::InvariantCulture, '{0:N0}', $spendDynamicsClaimed)) is booked for removal" }
+    else { $_kpiSpendTermsTip += " + Dynamics 365 licences (counted, not assessed): &euro;$([string]::Format([cultureinfo]::InvariantCulture, '{0:N0}', $spendDynamics))" }
 }
-if ($spendTenantLevel -gt 0) { $_kpiSpendTermsTip += " + Tenant-level subscriptions: &euro;$([string]::Format('{0:N0}', $spendTenantLevel))" }
+if ($spendTenantLevel -gt 0) { $_kpiSpendTermsTip += " + Tenant-level subscriptions: &euro;$([string]::Format([cultureinfo]::InvariantCulture, '{0:N0}', $spendTenantLevel))" }
 
 # ── JSON helpers ──────────────────────────────────────────────────────────────
 function To-JsonString([object]$obj) {
@@ -1372,12 +1385,12 @@ function To-JsonString([object]$obj) {
 # Select-Object emits.
 $userProjection = @{}
 if (-not $hasAssessmentDisplay) { $userProjection.ExcludeProperty = 'AssessmentSummary','AssessmentDetails' }
-$topUsers = @($userData | Sort-Object Savings -Descending |
+$topUsers = @($orderedUsers |
     Select-Object @userProjection Name, UPN, Dept, Cost, Savings, CompCost, Category, Tier, Primary, Tags, RawTags, Licenses, Unlicensed, Rec, AdminPriv, CpApps, Conf,
                   AssessmentSummary, AssessmentDetails, PbiRole, PbiEvents, PbiLast, PbiClients, PbiEntitlement)
 
 $skuJs = @($skuData | ForEach-Object {
-    $catArr = @($_.Categories.GetEnumerator() | Sort-Object Value -Descending | Select-Object -First 5 |
+    $catArr = @($_.Categories.GetEnumerator() | Sort-Object -Stable -Culture en-US -CaseSensitive @{Expression='Value'; Descending=$true},Key | Select-Object -First 5 |
         ForEach-Object { @{ cat=$_.Key; val=[math]::Round($_.Value,2) } })
     [PSCustomObject]@{
         lic   = $_.License
@@ -1399,7 +1412,7 @@ $poolSkuRows = @($summaryRows | Where-Object { $_.'Tier' -eq 'Pool' -and $_.'Cat
     }
     if ($suffix.Success -and $suffix.Groups[1].Success) { $poolRow.inAll = [int]$suffix.Groups[1].Value }
     [PSCustomObject]$poolRow
-})
+} | Sort-Object -Stable -Culture en-US -CaseSensitive @{Expression='waste'; Descending=$true},sku)
 
 # Pre-compute per-SKU: total group members and overlaps (for direct-only calculation)
 $_skuGroupTotals = @{}
@@ -1433,12 +1446,12 @@ $groupJs = @($groupRows | ForEach-Object {
         type      = $_.'Membership Type'
         members   = [int]($_.'Member Count' -replace '[^-\d]','')  # -1 = count unavailable, rendered as '?'
         direct    = [int]($_.'Also Direct' -replace '\D','')
-        skus      = $rawSku
+        skus      = Format-LoaLicenseList $rawSku
         skuSeats  = $skuSeats
         directOnly = $directOnly
         count     = [int]($_.'License Count' -replace '\D','')
     }
-} | Sort-Object { $_.members } -Descending)
+} | Sort-Object -Stable -Culture en-US -CaseSensitive @{Expression='members';Descending=$true},name,skus,type,direct)
 
 # ── Subscription lifecycle alerts from exec CSV ──────────────────────────────
 $subAlerts = @($summaryRows | Where-Object { $_.'Tier' -eq 'Sub' } | ForEach-Object {
@@ -1462,7 +1475,7 @@ $subAlerts = @($summaryRows | Where-Object { $_.'Tier' -eq 'Sub' } | ForEach-Obj
         # Renewal date as a planning cue for healthy auto-renewing subs (seat
         # reductions must land before this date) -- computed at report time;
         # $null when there is no known date (already-expired or unknown)
-        renewDate = if ($null -ne $days -and $days -ge 0) { (Get-Date).AddDays($days).ToString('dd/MM/yyyy') } else { $null }
+        renewDate = if ($null -ne $days -and $days -ge 0) { $auditDate.AddDays($days).ToString('dd/MM/yyyy') } else { $null }
     }
     # Rows with no known date are the most urgent (LockedOut/Suspended with users still
     # assigned -- access is already gone or going), so sort them ahead of any dated row.
@@ -1470,7 +1483,7 @@ $subAlerts = @($summaryRows | Where-Object { $_.'Tier' -eq 'Sub' } | ForEach-Obj
     # genuinely-expired dated row (days e.g. -5) ahead of an unknown-date row, since
     # -5 < -1 -- the group flag guarantees unknown-date rows sort first regardless of how
     # negative a real day value goes.
-} | Sort-Object { if ($null -eq $_.days) { 0 } else { 1 } }, { if ($null -eq $_.days) { 0 } else { $_.days } })
+} | Sort-Object -Stable -Culture en-US -CaseSensitive { if ($null -eq $_.days) { 0 } else { 1 } }, { if ($null -eq $_.days) { 0 } else { $_.days } },sku,status,seats,trial)
 
 # ── Department list for filter ───────────────────────────────────────────────
 $allDepts = @($userData | Where-Object { $_.Dept -and $_.Dept -ne '(No Department)' } | ForEach-Object { $_.Dept } | Sort-Object -Unique)
@@ -1665,6 +1678,7 @@ if (Test-Path "$repoRoot\data\M365SkuPricing.csv") {
         }
     }
 }
+if ($ReportSnapshot -and $ReportSnapshot['Prices']) { $copilotPrices=$ReportSnapshot.Prices }
 $copilotAnnualInvestment = 0
 foreach ($ch in $copilotHolders) {
     $licTokens = @($ch.'Assigned Licenses' -split '; ')
@@ -1696,6 +1710,10 @@ if (Test-Path "$repoRoot\data\M365SkuPricing.csv") {
             }
         }
     }
+}
+if ($ReportSnapshot -and $ReportSnapshot['Prices']) {
+    $welcomeExPrices=@{}
+    foreach ($k in $welcomeExSkus) { if ($ReportSnapshot.Prices[$k] -gt 0) { $welcomeExPrices[$k]=$ReportSnapshot.Prices[$k] } }
 }
 $welcomeExPriced = @($welcomeExSkus | Where-Object { $welcomeExPrices.ContainsKey($_) }).Count -eq $welcomeExSkus.Count
 $_welcomeIc = [System.Globalization.CultureInfo]::InvariantCulture
@@ -1876,7 +1894,7 @@ $skuInventoryJs = @($skuInvRows | ForEach-Object {
     $_avaRaw = "$($_.'Available')" -replace '[^-\d]',''
     [PSCustomObject]@{
         sku       = "$($_.'SkuPartNumber')"
-        name      = "$($_.'Friendly Name')"
+        name      = Format-LoaLicenseList $_.'SkuPartNumber' $_.'Friendly Name'
         total     = if ($_totRaw -match '\d') { [int]$_totRaw } else { 0 }
         consumed  = if ($_conRaw -match '\d') { [int]$_conRaw } else { 0 }
         available = if ($_avaRaw -match '\d') { [int]$_avaRaw } else { 0 }
@@ -1894,6 +1912,15 @@ $jsSkuInventory = To-JsonString $skuInventoryJs
 
 $jsTopUsers  = To-JsonString $topUsers
 $jsSkuData   = To-JsonString $skuJs
+if ($ReportSnapshot) {
+    $facts=$ReportSnapshot.Facts
+    if ($kpiSavingsPot -ne $facts.Potential -or $unassignedWaste -ne $facts.Pool -or
+        $kpiTotalSpend -ne $facts.Spend -or ($null -ne $facts.Compliance -and $kpiCompCost -ne $facts.Compliance)) {
+        throw 'Dashboard amounts disagree with the report snapshot.'
+    }
+    $ReportSnapshot.Tiles=@($tileData)
+    $ReportSnapshot.PoolRows=@($poolSkuRows)
+}
 $jsTileData  = To-JsonString $tileData
 $jsCapUsers  = To-JsonString $capUsers
 $jsPoolSkus  = To-JsonString $poolSkuRows
@@ -1903,7 +1930,7 @@ $jsSubAlerts = To-JsonString $subAlerts
 $jsDepts     = To-JsonString $allDepts
 $jsCopilotRoi = To-JsonString $copilotRoiData
 
-$reportDate = (Get-Item -LiteralPath $ReportCsv).LastWriteTime.ToString("MMMM yyyy")
+$reportDate = $auditDate.ToString('MMMM yyyy', [cultureinfo]::InvariantCulture)
 $genDate    = (Get-Date).ToString("dd MMM yyyy HH:mm")
 
 # ── Pre-build JS variables for HTML template ─────────────────────────────────
@@ -2065,7 +2092,7 @@ header p{margin-top:4px;color:var(--text-secondary);font-size:13px;position:rela
 .kpi .sub{font-size:11px;color:var(--text-dim);margin-top:2px}
 .kpi.alert .value{color:var(--p-pink)}
 .kpi.good .value{color:var(--p-teal)}
-.tabs{display:flex;gap:0;padding:0 32px;background:var(--navy-surface);border-bottom:1px solid var(--navy-border);position:sticky;top:0;z-index:10;box-shadow:0 2px 12px rgba(0,0,0,.3)}
+.tabs{display:flex;gap:0;overflow-x:auto;padding:0 32px;background:var(--navy-surface);border-bottom:1px solid var(--navy-border);position:sticky;top:0;z-index:10;box-shadow:0 2px 12px rgba(0,0,0,.3)}
 .tab-btn{padding:14px 24px;cursor:pointer;font-size:13px;font-weight:500;color:var(--text-dim);border:none;background:none;border-bottom:3px solid transparent;margin-bottom:-1px;transition:all .2s;font-family:'Sora',sans-serif}
 .tab-btn:hover{color:var(--text-primary)}
 .tab-btn.active{color:var(--p-teal);border-bottom-color:var(--p-teal);font-weight:600}
@@ -2191,14 +2218,7 @@ tr.clickable-row:hover td{background:rgba(61,218,215,.06)}
 .modal-box{background:var(--navy-card);border:1px solid var(--navy-border);border-radius:14px;padding:28px 32px;max-width:1800px;width:96%;max-height:92vh;overflow-y:auto;position:relative;box-shadow:0 24px 80px rgba(0,0,0,.5)}
 .modal-close{position:absolute;top:14px;right:18px;border:none;background:none;font-size:22px;cursor:pointer;color:var(--text-dim);line-height:1;padding:2px 6px;border-radius:4px}
 .modal-close:hover{background:var(--overlay-med);color:var(--text-primary)}
-.modal-field{margin-bottom:14px}
-.modal-field .mf-label{font-size:11px;text-transform:uppercase;letter-spacing:.5px;color:var(--text-dim);margin-bottom:3px;font-weight:600}
-.modal-field .mf-value{font-size:13px;color:var(--text-primary);line-height:1.5}
-.modal-rec{background:var(--navy-surface);border:1px solid var(--navy-border);border-radius:8px;padding:14px;font-size:13px;line-height:1.6;color:var(--text-secondary);white-space:pre-wrap;word-break:break-word}
-.modal-rec p{margin:0 0 12px}
-.modal-rec summary{cursor:pointer;color:var(--p-teal);font-weight:600;padding:6px 0}
-.modal-rec details[open] summary{margin-bottom:8px}
-.modal-rec details{cursor:auto}
+$(Get-LoaAssessmentStyles)
 .modal-divider{border:none;border-top:1px solid var(--navy-border);margin:16px 0}
 /* Utilities */
 .text-muted{color:var(--text-dim)}
@@ -2288,7 +2308,7 @@ tr.clickable-row:hover td{background:rgba(61,218,215,.06)}
         <ul>
           <li>Remove or downgrade unused licenses</li>
           <li>Convert mailboxes, descope from policies</li>
-          <li>Consolidate overlapping SKUs</li>
+          <li>Consolidate overlapping licenses</li>
           <li>Deprovision dormant resources</li>
         </ul>
       </div>
@@ -2342,32 +2362,33 @@ tr.clickable-row:hover td{background:rgba(61,218,215,.06)}
   <div class="kpis">
     <div class="kpi" title="All users analyzed during the audit: licensed users, shared/room mailboxes, and unlicensed accounts targeted by security policies (CA, MDO, PIM).&#10;&#10;Assessment scope includes: license optimization, Conditional Access, Defender for Office 365, PIM, DLP policy coverage, Purview compliance posture, and Copilot adoption.">
       <div class="label">Users in Scope</div>
-      <div class="value">$kpiTotalUsers</div>
+      <div class="value">$($kpiTotalUsers.ToString('N0', [cultureinfo]::InvariantCulture))</div>
       <div class="sub">licensed, mailbox, and policy-targeted accounts</div>
     </div>
     <div class="kpi alert" title="Users with at least one actionable finding. Excludes accounts with nothing to flag, whether licensed (No Findings) or unlicensed, and Copilot Active users with no additional savings or compliance cost attached (shown in the Copilot Adoption tab).">
       <div class="label">With Actionable Findings</div>
-      <div class="value">$kpiWithRec</div>
+      <div class="value">$($kpiWithRec.ToString('N0', [cultureinfo]::InvariantCulture))</div>
       <div class="sub">$([math]::Round($kpiWithRec / [math]::Max($kpiTotalUsers,1) * 100, 0))% of users</div>
     </div>
-    <div class="kpi" title="Per-user assigned: &euro;$_kpiAssignedTip$_kpiSpendTermsTip + Unassigned pool: &euro;$([string]::Format('{0:N0}', $unassignedWaste))&#10;&#10;Combined annual license cost including unassigned seats shown to be paid, based on vendor CSP pricing (yearly commitment / 12 months, ex-VAT EUR).">
+    <div class="kpi" title="Per-user assigned: &euro;$_kpiAssignedTip$_kpiSpendTermsTip + Unassigned pool: &euro;$([string]::Format([cultureinfo]::InvariantCulture, '{0:N0}', $unassignedWaste))&#10;&#10;Combined annual license cost including unassigned seats shown to be paid, based on vendor CSP pricing (yearly commitment / 12 months, ex-VAT EUR).">
       <div class="label">Total Annual Spend</div>
-      <div class="value">&euro;$([string]::Format('{0:N0}', $kpiTotalSpendWithPool))/yr</div>
+      <div class="value">&euro;$([string]::Format([cultureinfo]::InvariantCulture, '{0:N0}', $kpiTotalSpendWithPool))/yr</div>
       <div class="sub">assigned + unassigned</div>
     </div>
-    <div class="kpi good" title="Per-user savings: &euro;$([string]::Format('{0:N0}', $_kpiPerUserR)) + Unassigned licenses: &euro;$([string]::Format('{0:N0}', $_kpiPoolR))$_kpiRoomsTip&#10;&#10;Individual tiles may overlap (users can appear in multiple tiles), so tile totals do not sum to this figure.">
+    <div class="kpi good" title="Per-user savings: &euro;$([string]::Format([cultureinfo]::InvariantCulture, '{0:N0}', $_kpiPerUserR)) + Unassigned licenses: &euro;$([string]::Format([cultureinfo]::InvariantCulture, '{0:N0}', $_kpiPoolR))$_kpiRoomsTip&#10;&#10;Individual tiles may overlap (users can appear in multiple tiles), so tile totals do not sum to this figure.">
       <div class="label">Potential Annual Savings</div>
-      <div class="value">&euro;$([string]::Format('{0:N0}', $kpiSavingsPot))/yr</div>
+      <div class="value">&euro;$([string]::Format([cultureinfo]::InvariantCulture, '{0:N0}', $kpiSavingsPot))/yr</div>
       <div class="sub">$kpiSavingsPct% of annual spend</div>
     </div>
 $(if ($kpiCompCost -gt 0) {
     "    <div class=`"kpi`" title=`"Cost to close compliance gaps (CA P1, MDO P1, PIM P2) for users covered by security policies but missing the required license entitlement.&#10;&#10;This figure is not additive with savings -- see the How It Works guide for details.`">
       <div class=`"label`">Potential Compliance Costs</div>
-      <div class=`"value`" style=`"color:var(--p-peach)`">&euro;$([string]::Format('{0:N0}', $kpiCompCost))/yr</div>
-      <div class=`"sub`">across $kpiCompUsers user$(if ($kpiCompUsers -ne 1) {'s'})</div>
+      <div class=`"value`" style=`"color:var(--p-peach)`">&euro;$([string]::Format([cultureinfo]::InvariantCulture, '{0:N0}', $kpiCompCost))/yr</div>
+      <div class=`"sub`">across $($kpiCompUsers.ToString('N0', [cultureinfo]::InvariantCulture)) user$(if ($kpiCompUsers -ne 1) {'s'})</div>
     </div>"
 })
   </div>
+  $(if ($ReportSnapshot) { $ReportSnapshot.Html })
   <div class="disclaimer"><div class="disclaimer-track"><span>$disclaimer1</span><span>$disclaimer2</span><span>$disclaimer3</span><span>$disclaimer4</span><span>$disclaimer1</span><span>$disclaimer2</span><span>$disclaimer3</span><span>$disclaimer4</span></div></div>
 </header>
 
@@ -2560,6 +2581,7 @@ const TAG_DISPLAY_LABELS = $jsTagDisplayLabels;
 const TAG_ROUTE_MAP = $jsTagRouteMap;
 const TAG_NEVER_PRIMARY_WITH_PEERS = $jsNeverPrimaryTags;
 const TAG_LABEL_STYLE_MAP = $jsTagLabelStyleMap;
+$(Get-LoaAssessmentSummaryScript)
 "@
 
 $html += @'
@@ -2894,7 +2916,7 @@ function renderSubAlerts() {
   const warnRows = warnAlerts.map(renderRow).join('');
   const infoRows = infoAlerts.map(renderRow).join('');
   const headerNote = warnAlerts.length
-    ? `${warnAlerts.length} SKU(s) require attention`
+    ? `${warnAlerts.length} ${warnAlerts.length === 1 ? 'license product requires' : 'license products require'} attention`
     : 'no subscriptions require attention';
   const infoBlock = infoAlerts.length
     ? `<div style="margin-top:14px"><div style="font-size:11px;font-weight:600;color:var(--text-dim);text-transform:uppercase;letter-spacing:.05em;margin-bottom:6px">Upcoming auto-renewals (${infoAlerts.length}) -- consider planning seat reductions before these dates</div>${infoRows}</div>`
@@ -2920,6 +2942,8 @@ function renderSkuInventory() {
   // subscription (e.g. an E5 trial) can carry a real price without being billed
   // yet, so it gets its own bucket instead of inflating the paid-seat headline
   // and hypothetical annual-cost sum (cubic PR #73 review catch).
+  // Stable sorts keep tied products in the same inventory order as Excel
+  // and Word (which omits unconsumed products). Do not re-sort by alias.
   const paid = SKU_INVENTORY.filter(s => s.price > 0 && !s.trial).sort((a, b) => b.annual - a.annual);
   const trialPriced = SKU_INVENTORY.filter(s => s.price > 0 && s.trial).sort((a, b) => b.annual - a.annual);
   const free = SKU_INVENTORY.filter(s => !(s.price > 0)).sort((a, b) => b.consumed - a.consumed);
@@ -2955,7 +2979,7 @@ function renderSkuInventory() {
       ? '<td style="color:var(--text-dim)">-</td>'
       : '<td><div class="bd-track" style="min-width:90px"><div class="bd-fill" style="width:' + barW + '%;background:linear-gradient(90deg,var(--p-purple),var(--p-teal))"></div></div><div style="font-size:10px;color:var(--text-dim)">' + utilPct + '%</div></td>';
     return '<tr>'
-      + '<td style="text-align:left">' + escHtml(s.name) + '<div style="font-size:10px;color:var(--text-dim)">' + escHtml(s.sku) + '</div></td>'
+      + '<td style="text-align:left" data-sku="' + escHtml(s.sku) + '">' + escHtml(s.name) + '</td>'
       + assignedCell
       + availableCell
       + utilizationCell
@@ -3402,7 +3426,7 @@ function renderCopilotMatrix() {
     label: a.label,
     reach: apps[a.key] || 0,
     depthAvg: hasDepth ? trendAvg(trendSeriesFor(a.key).slice(-win)) : null
-  })).sort((x, y) => y.reach - x.reach);
+  })).sort((x, y) => y.reach - x.reach || (x.label||'').localeCompare(y.label||'', 'en-US') || (x.key||'').localeCompare(y.key||'', 'en-US'));
 
   let gradientDefs = '<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>'
     + '<linearGradient id="cpt-spark-fill" x1="0" y1="0" x2="0" y2="1">'
@@ -3511,7 +3535,7 @@ function showCopilotTrendModal(appKey) {
   const statLine = 'Avg <b style="color:var(--text-primary)">' + trendFmt1(avgLast) + '</b>/day over the last ' + win + 'd'
     + ' (<span style="color:' + dir.col + '">' + dir.sym + '</span> from ' + trendFmt1(avgFirst) + ' in the first ' + win + 'd)'
     + ' &bull; peak <b style="color:var(--text-primary)">' + series[peakIdx] + '</b> on ' + escHtml(data[peakIdx].Date || '')
-    + ' &bull; ' + enabled[n - 1] + ' enabled seat(s)';
+    + ' &bull; ' + enabled[n - 1] + (enabled[n - 1] === 1 ? ' enabled seat' : ' enabled seats');
 
   let legend = '<span><span style="display:inline-block;width:14px;height:3px;background:var(--p-teal);border-radius:2px;margin-right:6px;vertical-align:middle"></span>Active (7-day avg)</span>'
     + '<span><span style="display:inline-block;width:14px;height:3px;background:var(--teal-faint);border-radius:2px;margin-right:6px;vertical-align:middle"></span>Active (daily)</span>';
@@ -3636,7 +3660,7 @@ function showCopilotAppGap(appName) {
     ? ['Interactions', 'Active days', 'Hosts'].map(label => '<th style="text-align:left;padding:10px 12px;font-weight:600;color:var(--text-secondary)">Audit log: ' + label + '</th>').join('')
     : '';
   html += '<table class="lsort" style="width:100%;border-collapse:collapse;font-size:13px"><thead><tr style="background:var(--navy-surface);border-bottom:1px solid var(--navy-border)"><th style="text-align:left;padding:10px 12px;font-weight:600;color:var(--text-secondary)">Name</th><th style="text-align:left;padding:10px 12px;font-weight:600;color:var(--text-secondary)">Department</th><th style="text-align:left;padding:10px 12px;font-weight:600;color:var(--text-secondary)">Active in (usage report)</th>' + auditHead + '</tr></thead><tbody>';
-  notUsing.sort((a,b) => (a.Name||'').localeCompare(b.Name||'')).forEach(u => {
+  notUsing.sort((a,b) => (a.Name||a.UPN||'').localeCompare(b.Name||b.UPN||'', 'en-US') || (a.UPN||'').localeCompare(b.UPN||'', 'en-US')).forEach(u => {
     const activeIn = u.CpApps ? escHtml(u.CpApps).replace(/;\s*/g, ' - ') : '<span style="color:var(--text-dim)">' + (measured ? 'None' : 'not reported') + '</span>';
     const auditCells = auditOn ? copilotAuditCell(u.CpInteractions) + copilotAuditCell(u.CpDays) + copilotAuditHostsCell(u) : '';
     const hasDetail = USERS.some(x => x.UPN === u.UPN);
@@ -3897,7 +3921,7 @@ function renderDashboard() {
       : (coFired ? '<div class="dt-note">Savings from other findings on these accounts</div>' : '');
     return `<div class="dash-tile${hasData ? '' : ' dt-zero'}${isResidual ? ' dt-residual' : ''}" style="border-top-color:${accent}" onclick="clickTile(${i})">
       <span class="dt-tier-dot" style="background:transparent;font-size:12px">${sym}</span>
-      <div class="dt-label">${escHtml(t.label)}</div>
+      <div class="dt-label">${escHtml(t.base || t.label)}</div>
       <div class="dt-desc">${escHtml(t.desc)}</div>
       <div class="dt-count" style="color:${hasData ? '#3ddad7' : 'var(--text-dim)'}">${t.users}</div>
       <div class="dt-savings" style="color:${hasData ? '#3ddad7' : 'var(--text-dim)'}">${t.savings > 0
@@ -3919,7 +3943,7 @@ function renderDashboard() {
     const pct = (t.savings / maxSav * 100).toFixed(1);
     const idx = TILES.indexOf(t);
     return `<div class="bd-row" onclick="clickTile(${idx})" style="cursor:pointer">
-      <div class="bd-label">${escHtml(t.label)}</div>
+      <div class="bd-label">${escHtml(t.base || t.label)}</div>
       <div class="bd-track"><div class="bd-fill" style="width:${pct}%;background:#5b89b6"></div></div>
       <div class="bd-amt">${fmtEur(t.savings)}</div>
     </div>`;
@@ -4097,7 +4121,7 @@ function showTileModal(idx) {
     </tr>`;
   }).join('');
   document.getElementById('modal-content').innerHTML = `
-    <h2 style="font-size:17px;color:var(--p-teal);margin-bottom:16px">${escHtml(t.label)}</h2>
+    <h2 style="font-size:17px;color:var(--p-teal);margin-bottom:16px">${escHtml(t.base || t.label)}</h2>
     ${countOnlyNote}
     <table class="lsort" style="width:100%;border-collapse:collapse;font-size:13px">
       <thead>
@@ -4142,7 +4166,7 @@ function showResidualModal(idx) {
       <td style="padding:10px 12px;text-align:right;font-weight:600;color:var(--p-teal)">${fmtEur(u.Savings)}</td>
     </tr>`).join('');
   document.getElementById('modal-content').innerHTML = `
-    <h2 style="font-size:17px;color:var(--p-teal);margin-bottom:16px">${escHtml(t.label)}</h2>
+    <h2 style="font-size:17px;color:var(--p-teal);margin-bottom:16px">${escHtml(t.base || t.label)}</h2>
     <div style="margin:4px 0 12px;padding:8px 10px;background:rgba(106,106,142,.10);border-left:3px solid var(--text-dim);font-size:12px;color:var(--text-secondary)">These accounts' main finding is a review that books no savings of its own. The amounts are savings from their other findings, counted here once so the category tiles and this tile add up to the tier's total. Each account is also counted on its own review tile: an overlapping subset, never a number to add to the other tiles' counts.</div>
     <table class="lsort" style="width:100%;border-collapse:collapse;font-size:13px">
       <thead>
@@ -4346,20 +4370,18 @@ function pbiActivitySection(u) {
 }
 
 function formatAccountAssessment(u) {
-  const legacy = () => formatRec(u.Rec, u.RawTags, u.Category);
+  const legacy = () => formatRec(formatAssessmentAmounts(u.Rec || ''), u.RawTags, u.Category);
   if (typeof u.AssessmentSummary !== 'string' || typeof u.AssessmentDetails !== 'string'
       || new URLSearchParams(window.location?.search).get('demo') === '1') return legacy();
   const tags = Array.isArray(u.RawTags) ? u.RawTags : (u.RawTags ? [u.RawTags] : []);
   const parts = u.AssessmentDetails.split(' | ');
   if (parts.length !== tags.length || parts.some(p => !p.trim())) return legacy();
 
-  const cards = formatRec(u.AssessmentDetails, tags, u.Category);
+  const cards = formatRec(formatAssessmentAmounts(u.AssessmentDetails), tags, u.Category);
   const summary = u.AssessmentSummary.trim();
   if (!summary || summary.includes(' | ') || (parts.length === 1 && summary === parts[0].trim())) return cards;
   // Keep the warning in reading order. Only detail cards go through the callout formatter.
-  const lead = summary.split(/\r?\n\s*\r?\n/).map(p => '<p>' + escHtml(p) + '</p>').join('');
-  const count = tags.filter((t, i) => i === 0 || t !== 'COPILOT_ACTIVE').length;
-  return lead + '<details><summary>Supporting findings (' + count + ')</summary>' + cards + '</details>';
+  return formatSupportingFindings(summary, tags, cards);
 }
 
 function showUserDetail(u) {
@@ -4383,7 +4405,7 @@ function showUserDetail(u) {
         <div class="mf-value">${renderCatBadge(u.Category)}${renderTags(u.Tags, 99)}</div>
       </div>
       ${u.Conf ? `<div class="modal-field">
-        <div class="mf-label">Confidence</div>
+        <div class="mf-label">Primary finding confidence</div>
         <div class="mf-value">${confChip(u.Conf)}</div>
       </div><div class="modal-field"></div>` : ''}
       <div class="modal-field">
@@ -4406,10 +4428,7 @@ function showUserDetail(u) {
     </div>
     ${pbiHtml}
     <hr class="modal-divider">
-    <div class="modal-field">
-      <div class="mf-label">Assessments</div>
-      <div class="modal-rec" style="margin-top:6px">${formatAccountAssessment(u)}</div>
-    </div>`;
+    ${formatAssessmentField(formatAccountAssessment(u))}`;
   if (activeTileIdx >= 0) {
     setTimeout(function() { mb.style.cursor = 'pointer'; mb.dataset.backTile = activeTileIdx; }, 0);
   } else if (mb.dataset.backSku !== undefined) {
@@ -4544,7 +4563,7 @@ function showSkuCatModal(skuIdx, segIdx) {
       const p = poolMatch[0];
       document.getElementById('modal-content').innerHTML = `
         <h3 style="margin-bottom:4px">${escHtml(skuName)} \u2014 Unassigned Seats</h3>
-        <p style="color:var(--text-dim);margin-bottom:16px">${poolSeats(p)} unassigned seat(s) \u2022 Annual waste: ${fmtEur(p.waste)}/yr</p>
+        <p style="color:var(--text-dim);margin-bottom:16px">${poolSeats(p)} unassigned ${p.unassigned === 1 ? 'seat' : 'seats'} \u2022 Annual waste: ${fmtEur(p.waste)}/yr</p>
         <p style="font-size:13px;color:var(--text-secondary)">The paid seats counted here are in the tenant pool and not assigned to any user. Consider reducing the subscription quantity at renewal or assigning them to users who need them.</p>`;
     } else {
       document.getElementById('modal-content').innerHTML = `
@@ -4629,7 +4648,7 @@ function showSkuModal(skuIdx) {
   const mc = document.getElementById('modal-content');
   mc.innerHTML = `
     <h3 style="margin-bottom:4px">${escHtml(skuName)}</h3>
-    <p style="color:var(--text-dim);margin-bottom:16px">${matched.length} user(s) with assessments</p>
+    <p style="color:var(--text-dim);margin-bottom:16px">${matched.length} ${matched.length === 1 ? 'user' : 'users'} with assessments</p>
     <table class="lsort" style="width:100%;border-collapse:collapse">
       <thead><tr style="background:var(--navy-surface);font-size:12px;color:var(--text-secondary)">
         <th style="text-align:left;padding:8px 12px">User</th>
@@ -4842,7 +4861,7 @@ function closeWelcome() {
 
 // ── Assessment Guide ──────────────────────────────────────────────────────
 function showTileGuide() {
-  const tierLabel = {1:'Tier 1 \u2014 Quick Wins', 2:'Tier 2 \u2014 Right-Sizing', 3:'Tier 3 \u2014 Compliance & Review'};
+  const tierLabel = {1:'Immediate optimization', 2:'Right-sizing', 3:'Compliance & review'};
   const tierColor = {1:'#3ddad7', 2:'#8b7ed8', 3:'#ff9f80'};
   const tierSymbol = {1:'\u2702\uFE0F', 2:'\u2696\uFE0F', 3:'\u26A0\uFE0F'};
   const tierAction = {
@@ -4865,7 +4884,7 @@ function showTileGuide() {
     'Device Account Review':'Device-managed account holding only device-class licenses (e.g. per-device Intune, Defender for Endpoint). The device itself is enrolled (phone, tablet, kiosk, or shared device); the account authenticates via the enrolled device rather than as an interactive user. Typical path is to exclude it from CA/MDO policy scope after an administrator has reviewed its security requirements. If it stays in scope it needs a license for each kind of policy that applies: Entra ID P1 for Conditional Access (Entra ID P2 where a policy is risk-based) and, for an account with a mailbox, MDO P1 for Defender for Office 365 policies other than built-in protection. A plan that includes the same entitlement also qualifies.',
     'Guest w/ Paid Licenses':'Guests are typically covered for basic access, but paid licenses or metered charges may be required depending on their activity. Guests accessing Power Platform services must be explicitly licensed.',
     'Automation Accounts':'Sign-in log evidence (steady non-interactive traffic, a narrow application set, no device-bound sign-ins) points to an automation or service account rather than a human user -- guarded against real Teams calls, private chats, or organized meetings, which override the automation reading. Review the account purpose and consider converting to a dedicated Workload Identity; when the sign-in log itself was unavailable this run, the finding falls back to a weaker UPN-pattern or activity-based signal instead.',
-    'Dormant Admin Accounts':'Admin account has not signed in interactively beyond the inactivity threshold. Represents both unused license spend and a security exposure -- review whether removing the admin role or the license is appropriate.',
+    'Dormant Admin Accounts':'Admin account has not signed in interactively beyond the inactivity threshold. Consider continued role ownership and emergency access. A free license carries no saving.',
     'Dormant Cloud PC':'Zero connected hours in the Cloud PC connection report\'s recent window (the report is not scoped to a fixed day count). Review whether the Cloud PC assignment is still needed, or whether reassigning it to an active user makes more sense.',
     'Cloud PC Review':'Some Cloud PC connection hours were recorded, but well under ten in the report window. Consider whether downsizing to a smaller configuration in the same Cloud PC family, or reassigning the license, fits the usage pattern. Machines with no recorded hours at all appear under Dormant Cloud PC instead.',
     'Unused Add-Ons':'No activation detected for this add-on. Review whether the license is still required.',
@@ -4873,7 +4892,7 @@ function showTileGuide() {
     'Right-Sizing Opportunities':'User only uses web and mobile apps. A lighter SKU may provide the same functionality.',
     'Copilot Reclaim':'Zero Copilot activity and zero M365 workload activity detected -- the license may be worth reallocating to a more active user. When the Copilot usage report was unavailable this run, the finding demotes to Review since Copilot activity specifically could not be measured, even though workload activity was confirmed zero.',
     'Expensive Cold Storage':'License retained only for an archive or a hold or retention marker with no user activity. A lower-cost SKU may be sufficient for what has to be retained.',
-    'Background Sync Only':'Zero interactive M365 activity (no emails, chats, or files viewed) but OneDrive sync is running in the background. This usually indicates an abandoned, powered-on device. Review device status before removing the license.',
+    'Background Sync Only':'Zero interactive M365 activity (no emails, chats, or files viewed) but OneDrive sync is running in the background. Sync alone cannot establish abandonment. Consider whether a service or device still needs the account.',
     'Duplicate Coverage':'Standalone license already covered by a parent suite. The standalone may be redundant.',
     'Duplicate Review':'A potential license overlap was detected but requires manual verification to confirm whether both assignments are needed.',
     'Duplicate Assignment':'License is assigned in more than one way -- either the same SKU held both directly and via group, or a standalone SKU already covered by an assigned suite. Only one is consumed at cost, but simplifying the assignment reduces confusion when managing licenses.',
@@ -5006,11 +5025,11 @@ function showTileGuide() {
   html += '<div style="margin-bottom:24px">';
   html += '<h3 style="color:var(--text-dim);font-size:14px;margin-bottom:8px">\uD83D\uDD22 How Tiering Works</h3>';
   html += '<div style="font-size:13px;color:var(--text-secondary);line-height:1.7">';
-  html += '<p style="margin:0 0 10px">Every assessment finding is assigned to one of three tiers based on the type of action it represents:</p>';
-  html += '<p style="margin:0 0 6px"><span style="color:var(--p-teal);font-weight:600">\u2702\uFE0F Tier 1 \u2014 Quick Wins:</span> Findings where the full license cost may be reclaimable. These typically involve disabled, dormant, or inactive accounts where the license appears to serve no current purpose.</p>';
-  html += '<p style="margin:0 0 6px"><span style="color:#8b7ed8;font-weight:600">\u2696\uFE0F Tier 2 \u2014 Right-Sizing:</span> Findings where a cheaper license may provide equivalent functionality. The user is active but their usage pattern suggests a lighter SKU could meet their needs, resulting in partial savings.</p>';
-  html += '<p style="margin:0 0 10px"><span style="color:#ff9f80;font-weight:600">\u26A0\uFE0F Tier 3 \u2014 Compliance & Review:</span> Findings related to security policy compliance, licensing gaps, or informational observations. These may require additional investment rather than producing savings.</p>';
-  html += '<p style="margin:0 0 6px">Each user is assigned one <strong style="color:#ccc">primary category</strong> based on the highest-priority finding. However, a user may have multiple findings across different tiers \u2014 for example, a dormant account (Tier 1) that is also targeted by CA policies (Tier 3). All findings are visible when you click on a user, but the primary category determines which tile the user appears under first.</p>';
+  html += '<p style="margin:0 0 10px">Every assessment finding is assigned to one of three groups based on the type of action it represents:</p>';
+  html += '<p style="margin:0 0 6px"><span style="color:var(--p-teal);font-weight:600">\u2702\uFE0F Immediate optimization:</span> Findings where the full license cost may be reclaimable. These typically involve disabled, dormant, or inactive accounts where the license appears to serve no current purpose.</p>';
+  html += '<p style="margin:0 0 6px"><span style="color:#8b7ed8;font-weight:600">\u2696\uFE0F Right-sizing:</span> Findings where a cheaper license may provide equivalent functionality. The user is active but their usage pattern suggests a lighter license could meet their needs, resulting in partial savings.</p>';
+  html += '<p style="margin:0 0 10px"><span style="color:#ff9f80;font-weight:600">\u26A0\uFE0F Compliance & review:</span> Findings related to security policy compliance, licensing gaps, or informational observations. These may require additional investment rather than producing savings.</p>';
+  html += '<p style="margin:0 0 6px">Each user is assigned one <strong style="color:#ccc">primary category</strong> based on the highest-priority finding. However, a user may have multiple findings across different groups \u2014 for example, a dormant account that is also targeted by Conditional Access policies. All findings are visible when you click on a user, but the primary category determines which tile the user appears under first.</p>';
   html += '</div></div>';
   [1,2,3].forEach(tier => {
     const items = TILES.filter(t => t.tier === tier);
@@ -5025,7 +5044,7 @@ function showTileGuide() {
       // Display rows PR 2: a tile split by tier ('Dormant Accounts (Tier 2)') keeps its guide row through its base label.
       const action = actionMap[t.base || t.label] || t.desc;
       html += '<tr style="border-bottom:1px solid var(--overlay-row)">';
-      html += '<td style="padding:6px 8px;white-space:nowrap;color:var(--p-teal)">'+escHtml(t.label)+'</td>';
+      html += '<td style="padding:6px 8px;white-space:nowrap;color:var(--p-teal)">'+escHtml(t.base || t.label)+'</td>';
       html += '<td style="padding:6px 8px;color:#ccc">'+escHtml(t.desc)+'</td>';
       html += '<td style="padding:6px 8px;color:#999;font-size:12px">'+escHtml(action)+'</td>';
       html += '</tr>';
@@ -5037,8 +5056,8 @@ function showTileGuide() {
   // table and user modal use (confChip()), so the legend cannot drift from the real thing
   // the way a hand-styled swatch would. Wording matches each chip's own hover title.
   html += '<div style="margin-top:24px;padding-top:16px;border-top:1px solid var(--overlay-med)">';
-  html += '<h3 style="color:var(--text-dim);font-size:14px;margin-bottom:8px">\uD83C\uDFAF Assessment Confidence</h3>';
-  html += '<p style="color:var(--text-dim);font-size:12px;margin:0 0 10px">How firmly the evidence supports the finding. Confidence describes the strength of the evidence, not the size of the amount -- a High-confidence finding can be worth a few euros, and a Review finding can carry a large conditional figure.</p>';
+  html += '<h3 style="color:var(--text-dim);font-size:14px;margin-bottom:8px">\uD83C\uDFAF Primary finding confidence</h3>';
+  html += '<p style="color:var(--text-dim);font-size:12px;margin:0 0 10px">How firmly the evidence supports the primary category. Each additional finding has its own conditions. A rating does not approve any change. Confidence describes the strength of the evidence, not the size of the amount -- a High-confidence finding can be worth a few euros, and a Review finding can carry a large conditional figure.</p>';
   html += '<table style="width:100%;border-collapse:collapse;font-size:13px">';
   html += '<tr><td style="padding:4px 8px;width:120px"><span class="conf-chip conf-high">High</span></td><td style="padding:4px 8px;color:#999">The data needed to reach the conclusion was collected and agrees. The stated amount can be treated as the expected figure.</td></tr>';
   html += '<tr><td style="padding:4px 8px"><span class="conf-chip conf-medium">Medium</span></td><td style="padding:4px 8px;color:#999">The finding rests on a reasonable but indirect signal -- for example usage reports that cannot see every way a workload is used. Confirm the specific point named in the assessment text before acting.</td></tr>';

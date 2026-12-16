@@ -166,8 +166,8 @@ $script:templates = @{
     }
     UNASSIGNED_POOL = @{
         Title = 'Review unused licenses at renewal'
-        Lead = 'Reserve seats for onboarding and reuse available seats before buying more.'
-        Action = 'Confirm the deadline with procurement and request a reduction only for seats that will still be unused at renewal.'
+        Lead = 'Reuse available seats before buying more.'
+        Action = 'Request a reduction only for seats that will still be unused at the agreed renewal.'
         Verify = 'Check renewed quantities against the approved request.'
         Question = 'How many seats will still be needed at renewal?'
     }
@@ -579,6 +579,57 @@ $script:templates.REDUNDANT_ARCHIVE = $script:templates.ARCHIVE_WASTE
 $script:templates.BIZ_BASIC_REVIEW = $script:templates.BIZ_DOWNGRADE
 $script:templates.FRANKENSTEIN_FRONTLINE = $script:templates.FRANKENSTEIN
 
+# Exact catalogue phrases only. Never shorten an administrator's custom condition
+# or replace a missing-evidence warning with a statement of verified coverage.
+$script:checkWording = @{
+    'Annual subscriptions true down at renewal -- act before the deadline' =
+        'Ask procurement when unused seats can next be removed at renewal.'
+    'EEA unbundled SKU availability for the suite' =
+        'Confirm that the agreement offers the same suite without Teams in the EEA.'
+    'Workload activity exists -- verify the access route' =
+        'The audit recorded activity. Identify how the account accesses these services.'
+    'Resolve unmapped SKU coverage manually first' =
+        'Confirm which services the unidentified license covers.'
+    'Business-family seat headroom for the Standard SKU' =
+        'Allow for the proposed seats within the Business Standard limit.'
+    'Base SKU supports the Defender Suite (M365 E3 / Business Premium)' =
+        'Confirm that the base license supports the Defender Suite (Microsoft 365 E3 or Business Premium).'
+    'Resource account holds a non-room SKU alongside Teams Rooms' =
+        'The resource account has another license alongside Teams Rooms.'
+    'Check leave/seasonal status with HR' =
+        'Ask HR about leave or seasonal work.'
+    'Manager confirmation per user' =
+        'Ask each manager whether the account is still needed.'
+    'Adoption/training decision per user' =
+        'Choose an adoption or training plan for each account.'
+    'Confirm account is not pre-provisioned for planned onboarding' =
+        'Check whether the account is reserved for an upcoming start date.'
+    'Check Power Platform / Copilot web usage manually (invisible to reports)' =
+        'Check for Power Platform or Copilot web use outside the scope of the audit.'
+    'Identify delegates/owners' =
+        'Identify the mailbox owner and delegates.'
+    'Verify alternative Office routes (Cloud PC, Citrix)' =
+        'Check whether Office is needed through a Cloud PC or Citrix.'
+    'Confirm seats are not reserved for planned onboarding' =
+        'Set aside seats for planned onboarding.'
+    'No hold or retention marker on the mailbox (already verified by the audit)' =
+        'The audit found no hold or retention marker. Keep the license if a hold or retention requirement arises before release.'
+    'No hold or retention marker on the mailbox (already verified by the audit -- mailboxes with a hold or retention marker are reported separately in their per-user assessment and must retain the license)' =
+        'Keep licenses for mailboxes with a hold or retention marker. Their assessments identify these separately.'
+    'No license removal where the mailbox carries a hold or retention marker (already verified by the audit for accounts where Exchange Online data was collected; accounts with a hold or retention marker are demoted to Review)' =
+        'Keep the license if a hold or retention marker applies. Check any mailbox without Exchange Online evidence before release.'
+    'No license removal where the mailbox carries a hold or retention marker (already verified by the audit -- users with a hold or retention marker in this package are flagged Review-confidence in their assessment and should retain the license)' =
+        'Keep the license if a hold or retention marker applies. The audit flags these accounts for review.'
+    'No license removal or downgrade where the mailbox carries a hold or retention marker (already verified by the audit -- users with a hold or retention marker in this package are flagged Review-confidence in their assessment and should retain the license)' =
+        'Keep the current license without downgrading if a hold or retention marker applies. The audit flags these accounts for review.'
+    'No license removal where the mailbox carries a hold or retention marker (already verified by the audit -- accounts with a hold or retention marker are flagged Review-confidence in their assessment)' =
+        'Keep the license if a hold or retention marker applies. The audit flags these accounts for review.'
+    'No license removal where the mailbox carries a hold or retention marker (already verified by the audit -- admins with a hold or retention marker are flagged Review-confidence in their assessment)' =
+        'Keep the license if a hold or retention marker applies. The audit flags these accounts for review.'
+    'No hold or retention marker on the mailbox (already verified by the audit -- mailboxes with a hold or retention marker are excluded from this package)' =
+        'Keep licenses for mailboxes with a hold or retention marker. Their assessments identify these separately.'
+}
+
 function Get-LoaRemediationText {
     param(
         [Parameter(Mandatory)]$Package,
@@ -636,7 +687,167 @@ function Get-LoaRemediationText {
     if ($tags -contains 'FRANKENSTEIN_FRONTLINE') {
         $lead = 'Compare each stack with the proposed suite, including any Frontline services still needed.'
     }
-    if ($tags -contains 'DISABLED_ACCOUNT' -and $evidence.ExchangeVerified) {
+    # A legacy CSV may have no observation fields. Keep its final instructions intact.
+    # Only use counts from the exact list left after attribution and filtering.
+    $counts = $evidence.Counts
+    if ($counts -and $counts.Total -eq $Package.UserCount) {
+        $n = $counts.Total
+        $population = if ($n -eq 1) { '1 account' } else { "$n accounts" }
+        $data = @(
+            if ($counts.SingleFiles) {
+                $noun = if ($counts.SingleFiles -eq 1) { 'file' } else { 'files' }
+                "OneDrive contains $($counts.SingleFiles) $noun."
+            } elseif ($counts.Files) { "OneDrive files were found for $($counts.Files) of $population." }
+            if ($counts.Phones) { "Preserve phone service for $($counts.Phones) of $population." }
+        ) -join ' '
+        $apps = @(
+            if ($counts.Web) { "The audit recorded web or mobile use without desktop Office use for $($counts.Web) of $population." }
+            if ($counts.DesktopActivation) { "Windows or Mac activations were recorded for $($counts.DesktopActivation) of $population." }
+            if ($counts.AppUnknown) { "App usage remains unverified for $($counts.AppUnknown) of $population." }
+            if (!$counts.Web -and !$counts.DesktopActivation -and !$counts.AppUnknown) { 'No web or mobile usage pattern was established.' }
+        ) -join ' '
+        $mail = if ($n -eq 1 -and $null -ne $counts.SingleSize) {
+            "The mailbox used $($counts.SingleSize.ToString('#,##0.##',[cultureinfo]::InvariantCulture)) MB."
+        } elseif ($counts.Measured) {
+            $below = if ($tags -contains 'EXO_KIOSK') { $counts.Below2 } else { $counts.Below50 }
+            $limit = if ($tags -contains 'EXO_KIOSK') { 2 } else { 50 }
+            if ($counts.Measured -eq 1) { "Mailboxes below $limit GB: $below of 1 measured." }
+            else { "$below of $($counts.Measured) measured mailboxes were below $limit GB." }
+        }
+        if ($counts.OnPremises) { $mail += " On-premises mailboxes require separate assessment ($($counts.OnPremises))." }
+        if ($counts.Missing) { $mail += " Cloud mailbox size remains unresolved for $($counts.Missing) of $population." }
+        if ($counts.Archive) { $mail += " Preserve active archive coverage for $($counts.Archive) of $population." }
+        switch ($tags[0]) {
+            'DISABLED_ACCOUNT' {
+                $lead = "Sign-in is blocked for every account in this package. $data"
+                if (!$Package.VerificationQuestion) { $question = 'Which files, mailboxes and services need to remain available?' }
+                $checks += 'Assign an owner to preserve required content and any active phone or application service.'
+            }
+            'NEVER_SIGNED_IN' {
+                $lead = "The audit found no interactive sign-in record. Missing history alone cannot rule out planned use. $data"
+                if (!$Package.VerificationQuestion) { $question = 'Which accounts have an upcoming start date or a service dependency?' }
+            }
+            'SHARED_MAILBOX' {
+                $lead = "$mail $data Preserve delegate access and Defender protection for incoming mail."
+                if (!$question -or $question -ceq 'Is the shared mailbox under 50 GB with no archive/hold requirement?') {
+                    $question = 'Does another service or retention obligation still require the paid license?'
+                }
+                $checks = @($checks | Where-Object { $_ -cnotin 'Mailbox under 50 GB', 'No active archive in use' }) + @('Recheck the 50 GB limit, archive and hold status immediately before release. Preserve required files separately.')
+            }
+            'SHARED_MBX_CANDIDATE' {
+                $lead = "$mail $data A conversion must preserve addresses, delegates and required Defender protection."
+                if (!$Package.VerificationQuestion) { $question = 'Can delegates and connected applications work without a direct sign-in?' }
+            }
+            'DORMANT_ADMIN' {
+                $lead = "$($counts.Priced) of $n access reviews carry a savings estimate. Removing a role alone does not release a license."
+                if (!$question -or $question -ceq 'Is this admin account still needed (break-glass, emergency, service), or can the role and license be removed?') {
+                    $question = 'Which identities must remain available for administration, services or emergency access?'
+                }
+            }
+            'DORMANT' {
+                $lead = "The audit flagged older interactive sign-ins. $data Leave, seasonal work and background services may explain the gap."
+            }
+            'AUTOMATION_ACCOUNT' {
+                $lead = "Activity suggests a possible service dependency. Background access alone cannot establish automation. $data"
+                if (!$question -or $question -ceq 'What process uses this account, and can it run as a workload identity?') {
+                    $question = 'Who owns the process and which services depend on this identity?'
+                }
+            }
+            'BACKGROUND_SYNC' {
+                $lead = 'Background sync alone cannot establish that a device is no longer needed.'
+                if ($counts.Synchronized) { $lead += " OneDrive sync was recorded for $($counts.Synchronized) of $population." }
+                if ($counts.Incoming) { $lead += " Incoming mail was recorded for $($counts.Incoming) of $population." }
+                if ($counts.MailUnknown) { $lead += " Email activity is unverified for $($counts.MailUnknown) of $population." }
+                $checks = @($checks | Where-Object { $_ -cnotin 'Zero interactive activity with only background OneDrive sync (likely an abandoned, powered-on device)' }) + @('Preserve stored files and identify any service or device that still relies on the account.')
+                if (!$question -or $question -ceq 'Is the device still in use, or abandoned (only the sync client is running)?') {
+                    $question = 'Does the owner still need the device or the service behind the sync?'
+                }
+            }
+            'STALE_SIGNIN' { $lead = 'Workload activity continued despite older sign-ins. The sign-in date alone cannot establish inactivity.' }
+            'NEVER_ACTIVATED' {
+                $lead = "No desktop activation was found. $apps"
+                if (!$question -or $question -ceq 'Does this user access Office via a route outside the activation reports?') {
+                    $question = 'Which tasks still require desktop Office, including remote sessions?'
+                }
+            }
+            'BIZ_DOWNGRADE' {
+                if ($tags -notcontains 'BIZ_BASIC_REVIEW') {
+                    $lead = $apps
+                    if ($counts.Risk) { $lead += " Preserve risk-based access protection for $($counts.Risk) of $population." }
+                    $checks = @($checks | Where-Object { $_ -cnotin 'Web/mobile-only usage confirmed' }) + @('Resolve unmeasured app use and confirm required protection and access immediately before a switch.')
+                    if (!$question -or $question -ceq 'Does this user need desktop Office apps?') {
+                        $question = 'Which users still require desktop features or remote Office sessions?'
+                    }
+                }
+            }
+            'E3_TO_E1' {
+                $lead = "$mail $apps"
+                if (!$question -or $question -ceq 'Does this user need desktop Office apps?') {
+                    $question = 'Can each user work without desktop Office while retaining required mail, archive, security and SharePoint services?'
+                }
+                $checks = @($checks | Where-Object { $_ -cnotin 'Mailbox under 50 GB', 'User confirmation of no desktop need' }) + @('Resolve unknown sizes and on-premises dependencies. Recheck the 50 GB limit, archive, retention and protection before switching.')
+            }
+            'EXO_KIOSK' {
+                $lead = "$mail Exchange Kiosk depends on continued access through supported clients."
+                if (!$question -or $question -ceq 'Does this user ever use a desktop/mobile mail client?') {
+                    $question = 'Can each mailbox remain below 2 GB and use webmail without a required desktop or mobile client?'
+                }
+            }
+            'TEAMS_UNBUNDLING' {
+                $lead = 'The audit recorded no Teams activity. If the license is reassigned, the new user may still need Teams.'
+                $checks = @($checks | Where-Object { $_ -cne 'Zero Teams activity confirmed' })
+                if (!$checks.Count) { $checks = @('Confirm the agreement offers the same suite without Teams.') }
+                $actions = @('Consider switching only if the account can work without Teams.')
+                if ($counts.Admin) { $lead += " Administrator reviews also apply to $($counts.Admin) of $population." }
+                if (!$question -or $question -ceq 'Is Teams genuinely unused, or used via another account/route?') {
+                    $question = 'Does the account need Teams through another access route or for upcoming work?'
+                }
+            }
+            'COPILOT_WATCHLIST' {
+                $lead = 'Existing Copilot spending is under review. Training or reassignment produces no direct saving in this package.'
+                if (!$question -or $question -ceq 'Train this user or reassign the Copilot seat?') {
+                    $question = 'Does the user have a suitable task for Copilot?'
+                }
+            }
+            'DUPLICATE' {
+                $lead = 'The assignments overlap. Each required service must remain active through a retained license.'
+                if (!$Package.VerificationQuestion) { $question = 'Which retained license will provide each service after all approved changes?' }
+            }
+            'MDO_COMPLIANCE' {
+                $lead = 'Defender for Office 365 policies apply to incoming mail without detected Plan 1 coverage. Preserve protection while resolving the licensing gap.'
+                if (!$Package.VerificationQuestion) { $question = 'Will a planned assignment already provide the required protection?' }
+            }
+            'CA_MDO_COMBINED' {
+                $lead = 'The audit identified gaps in both Conditional Access and Defender for Office 365 licensing. Preserve sign-in and mail protection throughout the change.'
+                if (!$Package.VerificationQuestion) { $question = 'Which approved assignments will cover each service?' }
+            }
+            'RISK_CA_COMPLIANCE' {
+                $lead = 'Risk-based Conditional Access applies without detected Microsoft Entra ID P2 coverage. Keep the existing protection in place.'
+                if (!$Package.VerificationQuestion) { $question = 'Which accounts should remain in scope, and will a planned suite already provide coverage?' }
+                $checks = @($checks | Where-Object { $_ -cnotin 'Decision: license up (Entra P2) or remove risk conditions' }) + @('Obtain a separate security decision for each exception. Preserve risk conditions for everyone else.')
+                $actions = @('Provide approved P2 coverage without buying it twice. Apply only authorised exceptions.')
+                $verify = 'Verify effective entitlements and policy scope. Record exceptions and actual costs.'
+            }
+            'CA_COMPLIANCE' {
+                $lead = 'Conditional Access applies without detected Microsoft Entra ID P1 coverage. Preserve sign-in protection during review.'
+                if (!$Package.VerificationQuestion) { $question = 'Which accounts should remain in scope, and will another approved assignment provide coverage?' }
+                $checks = @($checks | Where-Object { $_ -cnotin 'Decision: license up (Entra P1) or rescope the policy' }) + @('Obtain explicit security approval for any exception before changing policy scope.')
+            }
+            'PIM_COMPLIANCE' {
+                $lead = 'The audit identified privileged access without detected licensing coverage. Keep emergency access available.'
+                if (!$Package.VerificationQuestion) { $question = 'Which eligible roles remain necessary and how will they be covered?' }
+            }
+        }
+        $lead = ($lead -replace ' {2,}',' ').Trim()
+        if ($counts.Conflicting -and $tags[0] -in 'BIZ_DOWNGRADE','BIZ_PREMIUM_INVERSION') {
+            $lead += " For $($counts.Conflicting) of $population, several Business editions are options. Choose one per account."
+        }
+        if ($Track -eq 'Savings' -and !$evidence.Pair -and !$evidence.JointCount -and $counts.Multiple) {
+            $lead += " For $($counts.Multiple) of $n, several comparisons appear in the account estimate. The package total cannot be attributed to this step alone."
+        }
+        if ($counts.Blocked) { $checks += "Separate actions remain deferred for $($counts.Blocked) of $population. Apply only the change approved for this package." }
+    }
+    if (!$counts -and $tags -contains 'DISABLED_ACCOUNT' -and $evidence.ExchangeVerified) {
         $lead = 'The audit found no hold or retention marker. Confirm the account can be retired and that this finding still applies.'
     }
     if ($evidence.ExchangeVerified -eq $false -and $tags[0] -in @(
@@ -662,6 +873,12 @@ function Get-LoaRemediationText {
         Mixed { $lead = 'Some estimates include another change. Check each account assessment before relying on the package total.' }
         Fallback { $lead = 'This estimate includes more than the Teams Phone change. Check the account assessment before relying on the full estimate.' }
     }
+    if (($counts -and $counts.Total -eq $Package.UserCount) -or $unit -eq 'license product') {
+        $checks = @(foreach ($check in $checks) {
+            if ($script:checkWording.ContainsKey($check)) { $script:checkWording[$check] }
+            else { $check }
+        })
+    }
     if ($Track -eq 'Compliance') { $verify += ' Keep any coverage costs separate from savings.' }
     [pscustomobject]@{
         Title = $template.Title
@@ -681,6 +898,13 @@ function Copy-LoaDisplayPackage {
     $copy.PSObject.Properties.Remove('DisplayEvidence')
     try {
         $text = Get-LoaRemediationText -Package $Package -Track $Track -ErrorAction Stop
+        # Both renderers reject a view whose final question or prerequisites differ
+        # from its display text. Align the display clone only, after retaining custom
+        # instructions and the engine's Exchange verification warnings.
+        if (($Package.DisplayEvidence.Counts -or $text.ScopeUnit -eq 'license product') -and $text.Status -eq 'Reviewed') {
+            $copy.VerificationQuestion = $text.Question
+            $copy.Prerequisites = $text.Checks
+        }
         $copy | Add-Member NoteProperty Display $text
     } catch {
         Write-Warning 'Package wording unavailable. Showing the original instructions.'

@@ -17,7 +17,7 @@ Describe 'Privacy close-out through the orchestrator' {
         }
         Copy-Item -LiteralPath (Join-Path $script:repo 'Invoke-M365LOA.ps1') -Destination $script:app
         Copy-Item -LiteralPath (Join-Path $script:repo 'data') -Destination $script:app -Recurse
-        foreach ($real in 'Classes.psm1', 'Connection.psm1', 'Helpers.psm1') {
+        foreach ($real in 'Classes.psm1', 'Connection.psm1', 'Helpers.psm1', 'AssessmentText.psm1') {
             Copy-Item -LiteralPath (Join-Path $script:repo "modules\$real") -Destination (Join-Path $script:app 'modules')
         }
         '{"ClientId":"app-id","TenantId":"contoso-tenant","CertificateThumbprint":"thumbprint"}' |
@@ -93,11 +93,22 @@ function Export-OptimizationSummaryText { }
 function Export-DeltaReport { }
 '@
             ExcelWriter             = 'function Export-LicenseOptimizationXlsx { }'
+            TagDisplay              = ''
+            RemediationText         = ''
+            RemediationEngine       = ''
+            ReportSnapshot          = @'
+function New-LoaLiveSnapshot { @{Public=@{Notes=@()}} }
+function Assert-LoaReportSet {
+    if ($env:LOA_STUB_FAIL -eq 'validation') { throw 'stub: unreconciled amounts' }
+    @{}
+}
+function Add-LoaReportWorkbookView {}
+'@
             SecureReports           = @'
 function New-LoaSecureOutputContext {
     param([string]$OutputFolder, [string]$ScriptRoot)
     [void](New-Item -ItemType Directory -Path $OutputFolder -Force)
-    [pscustomobject]@{ RunFolder = $OutputFolder; DeliverablesFolder = $OutputFolder; OutputFolder = $OutputFolder; Errors = [System.Collections.Generic.List[string]]::new() }
+    @{ RunFolder = $OutputFolder; DeliverablesFolder = $OutputFolder; OutputFolder = $OutputFolder; Errors = [System.Collections.Generic.List[string]]::new() }
 }
 function Invoke-LoaSecureReports {
     param($Context)
@@ -154,7 +165,14 @@ function Invoke-MgGraphRequest {
             'Microsoft.Graph.Users'                      = ''
             'Microsoft.Graph.Reports'                    = ''
             'Microsoft.Graph.Identity.DirectoryManagement' = 'function Get-MgOrganization { [pscustomobject]@{ DisplayName = ''Contoso''; VerifiedDomains = @() } }'
-            'ImportExcel'                                = ''
+            'ImportExcel'                                = @'
+function Open-ExcelPackage {
+    $package = [pscustomobject]@{}
+    $package | Add-Member ScriptMethod Save {}
+    $package | Add-Member ScriptMethod Dispose {}
+    $package
+}
+'@
         }
         foreach ($name in $stubModules.Keys) {
             [void](New-Item -ItemType Directory -Path (Join-Path $script:stubs $name) -Force)
@@ -415,6 +433,15 @@ exit 0
             $run.Threw | Should -Match 'stub: (Word assessment|customer workbook) failed'
             $run.Text | Should -Match $script:unverified
         }
+    }
+
+    It 'reports failed reconciliation after restoring privacy and disconnecting' {
+        $run = Invoke-CloseOutRun -Switches 'RestorePrivacySetting' -Concealed $true -Fail 'validation'
+        $run.ExitCode | Should -Be 1 -Because $run.Output
+        $run.Text | Should -Not -Match $script:banner
+        $run.Threw | Should -Match 'stub: unreconciled amounts'
+        $run.Log | Should -Contain 'DISCONNECT'
+        $run.Concealed | Should -BeTrue
     }
 
     Context 'a delayed read back' {

@@ -825,7 +825,7 @@ Describe 'Repo layout (R3) -- postprocess holds exactly the six post-processors'
 Describe 'Repo layout (R3) -- the post-processors reach the repository through its root, not through the working directory' {
     It '<Script>: assigns $repoRoot exactly once, as Split-Path -Parent $PSScriptRoot, before anything reads it' -ForEach @(
         @{ Script = 'M365-Heatmap.ps1'; UsesRepoRoot = $true }
-        @{ Script = 'M365-SummaryXLS.ps1'; UsesRepoRoot = $false }
+        @{ Script = 'M365-SummaryXLS.ps1'; UsesRepoRoot = $true }
         @{ Script = 'M365-AssessmentDoc.ps1'; UsesRepoRoot = $true }
         @{ Script = 'M365-RemediationPlan.ps1'; UsesRepoRoot = $true }
         @{ Script = 'M365-RemediationDoc.ps1'; UsesRepoRoot = $true }
@@ -851,7 +851,7 @@ Describe 'Repo layout (R3) -- the post-processors reach the repository through i
 
     It '<Script>: uses $PSScriptRoot <Uses> time(s), each one inside Split-Path -Parent $PSScriptRoot: the $repoRoot assignment and <InDefault> default output folder(s)' -ForEach @(
         @{ Script = 'M365-Heatmap.ps1'; Uses = 1; InDefault = 0 }
-        @{ Script = 'M365-SummaryXLS.ps1'; Uses = 0; InDefault = 0 }
+        @{ Script = 'M365-SummaryXLS.ps1'; Uses = 1; InDefault = 0 }
         @{ Script = 'M365-AssessmentDoc.ps1'; Uses = 1; InDefault = 0 }
         @{ Script = 'M365-RemediationPlan.ps1'; Uses = 2; InDefault = 1 }
         @{ Script = 'M365-RemediationDoc.ps1'; Uses = 2; InDefault = 1 }
@@ -876,10 +876,10 @@ Describe 'Repo layout (R3) -- the post-processors reach the repository through i
 
     It '<Script>: imports its repo modules (<Modules>) from $repoRoot\modules, and no other repo module' -ForEach @(
         @{ Script = 'M365-Heatmap.ps1'; Modules = 'Helpers;TagDisplay' }
-        @{ Script = 'M365-SummaryXLS.ps1'; Modules = '' }
+        @{ Script = 'M365-SummaryXLS.ps1'; Modules = 'TagDisplay' }
         @{ Script = 'M365-AssessmentDoc.ps1'; Modules = 'DocxFinalize;Helpers' }
         @{ Script = 'M365-RemediationPlan.ps1'; Modules = 'Helpers;RemediationEngine;RemediationText;TagDisplay' }
-        @{ Script = 'M365-RemediationDoc.ps1'; Modules = 'DocxFinalize;Helpers;RemediationEngine;RemediationText' }
+        @{ Script = 'M365-RemediationDoc.ps1'; Modules = 'DocxFinalize;Helpers;RemediationEngine;RemediationText;TagDisplay' }
         @{ Script = 'M365-MakeXLS.ps1'; Modules = 'ExcelWriter;Helpers' }
     ) {
         $ast = Get-PostprocessAst $Script

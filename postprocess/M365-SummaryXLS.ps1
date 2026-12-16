@@ -34,7 +34,8 @@
 param(
     [Parameter(Mandatory)]
     [string]$OutputFolder,
-    [string]$SourceXlsx
+    [string]$SourceXlsx,
+    [hashtable]$ReportSnapshot
 )
 
 # PowerShell 7.7 or later only (README, Requirements). On .NET 11 a double converts to a decimal exactly, so a money figure
@@ -438,33 +439,279 @@ $tierCellColors = @{
 
 # Keep in sync with the standalone workbook pass. EPPlus AutoSize measures widths
 # before wrapping and cannot fit multiline rows. Leave room for word wrapping.
-function Set-LoaAssessmentLayout {
-    param([OfficeOpenXml.ExcelWorksheet]$Worksheet)
-    $widths = @{ 'Assessment Summary' = 55; 'Assessment Details' = 85 }
-    $columns = @{}
-    for ($c = 1; $c -le $Worksheet.Dimension.End.Column; $c++) {
-        $header = $Worksheet.Cells[1, $c].Text
-        if ($widths.ContainsKey($header)) { $columns[$c] = $widths[$header] }
+# Customer presentation runs after filtering and tab reconstruction. Keep original
+# headers and machine tags available to all preceding readers.
+function Format-LoaOfficeText {
+    param([string]$Text)
+    $Text = $Text -replace '\bSKUs\b','licenses' -replace '\bSKU\(s\)','licenses' -replace '\bSKU\b','license' -replace ' -- ',' — '
+    $Text -creplace '€(\d{1,3}(?:[.,\u00a0\u202f]\d{3})+|\d+)[.,](\d{2})(?!\d|[.,]\d)', {
+        $m = $_
+        if ($Text.Substring($m.Index+$m.Length) -match '^\s*(?:/\s*mo|(?:per|a|each) month|monthly)' -or
+            $Text.Substring(0,$m.Index) -match '\bmonthly (?:cost|price|rate)(?: is|:)?\s*$') { return $m.Value }
+        $amount = [decimal](($m.Groups[1].Value -replace '\D','') + '.' + $m.Groups[2].Value)
+        '€' + [math]::Round($amount,0,[MidpointRounding]::AwayFromZero).ToString('N0',[cultureinfo]::InvariantCulture)
     }
-    if ($columns.Count -ne 2) { return }
-    $last = $Worksheet.Dimension.End.Row
-    if ($last -lt 2) { return }
-    foreach ($c in $columns.Keys) {
-        $Worksheet.Column($c).Width = $columns[$c]
-        $style = $Worksheet.Cells[2, $c, $last, $c].Style
-        $style.WrapText = $true
-        $style.VerticalAlignment = 'Top'
-    }
-    for ($r = 2; $r -le $last; $r++) {
-        $lines = 1
-        foreach ($c in $columns.Keys) {
-            $count = 0
-            foreach ($line in ($Worksheet.Cells[$r, $c].Text -split "\n")) {
-                $count += [math]::Max(1.0, [math]::Ceiling($line.Length / ($columns[$c] * 0.8d)))
+}
+
+function Format-LoaOfficeSummary {
+    param([string]$Text)
+    $paragraphs = foreach ($paragraph in ((Format-LoaOfficeText $Text) -split '\r?\n\s*\r?\n')) {
+        $parts = @($paragraph.Trim() -csplit '(?<=[.!?])\s+(?=[A-Z0-9])')
+        $parts[0]
+        if ($parts.Count -gt 1) {
+            $notes = [Collections.Generic.List[string]]::new()
+            foreach ($part in $parts[1..($parts.Count-1)]) {
+                if ($part -match '^(?:The (?:€|conditional annual|annual)|Potential annual savings|Estimated annual)') {
+                    if ($notes.Count) { ($notes -join "`n"); $notes.Clear() }
+                    $part
+                } else { $notes.Add("• $part") }
             }
-            $lines = [math]::Max($lines, $count)
+            if ($notes.Count) { $notes -join "`n" }
         }
-        $Worksheet.Row($r).Height = [math]::Min(409.0, 4 + 16 * $lines)
+    }
+    $paragraphs -join "`n`n"
+}
+
+function Set-LoaCustomerHeaders {
+    param($Sheet,$Column,[string]$Title)
+    $Sheet.Cells[1,$Column].Value = $Title
+    foreach ($table in $Sheet.Tables) {
+        if ($table.Address.Start.Row -eq 1 -and $Column -ge $table.Address.Start.Column -and $Column -le $table.Address.End.Column) {
+            $table.Columns[$Column-$table.Address.Start.Column].Name = $Title
+        }
+    }
+}
+
+function Set-LoaCustomerView {
+    param($Sheet,$Labels,$Overflow)
+    $headers = @{}
+    $names = @{
+        'Assessment Summary'='Assessment'; 'Assessment Details'='Supporting Findings'
+        'Primary finding confidence'='Assessment Confidence'
+        'Estimated Annual Savings (EUR)'='Potential Annual Savings (€)'
+        'Estimated Compliance Cost (EUR)'='Potential Annual Compliance Cost (€)'
+        'SkuFriendlyName'='License'; 'Friendly Name'='License'
+    }
+    $end = $Sheet.Dimension.End.Row
+    for ($c=1; $c -le $Sheet.Dimension.End.Column; $c++) {
+        $head = $Sheet.Cells[1,$c].Text
+        $headers[$head]=$c
+        if ($head -eq 'Next Lifecycle Date' -and $Sheet.Name -eq 'SKU Inventory') {
+            $Sheet.Column($c).Width=26
+            for ($n=2; $n -le $end; $n++) {
+                $date=[datetime]::MinValue
+                $cell=$Sheet.Cells[$n,$c]
+                if ([datetime]::TryParseExact($cell.Text,[string[]]@('dd/MM/yyyy','yyyy-MM-dd'),[cultureinfo]::InvariantCulture,[Globalization.DateTimeStyles]::None,[ref]$date)) {
+                    $cell.Value=$date
+                    $cell.Style.Numberformat.Format='[$-809]dd mmm yyyy'
+                }
+            }
+        }
+        if ($head -in 'All Tags','Assessment Tier','SkuId','SkuPartNumber') { $Sheet.Column($c).Hidden=$true }
+        if ($head -match ' \(EUR\)$') {
+            $limit = if ($Sheet.Name -eq 'Assessments' -and $Sheet.Tables.Count) { $Sheet.Tables[0].Address.End.Row } else { $end }
+            $format = if ($head -match 'Monthly|Unit Price') { '€#,##0.00' } else { '€#,##0' }
+            $Sheet.Cells[1,$c,$limit,$c].Style.Numberformat.Format=$format
+        }
+        if ($names.ContainsKey($head)) {
+            Set-LoaCustomerHeaders $Sheet $c $names[$head]
+            $Sheet.Column($c).Width=[math]::Max($Sheet.Column($c).Width, $names[$head].Length+6)
+        }
+    }
+    if ($headers['Assessment Category'] -and $headers['All Tags']) {
+        $null = $Sheet.Cells[1,$headers['Assessment Category']].AddComment('Accounts can appear on several tabs. Use Assessments for consolidated totals.', 'EASI')
+    }
+    # Auto-sizing on an unusually long license list can consume several screens.
+    for ($c=1; $c -le $Sheet.Dimension.End.Column; $c++) {
+        if ($Sheet.Column($c).Width -gt 48) { $Sheet.Column($c).Width=48 }
+    }
+    if ($end -lt 2) { return }
+    if (!$headers['Assessment Summary'] -or !$headers['Assessment Details']) {
+        # Older and Legacy exports have only one assessment column.
+        foreach ($field in 'Assessment','Recommendation') {
+            if (!$headers[$field]) { continue }
+            $column=$headers[$field]
+            $Sheet.Cells[2,$column,$end,$column].Style.WrapText=$false
+            for ($r=2; $r -le $end; $r++) { $Sheet.Row($r).Height=18 }
+            break
+        }
+        return
+    }
+    $sumCol=$headers['Assessment Summary']; $detailCol=$headers['Assessment Details']
+    $Sheet.Column($sumCol).Width=54
+    $Sheet.Column($detailCol).Width=36
+    $Sheet.Cells[2,$sumCol,$end,$detailCol].Style.WrapText=$false
+    if ($headers['Primary finding confidence']) {
+        $null=$Sheet.Cells[1,$headers['Primary finding confidence']].AddComment('Confidence applies to the primary finding.', 'EASI')
+    }
+    for ($r=2; $r -le $end; $r++) {
+        $summary = $Sheet.Cells[$r,$sumCol]
+        $detail = $Sheet.Cells[$r,$detailCol]
+        if ($summary.Value) { $summary.Value=Format-LoaOfficeSummary $summary.Value }
+        if ($detail.Value) {
+            $findings = @(($detail.Value -split '\r?\n\r?\n') | ForEach-Object { Format-LoaOfficeText $_ })
+            if ($findings.Count -gt 1 -and $headers['All Tags']) {
+                $tags = $Sheet.Cells[$r,$headers['All Tags']].Text -split '\s*;\s*'
+                if ($tags.Count -eq $findings.Count) {
+                    for ($i=0; $i -lt $tags.Count; $i++) {
+                        $label=$Labels[$tags[$i]]
+                        if ($label) { $findings[$i]="$label`n$($findings[$i])" }
+                    }
+                }
+            }
+            $detail.Value=$findings -join "`n`n"
+        }
+        if (!$summary.Value -and $detail.Text -eq 'No Findings - active user with matching license profile.') {
+            $summary.Value='No license issues identified.'
+            $detail.Value=$null
+        }
+        # One account per line. Keep each complete narrative once, with the
+        # same destination from the main tab and every category tab.
+        foreach ($cell in $summary,$detail) {
+            $isSummary=$cell.Start.Column -eq $sumCol
+            $limit=if ($isSummary) {43} else {28}
+            if (!$cell.Value -or ($cell.Text.Length -le $limit -and $cell.Text -notmatch '[\r\n]')) { continue }
+            $upn=$Sheet.Cells[$r,$headers['User Principal Name']].Text
+            $kind=if ($isSummary) { 'Assessment' } else { 'Supporting Findings' }
+            $key="$upn|$kind"
+            if (!$Overflow.Index.ContainsKey($key)) {
+                $Overflow.Index[$key]=$Overflow.Rows.Count+2
+                foreach ($line in ($cell.Text -split "`n")) {
+                    foreach ($chunk in [regex]::Matches($line,'.{1,100}(?:\s|$)|.{1,100}')) {
+                        $Overflow.Rows.Add(@($upn,$kind,$chunk.Value))
+                    }
+                }
+            }
+            $first=$Overflow.Index[$key]
+            $preview=if ($isSummary) {
+                $lead=($cell.Text -split "`n")[0]
+                if ($lead.Length -gt 39) { ($lead.Substring(0,39) -replace '\s+\S*$','')+'…' } else { $lead }
+            } else { 'View supporting findings' }
+            $cell.Value="$preview ↗"
+            $cell.Hyperlink=[OfficeOpenXml.ExcelHyperLink]::new("'Full Findings'!A$first",$cell.Value)
+            $cell.Style.Font.UnderLine=$true
+        }
+        $Sheet.Row($r).Height=18
+    }
+}
+
+function Add-LoaFullFindings {
+    param($Workbook,$Rows)
+    if (!$Rows.Count) { return }
+    $ws=$Workbook.Worksheets.Add('Full Findings')
+    $ws.View.FreezePanes(2,1)
+    $ws.Column(1).Width=42; $ws.Column(2).Width=26; $ws.Column(3).Width=68
+    $r=1
+    foreach ($values in (@(,@('Account','Section','Full text')) + $Rows.ToArray())) {
+        for ($c=1; $c -le 3; $c++) { $ws.Cells[$r,$c].Value=$values[$c-1] }
+        if ($r -gt 1) { $ws.Row($r).Height=3+16*[math]::Ceiling($values[2].Length/46) }
+        $r++
+    }
+    $range=$ws.Cells[1,1,($r-1),3]
+    $range.Style.WrapText=$true
+    $range.Style.VerticalAlignment='Top'
+    $ws.Tables.Add($range,'FullFindings').TableStyle='Medium6'
+}
+
+function Set-LoaSavingsView {
+    param($Sheet,$Accounts,$Source)
+    if (!$Accounts -or !$Accounts.Dimension -or $Sheet.Cells[1,3].Text -ne 'Estimated Annual Savings (EUR)') { return }
+    $fields=@{}
+    for ($c=1; $c -le $Accounts.Dimension.End.Column; $c++) { $fields[$Accounts.Cells[1,$c].Text]=$c }
+    $saving=$fields['Estimated Annual Savings (EUR)']; $cost=$fields['Estimated Compliance Cost (EUR)']
+    if (!$saving) { return }
+    [decimal]$assigned=0; [decimal]$coverage=0
+    for ($r=2; $r -le $Accounts.Dimension.End.Row; $r++) {
+        $assigned+=ConvertTo-LoaDecimal $Accounts.Cells[$r,$saving].Value
+        if ($cost) { $coverage+=ConvertTo-LoaDecimal $Accounts.Cells[$r,$cost].Value }
+    }
+    $tiles=@()
+    if ([IO.Path]::GetFileName($Source) -match '^M365_LicenseOptimization_(\d{8}_\d{6})\.xlsx$') {
+        $path=Join-Path (Split-Path $Source) "M365_OptimizationHeatmap_$($Matches[1]).html"
+        if ((Test-Path -LiteralPath $path) -and (Get-Content -Raw -LiteralPath $path) -match 'const TILES\s*=\s*(\[.*\]);') {
+            $data=@($Matches[1] | ConvertFrom-Json)
+            if ($data.Count -and $data[0].PSObject.Properties['savingsExact']) { $tiles=$data }
+        }
+    }
+    if ($ReportSnapshot -and $ReportSnapshot.Tiles.Count) { $tiles=$ReportSnapshot.Tiles }
+    $rows=[Collections.Generic.List[object]]::new()
+    $totals=[ordered]@{'Savings on assigned licenses'=$assigned}
+    [decimal]$shown=0
+    if ($tiles.Count) {
+        # Read the same exact amounts as Word. A count-only tile never claims
+        # secondary savings. Tenant products stay out of the account chart.
+        foreach ($tile in $tiles) {
+            $amount=(ConvertTo-LoaDecimal $tile.savingsExact)+(ConvertTo-LoaDecimal $tile.complianceSavings)
+            if ($tile.kind -eq 'tenant') { $totals[$tile.base]=$amount; continue }
+            if ($tile.countOnly) { $amount=$null }
+            if (!$tile.users -and !$amount) { continue }
+            $rows.Add(@($tile.base,$tile.users,$amount))
+            $shown+=$amount
+        }
+        if ($shown -ne $assigned) { throw 'Heatmap categories do not reconcile with account savings. Check the paired reports.' }
+    } else {
+        for ($r=2; $r -le $Sheet.Dimension.End.Row; $r++) {
+            $amount=$Sheet.Cells[$r,3].Value
+            $rows.Add(@($Sheet.Cells[$r,1].Text,$Sheet.Cells[$r,2].Value,$amount))
+            $shown+=ConvertTo-LoaDecimal $amount
+        }
+        if ($assigned -gt $shown) { $rows.Add(@('Savings from other findings on review-only accounts',$null,($assigned-$shown))) }
+        if ($shown -gt $assigned) { throw 'Category totals exceed the account savings in the source workbook.' }
+    }
+    if (!$rows.Count) { return }
+    $oldEnd=$Sheet.Dimension.End.Row
+    if ($Sheet.Tables.Count -and $oldEnd -gt 1) {
+        $oldEnd=$Sheet.Tables[0].Address.End.Row
+        if ($oldEnd -lt $rows.Count+1) { $Sheet.InsertRow($oldEnd,($rows.Count+1-$oldEnd)) }
+        if ($oldEnd -gt $rows.Count+1) { $Sheet.DeleteRow(($rows.Count+2),($oldEnd-$rows.Count-1)) }
+    }
+    $Sheet.Cells[2,1,$Sheet.Dimension.End.Row,3].Clear()
+    $r=2
+    # Exact savings stay primary. Within a tie retain the paired heatmap's
+    # order, including split and residual rows. Rebuild the same tie keys
+    # from the account pivot if no heatmap was requested.
+    $ranked = @(if ($tiles.Count) {
+        # Only the sort key treats a count-only blank like a zero-value tile.
+        # The value written to the worksheet must remain blank.
+        $rows | Sort-Object -Stable { [decimal]$_[2] } -Descending
+    } else {
+        $rows | Sort-Object -Stable -Culture en-US -CaseSensitive @{Expression={ [decimal]$_[2] };Descending=$true},
+            @{Expression={ [int]$_[1] };Descending=$true},{ $_[0] }
+    })
+    foreach ($row in $ranked) {
+        for ($c=1; $c -le 3; $c++) { $Sheet.Cells[$r,$c].Value=$row[$c-1] }
+        $r++
+    }
+    Set-LoaCustomerHeaders $Sheet 2 'Accounts'
+    if (!$Sheet.Tables.Count) { $Sheet.Tables.Add($Sheet.Cells[1,1,($r-1),3],'RecSummary').TableStyle='Medium6' }
+    $Sheet.Column(1).Width=62; $Sheet.Column(2).Width=16; $Sheet.Column(3).Width=34
+    $r+=2
+    $Sheet.Cells[$r,1].Value='Annual amounts at full precision'
+    $Sheet.Cells[$r,1].Style.Font.Bold=$true
+    [decimal]$total=0
+    foreach ($value in $totals.Values) { $total+=$value }
+    if ($ReportSnapshot -and !$tiles.Count) {
+        $totals['Unassigned Licenses']=$ReportSnapshot.Facts.Pool
+        $total=$ReportSnapshot.Facts.Potential
+        $tenant=$total-$assigned-$ReportSnapshot.Facts.Pool
+        if ($tenant) { $totals['Tenant right-sizing']=$tenant }
+    }
+    if ($ReportSnapshot -and $total -ne $ReportSnapshot.Facts.Potential) { throw 'Customer workbook and snapshot disagree.' }
+    if ($tiles.Count -or $ReportSnapshot) { $totals['Potential Annual Savings']=$total }
+    if ($cost) { $totals['Potential Compliance Costs']=$coverage }
+    foreach ($entry in $totals.GetEnumerator()) {
+        $r++
+        $Sheet.Cells[$r,1].Value=$entry.Key
+        $Sheet.Cells[$r,3].Value=$entry.Value
+        $Sheet.Cells[$r,3].Style.Numberformat.Format='€#,##0.00'
+    }
+    $r+=2
+    foreach ($note in @('Accounts can appear in several categories. Each saving counts once.',
+        'On review or compliance rows, savings come from other findings on the same accounts.',
+        'Compliance costs are separate. Annual estimates above are rounded for display.')) {
+        $Sheet.Cells[$r,1,$r,3].Merge=$true
+        $Sheet.Cells[$r,1].Value=$note
+        $r++
     }
 }
 
@@ -596,7 +843,7 @@ foreach ($ws in $pkg.Workbook.Worksheets) {
         if ($headerVal -eq 'Recommendation Category' -or $headerVal -eq 'Assessment Category') {
             $catCol = $c
         }
-        if ($headerVal -eq 'Recommendation Confidence' -or $headerVal -eq 'Assessment Confidence') {
+        if ($headerVal -in 'Recommendation Confidence','Assessment Confidence','Primary finding confidence') {
             $confCol = $c
         }
         # No tier column is located here: the fills are Set-LoaAssessmentFills's job now, and it
@@ -627,7 +874,9 @@ foreach ($ws in $pkg.Workbook.Worksheets) {
 }
 
 # ── Collect tab rebuild data from User Report BEFORE deleting tabs ───────────
-$tabRebuildData = @{}
+# Pass 2 appends replacement tabs. Keep the order from the category map
+# even when several tabs need rebuilding for the same run.
+$tabRebuildData = [ordered]@{}
 $userReport = $pkg.Workbook.Worksheets['User Report']
 if ($userReport -and $userReport.Dimension) {
     $urLastRow = $userReport.Dimension.End.Row
@@ -760,26 +1009,7 @@ if ($recTab -and $recTab.Dimension) {
         }
     }
 
-    [int]$newLastRow = $recTab.Dimension.End.Row
-    [int]$chartRows = $newLastRow - 1
-    if ($chartRows -gt 0) {
-        $chart = $recTab.Drawings.AddChart("AssessmentPieChart",
-            [OfficeOpenXml.Drawing.Chart.eChartType]::Pie3D)
-        $chart.Title.Text = "Assessment Distribution (by Cost)"
-        $chart.SetPosition(1, 0, 4, 0)
-        $chart.SetSize(600, 400)
-        $series = $chart.Series.Add(
-            [OfficeOpenXml.ExcelAddress]::new(2, 3, $newLastRow, 3).Address,
-            [OfficeOpenXml.ExcelAddress]::new(2, 1, $newLastRow, 1).Address
-        )
-        $chart.DataLabel.ShowPercent   = $true
-        $chart.DataLabel.ShowCategory  = $true
-        $chart.DataLabel.ShowLeaderLines = $true
-        $changesApplied++
-        if ($env:LOA_OUTPUT_PROFILE -ne 'Secure') {
-            Write-Host "[INFO] Rebuilt chart: Assessment Distribution (by Cost) — $chartRows categories" -ForegroundColor Green
-        }
-    }
+
 }
 
 # ── Fix conditional formatting on User Report ────────────────────────────────
@@ -865,7 +1095,6 @@ if ($tabRebuildData.Count -gt 0) {
             # them through the same helper Pass 1 uses, or every rebuilt topic tab ships with an
             # uncoloured category and tier column while User Report shows both.
             $null = Set-LoaAssessmentFills -Worksheet $ws
-            Set-LoaAssessmentLayout $ws
             $_.Save()
             $_.Dispose()
         }
@@ -897,12 +1126,51 @@ foreach ($ws in $hidePkg.Workbook.Worksheets) {
         }
     }
 }
-if ($hiddenColumnsRemoved -gt 0) {
-    Close-ExcelPackage $hidePkg
-    $changesApplied += $hiddenColumnsRemoved
-} else {
-    Close-ExcelPackage $hidePkg -NoSave
+$recTab=$hidePkg.Workbook.Worksheets['Assessments']
+$userReport=$hidePkg.Workbook.Worksheets['User Report']
+if ($recTab) {
+    Set-LoaSavingsView $recTab $userReport $SourceXlsx
+    [int]$newLastRow = if ($recTab.Tables.Count) { $recTab.Tables[0].Address.End.Row } else { $recTab.Dimension.End.Row }
+    while ($newLastRow -gt 1 -and !(ConvertTo-LoaDecimal $recTab.Cells[$newLastRow,3].Value)) { $newLastRow-- }
+    [int]$chartRows = $newLastRow - 1
+    if ($chartRows -gt 0) {
+        $chart = $recTab.Drawings.AddChart("AssessmentPieChart",
+            [OfficeOpenXml.Drawing.Chart.eChartType]::BarClustered)
+        $chart.Title.Text = "Potential Annual Savings by Assessment Category"
+        $chart.SetPosition(1, 0, 4, 0)
+        $chart.SetSize(800, [Math]::Max(400, 26*$chartRows))
+        $series = $chart.Series.Add(
+            [OfficeOpenXml.ExcelAddress]::new(2, 3, $newLastRow, 3).Address,
+            [OfficeOpenXml.ExcelAddress]::new(2, 1, $newLastRow, 1).Address
+        )
+        $null=$chart.Legend.Remove()
+        $chart.DataLabel.ShowValue=$true
+        $changesApplied++
+        if ($env:LOA_OUTPUT_PROFILE -ne 'Secure') {
+            Write-Host "[INFO] Rebuilt chart: Potential Annual Savings by Assessment Category — $chartRows categories" -ForegroundColor Green
+        }
+    }
 }
+$labels=@{}
+if ($env:LOA_RUNTIME_HOST -eq 'MemoryV1') {
+    Import-LoaMemoryModule 'modules/TagDisplay.psm1'
+} else {
+    $repoRoot = Split-Path -Parent $PSScriptRoot
+    if (Test-Path "$repoRoot\modules\TagDisplay.psm1") {
+        Import-Module "$repoRoot\modules\TagDisplay.psm1" -DisableNameChecking
+    }
+}
+if (Get-Command Get-LoaTagDisplay -ErrorAction Ignore) { $labels=(Get-LoaTagDisplay).DisplayMap }
+$overflow=@{Index=@{}; Rows=[Collections.Generic.List[object]]::new()}
+foreach ($ws in $hidePkg.Workbook.Worksheets) {
+    if ($ws.Dimension) { Set-LoaCustomerView $ws $labels $overflow }
+}
+Add-LoaFullFindings $hidePkg.Workbook $overflow.Rows
+$inventory=$hidePkg.Workbook.Worksheets['SKU Inventory']
+if ($inventory -and !$hidePkg.Workbook.Worksheets['License Inventory']) { $inventory.Name='License Inventory' }
+$changesApplied += $hiddenColumnsRemoved
+if ($ReportSnapshot) { Add-LoaReportWorkbookView $hidePkg $ReportSnapshot }
+Close-ExcelPackage $hidePkg
 
 # The one moment the finished name comes into existence: the rename of a working copy that every pass has saved. A rename inside one folder is atomic,
 # so a reader finds the complete workbook or nothing.

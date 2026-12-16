@@ -25,6 +25,8 @@
 $script:rmCanRender = [bool](Get-Command node -ErrorAction SilentlyContinue) -and (Test-Path -LiteralPath "$PSScriptRoot\..\node_modules\docx")
 
 BeforeAll {
+    # The extracted tile and pool readers use the same decimal helper as the report.
+    Import-Module "$PSScriptRoot/../modules/Helpers.psm1" -DisableNameChecking
     $script:docPath = "$PSScriptRoot\..\postprocess\M365-AssessmentDoc.ps1"
     $script:jsPath  = "$PSScriptRoot\..\report\generate-report.js"
     $script:docSrc  = Get-Content -LiteralPath $script:docPath -Raw
@@ -190,7 +192,7 @@ Describe 'generate-report.js -- tier tables render countOnly/advisory + the reco
     It 'Both Tier 1 and Tier 2 tables (and, since the display rows PR 2, the Other table) route their amount cell through tierAmountCell(), not the raw item.amount' {
         # Display rows PR 2: the three tier tables share tierRows(), which adds the co-fired caption and the residual's
         # overlapping-subset count around the same tierAmountCell() amount cell.
-        $script:jsSrc.Contains('capText(tierAmountCell(i)),') | Should -BeTrue
+        $script:jsSrc.Contains('capText(brand.reportText(tierAmountCell(i))),') | Should -BeTrue
         $script:jsSrc.Contains('tierRows(tier1Items)') | Should -BeTrue
         $script:jsSrc.Contains('tierRows(tier2Items)') | Should -BeTrue
         $script:jsSrc.Contains('tierRows(otherItems)') | Should -BeTrue
@@ -201,7 +203,7 @@ Describe 'generate-report.js -- tier tables render countOnly/advisory + the reco
     It 'The Other-savings line and the reconciliation line render after the Tier 2 subtotal, gated on d.otherSavings being non-empty' {
         $script:jsSrc.Contains('if (d.otherSavings) {') | Should -BeTrue
         $script:jsSrc.Contains('Other savings (secondary findings on compliance-primary users): ') | Should -BeTrue -Because 'since 2026-11-08 only a Tier-3 card''s row lands in Other savings (the subtotals follow each account''s own tier), so the label names compliance-primary users only'
-        $script:jsSrc.Contains('Tier 1 + Tier 2 + Other savings + Unassigned pool = ${equationTotal}') | Should -BeTrue
+        $script:jsSrc.Contains('Immediate optimization + Right-sizing + Other savings + Unassigned licenses = ${equationTotal}') | Should -BeTrue
     }
 
     It 'REBASELINE (Fix wave 1, FIX 3): the reconciliation block now sits OUTSIDE the Tier 2 items gate, so it still renders for a tenant with Other savings but zero Tier 2 tile rows. This deliberately replaces the prior "sits inside the Tier 2 items section" pin -- that was the defect being fixed (a real tenant with countOnly/advisory-only Tier 2 rows could lose the reconciliation line entirely).' {
@@ -293,7 +295,7 @@ Describe 'generate-report.js -- Other savings amount carries the /yr unit like i
     It 'The Other-savings amount is rendered with an appended /yr suffix' {
         # Body runs inherit the template size since the docx-brand.js move (v0.9.208), so
         # the pin no longer carries a size token -- the /yr suffix is what this guards.
-        $script:jsSrc.Contains('txt(`${d.otherSavings}/yr`, { bold: true, color: PURPLE })') | Should -BeTrue
+        $script:jsSrc.Contains('txt(`${brand.reportText(d.otherSavings)}/yr`, { bold: true, color: PURPLE })') | Should -BeTrue
     }
 
     It 'The truthiness guard still reads the raw (unit-less) d.otherSavings field -- only the render call changed shape' {
@@ -446,8 +448,8 @@ Describe 'generate-report.js -- the Purview notice is not framed as a licensing 
         $script:pvJsSrc.Contains('coverChildren.push(kvTable(purviewRows));') | Should -BeTrue
     }
 
-    It 'the Note text itself is unchanged -- it is correct for the rows it now describes' {
-        $script:pvJsSrc.Contains('Compliance gaps represent licenses that may need to be added to maintain policy coverage.') | Should -BeTrue
+    It 'the note requires approval for exceptions and protects policy coverage' {
+        $script:pvJsSrc.Contains('Any exception to policy coverage requires explicit security owner approval.') | Should -BeTrue
     }
 
     # -Skip: at the It, not Set-ItResult inside it, matching the $script:hasNode probe in tests/HeatmapHtml.Tests.ps1
@@ -637,8 +639,8 @@ Describe 'M365-AssessmentDoc.ps1 -- TENANT RIGHT-SIZING block parse (Teams Rooms
         } finally { Remove-Item -LiteralPath $dir -Recurse -Force -ErrorAction SilentlyContinue }
         $euro = [string][char]0x20AC
         $text | Should -BeLike '*Tenant-Level Right-Sizing*'
-        $text | Should -BeLike "*Teams Rooms Pro to Basic 3 of 3 rooms ${euro}1.249,20*"
-        $text | Should -BeLike '*Tier 1 + Tier 2 + Other savings + Unassigned pool + Tenant right-sizing = *' -Because 'the fixture has Other savings, so the five-part sentence renders'
+        $text | Should -BeLike "*Teams Rooms Pro to Basic 3 of 3 rooms ${euro}1,249*"
+        $text | Should -BeLike '*Immediate optimization + Right-sizing + Other savings + Unassigned licenses + Tenant right-sizing = *' -Because 'the fixture has Other savings, so the five-part sentence renders'
     }
 }
 
@@ -1017,10 +1019,10 @@ Describe 'M365-AssessmentDoc.ps1 -- SPEND COUNTED, NOT ASSESSED block parse (202
         } finally { Remove-Item -LiteralPath $dir -Recurse -Force -ErrorAction SilentlyContinue }
         $euro = [string][char]0x20AC
         $text | Should -BeLike '*Spend Counted, Not Assessed*'
-        $text | Should -BeLike "*Dataverse Database Capacity 20 ${euro}8.328,00*"
-        $text | Should -BeLike "*Office 365 Extra File Storage 1000 ${euro}2.160,00*"
-        $text | Should -BeLike "*Tenant-level subscriptions total: ${euro}10.488,00*"
-        $text | Should -BeLike "*Dynamics 365 user licenses: 3 account(s), ${euro}3.276,00/yr*"
+        $text | Should -BeLike "*Dataverse Database Capacity 20 ${euro}8,328*"
+        $text | Should -BeLike "*Office 365 Extra File Storage 1000 ${euro}2,160*"
+        $text | Should -BeLike "*Tenant-level subscriptions total: ${euro}10,488*"
+        $text | Should -BeLike "*Dynamics 365 user licenses: 3 accounts, ${euro}3,276/yr*"
     }
 
     It 'Source: $result seeds spendNotAssessed as $null, alongside the other parsed figures' {
@@ -1249,7 +1251,7 @@ Describe 'M365-AssessmentDoc.ps1 -- the Copilot pipeline block parse (the +-- tr
             $text = [System.IO.File]::ReadAllText($textPath, [System.Text.Encoding]::UTF8)
         } finally { Remove-Item -LiteralPath $dir -Recurse -Force -ErrorAction SilentlyContinue }
         $text | Should -BeLike '*Copilot Adoption*'
-        $text | Should -BeLike '*KEEP (active usage)*Copilot activity detected across M365 apps*' -Because 'the five pipeline lines the parser used to drop are in the table'
+        $text | Should -BeLike '*Active usage*Copilot activity detected across M365 apps*' -Because 'the five pipeline lines the parser used to drop are in the table'
         $text | Should -BeLike '*Audit log measured in the last 90 days*'
         $text | Should -BeLike '*Holders, 1-2 active days*Copilot interactions dated on 1-2 days*'
     }
@@ -1809,13 +1811,13 @@ Describe 'generate-report.js -- the Other table and the reconciliation copy (dis
             } finally { Remove-Item -LiteralPath $dir -Recurse -Force -ErrorAction SilentlyContinue }
         }
         $text = & $render $base 'pr2-reconciled'
-        $text | Should -Match 'Other \u2014 Compliance and Review Findings'
+        $text | Should -Match 'Compliance and Additional Findings'
         $text | Should -Match 'Category savings and savings from other findings on review-only accounts add up to each section'
         $text | Should -Not -Match 'need not sum to the subtotal'
         $text | Should -Match '1 \(overlapping subset\)'
-        $text.IndexOf('Other Subtotal') | Should -BeGreaterThan $text.IndexOf('Windows License Review') -Because 'OTHER SAVINGS is the table''s subtotal line, after its rows, never one of them'
+        $text.IndexOf('Other savings subtotal') | Should -BeGreaterThan $text.IndexOf('Windows License Review') -Because 'OTHER SAVINGS is the table''s subtotal line, after its rows, never one of them'
         $text | Should -Match 'Savings from other findings on these accounts'
-        $text | Should -Match ([regex]::Escape("${e}0,37"))
+        $text | Should -Match ([regex]::Escape("${e}0"))
         $hist = $base.Clone(); $hist.reconciled = $false; $hist.Remove('other')
         $htext = & $render $hist 'pr2-hist'
         $htext | Should -Match 'need not sum to the subtotal'

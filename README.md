@@ -225,6 +225,7 @@ asks for it, and send that password by a different channel than the package.
 | Parameter | Default | Description |
 |-----------|---------|-------------|
 | `-ReportPeriod` | D90 | Usage window: D7, D30, D90, D180 |
+| `-WordStyle` | Classic | Both Word reports use the July text cover, Axiforma, purple headings and shaded tables. Select `Current` for artwork and a table of contents. Secure runs omit Word documents. |
 | `-AssessmentTextMode` | Reviewed | Select `Legacy` to retain the original presentation and 124-column CSV. |
 | `-OutputFolder` | `<script folder>\output` | Folder for output files (created if missing) |
 | `-OutputProfile` | Standard | `Standard` or `Secure`. `Secure` writes a separate run folder with three customer deliverables, prints a concise console and needs the ImportExcel module; see [Standard and Secure output profiles](#standard-and-secure-output-profiles) |
@@ -258,7 +259,7 @@ The original CSV fields stay in their existing order, including `Assessment` and
 
 Use the existing numeric columns for totals. Keep the original `Assessment` field for integrations. The dashboard can expand the evidence, and Excel places the two text fields next to each other. A filtered view may show only the applicable details. If an account has an unsupported finding, the summary stays blank and the evidence remains available. Older exports still render without these columns. Both new fields can contain account information and need the same protection as the original assessment. Demo mode is a display aid. Use synthetic data for shareable examples.
 
-The remediation dashboard and Word proposal show checks before actions. When rebuilding these reports separately, pass `-AssessmentTextMode Reviewed` to both `postprocess/M365-RemediationPlan.ps1` and `postprocess/M365-RemediationDoc.ps1`. The two scripts default to Legacy. Progress is keyed to the original run and action. The executive Word assessment is unchanged.
+The remediation dashboard and Word proposal show checks before actions. When rebuilding these reports separately, pass `-AssessmentTextMode Reviewed` to both `postprocess/M365-RemediationPlan.ps1` and `postprocess/M365-RemediationDoc.ps1`. The two scripts default to Legacy. Progress is keyed to the original run and action. Both Word scripts accept `-WordStyle Classic` (default) or `-WordStyle Current` independently of the assessment wording. Supplying a custom `-LogoPath` selects Current when no style is specified.
 
 For consumers that require exactly 124 columns, run the audit with `-AssessmentTextMode Legacy`. To render an existing reviewed export with the older presentation, work on a copy in a separate folder, omit the two appended fields and use Legacy for both remediation scripts. No historical export needs to be updated.
 
@@ -267,7 +268,31 @@ For consumers that require exactly 124 columns, run the audit with `-AssessmentT
 - Each run submits one audit search per week of the window for each of the three areas (Power Apps, Power Automate, Copilot): 39 searches for D90, 78 for D180, against the tenant's daily allocation of at least 200 searches in a rolling 24 hours, which every other audit search in the tenant shares. A run that reaches it reads the weeks it could not search as unread, never as zero.
 - Do not pass `-PowerPlatformAuditCoverageConfirmed` on a tenant before the probe (`tools/Invoke-AuditLogProbe.ps1`) has confirmed the operation names there. Without the switch no absence can count as a measured zero; with it an absence can (the switch is necessary, not sufficient), and an operation name that is wrong would then show as a measured zero.
 
+### Regenerate an archived assessment
+
+Run the following from the source checkout with PowerShell 7.7 and the normal reporting dependencies. Replace the sample stamp with the exact date and time shared by the audit files.
+
+```powershell
+$archive = @{
+    SourceFolder = './output'
+    RunStamp = '20260721_124546'
+    Destination = './output/review'
+}
+./Invoke-LOAReportRegeneration.ps1 @archive -Mode Reproduce
+./Invoke-LOAReportRegeneration.ps1 @archive -Mode Reassess
+```
+
+- **Reproduce** is the default. It requires the original remediation HTML and keeps its packages, membership and financial results.
+- **Reassess** runs current remediation mapping and subscription eligibility against archived findings. It retains the original account savings and prices. It omits target licensing when historical alternatives cannot be priced reliably.
+- Both modes use the matching LicenseOptimization, SkuInventory and ExecutiveSummary CSV files and the OptimizationSummary text file. They read archived data without connecting to the tenant or executing license scenarios. Keep runs in separate folders. An optional `-PresentationFolder` supplies reviewed heatmap wording and, for reproduction, reviewed plan wording with matching results. Older archives may lack evidence for current summaries. The wording source must cover the same accounts as the archived heatmap. When that heatmap is absent, the audit CSV determines which accounts belong in the dashboard.
+- Regeneration uses the same Word and Excel defaults as a live audit. Choose `-WordStyle Current` to opt into the newer house template.
+- Each result goes into its own folder after validation. Existing results remain available. **Validation** contains the exact reconciliation and file hashes. Unverified subscription values shown as additional opportunities are excluded from savings. **Secure** output publishes only the two HTML files and customer workbook. Treat all generated files as customer data.
+
 ## Output Files
+
+Ranked report sections use a fixed English sort order for ties. Remediation packages keep their phase and exact savings or compliance cost rank, followed by the displayed action title, underlying action and tags. Category tiles use displayed savings, account count, then category name. Word and Excel use the paired heatmap order for tied categories. A blank amount remains distinct from €0. Detailed account exports keep their source order. Regeneration can change timestamps and document metadata even when the displayed order is identical.
+
+Both workbooks use compact 18-point account rows. In the customer workbook, select an underlined assessment or supporting finding to read the complete text on **Full Findings**. The detailed workbook retains long values in their cells. Select a cell to read its full contents in the formula bar.
 
 A full run writes up to 15 files with a timestamp suffix. The orchestrator builds the internal
 workbook and then runs the five post-processors itself. Each post-processor is wrapped in
@@ -290,7 +315,7 @@ others in a run folder (see
 | 10 | **M365_LicenseDelta_{ts}.csv** | *(with `-PriorReportPath`)* Changes since the previous run: users, cost, assessments, dormancy and Copilot adoption |
 | 11 | **M365_OptimizationHeatmap_{ts}.html** | Interactive dashboard with up to 8 tabs: Overview, Assessments by Category, by SKU and by User, License Groups, Workload Usage Matrix, Licenses & Subscriptions (when there is something to show) and Copilot Adoption (when Copilot is present); with a decision framework overlay and a tile legend |
 | 12 | **M365_LicenseAssessment_{ts}.xlsx** | Customer-facing Excel workbook: a copy of file 9 in assessment language, with category colours, tabs rebuilt by primary category, zero-cost and informational rows left out of the summary, and the audit-log columns left out |
-| 13 | **M365_AssessmentReport_{ts}.docx** | The Word assessment in the house document template (cover, Table of Contents, numbered sections): executive financial summary, tiered findings (Tier 1, Tier 2 and Other tables that add up to the summary's subtotals), compliance cost callout and disclaimers |
+| 13 | **M365_AssessmentReport_{ts}.docx** | The Word assessment includes an executive financial summary, findings by category, compliance costs and disclaimers |
 | 14 | **M365_RemediationPlan_{ts}.html** | Interactive remediation dashboard: a phased work plan (Phase 1 quick wins, Phase 2 verification-gated right-sizing, Phase 3 structural projects) plus a compliance-investment lane, package cards with savings, risk and renewal-deadline chips, per-user drill-down, progress tracking saved in the browser (with export, import and reset), and markers for users in more than one package |
 | 15 | **M365_RemediationProposal_{ts}.docx** | Printable remediation proposal in the same template: payback summary, a page per phase with package tables and per-package steps, prerequisites and verification questions, a compliance-investment section, an appendix for savings-bearing findings not yet mapped to a package, and an editable closing page for the next-step quotation |
 
@@ -402,7 +427,8 @@ the usual cleanup (the privacy close-out if requested, the disconnect), with the
 left in `deliverables`. Under `Standard`, a Word document (file 13 or 15) that cannot be generated
 ends the run with `Assessment run INCOMPLETE`, a list of what failed and an error, after the CSVs,
 the workbook and the dashboard are written; a failed dashboard, customer workbook or remediation
-dashboard is logged as a warning and the run completes. In both profiles the closing banner adds
+dashboard is logged as a warning and the run completes. Each profile validates the available reports before publication. A failed renderer cannot contribute a partial file. If account identities, findings or amounts fail reconciliation, the customer set is withheld and the run reports the error after cleanup. Archived regeneration requires all requested reports.
+In both profiles the closing banner adds
 an `Analysis gaps:` line when users were skipped after an error or scenario evaluations failed.
 The runtime packaging contract is in [packaging/README.md](packaging/README.md).
 
@@ -577,7 +603,7 @@ LICENSE                                  # Licence terms
   keep their hedged wording and no scenario is skipped. The first candidate is queried on its own,
   so a tenant that cannot use the endpoint fails after one request; a progress bar shows
   "N / Total candidates" with an estimate of the time left.
-- The two Word deliverables read their artwork from `assets/` by the template's file names
+- With `-WordStyle Current`, both Word deliverables read their artwork from `assets/` by the template's file names
   (`header-allpages.jpg`, `header-frontpage.jpg`, `footer-frontpage.jpg`); the folder is not
   tracked in git, and a missing file is reported on the console while the document still renders.
   The cover names the consultant when the optional `LOA-Engagement.json` (also untracked) carries

@@ -388,12 +388,26 @@ Describe 'M365-RemediationPlan.ps1 -- scaffold' {
         { & $script:scriptPath -OutputFolder $empty -TenantName 'X' *> $null } | Should -Throw '*LicenseOptimization*'
     }
 
+    It 'classifies renewal dates against the run date while preserving the original deadline' -ForEach @(
+        @{ Stamp='20990626_000000'; Label='Request seat reductions before 27 Jun 2099' }
+        @{ Stamp='20990627_000000'; Label='Deadline on audit date · 27 Jun 2099' }
+        @{ Stamp='20990628_000000'; Label='Recorded deadline passed · 27 Jun 2099' }
+    ) {
+        $folder = New-FixtureRun -Folder (Join-Path $TestDrive "renew-$Stamp") -Ts $Stamp
+        $html = Invoke-Renderer -Folder $folder
+        $embedded = [regex]::Match($html, 'const REMPLAN = (.+);').Groups[1].Value | ConvertFrom-Json
+        $pool = $embedded.Phases.Packages | Where-Object { $_.Tags -contains 'UNASSIGNED_POOL' }
+        $pool.DeadlineDate | Should -BeExactly '27/06/2099'
+        $pool.DeadlineLabel | Should -BeExactly $Label
+        $html | Should -Match 'June 2099'
+    }
+
     It 'Header date shows month + year only, no day-of-month (Bruno, 2026-07-16: "15 Jul 2026" -> "July 2026")' {
         # Default fixture run-stamp is 20990101_000000 -- deterministic exact match.
         $folder = New-FixtureRun -Folder (Join-Path $TestDrive 'run5')
         $html = Invoke-Renderer -Folder $folder
         $html | Should -BeLike '*January 2099*'
-        $html | Should -Not -Match '\b\d{1,2} (?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) \d{4}\b'
+        ([regex]::Match($html,'(?s)<header>.*?</header>').Value) | Should -Not -Match '\b\d{1,2} (?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) \d{4}\b'
     }
 }
 
@@ -432,13 +446,13 @@ Describe 'M365-RemediationPlan.ps1 -- dashboard rendering' {
         $script:html | Should -BeLike '*function fmtEur(n)*'
         $script:html | Should -Not -BeLike '*function fmtEur0*'
         $script:html | Should -Not -BeLike '*minimumFractionDigits: 2*'
-        $script:html | Should -BeLike "*Math.round(v)).toLocaleString('de-DE'*"
+        $script:html | Should -BeLike "*Math.round(v)*toLocaleString('en-GB'*"
     }
     It 'Has a compliance lane framed as de-risk (not savings)' {
         $script:html | Should -BeLike '*comp-col*'
         # Lane column header + modal label carry the de-risk framing (the KPI
         # subtitle now reads "annual cost to close gaps").
-        $script:html | Should -BeLike '*de-risk, not savings*'
+        $script:html | Should -BeLike '*Estimated coverage cost*'
     }
     It 'Guide modal explains BOTH money figures: savings (single-claimant attribution) and compliance (Bruno 2026-07-20)' {
         # Task B2 (2026-07-25): section retitled "Figures" as part of the one-legend-
@@ -446,9 +460,9 @@ Describe 'M365-RemediationPlan.ps1 -- dashboard rendering' {
         # (m-label div matched exactly, not just the bare word -- "figures" already
         # appears in unrelated inline-JS comments elsewhere in the rendered page.)
         $script:html | Should -BeLike '*<div class="m-label">Figures</div>*'
-        $script:html | Should -BeLike '*counts in exactly one*'
-        # The de-risk framing survives inside the combined section (and the lane header).
-        $script:html | Should -BeLike '*de-risk, not savings*'
+        $script:html | Should -BeLike '*at most one savings package*'
+        # Cost and savings remain distinct in both the lane and the guide.
+        $script:html | Should -BeLike '*Estimated coverage cost*'
     }
     It 'Good-to-know pricing line no longer names a fixed-price quotation (Bruno 2026-07-20)' {
         $script:html | Should -BeLike '*Remediation effort and pricing are scoped <strong>separately</strong>.*'
@@ -481,7 +495,7 @@ Describe 'M365-RemediationPlan.ps1 -- dashboard rendering' {
         $script:html | Should -BeLike '*High*'
         # Task B2 (2026-07-25): tightened to one line per row; "compliance or security
         # gap" reworded to "compliance/security gap" (same claim, terser).
-        $script:html | Should -BeLike '*compliance/security gap*'
+        $script:html | Should -BeLike '*security control, compliance requirement or mailbox hold*'
         $script:html | Should -Not -BeLike '*telephony*'
         # Task-7 review finding: "redundant or zero-activity license" is not the
         # cause of ALL 37 Low actions (APPS_ARBITRAGE is a cost-arbitrage swap on
@@ -496,7 +510,7 @@ Describe 'M365-RemediationPlan.ps1 -- dashboard rendering' {
         $script:html | Should -BeLike '*class="chip chip-risk-low">risk: Low</span>*'
         $script:html | Should -BeLike '*class="chip chip-risk-high">risk: High</span>*'
         # The deadline legend shows a sample of the real deadline chip
-        $script:html | Should -BeLike '*class="chip chip-deadline">true-down before*'
+        $script:html | Should -BeLike '*class="chip chip-deadline">Renewal date*'
     }
     It 'Guide modal explains deadline chips as pool-package-only, sourced from renewal dates' {
         # Build-RemediationPlan (RemediationEngine.psm1): DeadlineDate is populated
@@ -506,14 +520,14 @@ Describe 'M365-RemediationPlan.ps1 -- dashboard rendering' {
         # only one deadline chip variant, unlike the three risk chips); row wording
         # tightened to "Pool package only" (same fact, terser).
         $script:html | Should -BeLike '*<div class="m-label">Deadline chip</div>*'
-        $script:html | Should -BeLike '*Pool package only*'
+        $script:html | Should -BeLike '*unused license package*'
         $script:html | Should -BeLike '*renewal*'
     }
     It 'Guide modal defines "package" where the reader first meets the term (fix wave 1, review finding 1)' {
         # Task B2's rewrite used "package" throughout without ever defining it. The
         # lead paragraph is the reader's first encounter with the word, so the
         # definition belongs there, not as a separate new block.
-        $script:html | Should -BeLike '*Every package (a card grouping users or SKUs behind one action) is <strong>advisory</strong>*'
+        $script:html | Should -BeLike '*Every package groups accounts or products for one <strong>advisory</strong>*'
     }
     It 'Guide modal scopes the risk chip to the action class, not the individual user (fix wave 1, review finding 2)' {
         # Without this, a High chip reads as a judgement of a specific person
@@ -521,15 +535,15 @@ Describe 'M365-RemediationPlan.ps1 -- dashboard rendering' {
         $script:html | Should -BeLike '*Reflects the action class, not the individual*'
     }
     It 'Guide modal explains an ABSENT deadline chip, not just a present one (fix wave 1, review finding 3)' {
-        # A package with no deadline chip has no known renewal constraint --
+        # A package with no deadline chip has no recorded renewal date --
         # absence is information, not an oversight in the deliverable.
-        $script:html | Should -BeLike '*No chip means no known renewal constraint*'
+        $script:html | Should -BeLike '*No chip means no date was recorded*'
     }
     It 'Guide modal keeps the policy-scope-exclusion alternative to licensing a compliance gap (fix wave 1, review finding 4)' {
         # The product's own assessments (e.g. 110-ComplianceGaps) present policy-scope
         # exclusion as a real alternative to buying a license -- the guide must not
         # imply licensing is the only path to closing a compliance gap.
-        $script:html | Should -BeLike '*Excluding the gap from policy scope avoids licensing it*'
+        $script:html | Should -BeLike '*Policy owners can approve a scope exception*'
     }
     It 'Guide modal copy stays within the ~250-word restoration budget (fix wave 1)' {
         # Same extraction method as the Task B2 report's word count: the JS string
@@ -556,17 +570,17 @@ Describe 'M365-RemediationPlan.ps1 -- dashboard rendering' {
     }
     It 'KPI cards carry title tooltips explaining the Totals computation' {
         $script:html | Should -BeLike '*<div class="kpi good" title="*'
-        $script:html | Should -BeLike '*<div class="kpi" title="*Remediation actions*'
+        $script:html | Should -BeLike '*<div class="kpi" title="*review packages*Remediation Packages*'
         $script:html | Should -BeLike '*<div class="kpi comp" title="*'
         # UserCount = distinct real people (RemediationEngine.psm1 $distinctUsers),
         # never a sum of package UserCount -- must not claim otherwise.
         $script:html | Should -BeLike '*distinct*'
     }
-    It 'Spells the Recoverable KPI subtitle "license", matching every other label on both tabs (M3)' {
+    It 'Spells the savings KPI subtitle "license", matching every other label on both tabs (M3)' {
         # One word, and it was the only British spelling left in this file's rendered output --
         # next to a Right-Sizing tab whose own label, disclaimer and cohort lines all say
         # "license". Mixed spelling in one customer deliverable reads as carelessness.
-        $script:html | Should -BeLike '*annual license savings*'
+        $script:html | Should -BeLike '*Potential Annual Savings*across all savings packages*'
         $script:html | Should -Not -BeLike '*annual licence savings*'
     }
     It 'formatRec skips a COPILOT_ACTIVE segment only when it is NOT the primary one (parity with the heatmap)' {
@@ -898,7 +912,7 @@ Describe 'M365-RemediationPlan.ps1 -- per-tile CSV export' {
         $metaIdx = $fn.IndexOf('modal-meta')
         $riskIdx = $fn.IndexOf('riskChip(p.RiskClass)')
         $csvIdx = $fn.IndexOf('data-csv="1"')
-        $labelIdx = $fn.IndexOf("'Affected SKUs' : 'Affected users'")
+        $labelIdx = $fn.IndexOf("'License products') : 'Affected accounts'")
         $metaIdx | Should -BeGreaterThan -1
         $riskIdx | Should -BeGreaterThan -1
         $csvIdx | Should -BeGreaterThan -1
@@ -1155,7 +1169,7 @@ Describe 'M365-RemediationPlan.ps1 -- share-safe demo export (DR-012, decision D
             'AdditionalAnnualEUR','AssessedCount','BlockedCount','BlockedOnPremMailboxCount',
             'CommittedAnnualEUR','ConsolidationLine','CorrectlySizedCount','CurrentBaseAnnualEUR',
             'DependencyHeldCount','Disclaimer','ExcludedBuckets','ExcludedCount','FamilyLine',
-            'MixRows','MoneyBasis','NotAssessedBuckets','NotAssessedCount','OffsetByComplianceCount',
+            'LicenseNames','MixRows','MoneyBasis','NotAssessedBuckets','NotAssessedCount','OffsetByComplianceCount',
             'OpportunityAnnualEUR','PriceGuardedCount','TargetBaseAnnualEUR','Users'
         )
         # NESTED allow-list #1 (T3 Task 25): MixRows, the per-rung table. Identity-free by design.
@@ -1202,6 +1216,11 @@ Describe 'M365-RemediationPlan.ps1 -- share-safe demo export (DR-012, decision D
             # every sweep below with no names to check. Measured on this fixture: AssessedCount 1,
             # ExcludedCount 1, a 463-char disclaimer, 2 Users records, on BOTH files.
             $payload.TargetLicense.Disclaimer | Should -Not -BeNullOrEmpty
+            # The real and anonymized lookup must only contain catalogue labels.
+            $catalogue = (Get-Content "$PSScriptRoot/../data/M365SkuData.json" -Raw | ConvertFrom-Json).skuFriendlyNames
+            foreach ($pair in $payload.TargetLicense.LicenseNames.PSObject.Properties) {
+                $pair.Value | Should -BeExactly $catalogue.($pair.Name)
+            }
             [int]$payload.TargetLicense.AssessedCount | Should -BeGreaterOrEqual 1
             foreach ($n in $tlNames) {
                 $tlAllowed | Should -Contain $n -Because "TargetLicense.$n is emitted into BOTH the real and the share-safe demo file; if it can carry identity the demo anonymizer must rewrite it, and if it cannot, add it to this allow-list"
@@ -1586,7 +1605,7 @@ Describe 'Shared formatRec render helpers stay byte-identical across heatmap + r
     # formatRec(raw,tags,onlyTags,category).
 
     It 'formatRec relabels Licensing Compliance Gap recs on Unlicensed CA Scope / Shared Mailbox Compliance' {
-        $script:rpText | Should -Match 'formatRec\(u\.Rec, recTags, onlyTags, u\.Category\)'
+        $script:rpText | Should -Match 'formatRec\(formatAssessmentAmounts\(u\.Rec\), recTags, onlyTags, u\.Category\)'
         $fn = Get-JsFunction $script:rpText 'formatRec'
         $fn | Should -Not -BeNullOrEmpty
         $fn | Should -Match "const label = \(scopeCats\[category\] && mapped === gapLabel\) \? category : mapped;"
@@ -2260,7 +2279,7 @@ Describe 'M365-RemediationPlan.ps1 -- License Right-Sizing tile' {
         foreach ($cls in @('pkg-title', 'pkg-amount', 'pkg-chips', 'chip chip-users')) {
             $script:rsTile | Should -BeLike "*$cls*"
         }
-        $script:rsTile | Should -Match ([regex]::Escape("m.count + ' candidate change(s)</span>'"))
+        $script:rsTile | Should -Match ([regex]::Escape("m.count === 1 ? ' candidate change' : ' candidate changes'"))
         # 'confidence: Review' is a constant, not a field read: every candidate here is Review by
         # construction. Styled with the risk-chip class because it carries the same instruction.
         $script:rsTile | Should -Match 'chip chip-risk-medium">confidence: Review'
@@ -2421,24 +2440,24 @@ Describe 'M365-RemediationPlan.ps1 -- License Right-Sizing tile' {
         # picture until the reader notices it is 700 of 719. Naming the assessed population first
         # makes the shortlist above it proportionate instead of alarming.
         $script:rsCardFn | Should -Match 'tl\.AssessedCount'
-        $script:rsCardFn | Should -Match ([regex]::Escape("Of ' + rsAssessed + ' assessed user(s), '"))
-        $script:rsCardFn | Should -Match ([regex]::Escape("' are validated correctly licensed and '"))
-        $script:rsCardFn | Should -Match ([regex]::Escape("' were held at their current base'"))
+        $script:rsCardFn | Should -Match ([regex]::Escape("Assessed accounts: ' + rsAssessed"))
+        $script:rsCardFn | Should -Match ([regex]::Escape("Correctly licensed: ' + rsValidated"))
+        $script:rsCardFn | Should -Match ([regex]::Escape("Kept on the current base license pending review: ' + rsHeld"))
         # a held rung is never described as one the model validated
         $script:rsCardFn | Should -Not -Match '(?i)held[^.]{0,40}validated correctly'
         # SPLICE PIN on the sentence itself
         $script:rsCardFn | Should -Match '\+ rsHeldNote \+'
     }
 
-    It 'Keeps the on-premises mailbox clause byte-identical to the docx twin, gated on its count' {
+    It 'Keeps the on-premises mailbox clause consistent with the docx explanation, gated on its count' {
         # HYBRID. "Held" invites the reader to expect a better re-run; where the mailbox is
         # on-premises Microsoft 365's usage reports can never see it. Read off the AGGREGATE, never
         # recounted per-user in the browser, so the dashboard and the proposal print one number.
         $script:rsCardFn | Should -Match 'tl\.BlockedOnPremMailboxCount'
         $script:rsCardFn | Should -Not -Match 'MailboxOnPrem'
-        # KEEP IN SYNC with tests/RemediationDoc.Tests.ps1's twin pin -- ONE unbroken literal on
-        # both surfaces, which is what makes a source-level grep able to prove they still agree.
-        $script:rsCardFn | Should -Match ([regex]::Escape('of these user(s) hold their mailbox on-premises, where Microsoft 365 usage reports cannot see email activity -- a re-run will not change that.'))
+        # Retain the coverage limitation and check both word forms.
+        $script:rsCardFn | Should -Match ([regex]::Escape("rsOnPrem === 1 ? ' mailbox is' : ' mailboxes are'"))
+        $script:rsCardFn | Should -Match ([regex]::Escape('Microsoft 365 usage reports cannot show on-premises email activity.'))
         $script:rsCardFn | Should -Match 'rsOnPrem > 0'
         # non-vacuity from the payload
         $script:tlCard.PSObject.Properties.Name | Should -Contain 'BlockedOnPremMailboxCount'
@@ -2452,7 +2471,7 @@ Describe 'M365-RemediationPlan.ps1 -- License Right-Sizing tile' {
         $script:rsCardFn | Should -Match 'tl\.CommittedAnnualEUR'
         $script:rsCardFn | Should -Match 'fmtEur\(rsCommitted\)'
         $script:rsCardFn | Should -Match 'if \(rsCommitted > 0\)'
-        $script:rsCardFn | Should -Match ([regex]::Escape('already captured by packages in this plan -- do not count it twice.'))
+        $script:rsCardFn | Should -Match ([regex]::Escape('already captured by packages in this plan. Avoid counting it twice.'))
         # It qualifies the HEADLINE opportunity, not the chip column. "of the changes above" put it
         # next to a table whose "in plan" chips are slice-level membership: adding those rows up
         # gives a different (larger) number than this aggregate figure, and both are correct. The
@@ -2462,7 +2481,7 @@ Describe 'M365-RemediationPlan.ps1 -- License Right-Sizing tile' {
     }
 
     It 'Carries the headline count and figure on the heading line' {
-        $script:rsCardFn | Should -Match ([regex]::Escape("' candidate change(s), '"))
+        $script:rsCardFn | Should -Match ([regex]::Escape("rsCount === 1 ? ' candidate change, ' : ' candidate changes, '"))
         $script:rsCardFn | Should -Match 'fmtEur\(rsOpp\)'
         $script:rsCardFn | Should -Match 'tl\.OpportunityAnnualEUR'
         $script:rsCardFn | Should -Match '(?i)identified'
@@ -2850,19 +2869,19 @@ console.log(__get('modal-content').innerHTML);
         # The footnote's figure is the AGGREGATE's Committed total (290), not a sum over the
         # chipped rows -- which on this fixture would also be 290, so the real discriminator is
         # the reference-run case where the two genuinely differ (slice-level vs user-level).
-        $panel | Should -Match 'already captured by packages in this plan -- do not count it twice\.'
+        $panel | Should -Match 'already captured by packages in this plan. Avoid counting it twice\.'
         $panel | Should -Match '290[\s\S]{0,80}?already captured by packages'
     }
 
     It 'States the headline count and figure, and the one sentence for everyone else' {
         $panel = $script:rsRt['PANEL']
-        $panel | Should -Match '5 candidate change\(s\), 314 &#8364;/yr identified'
+        $panel | Should -Match '5 candidate changes, €314/yr identified'
         $panel | Should -Match 'Base-license fit check -- candidate changes at Review confidence'
         # validated = 1, held = Blocked 1 + DependencyHeld 1 + Offset 0 = 2. The three stay states
         # are summed, never enumerated, and a held row is never called validated.
-        $panel | Should -Match 'Of 8 assessed user\(s\), 1 are validated correctly licensed and 2 were held at their current base'
+        $panel | Should -Match 'Assessed accounts: 8\. Correctly licensed: 1\. Kept on the current base license pending review: 2'
         # the on-premises clause, gated on its own aggregate count
-        $panel | Should -Match '1 of these user\(s\) hold their mailbox on-premises, where Microsoft 365 usage reports cannot see email activity -- a re-run will not change that\.'
+        $panel | Should -Match '1 mailbox is on-premises\. Microsoft 365 usage reports cannot show on-premises email activity\.'
         # the locked disclaimer closes the card
         $panel | Should -BeLike '*Base license only.*'
         # ... and none of the withdrawn tab's machinery came back
@@ -2877,12 +2896,12 @@ console.log(__get('modal-content').innerHTML);
         # on-premises mailbox must not read a sentence about one, and a plan that packages none
         # of these changes must not be told not to count them twice.
         $plain = $script:rsRtPlain['PANEL']
-        $plain | Should -Match 'Of 8 assessed user\(s\), 1 are validated correctly licensed and 2 were held at their current base\.'
+        $plain | Should -Match 'Assessed accounts: 8\. Correctly licensed: 1\. Kept on the current base license pending review: 2\.'
         $plain | Should -Not -Match '(?i)on-premises'
-        $plain | Should -Not -Match '(?i)do not count it twice'
+        $plain | Should -Not -Match '(?i)avoid counting it twice'
         # positive control: the same renderer DID print both on the default payload
         $script:rsRt['PANEL'] | Should -Match '(?i)on-premises'
-        $script:rsRt['PANEL'] | Should -Match '(?i)do not count it twice'
+        $script:rsRt['PANEL'] | Should -Match '(?i)avoid counting it twice'
     }
 
     It 'Renders no tile and no modal at all when nothing was assessed' {
@@ -2910,15 +2929,15 @@ console.log(__get('modal-content').innerHTML);
         # column whose packages already book the 290.
         $tile = $script:rsRt['TILE']
         $tile | Should -Match 'class="pkg-card rs-tile"'
-        $tile | Should -Match '<div class="pkg-amount">24 &#8364;/yr</div>'
+        $tile | Should -Match '<div class="pkg-amount">€24/yr</div>'
         $tile | Should -Match 'beyond the packaged actions'
         $tile | Should -Not -Match '>314 |>290 '
         # face chips + the shared progress bar, all from the same numbers the modal uses
-        $tile | Should -Match '5 candidate change\(s\)'
+        $tile | Should -Match '5 candidate changes'
         $tile | Should -Match 'confidence: Review'
-        $tile | Should -Match '0 / 5 done'
+        $tile | Should -Match '0 of 5 complete'
         # ... and the modal is where the FULL opportunity is stated, beside its footnote
-        $script:rsRt['PANEL'] | Should -Match '314 &#8364;/yr identified'
+        $script:rsRt['PANEL'] | Should -Match '€314/yr identified'
     }
 
     It 'Opens a per-user modal with the current stack, target stack, delta and prose ladder move' {
@@ -2996,12 +3015,12 @@ console.log(__get('modal-content').innerHTML);
         # five candidates. A card that fell through to its zero-mover lead would tell the customer
         # their estate needs no base change, on the strength of a payload gap.
         foreach ($panel in @($script:rsRtEmpty['PANEL'], $script:rsRtEmptyCohort['PANEL'])) {
-            $panel | Should -Match '5 candidate change\(s\), 314 &#8364;/yr identified'
+            $panel | Should -Match '5 candidate changes, €314/yr identified'
             $panel | Should -BeLike '*not carried in the report payload*'
             $panel | Should -Not -BeLike '*No base-license changes identified*'
             $panel | Should -Not -BeLike '*data-tl=*'
             # the rest of the card still renders -- a table-less card is not a dead one
-            $panel | Should -Match 'Of 8 assessed user\(s\), 1 are validated correctly licensed and 2 were held at their current base'
+            $panel | Should -Match 'Assessed accounts: 8\. Correctly licensed: 1\. Kept on the current base license pending review: 2'
             $panel | Should -BeLike '*Base license only.*'
         }
     }
@@ -3023,9 +3042,9 @@ console.log(__get('modal-content').innerHTML);
         $row[0] | Should -Match '<td class="num">--</td>'
         # the money claim this replaces, scoped to THIS row (the zero-delta axis probes legitimately
         # print "0 &#8364;" -- their targets ARE priced, and zero is what the engine measured)
-        $row[0] | Should -Not -Match '0 &#8364;'
+        $row[0] | Should -Not -Match '€0'
         # positive control: an ordinary mover on the same render still carries its euro figure
-        $panel | Should -Match '290[\s\S]{0,40}?&#8364;'
+        $panel | Should -Match '€290'
         ([regex]::Matches($panel, ([regex]::Escape('(price unconfirmed')))).Count | Should -Be 1
         # ... and the drill-down agrees with the row: its chip is the price-unconfirmed one
         $script:rsRtPriceGuarded['MODAL5'] | Should -BeLike '*Iii PriceGuarded*'
@@ -3039,10 +3058,10 @@ console.log(__get('modal-content').innerHTML);
         # understated the count. The table is unchanged: a shortlist showing the five rows it has,
         # under a heading that admits there are nine.
         $panel = $script:rsRtPartial['PANEL']
-        $panel | Should -Match '9 candidate change\(s\), 314 &#8364;/yr identified'
+        $panel | Should -Match '9 candidate changes, €314/yr identified'
         ([regex]::Matches($panel, 'data-tl="')).Count | Should -Be 5
         # positive control: with the two in agreement the heading still reports the real five
-        $script:rsRt['PANEL'] | Should -Match '5 candidate change\(s\)'
+        $script:rsRt['PANEL'] | Should -Match '5 candidate changes'
     }
 
     It 'Prints friendly license names in the drill-down, not the partnumbers behind them' {
@@ -3215,7 +3234,7 @@ console.log(JSON.stringify({ pkg: REMPLAN.Phases[0].Packages[0].Users[0], tl: RE
         # blanked out. Both fixture users move SPE_E3 -> STANDARDPACK, so both are candidates.
         ([regex]::Matches($script:demoRt['AFTER'], 'data-tl="')).Count | Should -Be 2
         $script:demoRt['AFTER'] | Should -BeLike '*License Right-Sizing*'
-        $script:demoRt['AFTER'] | Should -BeLike '*candidate change(s)*'
+        $script:demoRt['AFTER'] | Should -BeLike '*candidate changes*'
     }
 
     It 'Rewrites every cohort identity in the in-memory payload, keeping one identity per person' {
@@ -3433,15 +3452,14 @@ Describe 'M365-RemediationPlan.ps1 -- universal sortable table headers (task K)'
         # block from 65px to 83px; reserving its width in the padding keeps all three tables
         # at exactly the header height they had before the columns became sortable.
         $script:kSrc.Contains('.modal-table.lsort th:not(.chk-cell){position:relative;padding-right:16px}') | Should -BeTrue
-        $script:kSrc.Contains('.modal-table.lsort th:not(.chk-cell)::after{position:absolute;right:4px;top:6px;margin-left:0}') | Should -BeTrue
+        $script:kSrc.Contains('.modal-table.lsort th:not(.chk-cell)::after{position:absolute;right:4px;top:8px;margin-left:0}') | Should -BeTrue
     }
 
-    It 'Leaves every initial-order contract exactly where it was' {
-        # Nothing sorts until a header is clicked, so each table still renders in the order it
-        # always did: affected users A->Z by display name, pool SKU rows biggest-reclaim-first,
-        # right-sizing candidates delta-descending.
-        $script:kSrc | Should -Match "return String\(a\.Name \|\| a\.UPN \|\| ''\)\.localeCompare\(String\(b\.Name \|\| b\.UPN \|\| ''\), undefined, \{ sensitivity: 'base' \}\);"
-        $script:kSrc | Should -Match 'return \(Number\(b\.SavingsEUR\) \|\| 0\) - \(Number\(a\.SavingsEUR\) \|\| 0\);'
+    It 'keeps the existing primary rankings and resolves equal values by name and identifier' {
+        $script:kSrc | Should -Match "return String\(a\.Name \|\| a\.UPN \|\| ''\)\.localeCompare\(String\(b\.Name \|\| b\.UPN \|\| ''\), 'en-US'\)"
+        $script:kSrc | Should -Match "\|\| String\(a\.UPN \|\| ''\)\.localeCompare\(String\(b\.UPN \|\| ''\), 'en-US'\)"
+        $script:kSrc | Should -Match 'return \(Number\(b\.SavingsEUR\) \|\| 0\) - \(Number\(a\.SavingsEUR\) \|\| 0\) \|\| compareNames\(a, b\);'
+        $script:kSrc | Should -Match ': compareNames\);'
         # Operand order, not just the two operands: '.*-.*' matches a - b as readily as b - a,
         # so it passed whether the shortlist ran biggest-first or smallest-first. Pinned the way
         # the card's own comparator assertion above already does it.
@@ -3793,7 +3811,7 @@ lsortHeaderClick(th[3], t); var eurosDesc = col(3);
 console.log(JSON.stringify({
   rows: seats.length,
   stamped: stamped,
-  unitKept: seats.every(function(v){ return /seat\(s\)/.test(v); }),
+  unitKept: seats.every(function(v){ return /\bseats?$/.test(v); }),
   seatsAscIsNumeric: JSON.stringify(seatsAsc) === JSON.stringify(byNum(seatsK)),
   seatsLexicalDiffers: JSON.stringify(byNum(seatsK)) !== JSON.stringify(byText(seatsK)),
   eurosAscIsNumeric: JSON.stringify(eurosAsc) === JSON.stringify(byNum(eurosK)),
@@ -3804,7 +3822,7 @@ console.log(JSON.stringify({
 '@)
         $r = $out | ConvertFrom-Json
         $r.rows | Should -BeGreaterThan 2 -Because 'a one-row table has no order to get wrong'
-        $r.unitKept | Should -BeTrue -Because 'the fix must not have reworded the cell'
+        $r.unitKept | Should -BeTrue -Because 'the unit remains visible and uses a natural singular or plural'
         @($r.stamped).Count | Should -Be $r.rows -Because 'every seat cell carries a sort key'
         @($r.stamped | Where-Object { -not $_.agrees }) | Should -BeNullOrEmpty `
             -Because 'the sort key and the rendered wording both come from the same value'
@@ -3814,7 +3832,7 @@ console.log(JSON.stringify({
         $r.eurosLexicalDiffers | Should -BeTrue `
             -Because 'if these rendered amounts sorted the same either way the assertion below would be vacuous'
         $r.eurosAscIsNumeric | Should -BeTrue `
-            -Because 'pool amounts print de-DE, where the dot is a thousands separator and a text compare misreads it'
+            -Because 'pool amounts print en-GB, where the comma is a thousands separator and a text compare misreads it'
         $r.eurosReverses | Should -BeTrue -Because 'the second click reverses the column'
     }
 
@@ -3835,7 +3853,7 @@ function summarize(p) {
   renderPackageModal(p, false);
   var html = document.getElementById('modal-content').innerHTML;
   var t = readTable(html);
-  var label = /<div class="m-label">(Affected [A-Za-z]+ \(\d+\)[^<]*)<\/div>/.exec(html);
+  var label = /<div class="m-label">((?:License products|Room licenses|Affected accounts) \(\d+\)[^<]*)<\/div>/.exec(html);
   var ph = /placeholder="([^"]*)"/.exec(html);
   return { heads: heads(html), names: names(t), label: label ? label[1] : null, placeholder: ph ? ph[1] : null };
 }
@@ -3845,13 +3863,13 @@ console.log(JSON.stringify({ rooms: summarize(rooms), pool: summarize(findPool()
         @($r.rooms.heads) | Should -Contain 'Rooms'
         @($r.rooms.heads) | Should -Not -Contain 'Unassigned seats' -Because 'a room count is not an unassigned-seat count'
         @($r.rooms.names) | Should -Be @('Microsoft Teams Rooms Pro', 'Microsoft Teams Rooms Standard', 'Microsoft Teams Rooms Premium') -Because 'largest saving first, as the pool lists its SKUs'
-        $r.rooms.label | Should -Be 'Affected SKUs (3) -- tick when moved to Basic'
-        $r.rooms.placeholder | Should -Be 'Filter by licence name...'
+        $r.rooms.label | Should -Be 'Room licenses (3)'
+        $r.rooms.placeholder | Should -Be 'Filter by license name…'
         # CONTROL: the pool package beside it is unchanged.
         @($r.pool.heads) | Should -Contain 'Unassigned seats'
         @($r.pool.heads) | Should -Not -Contain 'Rooms'
-        $r.pool.label | Should -BeLike 'Affected SKUs (*) -- tick when trued down'
-        $r.pool.placeholder | Should -Be 'Filter by SKU name...'
+        $r.pool.label | Should -BeLike 'License products (*)'
+        $r.pool.placeholder | Should -Be 'Filter by product name…'
     }
 }
 
@@ -4071,9 +4089,9 @@ Describe 'M365-RemediationPlan.ps1 -- Power BI activity in the per-user detail v
         $fnEnd   = $script:pbiHtml.IndexOf('function showUserModal(ui)', $fnStart)
         $fnEnd   | Should -BeGreaterThan $fnStart
         $fn = $script:pbiHtml.Substring($fnStart, $fnEnd - $fnStart)
-        $iCost = $fn.IndexOf('Annual license cost')
+        $iCost = $fn.IndexOf('Annual License Cost')
         $iPbi  = $fn.IndexOf('h += pbiActivitySection(u);')
-        $iRec  = $fn.IndexOf('m-label">Assessment<')
+        $iRec  = $fn.IndexOf('formatAssessmentField(body)')
         $iCost | Should -BeGreaterThan -1
         $iPbi  | Should -BeGreaterThan $iCost
         $iRec  | Should -BeGreaterThan $iPbi
@@ -4402,9 +4420,9 @@ console.log(JSON.stringify({ rooms: rooms, pool: pool, person: person }));
         @($r.person.rows[0]) | Should -Be @('Name', 'UPN', 'Department', 'Assigned licenses', 'Annual license cost (EUR)', 'Attributed savings (EUR)', 'Addressed', 'Compliance track')
     }
 
-    It 'the package card counts licences, not users: its unit label is licence(s) (CONTROL: the pool''s stays SKU(s), a user package''s user(s))' {
+    It 'the package card counts licences, not users: products and accounts have their own units' {
         $fn = [regex]::Match($script:rmRun.Real, 'function pkgCard\([^)]*\) \{[\s\S]*?\r?\n\}').Value
-        $fn.Contains("isTenantPkg(p) ? (isRooms ? ' licence(s)' : ' SKU(s)') : ' user(s)'") | Should -BeTrue
+        $fn.Contains("isTenantPkg(p) ? (isRooms ? 'room license' : 'license product') : 'account'") | Should -BeTrue
     }
 
     It 'the PowerShell side asks the one Test-TenantPackage, which names both tags, and the anonymiser no longer tests the pool tag alone' {

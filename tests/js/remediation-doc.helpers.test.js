@@ -87,21 +87,9 @@ describe('num -- numbers must never render as NaN', () => {
 });
 
 describe('fmtEur -- euro formatting for the proposal', () => {
-  // fmtEur is `Math.round(num(v)).toLocaleString('de-DE')`, so any assertion on a
-  // GROUPING SEPARATOR needs a full-ICU Node build. On a small-icu build de-DE falls
-  // back to en-US and 1.000.000 arrives as 1,000,000. Those cases are skipped with a
-  // reason rather than weakened -- the expected strings stay exactly as shipped -- and
-  // each one has a locale-independent twin below it so coverage is never lost.
-  const DE_GROUPING =
-    new Intl.NumberFormat('de-DE').resolvedOptions().locale === 'de-DE';
-  const NO_ICU_REASON = DE_GROUPING
-    ? false
-    : 'needs a full-ICU Node build: Intl de-DE resolved to ' +
-      new Intl.NumberFormat('de-DE').resolvedOptions().locale;
-
-  test('formats with the euro sign and de-DE thousands separators', { skip: NO_ICU_REASON }, () => {
-    assert.equal(fmtEur(1000000), '\u20ac1.000.000');
-    assert.equal(fmtEur(1234), '\u20ac1.234');
+  test('formats with the euro sign and English thousands separators', () => {
+    assert.equal(fmtEur(1000000), '\u20ac1,000,000');
+    assert.equal(fmtEur(1234), '\u20ac1,234');
   });
 
   test('the euro sign is always present, whatever the locale data', () => {
@@ -111,9 +99,9 @@ describe('fmtEur -- euro formatting for the proposal', () => {
     assert.ok(fmtEur(0).startsWith('\u20ac'));
   });
 
-  test('rounds to whole euros (docx convention), half up', { skip: NO_ICU_REASON }, () => {
-    assert.equal(fmtEur(1234.56), '\u20ac1.235');
-    assert.equal(fmtEur(1234.49), '\u20ac1.234');
+  test('rounds to whole euros (docx convention), half up', () => {
+    assert.equal(fmtEur(1234.56), '\u20ac1,235');
+    assert.equal(fmtEur(1234.49), '\u20ac1,234');
     assert.equal(fmtEur(0.5), '\u20ac1');
   });
 
@@ -146,11 +134,8 @@ describe('fmtEur -- euro formatting for the proposal', () => {
     assert.equal(fmtEur('1234.56'), fmtEur(1234.56));
   });
 
-  test('no decimal component is ever shown', { skip: NO_ICU_REASON }, () => {
-    // de-DE uses "," as the decimal separator; a whole-euro figure must not carry one.
-    // Grouping-dependent: under en-US fallback the same figure is "\u20ac1,235", where the
-    // comma is a THOUSANDS separator and this assertion would misfire.
-    assert.ok(!fmtEur(1234.56).includes(','), 'whole-euro display must have no decimal part');
+  test('no decimal component is ever shown', () => {
+    assert.ok(!fmtEur(1234.56).includes('.'), 'whole-euro display must have no decimal part');
   });
 
   test('no decimal component is ever shown (locale-independent form)', () => {

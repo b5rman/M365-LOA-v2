@@ -78,3 +78,37 @@ function Compare-AssessmentSnapshot {
         }
     }
 }
+
+# Apply exact, reviewed strings only to the reference capture. The candidate and
+# the strict field-by-field comparator remain untouched. No substring replacement.
+function ConvertTo-ApprovedAssessmentBaseline {
+    param([string[]]$Records, $Fixture, [switch]$Csv)
+    foreach ($line in $Records) {
+        $record = ConvertFrom-Json -InputObject $line -AsHashtable -DateKind String -Depth 100
+        $expected = if ($Csv) { $record.Row } else { $record.Row.Value }
+        $edited = $false
+        $targets = [Collections.Generic.List[object]]::new()
+        $targets.Add(@($expected,'Assessment','Text'))
+        if (!$Csv) {
+            foreach ($item in $record.Recommendations.Items) { $targets.Add(@($item.Value,'Text','Text')) }
+            $targets.Add(@($record.Target.Value,'Evidence','Evidence'))
+            foreach ($item in $record.Plan.Value.TargetLicense.Value.Users.Items) {
+                $targets.Add(@($item.Value,'Evidence','Evidence'))
+            }
+            foreach ($phase in $record.Plan.Value.Phases.Items) {
+                foreach ($pkg in $phase.Value.Packages.Items) { $targets.Add(@($pkg.Value,'Steps','Steps')) }
+            }
+        }
+        foreach ($target in $targets) {
+            $node,$property,$group = $target
+            if ($null -eq $node) { continue }
+            $old = $node[$property]
+            if ($old -is [string] -and $Fixture[$group].ContainsKey($old)) {
+                $node[$property] = $Fixture[$group][$old]
+                $edited = $true
+            }
+        }
+        if ($edited) { ConvertTo-Json -InputObject $record -Depth 80 -Compress -WarningAction Stop }
+        else { $line }
+    }
+}

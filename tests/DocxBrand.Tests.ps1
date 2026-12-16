@@ -109,6 +109,7 @@ BeforeAll {
 
     $script:reportDate = 'FIXTURE-DATE-2026'
     $script:assessmentPayload = @{
+        wordStyle = 'Current'
         customerName             = 'Fixture Customer'
         reportDate               = $script:reportDate
         totalAnnualSpend         = 'EUR 100.000,00'
@@ -128,6 +129,7 @@ BeforeAll {
         recDistribution = @(@{ category = 'Dormant'; count = 3 })
     }
     $script:remediationPayload = @{
+        wordStyle = 'Current'
         reportDate  = $script:reportDate
         generatedOn = $script:reportDate
         runStamp    = '20260101_000000'
@@ -152,6 +154,25 @@ BeforeAll {
 
 AfterAll {
     if ($script:work -and (Test-Path -LiteralPath $script:work)) { Remove-Item -LiteralPath $script:work -Recurse -Force -ErrorAction SilentlyContinue }
+}
+
+Describe 'Default Word design' -Skip:(-not $script:canRender) {
+    It 'uses the original July page geometry, typography, table fills and cover for both documents' {
+        foreach ($type in 'assessment','remediation') {
+            $inputData=if ($type -eq 'assessment') { $script:assessmentPayload.Clone() } else { $script:remediationPayload.Clone() }
+            $program=if ($type -eq 'assessment') { $script:reportJs } else { $script:remJs }
+            $inputData.Remove('wordStyle')
+            $inputData.reportView=@{ Label='Assessment evidence'; Notes=@() }
+            $file=Invoke-Generator $program $inputData @('--assets', $script:assets)
+            $file.ExitCode | Should -Be 0 -Because $file.StdErr
+            $body=Read-DocxPart $file.Docx 'word/document.xml'
+            $body | Should -Match 'w:ascii="Axiforma"'
+            $body | Should -Match 'w:left="1260"'
+            $body | Should -Match 'w:fill="(F3F0FA|E8E0F5)"'
+            $body | Should -Match 'Assessment evidence'
+            $body | Should -Not -Match 'w:drawing|TOC \\'
+        }
+    }
 }
 
 Describe 'docx brand -- both generators render cleanly with the brand assets present' -Skip:(-not $script:canRender) {
@@ -566,11 +587,11 @@ Describe 'docx brand -- body content goes through the template styles' -Skip:(-n
     }
 
     It 'a compliance figure is reported even when the spend figures are absent' {
-        $payload = @{ customerName = 'Fixture Customer'; reportDate = $script:reportDate; complianceCost = 'EUR 1.000,00' }
+        $payload = @{ wordStyle = 'Current'; customerName = 'Fixture Customer'; reportDate = $script:reportDate; complianceCost = 'EUR 1.000,00' }
         $r = Invoke-Generator $script:reportJs $payload @('--assets', $script:assets)
         $r.ExitCode | Should -Be 0 -Because $r.StdErr
         $doc = Read-DocxPart $r.Docx 'word/document.xml'
-        $doc | Should -Match 'Estimated Compliance Remediation Cost'
+        $doc | Should -Match 'Potential Compliance Costs'
         $doc | Should -Not -Match 'Total Annual Spend'
     }
 }

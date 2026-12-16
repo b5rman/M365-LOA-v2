@@ -544,7 +544,7 @@ Describe 'The dashboard reads a paid-part pool row' {
         [System.IO.File]::WriteAllText($script, $js, [System.Text.UTF8Encoding]::new($false))
         $out = (& node $script | Out-String)
         $LASTEXITCODE | Should -Be 0
-        $out | Should -Match ">$Seats unassigned seat\(s\) "
+        $out | Should -Match ">$Seats unassigned seats "
         $out | Should -Match ([regex]::Escape('The paid seats counted here are in the tenant pool and not assigned to any user.'))
         $out | Should -Not -Match 'These are paid license seats'
     }

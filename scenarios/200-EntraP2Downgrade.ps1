@@ -146,6 +146,7 @@
             # removal as a route (default readings), while 232 reads it hold-safe and stays live beside it, and without the marker its consolidation of this
             # same Entra ID P2 would book on the unresolved evidence (Fable review F1).
             if ($gov200.State -eq 'Unknown') { $caveat200.Metadata = @{ GovernanceUnresolved = $true } }
+            if ($tenant -and $tenant['IncludeAssessmentText']) { $caveat200.Metadata.Presentation = @{ Governance=$gov200.State } }
             return $caveat200
         }
 
@@ -220,6 +221,7 @@
             $presence200 = [Recommendation]::new()
             $presence200.Text = "Has standalone Entra ID P2 ($([char]0x20AC)$($p2Price.ToString('N2', [cultureinfo]::InvariantCulture))/mo).$($govText200.Use)$($govText200.Requirement)$($govText200.Prerequisite)$($govText200.Azure)"
             $presence200.Savings = 0; $presence200.Tier = 2; $presence200.Confidence = 'Review'; $presence200.Priority = $govCardPriority200
+            if ($tenant -and $tenant['IncludeAssessmentText']) { $presence200.Metadata.Presentation = @{ Governance=$gov200.State } }
             return $presence200
         }
 
@@ -312,6 +314,7 @@
         # claim always corresponds to real booked savings and can never be vacuous.
         $rec.Savings = $annSavings; $rec.Tier = 2
         $rec.Metadata = @{ FlaggedSkus = [string[]]@('AAD_PREMIUM_P2') }
+        if ($tenant -and $tenant['IncludeAssessmentText']) { $rec.Metadata.Presentation = @{ Governance=$gov200.State } }
         return $rec
     }
 }

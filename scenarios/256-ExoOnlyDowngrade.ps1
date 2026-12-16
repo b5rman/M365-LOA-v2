@@ -912,9 +912,9 @@
         $mdoUnpricedNote = if (-not $mdoUnpricedNoSaving) {
             ""
         } elseif ($mdoUnpricedMeasured) {
-            " This user is in Defender for Office 365 policy scope, and no list price is on file for the standalone replacement (ATP_ENTERPRISE), so its cost could not be netted out and no saving is booked here."
+            " This user is in Defender for Office 365 policy scope, but no price is available for $(Resolve-SkuFriendlyName 'ATP_ENTERPRISE'), so no saving is booked."
         } else {
-            " Defender for Office 365 coverage could not be verified this run (Exchange Online mailbox data is not available for this account) and no list price is on file for the standalone replacement (ATP_ENTERPRISE), so its cost could not be netted out and no saving is booked here."
+            " Defender coverage is unverified because Exchange Online mailbox data is not available for this account, and no price is available for $(Resolve-SkuFriendlyName 'ATP_ENTERPRISE'), so no saving is booked."
         }
 
         # Batch 2 (co-held disclosure): a standalone Exchange plan provides no Teams service

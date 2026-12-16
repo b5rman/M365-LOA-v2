@@ -46,6 +46,7 @@
     "modules/PstnCollection.psm1",
     "modules/RemediationEngine.psm1",
     "modules/RemediationText.psm1",
+    "modules/ReportSnapshot.psm1",
     "modules/ScenarioEngine.psm1",
     "modules/SecureReports.psm1",
     "modules/SignInLogCollection.psm1",

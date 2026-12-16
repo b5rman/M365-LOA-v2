@@ -60,6 +60,30 @@ Describe 'M365-SummaryXLS.ps1 -- tag-based tab membership' -Skip:(-not $script:h
         $script:outFile = (Get-ChildItem $script:folder -Filter 'M365_LicenseAssessment_*.xlsx' | Select-Object -First 1).FullName
     }
 
+    It 'rebuilds multiple category tabs in the same declared order regardless of source tab order' {
+        $folder=Join-Path $TestDrive 'category-order'
+        $null=New-Item -ItemType Directory -Path $folder
+        $source=Join-Path $folder 'M365_LicenseOptimization_20990101_000000.xlsx'
+        $accounts=foreach ($i in 1,2) {
+            [pscustomobject]@{
+                'User Principal Name'="user$i@example.invalid"; 'Display Name'="User $i"
+                'Assessment Category'='Admin Review'; 'All Tags'='ADMIN_REVIEW; RISK_CA_COMPLIANCE'
+                'Assigned Licenses'='SPE_E3'; 'Annual License Cost (EUR)'=96
+            }
+        }
+        $accounts | Export-Excel -Path $source -WorksheetName 'User Report'
+        foreach ($name in 'Compliance Gap','Admin Review') {
+            $accounts[0] | Export-Excel -Path $source -WorksheetName $name
+        }
+        & $script:scriptPath -OutputFolder $folder *> $null
+        $book=Open-ExcelPackage (Get-ChildItem $folder -Filter 'M365_LicenseAssessment_*.xlsx').FullName
+        try {
+            $sheets=@($book.Workbook.Worksheets | Where-Object { $_.Name -in 'Admin Review','Compliance Gap' })
+            ($sheets.Name -join '|') | Should -BeExactly 'Admin Review|Compliance Gap'
+            foreach ($sheet in $sheets) { $sheet.Dimension.End.Row | Should -Be 3 }
+        } finally { $book.Dispose() }
+    }
+
     It 'Produces the customer-facing assessment copy' {
         $script:outFile | Should -Not -BeNullOrEmpty
     }
@@ -239,7 +263,7 @@ Describe 'M365-SummaryXLS.ps1 -- Savings Breakdown excluded from the rebuilt tab
         $tab = @(Import-Excel -Path $script:sbOutFile -WorksheetName 'Dormant')
         $row = $tab | Where-Object { $_.'User Principal Name' -eq 'sb1@c.com' }
         $row | Should -Not -BeNullOrEmpty
-        [double]$row.'Estimated Annual Savings (EUR)' | Should -Be 104.40
+        [double]$row.'Potential Annual Savings (€)' | Should -Be 104.40
     }
 }
 
@@ -1072,6 +1096,16 @@ Describe 'M365-SummaryXLS.ps1 -- the audit-log evidence columns stay out of the 
             # Not audit-log evidence: the routing marker of audit finding 01 (column 123), hidden on the same rule.
             'Remediation Ineligible Tags'
         )
+        function script:Get-ExpectedCustomerHeader([string]$Header) {
+            switch ($Header) {
+                'Estimated Annual Savings (EUR)' { 'Potential Annual Savings (€)' }
+                'Estimated Compliance Cost (EUR)' { 'Potential Annual Compliance Cost (€)' }
+                'Primary finding confidence' { 'Assessment Confidence' }
+                'Assessment Summary' { 'Assessment' }
+                'Assessment Details' { 'Supporting Findings' }
+                default { $Header }
+            }
+        }
         $script:neighbourColumns = @('Annual License Cost (EUR)', 'Estimated Annual Savings (EUR)', 'Archive Size (MB)', 'Unassessed Licence Cost (EUR)', 'Unassessed Licence Claimed (EUR)')
 
         function script:New-AuditColumnsContext {
@@ -1154,7 +1188,7 @@ Describe 'M365-SummaryXLS.ps1 -- the audit-log evidence columns stay out of the 
         $customer = Get-SheetHeaders -Path $script:customerFile -Sheet 'User Report'
         @($customer | Where-Object { $script:auditColumns -contains $_ }) | Should -BeNullOrEmpty
         $customer.Count | Should -Be ($internal.Count - 15)
-        $customer | Should -Be @($internal | Where-Object { $script:auditColumns -notcontains $_ })
+        $customer | Should -Be @($internal | Where-Object { $script:auditColumns -notcontains $_ } | ForEach-Object { Get-ExpectedCustomerHeader $_ })
     }
 
     It 'A category tab this script keeps (Dormant) has none of the fourteen and keeps every other column in its order' {
@@ -1162,7 +1196,7 @@ Describe 'M365-SummaryXLS.ps1 -- the audit-log evidence columns stay out of the 
         $customer = Get-SheetHeaders -Path $script:customerFile -Sheet 'Dormant'
         $customer | Should -Not -BeNullOrEmpty
         @($customer | Where-Object { $script:auditColumns -contains $_ }) | Should -BeNullOrEmpty
-        $customer | Should -Be @($internal | Where-Object { $script:auditColumns -notcontains $_ })
+        $customer | Should -Be @($internal | Where-Object { $script:auditColumns -notcontains $_ } | ForEach-Object { Get-ExpectedCustomerHeader $_ })
     }
 
     It 'A category tab this script rebuilds (Compliance Gap) has none of the fourteen and keeps every other column in its order' {
@@ -1170,7 +1204,7 @@ Describe 'M365-SummaryXLS.ps1 -- the audit-log evidence columns stay out of the 
         $customer = Get-SheetHeaders -Path $script:customerFile -Sheet 'Compliance Gap'
         $customer | Should -Not -BeNullOrEmpty
         @($customer | Where-Object { $script:auditColumns -contains $_ }) | Should -BeNullOrEmpty
-        $customer | Should -Be @($internal | Where-Object { $script:auditColumns -notcontains $_ })
+        $customer | Should -Be @($internal | Where-Object { $script:auditColumns -notcontains $_ } | ForEach-Object { Get-ExpectedCustomerHeader $_ })
     }
 
     It 'A category tab this script does not manage (Guest Account Review) has none of the fourteen either' {
@@ -1178,7 +1212,7 @@ Describe 'M365-SummaryXLS.ps1 -- the audit-log evidence columns stay out of the 
         $customer = Get-SheetHeaders -Path $script:customerFile -Sheet 'Guest Account Review'
         $customer | Should -Not -BeNullOrEmpty
         @($customer | Where-Object { $script:auditColumns -contains $_ }) | Should -BeNullOrEmpty
-        $customer | Should -Be @($internal | Where-Object { $script:auditColumns -notcontains $_ })
+        $customer | Should -Be @($internal | Where-Object { $script:auditColumns -notcontains $_ } | ForEach-Object { Get-ExpectedCustomerHeader $_ })
     }
 
     It 'Leaves the rows and the neighbouring columns intact on User Report and on the kept tab' {
@@ -1191,7 +1225,8 @@ Describe 'M365-SummaryXLS.ps1 -- the audit-log evidence columns stay out of the 
                 $same = @($internalRows | Where-Object { $_.'User Principal Name' -eq $row.'User Principal Name' })
                 $same.Count | Should -Be 1
                 foreach ($column in $script:neighbourColumns) {
-                    if ("$($row.$column)" -ne "$($same[0].$column)") { $differences.Add("$sheet / $($row.'User Principal Name') / $column") }
+                    $customerColumn = Get-ExpectedCustomerHeader $column
+                    if ("$($row.$customerColumn)" -ne "$($same[0].$column)") { $differences.Add("$sheet / $($row.'User Principal Name') / $column") }
                 }
             }
             @($differences) | Should -BeNullOrEmpty -Because 'the columns next to the removed block hold the values they held'
@@ -1259,11 +1294,11 @@ Describe 'M365-SummaryXLS.ps1 -- one list of hidden columns also works in the mi
         $script:midOut | Should -Not -BeNullOrEmpty
         $rows = @(Import-Excel -Path $script:midOut -WorksheetName 'User Report')
         $rows.Count | Should -Be 2
-        $rows[0].PSObject.Properties.Name | Should -Be @('User Principal Name', 'Display Name', 'Assessment Category', 'All Tags', 'Assigned Licenses', 'Annual License Cost (EUR)', 'Estimated Annual Savings (EUR)')
+        $rows[0].PSObject.Properties.Name | Should -Be @('User Principal Name', 'Display Name', 'Assessment Category', 'All Tags', 'Assigned Licenses', 'Annual License Cost (EUR)', 'Potential Annual Savings (€)')
         $rows[0].'Display Name' | Should -Be 'Dormant One'
         $rows[0].'Assessment Category' | Should -Be 'Dormant'
         [double]$rows[0].'Annual License Cost (EUR)' | Should -Be 200
-        [double]$rows[0].'Estimated Annual Savings (EUR)' | Should -Be 104.40
+        [double]$rows[0].'Potential Annual Savings (€)' | Should -Be 104.40
         $rows[1].'Assessment Category' | Should -Be 'No Findings'
         [double]$rows[1].'Annual License Cost (EUR)' | Should -Be 400
     }

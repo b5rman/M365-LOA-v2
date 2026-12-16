@@ -158,6 +158,7 @@ Describe 'Export-LicenseOptimizationXlsx Executive Summary (FIX 2: Sub-tier rows
             [PSCustomObject]@{ Tier = 'Tier 1'; Category = 'Dormant'; Users = 3; 'Annual Amount (EUR)' = 1234.56; 'Pct of Spend' = '10%' }
             [PSCustomObject]@{ Tier = 'Overview'; Category = 'Total Annual M365 Spend'; Users = ''; 'Annual Amount (EUR)' = 5000; 'Pct of Spend' = '' }
             [PSCustomObject]@{ Tier = 'Overview'; Category = 'Estimated Optimization Potential'; Users = ''; 'Annual Amount (EUR)' = 1234.56; 'Pct of Spend' = '' }
+            [PSCustomObject]@{ Tier = 'Tenant'; Category = 'Legacy Dynamics 365 Marketing user licences: 2 account(s) hold D365_MARKETING_USER (retired 09/2023)'; Users = 2; 'Annual Amount (EUR)' = ''; 'Pct of Spend' = '' }
         )
 
         $script:outFolder = Join-Path $TestDrive 'xlsx-subtier-test'
@@ -169,6 +170,15 @@ Describe 'Export-LicenseOptimizationXlsx Executive Summary (FIX 2: Sub-tier rows
     It 'Produces the workbook without throwing' {
         $script:xlOut | Should -Not -BeNullOrEmpty
         Test-Path $script:xlOut | Should -BeTrue
+    }
+
+    It 'shows the product name in archived marketing notices without editing the source row' {
+        $pkg = Open-ExcelPackage -Path $script:xlOut
+        try {
+            $ws = $pkg.Workbook.Worksheets['Executive Summary']
+            $ws.Cells[$ws.Dimension.End.Row, 2].Text | Should -BeExactly 'Legacy Dynamics 365 Marketing user licences: 2 account(s) hold Dynamics 365 for Marketing USL (retired 09/2023)'
+            $script:summaryRows[-1].Category | Should -Match 'D365_MARKETING_USER'
+        } finally { $pkg.Dispose() }
     }
 
     It 'Writes the Sub-tier row''s status string as plain text with NO currency Numberformat and no digit-mangling' {

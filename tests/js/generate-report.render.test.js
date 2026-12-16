@@ -16,7 +16,7 @@ const { docxText } = require('./helpers/docx.js');
 
 after(cleanupTempDirs);
 
-const GAP_NOTE = 'Compliance gaps represent licenses that may need to be added';
+const GAP_NOTE = 'Preserve required protection. Retain or acquire appropriate licensing where needed.';
 const PURVIEW_LABEL = 'Purview deployment';
 
 /** Render a payload and return the document's visible text. */
@@ -151,7 +151,7 @@ describe('Tier tables -- countOnly and advisory rows reach the page correctly', 
     // The subtotal is deliberately unrelated to the rows: summing the displayed ones
     // would give 1.500 (or 1.000 excluding the advisory), never 7,77. So this passes
     // only if the parsed value is carried through untouched.
-    assert.ok(render(payload).includes('Tier 1 Subtotal: EUR 7,77/yr'));
+    assert.ok(render(payload).includes('Immediate optimization subtotal EUR 7,77/yr'));
   });
 });
 
@@ -203,16 +203,16 @@ describe('Tenant-level right-sizing -- the Teams Rooms Pro to Basic amount reach
   test('renders the heading, the row and the five-part reconciliation sentence', () => {
     const text = render({ ...base, tenantRightSizing: ROOMS });
     assert.ok(text.includes('Tenant-Level Right-Sizing'), 'the section heading must render');
-    assert.ok(text.includes('Teams Rooms Pro to Basic 5 of 5 rooms \u20ac1.933,20'), 'the row: label, rooms, amount');
+    assert.ok(text.includes('Teams Rooms Pro to Basic 5 of 5 rooms \u20ac1,933'), 'the row: label, rooms, amount');
     assert.ok(
-      text.includes('Tier 1 + Tier 2 + Other savings + Unassigned pool + Tenant right-sizing = \u20ac4.479,20'),
+      text.includes('Immediate optimization + Right-sizing + Other savings + Unassigned licenses + Tenant right-sizing = \u20ac4.479,20'),
       'the reconciliation sentence names all five parts'
     );
   });
 
   test('the section follows the pool table and precedes the next section', () => {
     const text = render({ ...base, tenantRightSizing: ROOMS });
-    const pool = text.indexOf('Pool Waste Total');
+    const pool = text.indexOf('Unassigned licenses subtotal');
     const rooms = text.indexOf('Tenant-Level Right-Sizing');
     const next = text.indexOf('Account & Role Overview');
     assert.ok(pool !== -1 && rooms !== -1 && next !== -1, 'all three markers must be present');
@@ -224,14 +224,14 @@ describe('Tenant-level right-sizing -- the Teams Rooms Pro to Basic amount reach
     assert.ok(!text.includes('Tenant-Level Right-Sizing'));
     assert.ok(!text.includes('Teams Rooms Pro to Basic'));
     assert.ok(!text.includes('Tenant right-sizing'));
-    assert.ok(text.includes('Tier 1 + Tier 2 + Other savings + Unassigned pool = \u20ac4.479,20'), 'non-vacuity: the sentence is there');
+    assert.ok(text.includes('Immediate optimization + Right-sizing + Other savings + Unassigned licenses = \u20ac4.479,20'), 'non-vacuity: the sentence is there');
   });
 
   test('an absent, null or empty tenantRightSizing renders no section (an empty object is truthy, so the amount is the gate)', () => {
     for (const empty of [undefined, null, {}, { rooms: '5', proRooms: '5', amount: '' }]) {
       const text = render({ ...base, tenantRightSizing: empty });
       assert.ok(!text.includes('Tenant-Level Right-Sizing'), `${JSON.stringify(empty)} must not render the section`);
-      assert.ok(text.includes('Unassigned pool = \u20ac4.479,20'), 'and the four-part sentence stays');
+      assert.ok(text.includes('Unassigned licenses = \u20ac4.479,20'), 'and the four-part sentence stays');
     }
   });
 
@@ -239,8 +239,8 @@ describe('Tenant-level right-sizing -- the Teams Rooms Pro to Basic amount reach
     const { otherSavings, ...noOther } = base;
     const text = render({ ...noOther, tenantRightSizing: ROOMS });
     assert.ok(text.includes('Tenant-Level Right-Sizing'));
-    assert.ok(text.includes('Teams Rooms Pro to Basic 5 of 5 rooms \u20ac1.933,20'));
-    assert.ok(!text.includes('Tier 1 + Tier 2 + Other savings'), 'the sentence lives inside the Other-savings gate');
+    assert.ok(text.includes('Teams Rooms Pro to Basic 5 of 5 rooms \u20ac1,933'));
+    assert.ok(!text.includes('Immediate optimization + Right-sizing + Other savings'), 'the sentence lives inside the Other-savings gate');
   });
 });
 
@@ -263,10 +263,10 @@ describe('Spend counted, not assessed -- the tenant-level subscriptions and the 
     const text = render({ spendNotAssessed: SPEND });
     assert.ok(text.includes('Spend Counted, Not Assessed'), 'the section heading must render');
     assert.ok(text.includes('Tenant-level subscription') && text.includes('Units') && text.includes('EUR/yr'), 'the table headers');
-    assert.ok(text.includes('Office 365 Extra File Storage 1000 \u20ac2.160,00'), 'row one: name, units, amount');
-    assert.ok(text.includes('Dataverse Database Capacity 20 \u20ac8.328,00'), 'row two');
-    assert.ok(text.includes('Tenant-level subscriptions total: \u20ac10.488,00'), 'the total line');
-    assert.ok(text.includes('Dynamics 365 user licenses: 3 account(s), \u20ac3.276,00/yr'), 'the Dynamics sentence');
+    assert.ok(text.includes('Office 365 Extra File Storage 1000 \u20ac2,160'), 'row one: name, units, amount');
+    assert.ok(text.includes('Dataverse Database Capacity 20 \u20ac8,328'), 'row two');
+    assert.ok(text.includes('Tenant-level subscriptions total: \u20ac10,488'), 'the total line');
+    assert.ok(text.includes('Dynamics 365 user licenses: 3 accounts, \u20ac3,276/yr'), 'the Dynamics sentence');
     assert.ok(text.includes('counted in spend and are not assessed'), 'and it says why nothing books them');
   });
 
@@ -297,20 +297,20 @@ describe('Spend counted, not assessed -- the tenant-level subscriptions and the 
   test('tenant-level subscriptions alone render the table and the total, with no Dynamics sentence', () => {
     const text = render({ spendNotAssessed: { items: SPEND.items, total: SPEND.total, dynamics: null } });
     assert.ok(text.includes('Spend Counted, Not Assessed'));
-    assert.ok(text.includes('Tenant-level subscriptions total: \u20ac10.488,00'));
+    assert.ok(text.includes('Tenant-level subscriptions total: \u20ac10,488'));
     assert.ok(!text.includes('Dynamics 365 user licenses'), 'no Dynamics accounts, no sentence');
   });
 
   test('Dynamics licences alone render the sentence, with no table', () => {
     const text = render({ spendNotAssessed: { items: [], total: '', dynamics: SPEND.dynamics } });
     assert.ok(text.includes('Spend Counted, Not Assessed'));
-    assert.ok(text.includes('Dynamics 365 user licenses: 3 account(s), \u20ac3.276,00/yr'));
+    assert.ok(text.includes('Dynamics 365 user licenses: 3 accounts, \u20ac3,276/yr'));
     assert.ok(!text.includes('Tenant-level subscription'), 'no subscriptions, no table and no total');
   });
 
   test('a single parsed subscription still renders (PowerShell collapses a one-element array to the element itself)', () => {
     const text = render({ spendNotAssessed: { items: SPEND.items[0], total: '\u20ac2.160,00', dynamics: null } });
-    assert.ok(text.includes('Office 365 Extra File Storage 1000 \u20ac2.160,00'));
+    assert.ok(text.includes('Office 365 Extra File Storage 1000 \u20ac2,160'));
   });
 
   // The part of the Dynamics spend that a whole-account removal resting on sign-in evidence alone BOOKS (the second owner decision of 2026-10-12): the .txt
@@ -328,8 +328,8 @@ describe('Spend counted, not assessed -- the tenant-level subscriptions and the 
 
   test('with the booked part present the intro names the one exception and the Dynamics paragraph says how much is booked for removal', () => {
     const text = render({ spendNotAssessed: { ...SPEND, dynamicsClaimed: CLAIMED } });
-    assert.ok(text.includes('These amounts are inside the Total Annual Spend above. They are not savings, with one exception: the Dynamics 365 amount booked for removal below is already inside the Estimated Optimization Potential.'), 'the intro');
-    assert.ok(tight(text).includes('Dynamics 365 user licenses: 3 account(s), \u20ac3.276,00/yr, of which \u20ac2.184,00/yr on 2 disabled, dormant or never-signed-in account(s) is booked for removal.'), 'the paragraph names the booked part and the accounts');
+    assert.ok(text.includes('These amounts are inside the Total Annual Spend above. They are not savings, with one exception: the Dynamics 365 amount booked for removal below is already inside the Potential Annual Savings.'), 'the intro');
+    assert.ok(tight(text).includes('Dynamics 365 user licenses: 3 accounts, \u20ac3,276/yr, of which \u20ac2,184/yr on 2 disabled, dormant or never-signed-in accounts is booked for removal.'), 'the paragraph names the booked part and the accounts');
     assert.ok(text.includes('The assessment collects no Dynamics usage, so these licences are counted in spend and not assessed, apart from the amount booked for removal.'), 'and its closing sentence keeps the exception');
     assert.ok(!text.includes('and no finding in this report books them'), 'the old intro is gone: it would contradict the paragraph');
     assert.ok(!text.includes('counted in spend and are not assessed'), 'and so is the old closing sentence');
@@ -355,7 +355,7 @@ describe('Spend counted, not assessed -- the tenant-level subscriptions and the 
   test('the booked part with Dynamics licences alone (no subscriptions) renders the paragraph and no table', () => {
     const text = render({ spendNotAssessed: { items: [], total: '', dynamics: SPEND.dynamics, dynamicsClaimed: CLAIMED } });
     assert.ok(text.includes('with one exception'));
-    assert.ok(tight(text).includes('of which \u20ac2.184,00/yr on 2 disabled, dormant or never-signed-in account(s) is booked for removal.'));
+    assert.ok(tight(text).includes('of which \u20ac2,184/yr on 2 disabled, dormant or never-signed-in accounts is booked for removal.'));
     assert.ok(!text.includes('Tenant-level subscription'), 'no subscriptions, no table');
   });
 });

@@ -351,8 +351,8 @@ Describe 'remediation-doc.js License Right-Sizing section' {
         $script:jsText | Should -Match ([regex]::Escape('targetLicense.BlockedCount'))
         $script:jsText | Should -Match ([regex]::Escape('targetLicense.DependencyHeldCount'))
         $script:jsText | Should -Match ([regex]::Escape('targetLicense.OffsetByComplianceCount'))
-        $script:jsText | Should -Match ([regex]::Escape("' user(s) are validated correctly licensed and '"))
-        $script:jsText | Should -Match ([regex]::Escape("' were held at their current base'"))
+        $script:jsText | Should -Match ([regex]::Escape("' appropriate licensing. The audit retained the current base license for '"))
+        $script:jsText | Should -Match ([regex]::Escape("' account has' : ' accounts have'"))
         $script:jsText | Should -Not -Match '(?i)held[^.]{0,40}validated correctly'
     }
 
@@ -399,21 +399,19 @@ Describe 'remediation-doc.js License Right-Sizing section' {
         $script:jsText | Should -Match ([regex]::Escape('targetLicense.BlockedOnPremMailboxCount'))
         # KEEP IN SYNC with tests/RemediationPlanHtml.Tests.ps1's twin pin -- same sentence, both
         # surfaces, byte for byte, and ONE unbroken literal on each so a grep can prove it.
-        $script:jsText | Should -Match ([regex]::Escape('of these user(s) hold their mailbox on-premises, where Microsoft 365 usage reports cannot see email activity -- a re-run will not change that.'))
+        $script:jsText | Should -Match ([regex]::Escape('Microsoft 365 usage reports cannot measure email activity'))
         # GATED on the count, and ADDITIVE to the sentence rather than replacing it.
         $script:jsText | Should -Match 'tlOnPrem > 0'
     }
 
-    It 'Uses "target" terminology -- never "recommend" in any code string (Global Constraint 2)' {
-        # PS -Match is case-insensitive, so this also bans Recommend/Recommendation/
-        # recommended. Whole-file code-line scan (comments excluded); currently zero hits.
-        $script:codeText | Should -Not -Match 'recommend'
+    It 'Keeps right-sizing terminology separate from the advisory action heading' {
+        $script:codeText | Should -Match "label\('Recommended action'\)"
+        ($script:codeText -replace 'Recommended action','') | Should -Not -Match 'recommend'
     }
 
-    It 'New section strings are ASCII: no em-dash (U+2014) in any code line (Global Constraint 3)' {
-        # The only em-dash in the file is the top-of-file '//' comment (excluded here);
-        # every rendered dash in this section must be "--".
-        $script:codeText | Should -Not -Match ([char]0x2014)
+    It 'Uses an em dash for missing deadlines and honors the shared audit-date label' {
+        $script:codeText | Should -Match 'p\.DeadlineLabel \|\|'
+        $script:codeText | Should -Match "p\.DeadlineDate.*'—'"
     }
 }
 

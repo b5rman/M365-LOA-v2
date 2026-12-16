@@ -223,7 +223,7 @@
                 $copilotPriced = $copilotPrice -gt 0
                 $cpPriceTag   = if ($copilotPriced) { "($([char]0x20AC)$($copilotPrice.ToString('N2', [cultureinfo]::InvariantCulture))/mo)" } else { "(not in the current price list)" }
                 $cpPriceTagYr = if ($copilotPriced) { "($([char]0x20AC)$($copilotPrice.ToString('N2', [cultureinfo]::InvariantCulture))/mo, $([char]0x20AC)$($copilotAnnual.ToString('N2', [cultureinfo]::InvariantCulture))/yr)" } else { "(not in the current price list)" }
-                $cpUnpricedNote = if ($copilotPriced) { "" } else { " The held Copilot license ($copilotSku) has no row in this run's price list, so no figure is booked -- confirm its cost before acting." }
+                $cpUnpricedNote = if ($copilotPriced) { "" } else { " The held Copilot license ($(Resolve-SkuFriendlyName $copilotSku)) has no row in this run's price list, so no figure is booked -- confirm its cost before acting." }
                 $cpReclaimTail = if ($copilotPriced) { " Savings: $([char]0x20AC)$($copilotPrice.ToString('N2', [cultureinfo]::InvariantCulture))/mo ($([char]0x20AC)$($copilotAnnual.ToString('N2', [cultureinfo]::InvariantCulture))/yr)." } else { $cpUnpricedNote }
                 $cpUnmeasuredTail = if ($copilotPriced) { " Annual cost: $([char]0x20AC)$($copilotAnnual.ToString('N2', [cultureinfo]::InvariantCulture))." } else { $cpUnpricedNote }
                 $cpAtRiskTail = if ($copilotPriced) { " At-risk spend: $([char]0x20AC)$($copilotPrice.ToString('N2', [cultureinfo]::InvariantCulture))/mo ($([char]0x20AC)$($copilotAnnual.ToString('N2', [cultureinfo]::InvariantCulture))/yr)." } else { $cpUnpricedNote }
@@ -573,6 +573,7 @@
                 } else {
                     $rec = [Recommendation]::new()
                     $rec.Tag = 'AI_OVERLAP_REVIEW'; $rec.Category = 'Copilot Adoption'
+                    if ($tenant -and $tenant['IncludeAssessmentText'] -and $tpPriced) { $rec.Metadata.Presentation = @{ Comparison=$tpAnnual } }
                     # BF-050: the figure clause is dropped entirely when unpriced -- printing
                     # "EUR 0.00/mo (EUR 0.00/yr)" reads as a measured zero rather than a
                     # missing price. Savings was already 0 on this branch, so no money moves.

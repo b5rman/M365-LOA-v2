@@ -30,6 +30,19 @@ Describe 'Assessment parity' {
     It 'AcceptsIdenticalInputs' {
         @(Compare-Samples $baseline $candidate).Count | Should -Be 0
     }
+    It 'applies only the approved evidence string on the baseline and still detects a cent or a text change' {
+        $fixture=Get-Content "$PSScriptRoot/fixtures/ApprovedAssessmentWording.json" -Raw | ConvertFrom-Json -AsHashtable
+        $old=@($fixture.Evidence.Keys)[0]
+        $baseline[0] | Add-Member NoteProperty Target ([pscustomobject]@{Evidence=$old})
+        $candidate[0] | Add-Member NoteProperty Target ([pscustomobject]@{Evidence=$fixture.Evidence[$old]})
+        $expected=@(ConvertTo-ApprovedAssessmentBaseline @($baseline | ConvertTo-AssessmentRecord) $fixture)
+        @(Compare-AssessmentSnapshot $expected @($candidate | ConvertTo-AssessmentRecord)).Count | Should -Be 0
+        $candidate[0].Row.'Estimated Annual Savings (EUR)' += 0.01d
+        @(Compare-AssessmentSnapshot $expected @($candidate | ConvertTo-AssessmentRecord)).Count | Should -Be 1
+        $candidate[0].Row.'Estimated Annual Savings (EUR)' -= 0.01d
+        $candidate[0].Target.Evidence += ' changed'
+        @(Compare-AssessmentSnapshot $expected @($candidate | ConvertTo-AssessmentRecord)).Count | Should -Be 1
+    }
     It 'DetectsOneCentDrift' {
         $candidate[1].Row.'Estimated Annual Savings (EUR)' += 0.01d
         $candidate[2].Row.'Estimated Annual Savings (EUR)' -= 0.01d
@@ -113,9 +126,14 @@ Describe 'Synthetic assessment cases' {
         @($grid | Where-Object { @($_.Row.psobject.Properties).Count -ne 124 }).Count | Should -Be 0
         $grid[0].Row.'Assigned Licenses' | Should -Be 'SPE_E3'
         $grid[7].Row.'Assigned Licenses' | Should -Be 'SPE_E3; MCOEV'
+        $grid[0].Row.'License Friendly Names' | Should -BeExactly 'Microsoft 365 E3'
+        $grid[7].Row.'License Friendly Names' | Should -BeExactly 'Microsoft 365 E3; Microsoft Teams Phone Standard'
+        $grid[8].Row.'Assigned Licenses' | Should -BeExactly 'SPE_E5; POWER_BI_PRO'
+        $grid[8].Row.'License Friendly Names' | Should -BeExactly 'Microsoft 365 E5; Power BI Pro'
         $grid[304].Row.'All Tags' | Should -Match 'UNLICENSED_DATA'
         $grid[304].Context.MailboxSizeMB | Should -Be 44
         $grid[304].Context.SkuList.Count | Should -Be 0
+        $grid[304].Row.'License Friendly Names' | Should -BeExactly '[UNLICENSED]'
     }
     It 'Routes the incremental Teams Phone claim by raw marker and keeps a separate contributor' {
         $row = [pscustomobject]@{

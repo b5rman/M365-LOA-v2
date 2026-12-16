@@ -36,7 +36,7 @@
             $_ -and ($_ -split ':', 2)[0].Trim() -in $userViralSkus
         } | ForEach-Object { $_.Trim() })
         $vcConflictSentence = if ($vcViralErrors.Count -gt 0) {
-            "A license assignment error is currently reported on this account ($($vcViralErrors -join '; ')) -- the provisioning conflict this class of license can cause is being observed now, not just possible."
+            "A license assignment error is currently reported on this account ($(Format-LoaLicenseList ($vcViralErrors -join '; ') -Errors)) -- the provisioning conflict this class of license can cause is being observed now, not just possible."
         } else {
             "These can cause provisioning conflicts in Entra ID."
         }

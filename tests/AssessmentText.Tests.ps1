@@ -5,6 +5,21 @@ BeforeAll {
     $examples = Get-Content "$PSScriptRoot/fixtures/AssessmentExamples.json" -Raw | ConvertFrom-Json -AsHashtable
 }
 Describe 'Assessment text contract' {
+    It 'names the actual products in an add-on summary without changing the claim' {
+        $p = New-WordingExample @{Tags=@('INACTIVE_ADDON');Context=@{};Facts=@{}}
+        $p.Recommendations[0].Metadata.FlaggedSkus = @('POWER_BI_PRO','VISIOCLIENT')
+        $view = New-LoaAssessmentPresentation @p
+        $view.Summary | Should -Match 'Power BI Pro, Visio Plan 2'
+        $p.Recommendations[0].Metadata.FlaggedSkus | Should -Be @('POWER_BI_PRO','VISIOCLIENT')
+    }
+    It 'names an assignment error once and preserves the machine evidence' {
+        $err = 'POWER_BI_PRO: CountViolation'
+        $p = New-WordingExample @{Tags=@('LICENSE_ERROR');Context=@{LicenseErrors=$err};Facts=@{}}
+        $p.Row.Assessment = $p.Recommendations[0].Text = "License assignment failed: $err."
+        $view = New-LoaAssessmentPresentation @p
+        $view.Details | Should -BeExactly 'License assignment failed: Power BI Pro: CountViolation.'
+        $p.Context.LicenseErrors | Should -BeExactly $err
+    }
     It 'does not treat an unavailable Copilot report as inactivity for <_>' -ForEach 'COPILOT_RECLAIM','COPILOT_WATCHLIST' {
         $p=New-WordingExample @{Tags=@($_);Context=@{};Facts=@{}}
         $p.Recommendations[0].Metadata.Presentation.Measured=$false

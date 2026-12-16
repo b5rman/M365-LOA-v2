@@ -9,6 +9,9 @@
     Folder containing the LOA output files. Defaults to the repository's output folder, from any working directory.
 .PARAMETER ReportCsv
     Explicit user CSV; if omitted the newest M365_LicenseOptimization_*.csv is used.
+.PARAMETER WordStyle
+    Classic uses the July text cover and shaded tables. Current uses the artwork and contents page.
+    An explicit LogoPath selects Current unless WordStyle is specified.
 .PARAMETER CustomerName
     Customer name for the cover page. Falls back to ExecutiveSummary CSV derivation.
 .PARAMETER LogoPath
@@ -24,7 +27,9 @@ param(
     [string]$CustomerName = '',
     [string]$LogoPath,
     [switch]$PayloadOnly,
-    [ValidateSet('Legacy','Reviewed')][string]$AssessmentTextMode = 'Legacy'
+    [ValidateSet('Legacy','Reviewed')][string]$AssessmentTextMode = 'Legacy',
+    [hashtable]$ReportSnapshot,
+    [ValidateSet('Classic','Current')][string]$WordStyle = 'Classic'
 )
 
 # PowerShell 7.7 or later only (README, Requirements). On .NET 11 a double converts to a decimal exactly, so a money figure
@@ -130,6 +135,10 @@ $config      = Get-EngagementConfig -ScriptRoot $repoRoot
 # initialized instance instead of nesting a fresh empty one (every price would read 0).
 $skuData     = Initialize-SkuData -ScriptRoot $repoRoot -WarningAction SilentlyContinue
 $reviewed = $AssessmentTextMode -eq 'Reviewed'
+if ($ReportSnapshot) {
+    $plan = $ReportSnapshot.Plan.Clone()
+    $reviewed = $plan['AssessmentTextMode'] -eq 'Reviewed'
+} else {
 $plan = Build-RemediationPlan -UserRows $userRows -SkuRows $skuRows -ActionData $actionData -Config $config -SkuData $skuData -IncludePresentation:$reviewed
 if ($reviewed) {
     if ($env:LOA_RUNTIME_HOST -eq 'MemoryV1') {
@@ -138,6 +147,14 @@ if ($reviewed) {
         Import-Module "$repoRoot\modules\RemediationText.psm1" -Force -DisableNameChecking
     }
     $plan = ConvertTo-LoaRemediationDisplayPlan -Plan $plan
+}
+if ($env:LOA_RUNTIME_HOST -eq 'MemoryV1') {
+    Import-LoaMemoryModule 'modules/TagDisplay.psm1'
+} else {
+    Import-Module "$repoRoot\modules\TagDisplay.psm1" -DisableNameChecking
+}
+$plan = Get-LoaOrderedReportPlan $plan
+if ($reviewed) { Set-LoaDeadlineLabels $plan (Get-LoaReportAuditDate -ReportCsv $ReportCsv) }
 }
 
 # ── Format report date from run timestamp ─────────────────────────────────────
@@ -200,6 +217,7 @@ $strippedPlan = @{
     Totals         = $plan.Totals
     TargetLicense  = $strippedTargetLicense
 }
+if ($ReportSnapshot -and !$plan.TargetLicense) { $strippedPlan.TargetLicense = @{} }
 if ($reviewed) { $strippedPlan.AssessmentTextMode = 'Reviewed' }
 
 $payload = @{
@@ -212,6 +230,12 @@ $payload = @{
 
 # ── Write payload JSON ────────────────────────────────────────────────────────
 $payloadPath = Join-Path $OutputFolder "M365_RemediationProposal_$runStamp.json"
+if ($ReportSnapshot) { $payload.reportView = $ReportSnapshot.Public }
+if (!$PSBoundParameters.ContainsKey('WordStyle')) {
+    if ($ReportSnapshot -and $ReportSnapshot.Public.WordStyle) { $WordStyle=$ReportSnapshot.Public.WordStyle }
+    elseif ($LogoPath) { $WordStyle='Current' }
+}
+$payload.wordStyle = $WordStyle
 $payload | ConvertTo-Json -Depth 12 | Set-Content -LiteralPath $payloadPath -Encoding UTF8
 
 if ($PayloadOnly) {
@@ -254,9 +278,11 @@ if ($LASTEXITCODE -ne 0) {
 Write-Host "  Remediation proposal written: $docxPath" -ForegroundColor Green
 # Clean up payload JSON after successful docx generation
 Remove-Item -Path $payloadPath -Force -ErrorAction SilentlyContinue
-$wordRefresh = Complete-LoaWordDocument -Path $docxPath
-if ($wordRefresh.Finalized) {
-    Write-Host "  Word refresh: table of contents filled, document properties set" -ForegroundColor DarkGreen
-} else {
-    Write-Host "  Word refresh skipped ($($wordRefresh.Reason)) -- Word fills the table of contents when the document is first opened" -ForegroundColor DarkYellow
+if ($WordStyle -eq 'Current') {
+    $wordRefresh = Complete-LoaWordDocument -Path $docxPath
+    if ($wordRefresh.Finalized) {
+        Write-Host "  Word refresh: table of contents filled, document properties set" -ForegroundColor DarkGreen
+    } else {
+        Write-Host "  Word refresh skipped ($($wordRefresh.Reason)) -- Word fills the table of contents when the document is first opened" -ForegroundColor DarkYellow
+    }
 }

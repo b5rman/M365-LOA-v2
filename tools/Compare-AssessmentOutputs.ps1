@@ -7,6 +7,7 @@
     Requires a fresh output directory. Compare every original field and typed finding,
     target-license result and full raw remediation plan including both lanes.
     -BaselineOnly repeats the same commit in a second process to test determinism.
+    For the reviewed starting commit, the reference includes exact approved strings from tests/fixtures/ApprovedAssessmentWording.json.
     Captures contain synthetic data only. Keep the output directory out of Git.
 #>
 [CmdletBinding()]
@@ -42,6 +43,12 @@ function Invoke-AssessmentCapture($Tree, $Name, $Mode) {
 $before = @(Invoke-AssessmentCapture $baselineRoot 'baseline' 'Legacy')
 $beforeCsv = @(Import-AssessmentCsvRecord "$destination/baseline.csv")
 if ($before.Count -ne 306 -or $beforeCsv.Count -ne 306) { throw 'Incomplete baseline capture' }
+$fixture = Get-Content -LiteralPath "$root/tests/fixtures/ApprovedAssessmentWording.json" -Raw | ConvertFrom-Json -AsHashtable
+$applyWording = !$BaselineOnly -and $BaselineRef -eq $fixture.baseline
+if ($applyWording) {
+    $before = @(ConvertTo-ApprovedAssessmentBaseline $before $fixture)
+    $beforeCsv = @(ConvertTo-ApprovedAssessmentBaseline $beforeCsv $fixture -Csv)
+}
 $tree = if ($BaselineOnly) { $baselineRoot } else { $root }
 $modes = @('Legacy')
 if (-not $BaselineOnly -and (Test-Path -LiteralPath "$tree/modules/AssessmentText.psm1")) { $modes += 'Reviewed' }
@@ -52,7 +59,7 @@ $differences = foreach ($mode in $modes) {
     Compare-AssessmentSnapshot -Baseline $beforeCsv -Candidate $afterCsv | Select-Object @{n='Mode';e={$mode}}, *
 }
 $report = [ordered]@{
-    BaselineRef = $BaselineRef; BaselineOnly = [bool]$BaselineOnly
+    BaselineRef = $BaselineRef; BaselineOnly = [bool]$BaselineOnly; ApprovedWordingApplied = $applyWording
     PowerShell = $PSVersionTable.PSVersion.ToString(); Culture = 'en-US'; ReferenceDateUtc = $referenceDate
     Period = 'D90'; Cases = $before.Count; Modes = $modes
     DifferenceCount = @($differences).Count; Differences = @($differences)

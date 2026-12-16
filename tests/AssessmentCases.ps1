@@ -92,7 +92,6 @@ function Invoke-AssessmentGrid {
             }
         }
         $tenant.ComplianceData = @{ Loaded = $true; DlpPoliciesLoaded = $true; DlpReadState = 'Complete'; DlpPolicies = @() }
-        $ctx.LicenseFriendly = $case.Stack
         $ctx.SkuList = $case.Stack.Split('+')
         $ctx.ActiveUser = [pscustomobject]@{ 'User Principal Name' = $ctx.UPN }
         $monthly = 0d
@@ -106,6 +105,10 @@ function Invoke-AssessmentGrid {
         # Build-UserRow reads AssignedSkus, while scenario evaluation uses SkuList.
         # Supplying only SkuList would silently exclude every target-license record.
         $ctx.AssignedSkus = if ($ctx.IsLicensed) { $ctx.SkuList -join '; ' } else { '[UNLICENSED]' }
+        # Match Build-UserContext. The plus-joined stack is a test identifier only.
+        $ctx.LicenseFriendly = if ($ctx.IsLicensed) {
+            ($ctx.SkuList | ForEach-Object { Resolve-SkuFriendlyName $_ } | Sort-Object) -join '; '
+        } else { $ctx.AssignedSkus }
         $ctx.MonthlyCost = [math]::Round($monthly, 2)
         $ctx.AnnualCost = [math]::Round($monthly * 12, 2)
         $ctx.EffectiveSkuSet = Get-LoaEffectiveSkuSet -SkuList $ctx.SkuList -SuiteIncludes $catalogue.SuiteIncludes -DisabledPlans $null

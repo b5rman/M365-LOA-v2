@@ -1599,7 +1599,7 @@ Describe 'M365-Heatmap.ps1 -- spend counted, not assessed (owner decision 2026-1
             if (-not $m.Success) { throw "no KPI tile labelled '$Label'" }
             [pscustomobject]@{ Title = $m.Groups[1].Value; Value = $m.Groups[2].Value }
         }
-        function script:Format-N0 { param([decimal]$Value) [string]::Format('{0:N0}', $Value) }
+        function script:Format-N0 { param([decimal]$Value) $Value.ToString('N0', [cultureinfo]::InvariantCulture) }
         $script:hsRows = @(
             (New-HeatmapUserRow -Upn 'a@c.com' -Name 'Alice' -Category 'Disabled Account' -AllTags 'DISABLED_ACCOUNT' -Savings '500' -Cost '500' -Licenses 'Microsoft 365 E3')
             (New-HeatmapUserRow -Upn 'b@c.com' -Name 'Bob' -Category 'No Findings' -AllTags '' -Cost '1372.08' -Licenses 'Microsoft 365 E3; Dynamics 365 for Sales Enterprise Edition')
@@ -2051,7 +2051,7 @@ Describe 'M365-Heatmap.ps1 -- the License Inventory renders a tenant subscriptio
         # One row of the rendered table: its markup and its seven cells (attributes, markup, text).
         function script:Get-TsRow {
             param([string]$Markup, [string]$Sku)
-            $row = @([regex]::Matches($Markup, '<tr>.*?</tr>', 'Singleline') | Where-Object { $_.Value.Contains(">$Sku</div>") })
+            $row = @([regex]::Matches($Markup, '<tr>.*?</tr>', 'Singleline') | Where-Object { $_.Value.Contains('data-sku="' + $Sku + '"') })
             if ($row.Count -ne 1) { throw "expected exactly one row for $Sku, found $($row.Count)" }
             $cells = @([regex]::Matches($row[0].Value, '<td([^>]*)>(.*?)</td>', 'Singleline') | ForEach-Object {
                 [pscustomobject]@{ Attrs = $_.Groups[1].Value; Html = $_.Groups[2].Value; Text = ($_.Groups[2].Value -replace '<[^>]+>', '').Trim() }
@@ -2106,6 +2106,7 @@ Describe 'M365-Heatmap.ps1 -- the License Inventory renders a tenant subscriptio
 
     It 'a seat row renders as it always did: assigned / total, availability, a utilisation bar, the price and the annual cost on the seats assigned' {
         $cells = $script:tsSeat.Cells
+        $cells[0].Text | Should -BeExactly 'Microsoft 365 E3'
         $cells[1].Text | Should -Be '80 / 100'
         $cells[1].Attrs | Should -Not -BeLike '*data-sort*' -Because 'only the tenant cell opts out of the numeric sort'
         $cells[2].Text | Should -Be '20'
@@ -2747,7 +2748,7 @@ Describe 'M365-Heatmap.ps1 -- tile route gate: countOnly/advisory flags (task A3
 
     It 'formatRec labels gap-map recs with the primary scope category' {
         $src = Get-Content -LiteralPath $script:scriptPath -Raw
-        $src | Should -Match 'formatRec\(u\.Rec, u\.RawTags, u\.Category\)'
+        $src | Should -Match 'formatRec\(formatAssessmentAmounts\(u\.Rec \|\| ''''\), u\.RawTags, u\.Category\)'
         $start = $src.IndexOf('function formatRec(')
         $start | Should -BeGreaterThan -1
         $i = $src.IndexOf('{', $start)
@@ -2938,7 +2939,7 @@ Describe 'M365-Heatmap.ps1 -- tile route gate: countOnly/advisory flags (task A3
     It 'The Assessment Guide explains the confidence chips, using the same CSS classes the user table renders' {
         $rows = @(New-HeatmapUserRow -Upn 'a@c.com' -Name 'Alice' -Category 'Dormant' -AllTags 'DORMANT' -Savings '10')
         $html = Invoke-Heatmap -Rows $rows -Folder (Join-Path $TestDrive 'guide-confidence')
-        $html | Should -Match 'Assessment Confidence</h3>'
+        $html | Should -Match 'Primary finding confidence</h3>'
         # Real chip classes, not hand-styled swatches -- a legend that restyled its own chips
         # could drift from the thing it claims to explain.
         foreach ($cls in @('conf-chip conf-high', 'conf-chip conf-medium', 'conf-chip conf-review')) {
@@ -2949,7 +2950,7 @@ Describe 'M365-Heatmap.ps1 -- tile route gate: countOnly/advisory flags (task A3
         $html | Should -Match 'conditional'
         $html | Should -Match 'verify before acting'
         # Advisory tone: the guide must not tell the reader what to do (repo-wide rule).
-        $html | Should -Not -Match 'Assessment Confidence[\s\S]{0,1200}should be removed'
+        $html | Should -Not -Match 'Primary finding confidence[\s\S]{0,1200}should be removed'
     }
 
     It 'The Potential Annual Savings KPI shows ONLY the percentage sub-line; the breakdown lives in its tooltip, not duplicated on the tile' {
@@ -3700,7 +3701,7 @@ Describe 'M365-Heatmap.ps1 -- Confidence chip on the user card (task B3)' {
         # things under one label. Category keeps its badges; Confidence gets its own.
         $script:heatmapSrcB3 | Should -Match '\$\{renderCatBadge\(u\.Category\)\}\$\{renderTags\(u\.Tags,\s*99\)\}'
         $script:heatmapSrcB3 | Should -Not -Match '\$\{renderTags\(u\.Tags,\s*99\)\}\$\{confChip\(u\.Conf\)\}'
-        $script:heatmapSrcB3 | Should -Match "mf-label""\>Confidence\<"
+        $script:heatmapSrcB3 | Should -Match "mf-label""\>Primary finding confidence\<"
         # Only rendered when a confidence value exists, so a No Findings / Unlicensed row
         # never shows an empty labelled field.
         $script:heatmapSrcB3 | Should -Match '\$\{u\.Conf \?'
@@ -4818,7 +4819,7 @@ Describe 'M365-Heatmap.ps1 -- Power BI activity section in the user modal (PR A)
         $tmpl = [regex]::Match($html, 'function showUserDetail\(u\)\s*\{(?s:.*?)\n\}').Value
         $iLic = $tmpl.IndexOf('Assigned Licenses')
         $iPbi = $tmpl.IndexOf('${pbiHtml}')
-        $iRec = $tmpl.IndexOf('Assessments')
+        $iRec = $tmpl.IndexOf('formatAssessmentField(formatAccountAssessment(u))')
         $iLic | Should -BeGreaterThan -1
         $iPbi | Should -BeGreaterThan $iLic
         $iRec | Should -BeGreaterThan $iPbi

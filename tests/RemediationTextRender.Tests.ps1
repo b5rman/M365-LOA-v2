@@ -17,6 +17,39 @@ Describe 'Reviewed remediation HTML and Word' {
         $payload = Get-Content $payloadPath -Raw
         $plan = ($payload | ConvertFrom-Json).plan
     }
+    It 'uses the heatmap assessment panel, summary typography and disclosure styles' {
+        $html | Should -Match '\.modal-rec\{[^}]*background:var\(--navy-surface\)[^}]*font-size:13px'
+        $html | Should -Match '\.modal-rec summary\{[^}]*color:var\(--p-teal\)[^}]*font-weight:600'
+        $html | Should -Match '\.modal-rec details\[open\] summary\{margin-bottom:8px\}'
+        $html | Should -Match '\.assessment-summary li\{margin:0 0 5px\}'
+    }
+    It 'keeps approval and unknown coverage checks while removing redundant Teams checks' {
+        Import-Module "$root/modules/RemediationText.psm1" -Force
+        $catalog = Get-Content "$root/remediation/RemediationActions.json" -Raw | ConvertFrom-Json
+        $pkg = [pscustomobject]@{
+            Tags=@('TEAMS_UNBUNDLING'); UserCount=2; VerificationQuestion=''
+            Prerequisites=@($catalog.Actions.TEAMS_UNBUNDLING.Prerequisites) + 'Custom approval'
+            DisplayEvidence=@{ExchangeVerified=$true;Counts=@{Total=2;Admin=1}}
+        }
+        $text=Get-LoaRemediationText $pkg Savings
+        $text.Lead | Should -Match 'no Teams activity'
+        $text.Lead | Should -Match '1 of 2 accounts'
+        $text.Checks | Should -Contain 'Custom approval'
+        $text.Checks | Should -Not -Contain 'Zero Teams activity confirmed'
+        $text.Checks -join ' ' | Should -Match 'agreement.*EEA'
+        $text.Question | Should -Match 'upcoming work'
+        $pkg.Prerequisites | Should -Contain 'Zero Teams activity confirmed'
+        $pkg.Tags=@('DORMANT')
+        $pkg.Prerequisites=$catalog.Actions.DORMANT.Prerequisites
+        $text=Get-LoaRemediationText $pkg Savings
+        $text.Checks -join ' ' | Should -Match 'Keep the license if a hold or retention marker applies'
+        $text.Checks -join ' ' | Should -Not -Match 'Review-confidence'
+        $pkg.DisplayEvidence.ExchangeVerified=$false
+        $pkg.Prerequisites=@('Check Exchange Online manually before acting')
+        $text=Get-LoaRemediationText $pkg Savings
+        $text.Lead | Should -Match 'could not verify'
+        $text.Checks | Should -Contain 'Check Exchange Online manually before acting'
+    }
     It 'keeps narrow-screen scrolling inside the account table' {
         $html | Should -Match '\.modal-box \.modal-table\{[^}]*overflow-x:auto'
     }
@@ -29,7 +62,7 @@ Describe 'Reviewed remediation HTML and Word' {
         $htmlPlan.Phases[0].Packages[0].Display.Actions[0] | Should -BeExactly $plan.Phases[0].Packages[0].Display.Actions[0]
     }
     It 'runs the emitted JS for packages, legacy progress keys, filtered evidence and safe fallback' -Skip:(!(Get-Command node -ErrorAction SilentlyContinue)) {
-        $functions = foreach ($name in @('asArray','isTenantPkg','escHtml','fmtEur','riskChip','packageDisplay','packageInstructions','pkgKeyOf','userKeyOf','rowKey','renderPackageModal','renderUserModal','cleanBody','extractAmount','styleNotes','getTagLabelStyle','formatRecBody','formatRec','pbiRoleLabel','pbiActivitySection')) {
+        $functions = foreach ($name in @('asArray','isTenantPkg','renderKpis','pkgCard','overallCounts','renderProgressToolbar','escHtml','fmtEur','formatAssessmentSummary','formatAssessmentAmounts','formatSupportingFindings','formatAssessmentField','riskChip','packageDisplay','packageInstructions','pkgKeyOf','userKeyOf','rowKey','pkgKeys','renderPackageModal','renderUserModal','cleanBody','extractAmount','styleNotes','getTagLabelStyle','formatRecBody','formatRec','pbiRoleLabel','pbiActivitySection')) {
             $fn = [regex]::Match($html,"(?m)^function $name\([^\r\n]*?\) \{(?:[^\r\n]*\}\r?$|[\s\S]*?^\})")
             $fn.Success | Should -BeTrue -Because $name
             $fn.Value
@@ -40,10 +73,25 @@ const source = fs.readFileSync(process.argv[2], "utf8");
 const plan = JSON.parse(source.match(/const REMPLAN = (.+);/)[1]);
 const p = plan.Phases[0].Packages[0], u = p.Users[0], d = p.Display;
 const TAG_DISPLAY_LABELS = {}, TAG_LABEL_STYLE_MAP = {};
+const REMPLAN={Totals:{UserCount:1,SavingsEUR:108010.32,ComplianceCostEUR:5122.2},
+  Phases:[{Packages:[p,{Tags:['UNASSIGNED_POOL'],Users:[{UPN:'pool'}]}]}],ComplianceLane:plan.ComplianceLane};
+function rsProgKeys(){return [];}
+function progCount(){return 0;}
+function pkgProgressHtml(){return '';}
 const el = {classList:{add(){}}}, document = {getElementById(){return el;}};
 let _modalPkg, _modalIsComp, _modalUsers, _rsModalActive, DEMO_applied = false;
 function updateModalProgress(){} function updateSelectAllState(){}
 function crossTileHint(){return "";} function progIsDone(){return false;}
+renderKpis();
+assert.match(el.innerHTML,/Potential Annual Savings.*€108,010\/yr/);
+assert.match(el.innerHTML,/Potential Compliance Costs.*€5,122\/yr/);
+assert.match(el.innerHTML,/Accounts with Actions.*class="value">1</);
+assert.match(el.innerHTML,/Remediation Packages.*class="value">3</);
+renderProgressToolbar();
+assert.match(el.innerHTML,/Phase account rows: 1 · Compliance rows: 1 · License products: 1/);
+assert.match(el.innerHTML,/0 of 3 items complete/);
+assert.match(pkgCard({...p,DeadlineDate:'01/01/2000',DeadlineLabel:'Recorded deadline passed · 01 Jan 2000'},0,0),/Recorded deadline passed · 01 Jan 2000/);
+assert.match(pkgCard(p,0,0),/1 account</);
 const key = rowKey(p, false, u);
 const legacy = {...p}; delete legacy.Display;
 assert.equal(key, rowKey(legacy, false, u));
@@ -55,11 +103,21 @@ for(const s of [d.Lead,...d.Checks,d.Question,...d.Actions,d.Verify]) {
   const next = body.indexOf(escHtml(s)); assert(next > pos, s); pos = next;
 }
 assert(packageInstructions({...d,Actions:['A; <B>']}).includes('A; &lt;B&gt;'));
+const lead=packageInstructions({...d,Lead:'Access is protected. Preserve <mail>. Keep files.'});
+assert.match(lead,/<p>Access is protected\.<\/p> <ul><li>Preserve &lt;mail&gt;\.<\/li> <li>Keep files\.<\/li><\/ul>/);
+assert.match(lead,/After the change/);
 assert.equal(packageDisplay({...p,Display:{...d,Actions:'not an array'}}),null);
 renderUserModal(u);
 assert.match(el.innerHTML,/SummarySecret &lt;\/script&gt;/);
 assert.match(el.innerHTML,/GroupSecret &lt;example&gt;/);
-assert.match(el.innerHTML,/<details>/);
+assert.match(el.innerHTML,/<div class="modal-field"><div class="mf-label">Assessments<\/div><div class="modal-rec"[^>]*><div class="assessment-summary">/);
+assert.match(el.innerHTML,/<details><summary>Supporting findings \(2\)<\/summary>/);
+assert.equal(formatAssessmentAmounts('€1.234,50/yr'), '€1,235/yr');
+renderUserModal({...u,AssessmentSummary:'Access is blocked. Keep files. Check services. The €152.88 annual estimate applies to reassignment.',
+  AssessmentDetails:'Annual cost: €152,88 | PolicySecret'});
+assert.match(el.innerHTML,/<p>Access is blocked\.<\/p>\s*<ul><li>Keep files\.<\/li> <li>Check services\.<\/li><\/ul>/);
+assert.match(el.innerHTML,/<p class="assessment-estimate">The <strong>€153<\/strong> annual estimate/);
+assert.doesNotMatch(el.innerHTML,/€152[.,]88/);
 _modalIsComp = true; _modalPkg = plan.ComplianceLane[0];
 renderUserModal(u);
 assert.match(el.innerHTML,/PolicySecret &amp; WorkspaceSecret/);

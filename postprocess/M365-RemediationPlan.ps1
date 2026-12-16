@@ -16,7 +16,8 @@ param(
     # ConvertTo-DemoAnonymizedPlan below), unlike the client-side ?demo=1 quick fix, whose
     # raw page source still carries the real data underneath.
     [switch]$DemoOutput,
-    [ValidateSet('Legacy','Reviewed')][string]$AssessmentTextMode = 'Legacy'
+    [ValidateSet('Legacy','Reviewed')][string]$AssessmentTextMode = 'Legacy',
+    [hashtable]$ReportSnapshot
 )
 
 # PowerShell 7.7 or later only (README, Requirements). On .NET 11 a double converts to a decimal exactly, so a money figure
@@ -312,6 +313,10 @@ $config      = Get-EngagementConfig -ScriptRoot $repoRoot
 # reads 0 and the base-licence view silently reports the tenant as costing nothing.
 $skuData     = Initialize-SkuData -ScriptRoot $repoRoot -WarningAction SilentlyContinue
 $reviewed = $AssessmentTextMode -eq 'Reviewed'
+if ($ReportSnapshot) {
+    $plan = $ReportSnapshot.Plan.Clone()
+    $reviewed = $plan['AssessmentTextMode'] -eq 'Reviewed'
+} else {
 $plan = Build-RemediationPlan -UserRows $userRows -SkuRows $skuRows -ActionData $actionData -Config $config -SkuData $skuData -IncludePresentation:$reviewed
 if ($reviewed) {
     if ($env:LOA_RUNTIME_HOST -eq 'MemoryV1') {
@@ -321,13 +326,30 @@ if ($reviewed) {
     }
     $plan = ConvertTo-LoaRemediationDisplayPlan -Plan $plan
 }
+}
 
-# ── Format report date from run timestamp ───────────────────────────────────────
-# 'MMMM yyyy' (month + year only, no day) to match the assessment heatmap header
-# subtitle -- same as M365-Heatmap.ps1's $reportDate.
-$reportDate = $runStamp
-if ($runStamp -match '^(\d{8})_') {
-    try { $reportDate = [datetime]::ParseExact($Matches[1], 'yyyyMMdd', $null).ToString('MMMM yyyy') } catch { }
+# MixRows covers target suites only. Include the current suites and retained
+# add-ons too, without changing the model's comparison keys or stack order.
+if ($plan.TargetLicense -and $plan.TargetLicense.Users) {
+    $displayNames = @{}
+    foreach ($user in $plan.TargetLicense.Users) {
+        foreach ($part in @($user.CurrentBaseSku, $user.TargetBaseSku) + @($user.RetainedAddOns) + @($user.TargetStack)) {
+            if ($part -and !$displayNames.ContainsKey($part) -and $skuData.FriendlyNames.ContainsKey($part)) {
+                # Only catalogue entries can enter the customer and demo lookup.
+                $displayNames[$part] = $skuData.FriendlyNames[$part]
+            }
+        }
+    }
+    $plan.TargetLicense = $plan.TargetLicense.PSObject.Copy()
+    $plan.TargetLicense | Add-Member NoteProperty LicenseNames $displayNames -Force
+}
+
+# Date labels reflect the audit, even when its files have been copied.
+$auditDate = Get-LoaReportAuditDate -ReportCsv $ReportCsv
+$reportDate = $auditDate.ToString('MMMM yyyy', [cultureinfo]::InvariantCulture)
+if (!$ReportSnapshot) {
+    $plan = Get-LoaOrderedReportPlan $plan
+    Set-LoaDeadlineLabels $plan $auditDate
 }
 
 # ── Output path ─────────────────────────────────────────────────────────────────
@@ -486,10 +508,16 @@ header p{margin-top:4px;color:var(--text-secondary);font-size:13px;position:rela
 .modal-meta .m-save{color:var(--p-teal);font-size:16px;font-weight:700}
 .modal-meta .m-invest{color:var(--p-peach);font-size:16px;font-weight:700}
 .modal-section{margin-bottom:14px}
-.modal-section .m-label{font-size:11px;color:var(--text-dim);text-transform:uppercase;letter-spacing:.5px;margin-bottom:4px}
+.modal-box h3.account-name{font-size:17px;font-weight:600;color:var(--p-teal);margin-bottom:4px;overflow-wrap:anywhere}
+.account-upn{font-size:12px;color:var(--text-dim);margin-bottom:16px;overflow-wrap:anywhere}
+.package-summary{margin:0 0 14px}
+.package-summary .assessment-summary,.package-summary .assessment-summary>:last-child{margin-bottom:0}
+.modal-section p.list-hint{font-size:12px;color:var(--text-secondary);margin:0 0 6px}
+.modal-section .m-label{font-size:11px;font-weight:600;color:var(--text-dim);text-transform:uppercase;letter-spacing:.5px;margin-bottom:4px}
 .modal-section p{font-size:13px;color:var(--text-primary)}
 .modal-section ul{margin-left:18px;font-size:13px}
 .modal-section ul li{margin-bottom:3px}
+$(Get-LoaAssessmentStyles)
 .lic-list{list-style:none;margin:0;padding:0}
 .lic-list li{font-size:13px;color:var(--text-primary);padding:3px 0 3px 14px;position:relative;border-bottom:1px solid var(--overlay-2)}
 .lic-list li:last-child{border-bottom:none}
@@ -515,8 +543,8 @@ header p{margin-top:4px;color:var(--text-secondary);font-size:13px;position:rela
   .modal-box{padding:20px 16px;overflow-wrap:anywhere}
   .modal-box .modal-table{display:block;max-width:100%;overflow-x:auto;overflow-wrap:normal}
 }
-.modal-table th{text-align:left;font-size:11px;color:var(--text-dim);text-transform:uppercase;letter-spacing:.5px;padding:6px 8px;border-bottom:1px solid var(--navy-border)}
-.modal-table td{padding:5px 8px;border-bottom:1px solid var(--overlay-2)}
+.modal-table th{text-align:left;font-size:13px;font-weight:600;color:var(--text-secondary);background:var(--navy-surface);padding:8px;border-bottom:1px solid var(--navy-border)}
+.modal-table td{padding:7px 8px;border-bottom:1px solid var(--overlay-2)}
 .modal-table td.num{font-family:'JetBrains Mono',monospace;text-align:right;white-space:nowrap}
 .modal-table th.num{text-align:right}
 .modal-table tr.u-row{cursor:pointer}
@@ -537,7 +565,7 @@ header p{margin-top:4px;color:var(--text-secondary);font-size:13px;position:rela
    text to wrap, and its select-all box is centred, so an overlaid caret would land on
    top of the box rather than beside it. */
 .modal-table.lsort th:not(.chk-cell){position:relative;padding-right:16px}
-.modal-table.lsort th:not(.chk-cell)::after{position:absolute;right:4px;top:6px;margin-left:0}
+.modal-table.lsort th:not(.chk-cell)::after{position:absolute;right:4px;top:8px;margin-left:0}
 .modal-table.lsort th.lsort-active::after{opacity:1}
 .modal-table.lsort th.lsort-asc::after{transform:rotate(180deg)}
 .back-link{display:inline-block;font-size:12px;color:var(--p-teal);text-decoration:none;margin-top:4px}
@@ -653,7 +681,7 @@ h2{font-family:'Sora',sans-serif;font-size:16px;font-weight:600;color:var(--p-te
 .progress-toolbar .pt-label{font-family:'Sora',sans-serif;font-weight:700;color:var(--text-primary);font-size:13px}
 .progress-toolbar .pt-bar{flex:1;min-width:120px;height:7px;background:var(--overlay-med);border-radius:4px;overflow:hidden}
 .progress-toolbar .pt-fill{height:100%;background:linear-gradient(90deg,var(--p-teal),var(--p-purple));transition:width .25s}
-.progress-toolbar .pt-count{font-family:'JetBrains Mono',monospace;font-size:12px;color:var(--text-secondary);white-space:nowrap}
+.progress-toolbar .pt-count{cursor:help;font-family:'JetBrains Mono',monospace;font-size:12px;color:var(--text-secondary);white-space:nowrap}
 .progress-toolbar .pt-demo{color:var(--p-peach)}
 .progress-toolbar .pt-actions{display:flex;gap:8px;flex-wrap:wrap}
 .prog-btn{background:var(--navy-card);color:var(--text-primary);border:1px solid var(--navy-border);border-radius:6px;padding:6px 12px;font-size:12px;cursor:pointer;font-family:'Sora',sans-serif;transition:all .15s}
@@ -758,9 +786,9 @@ h2{font-family:'Sora',sans-serif;font-size:16px;font-weight:600;color:var(--p-te
 # the demo file gets a plain generic literal -- deliberately NOT a hash (hashing
 # is reserved for the invisible PROGRESS_KEY localStorage namespace below, not for
 # anything a viewer of the page can read).
-$realHeaderLine = "  <p>$safeTenantName &mdash; $safeReportDate <button type=`"button`" class=`"info-btn`" id=`"howitworks-btn`">&#x1F4A1; How it works</button> <button type=`"button`" class=`"info-btn`" id=`"theme-toggle`" onclick=`"toggleTheme()`" data-tip=`"Toggle light / dark theme`">&#x1F319; Theme</button></p>"
+$realHeaderLine = "  <p>$safeTenantName &mdash; $safeReportDate <button type=`"button`" class=`"info-btn`" id=`"howitworks-btn`">&#x1F4A1; How It Works</button> <button type=`"button`" class=`"info-btn`" id=`"theme-toggle`" onclick=`"toggleTheme()`" data-tip=`"Toggle light / dark theme`">&#x1F319; Theme</button></p>"
 $demoTenantLabel = 'Demo Tenant (anonymized)'
-$demoHeaderLine = "  <p>$demoTenantLabel &mdash; $safeReportDate <button type=`"button`" class=`"info-btn`" id=`"howitworks-btn`">&#x1F4A1; How it works</button> <button type=`"button`" class=`"info-btn`" id=`"theme-toggle`" onclick=`"toggleTheme()`" data-tip=`"Toggle light / dark theme`">&#x1F319; Theme</button></p>"
+$demoHeaderLine = "  <p>$demoTenantLabel &mdash; $safeReportDate <button type=`"button`" class=`"info-btn`" id=`"howitworks-btn`">&#x1F4A1; How It Works</button> <button type=`"button`" class=`"info-btn`" id=`"theme-toggle`" onclick=`"toggleTheme()`" data-tip=`"Toggle light / dark theme`">&#x1F319; Theme</button></p>"
 
 $htmlTail = @"
   <div class="kpis" id="kpis"></div>
@@ -772,6 +800,7 @@ $htmlTail = @"
   <div id="phases"></div>
   $unplannedMarker
   <div id="unplanned"></div>
+  $(if ($ReportSnapshot) { $ReportSnapshot.Html })
 </main>
 "@
 
@@ -921,7 +950,7 @@ function New-RemediationPlanScriptHead {
 # KEEP IN SYNC with escHtml() in M365-Heatmap.ps1 (JS layer XSS protection).
 # Shared VERBATIM between the real file and the -DemoOutput file (only the head
 # built by New-RemediationPlanScriptHead, above, differs between the two).
-$literalJsBlock = @'
+$literalJsBlock = (Get-LoaAssessmentSummaryScript) + "`n" + @'
 
 // escHtml -- KEEP IN SYNC with escHtml() usage convention in M365-Heatmap.ps1
 function escHtml(s) {
@@ -1220,7 +1249,7 @@ function progressBarHtml(done, total) {
   var pct = Math.round(done / total * 100);
   return '<div class="pkg-progress' + (done === total ? ' complete' : '') + '">'
     + '<div class="pp-bar"><div class="pp-fill" style="width:' + pct + '%"></div></div>'
-    + '<span class="pp-txt">' + done + ' / ' + total + ' done</span></div>';
+    + '<span class="pp-txt">' + done.toLocaleString('en-GB') + ' of ' + total.toLocaleString('en-GB') + ' complete</span></div>';
 }
 function pkgProgressHtml(p, isComp) {
   var keys = pkgKeys(p, isComp);
@@ -1237,8 +1266,17 @@ function rsProgKeys() {
   return m ? m.movers.map(rsRowKey) : [];
 }
 function overallCounts() {
-  var total = 0, done = 0;
-  asArray(REMPLAN.Phases).forEach(function(ph) { asArray(ph.Packages).forEach(function(p) { var k = pkgKeys(p, false); total += k.length; done += progCount(k); }); });
+  var total = 0, done = 0, products = 0, rooms = 0;
+  asArray(REMPLAN.Phases).forEach(function(ph) {
+    asArray(ph.Packages).forEach(function(p) {
+      var k = pkgKeys(p, false);
+      total += k.length;
+      done += progCount(k);
+      if (asArray(p.Tags).includes('UNASSIGNED_POOL')) products += k.length;
+      if (asArray(p.Tags).includes('TEAMS_ROOMS_BASIC')) rooms += k.length;
+    });
+  });
+  var accountRows = total - products - rooms, phaseRows = total;
   asArray(REMPLAN.ComplianceLane).forEach(function(p) { var k = pkgKeys(p, true); total += k.length; done += progCount(k); });
   // The right-sizing candidates are tickable rows on this dashboard, so they belong in the
   // header's worklist count -- a checklist whose overall bar does not move when a row is
@@ -1246,7 +1284,11 @@ function overallCounts() {
   // the four header KPIs, which read the engine's own Totals.
   var rk = rsProgKeys();
   total += rk.length; done += progCount(rk);
-  return { total: total, done: done };
+  var breakdown = ['Phase account rows: ' + accountRows, 'Compliance rows: ' + (total - phaseRows - rk.length)];
+  if (products) breakdown.push('License products: ' + products);
+  if (rooms) breakdown.push('Room license rows: ' + rooms);
+  if (rk.length) breakdown.push('Right-sizing rows: ' + rk.length);
+  return { total: total, done: done, explanation: breakdown.join(' · ') + '. Each row counts separately. An account may appear in multiple packages.' };
 }
 function renderProgressToolbar() {
   var el = document.getElementById('progresstoolbar');
@@ -1269,7 +1311,7 @@ function renderProgressToolbar() {
   el.innerHTML = '<div class="progress-toolbar">'
     + '<span class="pt-label">Progress</span>'
     + '<div class="pt-bar"><div class="pt-fill" style="width:' + pct + '%"></div></div>'
-    + '<span class="pt-count">' + c.done + ' / ' + c.total + ' addressed' + demoNote + '</span>'
+    + '<span class="pt-count" title="' + escHtml(c.explanation) + '">' + c.done.toLocaleString('en-GB') + ' of ' + c.total.toLocaleString('en-GB') + (c.total === 1 ? ' item complete' : ' items complete') + demoNote + '</span>'
     + actionsHtml + '</div>';
 }
 function progExport() {
@@ -1324,7 +1366,7 @@ function updateModalProgress() {
   var pct = total ? Math.round(done / total * 100) : 0;
   el.className = 'pkg-progress' + (total && done === total ? ' complete' : '');
   el.innerHTML = '<div class="pp-bar"><div class="pp-fill" style="width:' + pct + '%"></div></div>'
-    + '<span class="pp-txt">' + done + ' / ' + total + ' done</span>';
+    + '<span class="pp-txt">' + done.toLocaleString('en-GB') + ' of ' + total.toLocaleString('en-GB') + ' complete</span>';
 }
 // Delegated toolbar events (the toolbar innerHTML is re-rendered; delegate from
 // the stable #progresstoolbar parent so handlers survive re-render).
@@ -1434,13 +1476,10 @@ function asArray(x) { return x == null ? [] : (Array.isArray(x) ? x : [x]); }
 // counts, the cross-tile index, the demo anonymiser, the unit label, the modal. Twin of Test-TenantPackage (PS side).
 function isTenantPkg(p) { var t = asArray(p.Tags); return t.indexOf('UNASSIGNED_POOL') >= 0 || t.indexOf('TEAMS_ROOMS_BASIC') >= 0; }
 
-// Whole-euro, de-DE grouping -- matches remediation-doc.js's fmtEur and the
-// heatmap's fmtEur (both round; cents-precision reads as false accuracy on a
-// customer-facing deliverable). parseFloat + isNaN guard: a malformed field
-// must render 0 -- not the string 'NaN'.
+// Use the heatmap's whole-euro format. CSV exports keep their numeric fields.
 function fmtEur(n) {
   var v = parseFloat(n);
-  return (isNaN(v) ? 0 : Math.round(v)).toLocaleString('de-DE', { maximumFractionDigits: 0 });
+  return '\u20ac' + (Number.isFinite(v) ? Math.round(v) : 0).toLocaleString('en-GB');
 }
 
 function riskChip(risk) {
@@ -1460,14 +1499,14 @@ function renderKpis() {
   pkgCount += asArray(REMPLAN.ComplianceLane).length;
   var comp = Number(t.ComplianceCostEUR) || 0;
   var h = '';
-  h += '<div class="kpi good" title="Sum of the annual savings attributed to each package. Single-claimant: every user carries at most one savings package, so this total never double-counts a user across packages.">'
-    + '<div class="label">Recoverable</div><div class="value">' + fmtEur(t.SavingsEUR) + ' &#8364;</div><div class="sub">annual license savings</div></div>';
-  h += '<div class="kpi" title="Remediation actions: every work package shown on this dashboard, across all three savings phases plus the compliance lane.">'
-    + '<div class="label">Remediation actions</div><div class="value">' + pkgCount + '</div><div class="sub">across savings &amp; compliance</div></div>';
-  h += '<div class="kpi comp" title="Estimated annual cost to close licensing or security gaps (Conditional Access, Defender for Office, PIM, Intune enrollment). This is a cost, not a saving, and is never mixed into the Recoverable total.">'
-    + '<div class="label">Compliance</div><div class="value">' + fmtEur(comp) + ' &#8364;</div><div class="sub">annual cost to close gaps</div></div>';
-  h += '<div class="kpi" title="Distinct users who carry at least one action, savings or compliance. Unassigned-seat pool rows are SKUs, not users, and are not counted here.">'
-    + '<div class="label">Users in scope</div><div class="value">' + Number(t.UserCount || 0) + '</div><div class="sub">with at least one action</div></div>';
+  h += '<div class="kpi good" title="Potential savings across all packages. Each account contributes savings to at most one package.">'
+    + '<div class="label">Potential Annual Savings</div><div class="value">' + fmtEur(t.SavingsEUR) + '/yr</div><div class="sub">across all savings packages</div></div>';
+  h += '<div class="kpi" title="Includes review packages with no direct savings and the compliance packages.">'
+    + '<div class="label">Remediation Packages</div><div class="value">' + pkgCount + '</div><div class="sub">across savings &amp; compliance</div></div>';
+  h += '<div class="kpi comp" title="Estimated annual cost to close licensing or security gaps. This cost is separate from potential savings.">'
+    + '<div class="label">Potential Compliance Costs</div><div class="value">' + fmtEur(comp) + '/yr</div><div class="sub">estimated coverage cost</div></div>';
+  h += '<div class="kpi" title="Each account counts once across savings and compliance packages. License products and room licenses are counted separately.">'
+    + '<div class="label">Accounts with Actions</div><div class="value">' + Number(t.UserCount || 0).toLocaleString('en-GB') + '</div><div class="sub">distinct accounts in packages</div></div>';
   document.getElementById('kpis').innerHTML = h;
 }
 
@@ -1495,22 +1534,24 @@ function packageInstructions(d) {
     return '<div class="modal-section"><div class="m-label">' + title + '</div><ul class="lic-list">' +
       items.map(function(s){ return '<li>' + escHtml(s) + '</li>'; }).join('') + '</ul></div>';
   }
-  return '<p>' + escHtml(d.Lead) + '</p>' + list('Before making a change', d.Checks)
+  return '<div class="modal-rec package-summary">' + formatAssessmentSummary(d.Lead) + '</div>'
+    + list('Before making a change', d.Checks)
     + (d.Question ? '<div class="verify-box">' + escHtml(d.Question) + '</div>' : '')
-    + list('Options after approval', d.Actions) + '<p>' + escHtml(d.Verify) + '</p>';
+    + list('Options after approval', d.Actions)
+    + '<div class="modal-section"><div class="m-label">After the change</div><p>' + escHtml(d.Verify) + '</p></div>';
 }
 
 function pkgCard(p, phaseIdx, pkgIdx) {
   var display = p.Display && packageDisplay(p);
   var save = Number(p.SavingsEUR) || 0;
   var isRooms = asArray(p.Tags).indexOf('TEAMS_ROOMS_BASIC') >= 0;
-  var unit = isTenantPkg(p) ? (isRooms ? ' licence(s)' : ' SKU(s)') : ' user(s)';
-  if (display) unit = ' ' + display.ScopeUnit + (Number(p.UserCount) === 1 ? '' : 's');
+  var noun = display ? display.ScopeUnit : (isTenantPkg(p) ? (isRooms ? 'room license' : 'license product') : 'account');
+  var unit = ' ' + escHtml(noun) + (Number(p.UserCount) === 1 ? '' : 's');
   var amount = save > 0
-    ? '<div class="pkg-amount">' + fmtEur(save) + ' &#8364;/yr</div>'
+    ? '<div class="pkg-amount">' + fmtEur(save) + '/yr</div>'
     : '<div class="pkg-amount is-zero">no direct savings</div>';
   var chips = '<span class="chip chip-users">' + Number(p.UserCount || 0) + unit + '</span>' + riskChip(p.RiskClass);
-  if (p.DeadlineDate) chips += '<span class="chip chip-deadline">true-down before ' + escHtml(p.DeadlineDate) + '</span>';
+  if (p.DeadlineDate) chips += '<span class="chip chip-deadline">' + escHtml(p.DeadlineLabel || p.DeadlineDate) + '</span>';
   return '<div class="pkg-card" data-phase="' + phaseIdx + '" data-pkg="' + pkgIdx + '">'
     + '<div class="pkg-title">' + escHtml(display ? display.Title : p.Action) + '</div>'
     + amount
@@ -1552,7 +1593,7 @@ function renderPhases() {
     // totals -- and therefore this column's subtotal, the header KPIs and the proposal
     // document -- deliberately do not contain. Adding it here would put right-sizing money
     // into a savings figure the single-claimant rule guarantees is free of it.
-    h += '<div class="phase-sub">' + fmtEur(sav) + ' &#8364;/yr &middot; ' + usr + ' user(s)</div></div>';
+    h += '<div class="phase-sub">' + fmtEur(sav) + '/yr &middot; ' + usr.toLocaleString('en-GB') + (usr === 1 ? ' account' : ' accounts') + '</div></div>';
     // Placed in the column's own descending-savings order (the engine sorts each phase's
     // packages that way -- RemediationEngine.psm1) ranked on the figure its face states, so it
     // reads as one of the column's actions rather than as an afterthought pinned to the end.
@@ -1579,16 +1620,16 @@ function renderPhases() {
   // Same scroll box + sticky head as the savings columns -- consistent behaviour across
   // the whole grid, even though this lane is usually short enough never to overflow.
   h += '<div class="phase-col comp-col"><div class="phase-scroll"><div class="phase-head"><h2>Compliance</h2>';
-  h += '<div class="phase-sub">' + fmtEur(comp) + ' &#8364;/yr &middot; de-risk, not savings</div></div>';
+  h += '<div class="phase-sub">' + fmtEur(comp) + '/yr &middot; Estimated coverage cost</div></div>';
   if (lane.length === 0) {
     h += '<div class="pkg-empty">Nothing found -- no compliance licensing gaps were detected.</div>';
   } else {
     lane.forEach(function(p, ci) {
       var display = p.Display && packageDisplay(p);
-      var unit = display ? (Number(p.UserCount) === 1 ? ' account' : ' accounts') : ' user(s)';
+      var unit = Number(p.UserCount) === 1 ? ' account' : ' accounts';
       h += '<div class="comp-card" data-comp="' + ci + '">'
         + '<div class="pkg-title">' + escHtml(display ? display.Title : p.Action) + '</div>'
-        + '<div class="pkg-amount">' + fmtEur(p.ComplianceCostEUR) + ' &#8364;/yr</div>'
+        + '<div class="pkg-amount">' + fmtEur(p.ComplianceCostEUR) + '/yr</div>'
         + '<div class="pkg-chips"><span class="chip chip-users">' + Number(p.UserCount || 0) + unit + '</span>' + riskChip(p.RiskClass) + '</div>'
         + pkgProgressHtml(p, true)
         + '</div>';
@@ -1658,9 +1699,9 @@ function renderUnplanned() {
   up.forEach(function(u) {
     h += '<div class="unplanned-row">'
       + '<span class="u-tag">' + escHtml(u.Tag) + '</span>'
-      + '<span>' + Number(u.Users || 0) + ' user(s)</span>'
-      + '<span>' + fmtEur(u.SavingsEUR) + ' &#8364;/yr savings</span>'
-      + '<span>' + fmtEur(u.ComplianceCostEUR) + ' &#8364;/yr compliance</span>'
+      + '<span>' + Number(u.Users || 0) + (Number(u.Users) === 1 ? ' account' : ' accounts') + '</span>'
+      + '<span>' + fmtEur(u.SavingsEUR) + '/yr savings</span>'
+      + '<span>' + fmtEur(u.ComplianceCostEUR) + '/yr compliance</span>'
       + '</div>';
   });
   h += '</div>';
@@ -1803,12 +1844,8 @@ function rsModel() {
   var tl = REMPLAN.TargetLicense;
   if (!tl || Number(tl.AssessedCount || 0) <= 0) { return null; }
 
-  // Partnumber -> the name a customer would recognise. MixRows already carries the friendly
-  // name for every rung the aggregate priced, so this reads the payload rather than shipping a
-  // second SKU table that could drift from M365SkuData.json. Rebuilt on EVERY call and read by
-  // the file-scope rsSkuName above, which the per-user modal shares -- one lookup, two
-  // surfaces, no drift.
-  _rsFriendly = {};
+  // The card and its drill-down share the same labels, including retained add-ons.
+  _rsFriendly = Object.assign(Object.create(null), tl.LicenseNames || {});
   asArray(tl.MixRows).forEach(function(r) {
     var k = String((r && r.TargetSku) || '');
     if (k && r.TargetSkuFriendly) { _rsFriendly[k] = String(r.TargetSkuFriendly); }
@@ -1824,7 +1861,9 @@ function rsModel() {
   });
   // Biggest delta first: this is a shortlist to act on, not an A->Z directory.
   _rsUsers.sort(function(a, b) {
-    return Number(b.DeltaBaseAnnualEUR || 0) - Number(a.DeltaBaseAnnualEUR || 0);
+    return Number(b.DeltaBaseAnnualEUR || 0) - Number(a.DeltaBaseAnnualEUR || 0)
+      || String(a.Name || a.UPN || '').localeCompare(String(b.Name || b.UPN || ''), 'en-US')
+      || String(a.UPN || '').localeCompare(String(b.UPN || ''), 'en-US');
   });
   var rsMovers = _rsUsers;
 
@@ -1881,14 +1920,14 @@ function rsModel() {
 function rsTileHtml(m) {
   if (!m) return '';
   var keys = m.movers.map(rsRowKey);
-  var chips = '<span class="chip chip-users">' + m.count + ' candidate change(s)</span>'
+  var chips = '<span class="chip chip-users">' + m.count + (m.count === 1 ? ' candidate change' : ' candidate changes') + '</span>'
             // Styled as a risk chip (the steel of chip-risk-medium) because it carries the same
             // instruction those chips do -- confirm before acting. Every candidate here is
             // Review confidence by construction, so the chip is a constant, not a field read.
             + '<span class="chip chip-risk-medium">confidence: Review</span>';
   return '<div class="pkg-card rs-tile" data-rs="1">'
     + '<div class="pkg-title">License Right-Sizing</div>'
-    + '<div class="pkg-amount">' + fmtEur(m.additional) + ' &#8364;/yr</div>'
+    + '<div class="pkg-amount">' + fmtEur(m.additional) + '/yr</div>'
     + '<div class="pkg-amount-note">beyond the packaged actions</div>'
     + '<div class="pkg-chips">' + chips + '</div>'
     + progressBarHtml(progCount(keys), keys.length)
@@ -1910,7 +1949,7 @@ function renderRightsizingModal() {
 
   var h = '<h3>License Right-Sizing'
         + (rsCount > 0
-            ? ' <span class="rs-headline">' + rsCount + ' candidate change(s), ' + fmtEur(rsOpp) + ' &#8364;/yr identified</span>'
+            ? ' <span class="rs-headline">' + rsCount + (rsCount === 1 ? ' candidate change, ' : ' candidate changes, ') + fmtEur(rsOpp) + '/yr identified</span>'
             : '')
         + '</h3>';
   // The zero-mover lead is gated on the ROWS as well as the count, so the mirror image of the
@@ -1924,7 +1963,7 @@ function renderRightsizingModal() {
     // Same affordance line the package modals carry, so the two behave alike to a reader who
     // has just come from one: the row opens the evidence, the box records that it was handled.
     h += '<div class="modal-section"><div class="m-label">Candidate changes (' + rsMovers.length + ')'
-       + ' -- click a row for the evidence, tick the box when addressed</div>';
+       + ' &middot; Select a row for evidence and mark it complete after review.</div>';
     h += '<div id="modal-progress" class="pkg-progress"></div>';
     // Column three is headed "Candidate base", never "Target base": every row here is a
     // proposal at Review confidence, and a "target" heading reads as a decision already taken.
@@ -1947,7 +1986,7 @@ function renderRightsizingModal() {
       // applies to, and shows a dash where the money would be. The booked value stays 0; nothing
       // here invents an amount, and the marker is a LITERAL so it needs no escaping.
       var rsUnpriced  = u.PriceGuarded ? ' <span class="text-muted">(price unconfirmed -- no saving booked)</span>' : '';
-      var rsDeltaCell = u.PriceGuarded ? '--' : (fmtEur(u.DeltaBaseAnnualEUR) + ' &#8364;');
+      var rsDeltaCell = u.PriceGuarded ? '--' : (fmtEur(u.DeltaBaseAnnualEUR));
       // Tickable exactly like a package row, in the shared PROGRESS store under the RS
       // namespace. Its own data- attribute (never [data-chk]) so the delegated handler can
       // route it without the package path's _modalPkg/_modalUsers, which this view has none
@@ -1973,17 +2012,14 @@ function renderRightsizingModal() {
   // per-row causation claim: it is read straight off the aggregate rather than recounted here,
   // so this card and the proposal document print one number. It matters because "held"
   // otherwise invites the reader to expect a better re-run, and where the mailbox is
-  // on-premises Microsoft 365's usage reports can never see it. KEEP IN SYNC with
-  // remediation-doc.js -- ONE unbroken literal on both surfaces, so a grep can prove they agree.
+  // on-premises Microsoft 365's usage reports can never see it.
   var rsHeldNote = (rsOnPrem > 0)
-    ? ' -- ' + rsOnPrem + ' of these user(s) hold their mailbox on-premises, where Microsoft 365 usage reports cannot see email activity -- a re-run will not change that.'
+    ? '. ' + rsOnPrem + (rsOnPrem === 1 ? ' mailbox is' : ' mailboxes are') + ' on-premises. Microsoft 365 usage reports cannot show on-premises email activity.'
     : '.';
   // The DENOMINATOR leads: "193 validated and 507 held" reads as the whole tenant until the
   // reader works out it is 700 of 719 assessed accounts. Naming the assessed population first
   // makes the shortlist above proportionate rather than alarming, and costs one clause.
-  h += '<div class="section-desc" style="margin-top:14px">Of ' + rsAssessed + ' assessed user(s), '
-     + rsValidated + ' are validated correctly licensed and ' + rsHeld
-     + ' were held at their current base' + rsHeldNote + '</div>';
+  h += '<div class="section-desc" style="margin-top:14px">Assessed accounts: ' + rsAssessed + '. Correctly licensed: ' + rsValidated + '. Kept on the current base license pending review: ' + rsHeld + rsHeldNote + '</div>';
 
   // Do-not-double-count. The headline figure is the WHOLE base opportunity, part of which the
   // packages above already book; without this line a reader adds the two together. fmtEur over
@@ -1993,7 +2029,7 @@ function renderRightsizingModal() {
   // this one (EUR 856.08 against EUR 823.68 on the reference run). Both numbers are right, and
   // wording that invites the reader to reconcile them invites a discrepancy that is not there.
   if (rsCommitted > 0) {
-    h += '<div class="section-desc text-muted">' + fmtEur(rsCommitted) + ' &#8364;/yr of the opportunity above is already captured by packages in this plan -- do not count it twice.</div>';
+    h += '<div class="section-desc text-muted">' + fmtEur(rsCommitted) + '/yr of the opportunity above is already captured by packages in this plan. Avoid counting it twice.</div>';
   }
 
   // Section-3.4 locked disclaimer, authored ASCII in TargetLicense.psm1 and rendered verbatim,
@@ -2016,7 +2052,7 @@ function rsUpdateModalProgress() {
   var pct = total ? Math.round(done / total * 100) : 0;
   el.className = 'pkg-progress' + (total && done === total ? ' complete' : '');
   el.innerHTML = '<div class="pp-bar"><div class="pp-fill" style="width:' + pct + '%"></div></div>'
-    + '<span class="pp-txt">' + done + ' / ' + total + ' done</span>';
+    + '<span class="pp-txt">' + done.toLocaleString('en-GB') + ' of ' + total.toLocaleString('en-GB') + ' complete</span>';
 }
 
 // One chip per candidate, used by the per-user evidence view below. It draws on the same
@@ -2085,7 +2121,7 @@ function showRightsizingUserModal(i) {
   var teamsFrom = rsTeamsProse(u.CurrentTeams), teamsTo = rsTeamsProse(u.TargetTeams);
   if (isMove && teamsTo && teamsFrom !== teamsTo) { rsBits.push(teamsTo); }
   h += '<div class="modal-section"><div class="m-label">Base delta</div><p>'
-     + fmtEur(u.DeltaBaseAnnualEUR) + ' &#8364;/yr'
+     + fmtEur(u.DeltaBaseAnnualEUR) + '/yr'
      + (rsBits.length ? ' (' + rsBits.join(', ') + ')' : '') + '</p></div>';
 
   // T2b hard contract: the Review marker renders ONLY where the target actually differs from
@@ -2180,16 +2216,20 @@ function renderPackageModal(p, isCompliance) {
   // than down by the affected-users table) so the meta row below can place the
   // Export CSV button, which depends on it having rows.
   var users = asArray(p.Users).slice().sort(isTenant
-    ? function(a, b) { return (Number(b.SavingsEUR) || 0) - (Number(a.SavingsEUR) || 0); }
-    : function(a, b) { return String(a.Name || a.UPN || '').localeCompare(String(b.Name || b.UPN || ''), undefined, { sensitivity: 'base' }); });
+    ? function(a, b) { return (Number(b.SavingsEUR) || 0) - (Number(a.SavingsEUR) || 0) || compareNames(a, b); }
+    : compareNames);
+  function compareNames(a, b) {
+    return String(a.Name || a.UPN || '').localeCompare(String(b.Name || b.UPN || ''), 'en-US')
+      || String(a.UPN || '').localeCompare(String(b.UPN || ''), 'en-US');
+  }
   _modalUsers = users;
 
   // Meta row -- savings/investment, risk (no effort/payback: scoped separately)
   h += '<div class="modal-meta">';
   if (isCompliance) {
-    h += '<span class="m-invest">investment ' + fmtEur(p.ComplianceCostEUR) + ' &#8364;/yr</span>';
+    h += '<span class="m-invest">Estimated coverage cost · ' + fmtEur(p.ComplianceCostEUR) + '/yr</span>';
   } else if (save > 0) {
-    h += '<span class="m-save">' + fmtEur(save) + ' &#8364;/yr</span>';
+    h += '<span class="m-save">' + fmtEur(save) + '/yr</span>';
   } else {
     h += '<span class="text-muted">no direct savings</span>';
   }
@@ -2201,7 +2241,7 @@ function renderPackageModal(p, isCompliance) {
   if (users.length > 0 && !DEMO_applied) {
     h += '<button type="button" class="prog-btn csv-btn" data-csv="1" title="Download this list as a semicolon-delimited CSV for Excel">Export CSV</button>';
   }
-  if (p.DeadlineDate) h += '<span class="chip chip-deadline">true-down before ' + escHtml(p.DeadlineDate) + '</span>';
+  if (p.DeadlineDate) h += '<span class="chip chip-deadline">' + escHtml(p.DeadlineLabel || p.DeadlineDate) + '</span>';
   h += '</div>';
 
   if (display) {
@@ -2242,11 +2282,15 @@ function renderPackageModal(p, isCompliance) {
   // in the DOM (updateSelectAllState(), called at the end of this function).
   var selectAllTh = '<th class="chk-cell"><span class="row-chk" id="modal-select-all" data-chk-all="1" role="checkbox" aria-checked="false" title="Select / deselect all"></span></th>';
   if (users.length > 0) {
-    h += '<div class="modal-section"><div class="m-label">' + (isTenant ? 'Affected SKUs' : 'Affected users') + ' (' + users.length + ')' + (isTenant ? (isRooms ? ' -- tick when moved to Basic' : ' -- tick when trued down') : ' -- click a row for detail, tick the box when addressed') + '</div>';
+    var listName = isTenant ? (isRooms ? 'Room licenses' : 'License products') : 'Affected accounts';
+    var hint = isTenant ? (isRooms ? 'Mark each completed move to Basic.' : 'Mark each completed reduction.')
+                        : 'Select a row for details. Mark it complete when the work is done.';
+    h += '<div class="modal-section"><div class="m-label">' + listName + ' (' + users.length + ')</div>'
+       + '<p class="list-hint">' + hint + '</p>';
     // Per-package filter (Bruno, 2026-07-16: "put the search field in every tile
     // and not on the main page"). Filters this table's rows only -- no cross-package
     // search/index. Always starts empty (fresh HTML on every modal open).
-    var filterPlaceholder = isTenant ? (isRooms ? 'Filter by licence name...' : 'Filter by SKU name...') : 'Filter by name or UPN...';
+    var filterPlaceholder = isTenant ? (isRooms ? 'Filter by license name…' : 'Filter by product name…') : 'Filter by name or UPN…';
     h += '<input type="text" class="modal-filter-input" data-modal-filter="1" placeholder="' + filterPlaceholder + '" autocomplete="off" aria-label="Filter this list">';
     h += '<div id="modal-progress" class="pkg-progress"></div>';
     // Pool keeps Seats + per-SKU savings (meaningful, no drill-down); the user table
@@ -2255,14 +2299,14 @@ function renderPackageModal(p, isCompliance) {
     // this audience; "unassigned" moves to the column header instead of every row.
     if (isTenant) {
       var seatsHead = isRooms ? 'Rooms' : 'Unassigned seats';
-      h += '<table class="modal-table lsort"><thead><tr>' + selectAllTh + '<th>Name</th><th>' + seatsHead + '</th><th class="num">&#8364;/yr</th></tr></thead><tbody>';
+      h += '<table class="modal-table lsort"><thead><tr>' + selectAllTh + '<th>Name</th><th>' + seatsHead + '</th><th class="num">Annual savings</th></tr></thead><tbody>';
       users.forEach(function(u, ui) {
         var rk = rowKey(p, isCompliance, u), done = progIsDone(rk);
         // The seat cell reads "N seat(s)", or "N paid of M seat(s)" -- numbers with words beside them, which no
         // numeric parser can take. data-sort carries the cell's first number (the seats the row books) so the column
         // sorts by value while the cell keeps the wording; both come from the same u.Dept, so they cannot disagree.
         var seatSort = (String(u.Dept == null ? '' : u.Dept).match(/-?[0-9]+/) || [''])[0];
-        h += '<tr' + (done ? ' class="done"' : '') + '>' + chkTd(ui, done) + '<td>' + escHtml(u.Name) + '</td><td data-sort="' + escHtml(seatSort) + '">' + escHtml(u.Dept) + '</td><td class="num">' + fmtEur(u.SavingsEUR) + '</td></tr>';
+        h += '<tr' + (done ? ' class="done"' : '') + '>' + chkTd(ui, done) + '<td>' + escHtml(u.Name) + '</td><td data-sort="' + escHtml(seatSort) + '">' + escHtml(String(u.Dept || '').replace(/\b(\d+) (seat|room)\(s\)$/i, function(_, n, unit) { return n + ' ' + unit + (Number(n) === 1 ? '' : 's'); })) + '</td><td class="num">' + fmtEur(u.SavingsEUR) + '</td></tr>';
       });
     } else {
       // The cross-tile column is always the OPPOSITE lane (a user has at most one
@@ -2500,17 +2544,17 @@ function pbiActivitySection(u) {
 // Mirrors the heatmap's user modal: licenses, costs, and the full assessment text.
 function renderUserModal(u) {
   if (!u) return;
-  var h = '<h3>' + escHtml(u.Name) + '</h3>';
-  h += '<div class="modal-meta"><span>' + escHtml(u.UPN) + '</span></div>';
+  var h = '<h3 class="account-name">' + escHtml(u.Name || u.UPN) + '</h3>';
+  h += '<div class="account-upn">' + escHtml(u.UPN) + '</div>';
   // Licenses stacked one per line (split the semicolon-joined string) for readability.
   var licList = String(u.Licenses || '').split(';').map(function(s){ return s.trim(); }).filter(function(s){ return s; });
   var licHtml = licList.length
-    ? '<ul class="lic-list">' + licList.map(function(s){ return '<li>' + escHtml(s) + '</li>'; }).join('') + '</ul>'
+    ? '<ul style="padding-left:16px;margin:0">' + licList.map(function(s){ return '<li>' + escHtml(s) + '</li>'; }).join('') + '</ul>'
     : '<p><span class="text-muted">not recorded in this export</span></p>';
-  h += '<div class="modal-section"><div class="m-label">Assigned licenses</div>' + licHtml + '</div>';
-  h += '<div class="modal-section"><div class="m-label">Annual license cost</div><p>' + fmtEur(u.AnnualCostEUR) + ' &#8364;/yr</p></div>';
+  h += '<div class="modal-field"><div class="mf-label">Assigned Licenses</div><div class="mf-value">' + licHtml + '</div></div>';
+  h += '<div class="modal-field"><div class="mf-label">Annual License Cost</div><div class="mf-value" style="font-weight:600">' + fmtEur(u.AnnualCostEUR) + '</div></div>';
   if (!_modalIsComp && Number(u.SavingsEUR) > 0) {
-    h += '<div class="modal-section"><div class="m-label">Savings attributed to this package</div><p>' + fmtEur(u.SavingsEUR) + ' &#8364;/yr</p></div>';
+    h += '<div class="modal-field"><div class="mf-label">Savings attributed to this package</div><div class="mf-value" style="font-weight:700;color:var(--p-teal)">' + fmtEur(u.SavingsEUR) + '/yr</div></div>';
   }
   // Rendered in demo mode too: role / count / date / client names carry no identity, which
   // is why the anonymizer needs no knowledge of the four fields either.
@@ -2527,14 +2571,12 @@ function renderUserModal(u) {
     var details = typeof u.AssessmentDetails === 'string' ? u.AssessmentDetails.split(' | ') : [];
     var valid = typeof u.AssessmentSummary === 'string' && details.length && details.length === recTags.length && details.every(function(s){ return s.trim(); });
     var summary = valid && !onlyTags ? u.AssessmentSummary.trim() : '';
-    var body = valid ? formatRec(u.AssessmentDetails, recTags, onlyTags, u.Category)
-                     : formatRec(u.Rec, recTags, onlyTags, u.Category);
+    var body = valid ? formatRec(formatAssessmentAmounts(u.AssessmentDetails), recTags, onlyTags, u.Category)
+                     : formatRec(formatAssessmentAmounts(u.Rec), recTags, onlyTags, u.Category);
     if (summary && summary.indexOf(' | ') < 0 && summary !== u.AssessmentDetails.trim()) {
-      var paragraphs = summary.split(/\r?\n\s*\r?\n/).map(function(s){ return '<p>' + escHtml(s) + '</p>'; }).join('');
-      var count = recTags.filter(function(tag,i){ return i === 0 || tag !== 'COPILOT_ACTIVE'; }).length;
-      body = paragraphs + '<details><summary>Supporting findings (' + count + ')</summary>' + body + '</details>';
+      body = formatSupportingFindings(summary, recTags, body);
     }
-    h += '<div class="modal-section"><div class="m-label">Assessment</div>' + body + '</div>';
+    h += formatAssessmentField(body);
   }
   h += '<div class="modal-section"><a href="#" class="back-link" data-back="1">&#8592; Back to package</a></div>';
   document.getElementById('modal-content').innerHTML = h;
@@ -2854,27 +2896,26 @@ function showHowItWorks() {
   var firstPhase = reviewed ? 'Usually no end-user contact. The owner still checks prerequisites.'
     : 'Quick wins -- no end-user interaction needed.';
   var savings = reviewed ? 'Each account has at most one savings package. It may also need compliance work.'
-    : 'Teal: recoverable spend. Each user counts in exactly one package -- never double-counted.';
-  var coverage = reviewed ? 'Confirm protection with policy owners before changing scope. Coverage costs stay separate from savings.'
-    : 'Peach: cost to close gaps -- de-risk, not savings; never mixed into recoverable totals. Excluding the gap from policy scope avoids licensing it.';
-  var progress = reviewed ? 'Record progress in this browser. A checkmark does not change a license or confirm a saving.'
+    : 'Each account contributes savings to at most one package.';
+  var coverage = 'Policy owners can approve a scope exception where appropriate. Preserve required protection and keep coverage costs separate from savings.';
+  var progress = reviewed ? 'Each row is one progress item. Checking it records progress in this browser without changing a license or confirming savings.'
     : 'Auto-saves in this browser instantly; survives reload.';
   _modalPkg = null; _modalIsComp = false; _rsModalActive = false;   // not a package view -- keeps Reset/Import from refreshing it
-  var h = '<h3>How this remediation plan works</h3>'
-    + '<p class="guide-lead">Every package (a card grouping users or SKUs behind one action) is <strong>advisory</strong> -- it presents options from observed usage; each decision stays with your organization.</p>'
+  var h = '<h3>How This Remediation Plan Works</h3>'
+    + '<p class="guide-lead">Every package groups accounts or products for one <strong>advisory</strong> action. Your organization decides which changes to approve.</p>'
     + '<div class="guide-modal">'
     + '<div class="modal-section"><div class="m-label">The three phases</div><ul class="guide-legend">'
     +   '<li><span class="glabel">Phase 1</span><span>' + firstPhase + '</span></li>'
-    +   '<li><span class="glabel">Phase 2</span><span>Right-sizing -- confirm per user first; each package carries a verification question.</span></li>'
-    +   '<li><span class="glabel">Phase 3</span><span>Structural changes -- plan alongside your broader roadmap.</span></li>'
+    +   '<li><span class="glabel">Phase 2</span><span>Review each proposed license change against the needs of the account before approval.</span></li>'
+    +   '<li><span class="glabel">Phase 3</span><span>Schedule structural changes alongside other planned work.</span></li>'
     + '</ul></div>'
     + '<div class="modal-section"><div class="m-label">Risk chips</div><ul class="guide-legend">'
     +   '<li><span class="chip chip-risk-low">risk: Low</span><span>No end-user impact expected when the package prerequisites hold. Reflects the action class, not the individual.</span></li>'
-    +   '<li><span class="chip chip-risk-medium">risk: Medium</span><span>Changes what the user is licensed for -- confirm case by case.</span></li>'
-    +   '<li><span class="chip chip-risk-high">risk: High</span><span>Touches a compliance/security gap or a held mailbox -- involve that owner first.</span></li>'
+    +   '<li><span class="chip chip-risk-medium">risk: Medium</span><span>Check the impact of the change for each account.</span></li>'
+    +   '<li><span class="chip chip-risk-high">risk: High</span><span>Involve the owner of the affected security control, compliance requirement or mailbox hold first.</span></li>'
     + '</ul></div>'
     + '<div class="modal-section"><div class="m-label">Deadline chip</div><ul class="guide-legend">'
-    +   '<li><span class="chip chip-deadline">true-down before [date]</span><span>Pool package only: annual seats true down at renewal -- act before this date. No chip means no known renewal constraint.</span></li>'
+    +   '<li><span class="chip chip-deadline">Renewal date</span><span>The unused license package shows the earliest recorded deadline relative to the audit. If it has passed, ask procurement for the next reduction date. No chip means no date was recorded.</span></li>'
     + '</ul></div>'
     + '<div class="modal-section"><div class="m-label">Figures</div><ul class="guide-legend">'
     +   '<li><span class="trk trk-sav">Savings</span><span>' + savings + '</span></li>'
@@ -2944,6 +2985,9 @@ if (!_isDemoView) {
 # head, and the literal JS body are all appended per-output so the real tenant name
 # never reaches the -DemoOutput file's content (DR-012).
 $realScriptHead = New-RemediationPlanScriptHead -Plan $plan -ProgressKeyValue "loa-remplan::$TenantName::$runStamp" -IsDemoOutput:$false
+if ($ReportSnapshot -and $ReportSnapshot.Facts.Mode -ne 'Live') {
+    $realScriptHead = New-RemediationPlanScriptHead -Plan $plan -ProgressKeyValue "loa-remplan::$TenantName::$($ReportSnapshot.Facts.Mode)::$runStamp" -IsDemoOutput:$false
+}
 $realHtml = $htmlHead + "`n" + $realHeaderLine + "`n" + $htmlTail + $realScriptHead + $literalJsBlock
 
 [System.IO.File]::WriteAllText($htmlOutput, $realHtml, [System.Text.Encoding]::UTF8)

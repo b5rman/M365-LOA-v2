@@ -46,19 +46,25 @@ function Invoke-LoaSecureReports {
     )
     $working = $Context.OutputFolder
     $deliverables = $Context.DeliverablesFolder
+    $snapshot=$Context['ReportSnapshot']
+    $failedReports=[Collections.Generic.List[string]]::new()
+    $viewArgs=@{}
+    if ($snapshot) { $viewArgs.ReportSnapshot=$snapshot }
     if (-not $NoHeatmap) {
         try {
             Write-Verbose 'Generating heatmap dashboard ...'
             $heatmapPath = Join-Path $working "M365_OptimizationHeatmap_$Timestamp.html"
             $parameters = @{OutputFolder=$working;ReportCsv=$MainCsvPath;SummaryCsv=(Join-Path $working "M365_ExecutiveSummary_$Timestamp.csv");HtmlOutput=$heatmapPath;ReportPeriod=$ReportPeriod;ErrorAction='Stop'}
+            $parameters+=$viewArgs
             Invoke-LoaSecureRenderer -Name 'M365-Heatmap' -ScriptRoot $ScriptRoot -Parameters $parameters | Out-Null
             if (-not (Test-Path -LiteralPath $heatmapPath -PathType Leaf) -or (Get-Item -LiteralPath $heatmapPath).Length -eq 0) {
                 throw 'The heatmap generator did not produce a completed HTML file.'
             }
-            Move-Item -LiteralPath $heatmapPath -Destination $deliverables -ErrorAction Stop
+            if (!$snapshot) { Move-Item -LiteralPath $heatmapPath -Destination $deliverables -ErrorAction Stop }
             Write-Log 'Heatmap generated successfully'
         } catch {
-            $Context.Errors.Add("Heatmap: $($_.Exception.Message)")
+            $failedReports.Add('OptimizationHeatmap')
+        $Context.Errors.Add("Heatmap: $($_.Exception.Message)")
             Write-Log 'Heatmap generation failed' -Level WARN -ErrorRecord $_
             Write-Warning "Heatmap generation failed: $($_.Exception.Message)"
         }
@@ -69,14 +75,15 @@ function Invoke-LoaSecureReports {
         if (-not (Test-Path -LiteralPath $sourceWorkbook -PathType Leaf)) {
             throw 'The detailed workbook was not generated; the customer workbook cannot be built.'
         }
-        Invoke-LoaSecureRenderer -Name 'M365-SummaryXLS' -ScriptRoot $ScriptRoot -Parameters @{OutputFolder=$working;SourceXlsx=$sourceWorkbook;ErrorAction='Stop'} | Out-Null
+        Invoke-LoaSecureRenderer -Name 'M365-SummaryXLS' -ScriptRoot $ScriptRoot -Parameters (@{OutputFolder=$working;SourceXlsx=$sourceWorkbook;ErrorAction='Stop'}+$viewArgs) | Out-Null
         $workbooks = @(Get-ChildItem -LiteralPath $working -Filter 'M365_LicenseAssessment_*.xlsx' -File)
         if ($workbooks.Count -ne 1 -or $workbooks[0].Length -eq 0) {
             throw 'The customer workbook generator did not produce exactly one completed workbook.'
         }
-        Move-Item -LiteralPath $workbooks[0].FullName -Destination $deliverables -ErrorAction Stop
+        if (!$snapshot) { Move-Item -LiteralPath $workbooks[0].FullName -Destination $deliverables -ErrorAction Stop }
         Write-Log 'Customer-facing XLSX generated successfully'
     } catch {
+        $failedReports.Add('LicenseAssessment')
         $Context.Errors.Add("Customer Excel: $($_.Exception.Message)")
         Write-Log 'Customer-facing XLSX generation failed' -Level WARN -ErrorRecord $_
         Write-Warning "Customer-facing XLSX failed: $($_.Exception.Message)"
@@ -84,17 +91,28 @@ function Invoke-LoaSecureReports {
     try {
         $planArgs = @{OutputFolder=$working;ReportCsv=$MainCsvPath;TenantName=$TenantDisplayName;ErrorAction='Stop'}
         if ($AssessmentTextMode -eq 'Reviewed') { $planArgs.AssessmentTextMode = $AssessmentTextMode }
+        $planArgs+=$viewArgs
         Invoke-LoaSecureRenderer -Name 'M365-RemediationPlan' -ScriptRoot $ScriptRoot -Parameters $planArgs | Out-Null
         $remediationPath = Join-Path $working "M365_RemediationPlan_$Timestamp.html"
         if (-not (Test-Path -LiteralPath $remediationPath -PathType Leaf) -or (Get-Item -LiteralPath $remediationPath).Length -eq 0) {
             throw 'The remediation generator did not produce a completed HTML file.'
         }
-        Move-Item -LiteralPath $remediationPath -Destination $deliverables -ErrorAction Stop
+        if (!$snapshot) { Move-Item -LiteralPath $remediationPath -Destination $deliverables -ErrorAction Stop }
         Write-Log 'Remediation dashboard generated successfully'
     } catch {
+        $failedReports.Add('RemediationPlan')
         $Context.Errors.Add("Remediation HTML: $($_.Exception.Message)")
         Write-Log 'Remediation dashboard generation failed' -Level WARN -ErrorRecord $_
         Write-Warning "Remediation dashboard failed: $($_.Exception.Message)"
+    }
+    if ($snapshot) {
+        try {
+            $ready=Assert-LoaReportSet -Snapshot $snapshot -Folder $working -Secure -NoHeatmap:$NoHeatmap -FailedReports $failedReports.ToArray()
+            foreach ($path in $ready.Values) {
+                try { Move-Item -LiteralPath $path -Destination $deliverables -ErrorAction Stop }
+                catch { $Context.Errors.Add("Could not publish $([IO.Path]::GetFileName($path)): $($_.Exception.Message)") }
+            }
+        } catch { $Context.Errors.Add("Report validation: $($_.Exception.Message)") }
     }
 }
 Export-ModuleMember -Function New-LoaSecureOutputContext,Invoke-LoaSecureReports

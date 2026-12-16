@@ -758,12 +758,17 @@ Describe 'Run companions -- the Standard orchestration passes the selected run t
                     $n.Clauses[0].Item1.Extent.Text -eq '$OutputProfile -eq ''Secure''' -and
                     $n.Clauses[0].Item2.Extent.Text -match 'Invoke-LoaSecureReports' }, $true))
         $dispatch.Count | Should -Be 1
+        $styleParameter=($ast.ParamBlock.Parameters | Where-Object { $_.Name.VariablePath.UserPath -eq 'WordStyle' }).Extent.Text
+        $styleAssignment=$ast.Find({ param($n)
+            $n -is [System.Management.Automation.Language.AssignmentStatementAst] -and
+            $n.Left.Extent.Text -eq '$_reportView.Public.WordStyle'
+        },$true).Extent.Text
         $body = $dispatch[0].ElseClause.Extent.Text
         $block = $body.Substring(1, $body.Length - 2)
 
         # Each stub declares the SHIPPED script's own parameters, so an argument the real script would refuse fails here too.
         function script:Invoke-StandardDispatch {
-            param([string]$Name, [switch]$NoSummaryCsv)
+            param([string]$Name, [switch]$NoSummaryCsv, [switch]$NoWorkbook, [switch]$FailWord)
             $root = Join-Path $TestDrive $Name
             $out = Join-Path $root 'out'
             New-Item -ItemType Directory -Path (Join-Path $root 'postprocess'), $out -Force | Out-Null
@@ -774,19 +779,41 @@ Describe 'Run companions -- the Standard orchestration passes the selected run t
                 Set-Content -LiteralPath (Join-Path $root "postprocess\$leaf.ps1") -Value @(
                     '[CmdletBinding()]'
                     $real.ParamBlock.Extent.Text
+                    '$name = [IO.Path]::GetFileNameWithoutExtension($PSCommandPath)'
+                    'Set-Content -LiteralPath (Join-Path $OutputFolder "$name.marker") -Value "test"'
+                    'if ($FailWord -and $name -eq "M365-AssessmentDoc") { throw "fixture Word failure" }'
                     '$PSBoundParameters | ConvertTo-Json -Depth 3 | Set-Content -LiteralPath (Join-Path $PSScriptRoot ([IO.Path]::GetFileNameWithoutExtension($PSCommandPath) + ''.bound.json''))'
                 )
             }
             $mainCsv = Join-Path $out "M365_LicenseOptimization_$($script:stampA).csv"
             Set-Content -LiteralPath $mainCsv -Value 'x'
+            if (!$NoWorkbook) {
+                Set-Content -LiteralPath (Join-Path $out "M365_LicenseOptimization_$($script:stampA).xlsx") -Value 'fixture'
+            }
             if (-not $NoSummaryCsv) { Set-Content -LiteralPath (Join-Path $out "M365_ExecutiveSummary_$($script:stampA).csv") -Value 'x' }
             $harness = Join-Path $root 'harness.ps1'
             Set-Content -LiteralPath $harness -Value @(
-                'param($OutputFolder, $ts, $mainCsvPath)'
+                "param(`$OutputFolder, `$ts, `$mainCsvPath, $styleParameter)"
                 '$ReportPeriod = ''D90''; $NoHeatmap = $false; $tenantDisplayName = ''Alpha Tenant'''
                 '$AssessmentTextMode = ''Reviewed'''
                 '$standardWordErrors = [System.Collections.Generic.List[string]]::new()'
                 'function Write-Log { param($Message, $Level, $ErrorRecord) }'
+                '$_reportView=@{Facts=@{Run=$ts};Public=@{}}'
+                $styleAssignment
+                '$_reportArgs=@{ReportSnapshot=$_reportView}'
+                '$publicationErrors = [System.Collections.Generic.List[string]]::new()'
+                'if ($NoWorkbook) { function Import-Module { throw "Unexpected Excel dependency" } }'
+                'function Assert-LoaReportSet {'
+                '    param($Folder,$FailedReports)'
+                '    $files=@{}'
+                '    foreach ($f in Get-ChildItem -LiteralPath $Folder -Filter "*.marker") {'
+                '        if ($f.BaseName -eq "M365-AssessmentDoc" -and "AssessmentReport" -in $FailedReports) { continue }'
+                '        $files[$f.Name]=$f.FullName'
+                '    }'
+                '    $files'
+                '}'
+                'function Add-LoaReportWorkbookView {}'
+                'function Open-ExcelPackage { $book=[pscustomobject]@{}; $book | Add-Member ScriptMethod Save {}; $book | Add-Member ScriptMethod Dispose {}; $book }'
                 $block
                 '$standardWordErrors'
             )
@@ -795,14 +822,40 @@ Describe 'Run companions -- the Standard orchestration passes the selected run t
             foreach ($file in Get-ChildItem -LiteralPath (Join-Path $root 'postprocess') -Filter '*.bound.json') {
                 $bound[($file.Name -replace '\.bound\.json$', '')] = Get-Content -LiteralPath $file.FullName -Raw | ConvertFrom-Json -AsHashtable
             }
-            return @{ Out = $out; MainCsv = $mainCsv; Bound = $bound; WordErrors = $wordErrors }
+            $stage=$bound['M365-Heatmap'].OutputFolder
+            (Split-Path -Parent $stage) | Should -BeExactly $out
+            (Split-Path -Leaf $stage) | Should -Match '^\.reports-[0-9a-f]{32}$'
+            Test-Path -LiteralPath $stage | Should -BeFalse
+            foreach ($binding in $bound.Values) {
+                $binding.OutputFolder | Should -BeExactly $stage
+                $binding.ReportSnapshot.Facts.Run | Should -BeExactly $script:stampA
+            }
+            return @{ Out = $stage; MainCsv = (Join-Path $stage (Split-Path -Leaf $mainCsv)); Bound = $bound; WordErrors = $wordErrors; Published = @(Get-ChildItem $out -Filter "*.marker").BaseName }
         }
         $script:full = Invoke-StandardDispatch -Name 'dispatch-full'
+        $script:failedWord = Invoke-StandardDispatch -Name 'dispatch-word' -FailWord
+        $script:missingExcel = Invoke-StandardDispatch -Name 'dispatch-excel' -NoWorkbook
         $script:noSummary = Invoke-StandardDispatch -Name 'dispatch-no-summary' -NoSummaryCsv
     }
 
+    It 'keeps the other four reports after a Word failure, excluding the partial file' {
+        $script:failedWord.WordErrors | Should -Match 'fixture Word failure'
+        $script:failedWord.Published.Count | Should -Be 4
+        $script:failedWord.Published | Should -Not -Contain 'M365-AssessmentDoc'
+    }
+
+    It 'does not require ImportExcel to publish the four non-Excel reports' {
+        $script:missingExcel.WordErrors | Should -BeNullOrEmpty
+        $script:missingExcel.Published.Count | Should -Be 4
+        $script:missingExcel.Published | Should -Not -Contain 'M365-SummaryXLS'
+    }
+
     It 'dispatches all five post-processors without an error' {
+        $script:full.Published.Count | Should -Be 5
         $script:full.Bound.Count | Should -Be 5
+        foreach ($scriptName in 'M365-AssessmentDoc','M365-RemediationDoc') {
+            $script:full.Bound[$scriptName].ReportSnapshot.Public.WordStyle | Should -BeExactly 'Classic'
+        }
         $script:full.Bound['M365-RemediationPlan'].AssessmentTextMode | Should -BeExactly 'Reviewed'
         $script:full.Bound['M365-RemediationDoc'].AssessmentTextMode | Should -BeExactly 'Reviewed'
         $script:full.WordErrors | Should -BeNullOrEmpty

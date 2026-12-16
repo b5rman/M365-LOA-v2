@@ -52,6 +52,9 @@ using module .\modules\Classes.psm1
     Skip Security & Compliance posture collection (DLP, sensitivity labels, retention). Defaults to the value of -SkipEXO if not specified.
 .PARAMETER VerboseLog
     Enable DEBUG-level logging for per-user/per-scenario tracing.
+.PARAMETER WordStyle
+    Classic uses the July design for both Word reports. Current uses the artwork and contents page.
+    The Secure profile does not generate Word reports.
 .PARAMETER AssessmentTextMode
     Reviewed is the default. It appends two display columns and uses the reviewed report wording.
     Legacy keeps the original 124-column CSV and report presentation.
@@ -118,7 +121,8 @@ param(
     [ValidateSet('Standard','Secure')]
     [string]$OutputProfile = 'Standard',
     [ValidateSet('Legacy','Reviewed')]
-    [string]$AssessmentTextMode = 'Reviewed'
+    [string]$AssessmentTextMode = 'Reviewed',
+    [ValidateSet('Classic','Current')][string]$WordStyle = 'Classic'
 )
 
 # PowerShell 7.7 or later only (README, Requirements). On .NET 11 a double converts to a decimal exactly, so a money figure
@@ -986,6 +990,11 @@ if ($TenantContext.PbiActivityLoaded) {
 Reset-ScenarioErrorTotal
 # Finding 24: scenario 155's two run-level counts restart with every run, like the error total above.
 Clear-LoaWorkloadDataDiagnostic
+$presentationEvidence = if ($AssessmentTextMode -eq 'Reviewed') {
+    # Optional cross-account evidence must never prevent an audit from completing.
+    try { New-LoaPresentationEvidence -Inventory $SkuInventoryData -Tenant $TenantContext }
+    catch { Write-Verbose 'Additional presentation evidence is unavailable.' }
+}
 $sw = [System.Diagnostics.Stopwatch]::StartNew()
 # UTC to match Build-UserContext's RoundtripKind (Kind=Utc) parse of Graph timestamps --
 # a local 'now' would inflate DaysSinceSignIn/etc. by the machine's UTC offset.
@@ -1324,7 +1333,7 @@ foreach ($upn in $allUPNs) {
         if ($AssessmentTextMode -eq 'Reviewed') {
             # Presentation must never enter the per-account failure path below.
             try {
-                $status = Add-LoaAssessmentPresentation -Context $ctx -Recommendations $recommendations -Row $row -ReportPeriod $ReportPeriod
+                $status = Add-LoaAssessmentPresentation -Evidence $presentationEvidence -Context $ctx -Recommendations $recommendations -Row $row -ReportPeriod $ReportPeriod
                 $presentationCounts[$status]++
             } catch { $presentationCounts.Failed++ }
         }
@@ -1555,6 +1564,10 @@ if ($env:LOA_OUTPUT_PROFILE -eq 'Secure') {
     Write-Host "`n[12/12] Post-processing ..." -ForegroundColor Cyan
 }
 
+# Report failures are collected before the privacy close-out and disconnect.
+$publicationErrors = [System.Collections.Generic.List[string]]::new()
+try {
+$standardWordErrors = [System.Collections.Generic.List[string]]::new()
 # XLSX workbook
 $_skuCsvPath   = Join-Path $OutputFolder "M365_SkuInventory_$ts.csv"
 $_groupCsvPath = Join-Path $OutputFolder "M365_LicenseGroups_$ts.csv"
@@ -1562,6 +1575,29 @@ $_planCsvPath  = Join-Path $OutputFolder "M365_ServicePlanDetail_$ts.csv"
 if (-not (Test-Path $_skuCsvPath))   { $_skuCsvPath   = $null }
 if (-not (Test-Path $_groupCsvPath)) { $_groupCsvPath = $null }
 if (-not (Test-Path $_planCsvPath))  { $_planCsvPath  = $null }
+# Prepare one financial and remediation view from the completed audit. Detection
+# and savings are finished at this point. Renderers only receive the resulting view.
+if ($env:LOA_RUNTIME_HOST -eq 'MemoryV1') {
+    Import-LoaMemoryModule 'modules/RemediationEngine.psm1'
+    Import-LoaMemoryModule 'modules/RemediationText.psm1'
+    Import-LoaMemoryModule 'modules/TagDisplay.psm1'
+    Import-LoaMemoryModule 'modules/ReportSnapshot.psm1'
+} else {
+    Import-Module "$PSScriptRoot\modules\RemediationEngine.psm1" -DisableNameChecking
+    Import-Module "$PSScriptRoot\modules\RemediationText.psm1" -DisableNameChecking
+    Import-Module "$PSScriptRoot\modules\TagDisplay.psm1" -DisableNameChecking
+    Import-Module "$PSScriptRoot\modules\ReportSnapshot.psm1" -DisableNameChecking
+}
+$_reportView=New-LoaLiveSnapshot $PSScriptRoot $ts $ReportPeriod $mainCsvPath $_skuCsvPath $summaryRows $SkuData ($AssessmentTextMode -eq 'Reviewed')
+$_reportView.Public.WordStyle=$WordStyle
+$_reportArgs=@{ReportSnapshot=$_reportView}
+if ($_reportView.Public.Notes.Count) {
+    $presentationRows=foreach ($note in $_reportView.Public.Notes) {
+        [pscustomobject]@{Tier='Disclosure';Category=$note.Notice;Users=$note.Available;'Annual Amount (EUR)'='';'Pct of Spend'=''}
+    }
+    Export-ExecutiveSummaryCsv -SummaryRows (@($summaryRows)+@($presentationRows)) -OutputFolder $OutputFolder -Timestamp $ts | Out-Null
+    Add-Content -LiteralPath (Join-Path $OutputFolder "M365_OptimizationSummary_$ts.txt") -Value @('',$_reportView.Public.Heading,$_reportView.Public.Notes.Notice) -Encoding utf8
+}
 Export-LicenseOptimizationXlsx `
     -UserRows              $userRows `
     -SummaryRows           $summaryRows `
@@ -1572,17 +1608,27 @@ Export-LicenseOptimizationXlsx `
     -Timestamp             $ts | Out-Null
 # End XLSX workbook.
 
-# The Standard profile's Word deliverables fail one at a time (each dispatch below logs a warning
-# and carries on); the catches of the two Word generators record the failure here so the close-out
-# gate in the completion section can refuse the green banner. Assigned before the profile branch
-# so that read is safe on both profiles.
-$standardWordErrors = [System.Collections.Generic.List[string]]::new()
-
 if ($OutputProfile -eq 'Secure') {
+$secureOutput.ReportSnapshot=$_reportView
 # Customer deliverables. Source-owned policy; only completed files are promoted.
 Invoke-LoaSecureReports -Context $secureOutput -ScriptRoot $PSScriptRoot -Timestamp $ts -MainCsvPath $mainCsvPath -TenantDisplayName $tenantDisplayName -ReportPeriod $ReportPeriod -NoHeatmap:$NoHeatmap -AssessmentTextMode $AssessmentTextMode
 # End customer deliverables.
 } else {
+# Publish customer deliverables only after a read-back check. Source CSVs
+# remain in their normal location and keep their original run identities.
+$_finalFolder=$OutputFolder
+$_originalCsv=$mainCsvPath
+$failedReports=[Collections.Generic.List[string]]::new()
+$OutputFolder=(New-Item -ItemType Directory -Path (Join-Path $_finalFolder ('.reports-'+[guid]::NewGuid().ToString('N')))).FullName
+try {
+    foreach ($kind in 'LicenseOptimization','SkuInventory','LicenseGroups','ServicePlanDetail','ExecutiveSummary','CopilotTrend','OptimizationSummary') {
+        $ext=if ($kind -eq 'OptimizationSummary') {'txt'} else {'csv'}
+        $src=Join-Path $_finalFolder "M365_$($kind)_$ts.$ext"
+        if (Test-Path -LiteralPath $src) { Copy-Item -LiteralPath $src -Destination $OutputFolder }
+    }
+    $mainCsvPath=Join-Path $OutputFolder "M365_LicenseOptimization_$ts.csv"
+    $detailFile=Join-Path $_finalFolder "M365_LicenseOptimization_$ts.xlsx"
+    if (Test-Path -LiteralPath $detailFile) { Copy-Item -LiteralPath $detailFile -Destination $OutputFolder }
 # Heatmap HTML
 if (-not $NoHeatmap) {
     $heatmapScript = Join-Path $PSScriptRoot "postprocess\M365-Heatmap.ps1"
@@ -1593,10 +1639,11 @@ if (-not $NoHeatmap) {
             $_heatmapArgs = @{ OutputFolder = $OutputFolder; ReportCsv = $mainCsvPath; ReportPeriod = $ReportPeriod }
             $_summaryCsvPath = Join-Path $OutputFolder "M365_ExecutiveSummary_$ts.csv"
             if (Test-Path -LiteralPath $_summaryCsvPath -PathType Leaf) { $_heatmapArgs.SummaryCsv = $_summaryCsvPath }
-            & $heatmapScript @_heatmapArgs
+            & $heatmapScript @_heatmapArgs @_reportArgs
             Write-Log "Heatmap generated successfully"
         } catch {
-            Write-Log "Heatmap generation failed" -Level WARN -ErrorRecord $_
+            $failedReports.Add('OptimizationHeatmap')
+        Write-Log "Heatmap generation failed" -Level WARN -ErrorRecord $_
             Write-Warning "  Heatmap generation failed: $($_.Exception.Message)"
         }
     }
@@ -1604,12 +1651,16 @@ if (-not $NoHeatmap) {
 
 # Customer-facing XLSX (post-processed copy)
 $summaryXlsScript = Join-Path $PSScriptRoot "postprocess\M365-SummaryXLS.ps1"
-if (Test-Path $summaryXlsScript) {
+if (!(Test-Path -LiteralPath $detailFile -PathType Leaf)) {
+    $failedReports.Add('LicenseAssessment')
+    Write-Warning 'Customer workbook skipped because the detailed workbook is unavailable.'
+} elseif (Test-Path $summaryXlsScript) {
     Write-Host "  Generating customer-facing XLSX ..." -ForegroundColor DarkGreen
     try {
-        & $summaryXlsScript -OutputFolder $OutputFolder -SourceXlsx (Join-Path $OutputFolder "M365_LicenseOptimization_$ts.xlsx")
+        & $summaryXlsScript -OutputFolder $OutputFolder -SourceXlsx (Join-Path $OutputFolder "M365_LicenseOptimization_$ts.xlsx") @_reportArgs
         Write-Log "Customer-facing XLSX generated successfully"
     } catch {
+        $failedReports.Add('LicenseAssessment')
         Write-Log "Customer-facing XLSX generation failed" -Level WARN -ErrorRecord $_
         Write-Warning "  Customer-facing XLSX failed: $($_.Exception.Message)"
     }
@@ -1620,9 +1671,10 @@ $assessmentDocScript = Join-Path $PSScriptRoot "postprocess\M365-AssessmentDoc.p
 if (Test-Path $assessmentDocScript) {
     Write-Host "  Generating assessment Word document ..." -ForegroundColor DarkGreen
     try {
-        & $assessmentDocScript -OutputFolder $OutputFolder -CustomerName $tenantDisplayName -SummaryFile (Join-Path $OutputFolder "M365_OptimizationSummary_$ts.txt")
+        & $assessmentDocScript -OutputFolder $OutputFolder -CustomerName $tenantDisplayName -SummaryFile (Join-Path $OutputFolder "M365_OptimizationSummary_$ts.txt") @_reportArgs
         Write-Log "Assessment document generated successfully"
     } catch {
+        $failedReports.Add('AssessmentReport')
         Write-Log "Assessment document generation failed" -Level WARN -ErrorRecord $_
         Write-Warning "  Assessment document failed: $($_.Exception.Message)"
         $standardWordErrors.Add("Assessment Word report: $($_.Exception.Message)")
@@ -1634,9 +1686,10 @@ $remediationScript = Join-Path $PSScriptRoot "postprocess\M365-RemediationPlan.p
 if (Test-Path $remediationScript) {
     Write-Host "  Generating remediation plan dashboard ..." -ForegroundColor DarkGreen
     try {
-        & $remediationScript -OutputFolder $OutputFolder -ReportCsv $mainCsvPath -TenantName $tenantDisplayName -AssessmentTextMode $AssessmentTextMode
+        & $remediationScript -OutputFolder $OutputFolder -ReportCsv $mainCsvPath -TenantName $tenantDisplayName -AssessmentTextMode $AssessmentTextMode @_reportArgs
         Write-Log "Remediation plan dashboard generated successfully"
     } catch {
+        $failedReports.Add('RemediationPlan')
         Write-Log "Remediation plan generation failed" -Level WARN -ErrorRecord $_
         Write-Warning "  Remediation plan generation failed: $($_.Exception.Message)"
     }
@@ -1647,15 +1700,48 @@ $remediationDocScript = Join-Path $PSScriptRoot "postprocess\M365-RemediationDoc
 if (Test-Path $remediationDocScript) {
     Write-Host "  Generating remediation proposal document ..." -ForegroundColor DarkGreen
     try {
-        & $remediationDocScript -OutputFolder $OutputFolder -ReportCsv $mainCsvPath -CustomerName $tenantDisplayName -AssessmentTextMode $AssessmentTextMode
+        & $remediationDocScript -OutputFolder $OutputFolder -ReportCsv $mainCsvPath -CustomerName $tenantDisplayName -AssessmentTextMode $AssessmentTextMode @_reportArgs
         Write-Log "Remediation proposal document generated successfully"
     } catch {
+        $failedReports.Add('RemediationProposal')
         Write-Log "Remediation proposal generation failed" -Level WARN -ErrorRecord $_
         Write-Warning "  Remediation proposal generation failed: $($_.Exception.Message)"
         $standardWordErrors.Add("Remediation proposal Word document: $($_.Exception.Message)")
     }
 }
 
+    if (Test-Path -LiteralPath $detailFile -PathType Leaf) {
+        Import-Module ImportExcel -DisableNameChecking -ErrorAction Stop
+    }
+    $ready=Assert-LoaReportSet -Snapshot $_reportView -Folder $OutputFolder -NoHeatmap:$NoHeatmap `
+        -FailedReports $failedReports.ToArray() -StandardErrors $standardWordErrors
+    if (Test-Path -LiteralPath $detailFile -PathType Leaf) {
+        $detail=Open-ExcelPackage -Path $detailFile
+        try { Add-LoaReportWorkbookView $detail $_reportView -Detailed; $detail.Save() } finally { $detail.Dispose() }
+    }
+    foreach ($path in $ready.Values) {
+        $leaf=[IO.Path]::GetFileName($path)
+        try {
+            if (Test-Path -LiteralPath (Join-Path $_finalFolder $leaf)) { throw 'Report destination already exists.' }
+            Move-Item -LiteralPath $path -Destination $_finalFolder -ErrorAction Stop
+            Write-Host "  Published $leaf" -ForegroundColor DarkGreen
+        } catch { $publicationErrors.Add("Could not publish $($leaf): $($_.Exception.Message)") }
+    }
+} finally {
+    $staged=$OutputFolder
+    $OutputFolder=$_finalFolder
+    $mainCsvPath=$_originalCsv
+    if ((Split-Path -Leaf $staged) -match '^\.reports-[0-9a-f]{32}$' -and
+        (Split-Path -Parent $staged) -eq (Get-Item -LiteralPath $_finalFolder).FullName -and
+        !(Get-Item -LiteralPath $staged).LinkType) { Remove-Item -LiteralPath $staged -Recurse -Force }
+}
+}
+
+} catch {
+    $reportFailure="Report validation or publication failed: $($_.Exception.Message)"
+    if ($OutputProfile -eq 'Secure') { $deliverableErrors.Add($reportFailure) }
+    else { $publicationErrors.Add($reportFailure) }
+    Write-Log 'Customer report generation incomplete' -Level ERROR -ErrorRecord $_
 }
 
 } finally {
@@ -1718,7 +1804,10 @@ $totalSavings = ($userRows | Measure-Object -Property 'Estimated Annual Savings 
 $licensedCount = @($userRows | Where-Object { $_.'Assigned Licenses' -ne '[UNLICENSED]' }).Count
 
 if ($OutputProfile -eq 'Secure' -and $deliverableErrors.Count -gt 0) {
-    Write-Host "  Completed deliverables: $deliverablesFolder" -ForegroundColor Yellow
+    $publishedNames=@(Get-ChildItem -LiteralPath $deliverablesFolder -File | Select-Object -ExpandProperty Name)
+    if ($publishedNames.Count) {
+        Write-Host "  Completed deliverables: $deliverablesFolder ($($publishedNames -join ', '))" -ForegroundColor Yellow
+    } else { Write-Host '  No customer deliverables were published.' -ForegroundColor Yellow }
     Write-Host "  Working files and log: $OutputFolder" -ForegroundColor Gray
     throw ("Audit collected data, but report generation was incomplete: " + ($deliverableErrors -join '; '))
 }
@@ -1729,6 +1818,7 @@ if ($OutputProfile -eq 'Secure' -and $deliverableErrors.Count -gt 0) {
 # disconnect, so those two always run first, and after the Secure incomplete block, so a Secure
 # run's own incomplete message wins (the close-out has already reported itself above).
 $closeOutErrors = [System.Collections.Generic.List[string]]::new($standardWordErrors)
+$closeOutErrors.AddRange($publicationErrors)
 if ($privacyRestoreFailed) {
     $closeOutErrors.Add('Privacy close-out unverified: the report privacy setting (displayConcealedNames) could not be confirmed as true. Check it manually (M365 admin center > Settings > Org settings > Reports).')
 }
