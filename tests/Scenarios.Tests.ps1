@@ -30721,7 +30721,8 @@ Describe 'Task C4 -- Annual-cost bullet dropped at user-total sites; per-SKU sit
             $rec = $results | Where-Object { $_.Tag -eq 'DEVICE_ACCOUNT' }
             $rec | Should -Not -BeNullOrEmpty
             $rec.Text | Should -Not -Match 'Annual cost:'
-            $rec.Text | Should -Be 'Device-managed account.'
+            # This tenant never loaded the device inventory, and the card says so.
+            $rec.Text | Should -Be 'Device-managed account -- Intune device enrollment could not be checked this run. Verify that a device is enrolled and in service before any change.'
             $rec.Savings | Should -Be 0
             $rec.Tier | Should -Be 2
             $rec.Confidence | Should -Be 'Review'

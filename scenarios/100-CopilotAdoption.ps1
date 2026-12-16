@@ -645,7 +645,19 @@
         if ($hasCopilotStudio -and -not ($hasCopilotProd -or $hasCopilotBusiness)) {
             $rec = [Recommendation]::new()
             $rec.Tag = 'COPILOT_STUDIO'; $rec.Category = 'Copilot Adoption'
-            if ($ctx.LastSignIn -eq "") {
+            # A failed sign-in collection leaves LastSignIn empty for every account, so "no sign-in" needs the data to be loaded.
+            # It also needs no other sign of use: an account behind a service signs in non-interactively only.
+            $studioSeen = @(
+                if ($ctx.LastNonInteractiveSignIn) { "a non-interactive sign-in on $($ctx.LastNonInteractiveSignIn)" }
+                if ($ctx.HasAnyActivity) { 'workload activity' }
+            ) -join ' and '
+            if (-not $ctx.SignInDataLoaded) {
+                $rec.Text = "Copilot Studio license assigned. Sign-in data was not available this run, so whether the license is used could not be checked. Studio is an admin/developer tool for building chatbots; productivity metrics do not apply. Monitor via Teams admin center."
+                $rec.Confidence = 'Review'
+            } elseif ($ctx.LastSignIn -eq "" -and $studioSeen) {
+                $rec.Text = "Copilot Studio license assigned. No interactive sign-in is on record, but the audit recorded $studioSeen. Review whether the license is actively used."
+                $rec.Confidence = 'Review'
+            } elseif ($ctx.LastSignIn -eq "") {
                 $rec.Text = "Copilot Studio license assigned but no sign-in activity detected. Review whether the license is actively used, or consider reallocating."
                 $rec.Confidence = 'Medium'
             } else {
