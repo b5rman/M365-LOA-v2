@@ -795,8 +795,7 @@ function Get-LoaRemediationText {
             }
             'TEAMS_UNBUNDLING' {
                 $lead = 'The audit recorded no Teams activity. If the license is reassigned, the new user may still need Teams.'
-                $checks = @($checks | Where-Object { $_ -cne 'Zero Teams activity confirmed' })
-                if (!$checks.Count) { $checks = @('Confirm the agreement offers the same suite without Teams.') }
+                if ($checks -notcontains 'Zero Teams activity confirmed') { $checks += 'Zero Teams activity confirmed' }
                 $actions = @('Consider switching only if the account can work without Teams.')
                 if ($counts.Admin) { $lead += " Administrator reviews also apply to $($counts.Admin) of $population." }
                 if (!$question -or $question -ceq 'Is Teams genuinely unused, or used via another account/route?') {
@@ -824,14 +823,14 @@ function Get-LoaRemediationText {
             'RISK_CA_COMPLIANCE' {
                 $lead = 'Risk-based Conditional Access applies without detected Microsoft Entra ID P2 coverage. Keep the existing protection in place.'
                 if (!$Package.VerificationQuestion) { $question = 'Which accounts should remain in scope, and will a planned suite already provide coverage?' }
-                $checks = @($checks | Where-Object { $_ -cnotin 'Decision: license up (Entra P2) or remove risk conditions' }) + @('Obtain a separate security decision for each exception. Preserve risk conditions for everyone else.')
-                $actions = @('Provide approved P2 coverage without buying it twice. Apply only authorised exceptions.')
+                $checks = @($checks | Where-Object { $_ -cnotin 'Decision: license up (Entra P2) or remove risk conditions' }) + @('Consider Microsoft Entra ID P2 coverage or, with security owner approval, removing risk conditions for specific exceptions. Preserve risk-based protection for everyone else.')
+                $actions = @('An existing or planned license may already provide P2. Any exception requires approval of the resulting change in protection.')
                 $verify = 'Verify effective entitlements and policy scope. Record exceptions and actual costs.'
             }
             'CA_COMPLIANCE' {
                 $lead = 'Conditional Access applies without detected Microsoft Entra ID P1 coverage. Preserve sign-in protection during review.'
                 if (!$Package.VerificationQuestion) { $question = 'Which accounts should remain in scope, and will another approved assignment provide coverage?' }
-                $checks = @($checks | Where-Object { $_ -cnotin 'Decision: license up (Entra P1) or rescope the policy' }) + @('Obtain explicit security approval for any exception before changing policy scope.')
+                $checks = @($checks | Where-Object { $_ -cnotin 'Decision: license up (Entra P1) or rescope the policy' }) + @('Consider Microsoft Entra ID P1 coverage or a change to policy scope. Any reduction in protection requires explicit security owner approval.')
             }
             'PIM_COMPLIANCE' {
                 $lead = 'The audit identified privileged access without detected licensing coverage. Keep emergency access available.'

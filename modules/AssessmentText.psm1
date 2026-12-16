@@ -147,6 +147,13 @@ function Get-LoaFindingText {
     $tag = $rec.Tag
     $meta = $rec.Metadata ?? @{}
     $facts = $meta.Presentation ?? @{}
+    # Cards without structured hold evidence still carry disclosures from
+    # Get-HoldDisclosure and the scenario's own route. Match only explicit
+    # gaps, never a routine reminder or a zero saving.
+    $verifyExpansion = $rec.Text -match '\bhold and auto-expanding archive state could not be verified\b'
+    $verifyHold = $facts.VerifyHold -or $verifyExpansion -or $rec.Text -match (
+        '\bhold(?:, retention and archive| and archive)? (?:status|state)(?: and (?:mailbox use|any additional archive state))? could not be (?:verified|checked)\b' +
+        '|\bhold state cannot be read from Microsoft 365\b|\bcould not verify the mailbox''s hold or archive state\b')
     $target = $facts.Target
     $days = $ReportPeriod.TrimStart('D','d')
     $mb = Format-LoaSize $c.MailboxSizeMB
@@ -209,7 +216,7 @@ function Get-LoaFindingText {
                 " The audit found $(Format-LoaCount $c.ManagedDeviceCount 'Intune-enrolled device')."
             } else { ' Device enrollment is unverified.' }
             $gap = if ($c.MailboxLocation -eq 'None') { 'endpoint protection' } else { 'email and endpoint protection' }
-            if ($many) { "Business Premium is a separate option for $gap." }
+            if ($many) { "Business Premium is a separate option for $gap.$devices" }
             else { "The assigned plan leaves a gap in $gap.$devices Business Premium or separate Defender licenses may help if existing controls are insufficient." }
         }
         'DISABLED_ACCOUNT' {
@@ -305,7 +312,11 @@ function Get-LoaFindingText {
         'NO_ACTIVITY' {
             $option = if ($target) { " Review whether $target covers those needs." }
                       elseif ($meta.RightSizeTargetSku) { ' Check whether a smaller plan covers those needs.' }
-            "$signIn No Microsoft 365 workload activity was recorded in $days days.$mail Confirm which services and stored data are still needed.$option"
+            if ($Evidence.Apps -eq $false -or $rec.Text -like '*Microsoft 365 Apps usage report was not collected*') {
+                "$signIn No email, Teams, OneDrive or SharePoint activity was recorded in $days days. Microsoft 365 app usage is unmeasured because the Apps report was not collected.$mail Any change depends on whether the account still needs those apps and services.$option"
+            } else {
+                "$signIn No Microsoft 365 workload activity was recorded in $days days.$mail Confirm which services and stored data are still needed.$option"
+            }
         }
         'NO_APP_CLIENT' { 'Service activity was recorded without corresponding app use. Check whether delegated access, forwarding or background syncing explains it.' }
         'ADMIN_REVIEW' {
@@ -337,9 +348,13 @@ function Get-LoaFindingText {
             else { "$disabled$($size.Trim())$incoming$archiveNote$holdNote$security$data Releasing the paid assignment depends on continued delegate access, retention and protection." }
         }
         'SHARED_MBX_CANDIDATE' {
+            $sizeGap = if ($c.MissingDataSources -contains 'MailboxUsage') { 'Mailbox size is unverified. ' }
             $alt = if ($facts.Alternative -gt 0) { " The alternative without Defender protection ($(Format-LoaAmount $facts.Alternative) a year) needs separate approval." }
-            if ($alt) { "The mailbox received $(Format-LoaCount $c.EmailReceive message) in $days days. The shared mailbox estimate assumes continued Defender coverage.$alt" }
-            else { "The mailbox received $(Format-LoaCount $c.EmailReceive message) in $days days.$mail$data Conversion depends on continued delegate access and protection without direct sign-in." }
+            $traffic = if ($c.MissingDataSources -contains 'EmailActivity') { 'Email activity is unverified.' }
+                       else { "The mailbox received $(Format-LoaCount $c.EmailReceive message) in $days days." }
+            $basis = "$sizeGap$traffic$mail$archiveNote$data"
+            if ($alt) { "$basis The shared mailbox estimate assumes continued Defender coverage.$alt" }
+            else { "$basis Conversion depends on continued delegate access and protection without direct sign-in." }
         }
         'EXO_SHELFWARE' { "No mail activity was recorded in $days days. Check forwarding, delegated access and retention before considering conversion to a shared mailbox. License removal risks permanent deletion." }
         'FORWARDING_MAILBOX' {
@@ -752,7 +767,7 @@ function Get-LoaFindingText {
     }
     $moneyKind = if ($rec.ComplianceCost -gt 0) { 'Cost' } elseif ($rec.Savings -gt 0) { 'Candidate' } elseif ($comparison -gt 0) { 'Comparison' } else { 'None' }
     [pscustomobject]@{
-        Ordinal=$Ordinal; Tag=$tag; Variant=$facts; Subject=$(if ($tag -eq 'DUPLICATE' -and $meta.FlaggedSkus.Count -eq 1) { $meta.FlaggedSkus[0] } else { $facts.Source }); Target=$target
+        Ordinal=$Ordinal; Tag=$tag; Variant=$facts; VerifyHold=$verifyHold; VerifyExpansion=$verifyExpansion; Subject=$(if ($tag -eq 'DUPLICATE' -and $meta.FlaggedSkus.Count -eq 1) { $meta.FlaggedSkus[0] } else { $facts.Source }); Target=$target
         Relation=$relation; Evidence=$rec.Text; Warnings=$blockers; PhoneBlocked=$phoneBlocked; PhoneCheck=$phoneCheck; Option=$rec.Category
         ActionName=$action; Tier=$rec.Tier; Products=$products; MoneyKind=$moneyKind; Summary=$message; Detail=$detail; Supported=$supported
         Rank=$rank; Savings=$rec.Savings; Comparison=$comparison
@@ -779,8 +794,9 @@ function Get-LoaAccountText {
                     elseif ($c.HoldEvidenceKinds -contains 'LitigationHold') { 'litigation hold' } else { 'hold' }
             $hold = "The mailbox is on $kind. Preserve coverage to prevent data loss."
         } else { $hold = 'A hold or retention marker does not establish what is preserved. Verify coverage first.' }
-    } elseif ($Findings.Where({$_.Variant.VerifyHold}, 'First').Count) {
-        $hold = if ($c.HasCrossPremisesArchive) { 'Verify hold coverage for the cloud archive before any change.' }
+    } elseif ($Findings.Where({$_.VerifyHold -or $_.Variant.VerifyHold}, 'First').Count) {
+        $hold = if ($c.HasCrossPremisesArchive) { 'Hold and retention status for the cloud archive could not be verified. Any change depends on preserving required coverage.' }
+                elseif ($Findings.Where({$_.VerifyExpansion}, 'First').Count) { 'Mailbox hold, retention and auto-expanding archive status could not be verified. Check coverage first.' }
                 else { 'Mailbox hold and retention status could not be verified. Check coverage first.' }
     }
     if (($c.HasArchiveMailbox -or $c.HasCrossPremisesArchive -or $c.ArchiveSizeMB -gt 0) -and ($tags -contains 'NEVER_SIGNED_IN' -or $tags -contains 'DORMANT' -or $tags -contains 'DISABLED_ACCOUNT')) {
@@ -794,7 +810,7 @@ function Get-LoaAccountText {
         } else { 'Verify phone coverage under the guest replacement.' }
     }
     if ($Findings.Where({$_.Variant.Live}, 'First').Count -and $Findings.Count -gt 1) {
-        $phone = 'Phone service is in use. Preserve the active line before changing licenses.'
+        $phone = "Phone service is in use. Preserve the active line before changing licenses. $phone".TrimEnd()
     }
     $warnings = @($hold,$backup,$phone).Where({$_})
     foreach ($warning in $warnings) { $parts.Add($warning) }
@@ -821,6 +837,7 @@ function Get-LoaAccountText {
         $line = $f.Summary
         if ($f.Variant.Consolidation -gt 0) {
             $route = if ($f.Variant.SwapPreferred) { 'the device license swap' } else { 'E5 consolidation' }
+            $selected = if ($f.Variant.SwapPreferred) { $f.Variant.Swap } else { $f.Variant.Consolidation }
             $line = "E5 consolidation and a Teams Phone license swap are alternatives. The estimate uses $route. Verify device and calling requirements first."
         }
         if ($f.Relation -eq 'Audio' -and $f.Subject -and $f.Target) {
@@ -842,7 +859,6 @@ function Get-LoaAccountText {
             if ($Findings.Count -ge 3) {
                 switch ($f.Tag) {
                     'E5_CONSOLIDATION' { $line = 'E5 consolidation offers no lower price.' }
-                    'SPO_PLAN_MISMATCH' { $line = 'Check whether SharePoint Plan 2 is needed.' }
                     'PURVIEW_UNDERUTILIZED' { $line = 'Review advanced Purview requirements.' }
                     'DUPLICATE' {
                         if ($f.Products) { $line = "Keep services covered by $($f.Products) enabled in the retained plan." }
@@ -869,7 +885,6 @@ function Get-LoaAccountText {
             if ($hold -and $f.Tag -eq 'SHARED_MAILBOX_HOLD') { $line = 'Keep Exchange Online Plan 2 or Plan 1 with Archiving.' }
             if ($hold -and $f.Tag -eq 'ROOM_EQUIPMENT') { $line = 'Check whether a Teams Rooms device uses the account or the room is only used for bookings.' }
             if ($f.Tag -eq 'ADMIN_REVIEW' -and ($tags -contains 'DORMANT_ADMIN' -or $tags -contains 'AUTOMATION_ACCOUNT')) { continue }
-            if ($f.Tag -eq 'SPO_PLAN_MISMATCH' -and ($tags -contains 'EXO_ONLY_DOWNGRADE' -or $tags -contains 'E3_TO_E1')) { continue }
             if ($f.Tag -eq 'TEAMS_UNBUNDLING' -and $tags -contains 'DORMANT_ADMIN' -and $f.Savings -gt 0) {
                 $line = "Keeping the license without Teams could instead save $(Format-LoaAmount $f.Savings) a year."
             }
@@ -878,16 +893,15 @@ function Get-LoaAccountText {
                 $line = 'Check whether another provider handles calls.'
             }
             if ($f.Tag -eq 'E5_CONSOLIDATION' -and $phone) { $line = 'E5 consolidation offers no lower price.' }
-            if ($f.Tag -eq 'SECURITY_GAP' -and $tags -contains 'DORMANT_ADMIN') { $line = 'Check security needs if retained.' }
         }
-        if ($f.Rank -gt 0 -and $f.Tag -eq 'NEVER_ACTIVATED' -and
+        if ($f.Rank -gt 0 -and $f.Tag -eq 'NEVER_ACTIVATED' -and !$f.Variant.Unchecked.Count -and
             ($tags -contains 'E3_TO_E1' -or $tags -contains 'EXO_ONLY_DOWNGRADE') -and !$c.WebApps -and !$c.MobileApps) {
             $line = 'No desktop activation was recorded. Preserve remote access.'
             if ($tags -contains 'EXO_ONLY_DOWNGRADE' -and !$c.M365App) { $line += ' App use is unknown.' }
             if (!$c.LastLicenseChange) { $line += ' Assignment timing is unknown.' }
             if ($c.CpcUsageHours -gt 0) { $line += ' Preserve Cloud PC access.' }
         }
-        if ($f.Rank -gt 0 -and $f.Tag -eq 'NEVER_ACTIVATED' -and $tags -contains 'BIZ_DOWNGRADE') {
+        if ($f.Rank -gt 0 -and $f.Tag -eq 'NEVER_ACTIVATED' -and !$f.Variant.Unchecked.Count -and $tags -contains 'BIZ_DOWNGRADE') {
             $line = 'No desktop activation was recorded.'
             if (!$c.LastLicenseChange) { $line += ' Assignment timing is unknown.' }
         }
@@ -902,7 +916,10 @@ function Get-LoaAccountText {
             $earned = @($Findings.Where({ $_.Savings -gt 0 -and !$_.Warnings.Count }))
             $single = $earned.Count -eq 1 -and $earned[0].Savings -eq $savings -and $earned[0].ActionName
             if ($alternative.Count) {
-                $parts.Add("The selected alternative could save $amount a year.")
+                if ($selected -gt 0 -and $selected -ne $savings) {
+                    $parts.Add("The selected option alone could save $(Format-LoaAmount $selected) a year.")
+                }
+                $parts.Add("The annual estimate for this account is $amount.")
             } elseif ($hold -or $backup -or $phone) {
                 $source = if ($single) { " for $($earned[0].ActionName)" }
                 $parts.Add("The $amount annual estimate$source depends on protecting services and data.")
@@ -1003,22 +1020,7 @@ function Set-LoaReviewedEvidence {
         }
         $parts[$i] = $text.Replace('IMPORTANT: ', '').Replace('SKU(s)','licenses').Replace('SKU availability','license availability').Replace('Review whether the license can be removed to reduce costs.', 'Reassignment depends on continued access to required services and data.').Replace('already show as disabled','appear disabled')
     }
-    # Keep every condition and comparison in the supporting cards. Move the
-    # primary financial decision up on long combinations, retaining safeguards.
-    if ($tags.Count -gt 1 -and ($summary -split '\s+').Count -ge 80 -and !$detail.Contains('Related findings across this account.')) {
-        $sentences = @($summary -split '(?<=[.!?])\s+(?=[A-Z€])')
-        $kept = [Collections.Generic.List[string]]::new()
-        $extra = [Collections.Generic.List[string]]::new()
-        foreach ($s in $sentences) {
-            if (!$kept.Count -or $s -match '(?i)annual estimate|estimated annual coverage cost|reassignment depends|requires equivalent|preserve|retention|protection|keep |hold |protect |before |annual saving|conditional|no savings|emergency|unknown|unverified|unmeasured|predate|Copilot activity in the last|individual comparisons') {
-                $kept.Add($s)
-            } else { $extra.Add($s) }
-        }
-        if ($extra.Count -and $kept.Count -ge 2) {
-            $parts[0] += ' Related findings across this account. ' + ($extra -join ' ')
-            $summary = $kept -join ' '
-        }
-    }
+    # Archived prose has no safe boundary between an estimate and its conditions.
     $Row.'Assessment Summary' = $summary
     $Row.'Assessment Details' = $parts -join ' | '
 }

@@ -639,7 +639,7 @@ Describe 'M365-AssessmentDoc.ps1 -- TENANT RIGHT-SIZING block parse (Teams Rooms
         } finally { Remove-Item -LiteralPath $dir -Recurse -Force -ErrorAction SilentlyContinue }
         $euro = [string][char]0x20AC
         $text | Should -BeLike '*Tenant-Level Right-Sizing*'
-        $text | Should -BeLike "*Teams Rooms Pro to Basic 3 of 3 rooms ${euro}1,249*"
+        $text | Should -BeLike "*Teams Rooms Pro to Basic 3 of 3 rooms ${euro}1.249*"
         $text | Should -BeLike '*Immediate optimization + Right-sizing + Other savings + Unassigned licenses + Tenant right-sizing = *' -Because 'the fixture has Other savings, so the five-part sentence renders'
     }
 }
@@ -1019,10 +1019,10 @@ Describe 'M365-AssessmentDoc.ps1 -- SPEND COUNTED, NOT ASSESSED block parse (202
         } finally { Remove-Item -LiteralPath $dir -Recurse -Force -ErrorAction SilentlyContinue }
         $euro = [string][char]0x20AC
         $text | Should -BeLike '*Spend Counted, Not Assessed*'
-        $text | Should -BeLike "*Dataverse Database Capacity 20 ${euro}8,328*"
-        $text | Should -BeLike "*Office 365 Extra File Storage 1000 ${euro}2,160*"
-        $text | Should -BeLike "*Tenant-level subscriptions total: ${euro}10,488*"
-        $text | Should -BeLike "*Dynamics 365 user licenses: 3 accounts, ${euro}3,276/yr*"
+        $text | Should -BeLike "*Dataverse Database Capacity 20 ${euro}8.328*"
+        $text | Should -BeLike "*Office 365 Extra File Storage 1000 ${euro}2.160*"
+        $text | Should -BeLike "*Tenant-level subscriptions total: ${euro}10.488*"
+        $text | Should -BeLike "*Dynamics 365 user licenses: 3 accounts, ${euro}3.276/yr*"
     }
 
     It 'Source: $result seeds spendNotAssessed as $null, alongside the other parsed figures' {

@@ -87,9 +87,9 @@ describe('num -- numbers must never render as NaN', () => {
 });
 
 describe('fmtEur -- euro formatting for the proposal', () => {
-  test('formats with the euro sign and English thousands separators', () => {
-    assert.equal(fmtEur(1000000), '\u20ac1,000,000');
-    assert.equal(fmtEur(1234), '\u20ac1,234');
+  test('formats with the euro sign and German thousands separators', () => {
+    assert.equal(fmtEur(1000000), '\u20ac1.000.000');
+    assert.equal(fmtEur(1234), '\u20ac1.234');
   });
 
   test('the euro sign is always present, whatever the locale data', () => {
@@ -100,8 +100,8 @@ describe('fmtEur -- euro formatting for the proposal', () => {
   });
 
   test('rounds to whole euros (docx convention), half up', () => {
-    assert.equal(fmtEur(1234.56), '\u20ac1,235');
-    assert.equal(fmtEur(1234.49), '\u20ac1,234');
+    assert.equal(fmtEur(1234.56), '\u20ac1.235');
+    assert.equal(fmtEur(1234.49), '\u20ac1.234');
     assert.equal(fmtEur(0.5), '\u20ac1');
   });
 
@@ -135,7 +135,7 @@ describe('fmtEur -- euro formatting for the proposal', () => {
   });
 
   test('no decimal component is ever shown', () => {
-    assert.ok(!fmtEur(1234.56).includes('.'), 'whole-euro display must have no decimal part');
+    assert.ok(!fmtEur(1234.56).includes(','), 'whole-euro display must have no decimal part');
   });
 
   test('no decimal component is ever shown (locale-independent form)', () => {

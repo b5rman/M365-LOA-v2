@@ -3,12 +3,17 @@ BeforeAll {
     Import-Module "$PSScriptRoot/../modules/RemediationText.psm1" -Force -ErrorAction Stop
     $catalog = Import-RemediationActions "$PSScriptRoot/../remediation/RemediationActions.json"
     $examples = Get-Content "$PSScriptRoot/fixtures/RemediationExamples.json" -Raw | ConvertFrom-Json -AsHashtable
-    function New-MemberRow($tags,$amount='0',$breakdown='',$id='a') {
-        [pscustomobject]@{
+    function New-MemberRow($tags,$amount='0',$breakdown='',$id='a',[switch]$Reviewed) {
+        $row=[pscustomobject]@{
             'All Tags'=$tags; 'User Principal Name'="$id@example.invalid"; 'Display Name'=$id
             'Savings Breakdown'=$breakdown; 'Estimated Annual Savings (EUR)'=$amount
             'Estimated Compliance Cost (EUR)'='0'; Assessment='Raw text'
         }
+        if ($Reviewed) {
+            $row | Add-Member NoteProperty 'Assessment Details' 'Reviewed evidence.'
+            $row | Add-Member NoteProperty 'Mailbox Size (MB)' '123'
+        }
+        $row
     }
     function New-PackagePlan($rows) {
         Build-RemediationPlan -UserRows $rows -ActionData $catalog -IncludePresentation
@@ -19,7 +24,38 @@ BeforeAll {
     $regular = New-MemberRow 'DUPLICATE' '24' 'DUPLICATE=24' s
 }
 Describe 'Reviewed remediation packages' {
-    It 'covers every action and preserves final questions and prerequisites' {
+    It 'checks all actions with measured member evidence in the reviewed plan' {
+        foreach ($tag in $catalog.Actions.Keys) {
+            $plan=New-PackagePlan (New-MemberRow $tag -Reviewed)
+            $source=@($plan.Phases | ForEach-Object { $_.Packages })+@($plan.ComplianceLane)
+            $source[0].DisplayEvidence.Counts.Total | Should -Be 1 -Because $tag
+            $view=ConvertTo-LoaRemediationDisplayPlan $plan
+            $package=(@($view.Phases | ForEach-Object { $_.Packages })+@($view.ComplianceLane))[0]
+            $package.Display.Status | Should -Be Reviewed -Because $tag
+            $package.Display.Checks | Should -Not -BeNullOrEmpty -Because $tag
+            $package.Prerequisites | Should -Be $package.Display.Checks -Because $tag
+            $package.Display.Actions | Should -Not -BeNullOrEmpty -Because $tag
+            $package.Display.Verify | Should -Not -BeNullOrEmpty -Because $tag
+            if ($tag -eq 'SHARED_MAILBOX') {
+                $package.Display.Lead | Should -Match '123 MB'
+                $package.Prerequisites -join ' ' | Should -Match 'archive and hold'
+            }
+        }
+    }
+
+    It 'keeps the <level> licensing and policy alternatives with approval for <tag>' -ForEach @(
+        @{tag='RISK_CA_COMPLIANCE';level='P2';policy='risk conditions'}
+        @{tag='CA_COMPLIANCE';level='P1';policy='policy scope'}
+    ) {
+        $row=New-MemberRow $tag -Reviewed
+        $package=(ConvertTo-LoaRemediationDisplayPlan (New-PackagePlan $row)).ComplianceLane[0]
+        $checks=$package.Prerequisites -join ' '
+        $checks | Should -Match "$level.*(or|alternative).*$policy"
+        $checks | Should -Match 'approv'
+        $package.Display.Actions -join ' ' | Should -Not -Match '^Provide approved P2'
+    }
+
+    It 'preserves final questions and prerequisites for every action without reviewed details' {
         $examples.Count | Should -Be 70
         $defs = $catalog.Actions
         @($defs.Values | Group-Object Phase | Sort-Object Name | ForEach-Object Count) -join ',' | Should -Be '15,61,20'

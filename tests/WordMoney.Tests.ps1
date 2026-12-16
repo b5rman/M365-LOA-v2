@@ -23,7 +23,7 @@ BeforeAll {
     Copy-Item -LiteralPath "$script:wmRoot\postprocess\M365-AssessmentDoc.ps1" -Destination (Join-Path $fixture 'postprocess')
     Set-Content -LiteralPath (Join-Path $fixture 'modules\DocxFinalize.psm1') -Value @(
         'function Install-LoaDocxPackage { param($RepositoryRoot) [pscustomobject]@{ Available = $true; Reason = '''' } }'
-        'function Complete-LoaWordDocument { param($Path) [pscustomobject]@{ Finalized = $false; Reason = ''test stub'' } }'
+        'function Complete-LoaWordDocument { param($Path) (Get-Item -LiteralPath $Path -ErrorAction Stop).FullName | Add-Content (Join-Path (Split-Path $Path) "refresh.txt"); [pscustomobject]@{ Finalized = $false; Reason = ''test stub'' } }'
         'Export-ModuleMember -Function Install-LoaDocxPackage, Complete-LoaWordDocument'
     )
     $script:wmDocScript = Join-Path $fixture 'postprocess\M365-AssessmentDoc.ps1'
@@ -225,6 +225,49 @@ Describe 'The executive summary publishes the compliance total once' {
     }
 }
 
+Describe 'Word publication with a desktop refresh' -Skip:(-not $script:wmCanRender) {
+    BeforeAll {
+        $script:refreshInput=New-WmRun -Name 'refresh-input' -Culture 'de-DE' -Spend 5000 -Savings 4479.20d -Compliance 0
+        $script:refreshRoot=Split-Path (Split-Path $script:wmDocScript)
+        Copy-Item "$script:wmRoot/postprocess/M365-RemediationDoc.ps1" "$script:refreshRoot/postprocess"
+        foreach ($module in 'Helpers','RemediationEngine','TargetLicense','TagDisplay') {
+            Copy-Item "$script:wmRoot/modules/$module.psm1" "$script:refreshRoot/modules"
+        }
+        foreach ($dir in 'data','remediation') { Copy-Item "$script:wmRoot/$dir" $script:refreshRoot -Recurse }
+    }
+    It 'passes the completed <kind> to Word for the <style> style' -ForEach @(
+        @{kind='Assessment';style='Default'}
+        @{kind='Remediation';style='Default'}
+        @{kind='Assessment';style='Current'}
+        @{kind='Remediation';style='Current'}
+    ) {
+        $out=(New-Item -ItemType Directory -Path "$TestDrive/$kind-$style").FullName
+        $options=@{OutputFolder=$out;CustomerName='Synthetic'}
+        if ($style -ne 'Default') { $options.WordStyle=$style }
+        if ($kind -eq 'Assessment') { $options.SummaryFile=$script:refreshInput.Txt }
+        else { $options.ReportCsv=$script:refreshInput.UserCsv }
+        # The remediation wrapper loads modules by path. Isolate the fixture
+        # so its copy of Helpers cannot replace the suite's catalogue.
+        $shell=[powershell]::Create()
+        try {
+            $null=$shell.AddScript({
+                param($entry,$params,$programRoot,$realNode)
+                function node {
+                    $program=Join-Path $programRoot (Split-Path $args[0] -Leaf)
+                    & $realNode $program $args[1] $args[2]
+                }
+                & $entry @params
+            }).AddArgument("$script:refreshRoot/postprocess/M365-$($kind)Doc.ps1").AddArgument($options).AddArgument("$script:wmRoot/report").AddArgument($script:wmNode)
+            $null=$shell.Invoke()
+            if ($shell.HadErrors) { throw ($shell.Streams.Error -join ' ') }
+        } finally { $shell.Dispose() }
+        $doc=@(Get-ChildItem $out -Filter '*.docx')
+        $doc.Count | Should -Be 1
+        (Get-Content "$out/refresh.txt" -ErrorAction SilentlyContinue) | Should -Be $doc[0].FullName
+        (Get-WmRuns $doc[0].FullName) -join ' ' | Should -Match '€4\.479\b'
+    }
+}
+
 Describe 'Word money from the same run: written under <Producer>, read under <Reader>' -Skip:(-not $script:wmCanRender) -ForEach @(
     @{ Producer = 'fr-BE'; Reader = 'en-US' }
     @{ Producer = 'de-CH'; Reader = 'fr-BE' }
@@ -250,9 +293,9 @@ Describe 'Word money from the same run: written under <Producer>, read under <Re
     }
 
     It 'prints the headline figures rounded to whole euros' {
-        $script:doc.Runs | Should -Contain "$($script:wmEuro)123,457"
-        $script:doc.Runs | Should -Contain "$($script:wmEuro)98,765"
-        $script:doc.Runs | Should -Contain "$($script:wmEuro)4,568/yr"
+        $script:doc.Runs | Should -Contain "$($script:wmEuro)123.457"
+        $script:doc.Runs | Should -Contain "$($script:wmEuro)98.765"
+        $script:doc.Runs | Should -Contain "$($script:wmEuro)4.568/yr"
         $script:doc.Runs | Should -Not -Contain "$($script:wmEuro)123"
     }
 }
@@ -328,8 +371,8 @@ Describe 'Word money from partial and earlier inputs' -Skip:(-not $script:wmCanR
         Assert-WmAmount $doc.Payload 'optimizationPotentialAmount' 98765.43d
         Assert-WmAmount $doc.Payload 'complianceCostAmount' 4567.89d
         ($doc.Payload.optimizationPotentialExact -replace '[^\d]', '') | Should -Be '9876543'
-        $doc.Runs | Should -Contain "$($script:wmEuro)123,457"
-        $doc.Runs | Should -Contain "$($script:wmEuro)4,568/yr"
+        $doc.Runs | Should -Contain "$($script:wmEuro)123.457"
+        $doc.Runs | Should -Contain "$($script:wmEuro)4.568/yr"
     }
 
     It 'text only, written under de-CH: reads the apostrophe-grouped amounts whole' {
@@ -338,14 +381,14 @@ Describe 'Word money from partial and earlier inputs' -Skip:(-not $script:wmCanR
         $doc = Invoke-WmDoc -Folder $only.Dir -Summary $only.Txt -Culture 'de-DE'
         Assert-WmAmount $doc.Payload 'totalAnnualSpendAmount' 123456.78d
         Assert-WmAmount $doc.Payload 'optimizationPotentialAmount' 98765.43d
-        $doc.Runs | Should -Contain "$($script:wmEuro)98,765"
+        $doc.Runs | Should -Contain "$($script:wmEuro)98.765"
     }
 
     It 'earlier run with its account report: the compliance total is the sum of that report' {
         $old = Copy-WmRun -Run $script:base -Name 'wm-legacy-users' -Parts @('Heatmap', 'UserCsv') -EditText $script:dropCompliance
         $doc = Invoke-WmDoc -Folder $old.Dir -Summary $old.Txt -Culture 'en-US'
         Assert-WmAmount $doc.Payload 'complianceCostAmount' 4567.89d
-        $doc.Runs | Should -Contain "$($script:wmEuro)4,568/yr"
+        $doc.Runs | Should -Contain "$($script:wmEuro)4.568/yr"
     }
 
     It 'earlier run with only its dashboard: the figures are the dashboard''s complete amounts' {
@@ -354,7 +397,7 @@ Describe 'Word money from partial and earlier inputs' -Skip:(-not $script:wmCanR
         $doc.Payload.complianceCostAmount | Should -BeNullOrEmpty -Because 'a whole-euro dashboard figure is not an exact amount'
         ($doc.Payload.complianceCost -replace '[^\d]', '') | Should -Be '4568'
         $doc.Payload.complianceCostUnavailable | Should -BeFalse
-        $doc.Text | Should -Match '4,568/yr'
+        $doc.Text | Should -Match '4\.568/yr'
         ($doc.Payload.totalAnnualSpend -replace '[^\d]', '') | Should -Be '123457'
     }
 
@@ -581,7 +624,7 @@ Describe 'Word money: a summary text written under <Producer>, read alone' -Skip
         Assert-WmAmount $script:alone.Payload 'totalAnnualSpendAmount' 1234567.89d
         Assert-WmAmount $script:alone.Payload 'optimizationPotentialAmount' 987654.32d
         Assert-WmAmount $script:alone.Payload 'complianceCostAmount' 456789.12d
-        $script:alone.Runs | Should -Contain "$($script:wmEuro)1,234,568"
+        $script:alone.Runs | Should -Contain "$($script:wmEuro)1.234.568"
     }
 
     It 'lists the dormant account in the tier table with its whole amount, and reconciles' {
@@ -600,11 +643,17 @@ Describe 'Word money: what the generator prints for a payload' -Skip:(-not $scri
             optimizationPotential = "$($script:e)2"; optimizationPotentialAmount = 98765.43d
             optimizationPotentialExact = "$($script:e)3,00"; otherSavings = "$($script:e)4,00"
         }
-        $doc.Runs | Should -Contain "$($script:e)123,457"
-        $doc.Runs | Should -Contain "$($script:e)98,765"
-        $doc.Text | Should -Match ([regex]::Escape("Unassigned licenses = $($script:e)98,765"))
+        $doc.Runs | Should -Contain "$($script:e)123.457"
+        $doc.Runs | Should -Contain "$($script:e)98.765"
+        $doc.Text | Should -Match ([regex]::Escape("Unassigned licenses = $($script:e)98.765,43"))
         $doc.Runs | Should -Not -Contain "$($script:e)1"
         $doc.Runs | Should -Not -Contain "$($script:e)2"
+    }
+
+    It 'normalizes archived English money in a headline and an exact reconciliation' {
+        $doc=Invoke-WmRender @{optimizationPotential='€4,479';optimizationPotentialExact='€4,479.20';otherSavings='€12.34'}
+        $doc.Runs | Should -Contain '€4.479'
+        $doc.Text | Should -Match 'Unassigned licenses = €4\.479,20'
     }
 
     It 'earlier payload: the box shows the headline text and the equation the exact-cents text' {

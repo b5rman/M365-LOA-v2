@@ -155,17 +155,61 @@ Describe 'LOA report snapshots and archived evidence' {
         }
     }
 
+    It 'distinguishes included historical seats from excluded additional seats in both workbook summaries' {
+        Import-Module ImportExcel -DisableNameChecking
+        $opts.Inventory+=New-SampleInventory @{SkuPartNumber='SPE_E3'}
+        $s=New-LoaReportSnapshot @opts -Mode Reproduce -Plan (New-SamplePlan -Original)
+        foreach ($detailed in $true,$false) {
+            $book=Open-ExcelPackage -Path "$TestDrive/mixed-$detailed.xlsx" -Create
+            try {
+                $name=if ($detailed) {'Executive Summary'} else {'Assessments'}
+                $sheet=$book.Workbook.Worksheets.Add($name)
+                $sheet.Cells[1,1].Value='Summary'
+                Add-LoaReportWorkbookView $book $s -Detailed:$detailed
+                $sheet.Cells[4,2].Text | Should -Match 'included.*excluded|excluded.*included'
+                $tab=$book.Workbook.Worksheets['Subscription Evidence']
+                @($tab.Cells['F2:F3'] | ForEach-Object Text) | Should -Contain 'Yes, original result'
+                @($tab.Cells['F2:F3'] | ForEach-Object Text) | Should -Contain 'No'
+            } finally { $book.Dispose() }
+        }
+    }
+
+    It 'shows billing uncertainty without an estimate or a reference price in <_> disclosures' -ForEach 'Live','Reproduce','Reassess' {
+        Import-Module ImportExcel -DisableNameChecking
+        $summary[1].'Annual Amount (EUR)'='152.88'
+        $opts.Summary=$summary[0..1]
+        $s=New-LoaReportSnapshot @opts -Mode $_ -Plan (New-SamplePlan)
+        $html=Get-LoaReportNotice $s.Public
+        $html | Should -Match '2 unassigned.*status unavailable.*confirm billing'
+        $html | Should -Not -Match '€|&#8364;|up to|reference price'
+        $book=Open-ExcelPackage -Path "$TestDrive/evidence-$_.xlsx" -Create
+        try {
+            $ws=$book.Workbook.Worksheets.Add('License Inventory')
+            $ws.Cells[1,1].Value='Product'
+            $ws.Cells[2,1].Value=$s.Inventory[0].License
+            Add-LoaReportWorkbookView $book $s
+            $tab=$book.Workbook.Worksheets['Subscription Evidence']
+            $tab.Cells[2,2].Value | Should -Be 2
+            $tab.Cells[2,5].Text | Should -Match 'confirm billing'
+            foreach ($sheet in $ws,$tab) {
+                ($sheet.Cells | ForEach-Object Text) -join ' ' | Should -Not -Match '€|indicative|reference price|up to'
+            }
+        } finally { $book.Dispose() }
+    }
+
     It 'keeps original scope and discloses historical inclusion only once' {
         $s=New-LoaReportSnapshot @opts -Mode Reproduce -Plan (New-SamplePlan -Original)
-        $s.Facts.Indicative | Should -Be 0
+        $s.Public.Notes[0].Notice | Should -Match 'original assessment included.*€'
         $s.Facts.Potential | Should -Be 3642.48d
         $s.Facts.ActionAccounts | Should -Be 1
         $s.Public.Notes[0].Kind | Should -Be 'Historical'
         $s.Public.Label | Should -Match '21 Jul 2026'
     }
-    It 'changes only the selected pool term and keeps the separate illustration out of savings' {
+    It 'changes only the selected pool term and reports unverified seats without a value' {
         $s=New-LoaReportSnapshot @opts -Mode Reassess -Plan (New-SamplePlan)
-        $s.Facts.Indicative | Should -Be 3489.60d
+        $s.Facts.Keys | Should -Not -Contain 'Indicative'
+        $s.Public | ConvertTo-Json -Depth 6 | Should -Not -Match 'up to|€|Indicative|Monthly|Upper'
+        $s.Public.Notes[0].Notice | Should -Match '2 unassigned.*status unavailable.*confirm billing'
         $s.Facts.Spend | Should -Be 510.40d
         $s.Facts.Potential | Should -Be 152.88d
         $s.Facts.Assigned | Should -Be 152.88d
@@ -213,7 +257,7 @@ Describe 'LOA report snapshots and archived evidence' {
         @{why='tenant';cells=@{AppliesTo='Company'}}
     ) {
         $observations=@(Get-LoaBillingEvidence @((New-SampleInventory $cells)) @{} Reassess)
-        @($observations | Where-Object { $null -ne $_.Indicative }).Count | Should -Be 0
+        $observations | ConvertTo-Json | Should -Not -Match 'Indicative|Upper|Monthly|€|up to'
     }
     It 'rejects a repeated inventory product' {
         { Get-LoaBillingEvidence @($inv,$inv) @{} Live } | Should -Throw '*Duplicate license product*'
@@ -246,6 +290,73 @@ Describe 'LOA report snapshots and archived evidence' {
         $r.'Assessment Summary' | Should -Not -Match 'Word'
         $r.'Assessment Details' | Should -Match 'Word \(284d ago\)'
     }
+    It 'validates the live engine plan with empty savings phases and <count> compliance package(s)' -ForEach @(
+        @{tag='';category='No Findings';count=0}
+        @{tag='RISK_CA_COMPLIANCE';category='Compliance Gap';count=1}
+    ) {
+        $csv="$TestDrive/M365_LicenseOptimization_20260721_124546.csv"
+        $inventory="$TestDrive/M365_SkuInventory_20260721_124546.csv"
+        [pscustomobject]@{'User Principal Name'='test@example.invalid';'Assessment Category'=$category;'All Tags'=$tag
+            'Assessment Details'='Evidence.';'Assigned Licenses'='SPE_E3';'Estimated Annual Savings (EUR)'=0
+            'Estimated Compliance Cost (EUR)'=0} | Export-Csv $csv
+        $inv | Export-Csv $inventory
+        $summary[1].'Annual Amount (EUR)'='0'
+        $catalogue=Initialize-SkuData -ScriptRoot $root -WarningAction SilentlyContinue
+        $s=New-LoaLiveSnapshot $root $opts.Stamp D90 $csv $inventory $summary[0..1] $catalogue $true
+        $s.Facts.Packages | Should -Be $count
+        $s.Facts.ActionAccounts | Should -Be $count
+        $s.Facts.Potential | Should -Be 0
+        $s.Public.Notes[0].Notice | Should -Match 'confirm billing'
+        $summary[1].'Annual Amount (EUR)'='0.01'
+        { New-LoaLiveSnapshot $root $opts.Stamp D90 $csv $inventory $summary[0..1] $catalogue $true } |
+            Should -Throw '*planned and unplanned*'
+    }
+    It 'publishes a validated archived report set with the original account and amount' -Skip:(-not (Get-Module -ListAvailable ImportExcel)) {
+        $stamp=$opts.Stamp
+        $dir=(New-Item -ItemType Directory -Path "$TestDrive/archive").FullName
+        $dest=Join-Path $TestDrive 'regenerated'
+        $account=[pscustomobject]@{
+            'User Principal Name'='test@example.invalid';'Display Name'='Test';Department='IT'
+            'Annual License Cost (EUR)'=152.88d;'Monthly License Cost (EUR)'=12.74d
+            'Assessment Confidence'='High';'Uses Desktop Apps'='False';'No Desktop Apps'='True'
+            'Assigned Licenses'='SPE_E3';'License Friendly Names'='Microsoft 365 E3'
+            'Estimated Annual Savings (EUR)'=152.88d;'Estimated Compliance Cost (EUR)'=0
+            'Admin Privilege Level'='';'Copilot Active Apps'='';'Has Exchange License'='True';'Has Teams License'='True'
+            'Has OneDrive License'='True';'Has SharePoint License'='True';'Savings Breakdown'='DISABLED_ACCOUNT=152.88'
+            'Assessment Category'='Disabled Account';'Assessment Tier'=1;'All Tags'='DISABLED_ACCOUNT'
+            'Assessment'='Sign-in is blocked.';'Assessment Summary'='Sign-in is blocked.';'Assessment Details'='Sign-in is blocked.'
+            'Exchange Intensity'='Low';'Teams Intensity'='Low';'OneDrive Intensity'='Low';'SharePoint Intensity'='Low'
+        }
+        $account | Export-Csv "$dir/M365_LicenseOptimization_$stamp.csv"
+        New-SampleInventory @{SkuPartNumber='SPE_E3';Total=1;ConsumedUnits=1;Available=0;'Monthly Unit Price (EUR)'=12.74d
+            'Friendly Name'='Microsoft 365 E3';'Annual Total Cost (EUR)'=152.88d;'Next Lifecycle Date'=''} |
+            Export-Csv "$dir/M365_SkuInventory_$stamp.csv"
+        @(
+            [pscustomobject]@{Tier='Overview';Category='Tenant';Users='Synthetic';'Annual Amount (EUR)'='';'Pct of Spend'=''}
+            [pscustomobject]@{Tier='Overview';Category='Total Annual M365 Spend';Users=1;'Annual Amount (EUR)'='152.88';'Pct of Spend'='100'}
+            [pscustomobject]@{Tier='Overview';Category='Estimated Optimization Potential';Users=1;'Annual Amount (EUR)'='152.88';'Pct of Spend'='100'}
+        ) | Export-Csv "$dir/M365_ExecutiveSummary_$stamp.csv"
+        "Tenant: Synthetic`nReport Period: D90" | Set-Content "$dir/M365_OptimizationSummary_$stamp.txt"
+        & "$root/Invoke-LOAReportRegeneration.ps1" -RunStamp $stamp -SourceFolder $dir -Destination $dest -Mode Reassess -OutputProfile Secure *> $null
+        $out=Join-Path $dest 'Reassessed'
+        @(Get-ChildItem $out -File).Count | Should -Be 3
+        $users=Read-LoaEmbeddedData (Get-Content "$out/M365_OptimizationHeatmap_$stamp.html" -Raw) USERS
+        $users.UPN | Should -Be 'test@example.invalid'
+        $users.Savings | Should -Be 152.88
+        $plan=Read-LoaEmbeddedData (Get-Content "$out/M365_RemediationPlan_$stamp.html" -Raw) REMPLAN
+        $plan.Totals.SavingsEUR | Should -Be 152.88
+        $plan.Totals.UserCount | Should -Be 1
+        Test-Path "$out/M365_LicenseAssessment_$stamp.xlsx" | Should -BeTrue
+
+        Copy-Item "$out/*.html" -Destination $dir
+        & "$root/Invoke-LOAReportRegeneration.ps1" -RunStamp $stamp -SourceFolder $dir -Destination $dest -Mode Reproduce -OutputProfile Secure *> $null
+        $original=Join-Path $dest 'Reproduced'
+        @(Get-ChildItem $original -File).Count | Should -Be 3
+        (Read-LoaEmbeddedData (Get-Content "$original/M365_OptimizationHeatmap_$stamp.html" -Raw) USERS).UPN | Should -Be 'test@example.invalid'
+        (Read-LoaEmbeddedData (Get-Content "$original/M365_RemediationPlan_$stamp.html" -Raw) REMPLAN).Totals.SavingsEUR | Should -Be 152.88
+        Test-Path "$original/M365_LicenseAssessment_$stamp.xlsx" | Should -BeTrue
+    }
+
     It 'does not silently use a newer or partial run' {
         { & "$root/Invoke-LOAReportRegeneration.ps1" -RunStamp 20260721_124546 -SourceFolder $TestDrive } | Should -Throw '*Missing matching*'
     }

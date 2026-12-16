@@ -122,8 +122,8 @@ if ($Mode -eq 'Reproduce') {
         $review=Get-LoaOrderedReportPlan $review -ForMatching
         if ((Get-LoaPlanSignature $plan) -ne (Get-LoaPlanSignature $review)) { throw 'Wording source changes package scope, financial amounts or effort.' }
         # Only the approved text may cross from the presentation source.
-        $packages=@($plan.Phases.Packages)+@($plan.ComplianceLane)
-        $approved=@($review.Phases.Packages)+@($review.ComplianceLane)
+        $packages=@(Get-LoaReportPackage $plan)
+        $approved=@(Get-LoaReportPackage $review)
         for ($i=0; $i -lt $packages.Count; $i++) {
             $p=$packages[$i]
             $d=$approved[$i].Display
@@ -134,7 +134,7 @@ if ($Mode -eq 'Reproduce') {
         }
         $plan.AssessmentTextMode='Reviewed'
     }
-    foreach ($p in @($plan.Phases.Packages)+@($plan.ComplianceLane)) {
+    foreach ($p in (Get-LoaReportPackage $plan)) {
         foreach ($u in $p.Users) {
             if ($p.Tags -contains 'UNASSIGNED_POOL' -or $p.Tags -contains 'TEAMS_ROOMS_BASIC') {
                 $u.Name=Format-LoaLicenseList $u.UPN $u.Name

@@ -212,7 +212,7 @@ Describe 'Reviewed Excel display' -Skip:(-not (Get-Module -ListAvailable ImportE
                 $content -join [Environment]::NewLine
             }
             if ($book -eq 'Assessment') {
-                $ws.Cells[2,4].Hyperlink | Should -Not -BeNullOrEmpty
+                $ws.Cells[2,4].Hyperlink | Should -BeNullOrEmpty
                 $ws.Cells[2,5].Hyperlink | Should -Not -BeNullOrEmpty
                 (Read-AccountNarrative 2 4) -replace '\r?\n+', ' ' | Should -BeExactly ($warning -replace '\r?\n+', ' ')
             } else {
@@ -228,12 +228,13 @@ Describe 'Reviewed Excel display' -Skip:(-not (Get-Module -ListAvailable ImportE
                 (Read-AccountNarrative 9 4) | Should -Be 'The available data revealed no license issues for this account.'
                 $ws.Cells[9,5].Text | Should -BeNullOrEmpty
             }
-            $ws.Row(2).Height | Should -Be 18
+            if ($book -eq 'Assessment') { $ws.Row(2).Height | Should -BeGreaterThan 18 }
+            else { $ws.Row(2).Height | Should -Be 18 }
             $ws.Row(3).Height | Should -Be 18
             $ws.Column($cols['Assigned Licenses']).Width | Should -BeLessOrEqual 48
             foreach ($col in 4,5) {
                 $ws.Column($col).Hidden | Should -BeFalse
-                $ws.Cells[2,$col].Style.WrapText | Should -BeFalse
+                $ws.Cells[2,$col].Style.WrapText | Should -Be ($book -eq 'Assessment' -and $col -eq 4)
                 $ws.Cells[6,$col].Formula | Should -BeNullOrEmpty
                 $ws.Cells[6,$col].Value | Should -Match '=\d\+2'
             }

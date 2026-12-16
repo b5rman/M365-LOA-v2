@@ -23,7 +23,7 @@ Describe 'Reviewed remediation HTML and Word' {
         $html | Should -Match '\.modal-rec details\[open\] summary\{margin-bottom:8px\}'
         $html | Should -Match '\.assessment-summary li\{margin:0 0 5px\}'
     }
-    It 'keeps approval and unknown coverage checks while removing redundant Teams checks' {
+    It 'keeps the zero Teams usage prerequisite alongside approval and unknown coverage checks' {
         Import-Module "$root/modules/RemediationText.psm1" -Force
         $catalog = Get-Content "$root/remediation/RemediationActions.json" -Raw | ConvertFrom-Json
         $pkg = [pscustomobject]@{
@@ -35,7 +35,7 @@ Describe 'Reviewed remediation HTML and Word' {
         $text.Lead | Should -Match 'no Teams activity'
         $text.Lead | Should -Match '1 of 2 accounts'
         $text.Checks | Should -Contain 'Custom approval'
-        $text.Checks | Should -Not -Contain 'Zero Teams activity confirmed'
+        $text.Checks | Should -Contain 'Zero Teams activity confirmed'
         $text.Checks -join ' ' | Should -Match 'agreement.*EEA'
         $text.Question | Should -Match 'upcoming work'
         $pkg.Prerequisites | Should -Contain 'Zero Teams activity confirmed'

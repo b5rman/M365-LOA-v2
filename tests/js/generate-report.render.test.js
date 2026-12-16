@@ -203,7 +203,7 @@ describe('Tenant-level right-sizing -- the Teams Rooms Pro to Basic amount reach
   test('renders the heading, the row and the five-part reconciliation sentence', () => {
     const text = render({ ...base, tenantRightSizing: ROOMS });
     assert.ok(text.includes('Tenant-Level Right-Sizing'), 'the section heading must render');
-    assert.ok(text.includes('Teams Rooms Pro to Basic 5 of 5 rooms \u20ac1,933'), 'the row: label, rooms, amount');
+    assert.ok(text.includes('Teams Rooms Pro to Basic 5 of 5 rooms \u20ac1.933'), 'the row: label, rooms, amount');
     assert.ok(
       text.includes('Immediate optimization + Right-sizing + Other savings + Unassigned licenses + Tenant right-sizing = \u20ac4.479,20'),
       'the reconciliation sentence names all five parts'
@@ -239,7 +239,7 @@ describe('Tenant-level right-sizing -- the Teams Rooms Pro to Basic amount reach
     const { otherSavings, ...noOther } = base;
     const text = render({ ...noOther, tenantRightSizing: ROOMS });
     assert.ok(text.includes('Tenant-Level Right-Sizing'));
-    assert.ok(text.includes('Teams Rooms Pro to Basic 5 of 5 rooms \u20ac1,933'));
+    assert.ok(text.includes('Teams Rooms Pro to Basic 5 of 5 rooms \u20ac1.933'));
     assert.ok(!text.includes('Immediate optimization + Right-sizing + Other savings'), 'the sentence lives inside the Other-savings gate');
   });
 });
@@ -263,10 +263,10 @@ describe('Spend counted, not assessed -- the tenant-level subscriptions and the 
     const text = render({ spendNotAssessed: SPEND });
     assert.ok(text.includes('Spend Counted, Not Assessed'), 'the section heading must render');
     assert.ok(text.includes('Tenant-level subscription') && text.includes('Units') && text.includes('EUR/yr'), 'the table headers');
-    assert.ok(text.includes('Office 365 Extra File Storage 1000 \u20ac2,160'), 'row one: name, units, amount');
-    assert.ok(text.includes('Dataverse Database Capacity 20 \u20ac8,328'), 'row two');
-    assert.ok(text.includes('Tenant-level subscriptions total: \u20ac10,488'), 'the total line');
-    assert.ok(text.includes('Dynamics 365 user licenses: 3 accounts, \u20ac3,276/yr'), 'the Dynamics sentence');
+    assert.ok(text.includes('Office 365 Extra File Storage 1000 \u20ac2.160'), 'row one: name, units, amount');
+    assert.ok(text.includes('Dataverse Database Capacity 20 \u20ac8.328'), 'row two');
+    assert.ok(text.includes('Tenant-level subscriptions total: \u20ac10.488'), 'the total line');
+    assert.ok(text.includes('Dynamics 365 user licenses: 3 accounts, \u20ac3.276/yr'), 'the Dynamics sentence');
     assert.ok(text.includes('counted in spend and are not assessed'), 'and it says why nothing books them');
   });
 
@@ -297,20 +297,20 @@ describe('Spend counted, not assessed -- the tenant-level subscriptions and the 
   test('tenant-level subscriptions alone render the table and the total, with no Dynamics sentence', () => {
     const text = render({ spendNotAssessed: { items: SPEND.items, total: SPEND.total, dynamics: null } });
     assert.ok(text.includes('Spend Counted, Not Assessed'));
-    assert.ok(text.includes('Tenant-level subscriptions total: \u20ac10,488'));
+    assert.ok(text.includes('Tenant-level subscriptions total: \u20ac10.488'));
     assert.ok(!text.includes('Dynamics 365 user licenses'), 'no Dynamics accounts, no sentence');
   });
 
   test('Dynamics licences alone render the sentence, with no table', () => {
     const text = render({ spendNotAssessed: { items: [], total: '', dynamics: SPEND.dynamics } });
     assert.ok(text.includes('Spend Counted, Not Assessed'));
-    assert.ok(text.includes('Dynamics 365 user licenses: 3 accounts, \u20ac3,276/yr'));
+    assert.ok(text.includes('Dynamics 365 user licenses: 3 accounts, \u20ac3.276/yr'));
     assert.ok(!text.includes('Tenant-level subscription'), 'no subscriptions, no table and no total');
   });
 
   test('a single parsed subscription still renders (PowerShell collapses a one-element array to the element itself)', () => {
     const text = render({ spendNotAssessed: { items: SPEND.items[0], total: '\u20ac2.160,00', dynamics: null } });
-    assert.ok(text.includes('Office 365 Extra File Storage 1000 \u20ac2,160'));
+    assert.ok(text.includes('Office 365 Extra File Storage 1000 \u20ac2.160'));
   });
 
   // The part of the Dynamics spend that a whole-account removal resting on sign-in evidence alone BOOKS (the second owner decision of 2026-10-12): the .txt
@@ -329,7 +329,7 @@ describe('Spend counted, not assessed -- the tenant-level subscriptions and the 
   test('with the booked part present the intro names the one exception and the Dynamics paragraph says how much is booked for removal', () => {
     const text = render({ spendNotAssessed: { ...SPEND, dynamicsClaimed: CLAIMED } });
     assert.ok(text.includes('These amounts are inside the Total Annual Spend above. They are not savings, with one exception: the Dynamics 365 amount booked for removal below is already inside the Potential Annual Savings.'), 'the intro');
-    assert.ok(tight(text).includes('Dynamics 365 user licenses: 3 accounts, \u20ac3,276/yr, of which \u20ac2,184/yr on 2 disabled, dormant or never-signed-in accounts is booked for removal.'), 'the paragraph names the booked part and the accounts');
+    assert.ok(tight(text).includes('Dynamics 365 user licenses: 3 accounts, \u20ac3.276/yr, of which \u20ac2.184/yr on 2 disabled, dormant or never-signed-in accounts is booked for removal.'), 'the paragraph names the booked part and the accounts');
     assert.ok(text.includes('The assessment collects no Dynamics usage, so these licences are counted in spend and not assessed, apart from the amount booked for removal.'), 'and its closing sentence keeps the exception');
     assert.ok(!text.includes('and no finding in this report books them'), 'the old intro is gone: it would contradict the paragraph');
     assert.ok(!text.includes('counted in spend and are not assessed'), 'and so is the old closing sentence');
@@ -355,7 +355,7 @@ describe('Spend counted, not assessed -- the tenant-level subscriptions and the 
   test('the booked part with Dynamics licences alone (no subscriptions) renders the paragraph and no table', () => {
     const text = render({ spendNotAssessed: { items: [], total: '', dynamics: SPEND.dynamics, dynamicsClaimed: CLAIMED } });
     assert.ok(text.includes('with one exception'));
-    assert.ok(tight(text).includes('of which \u20ac2,184/yr on 2 disabled, dormant or never-signed-in accounts is booked for removal.'));
+    assert.ok(tight(text).includes('of which \u20ac2.184/yr on 2 disabled, dormant or never-signed-in accounts is booked for removal.'));
     assert.ok(!text.includes('Tenant-level subscription'), 'no subscriptions, no table');
   });
 });

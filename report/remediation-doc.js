@@ -277,7 +277,7 @@ function isTenantPkg(p) {
 // Like the HTML phase header, round once for display, after adding the
 // authoritative package values. Leave each amount and the plan totals untouched.
 const phaseSavings = packages => packages.reduce((sum, p) => sum + num(p.SavingsEUR), 0);
-const fmtEur   = v => '€' + Math.round(num(v)).toLocaleString('en-GB');
+const fmtEur   = v => '€' + Math.round(num(v)).toLocaleString('de-DE');
 // NOTE: effort hours and payback bands are intentionally NOT rendered. The engine
 // still computes EffortHours/Band (carried in the payload, reversible), but the
 // proposal presents only findings, savings, risk, prerequisites and renewal
@@ -377,7 +377,7 @@ const summaryRuns = reviewed ? [
 children.push(para(summaryRuns, { after: 200 }));
 if (d.reportView?.Notes?.length) {
   children.push(para([txt(d.reportView.Heading, { bold: true })], { after: 60 }));
-  for (const note of d.reportView.Notes) children.push(para(note.Notice, { after: 120 }));
+  for (const note of d.reportView.Notes) children.push(para(brand.reportMoney(note.Notice), { after: 120 }));
 }
 
 if (reviewed && (complianceLane.length || totComp > 0)) {

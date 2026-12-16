@@ -693,12 +693,18 @@ function reportDate(value) {
 }
 
 function reportText(value) {
-  return String(value ?? '').replace(/\bSKU(?:s\b|\(s\))/gi, 'licenses').replace(/\bSKU\b/g, 'license')
-    .replace(/ -- /g, ' — ').replace(/€(\d{1,3}(?:[.,\u00a0\u202f]\d{3})+|\d+)[.,](\d{2})(?!\d|[.,]\d)/g,
+  return reportMoney(value).replace(/\bSKU(?:s\b|\(s\))/gi, 'licenses').replace(/\bSKU\b/g, 'license')
+    .replace(/ -- /g, ' — ');
+}
+
+function reportMoney(value, exact = false) {
+  return String(value ?? '').replace(/€(\d{1,3}(?:[.,\u00a0\u202f]\d{3})+|\d+)(?:[.,](\d{2}))?(?!\d|[.,]\d)/g,
       (price, units, cents, offset, source) => {
-        if (/^\s*(?:\/(?:user\/)?mo|(?:per|a|each) month|monthly)/i.test(source.slice(offset+price.length)) ||
-            /\bmonthly (?:cost|price|rate)(?: is|:)?\s*$/i.test(source.slice(0,offset))) return price;
-        return '€' + Number(units.replace(/\D/g, '') + '.' + cents).toLocaleString('en-GB', {maximumFractionDigits:0});
+        const monthly = /^\s*(?:\/(?:user\/)?mo|(?:per|a|each) month|monthly)/i.test(source.slice(offset+price.length)) ||
+            /\bmonthly (?:cost|price|rate)(?: is|:)?\s*$/i.test(source.slice(0,offset));
+        const digits = (monthly || exact) && cents ? 2 : 0;
+        return '€' + Number(units.replace(/\D/g, '') + '.' + (cents || '00'))
+          .toLocaleString('de-DE', {minimumFractionDigits: digits, maximumFractionDigits: digits});
       });
 }
 
@@ -756,7 +762,8 @@ function classicTemplate() {
       children: [run('Confidential', { size: 14, color: grey, italics: true }),
         run('  |  Prepared by EASI  |  Page ', { size: 14, color: grey }),
         new TextRun({ children: [PageNumber.CURRENT], font, size: 14, color: grey })] })] });
-    return new Document({ creator: author, subject, title: name,
+    const person = (author && String(author).trim()) || BRAND.CREATOR;
+    return new Document({ creator: person, lastModifiedBy: person, subject, title: name,
       styles: { default: { document: { run: { font, color: dark, size: 20 } } } },
       sections: [{ properties: { page: { size: { width: 11906, height: 16838 },
         margin: { top: 1440, bottom: 1440, left: 1260, right: 1260 } } },
@@ -779,7 +786,7 @@ function forReport(data) {
 }
 
 module.exports = {
-  forReport, classicTemplate, reportDate, reportText,
+  forReport, classicTemplate, reportDate, reportText, reportMoney,
   BRAND, ASSET_NAMES, ARTWORK,
   parseCli, resolveAssets, readIdentity, imageType, imageDimensions,
   documentStyles, numberingConfig, sectionProperties, headersAndFooters, createDocument,

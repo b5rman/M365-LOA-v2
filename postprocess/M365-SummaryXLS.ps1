@@ -543,7 +543,8 @@ function Set-LoaCustomerView {
     $sumCol=$headers['Assessment Summary']; $detailCol=$headers['Assessment Details']
     $Sheet.Column($sumCol).Width=54
     $Sheet.Column($detailCol).Width=36
-    $Sheet.Cells[2,$sumCol,$end,$detailCol].Style.WrapText=$false
+    $Sheet.Cells[2,$sumCol,$end,$sumCol].Style.WrapText=$true
+    $Sheet.Cells[2,$detailCol,$end,$detailCol].Style.WrapText=$false
     if ($headers['Primary finding confidence']) {
         $null=$Sheet.Cells[1,$headers['Primary finding confidence']].AddComment('Confidence applies to the primary finding.', 'EASI')
     }
@@ -568,33 +569,26 @@ function Set-LoaCustomerView {
             $summary.Value='No license issues identified.'
             $detail.Value=$null
         }
-        # One account per line. Keep each complete narrative once, with the
-        # same destination from the main tab and every category tab.
-        foreach ($cell in $summary,$detail) {
-            $isSummary=$cell.Start.Column -eq $sumCol
-            $limit=if ($isSummary) {43} else {28}
-            if (!$cell.Value -or ($cell.Text.Length -le $limit -and $cell.Text -notmatch '[\r\n]')) { continue }
-            $upn=$Sheet.Cells[$r,$headers['User Principal Name']].Text
-            $kind=if ($isSummary) { 'Assessment' } else { 'Supporting Findings' }
-            $key="$upn|$kind"
-            if (!$Overflow.Index.ContainsKey($key)) {
-                $Overflow.Index[$key]=$Overflow.Rows.Count+2
-                foreach ($line in ($cell.Text -split "`n")) {
-                    foreach ($chunk in [regex]::Matches($line,'.{1,100}(?:\s|$)|.{1,100}')) {
-                        $Overflow.Rows.Add(@($upn,$kind,$chunk.Value))
-                    }
+        # Size for the summary only. Excel caps row heights at 409.5 points.
+        $lines=0
+        foreach ($line in ($summary.Text -split '\r?\n')) {
+            $lines+=[math]::Max(1.0,[math]::Ceiling($line.Length / 45.0))
+        }
+        $Sheet.Row($r).Height=[math]::Min(409.5,18.0*$lines)
+        if (!$detail.Value -or ($detail.Text.Length -le 28 -and $detail.Text -notmatch '[\r\n]')) { continue }
+        $upn=$Sheet.Cells[$r,$headers['User Principal Name']].Text
+        if (!$Overflow.Index.ContainsKey($upn)) {
+            $Overflow.Index[$upn]=$Overflow.Rows.Count+2
+            foreach ($line in ($detail.Text -split "`n")) {
+                foreach ($chunk in [regex]::Matches($line,'.{1,100}(?:\s|$)|.{1,100}')) {
+                    $Overflow.Rows.Add(@($upn,'Supporting Findings',$chunk.Value))
                 }
             }
-            $first=$Overflow.Index[$key]
-            $preview=if ($isSummary) {
-                $lead=($cell.Text -split "`n")[0]
-                if ($lead.Length -gt 39) { ($lead.Substring(0,39) -replace '\s+\S*$','')+'…' } else { $lead }
-            } else { 'View supporting findings' }
-            $cell.Value="$preview ↗"
-            $cell.Hyperlink=[OfficeOpenXml.ExcelHyperLink]::new("'Full Findings'!A$first",$cell.Value)
-            $cell.Style.Font.UnderLine=$true
         }
-        $Sheet.Row($r).Height=18
+        $first=$Overflow.Index[$upn]
+        $detail.Value='View supporting findings ↗'
+        $detail.Hyperlink=[OfficeOpenXml.ExcelHyperLink]::new("'Full Findings'!A$first",$detail.Value)
+        $detail.Style.Font.UnderLine=$true
     }
 }
 
@@ -694,14 +688,19 @@ function Set-LoaSavingsView {
     $r+=2
     $Sheet.Cells[$r,1].Value='Annual amounts at full precision'
     $Sheet.Cells[$r,1].Style.Font.Bold=$true
-    [decimal]$total=0
-    foreach ($value in $totals.Values) { $total+=$value }
     if ($ReportSnapshot -and !$tiles.Count) {
         $totals['Unassigned Licenses']=$ReportSnapshot.Facts.Pool
-        $total=$ReportSnapshot.Facts.Potential
-        $tenant=$total-$assigned-$ReportSnapshot.Facts.Pool
-        if ($tenant) { $totals['Tenant right-sizing']=$tenant }
+        # The plan is independent of the workbook. Never use an unexplained difference as a saving.
+        [decimal]$rooms=0
+        foreach ($phase in $ReportSnapshot.Plan.Phases) {
+            foreach ($package in $phase.Packages) {
+                if ($package.Tags -contains 'TEAMS_ROOMS_BASIC') { $rooms+=ConvertTo-LoaDecimal $package.SavingsEUR }
+            }
+        }
+        if ($rooms) { $totals['Teams Rooms Pro to Basic']=$rooms }
     }
+    [decimal]$total=0
+    foreach ($value in $totals.Values) { $total+=$value }
     if ($ReportSnapshot -and $total -ne $ReportSnapshot.Facts.Potential) { throw 'Customer workbook and snapshot disagree.' }
     if ($tiles.Count -or $ReportSnapshot) { $totals['Potential Annual Savings']=$total }
     if ($cost) { $totals['Potential Compliance Costs']=$coverage }

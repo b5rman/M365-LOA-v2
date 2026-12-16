@@ -278,11 +278,9 @@ if ($LASTEXITCODE -ne 0) {
 Write-Host "  Remediation proposal written: $docxPath" -ForegroundColor Green
 # Clean up payload JSON after successful docx generation
 Remove-Item -Path $payloadPath -Force -ErrorAction SilentlyContinue
-if ($WordStyle -eq 'Current') {
-    $wordRefresh = Complete-LoaWordDocument -Path $docxPath
-    if ($wordRefresh.Finalized) {
-        Write-Host "  Word refresh: table of contents filled, document properties set" -ForegroundColor DarkGreen
-    } else {
-        Write-Host "  Word refresh skipped ($($wordRefresh.Reason)) -- Word fills the table of contents when the document is first opened" -ForegroundColor DarkYellow
-    }
+$wordRefresh = Complete-LoaWordDocument -Path $docxPath
+if ($wordRefresh.Finalized) {
+    Write-Host "  Word refresh: document fields and properties updated" -ForegroundColor DarkGreen
+} else {
+    Write-Host "  Word refresh skipped ($($wordRefresh.Reason))" -ForegroundColor DarkYellow
 }

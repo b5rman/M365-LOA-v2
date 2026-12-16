@@ -197,10 +197,10 @@ const isAmount = v => typeof v === 'number' && Number.isFinite(v);
  * @returns {string}
  */
 function euro(v, digits) {
-  return '€' + v.toLocaleString('en-GB', { minimumFractionDigits: digits, maximumFractionDigits: digits });
+  return '€' + v.toLocaleString('de-DE', { minimumFractionDigits: digits, maximumFractionDigits: digits });
 }
-const spendText = isAmount(d.totalAnnualSpendAmount) ? euro(d.totalAnnualSpendAmount, 0) : (d.totalAnnualSpend || '');
-const potentialText = isAmount(d.optimizationPotentialAmount) ? euro(d.optimizationPotentialAmount, 0) : (d.optimizationPotential || '');
+const spendText = isAmount(d.totalAnnualSpendAmount) ? euro(d.totalAnnualSpendAmount, 0) : brand.reportMoney(d.totalAnnualSpend);
+const potentialText = isAmount(d.optimizationPotentialAmount) ? euro(d.optimizationPotentialAmount, 0) : brand.reportMoney(d.optimizationPotential);
 
 // Big numbers callout
 if (spendText || potentialText) {
@@ -222,7 +222,7 @@ if (spendText || potentialText) {
 // are present. A run that carries no total says so; a measured zero is printed as zero.
 coverChildren.push(para('Annual estimates are rounded for display. Totals use the original amounts, including cents.', { italics: true }));
 const complianceText = isAmount(d.complianceCostAmount) ? `${euro(d.complianceCostAmount, 0)}/yr`
-  : (d.complianceCost || (d.complianceCostUnavailable ? 'Not available' : ''));
+  : (brand.reportMoney(d.complianceCost) || (d.complianceCostUnavailable ? 'Not available' : ''));
 if (complianceText) {
   let complianceNote = 'The audit identified accounts that may need additional licenses to maintain security and compliance coverage. These costs are separate from potential savings.';
   if (d.complianceCostAmount === 0) {
@@ -327,12 +327,12 @@ if (d.otherSavings) {
   coverChildren.push(para(otherItems.length > 0
     ? [txt('Other savings subtotal   ', { bold: true }), txt(`${brand.reportText(d.otherSavings)}/yr`, { bold: true, color: PURPLE })]
     : [txt('Other savings (secondary findings on compliance-primary users): '), txt(`${brand.reportText(d.otherSavings)}/yr`, { bold: true, color: PURPLE })], { after: 80 }));
-  // Round the exact total once for display. Older payloads fall back to the
+  // Keep cents in the reconciliation equation. Older payloads fall back to the
   // summary text's exact-cents string, else (an older output folder) the whole-euro headline text.
   // With a Teams Rooms Pro-to-Basic amount (the tenant-level term that joined the headline 2026-10-11) the sum has a
   // fifth part; without one the sentence is the long-standing four-part form, unchanged.
-  const equationTotal = isAmount(d.optimizationPotentialAmount) ? euro(d.optimizationPotentialAmount, 0)
-    : (d.optimizationPotentialExact || d.optimizationPotential || '—');
+  const equationTotal = isAmount(d.optimizationPotentialAmount) ? euro(d.optimizationPotentialAmount, 2)
+    : brand.reportMoney(d.optimizationPotentialExact || d.optimizationPotential || '—', true);
   coverChildren.push(para([
     txt(tenantRs
       ? `Immediate optimization + Right-sizing + Other savings + Unassigned licenses + Tenant right-sizing = ${equationTotal}`
@@ -361,7 +361,7 @@ if (poolWasteItems.length > 0) {
 if (d.reportView?.Notes?.length) {
   coverChildren.push(heading(d.reportView.Heading, 2));
   for (const note of d.reportView.Notes) {
-    coverChildren.push(para(note.Notice, { after: 120 }));
+    coverChildren.push(para(brand.reportMoney(note.Notice), { after: 120 }));
   }
 }
 
@@ -506,12 +506,12 @@ if (d.copilot && d.copilot.totalHolders > 0) {
     ],
     [
       brand.cellPara('Annual Investment'),
-      brand.cellPara([txt('\u20AC' + annualInvest.toLocaleString('en-GB', {maximumFractionDigits:0}), { bold: true, size: 28 })]),
-      brand.cellPara('\u20AC' + (cpTotal > 0 ? (annualInvest / cpTotal / 12).toLocaleString('en-GB', {maximumFractionDigits:2}) : 0) + '/user/month')
+      brand.cellPara([txt('\u20AC' + annualInvest.toLocaleString('de-DE', {maximumFractionDigits:0}), { bold: true, size: 28 })]),
+      brand.cellPara('\u20AC' + (cpTotal > 0 ? (annualInvest / cpTotal / 12).toLocaleString('de-DE', {maximumFractionDigits:2}) : 0) + '/user/month')
     ],
     [
       brand.cellPara('Cost per Active User'),
-      brand.cellPara([txt(costPerActive > 0 ? '\u20AC' + costPerActive.toLocaleString('en-GB') + '/yr' : '\u2014', { bold: true, size: 28 })]),
+      brand.cellPara([txt(costPerActive > 0 ? '\u20AC' + costPerActive.toLocaleString('de-DE') + '/yr' : '\u2014', { bold: true, size: 28 })]),
       brand.cellPara(cpReclaim > 0 ? cpReclaim + (cpReclaim === 1 ? ' reassignment candidate' : ' reassignment candidates') : cpWatchlist > 0 ? cpWatchlist + ' on watchlist' : 'All holders active')
     ]
   ]));

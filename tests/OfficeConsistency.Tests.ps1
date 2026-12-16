@@ -8,9 +8,10 @@ Describe 'Customer Office reports' {
         $stamp='20260721_124546'
     }
 
-    It 'publishes a validated assessment sheet for a no-findings audit with <pool> in pool savings' -ForEach @(
-        @{pool=0d}
-        @{pool=41.37d}
+    It 'publishes a validated assessment sheet for a no-findings audit with <pool> in pool savings and <rooms> in Teams Rooms savings' -ForEach @(
+        @{pool=0d;rooms=0d;tiles=$false}
+        @{pool=41.37d;rooms=0d;tiles=$true}
+        @{pool=17.25d;rooms=32.12d;tiles=$false}
     ) -Skip:(-not (Get-Module -ListAvailable ImportExcel)) {
         Import-Module "$root/modules/Helpers.psm1" -DisableNameChecking
         Import-Module "$root/modules/ReportSnapshot.psm1" -DisableNameChecking
@@ -26,10 +27,11 @@ Describe 'Customer Office reports' {
         }
         $source=Export-LicenseOptimizationXlsx -UserRows @($row) -SummaryRows @($summary) -OutputFolder $dir -Timestamp $stamp 6>$null
         $snapshot=Get-LoaReportAccountIndex @($row)
-        $snapshot.Facts=@{Run=$stamp;Accounts=1;Potential=$pool;Pool=$pool;Compliance=0}
+        $snapshot.Facts=@{Run=$stamp;Accounts=1;Potential=$pool+$rooms;Pool=$pool;Compliance=0}
+        $snapshot.Plan=@{Phases=@(@{Packages=@(if ($rooms) { @{Tags=@('TEAMS_ROOMS_BASIC');SavingsEUR=$rooms} })})}
         $snapshot.Public=@{Label='Test audit';Notes=@()}
         $snapshot.Inventory=@()
-        $snapshot.Tiles=@(if ($pool) { @{kind='tenant';base='Unassigned Licenses';savingsExact=$pool;complianceSavings=0} })
+        $snapshot.Tiles=@(if ($tiles) { @{kind='tenant';base='Unassigned Licenses';savingsExact=$pool;complianceSavings=0} })
         & "$root/postprocess/M365-SummaryXLS.ps1" -OutputFolder $dir -SourceXlsx $source -ReportSnapshot $snapshot *> $null
         $argsForCheck=@{Snapshot=$snapshot;Folder=$dir;NoHeatmap=$true;Secure=$true;FailedReports=@('RemediationPlan')}
         $files=Assert-LoaReportSet @argsForCheck
@@ -42,6 +44,10 @@ Describe 'Customer Office reports' {
         } finally { $book.Dispose() }
         $snapshot.Facts.Potential+=0.01d
         { Assert-LoaReportSet @argsForCheck } | Should -Throw '*totals disagree*'
+        if (!$tiles) {
+            { & "$root/postprocess/M365-SummaryXLS.ps1" -OutputFolder $dir -SourceXlsx $source -ReportSnapshot $snapshot *> $null } |
+                Should -Throw '*workbook and snapshot disagree*' -Because 'only an actual Teams Rooms package justifies tenant savings'
+        }
     }
 
     It 'shares the heatmap deadline status with Word for every date relative to the audit' {
@@ -112,17 +118,16 @@ Describe 'Customer Office reports' {
             $headers=@{}
             foreach ($c in 1..$ws.Dimension.End.Column) { $headers[$ws.Cells[1,$c].Text]=$c }
             $ws.Cells[2,$headers['Potential Annual Savings (€)']].Value | Should -Be 152.88
-            $ws.Row(2).Height | Should -Be 18
-            $ws.Row(3).Height | Should -Be 18
+            $ws.Row(2).Height | Should -BeGreaterThan 18
+            $ws.Row(3).Height | Should -Be $ws.Row(2).Height
             $ws.Column($headers['Assessment']).Width | Should -BeLessOrEqual 54
-            $ws.Cells[2,$headers['Assessment']].Hyperlink | Should -Not -BeNullOrEmpty
+            $cell=$ws.Cells[2,$headers['Assessment']]
+            $cell.Hyperlink | Should -BeNullOrEmpty
+            $cell.Style.WrapText | Should -BeTrue
+            $cell.Text | Should -Match '(?s)Review access.*Preserve files.*€12.74/mo.*€153 annual estimate applies to reassignment'
             $ws.Cells[3,$headers['Supporting Findings']].Hyperlink | Should -Not -BeNullOrEmpty
             $full=$book.Workbook.Worksheets['Full Findings']
             $full.Cells[$full.Dimension.End.Row,3].Text | Should -Match 'Final condition'
-            $text=foreach ($i in 2..$full.Dimension.End.Row) {
-                if ($full.Cells[$i,1].Text -eq 'row1@example.invalid' -and $full.Cells[$i,2].Text -eq 'Assessment') { $full.Cells[$i,3].Text }
-            }
-            ($text -join ' ') | Should -Match '(?s)• Preserve files.*€12.74/mo.*€153 annual'
             $sheet=$book.Workbook.Worksheets['Assessments']
             $figures=@{}
             foreach ($r in 2..$sheet.Dimension.End.Row) { $figures[$sheet.Cells[$r,1].Text]=$sheet.Cells[$r,3].Value }

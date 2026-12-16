@@ -1112,13 +1112,11 @@ if ($LASTEXITCODE -eq 0) {
     Write-Host "Report saved to: $docxPath" -ForegroundColor Green
     # Clean up temp JSON
     Remove-Item -Path $jsonPath -Force -ErrorAction SilentlyContinue
-    if ($WordStyle -eq 'Current') {
-        $wordRefresh = Complete-LoaWordDocument -Path $docxPath
-        if ($wordRefresh.Finalized) {
-            Write-Host "  Word refresh: table of contents filled, document properties set" -ForegroundColor DarkGreen
-        } else {
-            Write-Host "  Word refresh skipped ($($wordRefresh.Reason)) -- Word fills the table of contents when the document is first opened" -ForegroundColor DarkYellow
-        }
+    $wordRefresh = Complete-LoaWordDocument -Path $docxPath
+    if ($wordRefresh.Finalized) {
+        Write-Host "  Word refresh: document fields and properties updated" -ForegroundColor DarkGreen
+    } else {
+        Write-Host "  Word refresh skipped ($($wordRefresh.Reason))" -ForegroundColor DarkYellow
     }
 } else {
     Write-Host "Report generation failed. JSON data preserved at: $jsonPath" -ForegroundColor Red

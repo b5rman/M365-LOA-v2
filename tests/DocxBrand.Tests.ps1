@@ -157,19 +157,46 @@ AfterAll {
 }
 
 Describe 'Default Word design' -Skip:(-not $script:canRender) {
+    It 'formats archived notices and monthly prices consistently in both Word documents' {
+        foreach ($type in 'assessment','remediation') {
+            $inputData=if ($type -eq 'assessment') { $script:assessmentPayload.Clone() } else { $script:remediationPayload.Clone() }
+            $program=if ($type -eq 'assessment') { $script:reportJs } else { $script:remJs }
+            $inputData.Remove('wordStyle')
+            $inputData.reportView=@{ Label='Archive';Heading='Billing'; Notes=@(@{Notice='Included €3,490 a year. Monthly price is €12.74.'}) }
+            $file=Invoke-Generator $program $inputData @('--assets', $script:assets)
+            $body=Read-DocxPart $file.Docx 'word/document.xml'
+            $body | Should -Match 'Included €3\.490 a year\. Monthly price is €12,74\.'
+        }
+    }
+
+    It 'uses the house author in both default documents without a configured consultant' {
+        foreach ($type in 'assessment','remediation') {
+            $inputData=if ($type -eq 'assessment') { $script:assessmentPayload.Clone() } else { $script:remediationPayload.Clone() }
+            $program=if ($type -eq 'assessment') { $script:reportJs } else { $script:remJs }
+            $inputData.Remove('wordStyle')
+            $file=Invoke-Generator $program $inputData @('--engagement', "$TestDrive/absent.json")
+            $core=Read-DocxPart $file.Docx 'docProps/core.xml'
+            $core | Should -Match '<dc:creator>EASI</dc:creator>'
+            $core | Should -Match '<cp:lastModifiedBy>EASI</cp:lastModifiedBy>'
+        }
+    }
     It 'uses the original July page geometry, typography, table fills and cover for both documents' {
         foreach ($type in 'assessment','remediation') {
             $inputData=if ($type -eq 'assessment') { $script:assessmentPayload.Clone() } else { $script:remediationPayload.Clone() }
             $program=if ($type -eq 'assessment') { $script:reportJs } else { $script:remJs }
             $inputData.Remove('wordStyle')
             $inputData.reportView=@{ Label='Assessment evidence'; Notes=@() }
-            $file=Invoke-Generator $program $inputData @('--assets', $script:assets)
+            $file=Invoke-Generator $program $inputData @('--assets', $script:assets, '--engagement', $script:engagementPath)
             $file.ExitCode | Should -Be 0 -Because $file.StdErr
             $body=Read-DocxPart $file.Docx 'word/document.xml'
             $body | Should -Match 'w:ascii="Axiforma"'
             $body | Should -Match 'w:left="1260"'
             $body | Should -Match 'w:fill="(F3F0FA|E8E0F5)"'
             $body | Should -Match 'Assessment evidence'
+            $body | Should -Not -Match 'Generated:|this tool'
+            $core=Read-DocxPart $file.Docx 'docProps/core.xml'
+            $core | Should -Match '<dc:creator>Fixture Consultant</dc:creator>'
+            $core | Should -Match '<cp:lastModifiedBy>Fixture Consultant</cp:lastModifiedBy>'
             $body | Should -Not -Match 'w:drawing|TOC \\'
         }
     }

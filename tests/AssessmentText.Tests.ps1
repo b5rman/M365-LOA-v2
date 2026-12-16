@@ -5,6 +5,92 @@ BeforeAll {
     $examples = Get-Content "$PSScriptRoot/fixtures/AssessmentExamples.json" -Raw | ConvertFrom-Json -AsHashtable
 }
 Describe 'Assessment text contract' {
+    It 'keeps deferrals, coverage conditions and report gaps beside the estimate even in a long summary' {
+        $summary=('Several independent findings apply to this account. ' * 10) +
+            'Defer the move to Office 365 E1. Verify how phone service and Teams access would continue. Verify coverage first. The Copilot usage report was unavailable. The annual estimate is €153.'
+        $row=[pscustomobject]@{'Assessment Summary'=$summary;'Assessment Details'='First. | Second.';'All Tags'='E3_TO_E1; COPILOT_WATCHLIST'}
+        Set-LoaReviewedEvidence $row D90
+        $row.'Assessment Summary' | Should -Match 'Defer the move.*Verify how phone.*Verify coverage first.*report was unavailable.*€153'
+        $row.'Assessment Details' | Should -Be 'First. | Second.'
+    }
+    It 'limits the no-activity claim to measured workloads when the Apps report was unavailable' {
+        $p=New-WordingExample @{Tags=@('NO_ACTIVITY');Context=@{};Facts=@{}}
+        $p.Recommendations[0].Metadata=@{}
+        $p.Evidence=New-LoaPresentationEvidence @{} @{AvailableData=@('ActivityData')}
+        $summary=(New-LoaAssessmentPresentation @p).Summary
+        $summary | Should -Match 'app usage.*(unavailable|unmeasured|not collected)'
+        $summary | Should -Match 'email.*Teams.*OneDrive.*SharePoint'
+        $summary | Should -Not -Match 'No Microsoft 365 workload activity'
+        $p.Evidence.Apps=$true
+        (New-LoaAssessmentPresentation @p).Summary | Should -Match 'No Microsoft 365 workload activity'
+    }
+    It 'keeps the explicit hold disclosure for <tag> even without a presentation flag' -ForEach @(
+        @{tag='FRONTLINE_RESCUE';note='Hold status could not be verified this run.'}
+        @{tag='LEGACY_SERVICE';note='Hold and auto-expanding archive state could not be verified this run.'}
+        @{tag='DISABLED_ACCOUNT';note='Hold status could not be checked.'}
+        @{tag='E3_TO_E1';note='Hold and archive state could not be verified this run.'}
+        @{tag='EXO_ONLY_DOWNGRADE';note='Hold, retention and archive status could not be verified.'}
+        @{tag='F3_TO_F1';note='Hold status and mailbox use could not be checked.'}
+        @{tag='GUEST_REVIEW';note="The audit could not verify the mailbox's hold or archive state."}
+        @{tag='EXO_SHELFWARE';note='Hold status and any additional archive state could not be verified.'}
+        @{tag='NON_HUMAN_PREMIUM';note="The mailbox's hold state could not be verified."}
+        @{tag='SHARED_MBX_CANDIDATE';note='Its hold state cannot be read from Microsoft 365.'}
+    ) {
+        $p=New-WordingExample @{Tags=@($tag);Context=@{};Facts=@{}}
+        $p.Row.Assessment=$p.Recommendations[0].Text=$note
+        $result=New-LoaAssessmentPresentation @p
+        $result.Summary | Should -Match 'hold.*retention.*could not be verified'
+        if ($tag -eq 'LEGACY_SERVICE') { $result.Summary | Should -Match 'auto-expanding archive' }
+        $result.Details | Should -Match ([regex]::Escape($note))
+        $p.Row.Assessment=$p.Recommendations[0].Text='No hold marker was detected.'
+        (New-LoaAssessmentPresentation @p).Summary | Should -Not -Match 'hold.*could not be verified'
+    }
+    It 'keeps the guest replacement deferred alongside a live phone line' {
+        $p=New-WordingExample @{Tags=@('GUEST_REVIEW','TEAMS_PHONE');Context=@{};Facts=@{GUEST_REVIEW=@{PhoneBlocked=$true};TEAMS_PHONE=@{Live=$true}}}
+        $result=New-LoaAssessmentPresentation @p
+        $result.Summary | Should -Match 'Defer the guest license replacement'
+        $result.Summary | Should -Match 'active line|phone service is in use'
+        ($result.Details -split ' \| ')[0] | Should -Match 'Defer the guest license replacement'
+    }
+    It 'distinguishes a selected <route> comparison from other account savings' -ForEach @(
+        @{route='swap';swap=$true;amount=120}
+        @{route='consolidation';swap=$false;amount=140}
+    ) {
+        $p=New-WordingExample @{Tags=@('SUITE_INVERSION','TEAMS_PHONE_RIGHTSIZE','INACTIVE_ADDON');Context=@{};Savings=265.20d
+            Facts=@{TEAMS_PHONE_RIGHTSIZE=@{Swap=120;Consolidation=$(if ($swap) {100} else {140});SwapPreferred=$swap}}}
+        $summary=(New-LoaAssessmentPresentation @p).Summary
+        $summary | Should -Match "$route.*€$amount\.00"
+        $summary | Should -Match 'account.*€265\.20'
+        $summary | Should -Not -Match 'alternative could save €265'
+    }
+    It 'keeps unchecked policy evidence when never activated accompanies <_>' -ForEach 'E3_TO_E1','BIZ_DOWNGRADE','EXO_ONLY_DOWNGRADE' {
+        $p=New-WordingExample @{Tags=@($_,'NEVER_ACTIVATED');Context=@{};Facts=@{NEVER_ACTIVATED=@{Unchecked=@('Conditional Access policies')}}}
+        (New-LoaAssessmentPresentation @p).Summary | Should -Match 'could not verify Conditional Access policies'
+    }
+    It 'keeps unmeasured device evidence when a security finding accompanies a dormant administrator' {
+        $p=New-WordingExample @{Tags=@('DORMANT_ADMIN','SECURITY_GAP');Context=@{};Facts=@{}}
+        (New-LoaAssessmentPresentation @p -Evidence @{Devices=$false}).Summary | Should -Match 'Device enrollment is unverified'
+    }
+    It 'keeps the mailbox measurement gap alongside a conversion and a security finding' {
+        $p=New-WordingExample @{Tags=@('SECURITY_GAP','SHARED_MBX_CANDIDATE');Context=@{MissingDataSources=@('MailboxUsage')};Facts=@{}}
+        (New-LoaAssessmentPresentation @p).Summary | Should -Match 'mailbox size is (unknown|unverified)'
+    }
+    It 'keeps archive and storage conditions alongside the Defender conversion alternative' {
+        $p=New-WordingExample @{Tags=@('SHARED_MBX_CANDIDATE','SECURITY_GAP');Context=@{MissingDataSources=@('EmailActivity');ODFileCount=4};Facts=@{SHARED_MBX_CANDIDATE=@{Alternative=77}}}
+        $summary=(New-LoaAssessmentPresentation @p).Summary
+        $summary | Should -Match 'Email activity is unverified'
+        $summary | Should -Not -Match 'received 0'
+        $summary | Should -Match 'Archive status is unknown'
+        $summary | Should -Match '4 OneDrive files'
+    }
+    It 'preserves a desktop measurement gap in longer combinations' {
+        $p=New-WordingExample @{Tags=@('SPO_PLAN_MISMATCH','E3_TO_E1','NEVER_ACTIVATED');Context=@{};Facts=@{}}
+        (New-LoaAssessmentPresentation @p -Evidence @{Apps=$false}).Summary | Should -Match 'Desktop app use could not be verified'
+    }
+    It 'keeps an unavailable desktop measurement alongside a plan change' {
+        $p=New-WordingExample @{Tags=@('SPO_PLAN_MISMATCH','E3_TO_E1');Context=@{};Facts=@{}}
+        (New-LoaAssessmentPresentation @p -Evidence @{Apps=$false}).Summary | Should -Match 'Desktop app use could not be verified'
+    }
     It 'names the actual products in an add-on summary without changing the claim' {
         $p = New-WordingExample @{Tags=@('INACTIVE_ADDON');Context=@{};Facts=@{}}
         $p.Recommendations[0].Metadata.FlaggedSkus = @('POWER_BI_PRO','VISIOCLIENT')

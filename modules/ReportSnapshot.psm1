@@ -33,7 +33,6 @@ function Get-LoaBillingEvidence {
         $actual = if ($null -ne $booked) { $seats.PaidAvailable } else { 0 }
         if ($null -ne $booked -and "$($booked.Dept)" -match '^(\d+)\b') { $actual = [int]$Matches[1] }
         if ($actual -gt $count) { throw 'Counted capacity exceeds physical capacity.' }
-        $upper = $null
         $notice = ''
         $reason = 'Paid subscription'
         $kind = 'Paid'
@@ -50,24 +49,23 @@ function Get-LoaBillingEvidence {
             $reason = 'Trial recorded'
         } elseif (!$unknown -and $seats.NotCounted -gt 0) {
             $reason = if ($seats.PaidAvailable) { 'Only the verified paid quantity is included' } else { 'No spare paid seats established' }
+        } elseif ($unknown) {
+            $reason = if (!$status) { 'Subscription status unavailable' } else { 'Paid and trial quantities unverified' }
+            if ($null -eq $booked) {
+                $kind = 'Unverified'
+                $notice = "$name · $count unassigned. $reason. Please confirm billing before renewal. These seats are excluded from estimated savings."
+            }
         } elseif ($null -eq $price -or $r.'Pricing Known' -eq 'False') {
             $reason = 'Reference price unavailable'
         } elseif ($price -le 0) {
             $reason = 'No positive reference price'
-        } elseif ($unknown) {
-            $reason = if (!$status) { 'Subscription status unavailable' } else { 'Paid and trial quantities unverified' }
-            if ($null -eq $booked) {
-                $kind = 'Additional'
-                $upper = [math]::Round($price * $count * 12,2)
-                $notice = "$name · $count unassigned. $reason. If billed and no longer needed, reducing the subscription at renewal could save up to $(Format-LoaReportEuro $upper) a year. Excluded from estimated savings."
-            }
         }
         if ($Mode -eq 'Reproduce' -and $null -ne $booked -and ($unknown -or $actual -gt $seats.PaidAvailable)) {
             $kind = 'Historical'
             $notice = "$name · $count unassigned. The original assessment included $(Format-LoaReportEuro $booked.SavingsEUR) a year. $reason in the archived inventory."
         } elseif ($kind -eq 'Paid' -and $reason -ne 'Paid subscription') { $kind = 'Information' }
-        [pscustomobject]@{License=$name; Available=$count; Included=$actual; Monthly=$price; Evidence=$reason
-            Indicative=$upper; Kind=$kind; Notice=$notice; Product=$key}
+        [pscustomobject]@{License=$name; Available=$count; Included=$actual; Evidence=$reason
+            Kind=$kind; Notice=$notice; Product=$key}
     }
     foreach ($key in $Included.Keys) {
         if (!$known.ContainsKey($key)) { throw 'Plan product not found in the paired inventory.' }
@@ -149,9 +147,25 @@ function Assert-LoaWorkbookPopulation {
     }
 }
 
+function Get-LoaReportPackage {
+    param($Plan)
+    # Member enumeration over several empty phases returns a scalar null.
+    # Enumerate each collection directly so an empty plan has zero packages.
+    foreach ($phase in $Plan.Phases) {
+        foreach ($package in $phase.Packages) {
+            if ($null -eq $package) { throw 'Empty remediation package.' }
+            $package
+        }
+    }
+    foreach ($package in $Plan.ComplianceLane) {
+        if ($null -eq $package) { throw 'Empty compliance package.' }
+        $package
+    }
+}
+
 function Get-LoaPlanSignature {
     param($Plan)
-    $list = foreach ($p in @($Plan.Phases.Packages) + @($Plan.ComplianceLane)) {
+    $list = foreach ($p in (Get-LoaReportPackage $Plan)) {
         $members = @(foreach ($member in $p.Users) {
             [ordered]@{
                 Id="$($member.UPN)".Trim().ToLowerInvariant()
@@ -226,7 +240,8 @@ function New-LoaReportSnapshot {
         $phases+=$phaseSum
     }
     foreach ($p in $Plan.ComplianceLane) { $coverage+=ConvertTo-LoaReportMoney $p.ComplianceCostEUR }
-    foreach ($p in @($Plan.Phases.Packages)+@($Plan.ComplianceLane)) {
+    $packages=@(Get-LoaReportPackage $Plan)
+    foreach ($p in $packages) {
         if ($p.Tags -contains 'UNASSIGNED_POOL' -or $p.Tags -contains 'TEAMS_ROOMS_BASIC') { continue }
         if ($p.UserCount -ne @($p.Users).Count) { throw 'Package member count does not reconcile.' }
         $seen=@{}
@@ -258,18 +273,16 @@ function New-LoaReportSnapshot {
     if ($planned+$unplanned -ne $potential -or ($measured -and $coverage+$extraCost -ne $cost)) { throw 'Audit figures disagree with planned and unplanned amounts.' }
     $pct=if ($spend -gt 0) { [math]::Round($potential/$spend*100,1) } else { 0 }
     $inventoryView=@(Get-LoaBillingEvidence $Inventory $included $Mode)
-    $notes=@($inventoryView | Where-Object Notice | Sort-Object -Stable -Culture en-US -CaseSensitive License,Product | Select-Object License,Available,Included,Monthly,Evidence,Indicative,Kind,Notice)
-    [decimal]$ceiling=0
-    foreach ($item in $notes) { $ceiling+=$item.Indicative }
+    $notes=@($inventoryView | Where-Object Notice | Sort-Object -Stable -Culture en-US -CaseSensitive License,Product | Select-Object License,Available,Included,Evidence,Kind,Notice)
     $date=[datetime]::ParseExact($Stamp,'yyyyMMdd_HHmmss',[cultureinfo]::InvariantCulture)
     $label='Assessment · '+$date.ToString('dd MMM yyyy',[cultureinfo]::InvariantCulture)+' · '+$Period
     $today=(Get-Date).ToString('dd MMM yyyy',[cultureinfo]::InvariantCulture)
     if ($Mode -eq 'Reproduce') { $label+=" · Regenerated $today · Original results preserved" }
     if ($Mode -eq 'Reassess') { $label+=" · Reassessed $today · Current remediation and subscription rules applied to archived evidence" }
-    $public=[ordered]@{Label=$label; Notes=$notes; Upper=$ceiling; Heading=$(if ($ceiling -gt 0) {"Additional opportunities · Up to $(Format-LoaReportEuro $ceiling)/yr"} else {'Historical subscription information'})}
+    $public=[ordered]@{Label=$label; Notes=$notes; Heading='Unassigned licenses · Billing review'}
     $facts=[ordered]@{Version=1;Mode=$Mode;Run=$Stamp;Period=$Period;Accounts=$indexed.Count;ActionAccounts=$people.Count
-        Packages=(@($Plan.Phases.Packages).Count+@($Plan.ComplianceLane).Count);Effort=$hours;Assigned=$assigned;Pool=$pool;PoolProducts=$included.Count
-        Spend=$spend;Potential=$potential;Percent=$pct;Compliance=$(if ($measured) {$cost});Indicative=$ceiling
+        Packages=$packages.Count;Effort=$hours;Assigned=$assigned;Pool=$pool;PoolProducts=$included.Count
+        Spend=$spend;Potential=$potential;Percent=$pct;Compliance=$(if ($measured) {$cost})
         Planned=$planned;Unplanned=$unplanned;PlannedCompliance=$coverage;UnplannedCompliance=$extraCost;Phases=$phases}
     @{Facts=$facts;Public=$public;Accounts=$indexed;DisplayIds=$index.DisplayIds;Inventory=$inventoryView;Plan=$Plan;OriginalPool=$oldPool;Original=$overview
       Signature=(Get-LoaPlanSignature $Plan);SourceHashes=$SourceHashes;Tiles=@();PoolRows=@()}
@@ -284,15 +297,10 @@ function Get-LoaReportNotice {
         $lines += "<details style='margin-top:8px;padding:10px 14px;border:1px solid rgba(231,174,79,.44);border-radius:8px;background:rgba(231,174,79,.07)'><summary style='cursor:pointer;font-weight:600;color:#f5c377'>$(& $encode $View.Heading)</summary>"
         foreach ($note in $View.Notes) {
             $lines += "<p style='margin:10px 0 2px'>$(& $encode $note.Notice)</p>"
-            if ($note.Monthly) { $lines += "<div>Monthly reference price per license · $(Format-LoaMonthly $note.Monthly)</div>" }
         }
         $lines += '</details>'
     }
     ($lines + '</div>') -join "`n"
-}
-
-function Format-LoaMonthly($Price) {
-    '€'+([decimal]$Price).ToString('#,##0.00####',[cultureinfo]::InvariantCulture)
 }
 
 function Add-LoaReportWorkbookView {
@@ -315,7 +323,13 @@ function Add-LoaReportWorkbookView {
             $sheet.Cells[$n,1].Style.Font.Bold=$true
             $sheet.Cells[$n,1].Style.Font.Color.SetColor([Drawing.Color]::FromArgb(144,83,0))
             $sheet.Cells[$n,2,$n,3].Merge=$true
-            $sheet.Cells[$n,2].Value=if ($info.Upper) {'Excluded from estimated savings'} else {'Already in original estimate'}
+            $sheet.Cells[$n,2,$n,3].Style.WrapText=$true
+            $sheet.Row($n).Height=38
+            $sheet.Cells[$n,2].Value=if ($info.Notes.Kind -notcontains 'Historical') {
+                'Excluded from estimated savings'
+            } elseif ($info.Notes.Kind -contains 'Unverified') {
+                'See Subscription Evidence for included and excluded seats.'
+            } else { 'Already in original estimate' }
         }
     }
     $ws=if ($Detailed) { $sheets['SKU Inventory'] } else { $sheets['License Inventory'] }
@@ -325,7 +339,7 @@ function Add-LoaReportWorkbookView {
             if ($lookup.ContainsKey($item.License)) { $lookup[$item.License]=$null } else { $lookup[$item.License]=$item }
         }
         $col=$ws.Dimension.End.Column+1
-        foreach ($h in @('Included seats','Billing evidence','Indicative value/yr')) {
+        foreach ($h in @('Included seats','Billing evidence')) {
             $ws.Cells[1,$col].Value=$h
             $ws.Cells[1,$col].Style.Font.Bold=$true
             $ws.Column($col).Width=if ($h -eq 'Billing evidence') {50} else {22}
@@ -334,19 +348,14 @@ function Add-LoaReportWorkbookView {
         for ($i=2; $i -le $ws.Dimension.End.Row; $i++) {
             $item=$lookup[$ws.Cells[$i,1].Text]
             if (!$item) { continue }
-            $ws.Cells[$i,($col-3)].Value=$item.Included
-            $ws.Cells[$i,($col-2)].Value=$item.Evidence
-            if ($null -ne $item.Indicative) {
-                $ws.Cells[$i,($col-1)].Value=$item.Indicative
-                $ws.Cells[$i,($col-1)].Style.Numberformat.Format='"Up to €"#,##0'
-            }
+            $ws.Cells[$i,($col-2)].Value=$item.Included
+            $ws.Cells[$i,($col-1)].Value=$item.Evidence
         }
     }
     if (!$info.Notes.Count) {return}
-    $name=if ($info.Upper) {'Additional Opportunities'} else {'Subscription Evidence'}
-    $tab=$sheets.Add($name)
-    $headers='License','Unassigned','Included seats','Monthly reference price','Indicative value/yr','Billing evidence','Assessment and follow-up','In estimated savings'
-    $widths=40,16,19,25,23,34,65,24
+    $tab=$sheets.Add('Subscription Evidence')
+    $headers='License','Unassigned','Included seats','Billing evidence','Assessment and follow-up','In estimated savings'
+    $widths=40,16,19,34,65,24
     for ($i=1; $i -le $headers.Count; $i++) {
         $tab.Cells[1,$i].Value=$headers[$i-1]
         $tab.Column($i).Width=$widths[$i-1]
@@ -357,20 +366,14 @@ function Add-LoaReportWorkbookView {
         $tab.Cells[$i,1].Value=$item.License
         $tab.Cells[$i,2].Value=$item.Available
         $tab.Cells[$i,3].Value=$item.Included
-        $tab.Cells[$i,4].Value=$item.Monthly
-        $tab.Cells[$i,4].Style.Numberformat.Format='€#,##0.00'
-        if ($null -ne $item.Indicative) {
-            $tab.Cells[$i,5].Value=$item.Indicative
-            $tab.Cells[$i,5].Style.Numberformat.Format='"Up to €"#,##0'
-        }
-        $tab.Cells[$i,6].Value=$item.Evidence
-        $tab.Cells[$i,7].Value=if ($item.Kind -eq 'Historical') {
-            'The original estimate included these seats. Confirm billing before renewal.'
-        } else { 'If billed and no longer needed, consider reducing the subscription at renewal.' }
-        $tab.Cells[$i,8].Value=if ($item.Kind -eq 'Historical') { 'Yes, original result' } else { 'No' }
+        $tab.Cells[$i,4].Value=$item.Evidence
+        $tab.Cells[$i,5].Value=if ($item.Kind -eq 'Historical') {
+            'The original estimate included these seats. Please confirm billing before renewal.'
+        } else { 'Please confirm billing before deciding whether to reduce the subscription.' }
+        $tab.Cells[$i,6].Value=if ($item.Kind -eq 'Historical') { 'Yes, original result' } else { 'No' }
         $tab.Row($i).Height=42
     }
-    $region=$tab.Cells[1,1,$i,8]
+    $region=$tab.Cells[1,1,$i,6]
     $region.Style.WrapText=$true
     $region.Style.VerticalAlignment='Center'
     $tab.Tables.Add($region,'SubscriptionEvidence').TableStyle='Medium6'
@@ -453,7 +456,7 @@ function Assert-LoaReportSet {
         }
         if ($rendered -ne $f.Potential) { throw 'Dashboard categories do not reconcile with the report snapshot.' }
         $profiles=Get-LoaVerifiedHeatmapIndex (Read-LoaEmbeddedData $heat USERS) $Snapshot
-        foreach ($p in @($readback.Phases.Packages)+@($readback.ComplianceLane)) {
+        foreach ($p in (Get-LoaReportPackage $readback)) {
             if ($p.Tags -contains 'UNASSIGNED_POOL' -or $p.Tags -contains 'TEAMS_ROOMS_BASIC') { continue }
             foreach ($u in $p.Users) {
                 $id="$($u.UPN)".Trim()
@@ -479,11 +482,17 @@ function Assert-LoaReportSet {
                 ($null -ne $f.Compliance -and (ConvertTo-LoaReportMoney $view['Potential Compliance Costs']) -ne $f.Compliance)) {
                 throw 'Workbook totals disagree with this report set.'
             }
-            if ($f.Indicative) {
-                $extra=$excel.Workbook.Worksheets['Additional Opportunities']
-                [decimal]$amount=0
-                for ($i=2; $i -le $extra.Dimension.End.Row; $i++) { $amount+=ConvertTo-LoaReportMoney $extra.Cells[$i,5].Value }
-                if ($amount -ne $f.Indicative) { throw 'Additional opportunity value differs.' }
+            if ($Snapshot.Public.Notes.Count) {
+                $extra=$excel.Workbook.Worksheets['Subscription Evidence']
+                if (!$extra -or $extra.Dimension.End.Row -ne $Snapshot.Public.Notes.Count+1) { throw 'Subscription evidence is incomplete.' }
+                $i=1
+                foreach ($note in $Snapshot.Public.Notes) {
+                    $i++
+                    if ($extra.Cells[$i,1].Text -ne $note.License -or $extra.Cells[$i,2].Value -ne $note.Available -or
+                        $extra.Cells[$i,3].Value -ne $note.Included -or $extra.Cells[$i,4].Text -ne $note.Evidence) {
+                        throw 'Subscription evidence differs from this report set.'
+                    }
+                }
             }
         } finally { $excel.Dispose() }
     }
@@ -495,11 +504,14 @@ function Assert-LoaReportSet {
             if ($f.Compliance -and $type -eq 'AssessmentReport') { $expected+=$f.Compliance }
             if ($f.PlannedCompliance -and $type -eq 'RemediationProposal') { $expected+=$f.PlannedCompliance }
             foreach ($amount in $expected) {
-                if ($amount -and !$body.Contains((Format-LoaReportEuro $amount))) { throw "$type is missing the expected amount $(Format-LoaReportEuro $amount)." }
+                $expectedText='€'+([decimal]$amount).ToString('N0',[cultureinfo]'de-DE')
+                if ($amount -and !$body.Contains($expectedText)) { throw "$type is missing the expected amount $expectedText." }
             }
             if (!$body.Contains($Snapshot.Public.Label)) { throw "$type is missing the report basis." }
             foreach ($item in $Snapshot.Public.Notes) {
-                if (!$body.Contains($item.Notice)) { throw "$type is missing a subscription disclosure." }
+                # Historical inclusions use grouped whole euros, localized for Word only.
+                $notice=$item.Notice -replace '(?<=€\d{1,3}(?:,\d{3})*),(?=\d{3}\b)','.'
+                if (!$body.Contains($notice)) { throw "$type is missing a subscription disclosure." }
             }
         }
     }
