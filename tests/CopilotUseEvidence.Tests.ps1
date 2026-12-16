@@ -944,7 +944,10 @@ Describe 'Finding 31 plan changes: the right-sizing view, from the CSV row' {
         $target.BlockCodes | Should -Contain 'RECENT_COPILOT_USE'
     }
     It 'a <Sku> user whose usage reads as no smaller plan is left as without Copilot use' -ForEach @(
-        @{ Sku = 'SPE_F1' }, @{ Sku = 'M365_F1' }
+        @{ Sku = 'SPE_F1'; Size = 10; Tier = 'F3' }, @{ Sku = 'M365_F1'; Size = 10; Tier = 'F1' }
+        # The edition without Teams, for a person who uses Teams: the view looks at the dearer edition with Teams.
+        @{ Sku = 'Microsoft_365_F3_EEA_(no_Teams)'; Size = 10; Tier = 'F3' }, @{ Sku = 'Office_365_E1_(no_Teams)'; Size = 3000; Tier = 'E1' }
+        @{ Sku = 'Microsoft_365_Business_Basic_EEA_(no_Teams)'; Size = 3000; Tier = 'BusinessBasic' }
     ) {
         $seat = {
             param($Cells)
@@ -954,12 +957,15 @@ Describe 'Finding 31 plan changes: the right-sizing view, from the CSV row' {
             $run = Invoke-CueSet $made
             $run.Csv.'Assigned Licenses' = "$Sku; Microsoft_365_Copilot"
             $run.Csv.'Teams: Team Chat' = '20'
+            $run.Csv.'Mailbox Size (MB)' = "$Size"
+            $run.Csv.'Uses Desktop Apps' | Should -BeExactly 'False'
             return $run
         }
         $open = Get-CueTarget (& $seat $null)
-        $used = Get-CueTarget (& $seat @{ Word = '2026-12-10' })
-        $open.TargetBaseSku | Should -BeExactly $Sku -Because 'the control proposes nothing'
-        $used.TargetBaseSku | Should -BeExactly $Sku
+        $used = Get-CueTarget (& $seat @{ Excel = '2026-12-10' })
+        $open.DeltaBaseAnnualEUR | Should -Be 0 -Because 'the control proposes no smaller plan'
+        $open.TargetTier | Should -BeExactly $Tier
+        $used.TargetBaseSku | Should -BeExactly $open.TargetBaseSku
         $used.Evidence | Should -BeExactly $open.Evidence -Because 'no downgrade was indicated, so none is withheld'
         $used.BlockCodes | Should -Not -Contain 'RECENT_COPILOT_USE'
         $used.Confidence | Should -BeExactly $open.Confidence
@@ -967,7 +973,9 @@ Describe 'Finding 31 plan changes: the right-sizing view, from the CSV row' {
     It 'a plan that stays because Frontline does not fit is under review, not validated: <Plan> with <Name>' -ForEach @(
         foreach ($plan in '081', '081f1', '265') { @{ Plan = $plan; Name = 'Word'; Cells = @{ Word = '2026-12-10' } }, @{ Plan = $plan; Name = 'an unreadable date'; Cells = @{ Excel = 'x' } } }
     ) {
-        (Get-CueTarget (Invoke-CueSet (New-CuePlanSeat -Plan $Plan -Cells $null))).DeltaBaseAnnualEUR | Should -BeGreaterThan 0 -Because 'the control picks a smaller plan than the one held'
+        $open = Get-CueTarget (Invoke-CueSet (New-CuePlanSeat -Plan $Plan -Cells $null))
+        $open.DeltaBaseAnnualEUR | Should -BeGreaterThan 0 -Because 'the control picks a smaller plan than the one held'
+        $open.TargetTier | Should -BeExactly $(if ($Plan -eq '081') { 'F3' } else { 'F1' })
         $target = Get-CueTarget (Invoke-CueSet (New-CuePlanSeat -Plan $Plan -Cells $Cells))
         $target.TargetBaseSku | Should -BeExactly $(if ($Plan -eq '265') { 'SPE_F1' } else { 'STANDARDPACK' })
         $target.Confidence | Should -BeExactly 'Review'

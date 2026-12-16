@@ -1365,7 +1365,10 @@ function Build-TargetLicenseModel {
     # card says so (Helpers' Set-LoaCopilotUseHold writes the sentence), or the same rule as the cards finds that this target lacks what
     # the use needs. An export without the 'Copilot Plan Evidence' column has the sentence alone.
     $copilotHeld = $usage.CopilotStay -or (Get-RowField $UserRow 'Assessment') -match 'This card proposes no license change until that use is reviewed\.'
-    if (-not $copilotHeld -and $tgt.TargetSku -ne $cur.BaseSku) {
+    # Asked only where the target costs less than the plan held. Any other target (the edition with Teams for a person who uses Teams, or
+    # the plan itself) is no downgrade, so none is withheld.
+    $cheaper = -not ($tgt.Priced -and [decimal]$tgt.ListMonthlyEUR -ge [decimal]$cur.MonthlyEUR)
+    if (-not $copilotHeld -and $cheaper -and $tgt.TargetSku -ne $cur.BaseSku) {
         $copilotApps = @(((Get-RowField $UserRow 'Web Apps Used') + ',' + (Get-RowField $UserRow 'Mobile Apps Used')) -split ',' | ForEach-Object { $_.Trim() } | Where-Object { $_ })
         $copilotHeld = (Get-LoaCopilotPlanGate -Evidence (ConvertFrom-LoaCopilotPlanEvidence -Text (Get-RowField $UserRow 'Copilot Plan Evidence')) -ClientApps $copilotApps -TargetSku "$($tgt.TargetSku)").Blocked
     }
