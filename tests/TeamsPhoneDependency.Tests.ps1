@@ -84,7 +84,8 @@ BeforeAll {
             HighPrivRoles = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
             LkpLicAssignment = @{}; SkuIdToPartNumber = @{}; GroupNameCache = @{}; SubscribedSkus = @()
         }
-        $mail = if ($Forward) { @(2, 0, 0) } elseif ($Quiet) { @(0, 0, 0) } else { @(40, 300, 200) }
+        # A forward that only receives: one that sends is held on that (audit finding 29).
+        $mail = if ($Forward) { @(0, 2, 0) } elseif ($Quiet) { @(0, 0, 0) } else { @(40, 300, 200) }
         $lookups = @{
             ActiveUser = @{ $upn = [pscustomobject]@{ 'User Principal Name' = $upn; 'Is Deleted' = 'False' } }
             Email = @{ $upn = [pscustomobject]@{ 'Send Count' = $mail[0]; 'Receive Count' = $mail[1]; 'Read Count' = $mail[2] } }

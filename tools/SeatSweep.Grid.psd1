@@ -36,8 +36,9 @@
 #
 # The grid started as the PR #255 review sweep (laneE-adv7, 16,168 seats), ported verbatim except
 # for two shape names (gNoMbxOd5g / gNoMbxCaOd5g, which the prototype called *BigOd* while
-# setting 5 GB), and has been extended since. CURRENT TOTAL: 533,500 seats
-# (485 shapes x 275 stacks x 2 families x 2 PstnData states) -- audit finding 32 (a telephone service that needs Teams and Phone System: the worker op _PstnCalls, two traits,
+# setting 5 GB), and has been extended since. CURRENT TOTAL: 557,700 seats
+# (507 shapes x 275 stacks x 2 families x 2 PstnData states) -- audit finding 29 (who uses a forwarding mailbox: nine traits with the raw
+# email report row and 22 shapes; no stack; 533,500 seats before it) -- audit finding 32 (a telephone service that needs Teams and Phone System: the worker op _PstnCalls, two traits,
 # four shapes and seven stacks; 515,632 seats before it) -- card 265's mailbox facts (owner, 2026-12-14: five traits and seven shapes; the two DLP guest shapes gained the mailbox usage row; f1Fit now carries the
 # measured email counts and the mailbox usage row the downgrade reads; 508,128 seats before it) -- audit finding 37, the removals and conversions (nine
 # DLP shapes and the dlpUnread trait, beside a completed empty DLP read as the grid's default; 498,480 seats before it)
@@ -543,6 +544,19 @@
         # row is missing and stamps '<Source>Activity' into MissingDataSources; Get-Intensity puts a
         # total of 0 in 'Low', so an absent email row still reads Low.
         emailNoRow     = @{ Email = $null; EmailIntensity = 'Low'; MissingDataSources = @('EmailActivity') }
+        # Audit finding 29: 135 books only on an email report row that gives a measured 0 for sends and for reads, so a forward needs
+        # the raw row beside the counters the other traits set. Each goes LAST in its shape. fwdSends and fwdAppSends are the rows of
+        # emailOnly (50 / 100) and of webOnly and mobileOnly (20 / 80).
+        fwdInbound     = @{ Email = @{ 'User Principal Name' = 'testuser@contoso.com'; 'Send Count' = 0; 'Receive Count' = 7; 'Read Count' = 0 }; EmailSend = 0; EmailReceive = 7; EmailRead = 0; EmailTotal = 7; EmailIntensity = 'Low'; HasAnyActivity = $true }
+        fwdZero        = @{ Email = @{ 'User Principal Name' = 'testuser@contoso.com'; 'Send Count' = 0; 'Receive Count' = 0; 'Read Count' = 0 }; EmailSend = 0; EmailReceive = 0; EmailRead = 0; EmailTotal = 0; EmailIntensity = 'Low' }
+        fwdOneSend     = @{ Email = @{ 'User Principal Name' = 'testuser@contoso.com'; 'Send Count' = 1; 'Receive Count' = 7; 'Read Count' = 0 }; EmailSend = 1; EmailReceive = 7; EmailRead = 0; EmailTotal = 8; EmailIntensity = 'Low'; HasAnyActivity = $true }
+        fwdOneRead     = @{ Email = @{ 'User Principal Name' = 'testuser@contoso.com'; 'Send Count' = 0; 'Receive Count' = 7; 'Read Count' = 1 }; EmailSend = 0; EmailReceive = 7; EmailRead = 1; EmailTotal = 7; EmailIntensity = 'Low'; HasAnyActivity = $true }
+        fwdBlankSend   = @{ Email = @{ 'User Principal Name' = 'testuser@contoso.com'; 'Send Count' = ''; 'Receive Count' = 0; 'Read Count' = 0 }; EmailSend = 0; EmailReceive = 0; EmailRead = 0; EmailTotal = 0; EmailIntensity = 'Low' }
+        fwdMissingRead = @{ Email = @{ 'User Principal Name' = 'testuser@contoso.com'; 'Send Count' = 0; 'Receive Count' = 7 }; EmailSend = 0; EmailReceive = 7; EmailRead = 0; EmailTotal = 7; EmailIntensity = 'Low'; HasAnyActivity = $true }
+        fwdSends       = @{ Email = @{ 'User Principal Name' = 'testuser@contoso.com'; 'Send Count' = 50; 'Receive Count' = 100; 'Read Count' = 0 }; EmailSend = 50; EmailReceive = 100; EmailRead = 0; EmailTotal = 150 }
+        fwdAppSends    = @{ Email = @{ 'User Principal Name' = 'testuser@contoso.com'; 'Send Count' = 20; 'Receive Count' = 80; 'Read Count' = 0 }; EmailSend = 20; EmailReceive = 80; EmailRead = 0; EmailTotal = 100 }
+        # A Teams web client and no Teams action: active enough that 050 leaves the seat, so 275 speaks beside a held 135.
+        fwdTeamsWeb    = @{ TeamsUsesWeb = $true; TeamsPlatStr = 'Web'; HasAnyActivity = $true }
         spRow          = @{ SharePoint = @{ 'User Principal Name' = 'testuser@contoso.com' } }
         teamsLow       = @{ Teams = @{ 'User Principal Name' = 'testuser@contoso.com' }; TeamsIntensity = 'Low'; TeamsTotal = 0 }
         # The positive twins: a SharePoint row that reads 2 files (220's "Low SharePoint activity (2 files
@@ -1244,8 +1258,8 @@
         exLegacyStaleDevice = @('exchangeRows','emailOnly','legacyPop','staleDevice')
         # 2026-10-03 (round 2): a MEMBER legacy-protocol mailbox that forwards externally -- the
         # grid's only forward sat on a guest shape, where 125 claims first -- so 135's forward-only
-        # card meets 130's replacement here (since the follow-up it books the remainder).
-        exLegacyForward = @('exchangeRows','emailOnly','legacyPop','b2bFwd')
+        # card meets 130's replacement here. It sends mail, so 135 is held (audit finding 29); its Inbound twin books the remainder.
+        exLegacyForward = @('exchangeRows','emailOnly','legacyPop','b2bFwd','fwdSends')
         # 2026-10-03, the follow-up: the human-use signals and their controls on a POP3-only
         # account, and the dormant forward that reaches 135's dormant branch.
         exLegacyMobile = @('exchangeRows','mobileOnly','legacyPop')
@@ -1253,18 +1267,18 @@
         exLegacyCpcHours = @('exchangeRows','emailOnly','legacyPop','cpcHours')
         exLegacyPbiViewer = @('exchangeRows','emailOnly','legacyPop','pbiViewer')
         exLegacyPbiUnknown = @('exchangeRows','emailOnly','legacyPop','pbiUnknown')
-        exLegacyForwardDormant = @('exchangeRows','emailOnly','legacyPop','b2bFwd','dormant')
+        exLegacyForwardDormant = @('exchangeRows','emailOnly','legacyPop','b2bFwd','dormant','fwdSends')
         # 2026-10-03 (owner ruling, second step): 135's own activity gates read the same three uses
         # as 130. Member forward-only mailboxes with Office on the web (with POP3, and with no legacy
         # protocol at all -- the ruling's own population), with Cloud PC hours, and a phone-only
         # control, so the sweep sees the reclaim stand down and the fitting card book instead.
-        exLegacyForwardWeb = @('exchangeRows','webOnly','webWord','legacyPop','b2bFwd')
-        exForwardWeb = @('exchangeRows','webOnly','webWord','b2bFwd')
+        exLegacyForwardWeb = @('exchangeRows','webOnly','webWord','legacyPop','b2bFwd','fwdInbound')
+        exForwardWeb = @('exchangeRows','webOnly','webWord','b2bFwd','fwdInbound')
         # The production twin on an Exchange-only licence, whose apps report can name only Outlook on
-        # the web: OWA is email, so 135 books its reclaim here (the control for exForwardWeb).
-        exForwardWebOutlook = @('exchangeRows','webOnly','webOutlookOnly','b2bFwd')
-        exForwardCpcHours = @('exchangeRows','emailOnly','b2bFwd','cpcHours')
-        exForwardMobile = @('exchangeRows','mobileOnly','b2bFwd')
+        # the web: OWA is email, so it is no reason to hold 135 (the control for exForwardWeb). It sends mail; its Inbound twin books.
+        exForwardWebOutlook = @('exchangeRows','webOnly','webOutlookOnly','b2bFwd','fwdAppSends')
+        exForwardCpcHours = @('exchangeRows','emailOnly','b2bFwd','cpcHours','fwdInbound')
+        exForwardMobile = @('exchangeRows','mobileOnly','b2bFwd','fwdAppSends')
         # 2026-10-05 (the downgrades beside the forward-only reclaim): 135 nets every card booked before
         # it and the cards after it stand down beside a booked one. A census of every shape here with an
         # external low-mail forward added showed the later cards that booked beside it; these reach them
@@ -1275,31 +1289,31 @@
         # reclaim 185's stand-down releases), and two guest mailboxes that forward with no measured mail
         # (the standalone Exchange and F3 -> F1 cards, and 135 beside 125's guest review without a
         # legacy protocol).
-        exForwardEmailOnly = @('exchangeRows','emailOnly','b2bFwd')
-        exForwardArchiveWarning = @('exchangeRows','emailOnly','archiveWarningNative','b2bFwd')
-        exForwardDormant = @('exchangeRows','b2bFwd','dormant')
-        exForwardMac = @('exchangeRows','emailOnly','mac','b2bFwd')
+        exForwardEmailOnly = @('exchangeRows','emailOnly','b2bFwd','fwdSends')
+        exForwardArchiveWarning = @('exchangeRows','emailOnly','archiveWarningNative','b2bFwd','fwdSends')
+        exForwardDormant = @('exchangeRows','b2bFwd','dormant','fwdZero')
+        exForwardMac = @('exchangeRows','emailOnly','mac','b2bFwd','fwdSends')
         # Round 1 of the review: the idle Cloud PC, the Power BI licence with no events on a complete log and
         # the stale managed device, each on the email-only forward -- the grid carried them only on shapes
         # whose other activity zeroes 135, so the 150 / 176 / 178 / 226 cards met the conversion nowhere.
-        exForwardCpcIdle = @('exchangeRows','emailOnly','b2bFwd','cpcIdle')
-        exForwardPbiNoEvents = @('exchangeRows','emailOnly','b2bFwd','pbiNoEvents')
-        exForwardStaleDevice = @('exchangeRows','emailOnly','b2bFwd','staleDevice')
+        exForwardCpcIdle = @('exchangeRows','emailOnly','b2bFwd','cpcIdle','fwdSends')
+        exForwardPbiNoEvents = @('exchangeRows','emailOnly','b2bFwd','pbiNoEvents','fwdSends')
+        exForwardStaleDevice = @('exchangeRows','emailOnly','b2bFwd','staleDevice','fwdSends')
         # 2026-10-10, the hold rulings: the member removals and the forward-only conversion on a mailbox
         # under litigation hold -- 040's base DORMANT and DORMANT_ADMIN, 030's flat NEVER_SIGNED_IN and
         # 135's low-mail and dormant arms, each at the full figure at Review with the hold note.
         nonGuestDormantHold = @('dormant','hold')
         nonGuestDormantAdminHold = @('dormant','admin','hold')
         nonGuestNeverHold = @('never','hold')
-        exForwardEmailOnlyHold = @('exchangeRows','emailOnly','b2bFwd','hold')
-        exForwardDormantHold = @('exchangeRows','b2bFwd','dormant','hold')
+        exForwardEmailOnlyHold = @('exchangeRows','emailOnly','b2bFwd','hold','fwdSends')
+        exForwardDormantHold = @('exchangeRows','b2bFwd','dormant','hold','fwdZero')
         # 2026-10-10, fix round 1 (found by the adversarial review): the dormant member on hold whose add-on archive is provably absent --
         # 210's Plan 1 archive-absent route, which is not hold-safe and must stay withdrawn beside the stamped removal. The grid carried
         # no hold shape with the archive-absent facts, so no sweep could see that class. The Base mailbox (1,500 MB) is under the Plan 1
         # quota, so the route is reachable on STANDARDPACK + EXCHANGEARCHIVE_ADDON.
         nonGuestDormantHoldArchiveAbsent = @('dormant','hold','exchangeRows','archiveConfirmedAbsent')
-        gMbxFwd = @('guest','exchangeRows','b2bFwd')
-        gMbxBigFwd = @('guest','exchangeRows','bigMbx','b2bFwd')
+        gMbxFwd = @('guest','exchangeRows','b2bFwd','fwdZero')
+        gMbxBigFwd = @('guest','exchangeRows','bigMbx','b2bFwd','fwdZero')
         exMeasuredWeb = @('exchangeRows','webOnly')
         exMeasuredQuiet = @('exchangeRows','otherActivity')
         exMeasuredArchiveQuiet = @('exchangeRows','otherActivity','archive')
@@ -1329,7 +1343,7 @@
         # forward reaches 135's remainder beside both, the hold 130's Plan 2 reroute, the archive
         # (size unmeasured) its hedge arm, and Office on the web its contradicted arm.
         gLegacy            = @('guest', 'exchangeRows', 'emailOnly', 'legacyPop')
-        gLegacyFwd         = @('guest', 'exchangeRows', 'emailOnly', 'legacyPop', 'b2bFwd')
+        gLegacyFwd         = @('guest', 'exchangeRows', 'emailOnly', 'legacyPop', 'b2bFwd', 'fwdSends')
         gLegacyHold        = @('guest', 'exchangeRows', 'emailOnly', 'legacyPop', 'hold')
         gLegacyArchive     = @('guest', 'exchangeRows', 'emailOnly', 'legacyPop', 'archive')
         gLegacyWeb         = @('guest', 'exchangeRows', 'webOnly', 'webWord', 'legacyPop')
@@ -1649,7 +1663,7 @@
         # return (the unverified-Exchange card) and the disabled shared mailbox in Defender policy scope.
         disabledExoMissed   = @('disabled', 'exoMissed')
         disabledSharedMdo   = @('disabled', 'sharedMbx', 'mdo')
-        # 135's mail volume: a positive total is exForwardEmailOnly, a measured zero is gMbxFwd (an
+        # 135's mail volume: a positive total is exForwardEmailOnlyInbound, a measured zero is gMbxFwd (an
         # Exchange row that reads 0); these two are the absent row, on a member and on a guest.
         exForwardNoRow      = @('emailNoRow', 'b2bFwd')
         gMbxFwdNoRow        = @('guest', 'emailNoRow', 'b2bFwd')
@@ -1724,9 +1738,9 @@
         exLegacyAlLaunch                 = @('exchangeRows', 'emailOnly', 'legacyPop', 'alLaunch')
         # 135's external forward: the email-only mailbox and the dormant one beside a confirmed launch, and the dormant one beside the
         # unconfirmed launch (the control).
-        exForwardEmailOnlyAlLaunchC      = @('exchangeRows', 'emailOnly', 'b2bFwd', 'alLaunchC')
-        exForwardDormantAlLaunchC        = @('exchangeRows', 'b2bFwd', 'dormant', 'alLaunchC')
-        exForwardDormantAlLaunch         = @('exchangeRows', 'b2bFwd', 'dormant', 'alLaunch')
+        exForwardEmailOnlyAlLaunchC      = @('exchangeRows', 'emailOnly', 'b2bFwd', 'fwdInbound', 'alLaunchC')
+        exForwardDormantAlLaunchC        = @('exchangeRows', 'b2bFwd', 'dormant', 'fwdZero', 'alLaunchC')
+        exForwardDormantAlLaunch         = @('exchangeRows', 'b2bFwd', 'dormant', 'fwdZero', 'alLaunch')
         # 2026-10-23 (the early adversarial pass of that lane, carried into its gates task): the licensed guest beside a confirmed Copilot interaction, beside the
         # unconfirmed one (the control that no card moves) and beside a confirmed agent interaction. Nothing in 100 reads IsGuest and 050 never claims a guest, so
         # on these seats 100's Copilot reclaim of an idle Copilot holder meets the audit log with nothing standing in front of it, beside 125's guest review.
@@ -1789,8 +1803,8 @@
         nonGuestNoActAlMsAgent           = @('alMsAgent')
         gNoMbxAlMsAgentC                 = @('guest', 'noMbx', 'alMsAgentC')
         gNoMbxAlMsAgent                  = @('guest', 'noMbx', 'alMsAgent')
-        exForwardDormantAlMsAgentC       = @('exchangeRows', 'b2bFwd', 'dormant', 'alMsAgentC')
-        exForwardDormantAlMsAgent        = @('exchangeRows', 'b2bFwd', 'dormant', 'alMsAgent')
+        exForwardDormantAlMsAgentC       = @('exchangeRows', 'b2bFwd', 'dormant', 'fwdZero', 'alMsAgentC')
+        exForwardDormantAlMsAgent        = @('exchangeRows', 'b2bFwd', 'dormant', 'fwdZero', 'alMsAgent')
         exLegacyAlMsAgentC               = @('exchangeRows', 'emailOnly', 'legacyPop', 'alMsAgentC')
         exLegacyAlMsAgent                = @('exchangeRows', 'emailOnly', 'legacyPop', 'alMsAgent')
         nonGuestF1FitAlMsAgentC          = @('f1Fit', 'alMsAgentC')
@@ -1934,8 +1948,8 @@
         # Frontline move (080). Without the clear twin these cards are only swept on a tenant that never read its DLP policies.
         exForwardNoRowDlpClear             = @('emailNoRow', 'b2bFwd', 'dlpClear')
         exForwardNoRowDlpCovered           = @('emailNoRow', 'b2bFwd', 'dlpCovered')
-        exForwardDormantDlpClear           = @('exchangeRows', 'b2bFwd', 'dormant', 'dlpClear')
-        exForwardDormantDlpCovered         = @('exchangeRows', 'b2bFwd', 'dormant', 'dlpCovered')
+        exForwardDormantDlpClear           = @('exchangeRows', 'b2bFwd', 'dormant', 'dlpClear', 'fwdZero')
+        exForwardDormantDlpCovered         = @('exchangeRows', 'b2bFwd', 'dormant', 'dlpCovered', 'fwdZero')
         nonGuestEmailOnlyDlpClear          = @('emailOnly', 'dlpClear')
         nonGuestEmailOnlyDlpCovered        = @('emailOnly', 'dlpCovered')
         nonGuestF1FitDlpClear              = @('f1Fit', 'dlpClear')
@@ -1965,7 +1979,33 @@
         nonGuestEmailEntitledCalls         = @('exchangeRows', 'emailOnlyEntitled', 'pstnCalls')
         nonGuestEmailEntitledE5PhoneOff    = @('exchangeRows', 'emailOnlyEntitled', 'disE5Phone')
         exMeasuredLegacyCalls              = @('exchangeRows', 'emailOnly', 'legacyPop', 'pstnCalls')
-        exForwardEmailOnlyCalls            = @('exchangeRows', 'emailOnly', 'b2bFwd', 'pstnCalls')
+        exForwardEmailOnlyCalls            = @('exchangeRows', 'emailOnly', 'b2bFwd', 'pstnCalls', 'fwdInbound')
+        # Audit finding 29. The forwards that must keep booking, on a measured inbound row (nothing sent, nothing read): each is the twin of
+        # the shape of the same name, which sends mail and is held. Then one shape per kind of evidence, and the seats where a held 135
+        # lets 275 speak (a Teams web client and no mail), beside the measured zero where it may.
+        # exLegacyForwardDormantInbound has Office on a phone: without it 040's dormancy removal takes the seat before 130 and 135.
+        exForwardEmailOnlyInbound          = @('exchangeRows', 'emailOnly', 'b2bFwd', 'fwdInbound')
+        exForwardArchiveWarningInbound     = @('exchangeRows', 'emailOnly', 'archiveWarningNative', 'b2bFwd', 'fwdInbound')
+        exForwardMacInbound                = @('exchangeRows', 'emailOnly', 'mac', 'b2bFwd', 'fwdInbound')
+        exForwardCpcIdleInbound            = @('exchangeRows', 'emailOnly', 'b2bFwd', 'cpcIdle', 'fwdInbound')
+        exForwardPbiNoEventsInbound        = @('exchangeRows', 'emailOnly', 'b2bFwd', 'pbiNoEvents', 'fwdInbound')
+        exForwardStaleDeviceInbound        = @('exchangeRows', 'emailOnly', 'b2bFwd', 'staleDevice', 'fwdInbound')
+        exForwardEmailOnlyHoldInbound      = @('exchangeRows', 'emailOnly', 'b2bFwd', 'hold', 'fwdInbound')
+        exForwardWebOutlookInbound         = @('exchangeRows', 'webOnly', 'webOutlookOnly', 'b2bFwd', 'fwdInbound')
+        exForwardMobileInbound             = @('exchangeRows', 'mobileOnly', 'b2bFwd', 'fwdInbound')
+        exLegacyForwardInbound             = @('exchangeRows', 'emailOnly', 'legacyPop', 'b2bFwd', 'fwdInbound')
+        exLegacyForwardDormantInbound      = @('exchangeRows', 'mobileOnly', 'legacyPop', 'b2bFwd', 'dormant', 'fwdInbound')
+        gLegacyFwdInbound                  = @('guest', 'exchangeRows', 'emailOnly', 'legacyPop', 'b2bFwd', 'fwdInbound')
+        exForwardInboundDlpClear           = @('exchangeRows', 'b2bFwd', 'fwdInbound', 'dlpClear')
+        exForwardInboundDlpCovered         = @('exchangeRows', 'b2bFwd', 'fwdInbound', 'dlpCovered')
+        exForwardOneSend                   = @('exchangeRows', 'b2bFwd', 'fwdOneSend')
+        exForwardOneRead                   = @('exchangeRows', 'b2bFwd', 'fwdOneRead')
+        exForwardDormantOneSend            = @('exchangeRows', 'b2bFwd', 'dormant', 'fwdOneSend')
+        exForwardDormantOneRead            = @('exchangeRows', 'b2bFwd', 'dormant', 'fwdOneRead')
+        exForwardMissingRead               = @('exchangeRows', 'b2bFwd', 'fwdMissingRead')
+        exForwardBlankSendTeamsWeb         = @('exchangeRows', 'b2bFwd', 'fwdTeamsWeb', 'fwdBlankSend')
+        exForwardNoRowTeamsWeb             = @('emailNoRow', 'b2bFwd', 'fwdTeamsWeb')
+        exForwardZeroTeamsWeb              = @('exchangeRows', 'b2bFwd', 'fwdTeamsWeb', 'fwdZero')
     }
 
     # -- stacks: held partnumbers per seat, in the prototype's order --
