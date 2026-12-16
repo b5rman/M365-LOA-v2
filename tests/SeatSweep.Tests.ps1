@@ -704,10 +704,10 @@ Describe 'SeatSweep.Grid.psd1 -- the default grid' {
         }
     }
     It 'covers the expanded Exchange review matrix without removing an existing axis' {
-        $script:grid.Shapes.Count | Should -Be 493 -Because '485 before the eight recorded-call shapes of the remaining telephone routes (audit finding 32); 481 before the four telephone shapes of audit finding 32; 474 before the seven mailbox shapes of card 265 (2026-12-14); 465 before the nine removal and conversion DLP shapes of audit finding 37; 457 before the eight DLP twins of the remaining routes (audit finding 37); 453 before the four SharePoint-row shapes of the background-sync seat (audit finding 30); 431 before the twenty-two Exchange data loss prevention shapes of audit finding 37; 418 before the thirteen shapes of audit finding 27 (six email-only and seven web-only seats on the 1 TB boundary and the unmeasured states); 411 before the seven OneDrive storage shapes of audit finding 26; 401 before the ten hold-evidence shapes of audit finding 01 (eDiscovery, exclusion and unresolved markers); 348 before Lane B (24 Intune evidence shapes), Lane D (12 licence-state shapes) and Lane C (10 governance evidence shapes); 394 before the four room shapes and the three guest shapes (two shared-mailbox, one without Exchange) of the room provider rule and the guest netting (2026-11-22)'
+        $script:grid.Shapes.Count | Should -Be 515 -Because '507 before the eight recorded-call shapes of the remaining telephone routes (audit finding 32); 485 before the 22 forwarding shapes of audit finding 29; 481 before the four telephone shapes of audit finding 32; 474 before the seven mailbox shapes of card 265 (2026-12-14); 465 before the nine removal and conversion DLP shapes of audit finding 37; 457 before the eight DLP twins of the remaining routes (audit finding 37); 453 before the four SharePoint-row shapes of the background-sync seat (audit finding 30); 431 before the twenty-two Exchange data loss prevention shapes of audit finding 37; 418 before the thirteen shapes of audit finding 27 (six email-only and seven web-only seats on the 1 TB boundary and the unmeasured states); 411 before the seven OneDrive storage shapes of audit finding 26; 401 before the ten hold-evidence shapes of audit finding 01 (eDiscovery, exclusion and unresolved markers); 348 before Lane B (24 Intune evidence shapes), Lane D (12 licence-state shapes) and Lane C (10 governance evidence shapes); 394 before the four room shapes and the three guest shapes (two shared-mailbox, one without Exchange) of the room provider rule and the guest netting (2026-11-22)'
         $script:grid.Stacks.Count | Should -Be 277 -Because '275 before the call queue and shared phone stacks (audit finding 32, the remaining routes); 268 before the seven telephone stacks of audit finding 32; 266 before the two Exchange Online (Plan 2) stacks beside a licence that keeps the Exchange DLP right (audit finding 37); 265 before the Office 365 E1 + Office 365 F3 stack of audit finding 26; 245 before the two Teams Rooms stacks of 2026-11-21, 247 before the seven Teams Rooms follow-up stacks of 2026-11-22, 254 before the four stacks of the guest Teams Phone netting and the room provider rule, 258 before the two stacks of 085 beside a whole-account shared-mailbox route, 260 before the two stacks of 180 and 250 beside 070''s removal of the E5, 262 before the three stacks of 085''s consolidation beside 105''s Teams Phone swap (2026-11-23)'
         (@($script:grid.Families).Count * @($script:grid.PstnData).Count *
-            $script:grid.Shapes.Count * $script:grid.Stacks.Count) | Should -Be 546244
+            $script:grid.Shapes.Count * $script:grid.Stacks.Count) | Should -Be 570620
         $script:grid.Shapes.ContainsKey('exConfirmedArchiveAbsent') | Should -BeTrue
         @($script:grid.Shapes['exConfirmedArchiveAbsent']) | Should -Contain 'archiveConfirmedAbsent'
         $confirmedAbsent = $script:grid.Traits['archiveConfirmedAbsent']
@@ -838,6 +838,25 @@ Describe 'SeatSweep.Grid.psd1 -- the default grid' {
         foreach ($k in @('HasArchiveMailbox', 'IsLitigationHold', 'IsRoomOrEquipment', 'IsGuest', 'IsSharedMailbox')) {
             $idle.ContainsKey($k) | Should -BeFalse -Because "idleMbx only takes the activity away; $k belongs to the traits beside it"
         }
+    }
+    It 'gives every forwarding shape that must book a measured inbound row, and each kind of mail evidence a seat (audit finding 29)' {
+        $trait = { param($shape) $last = @{}; foreach ($name in @($script:grid.Shapes[$shape])) { foreach ($k in $script:grid.Traits[$name].Keys) { $last[$k] = $script:grid.Traits[$name][$k] } }; $last }
+        $inbound = @($script:grid.Shapes.Keys | Where-Object { $_ -like '*Inbound' })
+        $inbound.Count | Should -Be 12
+        foreach ($shape in $inbound) {
+            $facts = & $trait $shape
+            ($facts.Email.'Send Count', $facts.Email.'Receive Count', $facts.Email.'Read Count') | Should -Be @(0, 7, 0) -Because $shape
+            ($facts.EmailSend, $facts.EmailReceive, $facts.EmailRead, $facts.EmailTotal) | Should -Be @(0, 7, 0, 7) -Because "$shape : the counters follow the row"
+            $twin = & $trait ($shape -replace 'Inbound$', '')
+            $twin.Email.'Send Count' | Should -BeGreaterThan 0 -Because "the twin of $shape sends mail"
+            $twin.Email.'Send Count' | Should -Be $twin.EmailSend
+        }
+        (& $trait 'exForwardOneSend').Email.'Send Count' | Should -Be 1
+        (& $trait 'exForwardDormantOneRead').Email.'Read Count' | Should -Be 1
+        (& $trait 'exForwardMissingRead').Email.ContainsKey('Read Count') | Should -BeFalse
+        (& $trait 'exForwardBlankSendTeamsWeb').Email.'Send Count' | Should -BeExactly ''
+        (& $trait 'exForwardNoRowTeamsWeb').Email | Should -BeNullOrEmpty
+        foreach ($shape in 'exForwardBlankSendTeamsWeb', 'exForwardNoRowTeamsWeb', 'exForwardZeroTeamsWeb') { (& $trait $shape).TeamsUsesWeb | Should -BeTrue -Because "$shape : or 050 takes the seat before 275" }
     }
     It 'states the grid''s size in its header comment, so the CURRENT TOTAL line cannot go stale (2026-10-22)' {
         $headerText = [System.IO.File]::ReadAllText($script:gridPath)
@@ -989,7 +1008,7 @@ Describe 'SeatSweep.Grid.psd1 -- the default grid' {
             nonGuestNoActBigMbx = @('bigMbx'); nonGuestNoAct = @(); nonGuestOdSyncBigMbx = @('odSyncOnly', 'bigMbx'); nonGuestOdSync = @('odSyncOnly')
             nonGuestOdSyncStale = @('odSyncOnly', 'syncStaleSignIn')
             nonGuestF1Fit = @('f1Fit'); gNoMbx = @('guest', 'noMbx'); gMbx = @('guest'); exLegacy = @('exchangeRows', 'emailOnly', 'legacyPop')
-            exForwardEmailOnly = @('exchangeRows', 'emailOnly', 'b2bFwd'); exForwardDormant = @('exchangeRows', 'b2bFwd', 'dormant')
+            exForwardEmailOnly = @('exchangeRows', 'emailOnly', 'b2bFwd', 'fwdInbound'); exForwardDormant = @('exchangeRows', 'b2bFwd', 'dormant', 'fwdZero')
             nonGuestDormantHold = @('dormant', 'hold')
             nonGuestEmailEntitled = @('exchangeRows', 'emailOnlyEntitled')
             # the Power Apps review card (PR 4): the active member, and the controls beside the measured zero -- a shared mailbox, a disabled account and an active admin
@@ -1356,7 +1375,7 @@ Describe 'Seat sweep grid first-party-agent traits and shapes (2026-10-24, the C
         $want = [ordered]@{
             nonGuestNoActAlMsAgentC = @('alMsAgentC'); nonGuestNoActAlMsAgent = @('alMsAgent')
             gNoMbxAlMsAgentC = @('guest', 'noMbx', 'alMsAgentC'); gNoMbxAlMsAgent = @('guest', 'noMbx', 'alMsAgent')
-            exForwardDormantAlMsAgentC = @('exchangeRows', 'b2bFwd', 'dormant', 'alMsAgentC'); exForwardDormantAlMsAgent = @('exchangeRows', 'b2bFwd', 'dormant', 'alMsAgent')
+            exForwardDormantAlMsAgentC = @('exchangeRows', 'b2bFwd', 'dormant', 'fwdZero', 'alMsAgentC'); exForwardDormantAlMsAgent = @('exchangeRows', 'b2bFwd', 'dormant', 'fwdZero', 'alMsAgent')
             exLegacyAlMsAgentC = @('exchangeRows', 'emailOnly', 'legacyPop', 'alMsAgentC'); exLegacyAlMsAgent = @('exchangeRows', 'emailOnly', 'legacyPop', 'alMsAgent')
             nonGuestF1FitAlMsAgentC = @('f1Fit', 'alMsAgentC'); nonGuestF1FitAlMsAgent = @('f1Fit', 'alMsAgent')
             nonGuestEmailEntitledAlMsAgentC = @('exchangeRows', 'emailOnlyEntitled', 'alMsAgentC'); nonGuestEmailEntitledAlMsAgent = @('exchangeRows', 'emailOnlyEntitled', 'alMsAgent')
@@ -2748,7 +2767,7 @@ Describe 'Invoke-SeatSweep.ps1 -- on the current tree a Dynamics 365 licence or 
     # NOTHING ELSE moves; a tenant-level part number or the Customer Insights plan (tenant-level) is never claimed and moves nothing anywhere.
     BeforeAll {
         $script:twSweep = Join-Path $script:toolsDir 'Invoke-SeatSweep.ps1'
-        $script:twShapes = @('nonGuestNoAct', 'exForwardNoRowDlpClear', 'roomPlain', 'roomHold', 'gMbx', 'nonGuestDormant', 'nonGuestNever', 'disabledPlain',
+        $script:twShapes = @('nonGuestNoAct', 'exForwardInboundDlpClear', 'roomPlain', 'roomHold', 'gMbx', 'nonGuestDormant', 'nonGuestNever', 'disabledPlain',
                              'nonGuestSharedMbxBig', 'exLegacyHold')
         $script:twPairs = @(
             @{ With = 'SPE_E3+SHAREPOINTSTORAGE';                    Without = 'SPE_E3' }
@@ -2824,7 +2843,7 @@ Describe 'Invoke-SeatSweep.ps1 -- on the current tree a Dynamics 365 licence or 
         (ConvertTo-StableDecimal (Get-TwSeat 'disabledPlain' 'SPE_E3+DYN365_ENTERPRISE_SALES').rowSav) | Should -Be 1568.04d -Because '010 books the suite AND claims the licence of a disabled account: 476.04 + 91.00 x 12'
         (ConvertTo-StableDecimal (Get-TwSeat 'disabledPlain' 'SPE_E3+SHAREPOINTSTORAGE').rowSav) | Should -Be 476.04d -Because 'a tenant-level part number is never claimed'
         (ConvertTo-StableDecimal (Get-TwSeat 'disabledPlain' 'SPE_E3+DYN365_CUSTOMER_INSIGHTS_BASE').rowSav) | Should -Be 476.04d -Because 'the Customer Insights plan belongs to the tenant: counted in the spend, never claimed'
-        @((Get-TwSeat 'exForwardNoRowDlpClear' 'SPE_E3+DYN365_ENTERPRISE_SALES').recs | Where-Object { $_.tag -eq 'FORWARDING_MAILBOX' -and (ConvertTo-StableDecimal $_.savings) -gt 0 }).Count | Should -BeGreaterThan 0
+        @((Get-TwSeat 'exForwardInboundDlpClear' 'SPE_E3+DYN365_ENTERPRISE_SALES').recs | Where-Object { $_.tag -eq 'FORWARDING_MAILBOX' -and (ConvertTo-StableDecimal $_.savings) -gt 0 }).Count | Should -BeGreaterThan 0
     }
     It 'a Dynamics 365 licence ALONE costs nothing; it books nothing on a shape whose cards rest on activity, and books its own price where the account is dead on every channel' {
         foreach ($shape in $script:twShapes) {

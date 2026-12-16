@@ -229,6 +229,14 @@ BeforeAll {
         $Context.Mailbox = [PSCustomObject]@{ 'User Principal Name' = $Context.UPN; 'Storage Used (Byte)' = '1048576' }
     }
 
+    # Audit finding 29: 135 books its conversion only on an email report row with a measured 0 for sends and for reads. Received mail
+    # alone, the counters and the row in step. Opt-in, like the two facts beside it.
+    function script:Set-InboundMail {
+        param([Parameter(Mandatory)][UserContext]$Context, [int]$Received = 7, [int]$Read = 0)
+        $Context.EmailSend = 0; $Context.EmailReceive = $Received; $Context.EmailTotal = $Received; $Context.EmailRead = $Read
+        $Context.Email = [PSCustomObject]@{ 'User Principal Name' = $Context.UPN; 'Send Count' = '0'; 'Receive Count' = "$Received"; 'Read Count' = "$Read" }
+    }
+
     function script:Set-CtxArchiveAbsence210 {
         param([Parameter(Mandatory)][UserContext]$Context)
         $Context.ArchiveSizeMB = $null
@@ -5192,6 +5200,7 @@ Describe 'Scenario evaluation -- 140-SecurityGap' {
         $ctx.IsSharedMailbox = $false; $ctx.IsRoomOrEquipment = $false
         $ctx.IsDormant = $true
         $ctx.DaysSinceSignIn = 200
+        Set-InboundMail $ctx 0
         $results = Invoke-Scenarios -Scenarios @($scenario135, $script:scenario140) -Context $ctx -TenantContext $script:tenant
         $fwdRec = $results | Where-Object { $_.Tag -eq 'FORWARDING_MAILBOX' }
         @($fwdRec).Count | Should -Be 1 -Because 'FORWARDING_MAILBOX must actually fire for this test to prove anything'
@@ -20290,6 +20299,7 @@ Describe 'Batch 4a -- 135-ForwardingMailbox litigation-hold guard (both branches
         $ctx.IsDormant = $true
         $ctx.DaysSinceSignIn = 200
         $ctx.IsLitigationHold = $true
+        Set-InboundMail $ctx 0
         $results = Invoke-Scenarios -Scenarios @($script:b4s135) -Context $ctx -TenantContext $script:b4Tenant
         $rec = $results | Where-Object { $_.Tag -eq 'FORWARDING_MAILBOX' }
         $rec | Should -Not -BeNullOrEmpty
@@ -20307,6 +20317,7 @@ Describe 'Batch 4a -- 135-ForwardingMailbox litigation-hold guard (both branches
         $ctx.IsDormant = $true
         $ctx.DaysSinceSignIn = 200
         $ctx.IsLitigationHold = $false
+        Set-InboundMail $ctx 0
         $results = Invoke-Scenarios -Scenarios @($script:b4s135) -Context $ctx -TenantContext $script:b4Tenant
         $rec = $results | Where-Object { $_.Tag -eq 'FORWARDING_MAILBOX' }
         $rec | Should -Not -BeNullOrEmpty
@@ -20326,6 +20337,7 @@ Describe 'Batch 4a -- 135-ForwardingMailbox litigation-hold guard (both branches
         # zero-workload path, not rely on New-BaseUserContext fixture defaults.
         $ctx.TeamsTotal = 0; $ctx.TeamsChatMsg = 0; $ctx.ODTotal = 0; $ctx.SPTotal = 0
         $ctx.IsLitigationHold = $true
+        Set-InboundMail $ctx 0
         $results = Invoke-Scenarios -Scenarios @($script:b4s135) -Context $ctx -TenantContext $script:b4Tenant
         $rec = $results | Where-Object { $_.Tag -eq 'FORWARDING_MAILBOX' }
         $rec | Should -Not -BeNullOrEmpty
@@ -20345,6 +20357,7 @@ Describe 'Batch 4a -- 135-ForwardingMailbox litigation-hold guard (both branches
         $ctx.EmailIntensity = 'Low'
         $ctx.DeliverAndForward = $false
         $ctx.IsLitigationHold = $false
+        Set-InboundMail $ctx 0
         $results = Invoke-Scenarios -Scenarios @($script:b4s135) -Context $ctx -TenantContext $script:b4Tenant
         $rec = $results | Where-Object { $_.Tag -eq 'FORWARDING_MAILBOX' }
         $rec | Should -Not -BeNullOrEmpty
@@ -25238,6 +25251,7 @@ Describe '135-ForwardingMailbox -- internal vs external forward target gate' {
         # Explicit zeros (RC1 hardening): the full-savings path requires zero other workloads.
         $ctx.TeamsTotal = 0; $ctx.TeamsChatMsg = 0; $ctx.ODTotal = 0; $ctx.SPTotal = 0
         $ctx.EmailTotal = 10; $ctx.LastSignIn = '2026-01-01'; $ctx.IsDormant = $false
+        Set-InboundMail $ctx 10
         $rec = (Invoke-Scenarios -Scenarios @($script:s135gate) -Context $ctx -TenantContext $script:gateTenant) | Where-Object { $_.Tag -eq 'FORWARDING_MAILBOX' }
         $rec | Should -Not -BeNullOrEmpty
         $rec.Savings | Should -Be 200
@@ -25297,7 +25311,7 @@ Describe '135-ForwardingMailbox -- the low-email card words the three states of 
             $ctx.TeamsTotal = 0; $ctx.TeamsChatMsg = 0; $ctx.ODTotal = 0; $ctx.SPTotal = 0
             $ctx.EmailTotal = $Total; $ctx.EmailReceive = $Total; $ctx.EmailSend = 0
             $ctx.LastSignIn = '2026-01-01'; $ctx.IsDormant = $false
-            if ($Row) { $ctx.Email = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN } }
+            if ($Row) { Set-InboundMail $ctx $Total }
             $ctx.MissingDataSources = [string[]]$Missing
             return $ctx
         }
@@ -25309,6 +25323,7 @@ Describe '135-ForwardingMailbox -- the low-email card words the three states of 
         }
         $script:mvLead = 'Mailbox forwards all mail to ext@partner.example (forward-only, no local delivery)'
         $script:mvAction = 'Converting to a free Mail Contact is an option.'
+        $script:mvHeld = 'No savings are counted for converting this mailbox. A free Mail Contact could handle forwarding alone. Review whether anyone or any application still needs the mailbox.'
     }
 
     It 'a positive total keeps the old words, byte for byte: <Total> -> "<Phrase>"' -ForEach @(
@@ -25321,8 +25336,8 @@ Describe '135-ForwardingMailbox -- the low-email card words the three states of 
         $rec.Savings | Should -Be 200
         $rec.Confidence | Should -Be 'Medium'
         $rec.Tier | Should -Be 2
-        # and the account's row being absent changes nothing once there is a count to print
-        (Get-Mv135Rec (New-Mv135Ctx -Total $Total -Missing @('EmailActivity'))).Text | Should -BeExactly $rec.Text
+        # A count beside an absent row is no count of this report: the row decides (audit finding 29).
+        (Get-Mv135Rec (New-Mv135Ctx -Total $Total -Missing @('EmailActivity'))).Text | Should -BeExactly "$script:mvLead, and the email activity report holds no row for the mailbox. $script:mvHeld"
     }
 
     It 'a MEASURED zero (the account has a row and it reads 0) says nothing was sent or received in the report period' {
@@ -25342,7 +25357,7 @@ Describe '135-ForwardingMailbox -- the low-email card words the three states of 
     ) {
         $ctx = if ($Row) { New-Mv135Ctx -Total 0 -Row -Missing $Missing } else { New-Mv135Ctx -Total 0 -Missing $Missing }
         $rec = Get-Mv135Rec $ctx
-        $rec.Text | Should -BeExactly "$script:mvLead, and the email activity report holds no row for the mailbox. $script:mvAction"
+        $rec.Text | Should -BeExactly "$script:mvLead, and the email activity report holds no row for the mailbox. $script:mvHeld"
         $rec.Text | Should -Not -BeLike '*low exchange activity*'
         $rec.Text | Should -Not -BeLike '*0 emails*'
         # The repo reads an absent row two ways (a user absent from a report that DID load is a
@@ -25351,9 +25366,9 @@ Describe '135-ForwardingMailbox -- the low-email card words the three states of 
         $rec.Text | Should -Not -BeLike '*no email was sent or received*' -Because 'that is the measured-zero reading'
         $rec.Text | Should -Not -BeLike '*could not be measured*' -Because 'that is the unmeasured reading'
         $rec.Text | Should -Not -BeLike '*mail volume*' -Because 'the card draws no conclusion about the volume'
-        # the wording is the only thing the state decides: the figure, tier and confidence are the measured-zero card's
-        $rec.Savings | Should -Be 200
-        $rec.Confidence | Should -Be 'Medium'
+        # Audit finding 29 (owner, 2026-12-15): the state decides the figure too. A conversion needs measured zeros.
+        $rec.Savings | Should -Be 0
+        $rec.Confidence | Should -Be 'Review'
         $rec.Tier | Should -Be 2
     }
 
@@ -26079,6 +26094,7 @@ Describe 'RC1 -- 135-ForwardingMailbox money-column consistency' {
         $ctx.EmailIntensity = 'Low'; $ctx.EmailTotal = 12
         $ctx.DeliverAndForward = $false
         $ctx.TeamsTotal = 0; $ctx.TeamsChatMsg = 0; $ctx.ODTotal = 0; $ctx.SPTotal = 0
+        Set-InboundMail $ctx 12
         $results = Invoke-Scenarios -Scenarios @($script:s135rc1) -Context $ctx -TenantContext $script:rc1Tenant135
         $results.Count | Should -Be 1
         $results[0].Savings | Should -Be 400
@@ -26124,6 +26140,7 @@ Describe 'RC1 -- 135-ForwardingMailbox money-column consistency' {
         $ctx.ForwardingTarget = 'partner@external.example'
         $ctx.IsDormant = $true
         $ctx.TeamsTotal = 19
+        Set-InboundMail $ctx 0
         $results = Invoke-Scenarios -Scenarios @($script:s135rc1) -Context $ctx -TenantContext $script:rc1Tenant135
         $results.Count | Should -Be 1
         $results[0].Savings | Should -Be 400
@@ -30949,6 +30966,7 @@ Describe 'Task C4 -- Annual-cost bullet dropped at user-total sites; per-SKU sit
             $ctx.AnnualCost = 96
             $ctx.IsDormant = $true
             $ctx.DaysSinceSignIn = 200
+            Set-InboundMail $ctx 0
             $results = Invoke-Scenarios -Scenarios @($script:c4s135) -Context $ctx -TenantContext $script:c4Tenant
             $rec = $results | Where-Object { $_.Tag -eq 'FORWARDING_MAILBOX' }
             $rec | Should -Not -BeNullOrEmpty
@@ -30967,6 +30985,7 @@ Describe 'Task C4 -- Annual-cost bullet dropped at user-total sites; per-SKU sit
             $ctx.EmailIntensity = 'Low'
             $ctx.DeliverAndForward = $false
             $ctx.TeamsTotal = 0; $ctx.ODTotal = 0; $ctx.SPTotal = 0
+            Set-InboundMail $ctx 0
             $results = Invoke-Scenarios -Scenarios @($script:c4s135) -Context $ctx -TenantContext $script:c4Tenant
             $rec = $results | Where-Object { $_.Tag -eq 'FORWARDING_MAILBOX' }
             $rec | Should -Not -BeNullOrEmpty
@@ -43882,6 +43901,7 @@ Describe 'BF-074 -- 135 dormant branch stops reclaiming a seat that organizes Te
             $ctx.LastSignIn = '2024-01-01'; $ctx.DaysSinceSignIn = 400
             $ctx.AnnualCost = 400
             $ctx.TeamsMeetingsOrganized = $MeetingsOrganized
+            Set-InboundMail $ctx 0
             return $ctx
         }
     }
@@ -45652,7 +45672,7 @@ Describe 'cubic PR #167 r1 -- evidence admitted at the gate is not discarded dow
                 $ctx.IsDormant = $true
                 $ctx.LastSignIn = '2024-01-01'; $ctx.DaysSinceSignIn = 400
                 $ctx.AnnualCost = 400
-                $ctx.EmailRead = $Reads
+                Set-InboundMail $ctx 0 -Read $Reads
                 $ctx.TeamsMeetingsOrganized = $Meetings
                 return $ctx
             }
@@ -45667,8 +45687,7 @@ Describe 'cubic PR #167 r1 -- evidence admitted at the gate is not discarded dow
             $rec | Should -Not -BeNullOrEmpty -Because 'the TAG must survive -- 256:57 and 140:46 defer on its presence'
             $rec.Savings | Should -Be 0
             $rec.Confidence | Should -Be 'Review'
-            $rec.Text | Should -Match '12 messages read in the mailbox'
-            $rec.Text | Should -Match 'mailbox read activity'
+            $rec.Text | Should -Match 'The email activity report recorded 12 read actions during the reporting period\.'
             $rec.Text | Should -Not -Match 'exists only to forward email'
         }
 
@@ -45696,10 +45715,10 @@ Describe 'cubic PR #167 r1 -- evidence admitted at the gate is not discarded dow
             $readsOnly.Text | Should -Not -Match 'Teams participation'
             $teamsOnly = @(@(Invoke-Scenarios -Scenarios @($script:c1s135) -Context (New-C1FwdCtx -Meetings 3) -TenantContext (Disable-TestPhonePlan (New-TestTenantContext))) |
                 Where-Object { $_.Tag -eq 'FORWARDING_MAILBOX' })[0]
-            $teamsOnly.Text | Should -Not -Match 'mailbox read activity'
+            $teamsOnly.Text | Should -Not -Match 'read action|email activity report'
             $both = @(@(Invoke-Scenarios -Scenarios @($script:c1s135) -Context (New-C1FwdCtx -Reads 12 -Meetings 3) -TenantContext (Disable-TestPhonePlan (New-TestTenantContext))) |
                 Where-Object { $_.Tag -eq 'FORWARDING_MAILBOX' })[0]
-            $both.Text | Should -Match 'Teams participation and mailbox read activity in the selected M365 reporting period'
+            $both.Text | Should -Match 'recorded 12 read actions during the reporting period\. This account also shows Teams participation in the selected M365 reporting period \(3 organized Teams meetings\)' -Because 'audit finding 29: the mail evidence is its own sentence, first'
         }
 
         It 'INTERNAL TARGET: the override keeps the internal-target clause and never offers the Mail Contact conversion' {
@@ -45824,6 +45843,7 @@ Describe 'cubic PR #167 r2 -- unmeasured axes are disclosed, human signals gate 
             $ctx.DeliverAndForward = $false
             $ctx.TeamsTotal = 0; $ctx.TeamsChatMsg = 0; $ctx.ODTotal = 0; $ctx.SPTotal = 0
             $ctx.TeamsMeetingsOrganized = 0
+            Set-InboundMail $ctx 12
             return $ctx
         }
     }
@@ -57092,7 +57112,7 @@ Describe 'Task S6 -- compliance + remainder compaction (110/232/255/256/265/271/
             $ctx.ForwardingTarget = 'someone@external-partner.com'; $ctx.ForwardingIsExternal = $true
             $ctx.IsDormant = $true
             $ctx.LastSignIn = '2024-01-01'; $ctx.DaysSinceSignIn = 400
-            $ctx.EmailRead = 12; $ctx.TeamsMeetingsOrganized = 3
+            Set-InboundMail $ctx 0 -Read 12; $ctx.TeamsMeetingsOrganized = 3
             $results = Invoke-Scenarios -Scenarios @($script:s6s135) -Context $ctx -TenantContext (Disable-TestPhonePlan (New-TestTenantContext))
             return $results | Where-Object { $_.Tag -eq 'FORWARDING_MAILBOX' } | Select-Object -First 1
         }
@@ -57695,7 +57715,7 @@ Describe 'Task S6 -- compliance + remainder compaction (110/232/255/256/265/271/
         It '135 FORWARDING_MAILBOX: the evidence and the booking consequence are separate sentences' {
             $rec = Get-S6Rec135InUse
             $rec | Should -Not -BeNullOrEmpty
-            $rec.Text | Should -Match 'Teams participation and mailbox read activity' `
+            $rec.Text | Should -Match 'recorded 12 read actions .*This account also shows Teams participation' `
                 -Because 'non-vacuity: BOTH evidence kinds must fire -- that is the shape that ran over'
             # The booking consequence now leads its own sentence rather than trailing a
             # 45-word evidence clause.
@@ -61783,6 +61803,11 @@ Describe 'Opposite Exchange routes PR 2 round 1 -- every later card stands down 
                     $ctx.IsDormant = $true; $ctx.LastSignIn = '2025-01-01'; $ctx.DaysSinceSignIn = 200
                 }
             }
+            # A forward that only receives: one that sends is held (audit finding 29, tests/ForwardingMailEvidence.Tests.ps1).
+            if ($Shape -like 'forward*') { Set-InboundMail $ctx }
+            # On the dormant arm that leaves no sign of a person, and 040's dormancy removal would take the seat before 130: Office on a
+            # phone keeps it out, and is no human use to 130 or 135.
+            if ($Shape -like 'forwardDormant*') { $ctx.UsesMobile = $true; $ctx.M365App = $true }
             return $ctx
         }
         function script:New-LrTenant {
@@ -75578,7 +75603,7 @@ Describe 'Same-seat sweep 2026-09-03 -- THE MATRIX GUARD: no removal claim co-fi
                 # chain Its) sees the LEGACY_SERVICE -> FORWARDING_MAILBOX pair and its condition.
                 'legacyPopFwd' {
                     $ctx.HasTeamsEntitlement = $false
-                    $ctx.EmailSend = 50; $ctx.EmailReceive = 100; $ctx.EmailTotal = 150; $ctx.HasAnyActivity = $true
+                    Set-InboundMail $ctx; $ctx.HasAnyActivity = $true
                     $ctx.EmailApp = [PSCustomObject]@{ 'POP3 App' = 'True' }; $ctx.EmailClientsStr = 'POP3'
                     $ctx.ForwardingTarget = 'ext@partner.example'; $ctx.ForwardingIsExternal = $true
                     $ctx.DeliverAndForward = $false; $ctx.EmailIntensity = 'Low'
@@ -75613,13 +75638,13 @@ Describe 'Same-seat sweep 2026-09-03 -- THE MATRIX GUARD: no removal claim co-fi
                 # twin of 'legacyPopFwd' puts 135's remainder beside 125's guest review as well.
                 'fwdMobile' {
                     $ctx.HasTeamsEntitlement = $false; $ctx.UsesMobile = $true; $ctx.M365App = $true
-                    $ctx.EmailSend = 20; $ctx.EmailReceive = 80; $ctx.EmailTotal = 100; $ctx.HasAnyActivity = $true
+                    Set-InboundMail $ctx; $ctx.HasAnyActivity = $true
                     $ctx.ForwardingTarget = 'ext@partner.example'; $ctx.ForwardingIsExternal = $true
                     $ctx.DeliverAndForward = $false; $ctx.EmailIntensity = 'Low'
                 }
                 'fwdWebOutlook' {
                     $ctx.HasTeamsEntitlement = $false; $ctx.UsesWeb = $true; $ctx.M365App = $true; $ctx.WebApps = @('Outlook')
-                    $ctx.EmailSend = 20; $ctx.EmailReceive = 80; $ctx.EmailTotal = 100; $ctx.HasAnyActivity = $true
+                    Set-InboundMail $ctx; $ctx.HasAnyActivity = $true
                     $ctx.ForwardingTarget = 'ext@partner.example'; $ctx.ForwardingIsExternal = $true
                     $ctx.DeliverAndForward = $false; $ctx.EmailIntensity = 'Low'
                 }
@@ -75628,7 +75653,7 @@ Describe 'Same-seat sweep 2026-09-03 -- THE MATRIX GUARD: no removal claim co-fi
                 # where a dormancy removal books the whole licence first and 135 nets to nothing.
                 'fwdEmailOnly' {
                     $ctx.HasTeamsEntitlement = $false
-                    $ctx.EmailSend = 50; $ctx.EmailReceive = 100; $ctx.EmailTotal = 150; $ctx.HasAnyActivity = $true
+                    Set-InboundMail $ctx; $ctx.HasAnyActivity = $true
                     $ctx.ForwardingTarget = 'ext@partner.example'; $ctx.ForwardingIsExternal = $true
                     $ctx.DeliverAndForward = $false; $ctx.EmailIntensity = 'Low'
                 }
@@ -75637,14 +75662,14 @@ Describe 'Same-seat sweep 2026-09-03 -- THE MATRIX GUARD: no removal claim co-fi
                 # conversion.
                 'fwdMacOnly' {
                     $ctx.HasTeamsEntitlement = $false
-                    $ctx.EmailSend = 50; $ctx.EmailReceive = 100; $ctx.EmailTotal = 150; $ctx.HasAnyActivity = $true
+                    Set-InboundMail $ctx; $ctx.HasAnyActivity = $true
                     $ctx.ForwardingTarget = 'ext@partner.example'; $ctx.ForwardingIsExternal = $true
                     $ctx.DeliverAndForward = $false; $ctx.EmailIntensity = 'Low'
                     $ctx.ActivatedPlatforms = 'Mac, iOS'
                 }
                 'fwdDormant' {
                     $ctx.HasTeamsEntitlement = $false
-                    $ctx.EmailSend = 50; $ctx.EmailReceive = 100; $ctx.EmailTotal = 150; $ctx.HasAnyActivity = $true
+                    Set-InboundMail $ctx; $ctx.HasAnyActivity = $true
                     $ctx.ForwardingTarget = 'ext@partner.example'; $ctx.ForwardingIsExternal = $true
                     $ctx.DeliverAndForward = $false; $ctx.EmailIntensity = 'Low'
                     $ctx.IsDormant = $true; $ctx.LastSignIn = '2025-01-01'; $ctx.DaysSinceSignIn = 200
@@ -75673,14 +75698,14 @@ Describe 'Same-seat sweep 2026-09-03 -- THE MATRIX GUARD: no removal claim co-fi
                 }
                 'fwdEmailOnlyHold' {
                     $ctx.HasTeamsEntitlement = $false
-                    $ctx.EmailSend = 50; $ctx.EmailReceive = 100; $ctx.EmailTotal = 150; $ctx.HasAnyActivity = $true
+                    Set-InboundMail $ctx; $ctx.HasAnyActivity = $true
                     $ctx.ForwardingTarget = 'ext@partner.example'; $ctx.ForwardingIsExternal = $true
                     $ctx.DeliverAndForward = $false; $ctx.EmailIntensity = 'Low'
                     $ctx.IsLitigationHold = $true
                 }
                 'fwdDormantHold' {
                     $ctx.HasTeamsEntitlement = $false
-                    $ctx.EmailSend = 50; $ctx.EmailReceive = 100; $ctx.EmailTotal = 150; $ctx.HasAnyActivity = $true
+                    Set-InboundMail $ctx; $ctx.HasAnyActivity = $true
                     $ctx.ForwardingTarget = 'ext@partner.example'; $ctx.ForwardingIsExternal = $true
                     $ctx.DeliverAndForward = $false; $ctx.EmailIntensity = 'Low'
                     $ctx.IsDormant = $true; $ctx.LastSignIn = '2025-01-01'; $ctx.DaysSinceSignIn = 200
@@ -75689,7 +75714,7 @@ Describe 'Same-seat sweep 2026-09-03 -- THE MATRIX GUARD: no removal claim co-fi
                 'guestLegacyPopFwd' {
                     $ctx.IsGuest = $true; $ctx.UserType = 'Guest'; $ctx.IsGuestWithLicense = $true
                     $ctx.HasTeamsEntitlement = $false
-                    $ctx.EmailSend = 50; $ctx.EmailReceive = 100; $ctx.EmailTotal = 150; $ctx.HasAnyActivity = $true
+                    Set-InboundMail $ctx; $ctx.HasAnyActivity = $true
                     $ctx.EmailApp = [PSCustomObject]@{ 'POP3 App' = 'True' }; $ctx.EmailClientsStr = 'POP3'
                     $ctx.ForwardingTarget = 'ext@partner.example'; $ctx.ForwardingIsExternal = $true
                     $ctx.DeliverAndForward = $false; $ctx.EmailIntensity = 'Low'

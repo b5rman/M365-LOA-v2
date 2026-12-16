@@ -501,7 +501,7 @@ function Get-LoaTierDisplayTable {
         (& $def 2 'Power BI PPU Activity Review' 'Power BI PPU Right-Sizing (unused, or no Premium Per User workspace used)' 'Power BI PPU right-sizing (unused / no PPU work)' @('PBI_PPU_SHELFWARE', 'PBI_PPU_TO_PRO'))
         (& $def 2 'Power BI Review' 'Power BI PPU Standalone to Add-On (Pro from suite)' 'PBI PPU Standalone -> Add-On (Pro from suite)' @('PBI_OVERLAP'))
         (& $def 2 'Admin Review' 'Admin Review (admin account on paid productivity SKU)' 'Admin review (admin on paid productivity SKU)' @('ADMIN_REVIEW'))
-        (& $def 2 'Forwarding Mailbox' 'Forwarding Mailbox (forward-only or low-activity forwarding)' 'Forwarding mailbox' @('FORWARDING_MAILBOX'))
+        (& $def 2 'Forwarding Mailbox' 'Forwarding Mailbox (mailbox forwarding, low mail or no recent sign-in)' 'Forwarding mailbox' @('FORWARDING_MAILBOX'))
         (& $def 2 'Non-Human Add-On' 'Non-Human Add-On (Copilot/Visio/PBI/Project on shared/room)' 'Non-human add-on (Copilot/Visio/PBI/Project)' @('NON_HUMAN_ADDON'))
         (& $def 2 'Stale Sign-In' 'Stale Sign-In (workload activity but no recent sign-in)' 'Stale Sign-In (workload activity, no recent SI)' @('STALE_SIGNIN'))
         # 100's cards are all Tier 2: the reclaim card (the whole Copilot licence) and the watchlist card, which books 0
@@ -1712,7 +1712,7 @@ function Build-ExecutiveSummary {
     & $addRow "Risk" "Dormant Admin Accounts" (& $catCount "Dormant Admin Review") "" ""
     & $addRow "Risk" "Automation Accounts" (& $catCount "Automation Account") "" ""
     & $addRow "Risk" "Legacy Service Accounts" (& $tagCount @('LEGACY_SERVICE')) "" ""
-    & $addRow "Risk" "Forwarding-Only Mailbox (replace with Mail Contact)" (& $tagCount @('FORWARDING_MAILBOX')) "" ""
+    & $addRow "Risk" "Mailbox Forwarding Review" (& $tagCount @('FORWARDING_MAILBOX')) "" ""
     & $addRow "Risk" "Mailbox Storage Warning" (& $tagCount @('MAILBOX_STORAGE')) "" ""
     & $addRow "Risk" "Archive Storage Warning" (& $tagCount @('ARCHIVE_STORAGE')) "" ""
     & $addRow "Risk" "OneDrive Storage Warning" (& $tagCount @('ONEDRIVE_STORAGE')) "" ""
@@ -2114,8 +2114,7 @@ function Export-OptimizationSummaryText {
     $redundantArchive    = & $tagCount @('REDUNDANT_ARCHIVE')
     $intuneShelfware     = & $tagCount @('INTUNE_SHELFWARE')
     $mdmMamWaste         = 0  # no dedicated scenario yet in v0.8
-    $forwardingWaste     = & $tagCount @('FORWARDING_MAILBOX')
-    $forwardingReview    = 0   # forward-only vs low-activity split was text-based, not tagged
+    $forwardingReview    = & $tagCount @('FORWARDING_MAILBOX')   # every card of the tag, the ones that book nothing included
     # The paid / free-SKU-only split of the 'Disabled Account' primaries (2026-10-01). It
     # used to be hard-coded (free 0, paid = all), so a tenant whose disabled accounts all held
     # free SKUs only read "license cost is wasted" for every one of them. A row is
@@ -2717,8 +2716,7 @@ function Export-OptimizationSummaryText {
     [void]$sb.AppendLine("  Over-licensed archive        : $overLicensedArchive <- Exchange Online Archiving add-on unused (small mailbox, no archive)")
     [void]$sb.AppendLine("  Intune shelfware (0 devices) : $intuneShelfware <- Intune/EMS entitlement but zero enrolled devices in Intune")
     [void]$sb.AppendLine("  MDM/MAM waste (web-only)     : $mdmMamWaste <- Intune/EMS entitlement on web-only users (no devices to manage)")
-    [void]$sb.AppendLine("  Forwarding mailbox waste      : $forwardingWaste <- paid license only used for mail forwarding; consider whether a Mail Contact or transport rule may suffice")
-    [void]$sb.AppendLine("  Forwarding mailbox review     : $forwardingReview <- active user with forward-only config and low exchange activity")
+    [void]$sb.AppendLine("  Mailbox forwarding review     : $forwardingReview <- mailbox that forwards its mail, with low mail activity or no recent sign-in; check whether it is still needed")
     [void]$sb.AppendLine("")
 
     # ── ACCOUNT & ROLE FLAGS ──
@@ -3110,10 +3108,10 @@ function Export-OptimizationSummaryText {
     [void]$sb.AppendLine("    deleting the user account while the hold is active converts it to a free")
     [void]$sb.AppendLine("    Inactive Mailbox that retains all content for eDiscovery.")
     [void]$sb.AppendLine("    Disabled accounts with only free SKUs (EUR 0 cost) are flagged for hygiene, not waste.")
-    [void]$sb.AppendLine("  - Forwarding Mailbox Waste: mailboxes with auto-forwarding configured (ForwardingAddress")
-    [void]$sb.AppendLine("    or ForwardingSmtpAddress) where the user is dormant or has no activity. These mailboxes")
-    [void]$sb.AppendLine("    exist only to relay mail and can be replaced by a free Mail Contact, shared mailbox,")
-    [void]$sb.AppendLine("    or Exchange transport rule -- eliminating the license cost entirely.")
+    [void]$sb.AppendLine("  - Mailbox Forwarding Review: mailboxes with auto-forwarding configured (ForwardingAddress")
+    [void]$sb.AppendLine("    or ForwardingSmtpAddress) with low mail activity or no recent sign-in. Check whether the")
+    [void]$sb.AppendLine("    mailbox is still needed. A saving is counted only where the email activity report shows")
+    [void]$sb.AppendLine("    nothing sent and nothing read; savings on the account may come from another assessment.")
     [void]$sb.AppendLine("  - Business 300-Seat Limit: Business-family SKUs (Business Basic/Standard/Premium)")
     [void]$sb.AppendLine("    share a contractual 300-seat limit, counted on seats PROVISIONED rather than")
     [void]$sb.AppendLine("    assigned -- suspended and trial seats occupy it too. Purchasing is checked per")

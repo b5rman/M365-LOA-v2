@@ -124,8 +124,8 @@ BeforeDiscovery {
         @{ Name = '040 DORMANT (a dormant sign-in)';                    Via = 'DORMANT';            Hold = $false; Route = @{ Traits = @('dormant', 'alZeroMeasured') } }
         @{ Name = '040 DORMANT that waits on a litigation hold';        Via = 'DORMANT';            Hold = $true;  Route = @{ Traits = @('dormant', 'hold', 'alZeroMeasured') } }
         @{ Name = '050 NO_ACTIVITY (no activity at all)';               Via = 'NO_ACTIVITY';        Hold = $false; Route = @{ Traits = @('alZeroMeasured') } }
-        @{ Name = '135 FORWARDING_MAILBOX (the forward-only conversion)'; Via = 'FORWARDING_MAILBOX'; Hold = $false; Route = @{ Traits = @('exchangeRows', 'emailOnly', 'mac', 'b2bFwd', 'alZeroMeasured') } }
-        @{ Name = '135 FORWARDING_MAILBOX that waits on a litigation hold'; Via = 'FORWARDING_MAILBOX'; Hold = $true; Route = @{ Traits = @('exchangeRows', 'emailOnly', 'b2bFwd', 'hold', 'alZeroMeasured') } }
+        @{ Name = '135 FORWARDING_MAILBOX (the forward-only conversion)'; Via = 'FORWARDING_MAILBOX'; Hold = $false; Route = @{ Traits = @('exchangeRows', 'emailOnly', 'mac', 'b2bFwd', 'fwdInbound', 'alZeroMeasured') } }
+        @{ Name = '135 FORWARDING_MAILBOX that waits on a litigation hold'; Via = 'FORWARDING_MAILBOX'; Hold = $true; Route = @{ Traits = @('exchangeRows', 'emailOnly', 'b2bFwd', 'hold', 'fwdInbound', 'alZeroMeasured') } }
         @{ Name = '130 LEGACY_SERVICE (the legacy-protocol replacement)'; Via = 'LEGACY_SERVICE';   Hold = $false; Route = @{ Traits = @('exchangeRows', 'emailOnly', 'legacyPop', 'alZeroMeasured') } }
     )
 }
@@ -670,7 +670,7 @@ Describe 'Power Apps review card (283) -- the stand-downs through the real produ
     It 'CONTROL: the same licences on an active member (no route) get the card through the engine, and an internal forward (135 books nothing) or no legacy protocol (130 books nothing) keep it too' {
         $active = Invoke-PaAll -Seat (New-PaSeat)
         @(Get-PaRecs $active.Recs 'POWER_APPS_REVIEW').Count | Should -Be 1
-        $forward = Invoke-PaAll -Seat (New-PaSeat -Traits @('exchangeRows', 'emailOnly', 'mac', 'b2bFwd', 'alZeroMeasured') -Override $script:paInternalForward)
+        $forward = Invoke-PaAll -Seat (New-PaSeat -Traits @('exchangeRows', 'emailOnly', 'mac', 'b2bFwd', 'fwdInbound', 'alZeroMeasured') -Override $script:paInternalForward)
         @(Get-PaBooked $forward.Recs 'FORWARDING_MAILBOX').Count | Should -Be 0 -Because 'an internal forward is no route'
         @(Get-PaRecs $forward.Recs 'FORWARDING_MAILBOX').Count | Should -BeGreaterThan 0 -Because 'non-vacuity: 135 still fired its Savings-0 card on the control'
         @(Get-PaRecs $forward.Recs 'POWER_APPS_REVIEW').Count | Should -Be 1
@@ -683,11 +683,11 @@ Describe 'Power Apps review card (283) -- the stand-downs through the real produ
         $cardOnly = @($script:paDef[0])
         $routes = @($script:paScenarios | Where-Object { $_.Tag -in @('FORWARDING_MAILBOX', 'LEGACY_SERVICE') })
         $routes.Count | Should -Be 2
-        $seat = New-PaSeat -Traits @('exchangeRows', 'emailOnly', 'mac', 'b2bFwd', 'alZeroMeasured')
+        $seat = New-PaSeat -Traits @('exchangeRows', 'emailOnly', 'mac', 'b2bFwd', 'fwdInbound', 'alZeroMeasured')
         $early = Invoke-PaAll -Seat $seat -Scenarios ($cardOnly + $routes)
         @(Get-PaBooked $early.Recs 'FORWARDING_MAILBOX').Count | Should -BeGreaterThan 0
         @(Get-PaRecs $early.Recs 'POWER_APPS_REVIEW').Count | Should -Be 1 -Because 'ahead of 135 the card sees no route: the very hazard a card numbered 102 would have'
-        $late = Invoke-PaAll -Seat (New-PaSeat -Traits @('exchangeRows', 'emailOnly', 'mac', 'b2bFwd', 'alZeroMeasured')) -Scenarios ($routes + $cardOnly)
+        $late = Invoke-PaAll -Seat (New-PaSeat -Traits @('exchangeRows', 'emailOnly', 'mac', 'b2bFwd', 'fwdInbound', 'alZeroMeasured')) -Scenarios ($routes + $cardOnly)
         @(Get-PaBooked $late.Recs 'FORWARDING_MAILBOX').Count | Should -BeGreaterThan 0
         @(Get-PaRecs $late.Recs 'POWER_APPS_REVIEW').Count | Should -Be 0 -Because 'behind 135, as the engine runs it, the card stands down'
     }

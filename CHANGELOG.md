@@ -6,6 +6,32 @@ Newest first. Every entry records what changed for the assessments a customer se
 Pester test count the change was gated on. The current release is summarised in
 [README.md](README.md#version); everything else lives here.
 
+### Unreleased -- A forwarding mailbox's license saving is held unless the email activity report shows zero sends and zero reads
+
+- The amounts below are EUR per year, retail excluding VAT, on synthetic data. No new permission and no new data is collected.
+
+- The forwarding mailbox assessment (135) proposes a free Mail Contact for a mailbox that forwards its mail to an external address, and counts the account's whole license cost as a saving. A Mail Contact takes the mailbox away. Before, it did not look at sent mail, and for an account that still signs in it did not look at read mail either.
+
+- Now it counts that saving only where the email activity report shows zero sends and zero reads for the period. One send or one read holds it, and so does a missing report row, a missing column, or a send or read count that is blank or not a whole number. Received mail does not hold it.
+
+- Held means: the card stays, at Review, Tier 2, EUR 0, and says what was recorded or what is missing. Where sends were recorded, it also says that the count does not identify who or what sent the mail.
+
+- Every 135 card that does not propose the conversion is left out of the remediation package "Replace forward-only mailboxes". That now includes accounts with Teams or other app use and forwards to an internal address, which were listed there at EUR 0 before.
+
+- The standalone Exchange assessment (275) proposes to remove the license of a mailbox that forwards only where the report shows zero sends, zero receives and zero reads. Without that, it would have counted the held saving again as "zero email activity" on a missing count.
+
+- The usage observation (280) and the Exchange Kiosk assessment (205) quote no mail count on a forwarding mailbox whose send or receive count the report does not give.
+
+- The summary says "Mailbox Forwarding Review", and the dashboard describes the tile as a review, instead of "waste" and "replace with Mail Contact". The text summary has one forwarding line instead of two.
+
+- Examples: Exchange Online Plan 1 with 3 sent, 7 received, 65 read was EUR 42.00, now EUR 21.24 (the move to Exchange Kiosk) where the email app report and the absence of an archive were read. Microsoft 365 E3 with the same mail was EUR 476.04, now EUR 38.88 (the edition without Teams). Exchange Online Plan 1 with 7 received and nothing sent or read: EUR 42.00, unchanged.
+
+- No account's total rises in the synthetic cases.
+
+- Not settled: Microsoft does not document whether a forwarded message counts as a send in this report. If it does, a mailbox that only forwards reads Review at EUR 0.
+
+- **Verified.** Tests: the test suite in CI on this change, 20,315 passed, 0 failed, 2 skipped of 20,317 across 115 containers (the run before it: 20,227 across 114). The analyzer check passed. The seat sweep against 05c07b1 over 557,700 synthetic cases passed: 24,524 differ, 18,400 rows lower (-3,827,650.08 EUR across the synthetic cases), none higher, no new license over-claim.
+
 ### Unreleased -- Changes that would end a user's telephone service are held back for review
 
 - The amounts below are EUR per year, retail excluding VAT, on synthetic data. No new permission and no new data is collected.
@@ -56,7 +82,9 @@ Pester test count the change was gated on. The current release is summarised in
 
 - A calling plan on a suite without Phone System and without a recorded call is assessed as before.
 
-- **Verified.** Tests: the test suite in CI on this change, 20,225 passed, 0 failed, 2 skipped of 20,227 across 114 containers (the run before it: 20,004 across 113). The analyzer check passed. The seat sweep against 8a1dde3 over 533,500 synthetic cases passed: 41,910 differ, 7,518 rows lower (-2,962,535.28 EUR across the synthetic cases) and 672 rows higher (+204,445.44 EUR). All 672 hold Office 365 E3 or Microsoft 365 E3 with Teams Phone: the Teams swap is held there and the move to Office 365 E1, which includes Teams, is booked instead. The sweep does not run the remediation plan, so tests/TeamsPhoneDependency.Tests.ps1 (222 tests) covers that. Not tried against a live tenant.
+- **Verified, the first assessments.** Tests: the test suite in CI on this change, 20,225 passed, 0 failed, 2 skipped of 20,227 across 114 containers (the run before it: 20,004 across 113). The analyzer check passed. The seat sweep against 8a1dde3 over 533,500 synthetic cases passed: 41,910 differ, 7,518 rows lower (-2,962,535.28 EUR across the synthetic cases) and 672 rows higher (+204,445.44 EUR). All 672 hold Office 365 E3 or Microsoft 365 E3 with Teams Phone: the Teams swap is held there and the move to Office 365 E1, which includes Teams, is booked instead. The sweep does not run the remediation plan, so tests/TeamsPhoneDependency.Tests.ps1 (222 tests) covers that. Not tried against a live tenant.
+
+- **Verified, the remaining assessments.** Tests: the test suite in CI on this part, before the forwarding change (the entry above) was merged in, 20,537 passed, 0 failed, 2 skipped of 20,539 across 114 containers (the run before it: 20,227 across 114). The analyzer check passed. The seat sweep against 05c07b1 over 546,244 synthetic cases passed: 56,944 differ; 25,124 rows lower (-13,085,003.52 EUR across the synthetic cases) and 328 rows higher (+19,899.36 EUR). On each of the 328, a card is held or withdrawn over the telephone service, and a later card then counts a change that leaves the account a license with Phone System. 144 are shared mailboxes with Microsoft 365 E5 with calling minutes and a duplicate license or add-on. 116 are Microsoft 365 E3 (no Teams) with Teams Phone, where the move to Office 365 E1 (no Teams) is counted instead of a frontline license. 64 are guests with Teams Shared Devices and Exchange Online Plan 1. 4 are accounts with recorded calls and an unused add-on or duplicate. The sweep does not run the remediation plan; tests/TeamsPhoneDependency.Tests.ps1 (549 tests) covers that. Not tried against a live tenant.
 
 ### v0.9.241 -- The Office E3 to E1 downgrade is booked only when stored OneDrive data is shown to fit; a licensed account without the license right to keep its mailbox or OneDrive data gets a warning; changes that would take away an account's only Exchange data loss prevention right are held back for review; the background-sync card counts SharePoint shares and page visits as activity, and two cards stand down beside a duplicate-license removal; the two premium DLP reviews say when a policy runs in simulation mode; the F3 to F1 downgrade is held where the mailbox may still be needed
 

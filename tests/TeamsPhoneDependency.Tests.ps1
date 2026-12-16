@@ -84,7 +84,8 @@ BeforeAll {
             HighPrivRoles = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
             LkpLicAssignment = @{}; SkuIdToPartNumber = @{}; GroupNameCache = @{}; SubscribedSkus = @()
         }
-        $mail = if ($Forward) { @(2, 0, 0) } elseif ($Quiet) { @(0, 0, 0) } else { @(40, 300, 200) }
+        # A forward that only receives: one that sends is held on that (audit finding 29).
+        $mail = if ($Forward) { @(0, 2, 0) } elseif ($Quiet) { @(0, 0, 0) } else { @(40, 300, 200) }
         $lookups = @{
             ActiveUser = @{ $upn = [pscustomobject]@{ 'User Principal Name' = $upn; 'Is Deleted' = 'False' } }
             Email = @{ $upn = [pscustomobject]@{ 'Send Count' = $mail[0]; 'Receive Count' = $mail[1]; 'Read Count' = $mail[2] } }
@@ -547,6 +548,27 @@ Describe 'Each card asks the gate on every arm (audit finding 32)' {
         Assert-TpHeld $card @('SPE_E5')
         $card.Text | Should -Match 'forwards all mail to x@fabrikam\.example'
         if (-not $Internal) { $card.Text | Should -Match 'that conversion is not proposed while this is open\.' }
+    }
+
+    # Audit finding 29 holds the conversion on the mail, finding 32 on the telephone service: one card, both reasons, the telephone sentence once.
+    It '135 states both reasons on a <Arm> card where the mailbox is in use (<Name>) and the telephone question is open, log <Log>' -ForEach @(
+        foreach ($arm in 'low-mail', 'dormant', 'internal') {
+            foreach ($log in 'pstn', 'none') {
+                @{ Arm = $arm; Log = $log; Name = 'one send'; Send = '1'; Read = '0'; Says = 'recorded 1 send action during the reporting period\.' }
+                @{ Arm = $arm; Log = $log; Name = 'one read'; Send = '0'; Read = '1'; Says = 'recorded 1 read action during the reporting period\.' }
+                @{ Arm = $arm; Log = $log; Name = 'no send count'; Send = ''; Read = '0'; Says = 'gives no valid send count for this mailbox\.' }
+            }
+        }
+    ) {
+        $seat = New-TpSeat -Skus 'SPE_E5' -Log $Log -Forward -Internal:($Arm -eq 'internal')
+        $seat.Ctx.Email.'Send Count' = $Send; $seat.Ctx.Email.'Read Count' = $Read
+        if ($Arm -eq 'dormant') { $seat.Ctx.IsDormant = $true; $seat.Ctx.DaysSinceSignIn = 200 }
+        $card = (Invoke-TpCard -Number '135' -Seat $seat)[0]
+        Assert-TpHeld $card @('SPE_E5')
+        $card.Text | Should -Match $Says
+        [regex]::Matches($card.Text, 'Verify the telephone service of this account first\.').Count | Should -Be 1
+        $card.Text | Should -Not -Match 'could handle forwarding alone|is an option' -Because 'a conversion the telephone service holds is not offered'
+        if ($Arm -ne 'internal') { $card.Text | Should -Match 'that conversion is not proposed while this is open\.' }
     }
 
     It '(control) 130 and 135 book as before on an account without a voice license' {

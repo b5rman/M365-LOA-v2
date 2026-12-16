@@ -107,7 +107,7 @@ BeforeAll {
     function script:Get-HwSiteCards {
         param([string]$Site, [string]$Marker, [switch]$Archive, [hashtable]$More = @{})
         $row = [PSCustomObject]@{ 'User Principal Name' = $script:hwUpn }
-        $forward = @{ ForwardingTarget = 'ext@partner.example'; ForwardingIsExternal = $true; DeliverAndForward = $false; IsDormant = $true; LastSignIn = '2025-01-01'; DaysSinceSignIn = 200; EmailIntensity = 'Low'; EmailTotal = 150; EmailReceive = 150; Email = $row }
+        $forward = @{ ForwardingTarget = 'ext@partner.example'; ForwardingIsExternal = $true; DeliverAndForward = $false; IsDormant = $true; LastSignIn = '2025-01-01'; DaysSinceSignIn = 200; EmailIntensity = 'Low'; EmailTotal = 150; EmailReceive = 150; Email = [PSCustomObject]@{ 'User Principal Name' = $script:hwUpn; 'Send Count' = '0'; 'Receive Count' = '150'; 'Read Count' = '0' } }
         $room = @{ IsRoomOrEquipment = $true; MailboxType = 'RoomMailbox'; LastSignIn = ''; DaysSinceSignIn = '' }
         $skus = @('SPE_E3')
         $set = @{}
