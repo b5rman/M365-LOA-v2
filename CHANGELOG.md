@@ -6,6 +6,24 @@ Newest first. Every entry records what changed for the assessments a customer se
 Pester test count the change was gated on. The current release is summarised in
 [README.md](README.md#version); everything else lives here.
 
+### Unreleased -- Six assessments say what they could not check instead of reading it as a zero
+
+- All six assessments book EUR 0, before and after. No saving changes. No new permission is needed and no new data is collected.
+
+- Never activated (271). Before, the trade-offs for mailbox size, archive, Conditional Access and Defender for Office 365 disappeared from the card when their data was not collected. Now one sentence names the trade-offs that were not checked for this account. Where Exchange Online data was not read but the mailbox usage report shows an archive, the archive trade-off is listed. Where only part of the Defender for Office 365 policies was read, the number of policies reads "at least N".
+
+- SharePoint underutilization (245). The card still stays away from users of the desktop Office apps. Before, without the Microsoft 365 Apps usage report, it appeared for them too, without a word. Now it still appears, and it says that desktop use could not be checked.
+
+- Intune shelfware (225), for the part that says a user with enrolled devices uses Microsoft 365 apps on the web only. Before, it could appear with only one of the two reports it rests on (Microsoft 365 Apps usage and Teams device usage). Now it appears only when both reports were read.
+
+- Device-managed account (028). Before, without the Intune device inventory the card said nothing about devices. Now it says enrollment could not be checked and asks you to verify that a device is enrolled and in service.
+
+- Copilot Studio (100). Before, the card said "no sign-in activity detected" when the sign-in data was not available, and also for an account with a recorded non-interactive sign-in or workload activity. Now it says the sign-in data was not available, or names what was recorded. Both cases are at Review.
+
+- Unlicensed data (155), for accounts with mailbox data. Before, without the mailbox type, the card read as if the mailbox belonged to a person. Now it says the type was not established and that the mailbox may be a shared, room or equipment mailbox. Up to 50 GB those need no license, and the 30-day deletion and the conversion to a shared mailbox would then not apply. Above 50 GB they need a license too.
+
+- When all data was collected, the cards read as before, except the Copilot Studio case with a non-interactive sign-in or workload activity.
+
 ### Unreleased -- Recent Copilot use keeps a person's licenses
 
 - Amounts are in EUR per year, retail excluding VAT. The checks used synthetic data. No new permission is needed and no new data is collected.
