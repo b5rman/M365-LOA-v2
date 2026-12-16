@@ -504,8 +504,9 @@ function Get-UsageBaseTier {
     }
     # Audit finding 31: no move down to a Frontline plan fits recent Copilot use, so the next plan up is the candidate. Whether that one
     # fits is asked of the target itself (Build-TargetLicenseModel), as on the cards: 080 is held there, and 255 or 145 may still book.
-    # Build-TargetLicenseModel leaves an account alone whose usage reads as no cheaper plan than the one held.
-    $copilotLift = $copilot.InUse -and $tier -in 'F1', 'F3'
+    # Only a step down is judged: a plan of the same rank or above (Exchange Online alone ranks below F1) is no move of this view.
+    # Build-TargetLicenseModel also leaves an account alone whose Frontline plan costs no less than the plan held.
+    $copilotLift = $copilot.InUse -and $tier -in 'F1', 'F3' -and $script:TlTierRank.ContainsKey($CurrentTier) -and $script:TlTierRank[$tier] -lt $script:TlTierRank[$CurrentTier]
     $copilotFrom = if ($copilotLift) { $tier } else { '' }
     if ($copilotLift) { $tier = if ($family -eq 'Business') { 'BusinessBasic' } else { 'E1' } }
 
@@ -533,7 +534,7 @@ function Get-UsageBaseTier {
     if ($tgtRank -ge $curRank) { $tier = $CurrentTier }
 
     # Usage reads as a Frontline plan, and the plan after it is no smaller than the one held, or lacks what a Cloud PC needs (the
-    # F3 floor above says nothing of E1): the row stays on its plan for review and is not called validated. The view has no E3 step, so it
+    # F3 floor above says nothing of E1): the row stays on its plan for review (unless the Frontline plan costs no less, see there) and is not called validated. The view has no E3 step, so it
     # shows nothing where card 080 moves a Cloud PC user from E5 to E3.
     $copilotStay = $copilotLift -and ($tier -eq $CurrentTier -or @($fl.Codes) -contains 'VDI_OR_CLOUD_PC')
 
@@ -1366,8 +1367,8 @@ function Build-TargetLicenseModel {
     # card says so (Helpers' Set-LoaCopilotUseHold writes the sentence), or the same rule as the cards finds that this target lacks what
     # the use needs. An export without the 'Copilot Plan Evidence' column has the sentence alone.
     # A target known to cost as much as the plan held or more (the edition with Teams for a person who uses Teams; Office 365 F3 without
-    # Teams for an Office 365 E1 without Teams) is no downgrade, so none is withheld. An unpriced target is still asked.
-    $isDowngrade = { param($Target) -not ($Target.Priced -and [decimal]$Target.ListMonthlyEUR -ge [decimal]$cur.MonthlyEUR) }
+    # Teams for an Office 365 E1 without Teams) is no downgrade, so none is withheld. Where either price is missing the question is still asked.
+    $isDowngrade = { param($Target) -not ($Target.Priced -and [decimal]$cur.MonthlyEUR -gt 0 -and [decimal]$Target.ListMonthlyEUR -ge [decimal]$cur.MonthlyEUR) }
     $cheaper = & $isDowngrade $tgt
     if ($usage.CopilotStay -and $usage.Tier -eq $cur.Tier) {
         $usage.CopilotStay = & $isDowngrade (Resolve-TargetBaseSku -Tier $usage.CopilotFrom -Teams $usage.Teams -Family $family -CurrentCanonical $cur.Canonical -SkuData $SkuData)

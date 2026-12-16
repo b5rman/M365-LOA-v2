@@ -945,8 +945,11 @@ Describe 'Finding 31 plan changes: the right-sizing view, from the CSV row' {
     }
     It 'a <Sku> user whose usage reads as no smaller plan is left as without Copilot use' -ForEach @(
         @{ Sku = 'SPE_F1'; Size = 10; Tier = 'F3'; Dearer = $false }, @{ Sku = 'M365_F1'; Size = 10; Tier = 'F1'; Dearer = $false }
-        # Without Teams, Office 365 F3 costs more than Office 365 E1.
+        # Exchange Online alone has no plan below it in this view, although Microsoft 365 F1 costs less.
+        @{ Sku = 'EXCHANGESTANDARD'; Size = 1; Tier = 'ExoOnly'; Dearer = $false; Mail = 0 }
+        # Without Teams, Office 365 F3 costs more than Office 365 E1 and Business Basic.
         @{ Sku = 'Office_365_E1_(no_Teams)'; Size = 10; Tier = 'F3'; Dearer = $true; Chats = 0 }
+        @{ Sku = 'Microsoft_365_Business_Basic_EEA_(no_Teams)'; Size = 10; Tier = 'F3'; Dearer = $true; Chats = 0 }
         # The edition without Teams, for a person who uses Teams: the view looks at the dearer edition with Teams.
         @{ Sku = 'Microsoft_365_F3_EEA_(no_Teams)'; Size = 10; Tier = 'F3'; Dearer = $true }, @{ Sku = 'Office_365_E1_(no_Teams)'; Size = 3000; Tier = 'E1'; Dearer = $true }
         @{ Sku = 'Microsoft_365_Business_Basic_EEA_(no_Teams)'; Size = 3000; Tier = 'BusinessBasic'; Dearer = $true }
@@ -960,6 +963,7 @@ Describe 'Finding 31 plan changes: the right-sizing view, from the CSV row' {
             $run.Csv.'Assigned Licenses' = "$Sku; Microsoft_365_Copilot"
             $run.Csv.'Teams: Team Chat' = if ($null -ne $Chats) { "$Chats" } else { '20' }
             $run.Csv.'Mailbox Size (MB)' = "$Size"
+            if ($null -ne $Mail) { foreach ($cell in 'Exchange: Sent', 'Exchange: Received', 'Exchange: Read') { $run.Csv.$cell = "$Mail" } }
             $run.Csv.'Uses Desktop Apps' | Should -BeExactly 'False'
             return $run
         }
