@@ -55,7 +55,10 @@
     The per-file seconds. Defaults to tools/LoaSuite.Timings.psd1 next to this script. A file that is
     missing or unreadable only costs balance: every file is then estimated from its size, with a warning.
 .PARAMETER TimeoutSeconds
-    How long one shard may run before it is stopped and the run fails (default 1500).
+    How long one shard may run before it is stopped and the run fails (default 2700, 45 minutes). The slowest
+    shard takes 8 to 10 minutes on a quiet machine, but two suites and a seat sweep can share this one: on
+    2026-12-16 the former limit of 1500 stopped four runs in which no test had failed. The job's
+    timeout-minutes in .github/workflows/pester.yml must stay above it (tests/LoaSuite.Tests.ps1).
 .PARAMETER PesterVersion
     The Pester every shard runs, as a release version of three numbers (default 5.7.1). It must be
     installed; nothing is installed for you. Each shard imports exactly that version in a fresh
@@ -94,7 +97,7 @@ param(
     [string]$Path = (Join-Path (Split-Path -Parent $PSScriptRoot) 'tests'),
     [string]$OutputDirectory = (Join-Path (Split-Path -Parent $PSScriptRoot) 'output/test-shards'),
     [string]$TimingsPath = (Join-Path $PSScriptRoot 'LoaSuite.Timings.psd1'),
-    [ValidateRange(1, [int]::MaxValue)][int]$TimeoutSeconds = 1500,
+    [ValidateRange(1, [int]::MaxValue)][int]$TimeoutSeconds = 2700,
     [string]$PesterVersion = '5.7.1',
     [string[]]$PinnedModule = @(),
     [string]$WorkerPath = (Join-Path $PSScriptRoot 'LoaSuite.Worker.ps1'),

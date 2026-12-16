@@ -55,10 +55,12 @@ jobs:
     # sweep and a test run never wait for each other.
     runs-on: [self-hosted, Windows, X64, loa-test]
     # The suite takes about 7.5 minutes in one process (459 s in CI run 37985601025) and runs
-    # here as three parallel shards; the cap leaves room for the installs (on a machine without the
+    # here as three parallel shards, each stopped after 45 minutes (-TimeoutSeconds in
+    # tools/Invoke-LoaSuite.ps1). The cap stays 15 minutes above that, so the suite runner can still
+    # name the shard it stopped; that leaves room for the installs (on a machine without the
     # cached PowerShell 7.7.0, its download and check, about 110 MB) and stops a hang from holding a
     # runner for the 360-minute default.
-    timeout-minutes: 40
+    timeout-minutes: 60
     steps:
       # Full history: tests/RemediationEngine.Tests.ps1's byte-identity gates read the immutable
       # base commit 3d8c8a6 through `git show`, which a shallow clone does not carry (their
@@ -226,7 +228,7 @@ jobs:
       # has already loaded. Installing only what is missing means a warm machine installs
       # nothing and holds the lock for seconds, and a version that is installed is never
       # written again. Waiting more than 10 minutes for the lock fails the step (this job's
-      # cap is 40). A holder that is killed leaves the lock abandoned; the next job takes it.
+      # cap is 60). A holder that is killed leaves the lock abandoned; the next job takes it.
       #
       # Each install retries: the PowerShell Gallery is intermittently unreachable
       # ("Unable to resolve package source 'https://www.powershellgallery.com/api/v2'"),
