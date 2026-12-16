@@ -983,7 +983,10 @@ Describe 'Finding 31 plan changes: the right-sizing view, from the CSV row' {
         $row.Assessment = ''; $row.'Telephone Activity Evidence' = "No calls recorded $([char]0x2014) complete"
         $plans = 'SPE_E5', 'SPE_E3', 'Microsoft_365_E3_(no_Teams)', 'ENTERPRISEPACK', 'STANDARDPACK', 'Office_365_E1_(no_Teams)', 'SPB', 'O365_BUSINESS_PREMIUM', 'O365_BUSINESS_ESSENTIALS',
             'Microsoft_365_Business_Basic_EEA_(no_Teams)', 'SPE_F1', 'Microsoft_365_F3_EEA_(no_Teams)', 'DESKLESSPACK', 'Office_365_F3_EEA_(no_Teams)', 'M365_F1', 'EXCHANGESTANDARD'
-        $checked = 0; $withheld = 0; $shown = 0
+        $checked = 0; $withheld = 0; $shown = 0; $kept = 0
+        $states = @{}, @{ 'Litigation Hold' = 'True' }, @{ 'Archive Status' = 'Active'; 'Has Archive Mailbox' = 'Yes' }, @{ 'Missing Data Sources' = 'EmailActivity' }
+        $blank = @{ 'Litigation Hold' = 'False'; 'Archive Status' = 'None'; 'Has Archive Mailbox' = 'No'; 'Missing Data Sources' = '' }
+        foreach ($state in $states) { foreach ($cell in $blank.Keys) { $row.$cell = if ($state.ContainsKey($cell)) { $state[$cell] } else { $blank[$cell] } }
         foreach ($plan in $plans) { foreach ($cloudPc in '', 'CPC_E_2C_8GB_128GB') { foreach ($chats in '0', '20') { foreach ($size in '1', '3000') { foreach ($mail in '0', '80') {
             $row.'Assigned Licenses' = @($plan, $cloudPc, 'Microsoft_365_Copilot' | Where-Object { $_ }) -join '; '
             $row.'Teams: Team Chat' = $chats; $row.'Mailbox Size (MB)' = $size
@@ -994,7 +997,8 @@ Describe 'Finding 31 plan changes: the right-sizing view, from the CSV row' {
             foreach ($text in 'Recent use: Word', 'Recent use: Excel', 'Recent use: Teams', 'Recent use: Word; Not readable: Excel') {
                 $row.'Copilot Plan Evidence' = $text
                 $used = Build-TargetLicenseModel -UserRow $row -SkuData $script:cueSku -PlanContext @{ Family = $family }
-                $label = "$($row.'Assigned Licenses') teams=$chats size=$size mail=$mail, $text"
+                $label = "$($row.'Assigned Licenses') $($state.Keys -join '+') teams=$chats size=$size mail=$mail, $text"
+                if ($open.Blocked) { $kept++; if ($used.Evidence -ne $open.Evidence -or $used.DeltaBaseAnnualEUR -ne 0) { throw "another reason keeps the plan, and the row does not give it: $label" } }
                 $checked++
                 if (@($used.BlockCodes) -contains 'RECENT_COPILOT_USE') { $withheld++; if ($open.DeltaBaseAnnualEUR -le 0) { throw "withheld without a downgrade: $label" } }
                 if ($used.DeltaBaseAnnualEUR -gt 0 -and $used.TargetTier -ne $used.CurrentTier) {
@@ -1002,8 +1006,9 @@ Describe 'Finding 31 plan changes: the right-sizing view, from the CSV row' {
                     if ((Get-LoaCopilotPlanGate -Evidence (ConvertFrom-LoaCopilotPlanEvidence -Text $text) -ClientApps 'Word' -TargetSku $used.TargetBaseSku).Blocked) { throw "$($used.TargetBaseSku) shown against the rule: $label" }
                 }
             }
-        } } } } }
-        $checked | Should -Be 1024
+        } } } } } }
+        $checked | Should -Be 4096
+        $kept | Should -BeGreaterThan 500 -Because 'holds, archives and missing data are in the set'
         $withheld | Should -BeGreaterThan 100
         $shown | Should -BeGreaterThan 50
     }

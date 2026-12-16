@@ -1342,6 +1342,10 @@ function Build-TargetLicenseModel {
     # -CurrentBaseSku feeds Task 13b's A2 entitlement floor (Get-TeamsDependentAddonNote -ReplacedSku)
     # and the unmeasured-Teams keep-current read; omitting it silently disables both.
     $usage = Get-UsageBaseTier -UserRow $UserRow -CurrentTier $cur.Tier -SkuData $SkuData -CurrentBaseSku $cur.BaseSku
+    # Audit finding 31: the same row read as if no recent Copilot use were recorded. Where a hold, an archive or missing data already keeps
+    # the plan there, that reason stands, and Copilot use is not named as what keeps it.
+    $plain = Get-UsageBaseTier -UserRow $UserRow -CurrentTier $cur.Tier -SkuData $SkuData -CurrentBaseSku $cur.BaseSku -IgnoreCopilot
+    if ($plain.Blocked) { $usage = $plain }
     $row.RetainedAddOns = $retained
     # Accuracy fold (E2): carry the machine-stable codes + floor onto the row for EVERY branch below,
     # because a DISCLOSURE-only code fires on rows that are not blocked at all (A6/A3/A4). BlockCodes
@@ -1368,11 +1372,10 @@ function Build-TargetLicenseModel {
     # missing the question is still asked.
     $takesAway = { param($Reading) $Reading.Tier -ne $cur.Tier -or ($Reading.Teams -eq 'NoTeams' -and $cur.Teams -ne 'NoTeams') }
     $costsLess = { param($Target) -not ($Target.Priced -and [decimal]$cur.MonthlyEUR -gt 0 -and [decimal]$Target.ListMonthlyEUR -ge [decimal]$cur.MonthlyEUR) }
-    # Copilot use keeps the plan only where the same account without that use would have been shown a cheaper one.
+    # On the plan held, Copilot use withholds something only where the row without that use gives a cheaper plan.
     if ($usage.CopilotStay -and $usage.Tier -eq $cur.Tier) {
-        $plain = Get-UsageBaseTier -UserRow $UserRow -CurrentTier $cur.Tier -SkuData $SkuData -CurrentBaseSku $cur.BaseSku -IgnoreCopilot
         $plainTarget = Resolve-TargetBaseSku -Tier $plain.Tier -Teams $plain.Teams -Family $family -CurrentCanonical $cur.Canonical -SkuData $SkuData
-        $usage.CopilotStay = (& $takesAway $plain) -and (& $costsLess $plainTarget)
+        $usage.CopilotStay = $plainTarget.TargetSku -ne $cur.BaseSku -and (& $takesAway $plain) -and (& $costsLess $plainTarget)
     }
     $copilotHeld = $usage.CopilotStay -or (Get-RowField $UserRow 'Assessment') -match 'This card proposes no license change until that use is reviewed\.'
     if (-not $copilotHeld -and (& $takesAway $usage) -and (& $costsLess $tgt) -and $tgt.TargetSku -ne $cur.BaseSku) {
