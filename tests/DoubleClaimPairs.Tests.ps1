@@ -184,53 +184,55 @@ AfterAll {
 
 Describe 'P1 -- 085 stands down beside a booked whole-account shared-mailbox route (020, 025) -- 2026-11-23' {
     BeforeAll {
+        # No seat here holds Teams Phone any more: 020 and 025 are held beside that license (finding 32), so nothing would be booked to stand down
+        # beside. The consolidation 085 would claim is the Defender and Purview Suites on Microsoft 365 E3 (no Teams) instead.
         # The two seats of the brief, past 50 GB so 020 sends them to its retain branch (Savings 0) and 025 books the switch to Exchange Online Plan 2.
         $script:dcpP1 = @{
-            GuestE3   = @{ Skus = @('MCOEV', 'ENTERPRISEPACK', 'POWER_BI_PRO'); UserType = 'Guest'; MailboxMb = 61440; Ca = $true }
-            MemberM3  = @{ Skus = @('MCOEV', 'TEAMS1', 'Microsoft_365_E3_(no_Teams)', 'IDENTITY_THREAT_PROTECTION'); MailboxMb = 61440 }
+            GuestE3   = @{ Skus = @('Microsoft_365_E3_(no_Teams)', 'IDENTITY_THREAT_PROTECTION', 'INFORMATION_PROTECTION_COMPLIANCE'); UserType = 'Guest'; MailboxMb = 61440; Ca = $true }
+            MemberM3  = @{ Skus = @('Microsoft_365_E3_(no_Teams)', 'IDENTITY_THREAT_PROTECTION', 'INFORMATION_PROTECTION_COMPLIANCE'); MailboxMb = 61440 }
             # 020's netted Tier 2 card (a small mailbox in a Defender for Office 365 policy's scope: the licence replaced by a standalone Defender for Office 365 P1): it stamps no licences, so only a tag-level stand-down sees it.
-            Netted020 = @{ Skus = @('MCOEV', 'ENTERPRISEPACK', 'POWER_BI_PRO'); Mdo = $true }
+            Netted020 = @{ Skus = @('Microsoft_365_E3_(no_Teams)', 'IDENTITY_THREAT_PROTECTION', 'INFORMATION_PROTECTION_COMPLIANCE'); Mdo = $true }
             # 020's Tier 1 removal (a small mailbox, no policy): the row was already capped by the Tier 1 replace; the breakdown was not.
-            Removal020 = @{ Skus = @('MCOEV', 'ENTERPRISEPACK', 'POWER_BI_PRO') }
+            Removal020 = @{ Skus = @('Microsoft_365_E3_(no_Teams)', 'IDENTITY_THREAT_PROTECTION', 'INFORMATION_PROTECTION_COMPLIANCE') }
             # Controls: a held shared mailbox (020's hold key books 0, 025 returns before pricing) and a person.
             HeldControl = @{ Skus = @('Microsoft_365_E3_(no_Teams)', 'IDENTITY_THREAT_PROTECTION', 'INFORMATION_PROTECTION_COMPLIANCE'); Hold = $true }
             PersonControl = @{ Skus = @('ENTERPRISEPACK', 'MCOEV', 'POWER_BI_PRO'); Mailbox = 'UserMailbox'; Active = $true }
         }
     }
 
-    It 'a guest shared mailbox past 50 GB (Office 365 E3 + Teams Phone + Power BI Pro, Conditional Access in scope): 025 books 497.76 and 085 books nothing (was 556.44 on 580.56)' {
+    It 'a guest shared mailbox past 50 GB (Microsoft 365 E3 no Teams + Defender and Purview Suites, Conditional Access in scope): 025 books 686.76 - 82.80 - 76.92 = 527.04 and 085 books nothing (its own 47.76 would make it 574.80)' {
         $run = Get-DcpRun -Key 'p1/guestE3' -Spec $script:dcpP1.GuestE3
-        $run.Seat.Ctx.AnnualCost | Should -Be (580.56d)
-        Assert-DcpSaving -Rec (@(Get-DcpCards $run 'NON_HUMAN_PREMIUM')[0]) -Amount 497.76d -Where 'guest E3 60 GB'
+        $run.Seat.Ctx.AnnualCost | Should -Be (686.76d)
+        Assert-DcpSaving -Rec (@(Get-DcpCards $run 'NON_HUMAN_PREMIUM')[0]) -Amount 527.04d -Where 'guest E3 60 GB'
         @(Get-DcpCards $run 'SUITE_INVERSION').Count | Should -Be 0 -Because 'the whole-account switch to Plan 2 already prices the suite 085 would consolidate'
         @(Get-DcpCards $run 'E5_CONSOLIDATION').Count | Should -Be 0 -Because 'the card stands down whole, the zero arm included'
-        Assert-DcpRowMoney -Row $run.Row -Amount 497.76d -Where 'guest E3 60 GB'
+        Assert-DcpRowMoney -Row $run.Row -Amount 527.04d -Where 'guest E3 60 GB'
     }
 
-    It 'a member shared mailbox past 50 GB (Microsoft 365 E3 no Teams + Teams + Teams Phone + Defender Suite): 025 books 583.56 and 085 books nothing (was 610.92 on 666.36)' {
+    It 'a member shared mailbox past 50 GB (the same licenses, no policy in scope): 025 books 686.76 - 82.80 = 603.96 and 085 books nothing' {
         $run = Get-DcpRun -Key 'p1/memberM3' -Spec $script:dcpP1.MemberM3
-        $run.Seat.Ctx.AnnualCost | Should -Be (666.36d)
-        Assert-DcpSaving -Rec (@(Get-DcpCards $run 'NON_HUMAN_PREMIUM')[0]) -Amount 583.56d -Where 'member M365 E3 60 GB'
+        $run.Seat.Ctx.AnnualCost | Should -Be (686.76d)
+        Assert-DcpSaving -Rec (@(Get-DcpCards $run 'NON_HUMAN_PREMIUM')[0]) -Amount 603.96d -Where 'member M365 E3 60 GB'
         @(Get-DcpCards $run 'SUITE_INVERSION').Count | Should -Be 0
-        Assert-DcpRowMoney -Row $run.Row -Amount 583.56d -Where 'member M365 E3 60 GB'
+        Assert-DcpRowMoney -Row $run.Row -Amount 603.96d -Where 'member M365 E3 60 GB'
     }
 
-    It '020''s replacement with a standalone Defender for Office 365 P1 (in that policy''s scope) books 559.80 alone; the row was capped at the account cost 580.56 before' {
+    It '020''s replacement with a standalone Defender for Office 365 P1 (in that policy''s scope) books 686.76 - 20.76 = 666.00 alone' {
         $run = Get-DcpRun -Key 'p1/netted020' -Spec $script:dcpP1.Netted020
         $shared = @(Get-DcpCards $run 'SHARED_MAILBOX')[0]
-        Assert-DcpSaving -Rec $shared -Amount 559.80d -Where '020 netted'
+        Assert-DcpSaving -Rec $shared -Amount 666.00d -Where '020 netted'
         $shared.Tier | Should -Be 2 -Because 'this is the netted Tier 2 arm, whose card OutputWriter sums with the others'
         @(Get-DcpFlagged $shared).Count | Should -Be 0 -Because 'the netted arm stamps nothing, so only a tag-level stand-down sees it'
         @(Get-DcpCards $run 'SUITE_INVERSION').Count | Should -Be 0
-        Assert-DcpRowMoney -Row $run.Row -Amount 559.8d -Where '020 netted'
+        Assert-DcpRowMoney -Row $run.Row -Amount 666d -Where '020 netted'
     }
 
     It '020''s Tier 1 removal: the row stays the account cost and the Savings Breakdown no longer lists 085 beside it' {
         $run = Get-DcpRun -Key 'p1/removal020' -Spec $script:dcpP1.Removal020
         $shared = @(Get-DcpCards $run 'SHARED_MAILBOX')[0]
-        Assert-DcpSaving -Rec $shared -Amount 580.56d -Where '020 removal'
+        Assert-DcpSaving -Rec $shared -Amount 686.76d -Where '020 removal'
         $shared.Tier | Should -Be 1
-        Assert-DcpRowMoney -Row $run.Row -Amount 580.56d -Where '020 removal'
+        Assert-DcpRowMoney -Row $run.Row -Amount 686.76d -Where '020 removal'
         $bd = Get-DcpBreakdown -Row $run.Row
         @($bd.Keys) | Should -Be @('SHARED_MAILBOX') -Because "the breakdown reads '$($run.Row.'Savings Breakdown')'"
     }
@@ -406,16 +408,18 @@ Describe 'P3 -- 085''s consolidation and 105''s Teams Phone swap on one Teams Ph
         $packages[0].Steps | Should -BeExactly $script:dcpSuiteDef.Steps
     }
 
-    It 'the brief''s guest seat (Teams Phone + Entra ID P2 + E3 no Teams, Conditional Access): 105 books the 62.16 difference over 085''s 12.24, the row stays 125''s whole route 501.12, the proposal names the swap with the fallback sentence' {
+    It 'the brief''s guest seat (Teams Phone + Entra ID P2 + E3 no Teams, Conditional Access): 105 books the 62.16 difference over 085''s 12.24, 125 is held over the telephone service (finding 32), so the row is 74.40' {
         $run = Get-DcpRun -Key 'p3/guest' -Spec $script:dcpP3.Guest
         Assert-DcpSaving -Rec (@(Get-DcpCards $run 'SUITE_INVERSION')[0]) -Amount 12.24d -Where 'guest'
         Assert-DcpSaving -Rec (@(Get-DcpCards $run 'TEAMS_PHONE_RIGHTSIZE')[0]) -Amount 62.16d -Where 'guest'
-        Assert-DcpSaving -Rec (@(Get-DcpCards $run 'GUEST_REVIEW')[0]) -Amount 426.72d -Where 'guest (125 nets 12.24 + 62.16 = 74.40 where it netted 86.64)'
-        Assert-DcpRowMoney -Row $run.Row -Amount 501.12d -Where 'guest'
+        $guestCard = @(Get-DcpCards $run 'GUEST_REVIEW')[0]
+        Assert-DcpSaving -Rec $guestCard -Amount 0 -Where 'guest (held)'
+        $guestCard.Metadata['RemediationIneligible'] | Should -BeTrue
+        Assert-DcpRowMoney -Row $run.Row -Amount 74.40d -Where 'guest'
         $packages = @(Get-DcpPackages (Get-DcpPlan @($run.Row)))
         $packages.Count | Should -Be 1
         $packages[0].Action | Should -BeExactly $script:dcpSwapDef.Action
-        $packages[0].Steps | Should -BeExactly "$($script:dcpSwapDef.Steps); $($script:dcpFallback)" -Because 'the swap does not deliver the guest route''s part of the amount'
+        $packages[0].Steps | Should -BeExactly $script:dcpSwapDef.Steps -Because 'the held guest route adds no amount the swap would not deliver'
     }
 
     It '(control) 085 claims no Teams Phone licence (E3 no Teams + Teams Phone: its card books 0): 105 books its whole 74.40 with the text it always had, and the proposal is the plain swap' {

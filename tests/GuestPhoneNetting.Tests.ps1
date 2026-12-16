@@ -36,6 +36,12 @@ using module ..\modules\Classes.psm1
 # HOW THE SEATS ARE BUILT. Every seat goes through the real Build-UserContext over synthetic lookups: UserType makes IsGuest, the mailbox type makes IsSharedMailbox or IsRoomOrEquipment, the litigation-hold
 # lookup makes IsLitigationHold, the mailbox report row makes the size; AnnualCost and EffectiveSkuSet come from product code. PstnData on means the tenant holds an authoritative call log with zero calls.
 
+# FINDING 32 (owner decision 2026-12-15, the telephone service). 125 -- and 010, 020, 025 and 160 -- ask Get-LoaTeamsPhoneGate before they take every licence away: an account that holds a SEPARATE telephone licence
+# (MCOEV, Microsoft Teams Phone Standard) is HELD whatever the call logs say. A held card books 0 (Tier 2, Review, no FlaggedSkus, RemediationIneligible and TeamsPhoneBlockedSkus stamped) and quotes no route and
+# no figure. Nearly every seat of this file holds MCOEV, so the guest card books 0 on it and the row is what the earlier cards book (105's swap, 74.40, plus a calling plan's 20.76 where CALLING_PLAN_SHELFWARE books);
+# a card that stood down behind a booked removal (the P2 downgrade, the Defender duplicate, E5 voice) shows again. The Its that proved 125's NETTING on a Teams Phone claim now pin the hold (Assert-GpnHeld); the netting
+# arithmetic itself (remainder = route less the earlier claim) is proved on guests whose earlier claim is NOT a telephone licence, in the Describe 'The netting of 125 on an earlier claim that is not a telephone licence'.
+# An It marked 'finding 32' replaced a (control) that passed on master 84e9e2f: it no longer passes there.
 # The generated-Word Describe needs node and the docx package (optional dependencies: it self-skips without them, DocxBrand.Tests.ps1's idiom). File-level variables feed the -Skip switches at DISCOVERY.
 $script:gpnCanRender = [bool](Get-Command node -ErrorAction SilentlyContinue) -and (Test-Path -LiteralPath (Join-Path $PSScriptRoot '..\node_modules\docx'))
 
@@ -191,6 +197,24 @@ BeforeAll {
         $Rec | Should -Not -BeNullOrEmpty -Because "$Where : the card is there"
         $Rec.Savings | Should -BeOfType ([decimal])
         $Rec.Savings | Should -Be $Amount -Because "$Where : $($Rec.Tag) books $($Rec.Savings)"
+    }
+    # A HELD card (finding 32, owner decision 2026-12-15): the account holds a separate telephone licence, so the removal is not proposed. Savings 0 as a [decimal], Tier 2, Review, no FlaggedSkus (it claims no licence),
+    # RemediationIneligible true and TeamsPhoneBlockedSkus naming the licences it would have taken away, the owner's two sentences (025, 020 and 160 word the opening of the first their own way: -Opening), and no route, figure or reclaim wording.
+    function script:Assert-GpnHeld {
+        param($Rec, [string]$Where, [string[]]$Blocked, [string]$Opening = 'Removing or replacing the license is not proposed while this is open\.')
+        Assert-GpnSaving -Rec $Rec -Amount 0d -Where "$Where (held)"
+        $Rec.Tier | Should -BeOfType ([int])
+        $Rec.Tier | Should -Be 2
+        $Rec.Confidence | Should -BeExactly 'Review'
+        (Get-GpnFlagged $Rec) | Should -BeExactly '' -Because "$Where : a held card claims no licence"
+        $Rec.Metadata.ContainsKey('RemediationIneligible') | Should -BeTrue -Because "$Where : the held card is marked"
+        $Rec.Metadata['RemediationIneligible'] | Should -BeOfType ([bool])
+        $Rec.Metadata['RemediationIneligible'] | Should -Be $true
+        $Rec.Metadata.ContainsKey('TeamsPhoneBlockedSkus') | Should -BeTrue -Because "$Where : the held card names the licences it blocks"
+        foreach ($sku in $Blocked) { (@($Rec.Metadata['TeamsPhoneBlockedSkus']) -contains $sku) | Should -BeTrue -Because "$Where : the blocked set names $sku" }
+        $Rec.Text | Should -Match $Opening
+        $Rec.Text | Should -Match 'Verify the telephone service of this account first\.'
+        $Rec.Text | Should -Not -Match 'Potential savings|would free|already put forward|To maintain policy compliance' -Because "$Where : a held card quotes no route and no figure"
     }
     # The three sentences 125's increment card writes when the whole-account route wins and one earlier card is named: the route sentence (with the earlier card's own figure and the remainder), the
     # money sentence and the disclosure. Built from figures and names, never from the card.
@@ -426,68 +450,63 @@ Describe 'One Teams Phone licence funds one action -- the eight Rooms rows PR 41
         (Get-GpnFlagged $card) | Should -BeExactly 'MCOEV' -Because 'the licence the swap rests on, and no other: a stamp naming a licence the card does not touch is a false claim'
     }
 
-    It '125 books the REMAINDER of the whole-account route and says which card already put the rest forward: <Family> pstn=<Pstn> <Route> -- <Remainder> of <Honest> in total, beside a prior of 74.40' -ForEach @(
-        @{ Key = 'Enterprise/pstn=True/gSharedMbxBig/Microsoft_Teams_Rooms_Pro+EXCHANGESTANDARD+MCOEV'; Family = 'Enterprise'; Pstn = $true;  Route = 'big';  Honest = 480.00d; Remainder = 405.60d; Leg = 'Exchange Online Plan 2'; LegMonthly = 6.90d }
-        @{ Key = 'Enterprise/pstn=False/gSharedMbxBig/Microsoft_Teams_Rooms_Pro+EXCHANGESTANDARD+MCOEV'; Family = 'Enterprise'; Pstn = $false; Route = 'big';  Honest = 480.00d; Remainder = 405.60d; Leg = 'Exchange Online Plan 2'; LegMonthly = 6.90d }
-        @{ Key = 'Business/pstn=True/gSharedMbxBig/Microsoft_Teams_Rooms_Pro+EXCHANGESTANDARD+MCOEV'; Family = 'Business';   Pstn = $true;  Route = 'big';  Honest = 480.00d; Remainder = 405.60d; Leg = 'Exchange Online Plan 2'; LegMonthly = 6.90d }
-        @{ Key = 'Business/pstn=False/gSharedMbxBig/Microsoft_Teams_Rooms_Pro+EXCHANGESTANDARD+MCOEV'; Family = 'Business';   Pstn = $false; Route = 'big';  Honest = 480.00d; Remainder = 405.60d; Leg = 'Exchange Online Plan 2'; LegMonthly = 6.90d }
-        @{ Key = 'Enterprise/pstn=True/gSharedMbxHold/Microsoft_Teams_Rooms_Pro+EXCHANGESTANDARD+MCOEV'; Family = 'Enterprise'; Pstn = $true;  Route = 'hold'; Honest = 489.60d; Remainder = 415.20d; Leg = 'Exchange Online Plan 1 + Exchange Online Archiving'; LegMonthly = 6.10d }
-        @{ Key = 'Enterprise/pstn=False/gSharedMbxHold/Microsoft_Teams_Rooms_Pro+EXCHANGESTANDARD+MCOEV'; Family = 'Enterprise'; Pstn = $false; Route = 'hold'; Honest = 489.60d; Remainder = 415.20d; Leg = 'Exchange Online Plan 1 + Exchange Online Archiving'; LegMonthly = 6.10d }
-        @{ Key = 'Business/pstn=True/gSharedMbxHold/Microsoft_Teams_Rooms_Pro+EXCHANGESTANDARD+MCOEV'; Family = 'Business';   Pstn = $true;  Route = 'hold'; Honest = 489.60d; Remainder = 415.20d; Leg = 'Exchange Online Plan 1 + Exchange Online Archiving'; LegMonthly = 6.10d }
-        @{ Key = 'Business/pstn=False/gSharedMbxHold/Microsoft_Teams_Rooms_Pro+EXCHANGESTANDARD+MCOEV'; Family = 'Business';   Pstn = $false; Route = 'hold'; Honest = 489.60d; Remainder = 415.20d; Leg = 'Exchange Online Plan 1 + Exchange Online Archiving'; LegMonthly = 6.10d }
+    It '125 is HELD while the account holds a separate telephone licence: <Family> pstn=<Pstn> <Route> -- Savings 0, Review, no route and no figure, every licence of the account blocked, beside the swap (74.40) that keeps the telephone service' -ForEach @(
+        @{ Key = 'Enterprise/pstn=True/gSharedMbxBig/Microsoft_Teams_Rooms_Pro+EXCHANGESTANDARD+MCOEV'; Family = 'Enterprise'; Pstn = $true; Route = 'big' }
+        @{ Key = 'Enterprise/pstn=False/gSharedMbxBig/Microsoft_Teams_Rooms_Pro+EXCHANGESTANDARD+MCOEV'; Family = 'Enterprise'; Pstn = $false; Route = 'big' }
+        @{ Key = 'Business/pstn=True/gSharedMbxBig/Microsoft_Teams_Rooms_Pro+EXCHANGESTANDARD+MCOEV'; Family = 'Business'; Pstn = $true; Route = 'big' }
+        @{ Key = 'Business/pstn=False/gSharedMbxBig/Microsoft_Teams_Rooms_Pro+EXCHANGESTANDARD+MCOEV'; Family = 'Business'; Pstn = $false; Route = 'big' }
+        @{ Key = 'Enterprise/pstn=True/gSharedMbxHold/Microsoft_Teams_Rooms_Pro+EXCHANGESTANDARD+MCOEV'; Family = 'Enterprise'; Pstn = $true; Route = 'hold' }
+        @{ Key = 'Enterprise/pstn=False/gSharedMbxHold/Microsoft_Teams_Rooms_Pro+EXCHANGESTANDARD+MCOEV'; Family = 'Enterprise'; Pstn = $false; Route = 'hold' }
+        @{ Key = 'Business/pstn=True/gSharedMbxHold/Microsoft_Teams_Rooms_Pro+EXCHANGESTANDARD+MCOEV'; Family = 'Business'; Pstn = $true; Route = 'hold' }
+        @{ Key = 'Business/pstn=False/gSharedMbxHold/Microsoft_Teams_Rooms_Pro+EXCHANGESTANDARD+MCOEV'; Family = 'Business'; Pstn = $false; Route = 'hold' }
     ) {
         $run = Get-GpnRoomsRun -Family $Family -Pstn $Pstn -Route $Route
         $card = Get-GpnCard -Run $run -Tag 'GUEST_REVIEW'
-        Assert-GpnSaving -Rec $card -Amount $Remainder -Where "$Family pstn=$Pstn $Route"
-        $card.Tier | Should -Be 2 -Because 'a Tier-1 card at a partial figure would be re-inflated by the row builder'
-        $card.Confidence | Should -BeExactly 'Review'
-        $sentences = Get-GpnIncrementSentences -Honest $Honest -Prior 74.40d -Remainder $Remainder -Leg $Leg -LegMonthly $LegMonthly -Claimed $script:gpnPhoneName
-        $card.Text | Should -Match ([regex]::Escape($sentences.Route)) -Because "the route sentence, with the earlier card named: $($card.Text)"
-        $card.Text | Should -Match ([regex]::Escape($sentences.Money)) -Because 'the money sentence carries the remainder'
-        $card.Text | Should -Match ([regex]::Escape($sentences.Disclosure)) -Because 'the disclosure the same-seat matrix guard requires on every netted guest card'
-        $card.Text | Should -Not -Match 'To maintain policy compliance at lower cost' -Because 'the unclaimed swap wording is gone: the seat has a claim'
+        Assert-GpnHeld -Rec $card -Where "$Family pstn=$Pstn $Route" -Blocked @('Microsoft_Teams_Rooms_Pro', 'EXCHANGESTANDARD', 'MCOEV')
+        ((@($card.Metadata['TeamsPhoneBlockedSkus']) | Sort-Object) -join ',') | Should -BeExactly ((@($run.Seat.Ctx.SkuList) | Sort-Object) -join ',') -Because 'the gate names every licence the card would have removed: the whole account'
+        $card.Text | Should -Not -Match 'Removing every license on this account outright' -Because 'the held card quotes no route'
+        $card.Text | Should -Not -Match 'separate assessment of' -Because 'a held card nets nothing and names no earlier card'
     }
 
-    It 'the row is the whole route ONCE: <Family> pstn=<Pstn> <Route> -- <Honest>, the two cards add up to it, nothing is capped and nothing sits above the account cost' -ForEach @(
-        @{ Key = 'Enterprise/pstn=True/gSharedMbxBig/Microsoft_Teams_Rooms_Pro+EXCHANGESTANDARD+MCOEV'; Family = 'Enterprise'; Pstn = $true;  Route = 'big';  Honest = 480.00d; Breakdown = 'TEAMS_PHONE_RIGHTSIZE=74.40;GUEST_REVIEW=405.60' }
-        @{ Key = 'Enterprise/pstn=False/gSharedMbxBig/Microsoft_Teams_Rooms_Pro+EXCHANGESTANDARD+MCOEV'; Family = 'Enterprise'; Pstn = $false; Route = 'big';  Honest = 480.00d; Breakdown = 'TEAMS_PHONE_RIGHTSIZE=74.40;GUEST_REVIEW=405.60' }
-        @{ Key = 'Business/pstn=True/gSharedMbxBig/Microsoft_Teams_Rooms_Pro+EXCHANGESTANDARD+MCOEV'; Family = 'Business';   Pstn = $true;  Route = 'big';  Honest = 480.00d; Breakdown = 'TEAMS_PHONE_RIGHTSIZE=74.40;GUEST_REVIEW=405.60' }
-        @{ Key = 'Business/pstn=False/gSharedMbxBig/Microsoft_Teams_Rooms_Pro+EXCHANGESTANDARD+MCOEV'; Family = 'Business';   Pstn = $false; Route = 'big';  Honest = 480.00d; Breakdown = 'TEAMS_PHONE_RIGHTSIZE=74.40;GUEST_REVIEW=405.60' }
-        @{ Key = 'Enterprise/pstn=True/gSharedMbxHold/Microsoft_Teams_Rooms_Pro+EXCHANGESTANDARD+MCOEV'; Family = 'Enterprise'; Pstn = $true;  Route = 'hold'; Honest = 489.60d; Breakdown = 'TEAMS_PHONE_RIGHTSIZE=74.40;GUEST_REVIEW=415.20' }
-        @{ Key = 'Enterprise/pstn=False/gSharedMbxHold/Microsoft_Teams_Rooms_Pro+EXCHANGESTANDARD+MCOEV'; Family = 'Enterprise'; Pstn = $false; Route = 'hold'; Honest = 489.60d; Breakdown = 'TEAMS_PHONE_RIGHTSIZE=74.40;GUEST_REVIEW=415.20' }
-        @{ Key = 'Business/pstn=True/gSharedMbxHold/Microsoft_Teams_Rooms_Pro+EXCHANGESTANDARD+MCOEV'; Family = 'Business';   Pstn = $true;  Route = 'hold'; Honest = 489.60d; Breakdown = 'TEAMS_PHONE_RIGHTSIZE=74.40;GUEST_REVIEW=415.20' }
-        @{ Key = 'Business/pstn=False/gSharedMbxHold/Microsoft_Teams_Rooms_Pro+EXCHANGESTANDARD+MCOEV'; Family = 'Business';   Pstn = $false; Route = 'hold'; Honest = 489.60d; Breakdown = 'TEAMS_PHONE_RIGHTSIZE=74.40;GUEST_REVIEW=415.20' }
+    It 'the row is the swap ONCE: <Family> pstn=<Pstn> <Route> -- <Row>, the held guest card adds nothing, and nothing sits above the account cost' -ForEach @(
+        @{ Key = 'Enterprise/pstn=True/gSharedMbxBig/Microsoft_Teams_Rooms_Pro+EXCHANGESTANDARD+MCOEV'; Family = 'Enterprise'; Pstn = $true; Route = 'big'; Row = 74.40d; Breakdown = 'TEAMS_PHONE_RIGHTSIZE=74.40' }
+        @{ Key = 'Enterprise/pstn=False/gSharedMbxBig/Microsoft_Teams_Rooms_Pro+EXCHANGESTANDARD+MCOEV'; Family = 'Enterprise'; Pstn = $false; Route = 'big'; Row = 74.40d; Breakdown = 'TEAMS_PHONE_RIGHTSIZE=74.40' }
+        @{ Key = 'Business/pstn=True/gSharedMbxBig/Microsoft_Teams_Rooms_Pro+EXCHANGESTANDARD+MCOEV'; Family = 'Business'; Pstn = $true; Route = 'big'; Row = 74.40d; Breakdown = 'TEAMS_PHONE_RIGHTSIZE=74.40' }
+        @{ Key = 'Business/pstn=False/gSharedMbxBig/Microsoft_Teams_Rooms_Pro+EXCHANGESTANDARD+MCOEV'; Family = 'Business'; Pstn = $false; Route = 'big'; Row = 74.40d; Breakdown = 'TEAMS_PHONE_RIGHTSIZE=74.40' }
+        @{ Key = 'Enterprise/pstn=True/gSharedMbxHold/Microsoft_Teams_Rooms_Pro+EXCHANGESTANDARD+MCOEV'; Family = 'Enterprise'; Pstn = $true; Route = 'hold'; Row = 74.40d; Breakdown = 'TEAMS_PHONE_RIGHTSIZE=74.40' }
+        @{ Key = 'Enterprise/pstn=False/gSharedMbxHold/Microsoft_Teams_Rooms_Pro+EXCHANGESTANDARD+MCOEV'; Family = 'Enterprise'; Pstn = $false; Route = 'hold'; Row = 74.40d; Breakdown = 'TEAMS_PHONE_RIGHTSIZE=74.40' }
+        @{ Key = 'Business/pstn=True/gSharedMbxHold/Microsoft_Teams_Rooms_Pro+EXCHANGESTANDARD+MCOEV'; Family = 'Business'; Pstn = $true; Route = 'hold'; Row = 74.40d; Breakdown = 'TEAMS_PHONE_RIGHTSIZE=74.40' }
+        @{ Key = 'Business/pstn=False/gSharedMbxHold/Microsoft_Teams_Rooms_Pro+EXCHANGESTANDARD+MCOEV'; Family = 'Business'; Pstn = $false; Route = 'hold'; Row = 74.40d; Breakdown = 'TEAMS_PHONE_RIGHTSIZE=74.40' }
     ) {
         $run = Get-GpnRoomsRun -Family $Family -Pstn $Pstn -Route $Route
-        Assert-GpnRowMoney -Row $run.Row -Amount $Honest -Where "$Family pstn=$Pstn $Route"
+        Assert-GpnRowMoney -Row $run.Row -Amount $Row -Where "$Family pstn=$Pstn $Route"
         $run.Row.'Savings Breakdown' | Should -BeExactly $Breakdown
         $swap = Get-GpnCard -Run $run -Tag 'TEAMS_PHONE_RIGHTSIZE'
         $guest = Get-GpnCard -Run $run -Tag 'GUEST_REVIEW'
-        ([decimal]$swap.Savings + [decimal]$guest.Savings) | Should -Be $Honest -Because 'the two cards sum to the route: no euro is served twice'
+        Assert-GpnSaving -Rec $guest -Amount 0d -Where "$Family pstn=$Pstn $Route"
+        ([decimal]$swap.Savings + [decimal]$guest.Savings) | Should -Be $Row -Because 'the swap is the whole row: the held guest card adds no euro'
         $run.Row.$($script:gpnMoney) | Should -BeLessOrEqual $run.Seat.Ctx.AnnualCost
         $run.Row.'Assessment Category' | Should -BeExactly 'Shared Mailbox' -Because 'the primary category is unchanged: the seat keeps its shared-mailbox card on top'
     }
 
-    It 'the arithmetic of the cap, from the plan the guest route buys back: <Route> -- the account cost less the row is the mailbox plan 125 keeps (<LegAnnual>), so 105 never sits on top of a route that already counts MCOEV' -ForEach @(
-        @{ Route = 'big';  LegAnnual = 82.80d; LegSkus = @('EXCHANGEENTERPRISE') }
-        @{ Route = 'hold'; LegAnnual = 73.20d; LegSkus = @('EXCHANGESTANDARD', 'EXCHANGEARCHIVE_ADDON') }
+    It 'the arithmetic of the row on a held guest: <Route> -- the row is the swap alone, (8.70 - 2.50) x 12 = 74.40, so the account cost less the row is 488.40 and no guest route sits on top of the swap' -ForEach @(
+        @{ Route = 'big' }
+        @{ Route = 'hold' }
     ) {
         $run = Get-GpnRoomsRun -Family 'Enterprise' -Pstn $true -Route $Route
-        [decimal]$legMonthly = 0
-        foreach ($sku in $LegSkus) { $legMonthly += [decimal](Get-SkuMonthlyPrice $sku) }
-        [math]::Round($legMonthly * 12, 2) | Should -Be $LegAnnual -Because 'the leg is priced off the shipped list: Plan 2 = 6.90 a month; Plan 1 + the archiving add-on = 3.50 + 2.60'
+        [decimal]$swapAnnual = 12 * ([decimal](Get-SkuMonthlyPrice 'MCOEV') - [decimal](Get-SkuMonthlyPrice 'MCOCAP'))
+        $swapAnnual | Should -Be 74.40d -Because 'the swap is priced off the shipped list: Teams Phone 8.70 a month, Teams Shared Devices 2.50'
+        $run.Seat.Ctx.AnnualCost | Should -Be 562.80d
+        Assert-GpnRowMoney -Row $run.Row -Amount $swapAnnual -Where "Rooms Pro $Route"
         $remaining = [decimal]$run.Seat.Ctx.AnnualCost - [decimal]$run.Row.$($script:gpnMoney)
-        $remaining | Should -Be $LegAnnual -Because 'the guest route removes every licence and buys the plan back: the account cost less the row IS that plan'
-        # The same seat before the stamp summed 74.40 and the route's whole figure: 480.00 + 74.40 = 554.40 (under the cost, nothing capped) on the oversized mailbox and
-        # 489.60 + 74.40 = 564.00 on the hold path, 1.20 above the 562.80 account, where the row builder's cap at the account cost clipped it. The cap was never the defect:
-        # on both paths the route already counted MCOEV at its full 104.40, which is why the stamp, and not the cap, is the repair.
-        ([decimal]$run.Seat.Ctx.AnnualCost - $LegAnnual) | Should -Be ([decimal]$run.Row.$($script:gpnMoney))
+        $remaining | Should -Be 488.40d -Because 'what the account keeps when only the swap is carried out: the held guest route buys nothing back and no cap clips anything'
+        # Before finding 32 the guest route removed every licence and bought the mailbox plan back (the row left 82.80 on the oversized mailbox, 73.20 on the hold path). The route is held now: the row is the swap and nothing else.
     }
 }
 
 Describe 'One Teams Phone licence funds one action -- Microsoft 365 E3 with Teams Phone on a guest shared mailbox under litigation hold' {
 
-    It 'E3 + Teams Phone on hold: <Pstn> -- 105 books and stamps MCOEV, 125 books 432.84 of the route''s 507.24, the row is 507.24' -ForEach @(
+    It 'E3 + Teams Phone on hold: <Pstn> -- 105 books and stamps MCOEV, 125 is held, the row is the swap alone, 74.40' -ForEach @(
         @{ Pstn = $true }, @{ Pstn = $false }
     ) {
         $run = Get-GpnRun -Key "e3hold/$Pstn" -Spec @{ Skus = @('SPE_E3', 'MCOEV'); UserType = 'Guest'; Hold = $true; Pstn = $Pstn }
@@ -496,15 +515,12 @@ Describe 'One Teams Phone licence funds one action -- Microsoft 365 E3 with Team
         Assert-GpnSaving -Rec $swap -Amount 74.40d -Where "E3 hold pstn=$Pstn"
         (Get-GpnFlagged $swap) | Should -BeExactly 'MCOEV'
         $guest = Get-GpnCard -Run $run -Tag 'GUEST_REVIEW'
-        Assert-GpnSaving -Rec $guest -Amount 432.84d -Where "E3 hold pstn=$Pstn"
-        $sentences = Get-GpnIncrementSentences -Honest 507.24d -Prior 74.40d -Remainder 432.84d -Leg 'Exchange Online Plan 1 + Exchange Online Archiving' -LegMonthly 6.10d -Claimed $script:gpnPhoneName
-        $guest.Text | Should -Match ([regex]::Escape($sentences.Route))
-        $guest.Text | Should -Match ([regex]::Escape($sentences.Disclosure))
-        Assert-GpnRowMoney -Row $run.Row -Amount 507.24d -Where "E3 hold pstn=$Pstn"
-        $run.Row.'Savings Breakdown' | Should -BeExactly 'TEAMS_PHONE_RIGHTSIZE=74.40;GUEST_REVIEW=432.84'
+        Assert-GpnHeld -Rec $guest -Where "E3 hold pstn=$Pstn" -Blocked @('SPE_E3', 'MCOEV')
+        Assert-GpnRowMoney -Row $run.Row -Amount 74.40d -Where "E3 hold pstn=$Pstn"
+        $run.Row.'Savings Breakdown' | Should -BeExactly 'TEAMS_PHONE_RIGHTSIZE=74.40'
     }
 
-    It 'E3 + Teams Phone + the pay-as-you-go calling plan, PstnData on: the calling plan''s own 20.76 survives beside the swap -- an independently removable licence -- and 125 books 432.84 of 528.00' {
+    It 'E3 + Teams Phone + the pay-as-you-go calling plan, PstnData on: the calling plan''s own 20.76 survives beside the swap -- an independently removable licence -- 125 is held, and the row is 95.16 (74.40 + 20.76)' {
         $run = Get-GpnRun -Key 'e3holdpayg/True' -Spec @{ Skus = @('SPE_E3', 'MCOEV', $script:gpnPayg); UserType = 'Guest'; Hold = $true; Pstn = $true }
         $run.Seat.Ctx.AnnualCost | Should -Be 601.20d
         $swap = Get-GpnCard -Run $run -Tag 'TEAMS_PHONE_RIGHTSIZE'
@@ -513,36 +529,103 @@ Describe 'One Teams Phone licence funds one action -- Microsoft 365 E3 with Team
         Assert-GpnSaving -Rec $plan -Amount 20.76d -Where 'E3 hold payg pstn=True'
         (Get-GpnFlagged $plan) | Should -BeExactly $script:gpnPayg -Because 'the calling plan names its own licence; the swap names MCOEV: two cards, two licences, both survive'
         $guest = Get-GpnCard -Run $run -Tag 'GUEST_REVIEW'
-        Assert-GpnSaving -Rec $guest -Amount 432.84d -Where 'E3 hold payg pstn=True'
-        # The two earlier cards, in the order Get-PriorClaimedSkus gives (rec priority, then tag ordinally): 95.16 = 20.76 + 74.40 put forward, 528.00 the route.
-        $sentences = Get-GpnIncrementSentences -Honest 528.00d -Prior 95.16d -Remainder 432.84d -Leg 'Exchange Online Plan 1 + Exchange Online Archiving' -LegMonthly 6.10d -Claimed "$($script:gpnPaygName); $($script:gpnPhoneName)" -Plural $true
-        $guest.Text | Should -Match ([regex]::Escape($sentences.Route))
-        $guest.Text | Should -Match ([regex]::Escape($sentences.Disclosure))
-        Assert-GpnRowMoney -Row $run.Row -Amount 528.00d -Where 'E3 hold payg pstn=True'
-        $run.Row.'Savings Breakdown' | Should -BeExactly 'TEAMS_PHONE_RIGHTSIZE=74.40;CALLING_PLAN_SHELFWARE=20.76;GUEST_REVIEW=432.84'
-        ([decimal]$swap.Savings + [decimal]$plan.Savings + [decimal]$guest.Savings) | Should -Be 528.00d -Because '20.76 + 74.40 + 432.84 = the route once'
+        Assert-GpnHeld -Rec $guest -Where 'E3 hold payg pstn=True' -Blocked @('SPE_E3', 'MCOEV', $script:gpnPayg)
+        Assert-GpnRowMoney -Row $run.Row -Amount 95.16d -Where 'E3 hold payg pstn=True'
+        $run.Row.'Savings Breakdown' | Should -BeExactly 'TEAMS_PHONE_RIGHTSIZE=74.40;CALLING_PLAN_SHELFWARE=20.76'
+        ([decimal]$swap.Savings + [decimal]$plan.Savings + [decimal]$guest.Savings) | Should -Be 95.16d -Because '74.40 + 20.76 + 0 = the row: the held card adds nothing'
     }
 
-    It 'the same stack with PstnData off: the calling plan books nothing (its call log is unmeasured), so 125 nets the swap alone and books 453.60 of 528.00' {
+    It 'the same stack with PstnData off: the calling plan books nothing (its call log is unmeasured) and 125 is held all the same, so the row is the swap alone, 74.40' {
         $run = Get-GpnRun -Key 'e3holdpayg/False' -Spec @{ Skus = @('SPE_E3', 'MCOEV', $script:gpnPayg); UserType = 'Guest'; Hold = $true; Pstn = $false }
         @($run.Recs | Where-Object { $_.Tag -eq 'CALLING_PLAN_SHELFWARE' -and $_.Savings -gt 0 }).Count | Should -Be 0
         $guest = Get-GpnCard -Run $run -Tag 'GUEST_REVIEW'
-        Assert-GpnSaving -Rec $guest -Amount 453.60d -Where 'E3 hold payg pstn=False'
-        Assert-GpnRowMoney -Row $run.Row -Amount 528.00d -Where 'E3 hold payg pstn=False'
-        $run.Row.'Savings Breakdown' | Should -BeExactly 'TEAMS_PHONE_RIGHTSIZE=74.40;GUEST_REVIEW=453.60'
+        Assert-GpnHeld -Rec $guest -Where 'E3 hold payg pstn=False' -Blocked @('SPE_E3', 'MCOEV', $script:gpnPayg)
+        Assert-GpnRowMoney -Row $run.Row -Amount 74.40d -Where 'E3 hold payg pstn=False'
+        $run.Row.'Savings Breakdown' | Should -BeExactly 'TEAMS_PHONE_RIGHTSIZE=74.40'
     }
 
-    It 'a calling plan with no price books nothing and so claims nothing: the guest card names the Teams Phone licence alone, and the figure is the same as without the plan' {
+    It 'a calling plan with no price books nothing and so claims nothing: it is stamped at 0, 125 is held on the Teams Phone licence and names no route, and the row is the swap alone, 74.40' {
         $run = Get-GpnRun -Key 'e3holdpstn6/True' -Spec @{ Skus = @('SPE_E3', 'MCOEV', 'MCOPSTN_6'); UserType = 'Guest'; Hold = $true; Pstn = $true }
         $plan = Get-GpnCard -Run $run -Tag 'CALLING_PLAN_SHELFWARE'
         Assert-GpnSaving -Rec $plan -Amount 0d -Where 'E3 hold MCOPSTN_6'
         (Get-GpnFlagged $plan) | Should -BeExactly 'MCOPSTN_6' -Because 'the zero card is stamped (its own convention) and is still no claim'
         $guest = Get-GpnCard -Run $run -Tag 'GUEST_REVIEW'
-        Assert-GpnSaving -Rec $guest -Amount 432.84d -Where 'E3 hold MCOPSTN_6'
-        $sentences = Get-GpnIncrementSentences -Honest 507.24d -Prior 74.40d -Remainder 432.84d -Leg 'Exchange Online Plan 1 + Exchange Online Archiving' -LegMonthly 6.10d -Claimed $script:gpnPhoneName
-        $guest.Text | Should -Match ([regex]::Escape($sentences.Route)) -Because 'one earlier card is named: the Teams Phone swap; the zero calling-plan card is not a claim'
+        Assert-GpnHeld -Rec $guest -Where 'E3 hold MCOPSTN_6' -Blocked @('SPE_E3', 'MCOEV', 'MCOPSTN_6')
         $guest.Text | Should -Not -Match 'Domestic Calling Plan' -Because 'a card that books nothing is not named as already put forward'
-        Assert-GpnRowMoney -Row $run.Row -Amount 507.24d -Where 'E3 hold MCOPSTN_6'
+        Assert-GpnRowMoney -Row $run.Row -Amount 74.40d -Where 'E3 hold MCOPSTN_6'
+        $run.Row.'Savings Breakdown' | Should -BeExactly 'TEAMS_PHONE_RIGHTSIZE=74.40'
+    }
+}
+
+Describe 'The netting of 125 on an earlier claim that is not a telephone licence (finding 32: the Teams Phone seats above are held, so the remainder arithmetic is proved here)' {
+
+    It 'E3 + Entra ID P2 + Power BI Pro on a hold-bound guest shared mailbox: 125 books the REMAINDER, 512.52 = the route 657.72 (730.92 less the 73.20 of Plan 1 + archiving) less the 145.20 (12.10 x 12) the Power BI add-on card already puts forward -- and the row is the route once' {
+        $run = Get-GpnRun -Key 'netting/e3p2pbi' -Spec @{ Skus = @('SPE_E3', 'AAD_PREMIUM_P2', 'POWER_BI_PRO'); UserType = 'Guest'; Hold = $true; Pstn = $true }
+        # By hand from data/M365SkuPricing.csv: E3 39.67 + P2 9.14 + Power BI Pro 12.10 = 60.91 a month = 730.92 a year; Plan 1 3.50 + archiving 2.60 = 6.10 a month = 73.20 a year.
+        $run.Seat.Ctx.AnnualCost | Should -Be 730.92d
+        [decimal]$leg = 12 * ([decimal](Get-SkuMonthlyPrice 'EXCHANGESTANDARD') + [decimal](Get-SkuMonthlyPrice 'EXCHANGEARCHIVE_ADDON'))
+        [decimal]$prior = 12 * [decimal](Get-SkuMonthlyPrice 'POWER_BI_PRO')
+        $leg | Should -Be 73.20d
+        $prior | Should -Be 145.20d
+        [decimal]$honest = $run.Seat.Ctx.AnnualCost - $leg
+        [decimal]$remainder = $honest - $prior
+        $honest | Should -Be 657.72d
+        $remainder | Should -Be 512.52d
+        $addon = Get-GpnCard -Run $run -Tag 'NON_HUMAN_ADDON'
+        Assert-GpnSaving -Rec $addon -Amount $prior -Where 'E3 + P2 + Power BI Pro hold'
+        (Get-GpnFlagged $addon) | Should -BeExactly 'POWER_BI_PRO'
+        $guest = Get-GpnCard -Run $run -Tag 'GUEST_REVIEW'
+        Assert-GpnSaving -Rec $guest -Amount $remainder -Where 'E3 + P2 + Power BI Pro hold'
+        $guest.Tier | Should -Be 2 -Because 'a Tier-1 card at a partial figure would be re-inflated by the row builder'
+        $guest.Confidence | Should -BeExactly 'Review'
+        $guest.Metadata.ContainsKey('RemediationIneligible') | Should -BeFalse -Because 'no telephone licence on the account: the card is not held'
+        $sentences = Get-GpnIncrementSentences -Honest $honest -Prior $prior -Remainder $remainder -Leg 'Exchange Online Plan 1 + Exchange Online Archiving' -LegMonthly 6.10d -Claimed (Resolve-SkuFriendlyName 'POWER_BI_PRO')
+        $guest.Text | Should -Match ([regex]::Escape($sentences.Route))
+        $guest.Text | Should -Match ([regex]::Escape($sentences.Money))
+        $guest.Text | Should -Match ([regex]::Escape($sentences.Disclosure))
+        Assert-GpnRowMoney -Row $run.Row -Amount $honest -Where 'E3 + P2 + Power BI Pro hold'
+        $run.Row.'Savings Breakdown' | Should -BeExactly 'NON_HUMAN_ADDON=145.20;GUEST_REVIEW=512.52'
+        ([decimal]$addon.Savings + [decimal]$guest.Savings) | Should -Be $honest -Because 'the two cards add up to the route: no euro is served twice'
+    }
+
+    It 'E3 + the calling plan MCOPSTN1 (no Teams Phone licence) with a complete zero call log, hold-bound guest: 105 claims the plan (124.80 = 10.40 x 12) and 125 books the REMAINDER, 402.84 of the route 527.64 (600.84 less 73.20)' {
+        $run = Get-GpnRun -Key 'netting/e3mcopstn1/True' -Spec @{ Skus = @('SPE_E3', 'MCOPSTN1'); UserType = 'Guest'; Hold = $true; Pstn = $true }
+        # By hand: E3 39.67 + MCOPSTN1 10.40 = 50.07 a month = 600.84 a year; less Plan 1 + archiving 73.20 = 527.64; less the plan's 124.80 = 402.84.
+        $run.Seat.Ctx.AnnualCost | Should -Be 600.84d
+        [decimal]$prior = 12 * [decimal](Get-SkuMonthlyPrice 'MCOPSTN1')
+        [decimal]$leg = 12 * ([decimal](Get-SkuMonthlyPrice 'EXCHANGESTANDARD') + [decimal](Get-SkuMonthlyPrice 'EXCHANGEARCHIVE_ADDON'))
+        [decimal]$honest = $run.Seat.Ctx.AnnualCost - $leg
+        [decimal]$remainder = $honest - $prior
+        $prior | Should -Be 124.80d
+        $honest | Should -Be 527.64d
+        $remainder | Should -Be 402.84d
+        $plan = Get-GpnCard -Run $run -Tag 'CALLING_PLAN_SHELFWARE'
+        Assert-GpnSaving -Rec $plan -Amount $prior -Where 'E3 + MCOPSTN1 pstn=True'
+        (Get-GpnFlagged $plan) | Should -BeExactly 'MCOPSTN1'
+        @($run.Recs | Where-Object { $_.Tag -eq 'TEAMS_PHONE_RIGHTSIZE' }).Count | Should -Be 0 -Because 'no Teams Phone licence on the account'
+        $guest = Get-GpnCard -Run $run -Tag 'GUEST_REVIEW'
+        Assert-GpnSaving -Rec $guest -Amount $remainder -Where 'E3 + MCOPSTN1 pstn=True'
+        $guest.Tier | Should -Be 2
+        $guest.Confidence | Should -BeExactly 'Review'
+        $guest.Metadata.ContainsKey('RemediationIneligible') | Should -BeFalse -Because 'a calling plan without a Teams Phone licence is not the separate telephone licence the gate holds on'
+        $sentences = Get-GpnIncrementSentences -Honest $honest -Prior $prior -Remainder $remainder -Leg 'Exchange Online Plan 1 + Exchange Online Archiving' -LegMonthly 6.10d -Claimed (Resolve-SkuFriendlyName 'MCOPSTN1')
+        $guest.Text | Should -Match ([regex]::Escape($sentences.Route))
+        $guest.Text | Should -Match ([regex]::Escape($sentences.Money))
+        $guest.Text | Should -Match ([regex]::Escape($sentences.Disclosure))
+        Assert-GpnRowMoney -Row $run.Row -Amount $honest -Where 'E3 + MCOPSTN1 pstn=True'
+        $run.Row.'Savings Breakdown' | Should -BeExactly 'CALLING_PLAN_SHELFWARE=124.80;GUEST_REVIEW=402.84'
+        ([decimal]$plan.Savings + [decimal]$guest.Savings) | Should -Be $honest -Because 'the two cards add up to the route once'
+    }
+
+    It '(control) the same stack with PstnData off: the calling plan books nothing (its call log is unmeasured), so there is no earlier claim to net and 125 books the whole route, 527.64, in its unclaimed wording' {
+        $run = Get-GpnRun -Key 'netting/e3mcopstn1/False' -Spec @{ Skus = @('SPE_E3', 'MCOPSTN1'); UserType = 'Guest'; Hold = $true; Pstn = $false }
+        @($run.Recs | Where-Object { $_.Tag -eq 'CALLING_PLAN_SHELFWARE' -and $_.Savings -gt 0 }).Count | Should -Be 0
+        $guest = Get-GpnCard -Run $run -Tag 'GUEST_REVIEW'
+        Assert-GpnSaving -Rec $guest -Amount 527.64d -Where 'E3 + MCOPSTN1 pstn=False'
+        $guest.Text | Should -Match 'To maintain policy compliance at lower cost'
+        $guest.Text | Should -Not -Match 'already put forward'
+        Assert-GpnRowMoney -Row $run.Row -Amount 527.64d -Where 'E3 + MCOPSTN1 pstn=False'
+        $run.Row.'Savings Breakdown' | Should -BeExactly 'GUEST_REVIEW=527.64'
     }
 }
 
@@ -624,49 +707,51 @@ Describe 'One Teams Phone licence funds one action -- a guest shared mailbox wit
 
 Describe 'One Teams Phone licence funds one action -- where the shared-mailbox swap stands down nothing moves (control)' {
 
-    It '(control) 070 claims MCOEV beside a suite that bundles it (E5 + Teams Phone on hold, pstn=<Pstn>): no swap card, DUPLICATE books and names MCOEV, the guest card and the row are what they were' -ForEach @(
-        @{ Pstn = $true }, @{ Pstn = $false }
+    It 'finding 32: 070 claims MCOEV beside a suite that bundles it (E5 + Teams Phone on hold, pstn=<Pstn>): no swap card, DUPLICATE books and names MCOEV, the guest card is HELD (0, no figure), and the row is what the earlier cards book' -ForEach @(
+        @{ Pstn = $true; Row = 181.68d; Breakdown = 'DUPLICATE=104.40;E5_VOICE=77.28' }
+        @{ Pstn = $false; Row = 104.40d; Breakdown = 'DUPLICATE=104.40' }
     ) {
         $run = Get-GpnRun -Key "standdown070/$Pstn" -Spec @{ Skus = @('SPE_E5', 'MCOEV'); UserType = 'Guest'; Hold = $true; Pstn = $Pstn }
         @($run.Recs | Where-Object { $_.Tag -eq 'TEAMS_PHONE_RIGHTSIZE' }).Count | Should -Be 0 -Because '105 defers SKU-precisely to 070 on the very licence it would swap'
         $dup = Get-GpnCard -Run $run -Tag 'DUPLICATE'
         Assert-GpnSaving -Rec $dup -Amount 104.40d -Where 'E5 + Teams Phone'
         (Get-GpnFlagged $dup) | Should -BeExactly 'MCOEV'
-        $guest = Get-GpnCard -Run $run -Tag 'GUEST_REVIEW'
-        Assert-GpnSaving -Rec $guest -Amount 659.28d -Where 'E5 + Teams Phone'
-        (Get-GpnTextHash $guest.Text) | Should -BeExactly '46C47D065E7AF4A82F20C1698652AC1E25A03CDA6E79C9614519F1BC67B5AC80' -Because "master 84e9e2f wrote this card: $($guest.Text)"
-        Assert-GpnRowMoney -Row $run.Row -Amount 763.68d -Where 'E5 + Teams Phone'
-        $run.Row.'Savings Breakdown' | Should -BeExactly 'DUPLICATE=104.40;GUEST_REVIEW=659.28'
+        Assert-GpnHeld -Rec (Get-GpnCard -Run $run -Tag 'GUEST_REVIEW') -Where 'E5 + Teams Phone' -Blocked @('SPE_E5', 'MCOEV')
+        Assert-GpnRowMoney -Row $run.Row -Amount $Row -Where 'E5 + Teams Phone'
+        $run.Row.'Savings Breakdown' | Should -BeExactly $Breakdown
     }
 
-    It '(control) 025 books the whole account of an oversized shared mailbox on E3 (stamping every priced licence, MCOEV included): no swap card, the guest card books 0, the row is 025''s 497.64, pstn=<Pstn>' -ForEach @(
+    It 'finding 32: 025 on an oversized shared mailbox holding E3 + Teams Phone is HELD (0, no figure) and no longer stands the swap down -- 105 books 74.40, the guest card is held, and the row is the swap alone, pstn=<Pstn>' -ForEach @(
         @{ Pstn = $true }, @{ Pstn = $false }
     ) {
         $run = Get-GpnRun -Key "standdown025/$Pstn" -Spec @{ Skus = @('SPE_E3', 'MCOEV'); UserType = 'Guest'; MailboxMb = 60000; Pstn = $Pstn }
-        @($run.Recs | Where-Object { $_.Tag -eq 'TEAMS_PHONE_RIGHTSIZE' }).Count | Should -Be 0
-        $premium = Get-GpnCard -Run $run -Tag 'NON_HUMAN_PREMIUM'
-        Assert-GpnSaving -Rec $premium -Amount 497.64d -Where 'E3 big'
-        (@($premium.Metadata['FlaggedSkus']) -contains 'MCOEV') | Should -BeTrue
-        $guest = Get-GpnCard -Run $run -Tag 'GUEST_REVIEW'
-        Assert-GpnSaving -Rec $guest -Amount 0d -Where 'E3 big'
-        (Get-GpnTextHash $guest.Text) | Should -BeExactly '95420855F3C59C2379657BBF4074F61FA81322F26E60042719796B29E5EE2DB8' -Because "master 84e9e2f wrote this card: $($guest.Text)"
-        Assert-GpnRowMoney -Row $run.Row -Amount 497.64d -Where 'E3 big'
+        $swap = Get-GpnCard -Run $run -Tag 'TEAMS_PHONE_RIGHTSIZE'
+        Assert-GpnSaving -Rec $swap -Amount 74.40d -Where 'E3 big'
+        (Get-GpnFlagged $swap) | Should -BeExactly 'MCOEV'
+        Assert-GpnHeld -Rec (Get-GpnCard -Run $run -Tag 'NON_HUMAN_PREMIUM') -Where 'E3 big' -Blocked @('SPE_E3', 'MCOEV') -Opening 'is not proposed while this is open\.'
+        Assert-GpnHeld -Rec (Get-GpnCard -Run $run -Tag 'GUEST_REVIEW') -Where 'E3 big' -Blocked @('SPE_E3', 'MCOEV')
+        Assert-GpnRowMoney -Row $run.Row -Amount 74.40d -Where 'E3 big'
+        $run.Row.'Savings Breakdown' | Should -BeExactly 'TEAMS_PHONE_RIGHTSIZE=74.40'
     }
 
-    It '(control) 020 books the whole account of a shared mailbox in Defender for Office 365 scope: no swap card and no guest card at all, the row is 020''s 580.44, pstn=<Pstn>' -ForEach @(
+    It 'finding 32: 020 on a shared mailbox in Defender for Office 365 scope holding E3 + Teams Phone is HELD (0, no figure); the swap (74.40) and the Defender duplicate (20.76) it used to stand down are what the row books -- 95.16, and the guest card is held too, pstn=<Pstn>' -ForEach @(
         @{ Pstn = $true }, @{ Pstn = $false }
     ) {
         $run = Get-GpnRun -Key "standdown020/$Pstn" -Spec @{ Skus = @('SPE_E3', 'MCOEV', 'ATP_ENTERPRISE'); UserType = 'Guest'; Mdo = $true; Pstn = $Pstn }
-        @($run.Recs | Where-Object { $_.Tag -eq 'TEAMS_PHONE_RIGHTSIZE' }).Count | Should -Be 0
-        @($run.Recs | Where-Object { $_.Tag -eq 'GUEST_REVIEW' }).Count | Should -Be 0 -Because '125 stands down beside a booked SHARED_MAILBOX'
-        Assert-GpnSaving -Rec (Get-GpnCard -Run $run -Tag 'SHARED_MAILBOX') -Amount 580.44d -Where 'E3 + MDO'
-        Assert-GpnRowMoney -Row $run.Row -Amount 580.44d -Where 'E3 + MDO'
+        Assert-GpnSaving -Rec (Get-GpnCard -Run $run -Tag 'TEAMS_PHONE_RIGHTSIZE') -Amount 74.40d -Where 'E3 + MDO'
+        Assert-GpnHeld -Rec (Get-GpnCard -Run $run -Tag 'GUEST_REVIEW') -Where 'E3 + MDO' -Blocked @('SPE_E3', 'MCOEV', 'ATP_ENTERPRISE')
+        Assert-GpnHeld -Rec (Get-GpnCard -Run $run -Tag 'SHARED_MAILBOX') -Where 'E3 + MDO' -Blocked @('SPE_E3', 'MCOEV', 'ATP_ENTERPRISE') -Opening 'Removing the license is not proposed while this is open\.'
+        $dup = Get-GpnCard -Run $run -Tag 'DUPLICATE'
+        Assert-GpnSaving -Rec $dup -Amount 20.76d -Where 'E3 + MDO'
+        (Get-GpnFlagged $dup) | Should -BeExactly 'ATP_ENTERPRISE'
+        Assert-GpnRowMoney -Row $run.Row -Amount 95.16d -Where 'E3 + MDO'
+        $run.Row.'Savings Breakdown' | Should -BeExactly 'DUPLICATE=20.76;TEAMS_PHONE_RIGHTSIZE=74.40'
     }
 }
 
 Describe 'One Teams Phone licence funds one action -- the room and equipment arm claims nothing (control)' {
 
-    It '(control) a room mailbox holding Teams Phone gets 105''s Review card at 0 with NO FlaggedSkus key, and its row is 160''s figure alone' {
+    It 'finding 32: a room mailbox holding Teams Phone and Exchange Online Plan 1 -- 105''s Review card stays at 0 with NO FlaggedSkus key, 160 is HELD (0, no figure), and the row books nothing' {
         $run = Get-GpnRun -Key 'room/mcoev' -Spec @{ Skus = @('EXCHANGESTANDARD', 'MCOEV'); UserType = 'Member'; Mailbox = 'RoomMailbox'; Receive = 0; Pstn = $true }
         $card = Get-GpnCard -Run $run -Tag 'TEAMS_PHONE_RIGHTSIZE'
         Assert-GpnSaving -Rec $card -Amount 0d -Where 'room + Teams Phone'
@@ -674,14 +759,16 @@ Describe 'One Teams Phone licence funds one action -- the room and equipment arm
         $card.Tier | Should -Be 2
         $card.Metadata.ContainsKey('FlaggedSkus') | Should -BeFalse -Because 'a card at 0 claims no licence, and the room arm gives no downgrade advice at all'
         @($run.Recs | Where-Object { $_.Tag -eq 'GUEST_REVIEW' }).Count | Should -Be 0
-        Assert-GpnRowMoney -Row $run.Row -Amount 42.00d -Where 'room + Teams Phone'
-        $run.Row.'Savings Breakdown' | Should -BeExactly 'ROOM_EQUIPMENT=42.00'
+        Assert-GpnHeld -Rec (Get-GpnCard -Run $run -Tag 'ROOM_EQUIPMENT') -Where 'room + Teams Phone' -Blocked @('EXCHANGESTANDARD') -Opening 'Removing the non-room license is not proposed while this is open\.'
+        Assert-GpnRowMoney -Row $run.Row -Amount 0d -Where 'room + Teams Phone'
+        $run.Row.PSObject.Properties['Savings Breakdown'] | Should -Not -BeNullOrEmpty
+        [string]$run.Row.'Savings Breakdown' | Should -BeExactly '' -Because 'nothing books on this account: the removal of Plan 1 that 160 used to book at 42.00 is held'
     }
 }
 
 Describe 'One Teams Phone licence funds one action -- when the swap alone is the better route the guest card books nothing further' {
 
-    It 'Exchange Online Plan 1 + Teams Phone on an oversized guest shared mailbox, pstn=<Pstn>: the whole route (63.60) is worth less than the swap already put forward (74.40), so 125 books 0 and says so, and the row is the swap -- 74.40, not 138.00' -ForEach @(
+    It 'Exchange Online Plan 1 + Teams Phone on an oversized guest shared mailbox, pstn=<Pstn>: 125 is HELD (it quotes no route, so none is compared with the swap), and the row is the swap -- 74.40, not 138.00' -ForEach @(
         @{ Pstn = $true }, @{ Pstn = $false }
     ) {
         $run = Get-GpnRun -Key "exo1big/$Pstn" -Spec @{ Skus = @('EXCHANGESTANDARD', 'MCOEV'); UserType = 'Guest'; MailboxMb = 60000; Pstn = $Pstn }
@@ -690,8 +777,8 @@ Describe 'One Teams Phone licence funds one action -- when the swap alone is the
         Assert-GpnSaving -Rec $swap -Amount 74.40d -Where 'Plan 1 + Teams Phone big'
         (Get-GpnFlagged $swap) | Should -BeExactly 'MCOEV'
         $guest = Get-GpnCard -Run $run -Tag 'GUEST_REVIEW'
-        Assert-GpnSaving -Rec $guest -Amount 0d -Where 'Plan 1 + Teams Phone big'
-        $guest.Text | Should -Match ([regex]::Escape("would free $(Format-GpnEuro 63.60d)/yr in total, and the separate assessment of $($script:gpnPhoneName) already put forward $(Format-GpnEuro 74.40d)/yr, so nothing further is booked here."))
+        Assert-GpnHeld -Rec $guest -Where 'Plan 1 + Teams Phone big' -Blocked @('EXCHANGESTANDARD', 'MCOEV')
+        $guest.Text | Should -Not -Match 'would free' -Because 'a held card names no route'
         Assert-GpnRowMoney -Row $run.Row -Amount 74.40d -Where 'Plan 1 + Teams Phone big'
         $run.Row.$($script:gpnMoney) | Should -BeLessOrEqual $run.Seat.Ctx.AnnualCost
         $run.Row.'Savings Breakdown' | Should -BeExactly 'TEAMS_PHONE_RIGHTSIZE=74.40'
@@ -717,10 +804,10 @@ Describe 'One Teams Phone licence funds one action -- when the swap alone is the
 Describe 'One Teams Phone licence funds one action -- the executive summary and the remediation plan follow the row' {
 
     It '<Seat>: the headline is the row, the Tier it sits in carries it, and nothing else on the summary books a euro for this account' -ForEach @(
-        @{ Seat = 'Rooms Pro hold'; Key = 'rooms-hold'; Row = 489.60d; Slot = 'Other';  SlotLike = 'OTHER SAVINGS*' }
-        @{ Seat = 'Rooms Pro big';  Key = 'rooms-big';  Row = 480.00d; Slot = 'Tier 2'; SlotLike = 'TIER 2 SUBTOTAL' }
-        @{ Seat = 'E3 hold + pay-as-you-go plan, PstnData on'; Key = 'e3-hold-payg'; Row = 528.00d; Slot = 'Other'; SlotLike = 'OTHER SAVINGS*' }
-        @{ Seat = 'E3 hold'; Key = 'e3-hold'; Row = 507.24d; Slot = 'Other'; SlotLike = 'OTHER SAVINGS*' }
+        @{ Seat = 'Rooms Pro hold'; Key = 'rooms-hold'; Row = 74.40d; Slot = 'Other';  SlotLike = 'OTHER SAVINGS*' }
+        @{ Seat = 'Rooms Pro big';  Key = 'rooms-big';  Row = 74.40d; Slot = 'Tier 2'; SlotLike = 'TIER 2 SUBTOTAL' }
+        @{ Seat = 'E3 hold + pay-as-you-go plan, PstnData on'; Key = 'e3-hold-payg'; Row = 95.16d; Slot = 'Other'; SlotLike = 'OTHER SAVINGS*' }
+        @{ Seat = 'E3 hold'; Key = 'e3-hold'; Row = 74.40d; Slot = 'Other'; SlotLike = 'OTHER SAVINGS*' }
     ) {
         $run = switch ($Key) {
             'rooms-hold'   { Get-GpnRoomsRun -Family 'Enterprise' -Pstn $true -Route 'hold' }
@@ -744,10 +831,10 @@ Describe 'One Teams Phone licence funds one action -- the executive summary and 
     }
 
     It '<Seat>: the remediation plan puts the whole row in ONE package, the Teams Phone package (the first mapped tag of the account), and its total is the row' -ForEach @(
-        @{ Seat = 'Rooms Pro hold'; Key = 'rooms-hold'; Row = 489.60d }
-        @{ Seat = 'Rooms Pro big';  Key = 'rooms-big';  Row = 480.00d }
-        @{ Seat = 'E3 hold + pay-as-you-go plan, PstnData on'; Key = 'e3-hold-payg'; Row = 528.00d }
-        @{ Seat = 'E3 hold'; Key = 'e3-hold'; Row = 507.24d }
+        @{ Seat = 'Rooms Pro hold'; Key = 'rooms-hold'; Row = 74.40d }
+        @{ Seat = 'Rooms Pro big';  Key = 'rooms-big';  Row = 74.40d }
+        @{ Seat = 'E3 hold + pay-as-you-go plan, PstnData on'; Key = 'e3-hold-payg'; Row = 95.16d }
+        @{ Seat = 'E3 hold'; Key = 'e3-hold'; Row = 74.40d }
     ) {
         $run = switch ($Key) {
             'rooms-hold'   { Get-GpnRoomsRun -Family 'Enterprise' -Pstn $true -Route 'hold' }
@@ -765,6 +852,8 @@ Describe 'One Teams Phone licence funds one action -- the executive summary and 
         $plan.Totals.SavingsEUR | Should -Be $Row -Because 'no account''s plan total is above what the row books'
         $plan.Totals.UserCount | Should -Be 1
         @($plan.Unplanned).Count | Should -Be 0
+        @($packages | Where-Object { @($_.Tags) -contains 'GUEST_REVIEW' -or @($_.Tags) -contains 'SHARED_MAILBOX' -or @($_.Tags) -contains 'NON_HUMAN_PREMIUM' }).Count | Should -Be 0 -Because 'a held card is in no removal package: nothing in the plan removes a licence of this account'
+        @(($plan.Phases | Where-Object { $_.Number -eq 1 }).Packages).Count | Should -Be 0 -Because 'the reclaim actions are Phase 1 and the held account has none'
     }
 }
 
@@ -824,7 +913,7 @@ Describe 'One Teams Phone licence funds one action -- fixture P (owner ruling 20
         }
     }
 
-    It 'pstn=<Pstn>: the member line of the account carries the swap''s figure alone and the guest card''s own text says nothing further is booked -- no reclaim instruction, no money sentence' -ForEach @(
+    It 'pstn=<Pstn>: the member line of the account carries the swap''s figure alone and the guest card''s own text is the hold -- no route, no money sentence, no reclaim instruction' -ForEach @(
         @{ Pstn = $true }, @{ Pstn = $false }
     ) {
         $run = Get-GpnRun -Key "exo1big/$Pstn" -Spec @{ Skus = @('EXCHANGESTANDARD', 'MCOEV'); UserType = 'Guest'; MailboxMb = 60000; Pstn = $Pstn }
@@ -835,8 +924,10 @@ Describe 'One Teams Phone licence funds one action -- fixture P (owner ruling 20
         $member.SavingsEUR | Should -Be 74.40d
         $member.ContainsKey('JointReview') | Should -BeFalse
         $guestSegment = Get-GpnMemberSegment -Member $member -Tag 'GUEST_REVIEW'
-        $guestSegment | Should -Match 'so nothing further is booked here\.$'
+        $guestSegment | Should -Match 'Removing or replacing the license is not proposed while this is open\.'
+        $guestSegment | Should -Match 'Verify the telephone service of this account first\.'
         $guestSegment | Should -Not -Match 'Potential savings' -Because 'a card that books nothing writes no money sentence'
+        $guestSegment | Should -Not -Match 'would free' -Because 'a held card quotes no route'
         (Get-GpnMemberSegment -Member $member -Tag 'TEAMS_PHONE_RIGHTSIZE') | Should -Match ([regex]::Escape("Savings: $(Format-GpnEuro 6.20d)/mo ($(Format-GpnEuro 74.40d)/yr)."))
     }
 
@@ -893,14 +984,15 @@ Describe 'One Teams Phone licence funds one action -- fixture C (owner ruling 20
         (@($run.Row.'All Tags' -split '\s*;\s*') -join ';') | Should -BeExactly 'TEAMS_PHONE_RIGHTSIZE;GUEST_REVIEW;ENTRA_P2_DOWNGRADE'
     }
 
-    It '<Seat>: the guest route is an ALTERNATIVE to the swap and worth less -- the card says removing everything would free <Route>/yr in total, against the 74.40 the swap already puts forward, so nothing further is booked' -ForEach @(
-        @{ Seat = 'hold-bound 1.5 GB mailbox'; Variant = 'hold'; Route = 63.96d }
-        @{ Seat = '60 GB mailbox'; Variant = 'big'; Route = 54.36d }
+    It '<Seat>: the guest route is HELD by the Teams Phone licence -- it quotes no route and no figure, so nothing is compared with the swap (74.40) and the swap stands alone' -ForEach @(
+        @{ Seat = 'hold-bound 1.5 GB mailbox'; Variant = 'hold' }
+        @{ Seat = '60 GB mailbox'; Variant = 'big' }
     ) {
         $run = Get-GpnFixtureCRun -Variant $Variant -Pstn $true
         $guest = Get-GpnCard -Run $run -Tag 'GUEST_REVIEW'
-        $guest.Text | Should -Match ([regex]::Escape("would free $(Format-GpnEuro $Route)/yr in total, and the separate assessment of $($script:gpnPhoneName) already put forward $(Format-GpnEuro 74.40d)/yr, so nothing further is booked here."))
-        $Route | Should -BeLessThan 74.40d -Because 'the premise of the stand-down: the swap alone is worth more than the whole guest route'
+        Assert-GpnHeld -Rec $guest -Where "fixture C $Seat" -Blocked @('AAD_PREMIUM_P2', 'MCOEV')
+        $guest.Text | Should -Not -Match 'would free' -Because 'a held card names no route'
+        Assert-GpnSaving -Rec (Get-GpnCard -Run $run -Tag 'TEAMS_PHONE_RIGHTSIZE') -Amount 74.40d -Where "fixture C $Seat"
     }
 
     It '<Seat>: the plan keeps the account in ONE package, the swap, at the whole row 107.16; the guest action is no package, step or member line, and the member entry lists both selected actions' -ForEach @(
@@ -934,7 +1026,10 @@ Describe 'One Teams Phone licence funds one action -- fixture C (owner ruling 20
         $member.SavingsEUR | Should -BeOfType ([decimal])
         $member.SavingsEUR | Should -Be 107.16d
         $member.AllTags | Should -BeExactly 'TEAMS_PHONE_RIGHTSIZE; GUEST_REVIEW; ENTRA_P2_DOWNGRADE'
-        (Get-GpnMemberSegment -Member $member -Tag 'GUEST_REVIEW') | Should -Match 'so nothing further is booked here\.$'
+        $heldSegment = Get-GpnMemberSegment -Member $member -Tag 'GUEST_REVIEW'
+        $heldSegment | Should -Match 'Removing or replacing the license is not proposed while this is open\.'
+        $heldSegment | Should -Match 'Verify the telephone service of this account first\.'
+        $heldSegment | Should -Not -Match 'Potential savings' -Because 'a held card writes no money sentence'
         (Get-GpnMemberSegment -Member $member -Tag 'TEAMS_PHONE_RIGHTSIZE') | Should -Match ([regex]::Escape("Savings: $(Format-GpnEuro 6.20d)/mo ($(Format-GpnEuro 74.40d)/yr)."))
         (Get-GpnMemberSegment -Member $member -Tag 'ENTRA_P2_DOWNGRADE') | Should -Match ([regex]::Escape("Savings: $(Format-GpnEuro 2.73d)/mo ($(Format-GpnEuro 32.76d)/yr)."))
     }
@@ -1002,23 +1097,23 @@ Describe 'One Teams Phone licence funds one action -- fixture C (owner ruling 20
     }
 }
 
-Describe 'One Teams Phone licence funds one action -- the guest route books a remainder instead (Exchange Online Plan 1 + Teams Phone + Entra ID P2 on a 60 GB guest shared mailbox): a different class, the P2 downgrade stands down' {
+Describe 'One Teams Phone licence funds one action -- Exchange Online Plan 1 + Teams Phone + Entra ID P2 on a 60 GB guest shared mailbox (finding 32): the guest route is HELD, so the P2 downgrade it used to stand down for books again' {
 
-    It 'Conditional Access <Scope>: the swap (74.40) and the guest card''s remainder (<Remainder>) book, no P2 downgrade card exists, and the row is the whole-account route once -- <Row>, the stack less what the route buys back' -ForEach @(
-        @{ Scope = 'in scope'; Ca = $true; Remainder = 21.96d; Row = 96.36d; BuyBack = 159.72d; Breakdown = 'TEAMS_PHONE_RIGHTSIZE=74.40;GUEST_REVIEW=21.96' }
-        @{ Scope = 'not collected'; Ca = $false; Remainder = 98.88d; Row = 173.28d; BuyBack = 82.80d; Breakdown = 'TEAMS_PHONE_RIGHTSIZE=74.40;GUEST_REVIEW=98.88' }
+    It 'Conditional Access <Scope>: the guest route is held and stands nothing down -- the swap (74.40) and the P2 downgrade (32.76) both book, the guest card books 0, and the row is both, 107.16 on a 256.08 account: what stays is the Plan 1 mailbox, the Teams Shared Devices licence and the Entra ID P1 (148.92)' -ForEach @(
+        @{ Scope = 'in scope'; Ca = $true; Row = 107.16d; Left = 148.92d; Breakdown = 'TEAMS_PHONE_RIGHTSIZE=74.40;ENTRA_P2_DOWNGRADE=32.76' }
+        @{ Scope = 'not collected'; Ca = $false; Row = 107.16d; Left = 148.92d; Breakdown = 'TEAMS_PHONE_RIGHTSIZE=74.40;ENTRA_P2_DOWNGRADE=32.76' }
     ) {
         $run = Get-GpnRun -Key "fixtureCc/$Ca" -Spec @{ Skus = @('EXCHANGESTANDARD', 'MCOEV', 'AAD_PREMIUM_P2'); UserType = 'Guest'; MailboxMb = 60000; Ca = $Ca; Pstn = $true }
         $run.Seat.Ctx.AnnualCost | Should -BeOfType ([decimal])
         $run.Seat.Ctx.AnnualCost | Should -Be 256.08d
         Assert-GpnSaving -Rec (Get-GpnCard -Run $run -Tag 'TEAMS_PHONE_RIGHTSIZE') -Amount 74.40d -Where "Cc CA $Scope"
-        Assert-GpnSaving -Rec (Get-GpnCard -Run $run -Tag 'GUEST_REVIEW') -Amount $Remainder -Where "Cc CA $Scope"
-        @($run.Recs | Where-Object { $_.Tag -eq 'ENTRA_P2_DOWNGRADE' }).Count | Should -Be 0 -Because '200 stands down beside a booked guest card: the P2 is inside the guest route'
+        Assert-GpnSaving -Rec (Get-GpnCard -Run $run -Tag 'ENTRA_P2_DOWNGRADE') -Amount 32.76d -Where "Cc CA $Scope"
+        Assert-GpnHeld -Rec (Get-GpnCard -Run $run -Tag 'GUEST_REVIEW') -Where "Cc CA $Scope" -Blocked @('EXCHANGESTANDARD', 'MCOEV', 'AAD_PREMIUM_P2')
         Assert-GpnRowMoney -Row $run.Row -Amount $Row -Where "Cc CA $Scope"
         $run.Row.'Savings Breakdown' | Should -BeExactly $Breakdown
-        ($run.Seat.Ctx.AnnualCost - [decimal]$run.Row.$($script:gpnMoney)) | Should -Be $BuyBack -Because 'the row leaves exactly the mailbox plan (and the Entra ID P1 where Conditional Access is in scope) the guest route buys back'
-        $expectedBuyBack = [decimal](12 * ((Get-SkuMonthlyPrice 'EXCHANGEENTERPRISE') + $(if ($Ca) { Get-SkuMonthlyPrice 'AAD_PREMIUM' } else { [decimal]0 })))
-        $expectedBuyBack | Should -Be $BuyBack
+        ($run.Seat.Ctx.AnnualCost - [decimal]$run.Row.$($script:gpnMoney)) | Should -Be $Left -Because 'the row leaves the Plan 1 mailbox, the Teams Shared Devices licence the swap buys and the Entra ID P1 the downgrade buys'
+        $expectedLeft = [decimal](12 * ((Get-SkuMonthlyPrice 'EXCHANGESTANDARD') + (Get-SkuMonthlyPrice 'MCOCAP') + (Get-SkuMonthlyPrice 'AAD_PREMIUM')))
+        $expectedLeft | Should -Be $Left
         $plan = Get-GpnPlan -Run $run
         $packages = Get-GpnPackages -Plan $plan
         $packages.Count | Should -Be 1
@@ -1026,6 +1121,7 @@ Describe 'One Teams Phone licence funds one action -- the guest route books a re
         $packages[0].SavingsEUR | Should -BeOfType ([decimal])
         $packages[0].SavingsEUR | Should -Be $Row
         $plan.Totals.SavingsEUR | Should -Be $Row
+        @($packages | Where-Object { @($_.Tags) -contains 'GUEST_REVIEW' }).Count | Should -Be 0 -Because 'a held card is in no removal package'
     }
 }
 

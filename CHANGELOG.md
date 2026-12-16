@@ -56,9 +56,35 @@ Pester test count the change was gated on. The current release is summarised in
 
 - The calling plan assessment (105) mentions the Teams swap only where 090 books it.
 
-- Not covered yet: the zero-activity (050), shared mailbox (020), frontline (080) and guest review (125) assessments and the right-sizing view can still propose a license without Teams or Phone System on an account with telephone use. Assigned telephone numbers are not read.
+- The same hold now applies to the disabled account (010), shared mailbox (020), shared mailbox on a premium license (025), never signed in (030), dormant (040), no activity (050), frontline (080), guest review (125) and room and equipment (160) assessments, and to the right-sizing view.
 
-- **Verified.** Tests: the test suite in CI on this change, 20,225 passed, 0 failed, 2 skipped of 20,227 across 114 containers (the run before it: 20,004 across 113). The analyzer check passed. The seat sweep against 8a1dde3 over 533,500 synthetic cases passed: 41,910 differ, 7,518 rows lower (-2,962,535.28 EUR across the synthetic cases) and 672 rows higher (+204,445.44 EUR). All 672 hold Office 365 E3 or Microsoft 365 E3 with Teams Phone: the Teams swap is held there and the move to Office 365 E1, which includes Teams, is booked instead. The sweep does not run the remediation plan, so tests/TeamsPhoneDependency.Tests.ps1 (222 tests) covers that. Not tried against a live tenant.
+- A held card also suggests no smaller or cheaper license.
+
+- A blocked sign-in is not read as proof that a telephone service has ended. A disabled account with a telephone license or an E5-class suite is held too where the call records are not complete.
+
+- The license of a resource account (call queue, auto attendant) or of a shared phone is held when an assessment would remove it.
+
+- A calling plan is held when calls were recorded and the account has no other telephone license.
+
+- The no-activity assessment (050) writes no card when a call was recorded and the card would say the account is unused, including the background-sync card. A move that keeps the telephone service stays, and its card names the calls.
+
+- Examples, Microsoft 365 E5 with 3 recorded calls: disabled account (010) EUR 732.48 to EUR 0; shared mailbox (020) EUR 732.48 to EUR 0; shared mailbox on a premium license (025) EUR 649.68 to EUR 0; guest review (125) EUR 690.48 to EUR 0; room (160) EUR 732.48 to EUR 0; no activity (050), EUR 628.08, now writes no card.
+
+- Microsoft 365 E3 with Teams Phone and two complete call logs without a call: dormant (040) and never signed in (030) go from EUR 580.44 to EUR 0. The right-sizing view on Microsoft 365 E5 goes from EUR 635.04 to EUR 0 where calls were recorded or the call records are not complete.
+
+- The per-user CSV and the workbook have a new last column, "Telephone Activity Evidence". Its values are "Calls recorded", "No calls recorded — complete", "Incomplete" or "Not collected". The right-sizing view reads it.
+
+- An older export without this column, or a blank cell, is never read as zero calls.
+
+- The executive summary lists disabled accounts held over their telephone service on a line of their own, not as paid waste.
+
+- Assigned telephone numbers are not read. Conference dial-ins count as calls.
+
+- A calling plan on a suite without Phone System and without a recorded call is assessed as before.
+
+- **Verified, the first assessments.** Tests: the test suite in CI on this change, 20,225 passed, 0 failed, 2 skipped of 20,227 across 114 containers (the run before it: 20,004 across 113). The analyzer check passed. The seat sweep against 8a1dde3 over 533,500 synthetic cases passed: 41,910 differ, 7,518 rows lower (-2,962,535.28 EUR across the synthetic cases) and 672 rows higher (+204,445.44 EUR). All 672 hold Office 365 E3 or Microsoft 365 E3 with Teams Phone: the Teams swap is held there and the move to Office 365 E1, which includes Teams, is booked instead. The sweep does not run the remediation plan, so tests/TeamsPhoneDependency.Tests.ps1 (222 tests) covers that. Not tried against a live tenant.
+
+- **Verified, the remaining assessments.** Tests: the test suite in CI on this part, before the forwarding change (the entry above) was merged in, 20,537 passed, 0 failed, 2 skipped of 20,539 across 114 containers (the run before it: 20,227 across 114). The analyzer check passed. The seat sweep against 05c07b1 over 546,244 synthetic cases passed: 56,944 differ; 25,124 rows lower (-13,085,003.52 EUR across the synthetic cases) and 328 rows higher (+19,899.36 EUR). On each of the 328, a card is held or withdrawn over the telephone service, and a later card then counts a change that leaves the account a license with Phone System. 144 are shared mailboxes with Microsoft 365 E5 with calling minutes and a duplicate license or add-on. 116 are Microsoft 365 E3 (no Teams) with Teams Phone, where the move to Office 365 E1 (no Teams) is counted instead of a frontline license. 64 are guests with Teams Shared Devices and Exchange Online Plan 1. 4 are accounts with recorded calls and an unused add-on or duplicate. The sweep does not run the remediation plan; tests/TeamsPhoneDependency.Tests.ps1 (549 tests) covers that. Not tried against a live tenant.
 
 ### v0.9.241 -- The Office E3 to E1 downgrade is booked only when stored OneDrive data is shown to fit; a licensed account without the license right to keep its mailbox or OneDrive data gets a warning; changes that would take away an account's only Exchange data loss prevention right are held back for review; the background-sync card counts SharePoint shares and page visits as activity, and two cards stand down beside a duplicate-license removal; the two premium DLP reviews say when a policy runs in simulation mode; the F3 to F1 downgrade is held where the mailbox may still be needed
 

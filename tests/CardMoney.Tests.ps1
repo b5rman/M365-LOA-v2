@@ -118,8 +118,9 @@ Describe 'Card money does not depend on the operator culture' {
         $card.Count | Should -Be 1
         $card[0].Savings | Should -Be 0
         $card[0].Text | Should -Not -Match 'Potential annual savings'
-        $card[0].Text | Should -Not -Match '\d[.,]\d{2}\. NOTE: this account holds a telephony license'
-        $card[0].Text | Should -Match '\. NOTE: this account holds a telephony license'
+        # Held over the telephone service (finding 32): the card quotes no amount at all.
+        $card[0].Text | Should -Not -Match '\d[.,]\d{2}\b(?! GB)'
+        $card[0].Text | Should -Match 'Verify the telephone service of this account first\.'
     }
 }
 
