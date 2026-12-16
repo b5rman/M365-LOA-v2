@@ -249,6 +249,7 @@ BeforeAll {
             'rescueF3'  { @{ Skus = @('SPB');                               Set = $archive + $policies; Business = $true } }
             'cloudPcE3' { @{ Skus = @('SPE_E5', 'CPC_E_2C_8GB_128GB');      Set = @{ HasCpcEnterprise = $true } } }
             '081'       { @{ Skus = @('STANDARDPACK');                      Set = @{} } }
+            '081f1'     { @{ Skus = @('STANDARDPACK');                      Set = $noMail } }
             '265'       { @{ Skus = @('SPE_F1', 'EXCHANGESTANDARD');        Set = $noMail } }
             '275'       { @{ Skus = @('EXCHANGESTANDARD', 'O365_BUSINESS'); Set = $noMail } }
             '275alone'  { @{ Skus = @('EXCHANGESTANDARD');                  Set = $noMail } }
@@ -729,12 +730,26 @@ Describe 'Finding 31 plan changes: the cards' {
         $card[0].Text | Should -BeLike '*Copilot use is recorded in the 90-day report period: Word.*'
         if ($Kept -eq '0') {
             Assert-CueHeld $card[0]
-            $card[0].Text | Should -BeLike '*This card proposes no license change until that use is reviewed.'
+            $card[0].Text | Should -BeLike '*No smaller plan is proposed on this card until that use is reviewed.'
             foreach ($key in 'ExchangeTargetSkus', 'RequiredArchiveSkus', 'PlanTargetSku') { $card[0].Metadata.ContainsKey($key) | Should -BeFalse }
             @(Get-CuePackages $run | Where-Object { $_ -match '^(Downgrade|Reclaim zero-activity)' }).Count | Should -Be 0
         } else {
             $card[0].Text | Should -Match '[Ss]avings: \S+( \(\S+\))?\.$' -Because 'the amount stays the last sentence'
         }
+    }
+    It 'the held card of <Plan> gives the reason of its own plan' -ForEach @(
+        @{ Plan = '256';      Tag = 'EXO_ONLY_DOWNGRADE';  Reason = 'A standalone Exchange Online plan includes a mailbox and no Word, Excel, PowerPoint, OneNote, Teams or OneDrive.' }
+        @{ Plan = 'f3';       Tag = 'FRONTLINE_BLOCKED';   Reason = 'A Frontline plan has no desktop apps, at most a 2 GB mailbox and 2 GB of OneDrive storage.' }
+        @{ Plan = 'f1';       Tag = 'FRONTLINE_BLOCKED';   Reason = 'Microsoft 365 F1 has read-only web apps, no desktop apps and no mailbox of its own.' }
+        @{ Plan = 'rescueF3'; Tag = 'FRONTLINE_BLOCKED';   Reason = 'A Frontline plan has no desktop apps, at most a 2 GB mailbox and 2 GB of OneDrive storage.' }
+        @{ Plan = '081';      Tag = 'FRONTLINE_DOWNGRADE'; Reason = 'A Frontline plan has no desktop apps, at most a 2 GB mailbox and 2 GB of OneDrive storage.' }
+        @{ Plan = '081f1';    Tag = 'FRONTLINE_DOWNGRADE'; Reason = 'Microsoft 365 F1 has read-only web apps, no desktop apps and no mailbox of its own.' }
+        @{ Plan = '265';      Tag = 'F3_TO_F1';            Reason = 'Microsoft 365 F1 has read-only web apps, no desktop apps and no mailbox of its own.' }
+        @{ Plan = '275';      Tag = 'EXO_SHELFWARE';       Reason = 'Copilot needs an Exchange Online mailbox to work with email, calendar and meetings.' }
+    ) {
+        $card = (Get-CueCard (Invoke-CueSet (New-CuePlanSeat -Plan $Plan -Cells @{ Word = '2026-12-10' })) $Tag)[0]
+        Assert-CueHeld $card
+        $card.Text.Contains(" $Reason ") | Should -BeTrue -Because $card.Text
     }
     It 'a Frontline move (<Plan>) is held, and Office 365 E1 books on its own rule' -ForEach @(
         @{ Plan = 'f3'; Amount = '366.96' }, @{ Plan = 'f1'; Amount = '443.28' }
@@ -818,7 +833,7 @@ Describe 'Finding 31 plan changes: the cards' {
         $card = (Get-CueCard (Invoke-CueSet $seat) 'E3_TO_E1')[0]
         $card.Metadata.ContainsKey('ExchangeDlpBlockedSkus') | Should -BeTrue
         $card.Text | Should -Match 'data loss prevention'
-        $card.Text | Should -BeLike '*no web or mobile use of Excel*This card proposes no license change until that use is reviewed.'
+        $card.Text | Should -BeLike '*no web or mobile use of Excel*No smaller plan is proposed on this card until that use is reviewed.'
         $card.Savings | Should -Be 0
     }
     It '145 without the Apps report stays out of its package for a Copilot user' {
@@ -827,7 +842,8 @@ Describe 'Finding 31 plan changes: the cards' {
         $run = Invoke-CueSet $seat
         $card = (Get-CueCard $run 'BIZ_BASIC_REVIEW')[0]
         Assert-CueHeld $card
-        $card.Text | Should -BeLike 'The Microsoft 365 Apps usage report was not collected*'
+        $card.Text | Should -BeLike 'The Microsoft 365 Apps usage report was not collected*Web or mobile use of Word could not be checked*'
+        $card.Text | Should -Not -Match 'report shows' -Because 'a report that was not read shows nothing'
         @(Get-CuePackages $run | Where-Object { $_ -match '^Downgrade' }).Count | Should -Be 0
     }
     It '255 claims web or mobile use only where it was recorded' {
@@ -886,7 +902,7 @@ Describe 'Finding 31 plan changes: Business Premium, and the cards that book not
 
 Describe 'Finding 31 plan changes: the right-sizing view, from the CSV row' {
     It 'keeps the current plan where no card is there to say it: <Name>' -ForEach @(
-        @{ Name = 'an unreadable Teams date'; Cells = @{ Teams = 'x' } }, @{ Name = 'Teams'; Cells = @{ Teams = '2026-12-10' } }, @{ Name = 'Word'; Cells = @{ Word = '2026-12-10' } }
+        @{ Name = 'an unreadable Teams date'; Cells = @{ Teams = 'x' } }, @{ Name = 'Word'; Cells = @{ Word = '2026-12-10' } }
     ) {
         $quiet = @{ UsesWeb = $false; WebApps = [string[]]@(); TeamsTotal = 0; TeamsUsesWeb = $false }
         $open = Get-CueTarget (Invoke-CueSet (New-CuePlanSeat -Plan 145 -Cells $null -Set $quiet)) 'Business'
@@ -898,6 +914,8 @@ Describe 'Finding 31 plan changes: the right-sizing view, from the CSV row' {
         $target.TargetBaseSku | Should -BeExactly 'O365_BUSINESS_PREMIUM'
         $target.BlockCodes | Should -Contain 'RECENT_COPILOT_USE'
         $target.Confidence | Should -BeExactly 'Review'
+        # Use in Teams alone fits Business Basic, in the edition with Teams.
+        (Get-CueTarget (Invoke-CueSet (New-CuePlanSeat -Plan 145 -Cells @{ Teams = '2026-12-10' } -Set $quiet)) 'Business').TargetBaseSku | Should -BeExactly 'O365_BUSINESS_ESSENTIALS'
     }
     It 'follows the app match for a web plan, and keeps Teams after Copilot use in Teams' {
         $seat = { param($Cells) New-CuePlanSeat -Plan 255 -Cells $Cells }
@@ -905,6 +923,33 @@ Describe 'Finding 31 plan changes: the right-sizing view, from the CSV row' {
         (Get-CueTarget (Invoke-CueSet (& $seat @{ Word = '2026-12-10' }))).TargetBaseSku | Should -BeExactly 'Office_365_E1_(no_Teams)'
         (Get-CueTarget (Invoke-CueSet (& $seat @{ Word = '2026-12-10'; Teams = '2026-12-10' }))).TargetBaseSku | Should -BeExactly 'STANDARDPACK'
         (Get-CueTarget (Invoke-CueSet (& $seat @{ Excel = '2026-12-10' }))).TargetBaseSku | Should -BeExactly 'SPE_E3'
+    }
+    It 'names Office 365 E1 where the Frontline card is held and the E1 card books: <Plan>' -ForEach @(@{ Plan = 'f3' }, @{ Plan = 'f1' }) {
+        (Get-CueTarget (Invoke-CueSet (New-CuePlanSeat -Plan $Plan -Cells $null))).TargetTier | Should -BeExactly $Plan.ToUpperInvariant()
+        $run = Invoke-CueSet (New-CuePlanSeat -Plan $Plan -Cells @{ Word = '2026-12-10' })
+        Assert-CueMoney $run '371.64'
+        $target = Get-CueTarget $run
+        $target.TargetTier | Should -BeExactly 'E1'
+        $target.BlockCodes | Should -Not -Contain 'RECENT_COPILOT_USE'
+        (Get-CueTarget (Invoke-CueSet (New-CuePlanSeat -Plan $Plan -Cells @{ Excel = '2026-12-10' }))).TargetBaseSku | Should -BeExactly 'SPE_E3'
+    }
+    It 'matches each of several apps on the web' {
+        $two = @{ WebApps = [string[]]@('Word', 'Excel'); MobileApps = [string[]]@('Outlook', 'PowerPoint'); UsesMobile = $true }
+        $run = Invoke-CueSet (New-CuePlanSeat -Plan 255 -Cells @{ Word = '2026-12-10'; Excel = '2026-12-10'; PowerPoint = '2026-12-10' } -Set $two)
+        Assert-CueMoney $run '371.64'
+        (Get-CueTarget $run).TargetTier | Should -BeExactly 'E1'
+    }
+    It 'a desktop user keeps the Teams edition with <Name>' -ForEach @(
+        @{ Name = 'an unreadable date'; Cells = @{ Word = '2026-12-10'; Teams = 'x' } }, @{ Name = 'no app named'; Cells = @{ PromptsAll = '5' } }, @{ Name = 'an audit prompt alone'; Cells = @{}; Audit = $true }
+    ) {
+        $desktop = @{ UsesDesktop = $true; DesktopApps = [string[]]@('Word'); UsesWeb = $false; WebApps = [string[]]@(); TeamsTotal = 0; TeamsUsesWeb = $false }
+        (Get-CueTarget (Invoke-CueSet (New-CuePlanSeat -Plan 255 -Cells $null -Set $desktop))).TargetBaseSku | Should -BeExactly 'Microsoft_365_E3_(no_Teams)' -Because 'the control drops Teams'
+        $seat = New-CuePlanSeat -Plan 255 -Cells $Cells -Set $desktop
+        if ($Audit) {
+            $seat.Tenant.AuditLogLoaded = $true; $seat.Tenant.AuditLogProfile = @{ $script:cueUpn = @{} }; $seat.Tenant.AuditLogConfirmedFamilies = $script:cueFamilies
+            $seat.Ctx.CopilotPrompts = 1
+        }
+        (Get-CueTarget (Invoke-CueSet $seat)).TargetBaseSku | Should -BeExactly 'SPE_E3'
     }
     It 'reads the column and not the card: the same row with another text gives the same answer' {
         $run = Invoke-CueSet (New-CuePlanSeat -Plan 255 -Cells @{ Excel = '2026-12-10' })
@@ -937,6 +982,10 @@ Describe 'Finding 31 plan changes: the plan table' {
     }
     It '<Sku> is <Answer>' -ForEach @(
         @{ Sku = 'SPE_E3'; Answer = 'free' }, @{ Sku = 'O365_BUSINESS_PREMIUM'; Answer = 'free' }, @{ Sku = 'SPB'; Answer = 'free' }
+        @{ Sku = 'Microsoft_365_E3_(no_Teams)'; Answer = 'free' }, @{ Sku = 'ENTERPRISEPACK'; Answer = 'free' }, @{ Sku = 'O365_w/o_Teams_Bundle_E3'; Answer = 'free' }
+        @{ Sku = 'MICROSOFT_365_BUSINESS_STANDARD_NO_TEAMS'; Answer = 'free' }, @{ Sku = 'M365_BUSINESS_STANDARD'; Answer = 'free' }, @{ Sku = 'Microsoft_365_Business_Premium_(no_Teams)'; Answer = 'free' }
+        @{ Sku = 'SPE_E5'; Answer = 'free' }, @{ Sku = 'Microsoft_365_E5_(no_Teams)'; Answer = 'free' }, @{ Sku = 'ENTERPRISEPREMIUM'; Answer = 'free' }, @{ Sku = 'Office_365_w/o_Teams_Bundle_E5'; Answer = 'free' }
+        @{ Sku = 'M365_BUSINESS_BASIC'; Answer = 'matched' }, @{ Sku = 'Office_365_F3_EEA_(no_Teams)'; Answer = 'held' }, @{ Sku = 'Microsoft_365_F1_EEA_(no_Teams)'; Answer = 'held' }
         @{ Sku = 'STANDARDPACK'; Answer = 'matched' }, @{ Sku = 'Office_365_E1_(no_Teams)'; Answer = 'matched' }, @{ Sku = 'O365_BUSINESS_ESSENTIALS'; Answer = 'matched' }
         @{ Sku = 'Microsoft_365_Business_Basic_EEA_(no_Teams)'; Answer = 'matched' }
         @{ Sku = 'SPE_F1'; Answer = 'held' }, @{ Sku = 'DESKLESSPACK'; Answer = 'held' }, @{ Sku = 'M365_F1'; Answer = 'held' }, @{ Sku = 'Microsoft_365_F3_EEA_(no_Teams)'; Answer = 'held' }

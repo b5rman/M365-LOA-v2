@@ -34,7 +34,7 @@ so do checks 62 and 112 and the right-sizing view before they name one. Recent m
 
 Use that names no app, a date that cannot be read, and a verified prompt that only the audit log shows also hold the second group. A held card claims no license and is in no
 remediation package. For Business Premium to Business Standard the saving stays, at Review, with a request to check sensitivity labels, unless the tenant is shown to have none.
-An account without a row in the Copilot usage report is assessed as before. The `Copilot Plan Evidence` column of the export says what was found.
+An account without a row in the Copilot usage report, and without a verified prompt in the audit log, is assessed as before. The `Copilot Plan Evidence` column of the export says what was found.
 
 ## Tier 0 — Unlicensed & Non-Human Accounts
 | # | Check | Description |

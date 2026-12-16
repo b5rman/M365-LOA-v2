@@ -1318,6 +1318,7 @@
         $rec.Tag = 'FRONTLINE'; $rec.Category = 'Frontline Right-Sizing'
         # Code-review follow-up (cubic, PR #142): see FRONTLINE_RESCUE's identical note above.
         $rec.Metadata.FlaggedSkus = [string[]]@($userPremiumSku)
+        $rec.Metadata['PlanTargetSku'] = $targetSku   # F3 or F1
         if ($winActTotal -gt 0) {
             # A co-held standalone Apps SKU (issue #45) means this downgrade would NOT
             # deactivate Office -- drop the unconditional claim in that case; the notes

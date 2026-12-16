@@ -502,6 +502,9 @@ function Get-UsageBaseTier {
     } else {
         $tier = 'F3'
     }
+    # Audit finding 31: no Frontline plan fits recent Copilot use, so the next plan up is the candidate. Whether that one fits is asked of
+    # the target itself (Build-TargetLicenseModel), as on the cards: 080 is held there, and 255 or 145 may still book.
+    if ($copilot.InUse -and $tier -in 'F1', 'F3') { $tier = if ($family -eq 'Business') { 'BusinessBasic' } else { 'E1' } }
 
     # Accuracy-fold blockers -- MUST run BEFORE the right-size cap: a floor can RAISE a candidate,
     # and the cap below still has the final word (it can never let a floor push a target upward).
@@ -1351,9 +1354,9 @@ function Build-TargetLicenseModel {
 
     $tgt = Resolve-TargetBaseSku -Tier $usage.Tier -Teams $usage.Teams -Family $family -CurrentCanonical $cur.Canonical -SkuData $SkuData
 
-    # Audit finding 31: the zeros this view reads are not the whole story where the account recently used Copilot. Either the card says
-    # so (Helpers' Set-LoaCopilotUseHold and Set-LoaCopilotPlanHold write the sentence), or the same rule as the cards finds that this
-    # target lacks what the use needs. An export without the 'Copilot Plan Evidence' column has the sentence alone.
+    # Audit finding 31: the zeros this view reads are not the whole story where the account recently used Copilot. Either an idle-account
+    # card says so (Helpers' Set-LoaCopilotUseHold writes the sentence), or the same rule as the cards finds that this target lacks what
+    # the use needs. An export without the 'Copilot Plan Evidence' column has the sentence alone.
     $copilotHeld = (Get-RowField $UserRow 'Assessment') -match 'This card proposes no license change until that use is reviewed\.'
     if (-not $copilotHeld -and $tgt.TargetSku -ne $cur.BaseSku) {
         $copilotApps = @(((Get-RowField $UserRow 'Web Apps Used') + ',' + (Get-RowField $UserRow 'Mobile Apps Used')) -split ',' | ForEach-Object { $_.Trim() } | Where-Object { $_ })

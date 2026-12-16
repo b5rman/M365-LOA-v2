@@ -1415,7 +1415,7 @@ Describe 'C3 -- the observed alias through aggregation, stamping and the consume
             # Audit finding 31 (owner decision 2026-12-16): the record holds a verified prompt, and an Exchange plan alone has no Word.
             $elsewhere.Recs.Count | Should -Be 1
             $elsewhere.Recs[0].Savings | Should -Be 0
-            $elsewhere.Recs[0].Text | Should -BeLike '*The audit log shows a verified Copilot prompt for this account.*This card proposes no license change until that use is reviewed.'
+            $elsewhere.Recs[0].Text | Should -BeLike '*The audit log shows a verified Copilot prompt for this account.*No smaller plan is proposed on this card until that use is reviewed.'
         } else { Assert-IdfSameRun $elsewhere $master 'an alias interaction on another host' }
     }
 

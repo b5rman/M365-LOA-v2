@@ -4872,11 +4872,11 @@ function Get-LoaCopilotPlanGate {
     .DESCRIPTION
         The target plan's own capabilities decide. Desktop apps: nothing is lost. Web apps with an Exchange Online Plan 1 or Plan 2
         mailbox (Office 365 E1, Business Basic): allowed where each of Word, Excel, PowerPoint, OneNote and Outlook that shows Copilot
-        use also shows web or mobile use of that same app (ClientApps). Evidence that names no app, cannot be read, or rests on the
+        use also shows web or mobile use of that same app (ClientApps; AppsNotRead where that report was not collected). Evidence that names no app, cannot be read, or rests on the
         audit log alone could be any of the five, so it blocks. Every other target (Frontline, Exchange alone, no license, a plan the
         catalogue does not describe) blocks on any recent use.
     #>
-    param([Parameter(Mandatory)] $Evidence, [AllowNull()][AllowEmptyCollection()][string[]]$ClientApps = @(), [AllowEmptyString()][string]$TargetSku = '')
+    param([Parameter(Mandatory)] $Evidence, [AllowNull()][AllowEmptyCollection()][string[]]$ClientApps = @(), [AllowEmptyString()][string]$TargetSku = '', [switch]$AppsNotRead)
     $gate = [pscustomobject]@{ Blocked = $false; Reason = '' }
     if (-not $Evidence.InUse) { return $gate }
     $plan = if ($TargetSku) { Get-PlanCapabilities $TargetSku } else { $null }
@@ -4886,7 +4886,7 @@ function Get-LoaCopilotPlanGate {
         $gate.Blocked = $true
         $gate.Reason = if ($TargetSku -eq '') { 'Copilot needs an Exchange Online mailbox to work with email, calendar and meetings.' }
             elseif (-not $plan) { 'A standalone Exchange Online plan includes a mailbox and no Word, Excel, PowerPoint, OneNote, Teams or OneDrive.' }
-            elseif ($plan.WebApps -isnot [bool]) { "$name has read-only web apps, no desktop apps and no mailbox of its own." }
+            elseif ("$($plan.WebApps)" -eq 'ReadOnly') { "$name has read-only web apps, no desktop apps and no mailbox of its own." }
             else { 'A Frontline plan has no desktop apps, at most a 2 GB mailbox and 2 GB of OneDrive storage.' }
         return $gate
     }
@@ -4894,7 +4894,9 @@ function Get-LoaCopilotPlanGate {
     $unmatched = @($Evidence.Apps | Where-Object { $_ -in $script:LoaCopilotDesktopApps -and $_ -notin @($ClientApps) })
     if (-not $open -and $unmatched.Count -eq 0) { return $gate }
     $gate.Blocked = $true
-    $gate.Reason = if ($unmatched.Count -gt 0) {
+    $gate.Reason = if ($unmatched.Count -gt 0 -and $AppsNotRead) {
+        "Web or mobile use of $(Join-AuditLogPhraseList -Phrases $unmatched) could not be checked, and $name has no desktop apps."
+    } elseif ($unmatched.Count -gt 0) {
         "The Microsoft 365 Apps report shows no web or mobile use of $(Join-AuditLogPhraseList -Phrases $unmatched), and $name has no desktop apps."
     } else { "The data does not show in which app all of that use took place, and $name has no desktop apps." }
     return $gate
@@ -4904,7 +4906,8 @@ function Get-LoaCopilotPlanGateForUser {
     # Get-LoaCopilotPlanGate for a card: the evidence and the web and mobile apps of the account in hand.
     param([Parameter(Mandatory)] $Ctx, [AllowNull()] $Tenant, [AllowEmptyString()][string]$TargetSku = '')
     return Get-LoaCopilotPlanGate -Evidence (ConvertFrom-LoaCopilotPlanEvidence -Text (Get-LoaCopilotPlanEvidence -Ctx $Ctx -Tenant $Tenant)) `
-        -ClientApps @(@($Ctx.WebApps) + @($Ctx.MobileApps) | Where-Object { $_ }) -TargetSku $TargetSku
+        -ClientApps @(@($Ctx.WebApps) + @($Ctx.MobileApps) | Where-Object { $_ }) -TargetSku $TargetSku `
+        -AppsNotRead:(-not ($Tenant -is [System.Collections.IDictionary] -and @($Tenant['AvailableData']) -contains 'M365AppUsageData'))
 }
 
 function Get-LoaCopilotEvidenceSentence {
@@ -4932,8 +4935,7 @@ function Get-LoaCopilotLabelNote {
     $evidence = Get-LoaCopilotEvidenceSentence -Ctx $Ctx -Tenant $Tenant
     if (-not $evidence) { return '' }
     $compliance = if ($Tenant -is [System.Collections.IDictionary]) { $Tenant['ComplianceData'] } else { $null }
-    $read = $compliance -is [System.Collections.IDictionary] -and $compliance['Loaded'] -eq $true -and
-        (-not $compliance.ContainsKey('SensitivityLabelsLoaded') -or $compliance['SensitivityLabelsLoaded'] -eq $true)
+    $read = $compliance -is [System.Collections.IDictionary] -and $compliance['Loaded'] -eq $true -and $compliance['SensitivityLabelsLoaded'] -eq $true
     $count = 0
     $counted = $read -and [int]::TryParse("$($compliance['SensitivityLabelCount'])", [ref]$count)
     if ($counted -and $count -eq 0) { return '' }
@@ -4942,7 +4944,8 @@ function Get-LoaCopilotLabelNote {
 }
 
 # The cards that propose a smaller plan on the kind of work (no desktop use, email only, no email), and the plan each proposes. A card
-# with more than one possible plan states it in Metadata.PlanTargetSku; without it the entry here, its most limited plan, counts.
+# with more than one possible plan states it in Metadata.PlanTargetSku. Without it the entry here counts: for the two Frontline cards of
+# 080 a plan that always holds.
 # '' = the license goes and nothing replaces it.
 $script:LoaCopilotPlanCardTargets = @{
     E3_TO_E1 = 'STANDARDPACK'; BIZ_DOWNGRADE = 'O365_BUSINESS_ESSENTIALS'; BIZ_BASIC_REVIEW = 'O365_BUSINESS_ESSENTIALS'
@@ -4957,7 +4960,8 @@ function Set-LoaCopilotPlanHold {
     .DESCRIPTION
         Held = Tier 2, Review, EUR 0, no claim, not for remediation. A card another question already holds keeps its text and markers and
         gets the Copilot reason after them; any other card is rewritten, so no amount and no target stays. 080's held cards take the
-        tag FRONTLINE_BLOCKED, as for the telephone service. The last sentence is the one the right-sizing view looks for.
+        tag FRONTLINE_BLOCKED, as for the telephone service. The last sentence differs from the one of Set-LoaCopilotUseHold on purpose: that
+        one keeps the right-sizing view on the whole account, and here another plan may still fit (the view applies the rule itself).
     #>
     param([Parameter(Mandatory)] $Rec, [Parameter(Mandatory)] $Ctx, [AllowNull()] $Tenant)
     $tag = "$($Rec.Tag)"
@@ -4973,7 +4977,7 @@ function Set-LoaCopilotPlanHold {
         $Rec.Text = if ($mark.Success) { $Rec.Text.Insert($mark.Index, " $evidence") } else { "$($Rec.Text.TrimEnd()) $evidence" }
         return
     }
-    $closing = "$evidence $($gate.Reason) This card proposes no license change until that use is reviewed."
+    $closing = "$evidence $($gate.Reason) No smaller plan is proposed on this card until that use is reviewed."
     if ($Rec.Metadata['RemediationIneligible'] -eq $true -and $Rec.Savings -eq 0) {
         $Rec.Text = "$($Rec.Text.TrimEnd()) $closing"
     } else {
@@ -4981,7 +4985,6 @@ function Set-LoaCopilotPlanHold {
             'EXO_ONLY_DOWNGRADE' { 'Apart from Copilot, only email activity was recorded in the report period.' }
             'EXO_SHELFWARE'      { 'No email activity is recorded for the standalone Exchange Online plan.' }
             'F3_TO_F1'           { 'No email or OneDrive activity is recorded for this account.' }
-            'BIZ_BASIC_REVIEW'   { 'The Microsoft 365 Apps usage report was not collected, so desktop Office use could not be measured.' }
             default              { if (@($Tenant['AvailableData']) -contains 'M365AppUsageData') { 'No desktop Office use was recorded in the report period.' } else { 'The Microsoft 365 Apps usage report was not collected, so desktop Office use could not be measured.' } }
         }
         $Rec.Text = "$lead $closing"

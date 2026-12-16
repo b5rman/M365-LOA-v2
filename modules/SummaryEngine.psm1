@@ -2762,7 +2762,7 @@ function Export-OptimizationSummaryText {
     # ── RIGHT-SIZING OPPORTUNITIES (expanded) ──
     [void]$sb.AppendLine("RIGHT-SIZING OPPORTUNITIES:")
     [void]$sb.AppendLine("  Frontline candidates (E3/E5) : $frontlineCandidate <- premium suite but only web/mobile usage")
-    [void]$sb.AppendLine("  Frontline blocked (archive)  : $frontlineBlocked <- fits frontline profile but archive mailbox prevents downgrade")
+    [void]$sb.AppendLine("  Frontline blocked            : $frontlineBlocked <- fits frontline profile, but the card names what prevents the downgrade")
     [void]$sb.AppendLine("  Business Basic candidates    : $businessDowngrade <- Business Standard but only web/mobile usage")
     [void]$sb.AppendLine("  E1 -> Business Basic arbitrage : $e1Downgrade <- O365 E1 costs more than Business Basic for identical capabilities")
     [void]$sb.AppendLine("  E3 -> E1 downgrade             : $o365E3Downgrade <- E3 with no desktop app use, mailbox < 50 GB")

@@ -289,7 +289,7 @@
             # Stamped like the file's other Review/0 arms (:100, :161, :210). A zero stamp is
             # deliberately not a claim under PR #165's Get-PriorClaimedSkus, so no consumer
             # reads this as the seat being spoken for.
-            $rec.Metadata = @{ FlaggedSkus = [string[]]@($sourceSku) }
+            $rec.Metadata = @{ FlaggedSkus = [string[]]@($sourceSku); PlanTargetSku = $targetSku }
             return $rec
         }
 
@@ -312,7 +312,7 @@
             $rec = [Recommendation]::new()
             $rec.Text = "Holds $sourceName ($([char]0x20AC)$($sourcePrice.ToString('N2', [cultureinfo]::InvariantCulture))/mo) and uses web/mobile apps only, which would otherwise suit $targetName ($([char]0x20AC)$($targetPrice.ToString('N2', [cultureinfo]::InvariantCulture))/mo).$activityNote SharePoint activity in the period ($(Get-LoaCountPhrase -Count $ctx.SPTotal -Singular 'action')) suggests the user is working with content. F3 web and mobile apps do support editing, but F3 provides only Kiosk-tier SharePoint and OneDrive (no personal site, no site mailbox, 2 GB OneDrive cap), so review that activity before treating this as a savings candidate. A confirmed downgrade would reduce spend by $([char]0x20AC)$($delta.ToString('N2', [cultureinfo]::InvariantCulture))/yr."
             $rec.Savings = [decimal]0; $rec.Confidence = 'Review'; $rec.Tier = 2
-            $rec.Metadata = @{ FlaggedSkus = [string[]]@($sourceSku) }
+            $rec.Metadata = @{ FlaggedSkus = [string[]]@($sourceSku); PlanTargetSku = $targetSku }
             return $rec
         }
 
@@ -361,7 +361,7 @@
             $rec = [Recommendation]::new()
             $rec.Text = "Holds $sourceName ($([char]0x20AC)$($sourcePrice.ToString('N2', [cultureinfo]::InvariantCulture))/mo) and uses web/mobile apps only, which would otherwise suit $targetName ($([char]0x20AC)$($targetPrice.ToString('N2', [cultureinfo]::InvariantCulture))/mo).$activityNote The $unmeasuredList081 could not be measured this run, so the 2 GB Frontline kiosk ceiling cannot be verified -- $confirmClause081 before considering any change. A confirmed downgrade would reduce spend by $([char]0x20AC)$($delta.ToString('N2', [cultureinfo]::InvariantCulture))/yr."
             $rec.Savings = [decimal]0; $rec.Confidence = 'Review'; $rec.Tier = 2
-            $rec.Metadata = @{ FlaggedSkus = [string[]]@($sourceSku) }
+            $rec.Metadata = @{ FlaggedSkus = [string[]]@($sourceSku); PlanTargetSku = $targetSku }
             return $rec
         }
 
@@ -416,7 +416,7 @@
             }
             $rec.Savings = [decimal]0; $rec.Confidence = 'Review'; $rec.Tier = 2
         }
-        $rec.Metadata = @{ FlaggedSkus = [string[]]@($sourceSku) }
+        $rec.Metadata = @{ FlaggedSkus = [string[]]@($sourceSku); PlanTargetSku = $targetSku }
         return $rec
     }
 }
