@@ -661,6 +661,9 @@ function Set-LoaSavingsView {
         if ($assigned -gt $shown) { $rows.Add(@('Savings from other findings on review-only accounts',$null,($assigned-$shown))) }
         if ($shown -gt $assigned) { throw 'Category totals exceed the account savings in the source workbook.' }
     }
+    if (!$rows.Count -and $Sheet.Cells[2,1].Text -eq 'No Findings') {
+        $rows.Add(@('No Findings',($Accounts.Dimension.End.Row-1),0))
+    }
     if (!$rows.Count) { return }
     $oldEnd=$Sheet.Dimension.End.Row
     if ($Sheet.Tables.Count -and $oldEnd -gt 1) {
@@ -1131,6 +1134,18 @@ foreach ($ws in $hidePkg.Workbook.Worksheets) {
 }
 $recTab=$hidePkg.Workbook.Worksheets['Assessments']
 $userReport=$hidePkg.Workbook.Worksheets['User Report']
+# The detailed exporter omits the pivot if every account has no findings.
+# Keep the normal customer totals and read-back checks, including tenant savings.
+if (!$recTab -and $ReportSnapshot -and $userReport -and $ReportSnapshot.Accounts.Count -and
+    !($ReportSnapshot.Accounts.Values | Where-Object { $_.Category -ne 'No Findings' -or $_.Savings -or $_.Compliance } | Select-Object -First 1)) {
+    $recTab=$hidePkg.Workbook.Worksheets.Add('Assessments')
+    $recTab.Cells[1,1].Value='Assessment Category'
+    $recTab.Cells[1,2].Value='User Count'
+    $recTab.Cells[1,3].Value='Estimated Annual Savings (EUR)'
+    $recTab.Cells[2,1].Value='No Findings'
+    $recTab.Cells[2,2].Value=$ReportSnapshot.Accounts.Count
+    $recTab.Cells[2,3].Value=0
+}
 if ($recTab) {
     Set-LoaSavingsView $recTab $userReport $SourceXlsx
     [int]$newLastRow = if ($recTab.Tables.Count) { $recTab.Tables[0].Address.End.Row } else { $recTab.Dimension.End.Row }

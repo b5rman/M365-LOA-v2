@@ -1009,8 +1009,17 @@ if ($PSBoundParameters['UseArchivedHeatmapGrouping'] -or ($PSBoundParameters['Re
         $groups[$key] = $groupSum
     }
     $pool = ConvertTo-LoaWordAmount $result.poolWaste.total
-    if ($null -eq $pool -or $assigned -ne ($groups.tier1 + $groups.tier2 + $groups.other) -or
-        ($assigned + $pool) -ne $result.optimizationPotentialAmount) {
+    # An empty SKU table omits its display subtotal. Only a measured zero
+    # from the matching snapshot can stand in for that missing value.
+    if ($PSBoundParameters['ReportSnapshot']) {
+        if (!$result.poolWaste.total -and !$ReportSnapshot.PoolRows.Count -and $f.Pool -eq 0) { $pool = 0d }
+        if ($pool -ne $f.Pool) { throw 'Archived pool amounts do not reconcile with the report snapshot.' }
+    }
+    # The tenant Rooms figure comes from the archived text, outside both
+    # the account groups and the unassigned pool. Never infer it by subtraction.
+    $rooms = if ($result.tenantRightSizing) { ConvertTo-LoaWordAmount $result.tenantRightSizing.amount } else { 0d }
+    if ($null -eq $pool -or $null -eq $rooms -or $assigned -ne ($groups.tier1 + $groups.tier2 + $groups.other) -or
+        ($assigned + $pool + $rooms) -ne $result.optimizationPotentialAmount) {
         throw 'Archived account and pool amounts do not reconcile with the heatmap and executive summary.'
     }
     foreach ($key in 'tier1','tier2') { $result[$key].subtotal = '€' + $groups[$key].ToString('N2',$deDE) }

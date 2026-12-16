@@ -8,6 +8,42 @@ Describe 'Customer Office reports' {
         $stamp='20260721_124546'
     }
 
+    It 'publishes a validated assessment sheet for a no-findings audit with <pool> in pool savings' -ForEach @(
+        @{pool=0d}
+        @{pool=41.37d}
+    ) -Skip:(-not (Get-Module -ListAvailable ImportExcel)) {
+        Import-Module "$root/modules/Helpers.psm1" -DisableNameChecking
+        Import-Module "$root/modules/ReportSnapshot.psm1" -DisableNameChecking
+        $dir=(New-Item -ItemType Directory -Path "$TestDrive/empty-$pool").FullName
+        $row=[pscustomobject]@{
+            'User Principal Name'='none@example.invalid';'Display Name'='No findings';Department='IT'
+            'Annual License Cost (EUR)'=600;'Monthly License Cost (EUR)'=50
+            'Assessment Confidence'='';'Uses Desktop Apps'='False';'No Desktop Apps'='True'
+            'Assigned Licenses'='SPE_E3';'License Friendly Names'='Microsoft 365 E3'
+            'Estimated Annual Savings (EUR)'=0;'Estimated Compliance Cost (EUR)'=0
+            'Assessment Category'='No Findings';'Assessment Tier'='';'All Tags'='';'Assessment'=''
+            'Exchange Intensity'='Low';'Teams Intensity'='Low';'OneDrive Intensity'='Low';'SharePoint Intensity'='Low'
+        }
+        $source=Export-LicenseOptimizationXlsx -UserRows @($row) -SummaryRows @($summary) -OutputFolder $dir -Timestamp $stamp 6>$null
+        $snapshot=Get-LoaReportAccountIndex @($row)
+        $snapshot.Facts=@{Run=$stamp;Accounts=1;Potential=$pool;Pool=$pool;Compliance=0}
+        $snapshot.Public=@{Label='Test audit';Notes=@()}
+        $snapshot.Inventory=@()
+        $snapshot.Tiles=@(if ($pool) { @{kind='tenant';base='Unassigned Licenses';savingsExact=$pool;complianceSavings=0} })
+        & "$root/postprocess/M365-SummaryXLS.ps1" -OutputFolder $dir -SourceXlsx $source -ReportSnapshot $snapshot *> $null
+        $argsForCheck=@{Snapshot=$snapshot;Folder=$dir;NoHeatmap=$true;Secure=$true;FailedReports=@('RemediationPlan')}
+        $files=Assert-LoaReportSet @argsForCheck
+        $book=Open-ExcelPackage -Path $files.LicenseAssessment
+        try {
+            $sheet=$book.Workbook.Worksheets['Assessments']
+            $sheet.Cells[2,1].Text | Should -Be 'No Findings'
+            $sheet.Cells[2,2].Value | Should -Be 1
+            $sheet.Drawings.Count | Should -Be 0
+        } finally { $book.Dispose() }
+        $snapshot.Facts.Potential+=0.01d
+        { Assert-LoaReportSet @argsForCheck } | Should -Throw '*totals disagree*'
+    }
+
     It 'shares the heatmap deadline status with Word for every date relative to the audit' {
         $cases = foreach ($date in '20/07/2026','2026-07-21','22/07/2026','unknown','') {
             [pscustomobject]@{DeadlineDate=$date}

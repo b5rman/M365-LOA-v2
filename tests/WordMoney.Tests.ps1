@@ -106,7 +106,7 @@ BeforeAll {
     # Runs the report script under the reader's culture with the real generator, and returns the payload it wrote plus
     # the text runs of the document.
     function script:Invoke-WmDoc {
-        param([string]$Folder, [string]$Summary, [string]$Culture)
+        param([string]$Folder, [string]$Summary, [string]$Culture, [hashtable]$Options=@{})
         $out = Join-Path $TestDrive ("wm-out-" + [guid]::NewGuid().ToString('N'))
         New-Item -ItemType Directory -Path $out -Force | Out-Null
         $captured = Join-Path $out 'payload.json'
@@ -120,7 +120,7 @@ BeforeAll {
         $savedExit = Get-Variable -Name LASTEXITCODE -Scope Global -ValueOnly -ErrorAction SilentlyContinue
         $failure = $null
         try {
-            Invoke-WmInCulture $Culture { & $script:wmDocScript -OutputFolder $out -CustomerName 'Contoso' -SummaryFile $Summary *> $null }
+            Invoke-WmInCulture $Culture { & $script:wmDocScript -OutputFolder $out -CustomerName 'Contoso' -SummaryFile $Summary @Options *> $null }
         } catch { $failure = $_ }
         finally {
             if ($null -ne $savedExit) { $global:LASTEXITCODE = $savedExit }
@@ -287,6 +287,38 @@ Describe 'Word money from partial and earlier inputs' -Skip:(-not $script:wmCanR
         $script:base = New-WmRun -Name 'wm-base' -Culture 'fr-BE' -Spend 123456.78d -Savings 98765.43d -Compliance 4567.89d
         # A summary text as an earlier version wrote it: no compliance line.
         $script:dropCompliance = { if ($_ -notmatch 'Estimated Annual Compliance Cost') { $_ } }
+    }
+
+    It 'reconciles an archived zero pool with <rooms> in tenant savings and still rejects a cent mismatch' -ForEach @(
+        @{rooms=0d}
+        @{rooms=123.45d}
+    ) {
+        $copy=Copy-WmRun -Run $script:base -Name "archive-$rooms" -Parts @('Heatmap','UserCsv','SummaryCsv') -EditText {
+            if ($_ -notmatch 'Detail views -- overlap with totals') { $_ }
+            if ($rooms -and $_ -match 'Tier 2 Subtotal') { '    Teams Rooms Pro to Basic: 1 of 1 rooms -- €123,45/yr' }
+        }
+        $html=Get-Content (Join-Path $copy.Dir (Split-Path $script:base.Heatmap -Leaf)) -Raw
+        $html -match 'const TILES\s*=\s*(\[.*\]);' | Should -BeTrue
+        $tiles=@($Matches[1] | ConvertFrom-Json)
+        $facts=@{Spend=123456.78d;Potential=98765.43d+$rooms;Pool=0d;Percent=80d}
+        $snapshot=@{Public=@{Label='Archived assessment';Notes=@();WordStyle='Classic'};Facts=$facts;Tiles=$tiles;PoolRows=@()}
+        $options=@{ReportSnapshot=$snapshot}
+        $csv=Join-Path $copy.Dir (Split-Path $script:base.SummaryCsv -Leaf)
+        $lines=@(Import-Csv $csv)
+        $total=$lines | Where-Object Category -eq 'Estimated Optimization Potential'
+        $total.'Annual Amount (EUR)'=$facts.Potential
+        $lines | Export-Csv $csv
+        $doc=Invoke-WmDoc $copy.Dir $copy.Txt en-US $options
+        $doc.Payload.reconciled | Should -BeTrue
+        $doc.Payload.poolWaste.items.Count | Should -Be 0
+        if ($rooms) { $doc.Payload.tenantRightSizing.amount | Should -Be '€123,45' }
+        $facts.Pool=0.01d
+        { Invoke-WmDoc $copy.Dir $copy.Txt en-US $options } | Should -Throw '*pool amounts do not reconcile*'
+        $facts.Pool=0d
+        $facts.Potential+=0.01d
+        $total.'Annual Amount (EUR)'=$facts.Potential
+        $lines | Export-Csv $csv
+        { Invoke-WmDoc $copy.Dir $copy.Txt en-US $options } | Should -Throw '*do not reconcile*'
     }
 
     It 'text only: reads each complete amount from the summary text' {
