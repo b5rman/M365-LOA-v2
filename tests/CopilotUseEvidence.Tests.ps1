@@ -944,10 +944,12 @@ Describe 'Finding 31 plan changes: the right-sizing view, from the CSV row' {
         $target.BlockCodes | Should -Contain 'RECENT_COPILOT_USE'
     }
     It 'a <Sku> user whose usage reads as no smaller plan is left as without Copilot use' -ForEach @(
-        @{ Sku = 'SPE_F1'; Size = 10; Tier = 'F3' }, @{ Sku = 'M365_F1'; Size = 10; Tier = 'F1' }
+        @{ Sku = 'SPE_F1'; Size = 10; Tier = 'F3'; Dearer = $false }, @{ Sku = 'M365_F1'; Size = 10; Tier = 'F1'; Dearer = $false }
+        # Without Teams, Office 365 F3 costs more than Office 365 E1.
+        @{ Sku = 'Office_365_E1_(no_Teams)'; Size = 10; Tier = 'F3'; Dearer = $true; Chats = 0 }
         # The edition without Teams, for a person who uses Teams: the view looks at the dearer edition with Teams.
-        @{ Sku = 'Microsoft_365_F3_EEA_(no_Teams)'; Size = 10; Tier = 'F3' }, @{ Sku = 'Office_365_E1_(no_Teams)'; Size = 3000; Tier = 'E1' }
-        @{ Sku = 'Microsoft_365_Business_Basic_EEA_(no_Teams)'; Size = 3000; Tier = 'BusinessBasic' }
+        @{ Sku = 'Microsoft_365_F3_EEA_(no_Teams)'; Size = 10; Tier = 'F3'; Dearer = $true }, @{ Sku = 'Office_365_E1_(no_Teams)'; Size = 3000; Tier = 'E1'; Dearer = $true }
+        @{ Sku = 'Microsoft_365_Business_Basic_EEA_(no_Teams)'; Size = 3000; Tier = 'BusinessBasic'; Dearer = $true }
     ) {
         $seat = {
             param($Cells)
@@ -956,7 +958,7 @@ Describe 'Finding 31 plan changes: the right-sizing view, from the CSV row' {
             $made.Inventory.UserLicenseMap[$script:cueUpn] = "$Sku; Microsoft_365_Copilot"
             $run = Invoke-CueSet $made
             $run.Csv.'Assigned Licenses' = "$Sku; Microsoft_365_Copilot"
-            $run.Csv.'Teams: Team Chat' = '20'
+            $run.Csv.'Teams: Team Chat' = if ($null -ne $Chats) { "$Chats" } else { '20' }
             $run.Csv.'Mailbox Size (MB)' = "$Size"
             $run.Csv.'Uses Desktop Apps' | Should -BeExactly 'False'
             return $run
@@ -964,11 +966,19 @@ Describe 'Finding 31 plan changes: the right-sizing view, from the CSV row' {
         $open = Get-CueTarget (& $seat $null)
         $used = Get-CueTarget (& $seat @{ Excel = '2026-12-10' })
         $open.DeltaBaseAnnualEUR | Should -Be 0 -Because 'the control proposes no smaller plan'
-        $open.TargetTier | Should -BeExactly $Tier
-        $used.TargetBaseSku | Should -BeExactly $open.TargetBaseSku
-        $used.Evidence | Should -BeExactly $open.Evidence -Because 'no downgrade was indicated, so none is withheld'
+        if ($Dearer) { $open.Clamped | Should -BeTrue -Because 'the control reached a dearer plan' } else { $open.TargetTier | Should -BeExactly $Tier }
+        $used.DeltaBaseAnnualEUR | Should -Be 0
+        $used.Evidence | Should -Not -Match 'withheld' -Because 'no downgrade was indicated'
+        # With Chats the dearer Frontline plan is stepped over, so the text names the plan held instead of it. Any other row reads the same.
+        if ($null -eq $Chats) { $used.Evidence | Should -BeExactly $open.Evidence; $used.TargetBaseSku | Should -BeExactly $open.TargetBaseSku }
         $used.BlockCodes | Should -Not -Contain 'RECENT_COPILOT_USE'
         $used.Confidence | Should -BeExactly $open.Confidence
+    }
+    It 'asks about an unpriced target too' {
+        $run = Invoke-CueSet (New-CuePlanSeat -Plan 255 -Cells @{ Excel = '2026-12-10' })
+        $run.Csv.Assessment = ''
+        Mock -ModuleName TargetLicense Resolve-TargetBaseSku { [pscustomobject]@{ TargetSku = 'STANDARDPACK'; ListMonthlyEUR = [decimal]0; Priced = $false } }
+        (Get-CueTarget $run).BlockCodes | Should -Contain 'RECENT_COPILOT_USE'
     }
     It 'a plan that stays because Frontline does not fit is under review, not validated: <Plan> with <Name>' -ForEach @(
         foreach ($plan in '081', '081f1', '265') { @{ Plan = $plan; Name = 'Word'; Cells = @{ Word = '2026-12-10' } }, @{ Plan = $plan; Name = 'an unreadable date'; Cells = @{ Excel = 'x' } } }
