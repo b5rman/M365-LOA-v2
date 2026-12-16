@@ -24,6 +24,8 @@ Pester test count the change was gated on. The current release is summarised in
 
 - When all data was collected, the cards read as before, except the Copilot Studio case with a non-interactive sign-in or workload activity.
 
+- **Verified.** Tests: the test suite in CI on this change, 20,808 passed, 0 failed, 2 skipped of 20,810 across 117 containers (the run before it: 20,773 across 116). The analyzer check passed. The seat sweep against 9520439 over 579,484 synthetic cases passed: 1,430 differ, all in the wording of the never-activated assessment, no row higher or lower. It does not reach the new wording of the other five; the tests do.
+
 ### Unreleased -- Recent Copilot use keeps a person's licenses
 
 - Amounts are in EUR per year, retail excluding VAT. The checks used synthetic data. No new permission is needed and no new data is collected.
