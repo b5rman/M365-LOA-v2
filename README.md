@@ -225,6 +225,7 @@ asks for it, and send that password by a different channel than the package.
 | Parameter | Default | Description |
 |-----------|---------|-------------|
 | `-ReportPeriod` | D90 | Usage window: D7, D30, D90, D180 |
+| `-AssessmentTextMode` | Legacy | Select `Reviewed` for customer summaries, supporting details and revised remediation guidance. |
 | `-OutputFolder` | `<script folder>\output` | Folder for output files (created if missing) |
 | `-OutputProfile` | Standard | `Standard` or `Secure`. `Secure` writes a separate run folder with three customer deliverables, prints a concise console and needs the ImportExcel module; see [Standard and Secure output profiles](#standard-and-secure-output-profiles) |
 | `-InactiveSignInDays` | 30 | Days without sign-in before an account counts as dormant (1-365) |
@@ -244,7 +245,24 @@ asks for it, and send that password by a different channel than the package.
 | `-KeepHashedUPNs` | Off | Do not turn user-name hiding off while collecting, for a run where hidden user names are acceptable or required. With `-RestorePrivacySetting` too, nothing is unhidden and the close-out still runs |
 | `-PriorReportPath` | (none) | A previous run's main CSV, for the delta file |
 
-Two notes on the audit-log switches:
+**Previewing the revised assessment and remediation text**
+
+Run `./Invoke-M365LOA.ps1 -AssessmentTextMode Reviewed` with your usual audit options. Use a new output folder to keep prior deliverables intact. The setting controls both Standard and Secure reports. The audit evaluates the same rules and uses the same prices, account totals, target licences and remediation assignments in both modes.
+
+The original CSV fields stay in their existing order, including `Assessment` and `All Tags`. Reviewed mode appends two fields after column 124, `Mailbox Hold Evidence`.
+
+| Column | Contents |
+| --- | --- |
+| 125 · `Assessment Summary` | A short account overview. Conditions, alternatives and excluded amounts qualify the estimate. |
+| 126 · `Assessment Details` | One supporting segment per tagged finding, in its original order, including repeated findings. |
+
+Use the existing numeric columns for totals. Keep the original `Assessment` field for integrations. The dashboard can expand the evidence, and Excel places the two text fields next to each other. A filtered view may show only the applicable details. If an account has an unsupported finding, the summary stays blank and the evidence remains available. Older exports still render without these columns. Both new fields can contain account information and need the same protection as the original assessment. Demo mode is a display aid. Use synthetic data for shareable examples.
+
+The remediation dashboard and Word proposal show checks before actions. When rebuilding these reports separately, pass `-AssessmentTextMode Reviewed` to both `postprocess/M365-RemediationPlan.ps1` and `postprocess/M365-RemediationDoc.ps1`. The two scripts default to Legacy. Progress is keyed to the original run and action. The executive Word assessment is unchanged.
+
+For consumers that require exactly 124 columns, run the audit with `-AssessmentTextMode Legacy`. To render an existing reviewed export with the older presentation, work on a copy in a separate folder, omit the two appended fields and use Legacy for both remediation scripts. No historical export needs to be updated.
+
+**Audit-log options**
 
 - Each run submits one audit search per week of the window for each of the three areas (Power Apps, Power Automate, Copilot): 39 searches for D90, 78 for D180, against the tenant's daily allocation of at least 200 searches in a rolling 24 hours, which every other audit search in the tenant shares. A run that reaches it reads the weeks it could not search as unread, never as zero.
 - Do not pass `-PowerPlatformAuditCoverageConfirmed` on a tenant before the probe (`tools/Invoke-AuditLogProbe.ps1`) has confirmed the operation names there. Without the switch no absence can count as a measured zero; with it an absence can (the switch is necessary, not sufficient), and an operation name that is wrong would then show as a measured zero.

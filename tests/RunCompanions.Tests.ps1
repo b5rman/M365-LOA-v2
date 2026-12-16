@@ -784,6 +784,7 @@ Describe 'Run companions -- the Standard orchestration passes the selected run t
             Set-Content -LiteralPath $harness -Value @(
                 'param($OutputFolder, $ts, $mainCsvPath)'
                 '$ReportPeriod = ''D90''; $NoHeatmap = $false; $tenantDisplayName = ''Alpha Tenant'''
+                '$AssessmentTextMode = ''Reviewed'''
                 '$standardWordErrors = [System.Collections.Generic.List[string]]::new()'
                 'function Write-Log { param($Message, $Level, $ErrorRecord) }'
                 $block
@@ -802,6 +803,8 @@ Describe 'Run companions -- the Standard orchestration passes the selected run t
 
     It 'dispatches all five post-processors without an error' {
         $script:full.Bound.Count | Should -Be 5
+        $script:full.Bound['M365-RemediationPlan'].AssessmentTextMode | Should -BeExactly 'Reviewed'
+        $script:full.Bound['M365-RemediationDoc'].AssessmentTextMode | Should -BeExactly 'Reviewed'
         $script:full.WordErrors | Should -BeNullOrEmpty
     }
 

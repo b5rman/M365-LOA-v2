@@ -41,7 +41,8 @@ function Invoke-LoaSecureReports {
         [Parameter(Mandatory)][string]$MainCsvPath,
         [string]$TenantDisplayName,
         [ValidateSet('D7','D30','D90','D180')][string]$ReportPeriod = 'D90',
-        [switch]$NoHeatmap
+        [switch]$NoHeatmap,
+        [ValidateSet('Legacy','Reviewed')][string]$AssessmentTextMode = 'Legacy'
     )
     $working = $Context.OutputFolder
     $deliverables = $Context.DeliverablesFolder
@@ -81,7 +82,9 @@ function Invoke-LoaSecureReports {
         Write-Warning "Customer-facing XLSX failed: $($_.Exception.Message)"
     }
     try {
-        Invoke-LoaSecureRenderer -Name 'M365-RemediationPlan' -ScriptRoot $ScriptRoot -Parameters @{OutputFolder=$working;ReportCsv=$MainCsvPath;TenantName=$TenantDisplayName;ErrorAction='Stop'} | Out-Null
+        $planArgs = @{OutputFolder=$working;ReportCsv=$MainCsvPath;TenantName=$TenantDisplayName;ErrorAction='Stop'}
+        if ($AssessmentTextMode -eq 'Reviewed') { $planArgs.AssessmentTextMode = $AssessmentTextMode }
+        Invoke-LoaSecureRenderer -Name 'M365-RemediationPlan' -ScriptRoot $ScriptRoot -Parameters $planArgs | Out-Null
         $remediationPath = Join-Path $working "M365_RemediationPlan_$Timestamp.html"
         if (-not (Test-Path -LiteralPath $remediationPath -PathType Leaf) -or (Get-Item -LiteralPath $remediationPath).Length -eq 0) {
             throw 'The remediation generator did not produce a completed HTML file.'

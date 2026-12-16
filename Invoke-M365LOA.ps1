@@ -52,6 +52,9 @@ using module .\modules\Classes.psm1
     Skip Security & Compliance posture collection (DLP, sensitivity labels, retention). Defaults to the value of -SkipEXO if not specified.
 .PARAMETER VerboseLog
     Enable DEBUG-level logging for per-user/per-scenario tracing.
+.PARAMETER AssessmentTextMode
+    Reviewed appends two display columns and uses the reviewed report wording.
+    Legacy keeps the original 124-column CSV and report presentation.
 .PARAMETER NoHeatmap
     Skip automatic heatmap HTML generation after CSV export.
 .PARAMETER RestorePrivacySetting
@@ -113,7 +116,9 @@ param(
     [switch]$KeepHashedUPNs,
     [string]$PriorReportPath,
     [ValidateSet('Standard','Secure')]
-    [string]$OutputProfile = 'Standard'
+    [string]$OutputProfile = 'Standard',
+    [ValidateSet('Legacy','Reviewed')]
+    [string]$AssessmentTextMode = 'Legacy'
 )
 
 # PowerShell 7.7 or later only (README, Requirements). On .NET 11 a double converts to a decimal exactly, so a money figure
@@ -271,8 +276,10 @@ if ($env:LOA_RUNTIME_HOST -eq 'MemoryV1') {
 }
 if ($env:LOA_RUNTIME_HOST -eq 'MemoryV1') {
     Import-LoaMemoryModule 'modules/OutputWriter.psm1'
+    Import-LoaMemoryModule 'modules/AssessmentText.psm1'
 } else {
     Import-Module "$PSScriptRoot\modules\OutputWriter.psm1" -Force -DisableNameChecking
+    Import-Module "$PSScriptRoot\modules\AssessmentText.psm1" -Force -DisableNameChecking
 }
 if ($env:LOA_RUNTIME_HOST -eq 'MemoryV1') {
     Import-LoaMemoryModule 'modules/SummaryEngine.psm1'
@@ -642,6 +649,7 @@ $_entraGovernance = if ($EntraData.EntraGovernance -is [System.Collections.IDict
 }
 
 $TenantContext = @{
+    IncludeAssessmentText = ($AssessmentTextMode -eq 'Reviewed')
     SkuData         = $SkuData
     Lookups         = $Lookups
     ReportPeriod    = $ReportPeriod
@@ -932,6 +940,7 @@ foreach ($_admLkp in @($EntraData.AdminRoles, $EntraData.PimEligibleRoles, $Entr
 $preDuplicateNames = Get-DuplicateNameLookup -LkpUserObj $SkuInventoryData.LkpUserObj -LkpMailboxType $SkuInventoryData.LkpMailboxType -UserLicenseMap $SkuInventoryData.UserLicenseMap -ExcludeAdminUpns $_dupAdminUpns.ToArray()
 
 $userRows = [System.Collections.Generic.List[PSCustomObject]]::new()
+$presentationCounts = @{Reviewed=0; NoFinding=0; Partial=0; Legacy=0; Failed=0}
 $userCount = 0; $recCount = 0; $userFailCount = 0; $userSkipCount = 0
 # EX-15 / EX-01 tenant-row counters (consumed by Build-ExecutiveSummary, Stage 5e).
 # Token lists mirror the catalogue's service-plan spellings: any SharePoint tier
@@ -1312,6 +1321,13 @@ foreach ($upn in $allUPNs) {
         $row = Build-UserRow -Context $ctx -Recommendations $recommendations `
             -PrimaryCategory $primaryCategory -SkuInventoryData $SkuInventoryData -ReportPeriod $ReportPeriod `
             -ComplianceData $TenantContext.ComplianceData
+        if ($AssessmentTextMode -eq 'Reviewed') {
+            # Presentation must never enter the per-account failure path below.
+            try {
+                $status = Add-LoaAssessmentPresentation -Context $ctx -Recommendations $recommendations -Row $row -ReportPeriod $ReportPeriod
+                $presentationCounts[$status]++
+            } catch { $presentationCounts.Failed++ }
+        }
         $userRows.Add($row)
 
         if ($recommendations.Count -gt 0) { $recCount += $recommendations.Count }
@@ -1378,6 +1394,21 @@ foreach ($row in $userRows) {
 $sortedRows = @($userRows | Sort-Object '_SortKey', 'Assessment Category', 'User Principal Name')
 foreach ($row in $sortedRows) { $row.PSObject.Properties.Remove('_SortKey') }
 $userRows = [System.Collections.Generic.List[PSCustomObject]]::new([PSCustomObject[]]$sortedRows)
+if ($AssessmentTextMode -eq 'Reviewed') {
+    Write-Log ("Assessment text: " + (($presentationCounts.GetEnumerator() | Sort-Object Key | ForEach-Object { "$($_.Key)=$($_.Value)" }) -join ', '))
+    # Export-LicenseOptimizationCsv derives its columns from the first sorted row.
+    foreach ($item in $userRows) {
+        if (-not $item.PSObject.Properties['Assessment Summary'] -or -not $item.PSObject.Properties['Assessment Details']) {
+            foreach ($original in $userRows) {
+                $original.PSObject.Properties.Remove('Assessment Summary')
+                $original.PSObject.Properties.Remove('Assessment Details')
+            }
+            $AssessmentTextMode = 'Legacy'
+            Write-Log 'Incomplete assessment display columns. Using the original report format for this run.' -Level WARN
+            break
+        }
+    }
+}
 
 # 5a. Per-user CSV
 $mainCsvPath = Export-LicenseOptimizationCsv -Rows $userRows -OutputFolder $OutputFolder -Timestamp $ts
@@ -1549,7 +1580,7 @@ $standardWordErrors = [System.Collections.Generic.List[string]]::new()
 
 if ($OutputProfile -eq 'Secure') {
 # Customer deliverables. Source-owned policy; only completed files are promoted.
-Invoke-LoaSecureReports -Context $secureOutput -ScriptRoot $PSScriptRoot -Timestamp $ts -MainCsvPath $mainCsvPath -TenantDisplayName $tenantDisplayName -ReportPeriod $ReportPeriod -NoHeatmap:$NoHeatmap
+Invoke-LoaSecureReports -Context $secureOutput -ScriptRoot $PSScriptRoot -Timestamp $ts -MainCsvPath $mainCsvPath -TenantDisplayName $tenantDisplayName -ReportPeriod $ReportPeriod -NoHeatmap:$NoHeatmap -AssessmentTextMode $AssessmentTextMode
 # End customer deliverables.
 } else {
 # Heatmap HTML
@@ -1603,7 +1634,7 @@ $remediationScript = Join-Path $PSScriptRoot "postprocess\M365-RemediationPlan.p
 if (Test-Path $remediationScript) {
     Write-Host "  Generating remediation plan dashboard ..." -ForegroundColor DarkGreen
     try {
-        & $remediationScript -OutputFolder $OutputFolder -ReportCsv $mainCsvPath -TenantName $tenantDisplayName
+        & $remediationScript -OutputFolder $OutputFolder -ReportCsv $mainCsvPath -TenantName $tenantDisplayName -AssessmentTextMode $AssessmentTextMode
         Write-Log "Remediation plan dashboard generated successfully"
     } catch {
         Write-Log "Remediation plan generation failed" -Level WARN -ErrorRecord $_
@@ -1616,7 +1647,7 @@ $remediationDocScript = Join-Path $PSScriptRoot "postprocess\M365-RemediationDoc
 if (Test-Path $remediationDocScript) {
     Write-Host "  Generating remediation proposal document ..." -ForegroundColor DarkGreen
     try {
-        & $remediationDocScript -OutputFolder $OutputFolder -ReportCsv $mainCsvPath -CustomerName $tenantDisplayName
+        & $remediationDocScript -OutputFolder $OutputFolder -ReportCsv $mainCsvPath -CustomerName $tenantDisplayName -AssessmentTextMode $AssessmentTextMode
         Write-Log "Remediation proposal document generated successfully"
     } catch {
         Write-Log "Remediation proposal generation failed" -Level WARN -ErrorRecord $_
