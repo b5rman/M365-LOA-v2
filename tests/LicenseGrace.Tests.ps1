@@ -2284,6 +2284,8 @@ Describe 'Per-window grace on 176 and 178 -- the Power BI shelfware cards' {
             function script:New-LkSeat {
                 param($Row)
                 $patch = @{}
+                # 080 books Microsoft 365 E5 down to F3 only where the telephone service does not need it (finding 32): its Phone System plan is off here.
+                if ($Row.ContainsKey('Claim') -and $Row.Claim -eq 'FRONTLINE') { $patch.UserLicenseOffTokensMap = @{ $script:lgUpn = @{ 'SPE_E5' = [string[]]@('MCOEV') } }; $patch.UserDisabledPlansMap = @{} }
                 if ($Row.OffSku) {
                     $off = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
                     foreach ($plan in $Row.OffPlans) { [void]$off.Add($plan) }

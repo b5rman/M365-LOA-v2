@@ -229,6 +229,7 @@ $removeCategories.Add('No Findings') | Out-Null
 #    themselves say what the workbook's reader needs.
 #  - 'Mailbox Hold Evidence' (column 124, after it) is deliberately NOT listed: it explains the 'Litigation Hold' cell, which
 #    the customer workbook shows.
+#  - 'Telephone Activity Evidence' (column 125, the last one) is NOT listed either: the owner approved it for the customer (2026-12-15).
 $customerHiddenColumns = @(
     'Savings Breakdown'
     'Power Apps Launches'

@@ -612,6 +612,13 @@
             # claiming it would suppress (and, in 125's netting, shrink) a figure on euros this one never held.
             $rec.Metadata.FlaggedSkus = [string[]]@($ctx.SkuList | Where-Object { (Test-SkuIsAssessable -Sku $_) -and (Get-SkuMonthlyPrice $_) -gt 0 })
         }
+        # Audit finding 32: Exchange Online Plan 2 alone ends a telephone service on this account. It keeps the Exchange DLP right.
+        # The retain note is left out of a held card: it names that plan and its price.
+        $phone025 = Get-LoaTeamsPhoneGate -Ctx $ctx -Tenant $tenant -PriorResults $priorResults -RemovedSkus @($ctx.SkuList)
+        if ($phone025.Blocked) {
+            Set-LoaRemovalHold -Rec $rec -Gate (Join-LoaRemovalGate -Dlp @{ Blocked = $false; Note = '' } -Phone $phone025) -RemovedSkus @($ctx.SkuList) `
+                -Lead $nhLead025.TrimEnd() -Proposal 'A move to Exchange Online Plan 2'
+        }
         return $rec
     }
 }

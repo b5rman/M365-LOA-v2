@@ -6,6 +6,21 @@ This is the full catalogue of checks the assessment runs, grouped by area: one r
 finding a customer can see on an assessment card. The README's [What It Does](README.md#what-it-does)
 section carries the per-area summary. Re-verified row by row against the scenario code on 2026-08-19.
 
+## Telephone service: one rule for every check that removes or replaces a license
+
+Teams Phone needs a license with Teams and Phone System. These checks ask the same question before they propose a change: 8, 11 to 16, 19, 22 to 28, 31, 37, 40 to 46, 66, 86,
+107, 112, 139 to 144, and the guest check 6. The right-sizing view of the remediation plan asks it too, from the `Telephone Activity Evidence` column of the export.
+
+| Situation | What the check does |
+|---|---|
+| Teams and Phone System are both shown to stay, with the new license or with one that stays | Nothing changes: the finding and its saving stay |
+| A separate telephone license (Teams Phone, Teams Phone Mobile, Business Voice), or the license of a resource account or shared phone, would go or lose Teams or Phone System | Held for review with no saving, also after a quiet period |
+| Phone System comes only with an E5-class suite, and a call was recorded (also in an incomplete log) | Held for review with no saving. Checks 26, 27, 31, 37 and 66 are withdrawn instead |
+| The same suite, with a calling plan beside it, or without two complete call logs | Held for review with no saving |
+| The same suite, two complete call logs and no call | The finding and its saving stay, at Review, and the card asks to verify that no assigned number depends on Teams |
+
+A held card claims no license and is in no remediation package. A blocked sign-in is not taken as proof that a telephone service has ended. Assigned telephone numbers are not read.
+
 ## Tier 0 — Unlicensed & Non-Human Accounts
 | # | Check | Description |
 |---|-------|-------------|

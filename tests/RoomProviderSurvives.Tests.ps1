@@ -95,7 +95,7 @@ BeforeAll {
             [ValidateSet('RoomMailbox', 'UserMailbox', 'SharedMailbox', 'EquipmentMailbox')][string]$Mailbox = 'RoomMailbox',
             [switch]$Disabled, [switch]$NoSignIn, [int]$SignInDaysAgo = 20, [string]$Created = '2024-01-15T00:00:00Z',
             [int]$MailboxMb = 1500, [switch]$UnknownSize, [switch]$Hold, [switch]$AutoExp,
-            [hashtable]$Off = $null, [switch]$Pstn
+            [hashtable]$Off = $null, [switch]$Pstn, [switch]$NoPstn
         )
         $isRoomKind = ($Mailbox -in @('RoomMailbox', 'EquipmentMailbox'))
         $upn = if ($isRoomKind) { 'room@contoso.com' } else { 'user@contoso.com' }
@@ -138,7 +138,9 @@ BeforeAll {
             B2bGuestsCovered = $false
         }
         if ($inventory.ContainsKey('UserLicenseOffTokensMap')) { $tenant.UserLicenseOffTokensMap = $inventory.UserLicenseOffTokensMap }
-        if ($Pstn) {
+        # Two complete call logs with no call, and both switched-off maps, are the default: finding 32 holds an E5 removal that has no call evidence. -NoPstn leaves the log out.
+        if (-not $tenant.ContainsKey('UserLicenseOffTokensMap')) { $tenant.UserLicenseOffTokensMap = @{} }
+        if ($Pstn -or -not $NoPstn) {
             $tenant.AvailableData = @($tenant.AvailableData) + 'PstnData'
             $tenant.PstnCallProfile = @{ $upn = @{ Domestic = 0; International = 0; Unknown = 0; Total = 0; Conference = 0; DirectRouting = 0 } }
             $tenant.PstnDataComplete = $true; $tenant.PstnDirectRoutingLoaded = $true; $tenant.PstnDirectRoutingComplete = $true; $tenant.PstnWindowDays = 90
@@ -280,6 +282,10 @@ BeforeAll {
         $isAre = if ($Claimed.Count -eq 1) { 'is' } else { 'are' }
         $it = if ($Claimed.Count -eq 1) { 'it' } else { 'them' }
         return " The standalone $(Join-RpsNames $Claimed) $isAre also put forward by the duplicate-coverage assessment as included in $(Get-RpsName $Provider). Removing $it here rests on this assessment's finding that a resource account needs none of these licenses, not on that license staying."
+    }
+    # The sentence an E5 removal carries when two complete call logs show no call (audit finding 32, the owner's wording of 2026-12-14).
+    function script:Get-RpsQuietNote {
+        return ' No PSTN or Direct Routing calls were recorded during the period checked. Before switching, verify that no assigned telephone number or operational phone service depends on Teams.'
     }
     # Kind (c), first half: the two removals are alternatives (the provider's name, the standalone licences it was said to cover).
     function script:Get-RpsNoteAlt {
@@ -464,7 +470,7 @@ Describe 'Scenario 070 records what each claim rests on -- Metadata CoveredBy' {
 
 Describe 'The conflict seats -- a provider another card removes (owner ruling 2026-11-22)' {
     Context 'the owner''s case: a standalone Entra ID P2 included in Microsoft 365 E5, beside the removal of E5 on a room (b, the standalone is independent)' {
-        It '<Name>: 070 puts P2 forward as included in E5 and 160 books E5 at its figure; each card says the removal of P2 rests on 160''s own finding, no figure moves' -ForEach @(
+        It '<Name>: 070 puts P2 forward as included in E5 and 160 books E5 at its figure, at Review with the telephone sentence; each card says the removal of P2 rests on 160''s own finding, no figure moves' -ForEach @(
             @{ Name = 'no sign-in record ever (state 2a)'; Key = 'owner-2a' }
             @{ Name = 'sign-in blocked and no record (state 1)'; Key = 'owner-1' }
         ) {
@@ -478,11 +484,11 @@ Describe 'The conflict seats -- a provider another card removes (owner ruling 20
             Assert-RpsMoney $dup $p2 "$Name 070"
             $dup.Metadata['CoveredBy']['AAD_PREMIUM_P2'] | Should -BeExactly 'SPE_E5'
             Assert-RpsMoney $room $e5 "$Name 160"
-            $room.Confidence | Should -BeExactly 'High'
+            $room.Confidence | Should -BeExactly 'Review' -Because 'E5 includes Phone System: two complete call logs and no call book the removal, but at Review'
             (Get-RpsFlagged $room) | Should -Be @('SPE_E5') -Because 'the stamp is what 160 books: E5 alone'
             @($room.Metadata['IndependentOfProvider']) | Should -Be @('AAD_PREMIUM_P2')
             (Get-RpsMetaKeys $room) | Should -BeExactly 'FlaggedSkus,IndependentOfProvider'
-            $room.Text | Should -Match ([regex]::Escape((Get-RpsNoteB @('AAD_PREMIUM_P2') 'SPE_E5'))) -Because "the sentences: $($room.Text)"
+            $room.Text | Should -Match ([regex]::Escape((Get-RpsNoteB @('AAD_PREMIUM_P2') 'SPE_E5') + (Get-RpsQuietNote))) -Because "the sentences, the telephone sentence after them and before the money sentence: $($room.Text)"
             $room.Text.EndsWith(" Potential annual savings: $(Format-RpsEuro $e5)") | Should -BeTrue -Because 'the money sentence stays last'
             ($room.Text.IndexOf('removing it', [StringComparison]::Ordinal) -lt 0) | Should -BeTrue
             Assert-RpsRowSavings $run ($p2 + $e5) "$Name row"
@@ -497,7 +503,11 @@ Describe 'The conflict seats -- a provider another card removes (owner ruling 20
             $room.Confidence | Should -BeExactly 'Review'
             (Get-RpsMetaKeys $room) | Should -BeExactly '' -Because 'a card that books nothing records nothing'
             $room.Text | Should -BeExactly "RoomMailbox -- resource account holds Microsoft 365 E5. Booking-only resource mailboxes require no license at all. No interactive or non-interactive sign-in is recorded for this account, which is consistent with a booking-only resource. Entra has only recorded interactive sign-ins since April 2020 and non-interactive sign-ins since May 2020, so an earlier device sign-in would not appear here. Review whether a Teams Rooms device uses this account before changing its licensing. A room can also host meetings license-free in bring-your-own-device form -- attendees join from their own laptops with the room's screen and camera as passive peripherals. Option 1: remove the license entirely if this is a booking-only resource with no device. Option 2: replace it with Teams Rooms Basic/Pro if a Teams Rooms device is in use."
-            Assert-RpsRowSavings $run (Get-RpsAnnual @('AAD_PREMIUM_P2')) 'state 2b row'
+            # The two complete quiet call logs of this file's seats let the E5 voice card (180) book beside the one 160 books nothing on: the row is 070's figure and that card's.
+            $voice = Get-RpsCard $run.Run.Recs @('E5_VOICE')
+            $voice | Should -Not -BeNullOrEmpty -Because 'non-vacuity: 160 stamps nothing here, so the E5 voice card stands'
+            Assert-RpsMoney $voice 77.28d 'state 2b E5 voice'
+            Assert-RpsRowSavings $run ((Get-RpsAnnual @('AAD_PREMIUM_P2')) + 77.28d) 'state 2b row: 070 and the E5 voice card, nothing of 160'
         }
     }
 
@@ -516,79 +526,84 @@ Describe 'The conflict seats -- a provider another card removes (owner ruling 20
     }
 
     Context 'Microsoft 365 E5 beside a standalone Teams Phone licence on a room (c, the room is entitled to keep the standalone and only E5 was said to cover it)' {
-        It 'the two removals are alternatives and the better one is booked once: 070 books the standalone, 160 books E5 less that amount, the row is the cost of E5 alone' {
-            $run = Get-RpsRun 'e5-mcoev' { New-RpsSeat -Skus @('SPE_E5', 'MCOEV') -NoSignIn -Created '' }
-            $dup = Get-RpsCard $run.Run.Recs @('DUPLICATE'); $room = Get-RpsCard $run.Run.Recs @('ROOM_EQUIPMENT')
+        It 'the two cards together would end the telephone service, so 160 is held: 070 books the standalone, 160 books nothing and says why, the row is 070''s own figure, and a quiet period does not release it' {
+            $run = Get-RpsRun 'e5-mcoev' { New-RpsSeat -Skus @('SPE_E5', 'MCOEV') -NoSignIn -Created '' -NoPstn }
+            $quiet = Get-RpsRun 'e5-mcoev-quiet' { New-RpsSeat -Skus @('SPE_E5', 'MCOEV') -NoSignIn -Created '' }
+            $dup = Get-RpsCard $run.Run.Recs @('DUPLICATE')
             $e5 = Get-RpsAnnual @('SPE_E5'); $phone = Get-RpsAnnual @('MCOEV')
             $e5 | Should -Be 732.48d -Because 'non-vacuity: the shipped price list'
             $phone | Should -Be 104.40d -Because 'non-vacuity: the shipped price list'
             Assert-RpsMoney $dup $phone '070'
             $dup.Metadata['CoveredBy']['MCOEV'] | Should -BeExactly 'SPE_E5'
-            Assert-RpsMoney $room ($e5 - $phone) '160: E5 less what 070 already counts for the standalone'
-            $room.Confidence | Should -BeExactly 'High'
-            $room.Tier | Should -Be 2
-            (Get-RpsFlagged $room) | Should -Be @('SPE_E5') -Because 'the provider stays in the sum and in the stamp: it is the licence this card books'
-            @($room.Metadata['AlternativeToClaim']) | Should -Be @('MCOEV')
-            ($room.Metadata['AlternativeToClaim'] -is [string[]]) | Should -BeTrue -Because 'a list of part numbers, typed as the stamp is'
-            $room.Metadata['NettedPriorClaim'] | Should -BeOfType ([decimal])
-            $room.Metadata['NettedPriorClaim'] | Should -Be $phone
-            (Get-RpsMetaKeys $room) | Should -BeExactly 'AlternativeToClaim,FlaggedSkus,NettedPriorClaim' -Because 'no ProviderRetained: the provider is handed back on the better route'
-            $expected = (Get-RpsNoteAlt @('MCOEV') 'SPE_E5') + (Get-RpsNoteIncrement @('SPE_E5') @('MCOEV') $e5 $phone)
-            $room.Text | Should -Match ([regex]::Escape($expected)) -Because "the two sentences, in this order, before the money sentence: $($room.Text)"
-            $room.Text.EndsWith(" Potential annual savings: $(Format-RpsEuro ($e5 - $phone))") | Should -BeTrue -Because 'the money sentence stays last and its figure is the booked Savings'
-            $room.Text | Should -Not -Match 'no pricing data'
-            # The two routes: A keeps E5 and removes the standalone (070's figure alone); B hands E5 back and keeps the standalone (E5's own cost). The row is B.
-            Assert-RpsRowSavings $run $e5 'row: the better route (836.88 on master)'
+            $expected = "RoomMailbox -- resource account has $(Get-RpsName 'MCOEV') but also carries $(Get-RpsName 'SPE_E5'). Removing the non-room license is not proposed while this is open. The account holds $(Get-RpsName 'MCOEV'). After this change no license on the account is shown to keep Teams or Phone System, which the telephone service needs. Verify the telephone service of this account first."
+            foreach ($case in @(@{ Name = 'no call evidence'; Run = $run }, @{ Name = 'two complete quiet call logs'; Run = $quiet })) {
+                $room = Get-RpsCard $case.Run.Run.Recs @('ROOM_EQUIPMENT')
+                $room | Should -Not -BeNullOrEmpty -Because "$($case.Name) : the card exists"
+                Assert-RpsMoney $room 0 "$($case.Name) 160"
+                $room.Confidence | Should -BeExactly 'Review'
+                $room.Tier | Should -Be 2
+                (Get-RpsFlagged $room).Count | Should -Be 0 -Because "$($case.Name) : a held card flags no licence"
+                (Get-RpsMetaKeys $room) | Should -BeExactly 'RemediationIneligible,TeamsPhoneBlockedSkus' -Because "$($case.Name) : no alternative is recorded for a card that books nothing"
+                $room.Metadata['RemediationIneligible'] | Should -BeTrue
+                @($room.Metadata['TeamsPhoneBlockedSkus']) | Should -Be @('SPE_E5')
+                $room.Text | Should -BeExactly $expected -Because "$($case.Name) : $($room.Text)"
+                $room.Text | Should -Not -Match 'Potential annual savings' -Because 'a held card names no figure'
+                $room.Text.Contains($script:rpsEur) | Should -BeFalse -Because 'a held card names no figure'
+            }
+            # The row is 070's own amount: it removes the standalone only; E5 stays (the telephone service needs it).
+            Assert-RpsRowSavings $run $phone 'row: 070 alone (836.88 on master)'
+            $run.Run.Row.'Savings Breakdown' | Should -BeExactly 'DUPLICATE=104.40'
+            $run.Run.Row.'Annual License Cost (EUR)' | Should -Be ($e5 + $phone)
+            $quiet.Run.Row.'Savings Breakdown' | Should -Not -Match 'ROOM_EQUIPMENT' -Because 'the hold is the same after a quiet period'
             $row = (ConvertTo-StableDecimal $run.Run.Row.$($script:rpsMoneyColumn))
-            $row | Should -Be ([math]::Max((ConvertTo-StableDecimal $dup.Savings), $e5)) -Because 'the row is the better of the two routes'
-            $row | Should -BeGreaterThan ((ConvertTo-StableDecimal $dup.Savings)) -Because 'and it is not route A, which keeps the suite'
-            $run.Run.Row.'Annual License Cost (EUR)' | Should -Be ($e5 + $phone) -Because 'the room keeps the Teams Phone licence it is entitled to'
             $breaks = Get-RpsBreaks $run.Run.Recs $run.Seat.Ctx.SkuList -RowSavings $row
-            $breaks.Count | Should -Be 0
-            $withoutRow = Get-RpsBreaks $run.Run.Recs $run.Seat.Ctx.SkuList
-            $withoutRow.Count | Should -Be 1 -Because 'non-vacuity: the way out is the alternative stamp with the row, not the absence of a claim'
+            $breaks.Count | Should -Be 0 -Because 'no booked card removes E5: the hold is what closes the conflict, not an alternative'
         }
 
-        It 'a room-permitted calling plan with PSTN evidence beside it: E5 is stamped again, so the E5 voice card stands down as on master; the calling plan''s own shelfware card is the only other money' {
+        It 'a room-permitted calling plan with PSTN evidence beside it: 160 is held, so it stamps no E5 and the E5 voice card books again; the calling plan''s own shelfware card and 070''s duplicate are the other money' {
             $run = Get-RpsRun 'e5-mcoev-pstn' { New-RpsSeat -Skus @('SPE_E5', 'MCOEV', 'MCOPSTN_5') -NoSignIn -Pstn }
             $room = Get-RpsCard $run.Run.Recs @('ROOM_EQUIPMENT')
-            $e5 = Get-RpsAnnual @('SPE_E5'); $phone = Get-RpsAnnual @('MCOEV'); $callingPlan = Get-RpsAnnual @('MCOPSTN_5')
-            Assert-RpsMoney $room ($e5 - $phone) '160'
-            @($room.Metadata['AlternativeToClaim']) | Should -Be @('MCOEV')
-            (Get-RpsCard $run.Run.Recs @('E5_VOICE')) | Should -BeNullOrEmpty -Because '160 stamps E5 again, so 180 stands down for it as it does on master'
+            $phone = Get-RpsAnnual @('MCOEV'); $callingPlan = Get-RpsAnnual @('MCOPSTN_5')
+            Assert-RpsMoney $room 0 '160'
+            (Get-RpsMetaKeys $room) | Should -BeExactly 'RemediationIneligible,TeamsPhoneBlockedSkus'
+            @($room.Metadata['TeamsPhoneBlockedSkus']) | Should -Be @('SPE_E5')
+            $room.Metadata.ContainsKey('AlternativeToClaim') | Should -BeFalse
+            $voice = Get-RpsCard $run.Run.Recs @('E5_VOICE')
+            $voice | Should -Not -BeNullOrEmpty -Because 'non-vacuity: 160 stamps nothing, so 180 no longer stands down for E5'
+            Assert-RpsMoney $voice 77.28d '180'
             $shelfware = Get-RpsCard $run.Run.Recs @('CALLING_PLAN_SHELFWARE')
             $shelfware | Should -Not -BeNullOrEmpty -Because 'non-vacuity: the calling plan has no call on record'
             Assert-RpsMoney $shelfware $callingPlan '105'
-            Assert-RpsRowSavings $run ($e5 + $callingPlan) 'row: E5 (the better route) plus the idle calling plan (899.28 on master)'
-            $row = (ConvertTo-StableDecimal $run.Run.Row.$($script:rpsMoneyColumn))
-            $breaks = Get-RpsBreaks $run.Run.Recs $run.Seat.Ctx.SkuList -RowSavings ($row - $callingPlan)
-            $breaks.Count | Should -Be 0 -Because 'the row less the card that is independent of the pair is the sum of the two cards'
+            Assert-RpsRowSavings $run ($phone + $callingPlan + 77.28d) 'row: 070, the idle calling plan and the E5 voice card; nothing of 160 (899.28 on master)'
+            $breaks = Get-RpsBreaks $run.Run.Recs $run.Seat.Ctx.SkuList 'ROOM_EQUIPMENT'
+            $breaks.Count | Should -Be 0 -Because 'the held card removes nothing'
         }
 
-        It 'a claim of kind (c) and one of kind (b) on one provider, through the real 070: Teams Phone is the alternative, Plan 2 (a small mailbox does not need it) goes on either route, and the row is E5 and Plan 2' {
-            $run = Get-RpsRun 'e5-mcoev-plan2-small' { New-RpsSeat -Skus @('SPE_E5', 'MCOEV', 'EXCHANGEENTERPRISE') -NoSignIn }
+        It 'a claim of kind (c) and one of kind (b) on one provider, through the real 070: 160 is held for the Teams Phone licence, so neither is netted nor found independent, and the row is 070''s figure alone' {
+            $run = Get-RpsRun 'e5-mcoev-plan2-small' { New-RpsSeat -Skus @('SPE_E5', 'MCOEV', 'EXCHANGEENTERPRISE') -NoSignIn -NoPstn }
             $dup = Get-RpsCard $run.Run.Recs @('DUPLICATE'); $room = Get-RpsCard $run.Run.Recs @('ROOM_EQUIPMENT')
-            $e5 = Get-RpsAnnual @('SPE_E5'); $phone = Get-RpsAnnual @('MCOEV'); $plan2 = Get-RpsAnnual @('EXCHANGEENTERPRISE')
+            $phone = Get-RpsAnnual @('MCOEV'); $plan2 = Get-RpsAnnual @('EXCHANGEENTERPRISE')
             @(Get-RpsFlagged $dup) | Should -Be @('EXCHANGEENTERPRISE', 'MCOEV') -Because 'non-vacuity: 070 puts both forward, in part number order'
             Assert-RpsMoney $dup ($phone + $plan2) '070'
-            Assert-RpsMoney $room ($e5 - $phone) '160: E5 less the Teams Phone licence only'
-            @($room.Metadata['AlternativeToClaim']) | Should -Be @('MCOEV')
-            @($room.Metadata['IndependentOfProvider']) | Should -Be @('EXCHANGEENTERPRISE')
-            (Get-RpsMetaKeys $room) | Should -BeExactly 'AlternativeToClaim,FlaggedSkus,IndependentOfProvider,NettedPriorClaim'
-            $expected = (Get-RpsNoteAlt @('MCOEV') 'SPE_E5') + (Get-RpsNoteB @('EXCHANGEENTERPRISE') 'SPE_E5') + (Get-RpsNoteIncrement @('SPE_E5') @('MCOEV') $e5 $phone)
-            $room.Text | Should -Match ([regex]::Escape($expected)) -Because "$($room.Text)"
-            Assert-RpsRowSavings $run ($e5 + $plan2) 'row: E5 and Plan 2 go, the Teams Phone licence stays'
+            Assert-RpsMoney $room 0 '160'
+            $room.Confidence | Should -BeExactly 'Review'
+            (Get-RpsMetaKeys $room) | Should -BeExactly 'RemediationIneligible,TeamsPhoneBlockedSkus'
+            $room.Metadata.ContainsKey('IndependentOfProvider') | Should -BeFalse
+            $room.Text | Should -Match ([regex]::Escape(' Verify the telephone service of this account first.')) -Because "$($room.Text)"
+            Assert-RpsRowSavings $run ($phone + $plan2) 'row: 070 alone; E5, Plan 2 and the Teams Phone licence all stay (the room card holds)'
             $row = (ConvertTo-StableDecimal $run.Run.Row.$($script:rpsMoneyColumn))
             $breaks = Get-RpsBreaks $run.Run.Recs $run.Seat.Ctx.SkuList -RowSavings $row
             $breaks.Count | Should -Be 0
         }
 
-        It 'the same three licences on a room whose mailbox is of unknown size: E5 is kept for the Plan 2 it supplies, so nothing here is an alternative and 160 books nothing' {
+        It 'the same three licences on a room whose mailbox is of unknown size: E5 is kept for the Plan 2 it supplies, and the Teams Phone licence holds the card too, so 160 books nothing and records only the hold' {
             $run = Get-RpsRun 'e5-mcoev-plan2-unk' { New-RpsSeat -Skus @('SPE_E5', 'MCOEV', 'EXCHANGEENTERPRISE') -NoSignIn -UnknownSize }
             $room = Get-RpsCard $run.Run.Recs @('ROOM_EQUIPMENT')
             Assert-RpsMoney $room 0 '160'
-            (Get-RpsMetaKeys $room) | Should -BeExactly ''
+            $room.Confidence | Should -BeExactly 'Review'
+            (Get-RpsMetaKeys $room) | Should -BeExactly 'RemediationIneligible,TeamsPhoneBlockedSkus'
             $room.Text | Should -Match 'nothing else on this account supplies it' -Because 'non-vacuity: the blocked arm, which keeps E5'
+            $room.Text | Should -Match ([regex]::Escape(' Verify the telephone service of this account first.')) -Because "$($room.Text)"
         }
     }
     Context 'a Business Premium seat on a room with a mailbox that needs Exchange Online Plan 2, on the closed-negative arm (c)' {
@@ -751,52 +766,65 @@ Describe 'Positive controls and the arms that book nothing -- 160 is what it was
 # -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 Describe 'The claim list and the retained pool -- every condition reached by itself behind a stub prior card' {
     BeforeAll {
-        # The base seat: a room with no sign-in record and a creation date from 2024 (the closed negative), holding Microsoft 365 E5 and a standalone Teams Phone licence, which is
-        # room-permitted (160's mixed arm). The stub claims MCOEV as included in E5. On the real code that is a kind-c seat: the two removals are alternatives and 160 books E5 less the standalone.
+        # The base seat: a room with no sign-in record and a creation date from 2024 (the closed negative), holding Microsoft 365 Business Premium and a standalone Teams Shared Devices
+        # licence (MCOCAP), which is room-permitted (160's mixed arm). The stub claims MCOCAP as included in Business Premium: a kind-c seat, the two removals are alternatives and 160 books
+        # the suite less the standalone. A Teams Phone licence cannot stand in for it any more (audit finding 32, owner decision 2026-12-15): a separate telephone licence holds the card, so its
+        # alternatives are no longer reached with one, and Teams Shared Devices (30.00 a year, no Phone System, no hold) carries the same arithmetic. The stub stands for 070.
         function script:Get-RpsBase160 {
-            param([object[]]$Stubs, [string[]]$Skus = @('SPE_E5', 'MCOEV'), $SeatBuild = $null)
+            param([object[]]$Stubs, [string[]]$Skus = @('SPB', 'MCOCAP'), $SeatBuild = $null)
             $seat = if ($null -ne $SeatBuild) { & $SeatBuild } else { New-RpsSeat -Skus $Skus -NoSignIn }
             return (Invoke-Rps160Alone $seat $Stubs)
         }
     }
 
     It 'the claim as 070 writes it, behind a stub: the provider is booked less the standalone, and the card records the alternative (the base of every case below)' {
-        $r = Get-RpsBase160 @((New-RpsStub -Flagged @('MCOEV') -CoveredBy @{ MCOEV = 'SPE_E5' }))
+        $r = Get-RpsBase160 @((New-RpsStub -Flagged @('MCOCAP') -CoveredBy @{ MCOCAP = 'SPB' }))
         $room = Get-RpsCard $r.Recs @('ROOM_EQUIPMENT')
-        Assert-RpsMoney $room ((Get-RpsAnnual @('SPE_E5')) - (Get-RpsAnnual @('MCOEV'))) 'base'
-        @($room.Metadata['AlternativeToClaim']) | Should -Be @('MCOEV')
-        $room.Metadata['NettedPriorClaim'] | Should -Be (Get-RpsAnnual @('MCOEV'))
+        (Get-RpsAnnual @('MCOCAP')) | Should -Be 30.00d -Because 'non-vacuity: the shipped price list'
+        Assert-RpsMoney $room ((Get-RpsAnnual @('SPB')) - (Get-RpsAnnual @('MCOCAP'))) 'base'
+        $room.Confidence | Should -BeExactly 'High'
+        @($room.Metadata['AlternativeToClaim']) | Should -Be @('MCOCAP')
+        $room.Metadata['NettedPriorClaim'] | Should -Be (Get-RpsAnnual @('MCOCAP'))
+        # The same arithmetic on Microsoft 365 E5, which includes Phone System: the card books at Review and carries the telephone sentence after the increment.
+        $e5 = Get-RpsBase160 @((New-RpsStub -Flagged @('MCOCAP') -CoveredBy @{ MCOCAP = 'SPE_E5' })) @('SPE_E5', 'MCOCAP')
+        $e5Room = Get-RpsCard $e5.Recs @('ROOM_EQUIPMENT')
+        $total = Get-RpsAnnual @('SPE_E5'); $standalone = Get-RpsAnnual @('MCOCAP')
+        Assert-RpsMoney $e5Room ($total - $standalone) 'base on E5'
+        $e5Room.Confidence | Should -BeExactly 'Review'
+        @($e5Room.Metadata['AlternativeToClaim']) | Should -Be @('MCOCAP')
+        $e5Room.Text | Should -Match ([regex]::Escape((Get-RpsNoteAlt @('MCOCAP') 'SPE_E5') + (Get-RpsNoteIncrement @('SPE_E5') @('MCOCAP') $total $standalone) + (Get-RpsQuietNote)))
+        $e5Room.Text.EndsWith(" Potential annual savings: $(Format-RpsEuro ($total - $standalone))") | Should -BeTrue
     }
     It 'a prior card that books nothing is no claim (Savings 0): 160 books the provider and records nothing' {
-        $r = Get-RpsBase160 @((New-RpsStub -Savings 0 -Flagged @('MCOEV') -CoveredBy @{ MCOEV = 'SPE_E5' }))
+        $r = Get-RpsBase160 @((New-RpsStub -Savings 0 -Flagged @('MCOCAP') -CoveredBy @{ MCOCAP = 'SPB' }))
         $room = Get-RpsCard $r.Recs @('ROOM_EQUIPMENT')
-        Assert-RpsMoney $room (Get-RpsAnnual @('SPE_E5')) 'Savings 0 prior'
+        Assert-RpsMoney $room (Get-RpsAnnual @('SPB')) 'Savings 0 prior'
         (Get-RpsMetaKeys $room) | Should -BeExactly 'FlaggedSkus'
     }
 
     It '<Name>: the claim is not read, so 160 books the provider and records nothing' -ForEach @(
-        @{ Name = 'a card with no CoveredBy'; Stub = { New-RpsStub -Flagged @('MCOEV') -NoCoveredBy } }
-        @{ Name = 'a CoveredBy that is a text that holds the claimed part number'; Stub = { New-RpsStub -Flagged @('MCOEV') -CoveredBy 'MCOEV' } }
-        @{ Name = 'a CoveredBy that is a list holding the claimed part number'; Stub = { New-RpsStub -Flagged @('MCOEV') -CoveredBy ([System.Collections.Generic.List[string]]@('MCOEV')) } }
-        @{ Name = 'a card with no stamp'; Stub = { New-RpsStub -NoFlagged -CoveredBy @{ MCOEV = 'SPE_E5' } } }
-        @{ Name = 'a claimed licence the stamp does not name'; Stub = { New-RpsStub -Flagged @('AAD_PREMIUM') -CoveredBy @{ MCOEV = 'SPE_E5' } } }
-        @{ Name = 'a provider that is not held on the account'; Stub = { New-RpsStub -Flagged @('MCOEV') -CoveredBy @{ MCOEV = 'SPE_E3' } } }
-        @{ Name = 'a tag that is not a duplicate card'; Stub = { New-RpsStub -Tag 'DUPLICATE_NOTE' -Flagged @('MCOEV') -CoveredBy @{ MCOEV = 'SPE_E5' } } }
+        @{ Name = 'a card with no CoveredBy'; Stub = { New-RpsStub -Flagged @('MCOCAP') -NoCoveredBy } }
+        @{ Name = 'a CoveredBy that is a text that holds the claimed part number'; Stub = { New-RpsStub -Flagged @('MCOCAP') -CoveredBy 'MCOCAP' } }
+        @{ Name = 'a CoveredBy that is a list holding the claimed part number'; Stub = { New-RpsStub -Flagged @('MCOCAP') -CoveredBy ([System.Collections.Generic.List[string]]@('MCOCAP')) } }
+        @{ Name = 'a card with no stamp'; Stub = { New-RpsStub -NoFlagged -CoveredBy @{ MCOCAP = 'SPB' } } }
+        @{ Name = 'a claimed licence the stamp does not name'; Stub = { New-RpsStub -Flagged @('AAD_PREMIUM') -CoveredBy @{ MCOCAP = 'SPB' } } }
+        @{ Name = 'a provider that is not held on the account'; Stub = { New-RpsStub -Flagged @('MCOCAP') -CoveredBy @{ MCOCAP = 'SPE_E3' } } }
+        @{ Name = 'a tag that is not a duplicate card'; Stub = { New-RpsStub -Tag 'DUPLICATE_NOTE' -Flagged @('MCOCAP') -CoveredBy @{ MCOCAP = 'SPB' } } }
     ) {
         $r = Get-RpsBase160 @((& $Stub))
         $room = Get-RpsCard $r.Recs @('ROOM_EQUIPMENT')
-        Assert-RpsMoney $room (Get-RpsAnnual @('SPE_E5')) $Name
+        Assert-RpsMoney $room (Get-RpsAnnual @('SPB')) $Name
         (Get-RpsMetaKeys $room) | Should -BeExactly 'FlaggedSkus' -Because "$Name : nothing is recorded"
         $room.Text | Should -Not -Match 'duplicate-coverage assessment' -Because "$Name : no sentence"
     }
 
     It 'DUPLICATE_REVIEW is read like DUPLICATE (the tag list names both)' {
-        $r = Get-RpsBase160 @((New-RpsStub -Tag 'DUPLICATE_REVIEW' -Flagged @('MCOEV') -CoveredBy @{ MCOEV = 'SPE_E5' }))
-        @((Get-RpsCard $r.Recs @('ROOM_EQUIPMENT')).Metadata['AlternativeToClaim']) | Should -Be @('MCOEV')
+        $r = Get-RpsBase160 @((New-RpsStub -Tag 'DUPLICATE_REVIEW' -Flagged @('MCOCAP') -CoveredBy @{ MCOCAP = 'SPB' }))
+        @((Get-RpsCard $r.Recs @('ROOM_EQUIPMENT')).Metadata['AlternativeToClaim']) | Should -Be @('MCOCAP')
     }
 
     It 'a provider with no price is not booked here, so there is nothing to keep: the card keeps the shape it had (no pricing data) and records nothing' {
-        $r = Get-RpsBase160 @((New-RpsStub -Flagged @('MCOEV') -CoveredBy @{ MCOEV = 'ZZ_UNPRICED_SUITE' })) @('ZZ_UNPRICED_SUITE', 'MCOEV')
+        $r = Get-RpsBase160 @((New-RpsStub -Flagged @('MCOCAP') -CoveredBy @{ MCOCAP = 'ZZ_UNPRICED_SUITE' })) @('ZZ_UNPRICED_SUITE', 'MCOCAP')
         $room = Get-RpsCard $r.Recs @('ROOM_EQUIPMENT')
         Assert-RpsMoney $room 0 'unpriced provider'
         $room.Text | Should -Match 'no pricing data available for these SKUs' -Because 'the existing zero shape'
@@ -805,25 +833,25 @@ Describe 'The claim list and the retained pool -- every condition reached by its
     }
 
     It 'a provider the audit counts aside (a Dynamics 365 licence) is not booked here either, so nothing is kept for it' {
-        $r = Get-RpsBase160 @((New-RpsStub -Flagged @('MCOEV') -CoveredBy @{ MCOEV = 'DYN365_ENTERPRISE_SALES' })) @('DYN365_ENTERPRISE_SALES', 'MCOEV')
+        $r = Get-RpsBase160 @((New-RpsStub -Flagged @('MCOCAP') -CoveredBy @{ MCOCAP = 'DYN365_ENTERPRISE_SALES' })) @('DYN365_ENTERPRISE_SALES', 'MCOCAP')
         $room = Get-RpsCard $r.Recs @('ROOM_EQUIPMENT')
         (Get-RpsMetaKeys $room) | Should -BeExactly '' -Because 'non-vacuity: the licence has a price and is not assessed, so it is in neither the sum nor the stamp'
         $room.Text | Should -Not -Match 'duplicate-coverage assessment'
     }
 
-    It 'the alternatives leave the other candidates in the sum: E5 and Business Premium are both booked, less the standalone E5 is the alternative to' {
-        $r = Get-RpsBase160 @((New-RpsStub -Flagged @('MCOEV') -CoveredBy @{ MCOEV = 'SPE_E5' })) @('SPE_E5', 'SPB', 'MCOEV')
+    It 'the alternatives leave the other candidates in the sum: Business Premium and E3 are both booked, less the standalone Business Premium is the alternative to' {
+        $r = Get-RpsBase160 @((New-RpsStub -Flagged @('MCOCAP') -CoveredBy @{ MCOCAP = 'SPB' })) @('SPB', 'SPE_E3', 'MCOCAP')
         $room = Get-RpsCard $r.Recs @('ROOM_EQUIPMENT')
-        $total = Get-RpsAnnual @('SPE_E5', 'SPB'); $phone = Get-RpsAnnual @('MCOEV')
+        $total = Get-RpsAnnual @('SPB', 'SPE_E3'); $phone = Get-RpsAnnual @('MCOCAP')
         Assert-RpsMoney $room ($total - $phone) 'both candidates less the standalone'
-        @(Get-RpsFlagged $room | Sort-Object) | Should -Be @('SPB', 'SPE_E5') -Because 'the stamp carries both: the provider stays in it'
-        $room.Text | Should -Match ([regex]::Escape((Get-RpsNoteAlt @('MCOEV') 'SPE_E5')))
-        $room.Text | Should -Match ([regex]::Escape((Get-RpsNoteIncrement (Get-RpsFlagged $room) @('MCOEV') $total $phone)))
+        @(Get-RpsFlagged $room | Sort-Object) | Should -Be @('SPB', 'SPE_E3') -Because 'the stamp carries both: the provider stays in it'
+        $room.Text | Should -Match ([regex]::Escape((Get-RpsNoteAlt @('MCOCAP') 'SPB')))
+        $room.Text | Should -Match ([regex]::Escape((Get-RpsNoteIncrement (Get-RpsFlagged $room) @('MCOCAP') $total $phone)))
         $room.Text.EndsWith(" Potential annual savings: $(Format-RpsEuro ($total - $phone))") | Should -BeTrue -Because 'the money sentence stays last'
-        $room.Text | Should -Match 'carries Microsoft 365 E5; Microsoft 365 Business Premium' -Because 'the lead names every candidate'
+        $room.Text | Should -Match 'carries Microsoft 365 Business Premium; Microsoft 365 E3' -Because 'the lead names every candidate'
     }
     It 'a priced candidate does not stay covered by another candidate: a licence this card books is no retained supplier (the pool leaves the candidates out)' {
-        $r = Get-RpsBase160 @((New-RpsStub -Flagged @('AAD_PREMIUM') -CoveredBy @{ AAD_PREMIUM = 'SPE_E3' })) @('MCOEV', 'SPE_E3', 'EMS', 'AAD_PREMIUM')
+        $r = Get-RpsBase160 @((New-RpsStub -Flagged @('AAD_PREMIUM') -CoveredBy @{ AAD_PREMIUM = 'SPE_E3' })) @('MCOCAP', 'SPE_E3', 'EMS', 'AAD_PREMIUM')
         $room = Get-RpsCard $r.Recs @('ROOM_EQUIPMENT')
         $room.Metadata.ContainsKey('CoveredByRetained') | Should -BeFalse -Because 'Enterprise Mobility + Security carries Entra ID P1 but is booked here too'
         @($room.Metadata['IndependentOfProvider']) | Should -Be @('AAD_PREMIUM')
@@ -875,7 +903,7 @@ Describe 'The claim list and the retained pool -- every condition reached by its
         foreach ($key in $script:rpsSku.SkuCoverageAliases.Keys) { $aliases[$key] = $script:rpsSku.SkuCoverageAliases[$key] }
         $aliases['ZZ_ARCHIVE_CLAIMED'] = 'EXCHANGE_ARCHIVE'
         $data['SkuCoverageAliases'] = $aliases
-        $seat = New-RpsSeat -Skus @('MCOEV', 'ENTRA_SUITE', 'EXCHANGEARCHIVE_ADDON', 'EXCHANGESTANDARD', 'ZZ_ARCHIVE_CLAIMED') -NoSignIn -Hold
+        $seat = New-RpsSeat -Skus @('MCOCAP', 'ENTRA_SUITE', 'EXCHANGEARCHIVE_ADDON', 'EXCHANGESTANDARD', 'ZZ_ARCHIVE_CLAIMED') -NoSignIn -Hold
         $seat.Tenant.SkuData = $data
         $r = Invoke-Rps160Alone $seat @((New-RpsStub -Flagged @('ZZ_ARCHIVE_CLAIMED') -CoveredBy @{ ZZ_ARCHIVE_CLAIMED = 'ENTRA_SUITE' }))
         $room = Get-RpsCard $r.Recs @('ROOM_EQUIPMENT')
@@ -913,16 +941,16 @@ Describe 'The claim list and the retained pool -- every condition reached by its
     }
 
     It 'two providers on one card: the one a room-permitted standalone rests on is the alternative, the other is booked with its own sentence, and the sentences run in the order of the claims' {
-        $stub = New-RpsStub -Flagged @('MCOEV', 'ATP_ENTERPRISE') -CoveredBy @{ MCOEV = 'SPE_E5'; ATP_ENTERPRISE = 'SPE_E3' }
-        $r = Get-RpsBase160 @($stub) @('SPE_E5', 'SPE_E3', 'MCOEV', 'ATP_ENTERPRISE')
+        $stub = New-RpsStub -Flagged @('MCOCAP', 'ATP_ENTERPRISE') -CoveredBy @{ MCOCAP = 'SPB'; ATP_ENTERPRISE = 'SPE_E3' }
+        $r = Get-RpsBase160 @($stub) @('SPB', 'SPE_E3', 'MCOCAP', 'ATP_ENTERPRISE')
         $room = Get-RpsCard $r.Recs @('ROOM_EQUIPMENT')
-        $total = Get-RpsAnnual @('SPE_E5', 'SPE_E3'); $phone = Get-RpsAnnual @('MCOEV')
+        $total = Get-RpsAnnual @('SPB', 'SPE_E3'); $phone = Get-RpsAnnual @('MCOCAP')
         Assert-RpsMoney $room ($total - $phone) 'both providers less the standalone'
-        @(Get-RpsFlagged $room | Sort-Object) | Should -Be @('SPE_E3', 'SPE_E5')
-        @($room.Metadata['AlternativeToClaim']) | Should -Be @('MCOEV')
+        @(Get-RpsFlagged $room | Sort-Object) | Should -Be @('SPB', 'SPE_E3')
+        @($room.Metadata['AlternativeToClaim']) | Should -Be @('MCOCAP')
         @($room.Metadata['IndependentOfProvider']) | Should -Be @('ATP_ENTERPRISE')
         (Get-RpsMetaKeys $room) | Should -BeExactly 'AlternativeToClaim,FlaggedSkus,IndependentOfProvider,NettedPriorClaim'
-        $expected = (Get-RpsNoteAlt @('MCOEV') 'SPE_E5') + (Get-RpsNoteB @('ATP_ENTERPRISE') 'SPE_E3') + (Get-RpsNoteIncrement (Get-RpsFlagged $room) @('MCOEV') $total $phone)
+        $expected = (Get-RpsNoteAlt @('MCOCAP') 'SPB') + (Get-RpsNoteB @('ATP_ENTERPRISE') 'SPE_E3') + (Get-RpsNoteIncrement (Get-RpsFlagged $room) @('MCOCAP') $total $phone)
         $room.Text | Should -Match ([regex]::Escape($expected)) -Because "$($room.Text)"
     }
     It 'one provider, claims of kind (a) and (b): the retained licence is named for the first and the card''s own finding for the second' {
@@ -937,96 +965,96 @@ Describe 'The claim list and the retained pool -- every condition reached by its
     }
 
     It 'one provider with claims of kind (c) and (b): the alternative sentence first, then the card''s own finding for the other claim, then the increment' {
-        $stub = New-RpsStub -Flagged @('MCOEV', 'AAD_PREMIUM_P2') -CoveredBy @{ MCOEV = 'SPE_E5'; AAD_PREMIUM_P2 = 'SPE_E5' }
-        $r = Get-RpsBase160 @($stub) @('SPE_E5', 'MCOEV', 'AAD_PREMIUM_P2')
+        $stub = New-RpsStub -Flagged @('MCOCAP', 'AAD_PREMIUM_P2') -CoveredBy @{ MCOCAP = 'SPB'; AAD_PREMIUM_P2 = 'SPB' }
+        $r = Get-RpsBase160 @($stub) @('SPB', 'MCOCAP', 'AAD_PREMIUM_P2')
         $room = Get-RpsCard $r.Recs @('ROOM_EQUIPMENT')
-        $e5 = Get-RpsAnnual @('SPE_E5'); $phone = Get-RpsAnnual @('MCOEV')
-        Assert-RpsMoney $room ($e5 - $phone) 'E5 less the Teams Phone licence only: the standalone P2 is removed on either route'
+        $suite = Get-RpsAnnual @('SPB'); $phone = Get-RpsAnnual @('MCOCAP')
+        Assert-RpsMoney $room ($suite - $phone) 'the suite less the standalone only: the standalone P2 is removed on either route'
         (Get-RpsMetaKeys $room) | Should -BeExactly 'AlternativeToClaim,FlaggedSkus,IndependentOfProvider,NettedPriorClaim'
         @($room.Metadata['IndependentOfProvider']) | Should -Be @('AAD_PREMIUM_P2')
-        $expected = (Get-RpsNoteAlt @('MCOEV') 'SPE_E5') + (Get-RpsNoteB @('AAD_PREMIUM_P2') 'SPE_E5') + (Get-RpsNoteIncrement @('SPE_E5') @('MCOEV') $e5 $phone)
+        $expected = (Get-RpsNoteAlt @('MCOCAP') 'SPB') + (Get-RpsNoteB @('AAD_PREMIUM_P2') 'SPB') + (Get-RpsNoteIncrement @('SPB') @('MCOCAP') $suite $phone)
         $room.Text | Should -Match ([regex]::Escape($expected)) -Because "$($room.Text)"
     }
 
     It 'two claims of kind (c) on one provider: both are named and netted, in the order of the stamp' {
-        $stub = New-RpsStub -Flagged @('MCOEV', 'MCOPSTN_5') -CoveredBy @{ MCOEV = 'SPE_E5'; MCOPSTN_5 = 'SPE_E5' }
-        $r = Get-RpsBase160 @($stub) @('SPE_E5', 'MCOEV', 'MCOPSTN_5')
+        $stub = New-RpsStub -Flagged @('MCOCAP', 'EXCHANGEENTERPRISE') -CoveredBy @{ MCOCAP = 'SPB'; EXCHANGEENTERPRISE = 'SPB' }
+        $r = Get-RpsBase160 @($stub) @('SPB', 'MCOCAP', 'EXCHANGEENTERPRISE') -SeatBuild { New-RpsSeat -Skus @('SPB', 'MCOCAP', 'EXCHANGEENTERPRISE') -NoSignIn -UnknownSize }
         $room = Get-RpsCard $r.Recs @('ROOM_EQUIPMENT')
-        $e5 = Get-RpsAnnual @('SPE_E5'); $kept = Get-RpsAnnual @('MCOEV', 'MCOPSTN_5')
-        Assert-RpsMoney $room ($e5 - $kept) 'E5 less both'
-        @($room.Metadata['AlternativeToClaim']) | Should -Be @('MCOEV', 'MCOPSTN_5')
+        $suite = Get-RpsAnnual @('SPB'); $kept = Get-RpsAnnual @('MCOCAP', 'EXCHANGEENTERPRISE')
+        Assert-RpsMoney $room ($suite - $kept) 'the suite less both'
+        @($room.Metadata['AlternativeToClaim']) | Should -Be @('MCOCAP', 'EXCHANGEENTERPRISE')
         $room.Metadata['NettedPriorClaim'] | Should -Be $kept
-        $expected = (Get-RpsNoteAlt @('MCOEV', 'MCOPSTN_5') 'SPE_E5') + (Get-RpsNoteIncrement @('SPE_E5') @('MCOEV', 'MCOPSTN_5') $e5 $kept)
+        $expected = (Get-RpsNoteAlt @('MCOCAP', 'EXCHANGEENTERPRISE') 'SPB') + (Get-RpsNoteIncrement @('SPB') @('MCOCAP', 'EXCHANGEENTERPRISE') $suite $kept)
         $room.Text | Should -Match ([regex]::Escape($expected)) -Because "$($room.Text)"
     }
 
     It 'an unpriced candidate beside the alternative is left out of the figure and the stamp, and a card that books says nothing about pricing' {
-        $r = Get-RpsBase160 @((New-RpsStub -Flagged @('MCOEV') -CoveredBy @{ MCOEV = 'SPE_E5' })) @('SPE_E5', 'ZZ_UNPRICED_SUITE', 'MCOEV')
+        $r = Get-RpsBase160 @((New-RpsStub -Flagged @('MCOCAP') -CoveredBy @{ MCOCAP = 'SPB' })) @('SPB', 'ZZ_UNPRICED_SUITE', 'MCOCAP')
         $room = Get-RpsCard $r.Recs @('ROOM_EQUIPMENT')
-        Assert-RpsMoney $room ((Get-RpsAnnual @('SPE_E5')) - (Get-RpsAnnual @('MCOEV'))) 'unpriced leftover'
-        (Get-RpsFlagged $room) | Should -Be @('SPE_E5') -Because 'a claim with no money behind it would delete another card''s finding'
+        Assert-RpsMoney $room ((Get-RpsAnnual @('SPB')) - (Get-RpsAnnual @('MCOCAP'))) 'unpriced leftover'
+        (Get-RpsFlagged $room) | Should -Be @('SPB') -Because 'a claim with no money behind it would delete another card''s finding'
         $room.Text | Should -Not -Match 'no pricing data'
-        $room.Text | Should -Match 'carries Microsoft 365 E5; ZZ_UNPRICED_SUITE' -Because 'the lead still names every candidate'
-        $room.Text | Should -Match ([regex]::Escape((Get-RpsNoteIncrement @('SPE_E5') @('MCOEV') (Get-RpsAnnual @('SPE_E5')) (Get-RpsAnnual @('MCOEV'))))) -Because 'the sentence names what the figure carries, never the licence with no price'
+        $room.Text | Should -Match 'carries Microsoft 365 Business Premium; ZZ_UNPRICED_SUITE' -Because 'the lead still names every candidate'
+        $room.Text | Should -Match ([regex]::Escape((Get-RpsNoteIncrement @('SPB') @('MCOCAP') (Get-RpsAnnual @('SPB')) (Get-RpsAnnual @('MCOCAP'))))) -Because 'the sentence names what the figure carries, never the licence with no price'
     }
 
     It 'what is netted never exceeds what the card that carries the claim books: a card that books less than the standalone costs nets its own figure' {
-        $r = Get-RpsBase160 @((New-RpsStub -Savings 50 -Flagged @('MCOEV') -CoveredBy @{ MCOEV = 'SPE_E5' }))
+        $r = Get-RpsBase160 @((New-RpsStub -Savings 20 -Flagged @('MCOCAP') -CoveredBy @{ MCOCAP = 'SPB' }))
         $room = Get-RpsCard $r.Recs @('ROOM_EQUIPMENT')
-        $e5 = Get-RpsAnnual @('SPE_E5')
-        Assert-RpsMoney $room ($e5 - 50) 'the budget is the card''s figure'
+        $suite = Get-RpsAnnual @('SPB')
+        Assert-RpsMoney $room ($suite - 20) 'the budget is the card''s figure'
         $room.Metadata['NettedPriorClaim'] | Should -BeOfType ([decimal])
-        $room.Metadata['NettedPriorClaim'] | Should -Be 50
-        $room.Text | Should -Match ([regex]::Escape((Get-RpsNoteIncrement @('SPE_E5') @('MCOEV') $e5 50)))
+        $room.Metadata['NettedPriorClaim'] | Should -Be 20
+        $room.Text | Should -Match ([regex]::Escape((Get-RpsNoteIncrement @('SPB') @('MCOCAP') $suite 20)))
     }
 
     It 'two claims on one card share its budget in the order of the stamp: <Name>' -ForEach @(
-        @{ Name = 'some of it is left for the second claim'; Budget = 150; Netted = 150; Alternative = @('MCOEV', 'MCOPSTN_5') }
-        @{ Name = 'nothing is left, so the second claim is no alternative'; Budget = 104.4d; Netted = 104.4d; Alternative = @('MCOEV') }
+        @{ Name = 'some of it is left for the second claim'; Budget = 100; Netted = 100; Alternative = @('MCOCAP', 'EXCHANGEENTERPRISE') }
+        @{ Name = 'nothing is left, so the second claim is no alternative'; Budget = 30; Netted = 30; Alternative = @('MCOCAP') }
     ) {
-        $stub = New-RpsStub -Savings $Budget -Flagged @('MCOEV', 'MCOPSTN_5') -CoveredBy @{ MCOEV = 'SPE_E5'; MCOPSTN_5 = 'SPE_E5' }
-        $r = Get-RpsBase160 @($stub) @('SPE_E5', 'MCOEV', 'MCOPSTN_5')
+        $stub = New-RpsStub -Savings $Budget -Flagged @('MCOCAP', 'EXCHANGEENTERPRISE') -CoveredBy @{ MCOCAP = 'SPB'; EXCHANGEENTERPRISE = 'SPB' }
+        $r = Get-RpsBase160 @($stub) @('SPB', 'MCOCAP', 'EXCHANGEENTERPRISE') -SeatBuild { New-RpsSeat -Skus @('SPB', 'MCOCAP', 'EXCHANGEENTERPRISE') -NoSignIn -UnknownSize }
         $room = Get-RpsCard $r.Recs @('ROOM_EQUIPMENT')
-        Assert-RpsMoney $room ((Get-RpsAnnual @('SPE_E5')) - (ConvertTo-StableDecimal $Netted)) $Name
+        Assert-RpsMoney $room ((Get-RpsAnnual @('SPB')) - (ConvertTo-StableDecimal $Netted)) $Name
         @($room.Metadata['AlternativeToClaim']) | Should -Be $Alternative -Because $Name
         $room.Metadata['NettedPriorClaim'] | Should -Be ((ConvertTo-StableDecimal $Netted)) -Because $Name
-        $room.Text | Should -Match ([regex]::Escape((Get-RpsNoteAlt $Alternative 'SPE_E5'))) -Because "$Name : the sentence names only the claims that are netted"
+        $room.Text | Should -Match ([regex]::Escape((Get-RpsNoteAlt $Alternative 'SPB'))) -Because "$Name : the sentence names only the claims that are netted"
     }
 
     It 'each card is its own budget: a claim is netted within the figure of the card that carries it' {
-        $one = New-RpsStub -Tag 'DUPLICATE' -Savings 200 -Flagged @('MCOEV') -CoveredBy @{ MCOEV = 'SPE_E5' }
-        $two = New-RpsStub -Tag 'DUPLICATE_REVIEW' -Savings 30 -Flagged @('MCOPSTN_5') -CoveredBy @{ MCOPSTN_5 = 'SPE_E5' }
-        $r = Get-RpsBase160 @($one, $two) @('SPE_E5', 'MCOEV', 'MCOPSTN_5')
+        $one = New-RpsStub -Tag 'DUPLICATE' -Savings 200 -Flagged @('MCOCAP') -CoveredBy @{ MCOCAP = 'SPB' }
+        $two = New-RpsStub -Tag 'DUPLICATE_REVIEW' -Savings 30 -Flagged @('EXCHANGEENTERPRISE') -CoveredBy @{ EXCHANGEENTERPRISE = 'SPB' }
+        $r = Get-RpsBase160 @($one, $two) @('SPB', 'MCOCAP', 'EXCHANGEENTERPRISE') -SeatBuild { New-RpsSeat -Skus @('SPB', 'MCOCAP', 'EXCHANGEENTERPRISE') -NoSignIn -UnknownSize }
         $room = Get-RpsCard $r.Recs @('ROOM_EQUIPMENT')
-        $netted = (Get-RpsAnnual @('MCOEV')) + 30
-        Assert-RpsMoney $room ((Get-RpsAnnual @('SPE_E5')) - $netted) 'the first claim in full, the second within its own card'
-        @($room.Metadata['AlternativeToClaim']) | Should -Be @('MCOEV', 'MCOPSTN_5')
+        $netted = (Get-RpsAnnual @('MCOCAP')) + 30
+        Assert-RpsMoney $room ((Get-RpsAnnual @('SPB')) - $netted) 'the first claim in full, the second within its own card'
+        @($room.Metadata['AlternativeToClaim']) | Should -Be @('MCOCAP', 'EXCHANGEENTERPRISE')
         $room.Metadata['NettedPriorClaim'] | Should -Be $netted
     }
 
     It 'a licence two cards name is netted once, by the first card' {
-        $one = New-RpsStub -Tag 'DUPLICATE' -Savings 1000 -Flagged @('MCOEV') -CoveredBy @{ MCOEV = 'SPE_E5' }
-        $two = New-RpsStub -Tag 'DUPLICATE_REVIEW' -Savings 1000 -Flagged @('MCOEV') -CoveredBy @{ MCOEV = 'SPE_E5' }
-        $r = Get-RpsBase160 @($one, $two) @('SPE_E5', 'MCOEV')
+        $one = New-RpsStub -Tag 'DUPLICATE' -Savings 1000 -Flagged @('MCOCAP') -CoveredBy @{ MCOCAP = 'SPB' }
+        $two = New-RpsStub -Tag 'DUPLICATE_REVIEW' -Savings 1000 -Flagged @('MCOCAP') -CoveredBy @{ MCOCAP = 'SPB' }
+        $r = Get-RpsBase160 @($one, $two) @('SPB', 'MCOCAP')
         $room = Get-RpsCard $r.Recs @('ROOM_EQUIPMENT')
-        Assert-RpsMoney $room ((Get-RpsAnnual @('SPE_E5')) - (Get-RpsAnnual @('MCOEV'))) 'netted once'
-        @($room.Metadata['AlternativeToClaim']) | Should -Be @('MCOEV') -Because 'named once'
+        Assert-RpsMoney $room ((Get-RpsAnnual @('SPB')) - (Get-RpsAnnual @('MCOCAP'))) 'netted once'
+        @($room.Metadata['AlternativeToClaim']) | Should -Be @('MCOCAP') -Because 'named once'
     }
 
     It 'a room-permitted standalone with no price is netted for nothing: no alternative is recorded and the card books the provider whole' {
-        $r = Get-RpsBase160 @((New-RpsStub -Flagged @('MCOEV_GOV') -CoveredBy @{ MCOEV_GOV = 'SPE_E5' })) @('SPE_E5', 'MCOEV_GOV')
+        $r = Get-RpsBase160 @((New-RpsStub -Flagged @('MCOCAP_GOV') -CoveredBy @{ MCOCAP_GOV = 'SPB' })) @('SPB', 'MCOCAP_GOV')
         $room = Get-RpsCard $r.Recs @('ROOM_EQUIPMENT')
-        (Get-RpsAnnual @('MCOEV_GOV')) | Should -Be 0 -Because 'non-vacuity: the licence is a room-permitted spelling the price list does not price'
-        $room.Text | Should -Match 'has a Teams Rooms license but also carries Microsoft 365 E5' -Because 'non-vacuity: the mixed arm, where the licence is room-permitted'
-        Assert-RpsMoney $room (Get-RpsAnnual @('SPE_E5')) 'the whole provider'
+        (Get-RpsAnnual @('MCOCAP_GOV')) | Should -Be 0 -Because 'non-vacuity: the licence is a room-permitted spelling the price list does not price'
+        $room.Text | Should -Match "has $(Get-RpsName 'MCOCAP_GOV') but also carries $(Get-RpsName 'SPB')" -Because 'non-vacuity: the mixed arm, where the licence is room-permitted'
+        Assert-RpsMoney $room (Get-RpsAnnual @('SPB')) 'the whole provider'
         (Get-RpsMetaKeys $room) | Should -BeExactly 'FlaggedSkus'
         $room.Text | Should -Not -Match 'duplicate-coverage assessment'
     }
 
     It 'where the provider would cost no more than the standalone (a price the catalogue does not hold today), the card books nothing, records no alternative and says no price is missing: <Name>' -ForEach @(
-        @{ Name = 'mixed arm, the provider costs as much'; Arm = 'mixed'; Provider = 'SPE_E5'; Price = 8.70; Skus = @('SPE_E5', 'MCOEV'); Claimed = 'MCOEV'; Unpriced = $false }
-        @{ Name = 'mixed arm, the provider costs less'; Arm = 'mixed'; Provider = 'SPE_E5'; Price = 1.00; Skus = @('SPE_E5', 'MCOEV'); Claimed = 'MCOEV'; Unpriced = $false }
-        @{ Name = 'mixed arm, the provider costs less and a candidate has no price'; Arm = 'mixed'; Provider = 'SPE_E5'; Price = 1.00; Skus = @('SPE_E5', 'ZZ_UNPRICED_SUITE', 'MCOEV'); Claimed = 'MCOEV'; Unpriced = $true }
+        @{ Name = 'mixed arm, the provider costs as much'; Arm = 'mixed'; Provider = 'SPB'; Price = 2.50; Skus = @('SPB', 'MCOCAP'); Claimed = 'MCOCAP'; Unpriced = $false }
+        @{ Name = 'mixed arm, the provider costs less'; Arm = 'mixed'; Provider = 'SPB'; Price = 1.00; Skus = @('SPB', 'MCOCAP'); Claimed = 'MCOCAP'; Unpriced = $false }
+        @{ Name = 'mixed arm, the provider costs less and a candidate has no price'; Arm = 'mixed'; Provider = 'SPB'; Price = 1.00; Skus = @('SPB', 'ZZ_UNPRICED_SUITE', 'MCOCAP'); Claimed = 'MCOCAP'; Unpriced = $true }
         @{ Name = 'closed-negative arm, the provider costs as much'; Arm = 'closed'; Provider = 'SPB'; Price = 6.90; Skus = @('SPB', 'EXCHANGEENTERPRISE'); Claimed = 'EXCHANGEENTERPRISE'; Unpriced = $false }
         @{ Name = 'closed-negative arm, the provider costs less'; Arm = 'closed'; Provider = 'SPB'; Price = 1.00; Skus = @('SPB', 'EXCHANGEENTERPRISE'); Claimed = 'EXCHANGEENTERPRISE'; Unpriced = $false }
     ) {
@@ -1063,7 +1091,7 @@ Describe 'The invariant as a helper -- no booked action relies solely on a provi
             'SPE_E5+AAD_PREMIUM_P2', 'SPE_E5+MCOEV', 'ENTRA_SUITE+AAD_PREMIUM_P2', 'EMSPREMIUM+AAD_PREMIUM_P2', 'ENTERPRISEPACK+EMS+AAD_PREMIUM',
             'SPE_F1+EXCHANGEDESKLESS+EXCHANGESTANDARD', 'M365_F1+M365_SECURITY_COMPLIANCE_FOR_FLW+AAD_PREMIUM_P2', 'Microsoft_Teams_Rooms_Pro+SPE_E3+AAD_PREMIUM',
             'Microsoft_Teams_Rooms_Pro+SPE_E5+MCOEV', 'Microsoft_Teams_Rooms_Pro+EXCHANGESTANDARD+AAD_PREMIUM', 'SPB+EXCHANGEENTERPRISE', 'SPB+EXCHANGEARCHIVE_ADDON',
-            'SPE_E3+EXCHANGEENTERPRISE', 'SPE_E3+EMS', 'SPE_E5+MCOEV+EXCHANGEENTERPRISE'
+            'SPE_E3+EXCHANGEENTERPRISE', 'SPE_E3+EMS', 'SPE_E5+MCOEV+EXCHANGEENTERPRISE', 'SPB+EXCHANGEENTERPRISE@big'
         )
     }
 
@@ -1104,27 +1132,41 @@ Describe 'The invariant as a helper -- no booked action relies solely on a provi
         $otherLicence.Count | Should -Be 1 -Because 'the alternative must name the claimed licence'
     }
     It 'holds on every seat of the spread: <State> (every stack; each booked duplicate claim names its provider, no booked card removes a provider unless a way out is recorded, and every alternative seat books the better route)' -ForEach @(
-        @{ State = 'sign-in blocked and no record (state 1)'; Build = { param($skus) New-RpsSeat -Skus $skus -Disabled -NoSignIn } }
-        @{ State = 'no record ever (state 2a)'; Build = { param($skus) New-RpsSeat -Skus $skus -NoSignIn } }
-        @{ State = 'a sign-in on record (state 3)'; Build = { param($skus) New-RpsSeat -Skus $skus } }
-        @{ State = 'a mailbox of unknown size'; Build = { param($skus) New-RpsSeat -Skus $skus -NoSignIn -UnknownSize } }
-        @{ State = 'a 60 GB mailbox'; Build = { param($skus) New-RpsSeat -Skus $skus -NoSignIn -MailboxMb 60000 } }
+        # A stack ending in @big holds a mailbox of 60 GB (the size Plan 2 is kept for) in the states that do not set a size themselves. Alt: whether a real kind (c) seat is reachable in the state:
+        # after finding 32 the only claim 070 makes of a room-permitted licence that no telephone hold stops is Plan 2, and 160 books against it only where nothing can sign in (a sign-in
+        # on record books nothing for it); a Teams Phone licence holds the card in every state.
+        @{ State = 'sign-in blocked and no record (state 1)'; Alt = $true; Build = { param($skus, $mb) New-RpsSeat -Skus $skus -Disabled -NoSignIn -MailboxMb $mb } }
+        @{ State = 'no record ever (state 2a)'; Alt = $true; Build = { param($skus, $mb) New-RpsSeat -Skus $skus -NoSignIn -MailboxMb $mb } }
+        # Every seat carries two quiet call logs (the seat builder's default), so the E5 voice card (180) books beside 070's claim wherever 160 stamps no E5: it swaps E5 for its twin
+        # without Audio Conferencing, and the loop below does not read that swap as a removal of a claim the twin still includes.
+        @{ State = 'a sign-in on record (state 3)'; Alt = $false; Build = { param($skus, $mb) New-RpsSeat -Skus $skus -MailboxMb $mb } }
+        @{ State = 'a mailbox of unknown size'; Alt = $true; Build = { param($skus, $mb) New-RpsSeat -Skus $skus -NoSignIn -UnknownSize } }
+        @{ State = 'a 60 GB mailbox'; Alt = $true; Build = { param($skus, $mb) New-RpsSeat -Skus $skus -NoSignIn -MailboxMb 60000 } }
     ) {
         $claimsSeen = 0
         $alternativesSeen = 0
+        $holdsSeen = 0
+        $swapsSeen = 0
         $failures = [System.Collections.Generic.List[string]]::new()
         foreach ($stack in $script:rpsSpreadStacks) {
-            $seat = & $Build @($stack -split '\+')
+            $big = $stack.EndsWith('@big')
+            $seat = & $Build @(($stack -replace '@big$', '') -split '\+') $(if ($big) { 60000 } else { 1500 })
             $run = Invoke-RpsSet $seat
             $dup = Get-RpsCard $run.Recs @('DUPLICATE', 'DUPLICATE_REVIEW')
             if ($null -eq $dup) { continue }
             $claimsSeen++
+            $heldRoom = Get-RpsCard $run.Recs @('ROOM_EQUIPMENT')
+            if ($null -ne $heldRoom -and $heldRoom.Metadata.ContainsKey('TeamsPhoneBlockedSkus')) { $holdsSeen++ }
             $cb = if ($dup.Metadata.ContainsKey('CoveredBy')) { $dup.Metadata['CoveredBy'] } else { $null }
             $keys = if ($cb -is [System.Collections.IDictionary]) { @($cb.Keys | Sort-Object) } else { @() }
             if (($keys -join ',') -ne ((Get-RpsFlagged $dup | Sort-Object) -join ',')) { $failures.Add("$stack : CoveredBy names [$($keys -join ',')], the stamp [$((Get-RpsFlagged $dup) -join ',')]") }
             $rowSavings = (ConvertTo-StableDecimal $run.Row.$($script:rpsMoneyColumn))
             $found = Get-RpsBreaks $run.Recs $seat.Ctx.SkuList -RowSavings $rowSavings
-            foreach ($brk in $found) { $failures.Add("$stack : $brk") }
+            foreach ($brk in $found) {
+                # E5 voice swaps E5 for SPE_E5_NOPSTNCONF, which includes everything 070 claimed here: the provider is replaced, not taken away.
+                if ($brk -match '^(?<claimed>\S+) -> SPE_E5 removed by E5_VOICE$' -and @($script:rpsSku.SuiteIncludes['SPE_E5_NOPSTNCONF']) -contains $Matches['claimed']) { $swapsSeen++; continue }
+                $failures.Add("$stack : $brk")
+            }
             # The alternatives: 160 books its sum less what 070 puts forward for the standalone, and the row is the better of the two routes -- never the sum of both.
             $room = Get-RpsCard $run.Recs @('ROOM_EQUIPMENT')
             if ($null -ne $room -and $room.Metadata.ContainsKey('AlternativeToClaim')) {
@@ -1141,7 +1183,9 @@ Describe 'The invariant as a helper -- no booked action relies solely on a provi
             }
         }
         $claimsSeen | Should -BeGreaterThan 10 -Because 'non-vacuity: the stacks carry a duplicate claim in this state'
-        $alternativesSeen | Should -BeGreaterThan 0 -Because 'non-vacuity: a stack of kind (c) is among them in this state'
+        if ($Alt) { $alternativesSeen | Should -BeGreaterThan 0 -Because 'non-vacuity: a stack of kind (c) is among them in this state' }
+        else { $alternativesSeen | Should -Be 0 -Because 'no kind (c) seat is reached in this state: a sign-in on record books nothing against Plan 2, and a Teams Phone licence holds the card' }
+        $holdsSeen | Should -BeGreaterThan 0 -Because 'non-vacuity: a stack whose Teams Phone licence holds the card is among them in this state'
         $failures | Should -BeNullOrEmpty -Because "the invariant: $($failures -join ' | ')"
     }
 }
@@ -1151,7 +1195,7 @@ Describe 'The sentences render whole through the real dashboard -- advisory, one
         $script:rpsCardCases = [ordered]@{
             'rb-owner'   = { New-RpsSeat -Skus @('SPE_E5', 'AAD_PREMIUM_P2') -NoSignIn }
             'rb-two'     = { New-RpsSeat -Skus @('SPE_E5', 'AAD_PREMIUM_P2', 'ATP_ENTERPRISE') -NoSignIn }
-            'rb-keep'    = { New-RpsSeat -Skus @('SPE_E5', 'MCOEV') -NoSignIn -Created '' }
+            'rb-keep'    = { New-RpsSeat -Skus @('SPB', 'EXCHANGEENTERPRISE') -NoSignIn -MailboxMb 60000 }
             'rb-keep-cn' = { New-RpsSeat -Skus @('SPB', 'EXCHANGEENTERPRISE') -NoSignIn -UnknownSize }
             'rb-covered' = { New-RpsSeat -Skus @('Microsoft_Teams_Rooms_Pro', 'SPE_E3', 'AAD_PREMIUM') -NoSignIn -Created '' }
             'rb-long'    = { New-RpsSeat -Skus @('Microsoft_Teams_Rooms_Pro_without_Audio_Conferencing', 'M365_F1', 'AAD_PREMIUM') -NoSignIn -Created '' }
@@ -1175,7 +1219,7 @@ Describe 'The sentences render whole through the real dashboard -- advisory, one
     It '<Case>: every bullet is a whole sentence of at most 40 words and opens on no pronoun or amount, and the new sentences are bullets of their own, once each' -Skip:(-not $script:rpsHasNode) -ForEach @(
         @{ Case = 'rb-owner'; Expect = 'b'; Claimed = @('AAD_PREMIUM_P2'); Provider = 'SPE_E5' }
         @{ Case = 'rb-two'; Expect = 'b'; Claimed = @('AAD_PREMIUM_P2', 'ATP_ENTERPRISE'); Provider = 'SPE_E5' }
-        @{ Case = 'rb-keep'; Expect = 'c'; Claimed = @('MCOEV'); Provider = 'SPE_E5' }
+        @{ Case = 'rb-keep'; Expect = 'c'; Claimed = @('EXCHANGEENTERPRISE'); Provider = 'SPB' }
         @{ Case = 'rb-keep-cn'; Expect = 'c'; Claimed = @('EXCHANGEENTERPRISE'); Provider = 'SPB' }
         @{ Case = 'rb-covered'; Expect = 'a'; Claimed = @('AAD_PREMIUM'); Provider = 'SPE_E3' }
     ) {
@@ -1197,6 +1241,10 @@ Describe 'The sentences render whole through the real dashboard -- advisory, one
             @($bullets | Where-Object { $_ -ceq $sentence }).Count | Should -Be 1 -Because "$Case : '$sentence' is one bullet of its own -- bullets: $($bullets -join ' || ')"
             @($sentence -split '\s+' | Where-Object { $_ }).Count | Should -BeLessOrEqual 40 -Because "$Case : '$sentence'"
             $sentence | Should -Not -Match '(?i)\b(remove|downgrade to|must|should)\b.*\.$' -Because "$Case : advisory, never directive -- '$sentence'"
+        }
+        $quietNote = (Get-RpsQuietNote).Trim()
+        if ($rec.Text.Contains($quietNote)) {
+            foreach ($sentence in @($quietNote -csplit '(?<=[.!?])\s+(?=[A-Z0-9])')) { @($bullets | Where-Object { $_ -ceq $sentence }).Count | Should -Be 1 -Because "$Case : the telephone sentence '$sentence' is one bullet of its own" }
         }
         if ($rec.Savings -gt 0) {
             $rec.Text.EndsWith(" Potential annual savings: $(Format-RpsEuro $rec.Savings)") | Should -BeTrue -Because "$Case : the money sentence stays last"
@@ -1245,20 +1293,22 @@ Describe 'Build-RemediationPlan for the seats of this change -- what the plan sa
         @($plan.Phases | ForEach-Object { $_.Packages } | Where-Object { $_.Steps -match 'already included in the assigned suite' }).Count | Should -Be 0 -Because 'no package of this plan tells the reader to rely on the suite'
     }
 
-    It 'the seat where the two removals are alternatives: one package, the row''s figure (the better route, E5''s cost), filed under the duplicate action (the single-claimant rule)' {
-        $run = Get-RpsRun 'e5-mcoev' { New-RpsSeat -Skus @('SPE_E5', 'MCOEV') -NoSignIn -Created '' }
+    It 'the seat where the two removals were alternatives, now held for the telephone service: one package, 070''s figure alone (the standalone goes, E5 stays), filed under the duplicate action, with the ordinary step' {
+        $run = Get-RpsRun 'e5-mcoev' { New-RpsSeat -Skus @('SPE_E5', 'MCOEV') -NoSignIn -Created '' -NoPstn }
+        @($run.Run.Recs | Where-Object { $_.Tag -eq 'ROOM_EQUIPMENT' -and $_.Savings -gt 0 }).Count | Should -Be 0 -Because 'non-vacuity: the room card is held and books nothing on this seat'
         $plan = Get-RpsPlan $run
         $packages = @(Get-RpsPackages $plan)
         $packages.Count | Should -Be 1
         $packages[0].Tags | Should -Contain 'DUPLICATE'
         $packages[0].SavingsEUR | Should -BeOfType ([decimal])
-        $packages[0].SavingsEUR | Should -Be 732.48d
+        $packages[0].SavingsEUR | Should -Be 104.40d -Because 'the package removes the duplicate only: the standalone Teams Phone licence, at 070''s figure'
         $plan.Totals.SavingsEUR | Should -Be $run.Run.Row.$($script:rpsMoneyColumn)
-        # The same ruling as the owner's seat above: the package and its amount stay, the step is the review instruction.
-        $packages[0].Steps | Should -BeExactly $script:rpsJointStep
+        # 160 books no removal beside the duplicate, so the ordinary step stands: the suite it relies on is not among the licenses this row puts forward.
+        $packages[0].Steps | Should -BeExactly $script:rpsOrdinaryStep
     }
     It '(control) the room on which 160 books nothing, so E5 genuinely remains: one package under the duplicate action, the standalone''s own figure, and the ordinary duplicate-removal step' {
-        $run = Get-RpsRun 'owner-2b-plan' { New-RpsSeat -Skus @('SPE_E5', 'AAD_PREMIUM_P2') -NoSignIn -Created '' }
+        # No call logs: the room card is then the telephone hold (it books nothing either way) and the E5 voice card, which needs the logs, stays out of the package.
+        $run = Get-RpsRun 'owner-2b-plan' { New-RpsSeat -Skus @('SPE_E5', 'AAD_PREMIUM_P2') -NoSignIn -Created '' -NoPstn }
         @($run.Run.Recs | Where-Object { $_.Tag -eq 'ROOM_EQUIPMENT' -and $_.Savings -gt 0 }).Count | Should -Be 0 -Because 'non-vacuity: the room card books nothing on this seat'
         $plan = Get-RpsPlan $run
         $dup = @(Get-RpsPackages $plan | Where-Object { $_.Tags -contains 'DUPLICATE' })
@@ -1275,7 +1325,7 @@ Describe 'Build-RemediationPlan for the seats of this change -- what the plan sa
     }
     It 'a package holding both kinds of account: one package, the sum of both rows, the ordinary step with the exception counted and then the review instruction' {
         $affected = Get-RpsRun 'owner-2a' { New-RpsSeat -Skus @('SPE_E5', 'AAD_PREMIUM_P2') -NoSignIn }
-        $ordinary = Get-RpsRun 'owner-2b-plan' { New-RpsSeat -Skus @('SPE_E5', 'AAD_PREMIUM_P2') -NoSignIn -Created '' }
+        $ordinary = Get-RpsRun 'owner-2b-plan' { New-RpsSeat -Skus @('SPE_E5', 'AAD_PREMIUM_P2') -NoSignIn -Created '' -NoPstn }
         $plan = Build-RemediationPlan -UserRows @($ordinary.Run.Row, $affected.Run.Row) -ActionData $script:rpsActions -SkuData $script:rpsSku
         $dup = @(Get-RpsPackages $plan | Where-Object { $_.Tags -contains 'DUPLICATE' })
         $dup.Count | Should -Be 1 -Because 'one package per account, and both accounts are filed under the same action'

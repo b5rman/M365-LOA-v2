@@ -112,6 +112,9 @@ BeforeAll {
         $tenant.SkuData = $SkuData; $tenant.TenantFamily = 'Enterprise'; $tenant.Lookups = @{ Activations = @{} }
         # A complete, empty DLP read: without one a move that removes the Exchange DLP right is held (audit finding 37).
         $tenant.ComplianceData = @{ Loaded = $true; DlpPoliciesLoaded = $true; DlpReadState = 'Complete'; DlpPolicies = @() }
+        # Two complete call logs without a call: Microsoft 365 E5 is held over its Phone System otherwise (audit finding 32).
+        $tenant.AvailableData = [string[]]@(@($tenant.AvailableData) + 'PstnData'); $tenant.PstnCallProfile = @{}
+        $tenant.PstnDataComplete = $true; $tenant.PstnDirectRoutingLoaded = $true; $tenant.PstnDirectRoutingComplete = $true
         if ($m.Flat.Count -gt 0) { $tenant.UserDisabledPlansMap[$ctx.UPN] = $m.Flat }
         if (-not $NoLicenseMap) {
             $tenant.UserLicenseOffTokensMap = @{}
@@ -489,7 +492,7 @@ Describe 'A held licence whose Exchange Online (Plan 2) plan is switched off is 
             $rec[0].Confidence | Should -Be 'Review'
             $old = @((Invoke-EsGridSeat -Shape $c.Shape -Skus @($c.Sku) -NoLicenseMap) | Where-Object { $_.Tag -eq 'INACTIVE_HOLD' })
             $old[0].Text | Should -BeLike '*includes Exchange Online Plan 1 with Exchange Online Archiving*' -Because "CONTROL: master read the plans carried through the switched-off plan as live ($($c.Sku))"
-            $old[0].Confidence | Should -Be 'High'
+            $old[0].Confidence | Should -Be $(if ($c.Sku -eq 'SPE_E5') { 'Review' } else { 'High' }) -Because 'a quiet E5 asks to verify the number first (finding 32)'
         }
     }
     It '010 keeps the inactive-mailbox path when another licence still has its Exchange Online (Plan 2) plan on' {
@@ -504,7 +507,7 @@ Describe 'A held licence whose Exchange Online (Plan 2) plan is switched off is 
             $off = if ($c.ContainsKey('Off')) { $c.Off } else { @{ ENTERPRISEPACK = @('EXCHANGE_S_ENTERPRISE') } }
             $rec = @((Invoke-EsGridSeat -Traits @('disabled', 'hold') -Skus $c.Skus -ExtraOff $off) | Where-Object { $_.Tag -eq 'INACTIVE_HOLD' })
             $rec.Count | Should -Be 1
-            $rec[0].Confidence | Should -Be 'High' -Because ($c.Skus -join '+')
+            $rec[0].Confidence | Should -Be $(if ($c.Skus -contains 'SPE_E5') { 'Review' } else { 'High' }) -Because ($c.Skus -join '+')
             $rec[0].Text | Should -BeLike $c.Says
             $rec[0].Text | Should -Not -BeLike '*switched off*'
         }

@@ -430,6 +430,19 @@
         $guestDlpStack125 = Get-PaidSkuStack -Ctx $ctx -Tenant $tenant
         $guestDlpGate125 = Get-LoaExchangeDlpMoveGate -Ctx $ctx -Tenant $tenant -PriorResults $priorResults -RemovedSkus @($guestDlpStack125)
 
+        # THE TELEPHONE SERVICE (audit finding 32). Every route of this card takes away or replaces each license, so the question is the
+        # same on every arm. A held card states who holds what and why nothing is proposed, with no route and no figure. A quiet
+        # suite without a separate voice license keeps its figure; Invoke-Scenarios adds the request to verify the number.
+        $guestPhoneGate125 = Get-LoaTeamsPhoneGate -Ctx $ctx -Tenant $tenant -PriorResults $priorResults -RemovedSkus @($ctx.SkuList)
+        $guestPhoneHold125 = {
+            param($Card)
+            if (-not $guestPhoneGate125.Blocked) { return }
+            Set-LoaRemovalHold -Rec $Card -Gate (Join-LoaRemovalGate -Dlp $guestDlpGate125 -Phone $guestPhoneGate125) -RemovedSkus @($guestDlpStack125) `
+                -Lead ("External/guest user holding a paid license ($E$($ctx.AnnualCost.ToString('N2', [cultureinfo]::InvariantCulture))/yr).$contextStr" +
+                    "B2B guests can access shared Teams and SharePoint resources via their home tenant license. $unassessedSentence125").TrimEnd() `
+                -Keep "$guestDepUnmeasuredNote$guestDataAtRiskNote$guestArchiveAtRiskNote125" -Proposal 'Removing or replacing the license'
+        }
+
         # THE MONEY SENTENCE of the arms that book: as it was, or -- on a held card -- why it is held and the figure for comparison only.
         $guestMoneySentence125 = {
             param([decimal]$Amount)
@@ -1693,6 +1706,7 @@
                 $rec.Confidence = 'Review'
                 $rec.Tier = 2
                 if ($guestDlpGate125.Blocked) { $rec.Text = $rec.Text.TrimEnd() + $guestDlpGate125.Note; $rec.Metadata['RemediationIneligible'] = $true; $rec.Metadata['ExchangeDlpBlockedSkus'] = [string[]]@($guestDlpStack125) }
+                & $guestPhoneHold125 $rec
                 return (& $guestFinish125 $rec)
             }
             # No dependencies -- full removal candidate. Ord 44 (RC1 fold-in): when the guest
@@ -1807,6 +1821,7 @@
             # A card that books because a free licence stays names the licence that carries the right.
             $rec.Text = $rec.Text.TrimEnd() + $guestDlpGate125.Note
         }
+        & $guestPhoneHold125 $rec
         return (& $guestFinish125 $rec)
     }
 }

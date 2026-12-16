@@ -485,6 +485,19 @@ Describe 'Finding 31 the idle-account cards' {
         $card[0].Text | Should -BeLike '*Word*'
         $card[0].Metadata.ContainsKey('ExchangeDlpBlockedSkus') | Should -BeTrue
     }
+    It 'a telephone hold and the Copilot hold stand on one card, on the <Route> route' -ForEach @(@{ Route = 'never'; Tag = 'NEVER_SIGNED_IN' }, @{ Route = 'dormant'; Tag = 'DORMANT' }, @{ Route = 'idle60'; Tag = 'NO_ACTIVITY' }) {
+        $skus = 'SPE_E3', 'MCOEV', 'Microsoft_365_Copilot'
+        $phone = Get-CueCard (Invoke-CueSet (New-CueSeat -Route $Route -Skus $skus -Copilot (Get-CueRow))) $Tag
+        $phone[0].Text | Should -BeLike '*Verify the telephone service of this account first.*' -Because 'the control is held over Teams Phone alone'
+        $run = Invoke-CueSet (New-CueSeat -Route $Route -Skus $skus -Copilot (Get-CueRow -Cells @{ Word = '2026-12-10' }))
+        $card = Get-CueCard $run $Tag
+        Assert-CueHeld $card[0] -Because $Route
+        $card[0].Text | Should -BeLike '*Verify the telephone service of this account first.*'
+        $card[0].Text | Should -BeLike '*Copilot use is recorded*Word*'
+        $card[0].Metadata.ContainsKey('TeamsPhoneBlockedSkus') | Should -BeTrue
+        Assert-CueMoney $run '0'
+        @(Get-CuePackages $run).Count | Should -Be 0
+    }
     It 'no large-mailbox card asks to remove the license beside it' {
         $big = @{ MailboxSizeMB = 20480 }
         (Get-CueCard (Invoke-CueSet (New-CueSeat -Copilot (Get-CueRow) -Set $big)) 'COLD_STORAGE').Count | Should -Be 1 -Because 'the control reaches the card'

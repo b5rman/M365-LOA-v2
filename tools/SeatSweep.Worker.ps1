@@ -558,6 +558,8 @@ $treeHasCpcEnterpriseTest = $null -ne (Get-Command -Name 'Test-CpcEnterpriseSku'
 # class default (unread, '') and the seat is the seat that tree built. A seat whose traits carry no audit-log tenant data has no
 # AuditLogLoaded key on its tenant, and the function stamps nothing, so every seat without such a trait is unchanged.
 $treeHasAuditLogStamp = $null -ne (Get-Command -Name 'Set-AuditLogContextFields' -CommandType Function -ErrorAction SilentlyContinue)
+# Likewise the telephone evidence of the export's last column (audit finding 32); a tree from before it has neither the function nor the field.
+$treeHasPhoneStamp = $null -ne (Get-Command -Name 'Get-LoaTelephoneActivityEvidence' -CommandType Function -ErrorAction SilentlyContinue)
 
 # Build-UserContext splits the held licences' price (UserContext.psm1, "Per-user cost"): a TENANT-LEVEL part number
 # contributes to no per-user figure, a Dynamics 365 app licence goes to UnassessedAnnualCost instead of AnnualCost, and
@@ -919,6 +921,7 @@ foreach ($family in $families) {
                 # (Invoke-M365LOA.ps1: the context, the account's UPN as the profile's lookup key, the TenantContext): after the tenant
                 # data above, which carries a trait's AuditLogProfile / AuditLogFamilies / ..., and before the scenarios read the context.
                 if ($treeHasAuditLogStamp) { Set-AuditLogContextFields -Ctx $ctx -Upn $ctx.UPN -Tenant $tenant }
+                if ($treeHasPhoneStamp) { $ctx.TelephoneActivityEvidence = Get-LoaTelephoneActivityEvidence -Ctx $ctx -Tenant $tenant }
                 # The audit keeps a UserDisabledPlansMap entry only for a user with a plan off
                 # (SkuInventory.psm1); the grid's Tenant map is cloned per seat, so this is one seat's.
                 $seatDisabled = ''

@@ -192,6 +192,7 @@ class UserContext {
     # 'None', and '' when no evidence was collected. Defaults to '' so that nothing asserts preservation unmeasured.
     [string]$HoldEvidenceState = ''
     [string[]]$HoldEvidenceKinds = @()       # 'LitigationHold', 'eDiscovery', 'Retention'; Affirmative only
+    [string]$TelephoneActivityEvidence = ''  # Get-LoaTelephoneActivityEvidence, stamped per user; '' = not stamped, never a zero
     [string]$ArchiveStatus
     [bool]$AutoExpandingArchive
     [string]$ForwardingTarget
