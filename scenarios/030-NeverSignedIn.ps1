@@ -830,6 +830,12 @@
                 # withheld, conversion still the advice -- the PSTN-unmeasured hedge below) must NOT be read
                 # that way. The Savings axis cannot tell the two apart; this stamp can.
                 $rec.Metadata['ConversionBlocked'] = $true
+                # Audit finding 32: while the telephone service is open the card keeps its facts and drops both options and their amounts.
+                if ($dlpGateStays030.Phone.Blocked) {
+                    Set-LoaRemovalHold -Rec $rec -Gate $dlpGateStays030 -RemovedSkus @($ctx.SkuList) -Proposal 'A conversion to a shared mailbox' `
+                        -Lead "Distribution-shape mailbox -- 0 sent / $([int]$ctx.EmailReceive) received in ${rpd}d, $mbDisplay retained, and no interactive sign-in on record. ${mailFlowRecency030}$($archiveRetentionFact030.TrimStart())".TrimEnd() `
+                        -Keep " The conversion is also blocked: $($blockerParts -join '; and ')."
+                }
                 $results.Add($rec)
                 & $applyPstnHedge030 $results; return $results.ToArray()
             }

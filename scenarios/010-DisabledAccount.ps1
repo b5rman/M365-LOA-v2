@@ -921,7 +921,7 @@
                     " It is protected by $(Get-LoaCountPhrase -Count $arcMdoCount010 -Singular 'Defender for Office 365 policy' -Plural 'Defender for Office 365 policies'), and the standalone $arcMdoName010 it holds is the license that protection relies on for a shared mailbox."
                 } elseif ($arcHoldsMdo010) {
                     " Consider whether the standalone $arcMdoName010 it holds is still needed for a shared mailbox."
-                } else {
+                } elseif ($dlpGate010.Phone.Blocked) { '' } else {   # finding 32: one of them may carry the telephone service
                     " Consider whether the licenses it holds are still needed for a shared mailbox."
                 }
                 $rec.Text = "$arcLead010 None of its licenses hosts a mailbox, so the archive is not licensed by them and removing them does not affect it.$arcClose010"
@@ -1002,7 +1002,8 @@
                 # that books nothing. The delta is prose, never a booking, so the floor moves
                 # no money.
                 $arcOptionFloorMonthly010 = [decimal]1.00
-                $arcOption010 = if ($arcHeldPriced010 -and $arcCheapest010 -and ($arcHeldCost010 - $arcCheapest010.Cost) -ge $arcOptionFloorMonthly010) {
+                # Audit finding 32: no replacement is suggested while the telephone service is open.
+                $arcOption010 = if (-not $dlpGate010.Phone.Blocked -and $arcHeldPriced010 -and $arcCheapest010 -and ($arcHeldCost010 - $arcCheapest010.Cost) -ge $arcOptionFloorMonthly010) {
                     $arcHeldWord010 = if ($arcCompareSkus010.Count -gt $arcLicensingSkus010.Count) {
                         $arcCompareNames010 = @($arcCompareSkus010 | ForEach-Object { Resolve-SkuFriendlyName $_ })
                         ($arcCompareNames010[0..($arcCompareNames010.Count - 2)] -join ', ') + ' and ' + $arcCompareNames010[-1]
@@ -1025,7 +1026,8 @@
                     $arcRemoval010 = " The catalogue holds no plan data for $(Format-LicenseNameList -Skus $arcUnknownSkus010), so whether removing $arcUnknownPronoun010 would disable the archive could not be confirmed."
                 }
                 $plan1Retain010 = if ($dlpGate010.DlpBlocked) { '' } else { " or Exchange Online Plan 1 + Archiving add-on ($([char]0x20AC)$($exo1Price.ToString('N2', [cultureinfo]::InvariantCulture)) + $([char]0x20AC)$($eoaPrice.ToString('N2', [cultureinfo]::InvariantCulture)) = $([char]0x20AC)$($exo1PlusEoa.ToString('N2', [cultureinfo]::InvariantCulture))/mo combined)" }
-                $rec.Text   = "Account is disabled and converted to a shared mailbox ($mbDisplay) with an active in-place archive.$archiveRetentionFact010$arcRemoval010 To maintain archive access, consider an Exchange Online Plan 2 ($([char]0x20AC)$($exo2Price.ToString('N2', [cultureinfo]::InvariantCulture))/mo)$plan1Retain010.$arcSwitchedOff010"
+                $arcAdvice010 = if ($dlpGate010.Phone.Blocked) { '' } else { " To maintain archive access, consider an Exchange Online Plan 2 ($([char]0x20AC)$($exo2Price.ToString('N2', [cultureinfo]::InvariantCulture))/mo)$plan1Retain010." }   # finding 32
+                $rec.Text   = "Account is disabled and converted to a shared mailbox ($mbDisplay) with an active in-place archive.$archiveRetentionFact010$arcRemoval010$arcAdvice010$arcSwitchedOff010"
                 if ($arcHedged010 -and $arcUnmeasuredSkus010.Count -gt 0) {
                     $rec.Text += " Whether a held license already covers the archive could not be confirmed from the plan data collected."
                 }

@@ -980,6 +980,12 @@
             # withheld, conversion still the advice -- the PSTN-unmeasured hedge below) must NOT be read
             # that way. The Savings axis cannot tell the two apart; this stamp can.
             $rec2.Metadata['ConversionBlocked'] = $true
+            # Audit finding 32: while the telephone service is open the card keeps its facts and drops both options and their amounts.
+            if ($dlpGateStays040.Phone.Blocked) {
+                Set-LoaRemovalHold -Rec $rec2 -Gate $dlpGateStays040 -RemovedSkus @($ctx.SkuList) -Proposal 'A conversion to a shared mailbox' `
+                    -Lead "Distribution-shape mailbox -- 0 sent / $([int]$ctx.EmailReceive) received in ${rpDays}d, $mbDisplay retained, no sign-in for ${daysSinceSignIn}d. ${mailFlowRecency040}$($archiveRetentionFact040.TrimStart())".TrimEnd() `
+                    -Keep " The conversion is also blocked: $($blockerParts -join '; and ')."
+            }
             $results.Add($rec2)
         }
 
@@ -1125,8 +1131,7 @@
                     # was tried and reverted: it left dangling prose on real cards
                     # ("conversion would free approximately"), and [\d.,]+ can eat a
                     # sentence period, merging two bullets (the PR #107 class).
-                    # Where the telephone gate blocks, Invoke-Scenarios adds its sentence, which names the license; one note is enough.
-                    if (-not $dlpGate040.Phone.Blocked) { $hr.Text += " NOTE: this account holds a telephony license and $pstnCause040, so whether the line is in active use could not be checked. No saving is claimed until that is confirmed, and any amounts above are shown for comparison only -- review the account's call history before acting." }
+                    $hr.Text += " NOTE: this account holds a telephony license and $pstnCause040, so whether the line is in active use could not be checked. No saving is claimed until that is confirmed, and any amounts above are shown for comparison only -- review the account's call history before acting."
                     # Tier-1 stamping convention (tracker
                     # 2026-09-01-tier1-supersede-vs-partial-claim, written down at
                     # OutputWriter's Tier-1 override): a card that has just been zeroed claims

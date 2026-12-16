@@ -115,7 +115,7 @@ BeforeAll {
     # The seat of one removal or right-size card: the same account as New-TpSeat builds, with the fields that make that card speak.
     function script:New-TpShape {
         param([string]$Shape, [string[]]$Skus, [string]$Log = 'zero', [hashtable]$Off = @{})
-        $seat = New-TpSeat -Skus $Skus -Log $Log -Off $Off -Quiet:($Shape -in 'disabled', 'idle', 'idleFlat', 'sync', 'never', 'dormant', 'dormantAdmin', 'dormantAdminBot', 'room', 'idleCloudPc', 'idleArchive', 'idleNoApps', 'idleCpcNoApps', 'neverBot', 'neverAdminBot', 'neverReceives', 'dormantBot', 'dormantReceives')
+        $seat = New-TpSeat -Skus $Skus -Log $Log -Off $Off -Quiet:($Shape -in 'disabled', 'idle', 'idleFlat', 'sync', 'never', 'dormant', 'dormantAdmin', 'dormantAdminBot', 'room', 'idleCloudPc', 'idleArchive', 'idleNoApps', 'idleCpcNoApps', 'neverBot', 'neverAdminBot', 'neverReceives', 'dormantBot', 'dormantReceives', 'neverArchive', 'neverBig', 'dormantArchive', 'dormantBig', 'disabledArchive')
         $c = $seat.Ctx
         $noUnattended = { $c.LastNonInteractiveSignIn = ''; $c.DaysSinceNonInteractive = ''; $c.HasRecentNonInteractive = $false }
         $bot = { $c.LastNonInteractiveSignIn = [DateTime]::UtcNow.AddDays(-3).ToString('yyyy-MM-dd'); $c.DaysSinceNonInteractive = 3; $c.HasRecentNonInteractive = $true; $c.NiSignatureVerdict = 'Automation'; $c.NiEvidence = ' The log shows steady unattended traffic.' }
@@ -137,6 +137,12 @@ BeforeAll {
             'neverReceives'  { $c.LastSignIn = ''; $c.DaysSinceSignIn = ''; & $noUnattended; & $receives }
             'dormantBot'     { $c.IsDormant = $true; $c.DaysSinceSignIn = 200; & $bot }
             'dormantReceives' { $c.IsDormant = $true; $c.DaysSinceSignIn = 200; & $noUnattended; & $receives }
+            'neverArchive'   { $c.LastSignIn = ''; $c.DaysSinceSignIn = ''; & $noUnattended; & $receives; $c.EmailReceive = 400; $c.EmailTotal = 400; $c.MailboxSizeMB = 1500; $c.HasArchiveMailbox = $true; $c.ArchiveStatus = 'Active' }
+            'neverBig'       { $c.LastSignIn = ''; $c.DaysSinceSignIn = ''; & $noUnattended; & $receives; $c.EmailReceive = 400; $c.EmailTotal = 400; $c.MailboxSizeMB = 60000 }
+            'dormantArchive' { $c.IsDormant = $true; $c.DaysSinceSignIn = 200; & $noUnattended; & $receives; $c.EmailReceive = 400; $c.EmailTotal = 400; $c.MailboxSizeMB = 1500; $c.HasArchiveMailbox = $true; $c.ArchiveStatus = 'Active' }
+            'dormantBig'     { $c.IsDormant = $true; $c.DaysSinceSignIn = 200; & $noUnattended; & $receives; $c.EmailReceive = 400; $c.EmailTotal = 400; $c.MailboxSizeMB = 60000 }
+            'sharedArchive'  { $c.MailboxType = 'SharedMailbox'; $c.IsSharedMailbox = $true; $c.HasArchiveMailbox = $true; $c.ArchiveStatus = 'Active' }
+            'disabledArchive' { $c.IsAccountEnabled = $false; $c.MailboxType = 'SharedMailbox'; $c.IsSharedMailbox = $true; $c.HasArchiveMailbox = $true; $c.ArchiveStatus = 'Active' }
             'web'            { $c.UsesWeb = $true; $c.MissingDataSources = [string[]]@() }
             'webArchive'     { $c.UsesWeb = $true; $c.HasArchiveMailbox = $true; $c.ArchiveStatus = 'Active'; $c.ArchiveSizeMB = 500 }
             'guest'          { $c.IsGuest = $true; $c.UserType = 'Guest' }
@@ -830,7 +836,7 @@ Describe 'Every card that removes or replaces a suite, per call log (finding 32,
     It 'a removal card that books beside an open telephone question is held by the engine, whatever its scenario did' {
         $map = & (Get-Module Helpers) { $script:LoaPhoneRemovalCardTags }
         $tags = @($map.Keys | Where-Object { $map[$_] } | Sort-Object)
-        $tags.Count | Should -BeGreaterThan 13
+        ($tags -join ',') | Should -BeExactly 'AUTOMATION_ACCOUNT,BACKGROUND_SYNC,DISABLED_ACCOUNT,DISABLED_ACCOUNT_REVIEW,DISABLED_SHARED_MAILBOX,DORMANT,DORMANT_ADMIN,GUEST_REVIEW,INACTIVE_HOLD,NEVER_SIGNED_IN,NO_ACTIVITY,NON_HUMAN_PREMIUM,SHARED_MAILBOX,SHARED_MAILBOX_RETAIN,SHARED_MBX_CANDIDATE'
         foreach ($tag in $tags) {
             $careless = @{ Tag = $tag; Category = 'x'; Tier = 1; Confidence = 'High'; Priority = 10; DependsOn = @(); Evaluate = {
                 param($ctx, $priorResults, $tenant)
@@ -867,6 +873,31 @@ Describe 'Every card that removes or replaces a suite, per call log (finding 32,
             [regex]::Matches($card.Text, 'Verify the telephone service of this account first\.').Count | Should -Be 1 -Because $card.Text
             $card.Text | Should -Not -Match 'holds a telephony license|comparison only|(?i)savings: '
             if ($card.Text -notmatch 'is not proposed while this is open') { $card.Text | Should -Not -Match 'After this change|The change would remove' }
+        }
+    }
+
+    It 'a card that books nothing suggests no replacement while the telephone service is open, and does without one: <Shape>, <Name>' -ForEach @(
+        @{ Shape = 'neverArchive'; Tag = 'SHARED_MBX_CANDIDATE'; Advice = 'conversion would free|Option 2'; Fact = 'in-place archive'; Name = 'E5'; Skus = @('SPE_E5') }
+        @{ Shape = 'neverBig'; Tag = 'SHARED_MBX_CANDIDATE'; Advice = 'conversion would free|Option 2'; Fact = 'over the 50 GB'; Name = 'E5'; Skus = @('SPE_E5') }
+        @{ Shape = 'dormantArchive'; Tag = 'SHARED_MBX_CANDIDATE'; Advice = 'conversion would free|Option 2'; Fact = 'in-place archive'; Name = 'E5'; Skus = @('SPE_E5') }
+        @{ Shape = 'dormantBig'; Tag = 'SHARED_MBX_CANDIDATE'; Advice = 'conversion would free|Option 2'; Fact = 'over the 50 GB'; Name = 'E5'; Skus = @('SPE_E5') }
+        @{ Shape = 'sharedArchive'; Tag = 'SHARED_MAILBOX_RETAIN'; Advice = 'consider an Exchange Online Plan 2'; Fact = 'Removing the license will disable the archive'; Name = 'E5'; Skus = @('SPE_E5') }
+        @{ Shape = 'disabledArchive'; Tag = 'DISABLED_SHARED_MAILBOX'; Advice = 'Consider Exchange Online Plan'; Fact = 'Keeping that license keeps the archive'; Name = 'E5'; Skus = @('SPE_E5') }
+        @{ Shape = 'disabledArchive'; Tag = 'DISABLED_SHARED_MAILBOX'; Advice = 'consider an Exchange Online Plan 2'; Fact = 'Removing the license will disable the archive'; Name = 'F3 + Teams Phone'; Skus = @('SPE_F1', 'MCOEV'); Control = @('SPE_F1') }
+        @{ Shape = 'disabledArchive'; Tag = 'DISABLED_SHARED_MAILBOX'; Advice = 'Consider whether the licenses it holds'; Fact = 'None of its licenses hosts a mailbox'; Name = 'Teams Phone alone'; Skus = @('MCOEV'); Control = @('POWER_BI_PRO') }
+    ) {
+        foreach ($open in $true, $false) {
+            # The control: an E5 with two complete quiet logs, or the same seat without the Teams Phone license.
+            $seatSkus = if ($open -or -not $Control) { $Skus } else { $Control }
+            $card = @((Invoke-TpChain -Seat (New-TpShape -Shape $Shape -Skus $seatSkus -Log $(if ($open) { 'none' } else { 'zero' }))).Recs | Where-Object { $_.Tag -eq $Tag })
+            $card.Count | Should -Be 1
+            $card[0].Savings | Should -Be 0
+            $card[0].Text | Should -Match $Fact
+            if (-not $open) { $card[0].Text | Should -Match $Advice; continue }
+            $card[0].Text | Should -Not -Match "$Advice|/mo|/yr"
+            [regex]::Matches($card[0].Text, 'Verify the telephone service of this account first\.').Count | Should -Be 1
+            $card[0].Metadata['RemediationIneligible'] | Should -BeTrue
+            if ($Tag -eq 'SHARED_MBX_CANDIDATE') { $card[0].Metadata['ConversionBlocked'] | Should -BeTrue }
         }
     }
 

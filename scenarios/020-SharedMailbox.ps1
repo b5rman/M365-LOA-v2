@@ -222,7 +222,9 @@
             $rec = [Recommendation]::new()
             $rec.Tag        = 'SHARED_MAILBOX_RETAIN'
             $plan1Retain020 = if ($dlpGate020.DlpBlocked) { '' } else { " or Exchange Online Plan 1 + Archiving add-on ($([char]0x20AC)$($exo1Price.ToString('N2', [cultureinfo]::InvariantCulture)) + $([char]0x20AC)$($eoaPrice.ToString('N2', [cultureinfo]::InvariantCulture)) = $([char]0x20AC)$($exo1PlusEoa.ToString('N2', [cultureinfo]::InvariantCulture))/mo combined)" }
-            $rec.Text       = "Shared mailbox ($mbDisplay) is under 50 GB but has an active in-place archive. Removing the license will disable the archive. To maintain archive access, consider an Exchange Online Plan 2 ($([char]0x20AC)$($exo2Price.ToString('N2', [cultureinfo]::InvariantCulture))/mo)$plan1Retain020."
+            # Audit finding 32: no replacement is suggested while the telephone service is open.
+            $retainAdvice020 = if ($dlpGate020.Phone.Blocked) { '' } else { " To maintain archive access, consider an Exchange Online Plan 2 ($([char]0x20AC)$($exo2Price.ToString('N2', [cultureinfo]::InvariantCulture))/mo)$plan1Retain020." }
+            $rec.Text       = "Shared mailbox ($mbDisplay) is under 50 GB but has an active in-place archive. Removing the license will disable the archive.$retainAdvice020"
             $rec.Savings    = 0
             $rec.Confidence = 'High'
             $rec.Tier       = 2
