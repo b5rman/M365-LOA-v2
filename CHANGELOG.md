@@ -66,7 +66,7 @@ Pester test count the change was gated on. The current release is summarised in
 
 - The dashboard shows "Review" for Copilot use that does not show whether the paid features are used. "Copilot Active Apps" lists only apps used in the report period. The summary says "Copilot use confirmed", "Copilot adoption to review" and "no use in the report period".
 
-- Not settled: the E3 to E1 (255), Exchange-only (256), frontline (080, 081) and standalone Exchange (275) assessments can still propose a smaller plan for a person who uses Copilot and works only in mail or on the web.
+- The assessments that propose a smaller plan because a person works only in mail or on the web are covered by the entry on smaller plans and Copilot use.
 
 - **Verified.** Tests: the test suite in CI on this change, 20,771 passed, 0 failed, 2 skipped of 20,773 across 116 containers (the run before it: 20,647 across 115). The analyzer check passed. The seat sweep against f15a785 over 579,484 synthetic cases passed: 6,908 differ, 3,424 rows lower (-1,139,587.68 EUR across the synthetic cases), 304 rows higher (+33,675.84 EUR, the licenses named above as duplicates and bundles), no new license over-claim.
 

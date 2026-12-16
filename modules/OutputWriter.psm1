@@ -51,7 +51,7 @@ function Build-UserRow {
         nor any window this tool chooses, and a period-derived label asserted otherwise.
         Optional -- defaults to 'D90'.
     .OUTPUTS
-        PSCustomObject with all 125 CSV columns (column 94 is 'All Tags', column 95 is 'Assessment Tier', columns 96-97 are 'CA Policy Scope' / 'DLP User Scope', column 98 is 'Savings Breakdown', column 99 is 'Mailbox Location', columns 100-103 are 'Power BI Role' / 'Power BI Events' / 'Power BI Last Activity' / 'Power BI Clients', column 104 is 'Power BI Entitlement', column 105 is 'Guest Invitation', column 106 is 'Archive Size (MB)', column 107 is 'Unassessed Licence Cost (EUR)', column 108 is 'Unassessed Licence Claimed (EUR)', columns 109-121 are the thirteen audit-log evidence columns, 'Power Apps Launches' to 'Copilot Other Interactions', column 122 is 'Microsoft First-Party Agent Interactions', column 123 is 'Remediation Ineligible Tags', column 124 is 'Mailbox Hold Evidence' and column 125 is 'Telephone Activity Evidence').
+        PSCustomObject with all 126 CSV columns (column 94 is 'All Tags', column 95 is 'Assessment Tier', columns 96-97 are 'CA Policy Scope' / 'DLP User Scope', column 98 is 'Savings Breakdown', column 99 is 'Mailbox Location', columns 100-103 are 'Power BI Role' / 'Power BI Events' / 'Power BI Last Activity' / 'Power BI Clients', column 104 is 'Power BI Entitlement', column 105 is 'Guest Invitation', column 106 is 'Archive Size (MB)', column 107 is 'Unassessed Licence Cost (EUR)', column 108 is 'Unassessed Licence Claimed (EUR)', columns 109-121 are the thirteen audit-log evidence columns, 'Power Apps Launches' to 'Copilot Other Interactions', column 122 is 'Microsoft First-Party Agent Interactions', column 123 is 'Remediation Ineligible Tags', column 124 is 'Mailbox Hold Evidence', column 125 is 'Telephone Activity Evidence' and column 126 is 'Copilot Plan Evidence').
     #>
     [CmdletBinding()]
     param(
@@ -551,6 +551,9 @@ function Build-UserRow {
         # Column 125 (audit finding 32, owner decision 2026-12-15): what the PSTN and Direct Routing logs show for this account.
         # TargetLicense reads the exact strings; a blank cell is never a measured zero.
         'Telephone Activity Evidence'      = $ctx.TelephoneActivityEvidence
+        # Column 126 (audit finding 31, owner decision 2026-12-16): the recent Copilot use a smaller plan must fit, with what could not
+        # be read. TargetLicense reads it back (ConvertFrom-LoaCopilotPlanEvidence). The customer workbook leaves it out.
+        'Copilot Plan Evidence'            = $ctx.CopilotPlanEvidence
     }
 }
 

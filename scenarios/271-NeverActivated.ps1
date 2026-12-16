@@ -401,10 +401,15 @@
         # telephone service. The activation facts stay; the targets, their trade-offs and the co-held advice do not.
         $naPhoneGate = Get-LoaTeamsPhoneGate -Ctx $ctx -Tenant $tenant -PriorResults $priorResults -RemovedSkus $naMatchedAppsSkus -TargetSkus @('STANDARDPACK', 'O365_BUSINESS_ESSENTIALS')
 
+        # Audit finding 31: neither named target has desktop apps. The question is the same for both, so one of them answers.
+        $naCopilotGate = Get-LoaCopilotPlanGateForUser -Ctx $ctx -Tenant $tenant -TargetSku 'STANDARDPACK'
+
         $closingText = if ($naPhoneGate.Blocked) {
             " No right-size to $naE1Name or $naBasicName is named while the telephone service is open.$($naPhoneGate.Note)$($naDlpGate.Note)"
         } elseif ($naDlpGate.Blocked) {
             " No right-size to $naE1Name or $naBasicName is named: neither carries the Exchange data loss prevention right.$($naDlpGate.Note)"
+        } elseif ($naCopilotGate.Blocked) {
+            " $(Get-LoaCopilotEvidenceSentence -Ctx $ctx -Tenant $tenant) No right-size to $naE1Name or $naBasicName is named until that use is reviewed: neither has desktop apps."
         } elseif ($naPriorTarget) {
             " A specific right-size target for this user is assessed separately on this user's card -- the no-activation evidence above supports that assessment; review the two together rather than choosing a target from this finding alone.$verifyClause$naCoHeldNote"
         } elseif ($tradeoffs.Count -gt 0) {
@@ -423,7 +428,7 @@
         $rec.Text       = "No desktop Office activations on any tracked platform.$webMobileStatement$licenseAge$naAgeUnknownNote$closingText"
         $rec.Savings    = 0
         # Audit finding 37: this tag's remediation step right-sizes to one of those two plans.
-        if ($naDlpGate.Blocked -or $naPhoneGate.Blocked) { $rec.Metadata['RemediationIneligible'] = $true }
+        if ($naDlpGate.Blocked -or $naPhoneGate.Blocked -or $naCopilotGate.Blocked) { $rec.Metadata['RemediationIneligible'] = $true }
         # BF-032: an unmeasured assignment age is an evidence gap, which is what Confidence
         # measures in this repo -- the finding may simply be premature.
         $rec.Confidence = if ($naAgeUnknown) { 'Review' } else { 'Medium' }
@@ -437,7 +442,7 @@
         # and the stronger did not for structurally the same overlap. The Basic behaviour is
         # unchanged by construction (a co-held Basic always satisfies the second disjunct).
         # rec.Savings is 0 on every path in this file, so nothing moves financially.
-        if ($naBridgeSku -or $naHeldBasic -or $naDlpGate.Blocked -or $naPhoneGate.Blocked -or $naPhoneQuiet) { $rec.Confidence = 'Review' }
+        if ($naBridgeSku -or $naHeldBasic -or $naDlpGate.Blocked -or $naPhoneGate.Blocked -or $naCopilotGate.Blocked -or $naPhoneQuiet) { $rec.Confidence = 'Review' }
         return $rec
     }
 }

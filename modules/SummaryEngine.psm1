@@ -482,7 +482,7 @@ function Get-LoaTierDisplayTable {
         (& $def 2 'Suite Inversion' 'E3 + Add-Ons to E5 Upgrade (cheaper as E5)' 'E3 + Add-Ons -> E5 Upgrade (cheaper as E5)' @('SUITE_INVERSION', 'E5_CONSOLIDATION'))
         (& $def 2 'Bundle Consolidation' 'O365+EMS+Windows to M365 Bundle (cheaper combined)' 'O365+EMS+Windows -> M365 Bundle (cheaper combined)' @('BUNDLE'))
         (& $def 2 'License Arbitrage' 'License Arbitrage (E1 to Business Basic, E3 to E1, E3 to Business Premium, Apps Enterprise to Apps Business)' 'License arbitrage (E1->Basic, E3->E1, E3->Biz Premium, Apps Enterprise->Business)' @('E1_TO_BASIC', 'E3_TO_E1', 'E3_TO_BP', 'APPS_ARBITRAGE'))
-        (& $def 2 'E3 to E1 Review' 'E3 to E1 Review (web/mobile only, mailbox <50 GB)' 'E3 -> E1 review (web/mobile only, mailbox <50 GB)')
+        (& $def 2 'E3 to E1 Review' 'E3 to E1 Review (no desktop app use, mailbox <50 GB)' 'E3 -> E1 review (no desktop app use, mailbox <50 GB)')
         (& $def 2 'Inactive Audio Conferencing' 'Inactive Audio Conferencing (E5-bundled; standalone add-ons under Unused Premium Add-Ons)' 'Inactive Audio Conferencing (E5-bundled)' @('AUDIO_CONF_SHELFWARE'))
         (& $def 2 @('Teams Phone Review', 'Calling Plan Right-Sizing') 'Teams Phone / Calling Plan Review (unused or oversized PSTN)' 'Teams Phone / Calling Plan review (unused or oversized PSTN)' @('TEAMS_PHONE', 'TEAMS_PHONE_RIGHTSIZE', 'CALLING_PLAN_SHELFWARE', 'PSTN_RIGHTSIZE'))
         (& $def 2 'Exchange Kiosk Candidate' 'Web-Only Mailbox (EXO Plan 1, <2 GB)' 'Web-Only Mailbox (EXO Plan 1, <2 GB)' @('EXO_KIOSK'))
@@ -589,7 +589,7 @@ function Get-LoaTierDisplayTable {
     $rows.Add([PSCustomObject]@{ Section = 'Tier 2'; Kind = 'view-header'; Label = 'Detail views -- overlap with totals; do not add'; TxtLabel = 'Detail views -- overlap with totals; do not add'; Users = ''; Amount = $null; Blank = ''; Categories = @(); Tier = '2' })
     $views = @(
         @{ Tags = @('E1_TO_BASIC');      Label = 'O365 E1 to Business Basic (same features, lower cost)';  Txt = 'O365 E1 -> Biz Basic (same features, lower cost)';  Whole = $false }
-        @{ Tags = @('E3_TO_E1');         Label = 'E3 to E1 (web/mobile only, mailbox <50 GB)';            Txt = 'O365 E3 -> E1 (web/mobile only, mailbox <50 GB)';  Whole = $false }
+        @{ Tags = @('E3_TO_E1');         Label = 'E3 to E1 (no desktop app use, mailbox <50 GB)';         Txt = 'E3 -> E1 (no desktop app use, mailbox <50 GB)';  Whole = $false }
         @{ Tags = @('E3_TO_BP');         Label = 'M365 E3 to Business Premium (<300 seats, cheaper)';     Txt = 'M365 E3 -> Biz Premium (<300 seats, cheaper)';     Whole = $false }
         @{ Tags = @('APPS_ARBITRAGE');   Label = 'Apps Enterprise to Apps Business (under 300-seat cap)'; Txt = 'Apps Enterprise -> Apps Business (<300 seats)';    Whole = $false }
         @{ Tags = @('FRONTLINE_RESCUE'); Label = 'Frontline License blocked to E1/Basic alternative';     Txt = 'F-License blocked -> E1/Basic alternative';        Whole = $true }
@@ -2762,10 +2762,10 @@ function Export-OptimizationSummaryText {
     # ── RIGHT-SIZING OPPORTUNITIES (expanded) ──
     [void]$sb.AppendLine("RIGHT-SIZING OPPORTUNITIES:")
     [void]$sb.AppendLine("  Frontline candidates (E3/E5) : $frontlineCandidate <- premium suite but only web/mobile usage")
-    [void]$sb.AppendLine("  Frontline blocked (archive)  : $frontlineBlocked <- fits frontline profile but archive mailbox prevents downgrade")
+    [void]$sb.AppendLine("  Frontline blocked            : $frontlineBlocked <- fits frontline profile, but the card names what prevents the downgrade")
     [void]$sb.AppendLine("  Business Basic candidates    : $businessDowngrade <- Business Standard but only web/mobile usage")
     [void]$sb.AppendLine("  E1 -> Business Basic arbitrage : $e1Downgrade <- O365 E1 costs more than Business Basic for identical capabilities")
-    [void]$sb.AppendLine("  O365 E3 -> E1 downgrade        : $o365E3Downgrade <- O365 E3 but web/mobile only, no desktop apps, mailbox < 50 GB")
+    [void]$sb.AppendLine("  E3 -> E1 downgrade             : $o365E3Downgrade <- E3 with no desktop app use, mailbox < 50 GB")
     [void]$sb.AppendLine("  E3 -> Business Premium         : $e3ToBP <- M365 E3 under 300-seat cap, mailbox < 50 GB, cheaper as Business Premium")
     [void]$sb.AppendLine("  Inactive Audio Conferencing    : $e5VoiceWaste <- E5-bundled variant: full E5 but 0 calls and 0 meetings organized; standalone add-on findings are listed under Unused Premium Add-Ons")
     [void]$sb.AppendLine("  Apps Ent -> Apps Business       : $appArbitrage <- Apps for Enterprise under 300-seat cap, identical to cheaper Apps for Business")

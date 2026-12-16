@@ -559,8 +559,10 @@
             } else { " If the security and device management features are not planned, $stdName260 may provide sufficient functionality." }
             # A booked card names the license that keeps the right; a held one has said why above.
             $dlpKept260 = if ($dlpBlocked260) { '' } else { $dlpGate260.Note }
+            # Audit finding 31: Business Standard keeps the apps and the mailbox Copilot uses, and not the label inheritance.
+            $copilotNote260 = if ($dlpBlocked260) { '' } else { Get-LoaCopilotLabelNote -Ctx $ctx -Tenant $tenant -TargetName $stdName260 }
             $rec = [Recommendation]::new()
-            $rec.Text = "Holds $(Resolve-SkuFriendlyName $userBizPrem) ($([char]0x20AC)$($premPrice.ToString('N2', [cultureinfo]::InvariantCulture))/mo) which includes Intune, Defender for Business, Entra ID P1, and Defender for Office 365 (MDO P1). No managed devices were found.$caStatusNote$mamNote260$moveLine260$complianceNote$mdoPrecautionNote260$survivorNote260$spbBaseNote$archiveNote260$dlpKept260$moneyLine260"
+            $rec.Text = "Holds $(Resolve-SkuFriendlyName $userBizPrem) ($([char]0x20AC)$($premPrice.ToString('N2', [cultureinfo]::InvariantCulture))/mo) which includes Intune, Defender for Business, Entra ID P1, and Defender for Office 365 (MDO P1). No managed devices were found.$caStatusNote$mamNote260$moveLine260$complianceNote$mdoPrecautionNote260$survivorNote260$spbBaseNote$archiveNote260$dlpKept260$copilotNote260$moneyLine260"
             if ($dlpBlocked260) {
                 $rec.Metadata['RemediationIneligible'] = $true
                 $rec.Metadata['ExchangeDlpBlockedSkus'] = [string[]]@($userBizPrem)
@@ -576,7 +578,7 @@
             # than the figure alone, so the card is at Review ($mamLeg260.Review covers the first two); the quoted figure is the net after the deduction,
             # and a withheld or fully consumed saving books nothing.
             $rec.Savings = if ($archiveHedged260 -or $mamWithhold260 -or $mamNoFigure260 -or $dlpBlocked260) { 0 } else { $quotedAnnual260 }
-            $rec.Confidence = if ($archiveHedged260 -or $compAddon -gt 0 -or $spbBaseDependents.Count -gt 0 -or $mamLeg260.Review -or $mamWithhold260 -or $dlpBlocked260) { 'Review' } else { 'Medium' }
+            $rec.Confidence = if ($archiveHedged260 -or $compAddon -gt 0 -or $spbBaseDependents.Count -gt 0 -or $mamLeg260.Review -or $mamWithhold260 -or $dlpBlocked260 -or $copilotNote260) { 'Review' } else { 'Medium' }
             $rec.Tier = 2
             $results.Add($rec)
         }

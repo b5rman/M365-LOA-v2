@@ -21,6 +21,21 @@ Teams Phone needs a license with Teams and Phone System. These checks ask the sa
 
 A held card claims no license and is in no remediation package. A blocked sign-in is not taken as proof that a telephone service has ended. Assigned telephone numbers are not read.
 
+## Recent Copilot use: one rule for every check that proposes a smaller plan
+
+A person who recently used Copilot needs the apps in which they used it. Checks 32, 40 to 46, 47, 50, 51, 53 and 66 ask the same question before they propose a smaller plan, and
+so do checks 62 and 112 and the right-sizing view before they name one. Recent means inside the period of Microsoft's Copilot usage report; an older date does not count.
+
+| The smaller plan | What the check does |
+|---|---|
+| Has desktop apps (Microsoft 365 E3, Business Standard) | The finding and its saving stay |
+| Has web apps and a full mailbox (Office 365 E1, Business Basic) | The finding and its saving stay where each of Word, Excel, PowerPoint, OneNote and Outlook used with Copilot also shows web or mobile use. Otherwise held for review with no saving |
+| Frontline F3 or F1, an Exchange Online plan alone, or no mailbox plan at all | Held for review with no saving |
+
+Use that names no app, a date that cannot be read, and a verified prompt that only the audit log shows also hold the second group. A held card claims no license and is in no
+remediation package. For Business Premium to Business Standard the saving stays, at Review, with a request to check sensitivity labels, unless the tenant is shown to have none.
+An account without a row in the Copilot usage report, and without a verified prompt in the audit log, is assessed as before. The `Copilot Plan Evidence` column of the export says what was found.
+
 ## Tier 0 — Unlicensed & Non-Human Accounts
 | # | Check | Description |
 |---|-------|-------------|
