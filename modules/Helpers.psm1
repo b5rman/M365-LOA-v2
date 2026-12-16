@@ -5734,7 +5734,7 @@ function Get-LoaRemovalGate {
         [AllowEmptyCollection()][string[]]$TargetSkus = @(),
         [switch]$StaysInUse
     )
-    if ($null -eq $Tenant) { $Tenant = @{} }   # nothing was read: both gates then answer as unread
+    if ($null -eq $Tenant) { $Tenant = @{} }   # no audit context, so no license catalogue: only a voice license of its own is recognised
     $dlp = if ($TargetSkus.Count -gt 0) {
         Get-LoaExchangeDlpMoveGate -Ctx $Ctx -Tenant $Tenant -PriorResults $PriorResults -RemovedSkus $RemovedSkus -TargetSkus $TargetSkus
     } else {

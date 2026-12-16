@@ -669,6 +669,24 @@ Describe 'A removal asks the telephone gate too (finding 32, the remaining route
         $rec.Metadata.ContainsKey('ExchangeDlpBlockedSkus') | Should -Be $Dlp
         $rec.Metadata.ContainsKey('TeamsPhoneBlockedSkus') | Should -Be $Phone
     }
+
+    It 'only the question that blocks speaks on a held card, and a missing tenant does not stop the card' {
+        $dlp = [PSCustomObject]@{ Blocked = $false; Note = ' Another license keeps the right.' }
+        (Join-LoaRemovalGate -Dlp $dlp -Phone ([PSCustomObject]@{ Blocked = $true; Note = ' Calls were recorded.' })).Note | Should -BeExactly ' Calls were recorded.'
+        (Join-LoaRemovalGate -Dlp $dlp -Phone ([PSCustomObject]@{ Blocked = $false; Note = ' Quiet.' })).Note | Should -BeExactly ' Another license keeps the right.'
+        $dlp.Blocked = $true
+        (Join-LoaRemovalGate -Dlp $dlp -Phone ([PSCustomObject]@{ Blocked = $true; Note = ' Calls were recorded.' })).Note | Should -BeExactly ' Another license keeps the right. Calls were recorded.'
+        $seat = New-TpShape -Shape disabled -Skus @('SPE_E3', 'MCOEV') -Log zero
+        (Get-LoaRemovalGate -Ctx $seat.Ctx -Tenant $null -PriorResults @{} -RemovedSkus @('SPE_E3', 'MCOEV')).Phone.Blocked | Should -BeTrue
+    }
+
+    It 'the remediation plan explains the right-sizing block in the words of the model' {
+        $model = [System.IO.File]::ReadAllText((Join-Path $script:tpRoot 'modules\TargetLicense.psm1'))
+        $plan = [System.IO.File]::ReadAllText((Join-Path $script:tpRoot 'postprocess\M365-RemediationPlan.ps1'))
+        $fact = [regex]::Match($model, "TlTelephoneFact = '([^']+)'").Groups[1].Value
+        $fact | Should -Not -BeNullOrEmpty
+        [regex]::Match($plan, "'TELEPHONE_SERVICE': '([^']+)'").Groups[1].Value | Should -BeExactly $fact
+    }
 }
 
 Describe 'Every card that removes or replaces a suite, per call log (finding 32, the remaining routes)' {
@@ -715,6 +733,7 @@ Describe 'Every card that removes or replaces a suite, per call log (finding 32,
         $rec.Text | Should -Match 'Verify the telephone service of this account first\.'
         $rec.Text | Should -Not -Match '(?i)savings:|candidate for removal|consider removing|reassigning the license|remove the license entirely|may be worth considering|would free|comparison only|considering license removal|consider Exchange Online Plan 2|/mo\)'
         $rec.Text | Should -Not -Match ([regex]::Escape($script:tpSentence))
+        foreach ($key in 'ArchiveCapacityBasis', 'RequiredArchiveSkus') { $rec.Metadata.ContainsKey($key) | Should -BeFalse -Because 'it describes a target that is not proposed' }
         if ($Shape -like '*NoApps') { $rec.Text | Should -Match 'app usage could not be measured this run'; $rec.Text | Should -Not -Match 'No M365 workload activity detected' }
     }
 
@@ -1024,6 +1043,7 @@ Describe 'Telephone Activity Evidence: the last column of the export (finding 32
         @{ Name = 'E5, its Phone System switched off in the export'; Skus = @('SPE_E5'); Evidence = 'Not collected'; Disabled = 'MCOEV; SWAY'; Outcome = '635.04'; NoPhone = $true }
         @{ Name = 'E5 + Teams Phone, one of the two plans switched off'; Skus = @('SPE_E5', 'MCOEV'); Evidence = 'Not collected'; Disabled = 'MCOEV'; Outcome = 'withheld' }
         @{ Name = 'E5 + Teams Phone the plan removes as a duplicate'; Skus = @('SPE_E5', 'MCOEV'); Evidence = 'Calls recorded'; Tags = 'DUPLICATE'; Outcome = 'withheld' }
+        @{ Name = 'E3 + Teams Phone another card folds into a suite'; Skus = @('SPE_E3', 'MCOEV'); Evidence = 'Calls recorded'; Tags = 'SUITE_INVERSION'; Outcome = 'withheld' }
         @{ Name = 'E3 without a telephone license'; Skus = @('SPE_E3'); Evidence = 'Not collected'; Outcome = '378.60' }
     ) {
         $seat = New-TpSeat -Skus $Skus -Log zero
@@ -1038,7 +1058,7 @@ Describe 'Telephone Activity Evidence: the last column of the export (finding 32
             $model.TargetBaseSku | Should -BeExactly $Skus[0]
             $model.Blocked | Should -BeTrue
             $model.BlockCodes | Should -Contain 'TELEPHONE_SERVICE'
-            $model.Evidence | Should -Match 'the licenses held include Teams Phone or Phone System, telephone use is recorded or could not be ruled out'
+            $model.Evidence | Should -Match 'the licenses held include Teams Phone, or Phone System with calls recorded or not ruled out, and the target is not shown to keep both Teams and Phone System'
             $model.Evidence | Should -Not -Match 'has a telephone service'
             $model.Confidence | Should -Be 'Review'
             return
