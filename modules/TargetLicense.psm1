@@ -502,9 +502,10 @@ function Get-UsageBaseTier {
     } else {
         $tier = 'F3'
     }
-    # Audit finding 31: no Frontline plan fits recent Copilot use, so the next plan up is the candidate. Whether that one fits is asked of
-    # the target itself (Build-TargetLicenseModel), as on the cards: 080 is held there, and 255 or 145 may still book.
-    $copilotLift = $copilot.InUse -and $tier -in 'F1', 'F3'
+    # Audit finding 31: no move down to a Frontline plan fits recent Copilot use, so the next plan up is the candidate. Whether that one
+    # fits is asked of the target itself (Build-TargetLicenseModel), as on the cards: 080 is held there, and 255 or 145 may still book.
+    # An account whose usage reads as the Frontline plan it already holds is left alone: there is no move to judge.
+    $copilotLift = $copilot.InUse -and $tier -in 'F1', 'F3' -and $script:TlTierRank.ContainsKey($CurrentTier) -and $script:TlTierRank[$tier] -lt $script:TlTierRank[$CurrentTier]
     if ($copilotLift) { $tier = if ($family -eq 'Business') { 'BusinessBasic' } else { 'E1' } }
 
     # Accuracy-fold blockers -- MUST run BEFORE the right-size cap: a floor can RAISE a candidate,
@@ -530,8 +531,9 @@ function Get-UsageBaseTier {
     $tgtRank = if ($script:TlTierRank.ContainsKey($tier)) { $script:TlTierRank[$tier] } else { 0 }
     if ($tgtRank -ge $curRank) { $tier = $CurrentTier }
 
-    # The plan that follows a Frontline plan is no smaller than the one held, or lacks what a Cloud PC needs (the F3 floor above says
-    # nothing of E1): the row stays on its plan for review, as its card does, and is not called validated.
+    # Usage reads as a smaller, Frontline plan, and the plan after it is no smaller than the one held, or lacks what a Cloud PC needs (the
+    # F3 floor above says nothing of E1): the row stays on its plan for review and is not called validated. The view has no E3 step, so it
+    # shows nothing where card 080 moves a Cloud PC user from E5 to E3.
     $copilotStay = $copilotLift -and ($tier -eq $CurrentTier -or @($fl.Codes) -contains 'VDI_OR_CLOUD_PC')
 
     return [pscustomobject]@{
