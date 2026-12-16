@@ -40,6 +40,8 @@
         $results = [System.Collections.Generic.List[Recommendation]]::new()
         $managedDevicesLoaded = if ($tenant.ContainsKey('ManagedDevicesLoaded')) { $tenant.ManagedDevicesLoaded } else { $false }
         $userManagedDevices = $ctx.ManagedDeviceCount
+        # "100% web-only" below is a zero in two reports. One that did not load reads as a zero too, so both must have loaded.
+        $appReportsLoaded = @($tenant.AvailableData) -contains 'M365AppUsageData' -and @($tenant.AvailableData) -contains 'TeamsDeviceData'
 
         if ($managedDevicesLoaded -and $userManagedDevices -eq 0) {
             # Tier 1: zero enrolled devices - standalone Intune/EMS is pure shelfware
@@ -275,7 +277,7 @@
             # not overwritten.
             if ($matchedEmsSuite.Count -gt 0) { $rec.Confidence = 'Review' }
             $results.Add($rec)
-        } elseif ($managedDevicesLoaded -and $userManagedDevices -gt 0 -and -not $hasDeviceLicenseOnly -and -not $ctx.UsesDesktop -and -not $ctx.UsesMobile -and -not $ctx.TeamsUsesDesktop -and -not $ctx.TeamsUsesMobile -and ($ctx.UsesWeb -or $ctx.TeamsUsesWeb)) {
+        } elseif ($appReportsLoaded -and $managedDevicesLoaded -and $userManagedDevices -gt 0 -and -not $hasDeviceLicenseOnly -and -not $ctx.UsesDesktop -and -not $ctx.UsesMobile -and -not $ctx.TeamsUsesDesktop -and -not $ctx.TeamsUsesMobile -and ($ctx.UsesWeb -or $ctx.TeamsUsesWeb)) {
             # Tier 2: devices ARE enrolled (verified via ManagedDevicesLoaded), but user never
             # touches desktop/mobile apps -- Intune's device/app management capability is unutilized.
             # Requires managedDevicesLoaded=true so we never assert "unutilized" on unverifiable data
