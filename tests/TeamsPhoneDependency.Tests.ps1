@@ -831,6 +831,47 @@ Describe 'The remaining routes through the row, the export and the remediation p
     }
 }
 
+Describe 'All booked cards of an account together keep its telephone service (finding 32)' {
+    # Each card can be safe alone and unsafe beside another, so the question goes to the END STATE: every license any booked card takes away, every license any
+    # of them puts in place, asked to the gate as one change. A card this table does not know fails the test: say what it removes and puts in place.
+    BeforeAll {
+        $script:tpTargets = @{
+            NO_ACTIVITY = @('STANDARDPACK'); E3_TO_E1 = @('STANDARDPACK'); FRONTLINE = @('SPE_F1'); FRONTLINE_RESCUE = @('STANDARDPACK')
+            AUDIO_CONF_SHELFWARE = @('SPE_E5_NOPSTNCONF'); E5_VOICE = @('SPE_E5_NOPSTNCONF'); SUITE_INVERSION = @('SPE_E5')
+            # Teams Shared Devices includes Teams Phone (Microsoft Learn, "Teams Phone licensing"); the gate reads it as no personal license, so its content stands in.
+            TEAMS_PHONE_RIGHTSIZE = @('MCOEV'); DUPLICATE = @(); CALLING_PLAN_SHELFWARE = @(); PSTN_RIGHTSIZE = @('MCOPSTN1')
+        }
+    }
+    It '<Name>, log <Log>: no set of booked cards takes away Teams, Phone System or a calling plan in use' -ForEach @(
+        foreach ($stack in @(@{ Name = 'E5'; Skus = @('SPE_E5') }, @{ Name = 'E3 + Teams Phone'; Skus = @('SPE_E3', 'MCOEV') }, @{ Name = 'E5 + Teams Phone'; Skus = @('SPE_E5', 'MCOEV') },
+                @{ Name = 'E5 + calling plan'; Skus = @('SPE_E5', 'MCOPSTN1') }, @{ Name = 'E3 + Teams Phone + calling plan'; Skus = @('SPE_E3', 'MCOEV', 'MCOPSTN2') })) {
+            foreach ($log in 'pstn', 'drCut', 'none') { $stack + @{ Log = $log } }
+        }
+    ) {
+        $booked = 0
+        foreach ($shape in 'disabled', 'disabledShared', 'shared', 'sharedBig', 'idle', 'idleFlat', 'sync', 'never', 'dormant', 'dormantAdmin', 'web', 'webArchive', 'guest', 'room') {
+            $seat = New-TpShape -Shape $shape -Skus $Skus -Log $Log
+            $cards = @((Invoke-TpChain -Seat $seat).Recs | Where-Object { $_.Savings -gt 0 })
+            if ($cards.Count -eq 0) { continue }
+            $booked++
+            $gone = @(); $new = @()
+            foreach ($card in $cards) {
+                $script:tpTargets.ContainsKey($card.Tag) | Should -BeTrue -Because "$shape on $Name books $($card.Tag), which this table does not know"
+                $taken = @($card.Metadata['FlaggedSkus'] | Where-Object { $_ })
+                if ($card.Tag -eq 'NO_ACTIVITY') { $card.Metadata['RightSizeTargetSku'] | Should -BeExactly 'STANDARDPACK'; $taken = @($Skus | Where-Object { $_ -like 'SPE_*' }) }
+                $taken.Count | Should -BeGreaterThan 0 -Because "$($card.Tag) names what it takes away"
+                $gone += $taken; $new += $script:tpTargets[$card.Tag]
+            }
+            $end = Get-LoaTeamsPhoneGate -Ctx $seat.Ctx -Tenant $seat.Tenant -PriorResults @{} -RemovedSkus @($gone | Select-Object -Unique) -TargetSkus @($new | Select-Object -Unique)
+            $end.State | Should -BeExactly 'Kept' -Because "$shape on $Name books $(@($cards.Tag) -join ', ')"
+            $plans = @($gone | Where-Object { $_ -like 'MCOPSTN*' })
+            # Direct Routing calls run without a calling plan, so 105 may still reclaim an unused one there.
+            if ($plans.Count -and $Log -ne 'drCut') { @($new | Where-Object { $_ -like 'MCOPSTN*' }).Count | Should -BeGreaterThan 0 -Because "$shape on $Name loses $($plans -join ', ')" }
+        }
+        if ($Log -eq 'pstn') { $booked | Should -BeGreaterThan 0 -Because 'non-vacuity: some seats still book a card that keeps the service' }
+    }
+}
+
 Describe 'The summary text counts a disabled account held over its telephone service apart (finding 32)' {
     It 'is neither paid waste, nor free, nor a hold review; the control stays paid waste' {
         Import-Module "$PSScriptRoot\..\modules\SummaryEngine.psm1" -Force -DisableNameChecking
