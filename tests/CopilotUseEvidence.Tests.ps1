@@ -978,10 +978,77 @@ Describe 'Finding 31 plan changes: the right-sizing view, from the CSV row' {
         $used.BlockCodes | Should -Not -Contain 'RECENT_COPILOT_USE'
         $used.Confidence | Should -BeExactly $open.Confidence
     }
+    It 'withholds only what the same account without Copilot use is shown, for every plan and kind of use' {
+        $row = (Invoke-CueSet (New-CuePlanSeat -Plan 279 -Cells $null)).Csv
+        $row.Assessment = ''; $row.'Telephone Activity Evidence' = "No calls recorded $([char]0x2014) complete"
+        $plans = 'SPE_E5', 'SPE_E3', 'Microsoft_365_E3_(no_Teams)', 'ENTERPRISEPACK', 'STANDARDPACK', 'Office_365_E1_(no_Teams)', 'SPB', 'O365_BUSINESS_PREMIUM', 'O365_BUSINESS_ESSENTIALS',
+            'Microsoft_365_Business_Basic_EEA_(no_Teams)', 'SPE_F1', 'Microsoft_365_F3_EEA_(no_Teams)', 'DESKLESSPACK', 'Office_365_F3_EEA_(no_Teams)', 'M365_F1', 'EXCHANGESTANDARD'
+        $checked = 0; $withheld = 0; $shown = 0
+        foreach ($plan in $plans) { foreach ($cloudPc in '', 'CPC_E_2C_8GB_128GB') { foreach ($chats in '0', '20') { foreach ($size in '1', '3000') { foreach ($mail in '0', '80') {
+            $row.'Assigned Licenses' = @($plan, $cloudPc, 'Microsoft_365_Copilot' | Where-Object { $_ }) -join '; '
+            $row.'Teams: Team Chat' = $chats; $row.'Mailbox Size (MB)' = $size
+            foreach ($cell in 'Exchange: Sent', 'Exchange: Received', 'Exchange: Read') { $row.$cell = $mail }
+            $family = if ($plan -match 'BUSINESS|SPB') { 'Business' } else { 'Enterprise' }
+            $row.'Copilot Plan Evidence' = 'No recent use'
+            $open = Build-TargetLicenseModel -UserRow $row -SkuData $script:cueSku -PlanContext @{ Family = $family }
+            foreach ($text in 'Recent use: Word', 'Recent use: Excel', 'Recent use: Teams', 'Recent use: Word; Not readable: Excel') {
+                $row.'Copilot Plan Evidence' = $text
+                $used = Build-TargetLicenseModel -UserRow $row -SkuData $script:cueSku -PlanContext @{ Family = $family }
+                $label = "$($row.'Assigned Licenses') teams=$chats size=$size mail=$mail, $text"
+                $checked++
+                if (@($used.BlockCodes) -contains 'RECENT_COPILOT_USE') { $withheld++; if ($open.DeltaBaseAnnualEUR -le 0) { throw "withheld without a downgrade: $label" } }
+                if ($used.DeltaBaseAnnualEUR -gt 0 -and $used.TargetTier -ne $used.CurrentTier) {
+                    $shown++
+                    if ((Get-LoaCopilotPlanGate -Evidence (ConvertFrom-LoaCopilotPlanEvidence -Text $text) -ClientApps 'Word' -TargetSku $used.TargetBaseSku).Blocked) { throw "$($used.TargetBaseSku) shown against the rule: $label" }
+                }
+            }
+        } } } } }
+        $checked | Should -Be 1024
+        $withheld | Should -BeGreaterThan 100
+        $shown | Should -BeGreaterThan 50
+    }
+    It 'shows the cheaper edition with Teams to a person who uses Teams, because it takes nothing away' {
+        # Office 365 F3 costs 6.00 without Teams and 3.68 with Teams.
+        $row = {
+            param($Cells)
+            $run = Invoke-CueSet (New-CuePlanSeat -Plan 279 -Cells $Cells)
+            $run.Csv.Assessment = ''
+            $run.Csv.'Assigned Licenses' = 'Office_365_F3_EEA_(no_Teams); Microsoft_365_Copilot'
+            $run.Csv.'Teams: Team Chat' = '20'
+            return $run
+        }
+        foreach ($cells in $null, @{ Excel = '2026-12-10' }) {
+            $target = Get-CueTarget (& $row $cells)
+            $target.TargetBaseSku | Should -BeExactly 'DESKLESSPACK'
+            $target.DeltaBaseAnnualEUR | Should -Be 27.84d
+            $target.BlockCodes | Should -Not -Contain 'RECENT_COPILOT_USE'
+        }
+    }
+    It 'asks about the edition without Teams only where it costs less' {
+        # Without Teams, Microsoft 365 F3 costs less than with Teams and Office 365 F3 costs more.
+        $run = Invoke-CueSet (New-CuePlanSeat -Plan 279 -Cells @{ Word = '2026-12-10' })
+        $run.Csv.Assessment = ''
+        $run.Csv.'Assigned Licenses' = 'DESKLESSPACK; Microsoft_365_Copilot'
+        foreach ($cell in 'Teams: Team Chat', 'Teams: Private Chat', 'Teams: Calls', 'Teams: Meetings', 'Teams: Meetings Organized') { $run.Csv.$cell = '0' }
+        $target = Get-CueTarget $run
+        $target.TargetBaseSku | Should -BeExactly 'DESKLESSPACK'
+        $target.Evidence | Should -Not -Match 'withheld'
+        $run.Csv.'Assigned Licenses' = 'SPE_F1; Microsoft_365_Copilot'
+        (Get-CueTarget $run).BlockCodes | Should -Contain 'RECENT_COPILOT_USE'
+    }
     It 'asks about an unpriced target too' {
         $run = Invoke-CueSet (New-CuePlanSeat -Plan 255 -Cells @{ Excel = '2026-12-10' })
         $run.Csv.Assessment = ''
         Mock -ModuleName TargetLicense Resolve-TargetBaseSku { [pscustomobject]@{ TargetSku = 'STANDARDPACK'; ListMonthlyEUR = [decimal]0; Priced = $false } }
+        (Get-CueTarget $run).BlockCodes | Should -Contain 'RECENT_COPILOT_USE'
+    }
+    It 'keeps a row for review where the Frontline plan stepped past has no price' {
+        $run = Invoke-CueSet (New-CuePlanSeat -Plan 081 -Cells @{ Word = '2026-12-10' })
+        $run.Csv.Assessment = ''
+        Mock -ModuleName TargetLicense Resolve-TargetBaseSku {
+            if ($Tier -in 'F1', 'F3') { [pscustomobject]@{ TargetSku = 'DESKLESSPACK'; ListMonthlyEUR = [decimal]0; Priced = $false } }
+            else { [pscustomobject]@{ TargetSku = 'STANDARDPACK'; ListMonthlyEUR = [decimal]8.70d; Priced = $true } }
+        }
         (Get-CueTarget $run).BlockCodes | Should -Contain 'RECENT_COPILOT_USE'
     }
     It 'a plan that stays because Frontline does not fit is under review, not validated: <Plan> with <Name>' -ForEach @(

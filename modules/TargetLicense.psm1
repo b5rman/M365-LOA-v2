@@ -455,7 +455,8 @@ function Get-TlMeasuredSum {
 # There is deliberately no Business-E5 rung: heavy usage on a Business holder caps at their current
 # Business tier instead of crossing into Enterprise E5.
 function Get-UsageBaseTier {
-    param([object]$UserRow, [string]$CurrentTier, $SkuData, [string]$CurrentBaseSku = '')
+    # -IgnoreCopilot: the answer as if no recent Copilot use were recorded, to tell whether that use is what keeps the plan.
+    param([object]$UserRow, [string]$CurrentTier, $SkuData, [string]$CurrentBaseSku = '', [switch]$IgnoreCopilot)
 
     $usesDesktop = Test-TlFlag (Get-TlCell $UserRow 'Uses Desktop Apps')
     $mailboxMB   = Get-TlMeasuredNumber (Get-TlCell $UserRow 'Mailbox Size (MB)')      # R1
@@ -474,7 +475,7 @@ function Get-UsageBaseTier {
 
     $family = if ($CurrentTier -in @('BusinessPremium', 'BusinessStandard', 'BusinessBasic')) { 'Business' } else { 'Enterprise' }
     # Audit finding 31: Copilot use in Teams, or use that may have been there, says the same as no measurement: keep the position held.
-    $copilot = ConvertFrom-LoaCopilotPlanEvidence -Text (Get-RowField $UserRow 'Copilot Plan Evidence')
+    $copilot = ConvertFrom-LoaCopilotPlanEvidence -Text $(if ($IgnoreCopilot) { '' } else { Get-RowField $UserRow 'Copilot Plan Evidence' })
     $copilotTeams = $copilot.Apps -contains 'Teams' -or $copilot.Unreadable.Count -gt 0 -or $copilot.Unnamed -or ($copilot.AuditPrompt -and $copilot.Apps.Count -eq 0)
     $teamsPos = if ($null -eq $teamsSum -or ($teamsSum -le 0 -and $copilotTeams)) {
         if (Test-TlNoTeams -Held $CurrentBaseSku -SkuData $SkuData) { 'NoTeams' } else { 'WithTeams' }
@@ -504,10 +505,7 @@ function Get-UsageBaseTier {
     }
     # Audit finding 31: no move down to a Frontline plan fits recent Copilot use, so the next plan up is the candidate. Whether that one
     # fits is asked of the target itself (Build-TargetLicenseModel), as on the cards: 080 is held there, and 255 or 145 may still book.
-    # Only a step down is judged: a plan of the same rank or above (Exchange Online alone ranks below F1) is no move of this view.
-    # Build-TargetLicenseModel also leaves an account alone whose Frontline plan costs no less than the plan held.
-    $copilotLift = $copilot.InUse -and $tier -in 'F1', 'F3' -and $script:TlTierRank.ContainsKey($CurrentTier) -and $script:TlTierRank[$tier] -lt $script:TlTierRank[$CurrentTier]
-    $copilotFrom = if ($copilotLift) { $tier } else { '' }
+    $copilotLift = $copilot.InUse -and $tier -in 'F1', 'F3'
     if ($copilotLift) { $tier = if ($family -eq 'Business') { 'BusinessBasic' } else { 'E1' } }
 
     # Accuracy-fold blockers -- MUST run BEFORE the right-size cap: a floor can RAISE a candidate,
@@ -533,13 +531,12 @@ function Get-UsageBaseTier {
     $tgtRank = if ($script:TlTierRank.ContainsKey($tier)) { $script:TlTierRank[$tier] } else { 0 }
     if ($tgtRank -ge $curRank) { $tier = $CurrentTier }
 
-    # Usage reads as a Frontline plan, and the plan after it is no smaller than the one held, or lacks what a Cloud PC needs (the
-    # F3 floor above says nothing of E1): the row stays on its plan for review (unless the Frontline plan costs no less, see there) and is not called validated. The view has no E3 step, so it
-    # shows nothing where card 080 moves a Cloud PC user from E5 to E3.
+    # The plan after a Frontline plan is no smaller than the one held, or lacks what a Cloud PC needs (the F3 floor above says nothing of
+    # E1): nothing is left to propose. The view has no E3 step, so it shows nothing where card 080 moves a Cloud PC user from E5 to E3.
     $copilotStay = $copilotLift -and ($tier -eq $CurrentTier -or @($fl.Codes) -contains 'VDI_OR_CLOUD_PC')
 
     return [pscustomobject]@{
-        Tier = $tier; Teams = $teamsPos; CopilotStay = [bool]$copilotStay; CopilotFrom = [string]$copilotFrom
+        Tier = $tier; Teams = $teamsPos; CopilotStay = [bool]$copilotStay
         Blocked = [bool]$fl.Blocked; BlockCodes = [string[]]@($fl.Codes); BlockReason = [string]$fl.Reason
         FloorTier = [string]$fl.FloorTier; Review = [bool]$fl.Review
         ForceWithTeamsBound = [bool]$forceBound
@@ -1366,15 +1363,19 @@ function Build-TargetLicenseModel {
     # Audit finding 31: the zeros this view reads are not the whole story where the account recently used Copilot. Either an idle-account
     # card says so (Helpers' Set-LoaCopilotUseHold writes the sentence), or the same rule as the cards finds that this target lacks what
     # the use needs. An export without the 'Copilot Plan Evidence' column has the sentence alone.
-    # A target known to cost as much as the plan held or more (the edition with Teams for a person who uses Teams; Office 365 F3 without
-    # Teams for an Office 365 E1 without Teams) is no downgrade, so none is withheld. Where either price is missing the question is still asked.
-    $isDowngrade = { param($Target) -not ($Target.Priced -and [decimal]$cur.MonthlyEUR -gt 0 -and [decimal]$Target.ListMonthlyEUR -ge [decimal]$cur.MonthlyEUR) }
-    $cheaper = & $isDowngrade $tgt
+    # A downgrade takes something away (a lower plan, or Teams) and costs less. The same plan with Teams takes nothing away, and some
+    # editions cost more than the plan held (Office 365 F3 without Teams: more than with Teams). Neither is withheld. Where a price is
+    # missing the question is still asked.
+    $takesAway = { param($Reading) $Reading.Tier -ne $cur.Tier -or ($Reading.Teams -eq 'NoTeams' -and $cur.Teams -ne 'NoTeams') }
+    $costsLess = { param($Target) -not ($Target.Priced -and [decimal]$cur.MonthlyEUR -gt 0 -and [decimal]$Target.ListMonthlyEUR -ge [decimal]$cur.MonthlyEUR) }
+    # Copilot use keeps the plan only where the same account without that use would have been shown a cheaper one.
     if ($usage.CopilotStay -and $usage.Tier -eq $cur.Tier) {
-        $usage.CopilotStay = & $isDowngrade (Resolve-TargetBaseSku -Tier $usage.CopilotFrom -Teams $usage.Teams -Family $family -CurrentCanonical $cur.Canonical -SkuData $SkuData)
+        $plain = Get-UsageBaseTier -UserRow $UserRow -CurrentTier $cur.Tier -SkuData $SkuData -CurrentBaseSku $cur.BaseSku -IgnoreCopilot
+        $plainTarget = Resolve-TargetBaseSku -Tier $plain.Tier -Teams $plain.Teams -Family $family -CurrentCanonical $cur.Canonical -SkuData $SkuData
+        $usage.CopilotStay = (& $takesAway $plain) -and (& $costsLess $plainTarget)
     }
     $copilotHeld = $usage.CopilotStay -or (Get-RowField $UserRow 'Assessment') -match 'This card proposes no license change until that use is reviewed\.'
-    if (-not $copilotHeld -and $cheaper -and $tgt.TargetSku -ne $cur.BaseSku) {
+    if (-not $copilotHeld -and (& $takesAway $usage) -and (& $costsLess $tgt) -and $tgt.TargetSku -ne $cur.BaseSku) {
         $copilotApps = @(((Get-RowField $UserRow 'Web Apps Used') + ',' + (Get-RowField $UserRow 'Mobile Apps Used')) -split ',' | ForEach-Object { $_.Trim() } | Where-Object { $_ })
         $copilotHeld = (Get-LoaCopilotPlanGate -Evidence (ConvertFrom-LoaCopilotPlanEvidence -Text (Get-RowField $UserRow 'Copilot Plan Evidence')) -ClientApps $copilotApps -TargetSku "$($tgt.TargetSku)").Blocked
     }
