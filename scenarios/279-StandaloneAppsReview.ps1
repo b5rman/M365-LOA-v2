@@ -64,6 +64,15 @@
         # figure rides on this -- only the wording's factual accuracy.
         $combinedArbitrageSeats = Get-CombinedArbitrageSeats -Tenant $tenant
         $standaloneTarget = if ($tenantFamily -eq 'Enterprise' -or $combinedArbitrageSeats -gt 250) { "F3 or O365 E1" } else { "Business Basic or F3" }
+        # Audit finding 31: no Frontline plan for a recent Copilot user, and the web-only plan only where the use fits it.
+        $copilotUse279 = Get-LoaCopilotEvidenceSentence -Ctx $ctx -Tenant $tenant
+        if ($copilotUse279) {
+            $webPlan279 = if ($standaloneTarget -like '*E1*') { 'STANDARDPACK' } else { 'O365_BUSINESS_ESSENTIALS' }
+            $copilotBlocked279 = (Get-LoaCopilotPlanGateForUser -Ctx $ctx -Tenant $tenant -TargetSku $webPlan279).Blocked
+            $standaloneTarget = if ($copilotBlocked279) { '' } else { Resolve-SkuFriendlyName $webPlan279 }
+        }
+        $targetText279 = if ($standaloneTarget) { " A downgrade to $standaloneTarget may be worth exploring if no desktop dependency exists." } else { ' No smaller plan is named until that use is reviewed: it would have no desktop apps.' }
+        if ($copilotUse279) { $targetText279 = " $copilotUse279$targetText279" }
 
         # RC6 ord 89: identical shape to 190-Arbitrage's ord-66 fix -- the gate is
         # ctx.UsesDesktop (M365 Apps USAGE report, ReportPeriod-scoped), never the
@@ -71,7 +80,7 @@
         # phrasing as 190 for customer-facing consistency across the two files.
         $rpDays279 = if ($tenant -and $tenant.ContainsKey('ReportPeriod')) { $tenant.ReportPeriod -replace '\D','' } else { '90' }
         $rec = [Recommendation]::new()
-        $rec.Text = "$appName ($([char]0x20AC)$($appCost.ToString('N2', [cultureinfo]::InvariantCulture))/mo) assigned but user only uses web/mobile versions (no desktop app usage detected in the last $rpDays279 days). A downgrade to $standaloneTarget may be worth exploring if no desktop dependency exists. Annual cost: $([char]0x20AC)$($appAnnual.ToString('N2', [cultureinfo]::InvariantCulture))."
+        $rec.Text = "$appName ($([char]0x20AC)$($appCost.ToString('N2', [cultureinfo]::InvariantCulture))/mo) assigned but user only uses web/mobile versions (no desktop app usage detected in the last $rpDays279 days).$targetText279 Annual cost: $([char]0x20AC)$($appAnnual.ToString('N2', [cultureinfo]::InvariantCulture))."
         $rec.Savings = 0; $rec.Confidence = 'Medium'; $rec.Tier = 2
         return $rec
     }

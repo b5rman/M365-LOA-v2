@@ -291,6 +291,9 @@
 
         if ($annualSave -le 0) { return $null }
 
+        # Web or mobile use is stated only where the report shows it: the gate above asks for no desktop use and nothing more.
+        $usageLead255 = if ($ctx.UsesWeb -or $ctx.UsesMobile) { 'uses only web/mobile apps (no desktop)' } else { 'shows no desktop Office use' }
+
         # BF-139 (RC2): this scenario's entire premise -- "uses only web/mobile apps" -- rests
         # on ONE input, ctx.UsesDesktop, and nothing else in this file reads UsesWeb, UsesMobile
         # or M365App at all. UserContext leaves UsesDesktop $false for EVERY user when the
@@ -527,7 +530,7 @@
             # fact and the consequence are separate facts and now read as separate bullets.
             # The hedged $cpcSupplyVerb and the conditional $cpcPrereqList are untouched --
             # both carry the RC2 fail-closed contract this card's comments above record.
-            $rec.Text = "Holds $e3Name ($([char]0x20AC)$($e3Price.ToString('N2', [cultureinfo]::InvariantCulture))/mo) but uses only web/mobile apps (no desktop). This account also holds $cpcProductName255, and $e3Name $cpcSupplyVerb its $cpcPrereqList. $e1Name does not include them, so acting on this downgrade would break the Cloud PC assignment.$cpcUnknownNote Review whether the Cloud PC is still required, or whether its prerequisites would be sourced separately. ${staleXref255}${e5Xref255}"
+            $rec.Text = "Holds $e3Name ($([char]0x20AC)$($e3Price.ToString('N2', [cultureinfo]::InvariantCulture))/mo) but $usageLead255. This account also holds $cpcProductName255, and $e3Name $cpcSupplyVerb its $cpcPrereqList. $e1Name does not include them, so acting on this downgrade would break the Cloud PC assignment.$cpcUnknownNote Review whether the Cloud PC is still required, or whether its prerequisites would be sourced separately. ${staleXref255}${e5Xref255}"
             if ($dlpBlocked255) { $rec.Text = $rec.Text.TrimEnd() }
             else { $rec.Text += "If the Cloud PC dependency is ruled out, the downgrade would free up to approximately $([char]0x20AC)$($annualSave.ToString('N2', [cultureinfo]::InvariantCulture))/yr (before any compliance add-on netting)." }
             $rec.Text += "$actNote255$($dlpGate255.Note)"
@@ -905,9 +908,9 @@
             # Two shapes on purpose: the verified path folds its clause into the opening
             # sentence, the determined path appends a full sentence of its own.
             $lead = if ($holdAnswered255) {
-                "Holds $e3Name ($([char]0x20AC)$($e3Price.ToString('N2', [cultureinfo]::InvariantCulture))/mo) but uses only web/mobile apps (no desktop)$mbxNote.$($holdNote255)"
+                "Holds $e3Name ($([char]0x20AC)$($e3Price.ToString('N2', [cultureinfo]::InvariantCulture))/mo) but $usageLead255$mbxNote.$($holdNote255)"
             } else {
-                "Holds $e3Name ($([char]0x20AC)$($e3Price.ToString('N2', [cultureinfo]::InvariantCulture))/mo) but uses only web/mobile apps (no desktop)$mbxNote, and no archive is in use."
+                "Holds $e3Name ($([char]0x20AC)$($e3Price.ToString('N2', [cultureinfo]::InvariantCulture))/mo) but $usageLead255$mbxNote, and no archive is in use."
             }
             # PR S4 (assessment-text plan, Task 4). Two changes, both text-only:
             #
@@ -971,10 +974,10 @@
             # EXO-unverified branch below -- $mailboxSizeUnknown is ALSO true whenever EXO
             # itself is unverified (a null size with no verified data at all), and that
             # broader, genuinely-unmeasured case must keep the original wording.
-            $rec.Text = "Holds $e3Name ($([char]0x20AC)$($e3Price.ToString('N2', [cultureinfo]::InvariantCulture))/mo) but uses only web/mobile apps (no desktop)$mbxNote.$e1ActNote ${staleXref255}${e5Xref255}If mailbox size is confirmed under 50 GB, $e1Name provides web/mobile access, Exchange Plan 1 (50 GB), and SharePoint Plan 1 at a lower cost$freeClause255.$complianceNote"
+            $rec.Text = "Holds $e3Name ($([char]0x20AC)$($e3Price.ToString('N2', [cultureinfo]::InvariantCulture))/mo) but $usageLead255$mbxNote.$e1ActNote ${staleXref255}${e5Xref255}If mailbox size is confirmed under 50 GB, $e1Name provides web/mobile access, Exchange Plan 1 (50 GB), and SharePoint Plan 1 at a lower cost$freeClause255.$complianceNote"
             $rec.Savings = 0
         } else {
-            $rec.Text = "Holds $e3Name ($([char]0x20AC)$($e3Price.ToString('N2', [cultureinfo]::InvariantCulture))/mo) but uses only web/mobile apps (no desktop)$mbxNote.$e1ActNote Hold and archive state could not be verified this run (Exchange Online mailbox data is not available for this account) -- confirm no hold, retention policy or active archive applies first. ${staleXref255}${e5Xref255}If clear, $e1Name provides web/mobile access, Exchange Plan 1 (50 GB), and SharePoint Plan 1 at a lower cost$freeClause255.$complianceNote"
+            $rec.Text = "Holds $e3Name ($([char]0x20AC)$($e3Price.ToString('N2', [cultureinfo]::InvariantCulture))/mo) but $usageLead255$mbxNote.$e1ActNote Hold and archive state could not be verified this run (Exchange Online mailbox data is not available for this account) -- confirm no hold, retention policy or active archive applies first. ${staleXref255}${e5Xref255}If clear, $e1Name provides web/mobile access, Exchange Plan 1 (50 GB), and SharePoint Plan 1 at a lower cost$freeClause255.$complianceNote"
             $rec.Savings = 0
         }
         # FU-12: the twin of 190-Arbitrage's identical addition, byte-identical wording. This

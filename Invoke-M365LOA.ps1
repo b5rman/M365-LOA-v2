@@ -321,6 +321,7 @@ $_requiredCtxProps = @(
     'ExternalUserState',
     'ArchiveSizeMB',
     'TelephoneActivityEvidence',
+    'CopilotPlanEvidence',
     'UnassessedAnnualCost',
     'UnassessedSkus',
     'PpAppLaunches',
@@ -1065,6 +1066,8 @@ foreach ($upn in $allUPNs) {
 
         # -- Telephone calls (audit finding 32): the 'Telephone Activity Evidence' cell, from the logs the scenarios read --
         $ctx.TelephoneActivityEvidence = Get-LoaTelephoneActivityEvidence -Ctx $ctx -Tenant $TenantContext
+        # -- Recent Copilot use (audit finding 31): the 'Copilot Plan Evidence' cell, after the audit-log fields it reads --
+        $ctx.CopilotPlanEvidence = Get-LoaCopilotPlanEvidence -Ctx $ctx -Tenant $TenantContext
 
         # -- Power BI activity evidence (pre-computed, Stage 3f-bis) --
         # Assigned HERE and not in Build-UserContext, which receives no Power BI data: adding

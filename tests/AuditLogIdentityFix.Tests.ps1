@@ -906,14 +906,15 @@ Describe 'Column 122 -- Microsoft First-Party Agent Interactions is written for 
         Assert-IdfBlank (New-IdfSeat -Tenant $unmeasured -Kind $Kind).Row.'Microsoft First-Party Agent Interactions' 'nothing read'
     }
 
-    It 'the row has 125 columns, column 122 follows Copilot Other Interactions directly and only the routing marker, the hold evidence and the telephone evidence follow it' {
+    It 'the row has 126 columns, column 122 follows Copilot Other Interactions directly and only the routing marker and the three evidence columns follow it' {
         $seat = New-IdfSeat -Tenant (New-IdfTenant -Entry (New-IdfEntry -Agent 6) -Confirmed @())
         $names = @($seat.Row.PSObject.Properties.Name)
-        $names.Count | Should -Be 125
+        $names.Count | Should -Be 126
         $names[121] | Should -BeExactly 'Microsoft First-Party Agent Interactions'
         $names[122] | Should -BeExactly 'Remediation Ineligible Tags'
         $names[123] | Should -BeExactly 'Mailbox Hold Evidence'
         $names[124] | Should -BeExactly 'Telephone Activity Evidence'
+        $names[125] | Should -BeExactly 'Copilot Plan Evidence'
         $names[120] | Should -BeExactly 'Copilot Other Interactions'
     }
 
@@ -928,7 +929,7 @@ Describe 'Column 122 -- Microsoft First-Party Agent Interactions is written for 
         )
         $path = Export-LicenseOptimizationCsv -Rows $rows -OutputFolder $folder -Timestamp '20261024_100000'
         $header = [System.IO.File]::ReadAllLines($path)[0]
-        $header | Should -Match '"Copilot Other Interactions","Microsoft First-Party Agent Interactions","Remediation Ineligible Tags","Mailbox Hold Evidence","Telephone Activity Evidence"$'
+        $header | Should -Match '"Copilot Other Interactions","Microsoft First-Party Agent Interactions","Remediation Ineligible Tags","Mailbox Hold Evidence","Telephone Activity Evidence","Copilot Plan Evidence"$'
         $back = @(Import-Csv -LiteralPath $path)
         $back.Count | Should -Be 3
         $back[0].'Microsoft First-Party Agent Interactions' | Should -BeExactly '' -Because 'row zero read nothing'
@@ -948,15 +949,17 @@ Describe 'Column 122 -- Microsoft First-Party Agent Interactions is written for 
         $names = @($seat.Row.PSObject.Properties.Name)
         $after = [array]::IndexOf($names, 'Unassessed Licence Claimed (EUR)') + 1
         # The customer workbook keeps two columns after 108: 'Mailbox Hold Evidence' (124) explains 'Litigation Hold', and the owner approved
-        # 'Telephone Activity Evidence' (125, last) for the customer on 2026-12-15.
-        $names[-2] | Should -BeExactly 'Mailbox Hold Evidence'
-        $names[-1] | Should -BeExactly 'Telephone Activity Evidence'
+        # 'Telephone Activity Evidence' (125) for the customer on 2026-12-15. 'Copilot Plan Evidence' (126, last) feeds the right-sizing view.
+        $names[-3] | Should -BeExactly 'Mailbox Hold Evidence'
+        $names[-2] | Should -BeExactly 'Telephone Activity Evidence'
+        $names[-1] | Should -BeExactly 'Copilot Plan Evidence'
+        $hidden[-1] | Should -BeExactly 'Copilot Plan Evidence'
         $hidden | Should -Not -Contain 'Telephone Activity Evidence'
-        $auditColumns = @($names[$after..($names.Count - 3)])
+        $auditColumns = @($names[$after..($names.Count - 4)])
         $auditColumns.Count | Should -Be 15 -Because 'non-vacuity: the thirteen of audit-log PR 1, the first-party agent column and the routing marker of audit finding 01'
         $auditColumns | Should -Contain 'Microsoft First-Party Agent Interactions'
         $auditColumns[-1] | Should -BeExactly 'Remediation Ineligible Tags'
-        $hidden.Count | Should -Be 16
+        $hidden.Count | Should -Be 17
         $hidden[0] | Should -BeExactly 'Savings Breakdown'
         @($hidden[1..15]) | Should -Be $auditColumns -Because 'a column the row builder appends after column 108 is hidden from the customer by decision: add it to the list, or change this pin on purpose'
     }
@@ -1408,7 +1411,12 @@ Describe 'C3 -- the observed alias through aggregation, stamping and the consume
 
         $elsewhere = Get-IdfRun (New-IdfTeamsSeat $Seat) (New-IdfScenarioTenant -UseProfileValue -ProfileValue (Get-IdfProfile $word) -Confirmed @('copilot')) @($File)
         (Get-AuditLogCopilotHostCount -Ctx $elsewhere.Seat -Tenant $elsewhere.Tenant -Host 'Teams') | Should -Be 0 -Because 'non-vacuity: the alias record on Word names no Teams host'
-        Assert-IdfSameRun $elsewhere $master 'an alias interaction on another host'
+        if ($Tag -eq 'EXO_ONLY_DOWNGRADE') {
+            # Audit finding 31 (owner decision 2026-12-16): the record holds a verified prompt, and an Exchange plan alone has no Word.
+            $elsewhere.Recs.Count | Should -Be 1
+            $elsewhere.Recs[0].Savings | Should -Be 0
+            $elsewhere.Recs[0].Text | Should -BeLike '*The audit log shows a verified Copilot prompt for this account.*This card proposes no license change until that use is reviewed.'
+        } else { Assert-IdfSameRun $elsewhere $master 'an alias interaction on another host' }
     }
 
     It '<File>: a first-party agent record HOSTED IN TEAMS -- with a prompt in its metadata -- is no Teams activity: the card is master''s, confirmed or not, and the stamped host list is empty' -ForEach @(

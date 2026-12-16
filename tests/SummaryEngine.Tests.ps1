@@ -2552,7 +2552,7 @@ Describe 'BF-152 -- arbitrage display rows book only their own tag slice (column
         $txtPath = Export-OptimizationSummaryText -UserRows $script:bf152Rows -SummaryRows $script:bf152Sum `
             -OutputFolder $TestDrive -Timestamp 'BF152TXT'
         $e1Line   = @(Get-Content $txtPath | Where-Object { $_ -match 'O365 E1 -> Biz Basic' })   | Select-Object -First 1
-        $e3E1Line = @(Get-Content $txtPath | Where-Object { $_ -match 'O365 E3 -> E1' })          | Select-Object -First 1
+        $e3E1Line = @(Get-Content $txtPath | Where-Object { $_ -match ' E3 -> E1 \(' })          | Select-Object -First 1
         $bpLine   = @(Get-Content $txtPath | Where-Object { $_ -match 'M365 E3 -> Biz Premium' }) | Select-Object -First 1
         $appsLine = @(Get-Content $txtPath | Where-Object { $_ -match 'Apps Enterprise -> Apps Business' }) | Select-Object -First 1
         $e1Line   | Should -Not -BeNullOrEmpty
@@ -6420,7 +6420,7 @@ Describe 'Build-ExecutiveSummary -- the Intune app-protection leg: the netted fi
         @($summary | Where-Object { $_.Category -like 'OTHER SAVINGS*' }).Count | Should -Be 0 -Because 'the tier subtotals already reconcile'
         ($tier1.'Annual Amount (EUR)' + $tier2.'Annual Amount (EUR)') | Should -Be $headline.'Annual Amount (EUR)'
         # the category row counts both E3 cards as users of it (the count is tag-based) and books the net once
-        $e3 = Get-LbsSummaryRow $summary 'E3 to E1 (web/mobile only, mailbox <50 GB)'
+        $e3 = Get-LbsSummaryRow $summary 'E3 to E1 (no desktop app use, mailbox <50 GB)'
         $e3.Users | Should -Be 2
         $e3.'Annual Amount (EUR)' | Should -BeOfType ([decimal])
         $e3.'Annual Amount (EUR)' | Should -Be $script:lbsNet255
@@ -7244,7 +7244,7 @@ Describe 'Build-ExecutiveSummary and its .txt twin -- a card a licence''s per-wi
         $ppu.'Annual Amount (EUR)' | Should -BeOfType ([decimal])
         $ppu.'Annual Amount (EUR)' | Should -Be 50 -Because 'and so does the Premium Per User row'
         [int]$ppu.Users | Should -Be 1
-        $other = Get-SgRow $run 'Tier 2 view' 'E3 to E1 (web/mobile only, mailbox <50 GB)'
+        $other = Get-SgRow $run 'Tier 2 view' 'E3 to E1 (no desktop app use, mailbox <50 GB)'
         $other.'Annual Amount (EUR)' | Should -BeOfType ([decimal])
         $other.'Annual Amount (EUR)' | Should -Be 100 -Because 'the view shows the E3_TO_E1 slices of both accounts; it is outside the additive rows'
         (Get-SgRow $run 'Tier 2' 'TIER 2 SUBTOTAL').'Annual Amount (EUR)' | Should -Be 100 -Because 'the two partition rows add up to the subtotal; the view is not added'

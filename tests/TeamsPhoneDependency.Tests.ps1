@@ -1073,7 +1073,7 @@ Describe 'The summary text counts a disabled account held over its telephone ser
     }
 }
 
-Describe 'Telephone Activity Evidence: the last column of the export (finding 32)' {
+Describe 'Telephone Activity Evidence: its column of the export (finding 32)' {
     BeforeAll { $script:tpColumn = 'Telephone Activity Evidence' }
 
     It 'log <Log> reads "<Label>"' -ForEach @(
@@ -1110,8 +1110,8 @@ Describe 'Telephone Activity Evidence: the last column of the export (finding 32
         $seat.Ctx.TelephoneActivityEvidence = Get-LoaTelephoneActivityEvidence -Ctx $seat.Ctx -Tenant $seat.Tenant
         $row = Build-UserRow -Context $seat.Ctx -Recommendations @() -PrimaryCategory 'OK' -SkuInventoryData $seat.Inventory
         $names = @($row.PSObject.Properties.Name)
-        $names.Count | Should -Be 125
-        $names[-1] | Should -BeExactly $script:tpColumn
+        $names.Count | Should -Be 126
+        $names[-2] | Should -BeExactly $script:tpColumn
         $path = Join-Path $TestDrive 'phone.csv'
         @($row) | Export-Csv -LiteralPath $path -Encoding utf8BOM
         @(Import-Csv -LiteralPath $path)[0].$($script:tpColumn) | Should -BeExactly "No calls recorded $([char]0x2014) complete"

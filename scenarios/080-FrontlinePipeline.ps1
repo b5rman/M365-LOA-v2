@@ -194,7 +194,7 @@
                 $Card.Tag = 'FRONTLINE_BLOCKED'
                 $Card.Text = "Has $currentSuiteName and only uses web/mobile apps. A move to a smaller license is not proposed while this is open.$($phone080.Note)"
             }
-            foreach ($key in 'ArchiveCapacityBasis', 'RequiredArchiveSkus') { [void]$Card.Metadata.Remove($key) }   # they describe the target
+            foreach ($key in 'ArchiveCapacityBasis', 'RequiredArchiveSkus', 'PlanTargetSku') { [void]$Card.Metadata.Remove($key) }   # they describe the target
             Set-LoaTeamsPhoneHold -Rec $Card -RemovedSkus @($userPremiumSku)
             return $Card
         }
@@ -394,6 +394,7 @@
                     }
                     if ($cpcE3Save080 -gt 0) {
                         $rec.Tag = 'FRONTLINE_RESCUE'; $rec.Category = 'Frontline Right-Sizing'
+                        $rec.Metadata['PlanTargetSku'] = $cpcE3Sku080   # keeps the desktop apps: what Set-LoaCopilotPlanHold asks
                         $rec.Text = "Has $currentSuiteName ($([char]0x20AC)$($currentPrice.ToString('N2', [cultureinfo]::InvariantCulture))/mo) but only uses web/mobile apps. This account has archive coverage requirements ($mbDisp; $archiveSizeText080), so $f3FriendlyName is not suitable, and it also holds a $cpcG1Label080 license -- $currentSuiteName supplies Cloud PC licensing prerequisites (Windows 10/11 Enterprise, Microsoft Intune and Entra ID P1) that an E1/Business Basic rescue would remove, breaking the Cloud PC assignment. $cpcE3Name080 ($([char]0x20AC)$($cpcE3Price080.ToString('N2', [cultureinfo]::InvariantCulture))/mo) keeps both the archive rights and the Cloud PC prerequisites. A downgrade may be worth considering. Potential savings: $([char]0x20AC)$([math]::Round($currentPrice - $cpcE3Price080, 2).ToString('N2', [cultureinfo]::InvariantCulture))/mo ($([char]0x20AC)$($cpcE3Save080.ToString('N2', [cultureinfo]::InvariantCulture))/yr)."
                         $rec.Savings = $cpcE3Save080; $rec.Confidence = 'Medium'; $rec.Tier = 2
                         if (-not ($exoDataVerified080 -or $holdAnswered080)) {
@@ -753,6 +754,7 @@
                     }
                     $rec = [Recommendation]::new()
                     $rec.Tag = 'FRONTLINE_RESCUE'; $rec.Category = 'Frontline Right-Sizing'
+                    $rec.Metadata['PlanTargetSku'] = [string]$selected080.BaseSku   # the plan itself: F3 can win over E1 or Business Basic
                     $rec.Text = "Has $currentSuiteName ($([char]0x20AC)$($currentPrice.ToString('N2', [cultureinfo]::InvariantCulture))/mo) but only uses web/mobile apps. $capacityText080. $targetCostSentence080$retainedEoaCostDisclosure080$complianceText080$($dlpGate080.Note) A downgrade may be worth considering."
                     if ($winActTotal -gt 1) {
                         $rec.Text += " Office is activated on $winActTotal Windows/Mac devices; confirm this account's desktop Office needs before changing licences."
@@ -870,6 +872,7 @@
                 $cpcSkuName = ($cpcNamedSkus080 | ForEach-Object { Resolve-SkuFriendlyName $_ }) -join '; '
                 $rec = [Recommendation]::new()
                 $rec.Tag = 'FRONTLINE'; $rec.Category = 'Frontline Right-Sizing'
+                $rec.Metadata['PlanTargetSku'] = $e3TargetSku   # this arm moves to E3, not to a Frontline plan
                 # Code-review follow-up (cubic, PR #142): see FRONTLINE_RESCUE's identical note above.
                 $rec.Metadata.FlaggedSkus = [string[]]@($userPremiumSku)
                 # Task C9 fix wave 1 (FIX 1 re-sweep): "but E3 avoids..." was a bare

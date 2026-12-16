@@ -473,7 +473,10 @@ function Get-UsageBaseTier {
                     'Teams: Calls','Teams: Meetings','Teams: Meetings Organized')
 
     $family = if ($CurrentTier -in @('BusinessPremium', 'BusinessStandard', 'BusinessBasic')) { 'Business' } else { 'Enterprise' }
-    $teamsPos = if ($null -eq $teamsSum) {
+    # Audit finding 31: Copilot use in Teams, or use that may have been there, says the same as no measurement: keep the position held.
+    $copilot = ConvertFrom-LoaCopilotPlanEvidence -Text (Get-RowField $UserRow 'Copilot Plan Evidence')
+    $copilotTeams = $copilot.Apps -contains 'Teams' -or $copilot.Unreadable.Count -gt 0 -or $copilot.Unnamed -or ($copilot.AuditPrompt -and $copilot.Apps.Count -eq 0)
+    $teamsPos = if ($null -eq $teamsSum -or ($teamsSum -le 0 -and $copilotTeams)) {
         if (Test-TlNoTeams -Held $CurrentBaseSku -SkuData $SkuData) { 'NoTeams' } else { 'WithTeams' }
     } elseif ($teamsSum -gt 0) { 'WithTeams' } else { 'NoTeams' }
 
@@ -1346,9 +1349,17 @@ function Build-TargetLicenseModel {
         return [PSCustomObject]$row
     }
 
-    # Audit finding 31: the zeros this view reads are not the whole story where the card found recent Copilot use (Helpers'
-    # Set-LoaCopilotUseHold writes the sentence).
-    if ((Get-RowField $UserRow 'Assessment') -match 'This card proposes no license change until that use is reviewed\.') {
+    $tgt = Resolve-TargetBaseSku -Tier $usage.Tier -Teams $usage.Teams -Family $family -CurrentCanonical $cur.Canonical -SkuData $SkuData
+
+    # Audit finding 31: the zeros this view reads are not the whole story where the account recently used Copilot. Either the card says
+    # so (Helpers' Set-LoaCopilotUseHold and Set-LoaCopilotPlanHold write the sentence), or the same rule as the cards finds that this
+    # target lacks what the use needs. An export without the 'Copilot Plan Evidence' column has the sentence alone.
+    $copilotHeld = (Get-RowField $UserRow 'Assessment') -match 'This card proposes no license change until that use is reviewed\.'
+    if (-not $copilotHeld -and $tgt.TargetSku -ne $cur.BaseSku) {
+        $copilotApps = @(((Get-RowField $UserRow 'Web Apps Used') + ',' + (Get-RowField $UserRow 'Mobile Apps Used')) -split ',' | ForEach-Object { $_.Trim() } | Where-Object { $_ })
+        $copilotHeld = (Get-LoaCopilotPlanGate -Evidence (ConvertFrom-LoaCopilotPlanEvidence -Text (Get-RowField $UserRow 'Copilot Plan Evidence')) -ClientApps $copilotApps -TargetSku "$($tgt.TargetSku)").Blocked
+    }
+    if ($copilotHeld) {
         $row.Blocked = $true
         $row.BlockCodes = [string[]]@(@($row.BlockCodes) + 'RECENT_COPILOT_USE')
         $row.Evidence = 'Usage-based downgrade withheld -- recent Copilot use is recorded or cannot be ruled out, and the usage figures this view reads do not include it. Target base kept as current pending review.'
@@ -1356,8 +1367,6 @@ function Build-TargetLicenseModel {
         $row.TargetStack = $stackAll
         return [PSCustomObject]$row
     }
-
-    $tgt = Resolve-TargetBaseSku -Tier $usage.Tier -Teams $usage.Teams -Family $family -CurrentCanonical $cur.Canonical -SkuData $SkuData
 
     # Audit finding 32: the target must keep the telephone service the account depends on. The same gate as the cards, fed from this
     # row: the evidence column, the licenses held and this exact target. A package that removes a license of its own leaves nothing to

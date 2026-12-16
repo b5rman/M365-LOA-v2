@@ -36,8 +36,9 @@
 #
 # The grid started as the PR #255 review sweep (laneE-adv7, 16,168 seats), ported verbatim except
 # for two shape names (gNoMbxOd5g / gNoMbxCaOd5g, which the prototype called *BigOd* while
-# setting 5 GB), and has been extended since. CURRENT TOTAL: 579,484 seats
-# (523 shapes x 277 stacks x 2 families x 2 PstnData states) -- audit finding 31 (recent Copilot use: three traits with the raw usage report row
+# setting 5 GB), and has been extended since. CURRENT TOTAL: 590,564 seats
+# (533 shapes x 277 stacks x 2 families x 2 PstnData states) -- audit finding 31, the plan changes (one trait with an unreadable app date and ten
+# shapes, recent Copilot use beside each card that proposes a smaller plan; no stack; 579,484 seats before it) -- audit finding 31 (recent Copilot use: three traits with the raw usage report row
 # and eight shapes; no stack; 570,620 seats before it) -- audit finding 32, the remaining routes (eight shapes with recorded calls, one per
 # removal or downgrade route, and two stacks: a call queue account with Microsoft 365 E3, a shared phone with a mailbox plan; 557,700 seats before it) -- audit finding 29 (who uses a forwarding mailbox: nine traits with the raw
 # email report row and 22 shapes; no stack; 533,500 seats before it) -- audit finding 32 (a telephone service that needs Teams and Phone System: the worker op _PstnCalls, two traits,
@@ -550,6 +551,8 @@
         copWord        = @{ CopilotUsage = @{ 'User Principal Name' = 'testuser@contoso.com'; 'Report Refresh Date' = '2026-12-14'; 'Report Period' = '90'; 'Last Activity Date' = '2026-12-10'; 'Word Copilot Last Activity Date' = '2026-12-10'; 'Prompts submitted for All Apps' = '5' } }
         copEdge        = @{ CopilotUsage = @{ 'User Principal Name' = 'testuser@contoso.com'; 'Report Refresh Date' = '2026-12-14'; 'Report Period' = '90'; 'Last Activity Date' = '2026-12-10'; 'Edge Last Activity Date' = '2026-12-10'; 'Prompts submitted for All Apps' = '5' } }
         copOld         = @{ CopilotUsage = @{ 'User Principal Name' = 'testuser@contoso.com'; 'Report Refresh Date' = '2026-12-14'; 'Report Period' = '90'; 'Last Activity Date' = '2025-11-05'; 'Word Copilot Last Activity Date' = '2025-11-05'; 'Prompts submitted for All Apps' = '0' } }
+        # The same row with an Excel date that cannot be read beside the Word date.
+        copWordBad     = @{ CopilotUsage = @{ 'User Principal Name' = 'testuser@contoso.com'; 'Report Refresh Date' = '2026-12-14'; 'Report Period' = '90'; 'Last Activity Date' = '2026-12-10'; 'Word Copilot Last Activity Date' = '2026-12-10'; 'Excel Copilot Last Activity Date' = 'unreadable'; 'Prompts submitted for All Apps' = '5' } }
         # Audit finding 29: 135 books only on an email report row that gives a measured 0 for sends and for reads, so a forward needs
         # the raw row beside the counters the other traits set. Each goes LAST in its shape. fwdSends and fwdAppSends are the rows of
         # emailOnly (50 / 100) and of webOnly and mobileOnly (20 / 80).
@@ -2031,6 +2034,20 @@
         nonGuestOdSyncStaleCopWord         = @('odSyncOnly', 'syncStaleSignIn', 'copWord')
         gNoMbxCopEdge                      = @('guest', 'noMbx', 'copEdge')
         gNoMbxCopOld                       = @('guest', 'noMbx', 'copOld')
+        # Audit finding 31, the plan changes: recent Copilot use beside each card that proposes a smaller plan. Email only (255, 256), with
+        # use that is no desktop app and with an old date as controls; the web user (080, 081, 145, 190, 255), whose Word use is matched by
+        # Word on the web in one shape and by nothing in another; the zero-email user (080's and 081's F1, 265, 275); the archive rescue
+        # whose winner can be F3; and the active user of 260.
+        nonGuestEmailOnlyCopWord           = @('emailOnly', 'copWord')
+        nonGuestEmailOnlyCopEdge           = @('emailOnly', 'copEdge')
+        nonGuestEmailOnlyCopOld            = @('emailOnly', 'copOld')
+        exMeasuredWebCopWord               = @('exchangeRows', 'webOnly', 'copWord')
+        exMeasuredWebWordCopWord           = @('exchangeRows', 'webOnly', 'webWord', 'copWord')
+        exMeasuredWebWordCopWordBad        = @('exchangeRows', 'webOnly', 'webWord', 'copWordBad')
+        nonGuestF1FitCopWord               = @('f1Fit', 'copWord')
+        exMeasuredArchiveWebCopWord        = @('exchangeRows', 'webOnly', 'archive', 'webWord', 'copWord')
+        exMeasuredArchiveWebCaMdoCopWord   = @('exchangeRows', 'webOnly', 'archive', 'ca', 'mdo', 'webWord', 'copWord')
+        nonGuestActiveCopWord              = @('active', 'copWord')
     }
 
     # -- stacks: held partnumbers per seat, in the prototype's order --

@@ -229,7 +229,8 @@ $removeCategories.Add('No Findings') | Out-Null
 #    themselves say what the workbook's reader needs.
 #  - 'Mailbox Hold Evidence' (column 124, after it) is deliberately NOT listed: it explains the 'Litigation Hold' cell, which
 #    the customer workbook shows.
-#  - 'Telephone Activity Evidence' (column 125, the last one) is NOT listed either: the owner approved it for the customer (2026-12-15).
+#  - 'Telephone Activity Evidence' (column 125) is NOT listed either: the owner approved it for the customer (2026-12-15).
+#  - 'Copilot Plan Evidence' (column 126, the last one) feeds the right-sizing view; 'Copilot Active Apps' and the cards tell the customer.
 $customerHiddenColumns = @(
     'Savings Breakdown'
     'Power Apps Launches'
@@ -247,6 +248,7 @@ $customerHiddenColumns = @(
     'Copilot Other Interactions'
     'Microsoft First-Party Agent Interactions'
     'Remediation Ineligible Tags'
+    'Copilot Plan Evidence'
 )
 
 $tabCategoryMap = [ordered]@{
