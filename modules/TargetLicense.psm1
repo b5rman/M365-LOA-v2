@@ -1225,7 +1225,8 @@ function Build-TargetLicenseModel {
     param(
         [Parameter(Mandatory)][object]$UserRow,
         [Parameter(Mandatory)]$SkuData,
-        [Parameter()][hashtable]$PlanContext = @{}
+        [Parameter()][hashtable]$PlanContext = @{},
+        [switch]$IgnoreCopilot   # the row as if no recent Copilot use were recorded (audit finding 31); only this function passes it
     )
     $upn  = (Get-RowField $UserRow 'User Principal Name').ToLower()
     $name = Get-RowField $UserRow 'Display Name'
@@ -1341,11 +1342,7 @@ function Build-TargetLicenseModel {
     # -- Assessed: usage tier -> target -> price -> compliance -> clamp -> slices -> realization --
     # -CurrentBaseSku feeds Task 13b's A2 entitlement floor (Get-TeamsDependentAddonNote -ReplacedSku)
     # and the unmeasured-Teams keep-current read; omitting it silently disables both.
-    $usage = Get-UsageBaseTier -UserRow $UserRow -CurrentTier $cur.Tier -SkuData $SkuData -CurrentBaseSku $cur.BaseSku
-    # Audit finding 31: the same row read as if no recent Copilot use were recorded. Where a hold, an archive or missing data already keeps
-    # the plan there, that reason stands, and Copilot use is not named as what keeps it.
-    $plain = Get-UsageBaseTier -UserRow $UserRow -CurrentTier $cur.Tier -SkuData $SkuData -CurrentBaseSku $cur.BaseSku -IgnoreCopilot
-    if ($plain.Blocked) { $usage = $plain }
+    $usage = Get-UsageBaseTier -UserRow $UserRow -CurrentTier $cur.Tier -SkuData $SkuData -CurrentBaseSku $cur.BaseSku -IgnoreCopilot:$IgnoreCopilot
     $row.RetainedAddOns = $retained
     # Accuracy fold (E2): carry the machine-stable codes + floor onto the row for EVERY branch below,
     # because a DISCLOSURE-only code fires on rows that are not blocked at all (A6/A3/A4). BlockCodes
@@ -1367,22 +1364,17 @@ function Build-TargetLicenseModel {
     # Audit finding 31: the zeros this view reads are not the whole story where the account recently used Copilot. Either an idle-account
     # card says so (Helpers' Set-LoaCopilotUseHold writes the sentence), or the same rule as the cards finds that this target lacks what
     # the use needs. An export without the 'Copilot Plan Evidence' column has the sentence alone.
-    # A downgrade takes something away (a lower plan, or Teams) and costs less. The same plan with Teams takes nothing away, and some
-    # editions cost more than the plan held (Office 365 F3 without Teams: more than with Teams). Neither is withheld. Where a price is
-    # missing the question is still asked.
-    $takesAway = { param($Reading) $Reading.Tier -ne $cur.Tier -or ($Reading.Teams -eq 'NoTeams' -and $cur.Teams -ne 'NoTeams') }
-    $costsLess = { param($Target) -not ($Target.Priced -and [decimal]$cur.MonthlyEUR -gt 0 -and [decimal]$Target.ListMonthlyEUR -ge [decimal]$cur.MonthlyEUR) }
-    # On the plan held, Copilot use withholds something only where the row without that use gives a cheaper plan.
-    if ($usage.CopilotStay -and $usage.Tier -eq $cur.Tier) {
-        $plainTarget = Resolve-TargetBaseSku -Tier $plain.Tier -Teams $plain.Teams -Family $family -CurrentCanonical $cur.Canonical -SkuData $SkuData
-        $usage.CopilotStay = $plainTarget.TargetSku -ne $cur.BaseSku -and (& $takesAway $plain) -and (& $costsLess $plainTarget)
-    }
-    $copilotHeld = $usage.CopilotStay -or (Get-RowField $UserRow 'Assessment') -match 'This card proposes no license change until that use is reviewed\.'
-    if (-not $copilotHeld -and (& $takesAway $usage) -and (& $costsLess $tgt) -and $tgt.TargetSku -ne $cur.BaseSku) {
+    $copilotHeld = -not $IgnoreCopilot -and ($usage.CopilotStay -or (Get-RowField $UserRow 'Assessment') -match 'This card proposes no license change until that use is reviewed\.')
+    if (-not $IgnoreCopilot -and -not $copilotHeld) {
         $copilotApps = @(((Get-RowField $UserRow 'Web Apps Used') + ',' + (Get-RowField $UserRow 'Mobile Apps Used')) -split ',' | ForEach-Object { $_.Trim() } | Where-Object { $_ })
         $copilotHeld = (Get-LoaCopilotPlanGate -Evidence (ConvertFrom-LoaCopilotPlanEvidence -Text (Get-RowField $UserRow 'Copilot Plan Evidence')) -ClientApps $copilotApps -TargetSku "$($tgt.TargetSku)").Blocked
     }
     if ($copilotHeld) {
+        # Copilot use withholds something only where the same row without it names a plan that takes something away: a lower plan, or the
+        # edition without Teams. A hold, telephone service, missing data or a plan that costs no less leaves that row on the plan held, and
+        # the same plan in its edition with Teams takes nothing away. That row's own answer is given then.
+        $without = Build-TargetLicenseModel -UserRow $UserRow -SkuData $SkuData -PlanContext $PlanContext -IgnoreCopilot
+        if ($without.TargetTier -eq $cur.Tier -and ($without.TargetTeams -ne 'NoTeams' -or $cur.Teams -eq 'NoTeams')) { return $without }
         $row.Blocked = $true
         $row.BlockCodes = [string[]]@(@($row.BlockCodes) + 'RECENT_COPILOT_USE')
         $row.Evidence = 'Usage-based downgrade withheld -- recent Copilot use is recorded or cannot be ruled out, and the usage figures this view reads do not include it. Target base kept as current pending review.'

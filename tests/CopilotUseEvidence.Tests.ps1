@@ -983,8 +983,8 @@ Describe 'Finding 31 plan changes: the right-sizing view, from the CSV row' {
         $row.Assessment = ''; $row.'Telephone Activity Evidence' = "No calls recorded $([char]0x2014) complete"
         $plans = 'SPE_E5', 'SPE_E3', 'Microsoft_365_E3_(no_Teams)', 'ENTERPRISEPACK', 'STANDARDPACK', 'Office_365_E1_(no_Teams)', 'SPB', 'O365_BUSINESS_PREMIUM', 'O365_BUSINESS_ESSENTIALS',
             'Microsoft_365_Business_Basic_EEA_(no_Teams)', 'SPE_F1', 'Microsoft_365_F3_EEA_(no_Teams)', 'DESKLESSPACK', 'Office_365_F3_EEA_(no_Teams)', 'M365_F1', 'EXCHANGESTANDARD'
-        $checked = 0; $withheld = 0; $shown = 0; $kept = 0
-        $states = @{}, @{ 'Litigation Hold' = 'True' }, @{ 'Archive Status' = 'Active'; 'Has Archive Mailbox' = 'Yes' }, @{ 'Missing Data Sources' = 'EmailActivity' }
+        $checked = 0; $withheld = 0; $shown = 0; $kept = 0; $opened = 0
+        $states = @{}, @{ 'Litigation Hold' = 'True' }, @{ 'Archive Status' = 'Active'; 'Has Archive Mailbox' = 'Yes' }, @{ 'Missing Data Sources' = 'EmailActivity' }, @{ 'Missing Data Sources' = 'OneDriveActivity' }
         $blank = @{ 'Litigation Hold' = 'False'; 'Archive Status' = 'None'; 'Has Archive Mailbox' = 'No'; 'Missing Data Sources' = '' }
         foreach ($state in $states) { foreach ($cell in $blank.Keys) { $row.$cell = if ($state.ContainsKey($cell)) { $state[$cell] } else { $blank[$cell] } }
         foreach ($plan in $plans) { foreach ($cloudPc in '', 'CPC_E_2C_8GB_128GB') { foreach ($chats in '0', '20') { foreach ($size in '1', '3000') { foreach ($mail in '0', '80') {
@@ -998,7 +998,13 @@ Describe 'Finding 31 plan changes: the right-sizing view, from the CSV row' {
                 $row.'Copilot Plan Evidence' = $text
                 $used = Build-TargetLicenseModel -UserRow $row -SkuData $script:cueSku -PlanContext @{ Family = $family }
                 $label = "$($row.'Assigned Licenses') $($state.Keys -join '+') teams=$chats size=$size mail=$mail, $text"
-                if ($open.Blocked) { $kept++; if ($used.Evidence -ne $open.Evidence -or $used.DeltaBaseAnnualEUR -ne 0) { throw "another reason keeps the plan, and the row does not give it: $label" } }
+                if ($used.Family -ne $family) { throw "plan family $($used.Family) instead of ${family}: $label" }
+                if ($open.Blocked -and $used.DeltaBaseAnnualEUR -gt 0) {
+                    # Only a figure that Frontline alone depends on leaves the next plan up open.
+                    $opened++; if ($row.'Missing Data Sources' -ne 'OneDriveActivity') { throw "shown although another reason keeps the plan: $label" }
+                } elseif ($open.Blocked) {
+                    $kept++; if (@($open.BlockCodes | Where-Object { @($used.BlockCodes) -notcontains $_ }).Count -or @($used.BlockCodes) -contains 'RECENT_COPILOT_USE') { throw "another reason keeps the plan, and the row does not give it: $label" }
+                }
                 $checked++
                 if (@($used.BlockCodes) -contains 'RECENT_COPILOT_USE') { $withheld++; if ($open.DeltaBaseAnnualEUR -le 0) { throw "withheld without a downgrade: $label" } }
                 if ($used.DeltaBaseAnnualEUR -gt 0 -and $used.TargetTier -ne $used.CurrentTier) {
@@ -1007,10 +1013,49 @@ Describe 'Finding 31 plan changes: the right-sizing view, from the CSV row' {
                 }
             }
         } } } } } }
-        $checked | Should -Be 4096
+        $checked | Should -Be 5120
         $kept | Should -BeGreaterThan 500 -Because 'holds, archives and missing data are in the set'
+        $opened | Should -BeGreaterThan 0 -Because 'a missing OneDrive report says nothing of Office 365 E1'
         $withheld | Should -BeGreaterThan 100
         $shown | Should -BeGreaterThan 50
+    }
+    It 'names Office 365 E1 where only the Frontline plan depends on the missing report' {
+        $run = Invoke-CueSet (New-CuePlanSeat -Plan f3 -Cells @{ Word = '2026-12-10' })
+        $run.Csv.'Missing Data Sources' = 'OneDriveActivity'
+        (Get-CueTarget $run).TargetTier | Should -BeExactly 'E1'
+        foreach ($text in 'No recent use', 'Recent use: Excel') {   # without the use, and with use that Office 365 E1 does not fit
+            $run.Csv.'Copilot Plan Evidence' = $text
+            $target = Get-CueTarget $run
+            $target.TargetBaseSku | Should -BeExactly 'SPE_E3'
+            $target.BlockCodes | Should -Contain 'UNMEASURED_SOURCE'
+            $target.BlockCodes | Should -Not -Contain 'RECENT_COPILOT_USE'
+        }
+    }
+    It 'gives telephone service as the reason where that alone keeps the plan' {
+        $run = Invoke-CueSet (New-CuePlanSeat -Plan 279 -Cells @{ Excel = '2026-12-10' })
+        $run.Csv.Assessment = ''
+        $run.Csv.'Assigned Licenses' = 'SPE_E5; Microsoft_365_Copilot'
+        $run.Csv.'Telephone Activity Evidence' = 'Calls recorded'
+        $target = Get-CueTarget $run
+        $target.BlockCodes | Should -Contain 'TELEPHONE_SERVICE'
+        $target.BlockCodes | Should -Not -Contain 'RECENT_COPILOT_USE'
+        $run.Csv.'Telephone Activity Evidence' = "No calls recorded $([char]0x2014) complete"
+        (Get-CueTarget $run).BlockCodes | Should -Contain 'RECENT_COPILOT_USE' -Because 'the control: without calls the smaller plan was open'
+    }
+    It 'says so where Copilot use in Teams keeps the edition with Teams and another app does not fit' {
+        $run = Invoke-CueSet (New-CuePlanSeat -Plan 279 -Cells $null)
+        $run.Csv.Assessment = ''
+        $run.Csv.'Assigned Licenses' = 'STANDARDPACK; Microsoft_365_Copilot'
+        $run.Csv.'Mailbox Size (MB)' = '3000'
+        foreach ($cell in 'Teams: Team Chat', 'Teams: Private Chat', 'Teams: Calls', 'Teams: Meetings', 'Teams: Meetings Organized') { $run.Csv.$cell = '0' }
+        (Get-CueTarget $run).TargetBaseSku | Should -BeExactly 'Office_365_E1_(no_Teams)' -Because 'the control drops Teams'
+        $run.Csv.'Copilot Plan Evidence' = 'Recent use: Excel, Teams'
+        $evidence = ConvertFrom-LoaCopilotPlanEvidence -Text $run.Csv.'Copilot Plan Evidence'
+        $evidence.Apps | Should -Be @('Excel', 'Teams')
+        $target = Get-CueTarget $run
+        $target.TargetBaseSku | Should -BeExactly 'STANDARDPACK'
+        $target.BlockCodes | Should -Contain 'RECENT_COPILOT_USE'
+        $target.Confidence | Should -BeExactly 'Review'
     }
     It 'shows the cheaper edition with Teams to a person who uses Teams, because it takes nothing away' {
         # Office 365 F3 costs 6.00 without Teams and 3.68 with Teams.
