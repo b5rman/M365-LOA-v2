@@ -254,7 +254,11 @@ Describe 'Word publication with a desktop refresh' -Skip:(-not $script:wmCanRend
                 param($entry,$params,$programRoot,$realNode)
                 function node {
                     $program=Join-Path $programRoot (Split-Path $args[0] -Leaf)
-                    & $realNode $program $args[1] $args[2]
+                    # Node writes runtime and missing-artwork warnings to stderr
+                    # on CI. Keep diagnostics for failures without turning them
+                    # into PowerShell errors on a successful render.
+                    $messages = & $realNode $program $args[1] $args[2] 2>&1
+                    if ($LASTEXITCODE -ne 0) { throw "Word generator failed ($LASTEXITCODE): $messages" }
                 }
                 & $entry @params
             }).AddArgument("$script:refreshRoot/postprocess/M365-$($kind)Doc.ps1").AddArgument($options).AddArgument("$script:wmRoot/report").AddArgument($script:wmNode)

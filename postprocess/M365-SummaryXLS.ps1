@@ -574,7 +574,7 @@ function Set-LoaCustomerView {
         foreach ($line in ($summary.Text -split '\r?\n')) {
             $lines+=[math]::Max(1.0,[math]::Ceiling($line.Length / 45.0))
         }
-        $Sheet.Row($r).Height=[math]::Min(409.5,18.0*$lines)
+        $Sheet.Row($r).Height=[math]::Min(409.5d,18d*$lines)
         if (!$detail.Value -or ($detail.Text.Length -le 28 -and $detail.Text -notmatch '[\r\n]')) { continue }
         $upn=$Sheet.Cells[$r,$headers['User Principal Name']].Text
         if (!$Overflow.Index.ContainsKey($upn)) {
