@@ -339,7 +339,8 @@
                         if ($_.DaysAgo -eq 0)      { "$($_.App) (today)" }
                         else                       { "$($_.App) ($($_.DaysAgo)d ago)" }
                     }) -join ", "
-                    if (-not $annotated) { $annotated = $copilotUse.Detail }   # work Chat alone: no app column carries it
+                    if (-not $annotated) { $annotated = $copilotUse.Detail }   # no app column carries it: work Chat, or a column that came twice
+                    elseif ($copilotUse.Detail -match 'work Chat' -and 'Chat' -notin $copilotActiveApps) { $annotated += ', work Chat' }
                     # Audit-log PR 3 (spec 6.4): when the log shows Copilot interactions the card says how much it saw -- the intensity sentence ("The audit log shows N Copilot
                     # interactions on M days observed in the last 90 days, K with accessed resources, P prompts.") and, where the log carries a host list, the host sentence ("Most used
                     # in Teams (12), Word (3) and Chat (2), with 2 other hosts."), each a sentence of its own (the page turns every sentence into a bullet and a semicolon into a comma) and

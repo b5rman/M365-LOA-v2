@@ -37,7 +37,7 @@
             $ctx.TeamsUsesDesktop -or $ctx.TeamsUsesWeb -or $ctx.TeamsUsesMobile -or
             ($ctx.TeamsPlatStr -and $ctx.TeamsPlatStr -ne '') -or
             $ctx.TeamsMeetingsOrganized -gt 0 -or
-            'Teams' -in (Get-LoaCopilotUse -Usage $ctx.CopilotUsage).Apps -or   # audit finding 31: the usage report's Teams date says the same
+            (Get-LoaCopilotUse -Usage $ctx.CopilotUsage).TeamsNotIdle -or   # audit finding 31: the usage report's Teams date, one that cannot be placed included
             ((Get-AuditLogCopilotHostCount -Ctx $ctx -Tenant $tenant -Host 'Teams') -gt 0)) { return $null }
         if (-not $ctx.ActiveUser) { return $null }
         if (-not $ctx.IsAccountEnabled) { return $null }

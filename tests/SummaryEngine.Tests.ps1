@@ -1027,7 +1027,7 @@ Describe 'Copilot adoption -- tag-based counting (not primary-category-only)' {
         $summary = Build-ExecutiveSummary -UserRows $rows -SkuInventoryData @{}
         $outPath = Export-OptimizationSummaryText -UserRows $rows -SummaryRows $summary -OutputFolder $TestDrive -Timestamp 'CPPIPE02'
         $content = Get-Content $outPath -Raw
-        $content | Should -Match 'RECLAIM \(no readiness\)\s*:\s*1\b'
+        $content | Should -Match 'RECLAIM \(no recent use\)\s*:\s*1\b'
         $content | Should -Match 'Reclaim savings\s*:\s*.400[.,]00'
     }
 }
@@ -1075,10 +1075,10 @@ Describe 'Copilot audit log -- the state row, the day buckets and the .txt twins
             '  +-- Properly licensed           : 3'
             '  +-- KEEP (active usage)         : 1 <- Copilot activity detected across M365 apps'
             '  +-- WATCHLIST (at risk)         : 1 <- zero Copilot activity but active in M365 workloads (enablement candidate)'
-            '  +-- RECLAIM (no readiness)      : 1 <- zero Copilot AND zero workload activity; candidate for reassignment'
+            '  +-- RECLAIM (no recent use)     : 1 <- no Copilot use and no workload activity in the report period; candidate for reassignment'
             '  +-- Prerequisite missing        : 0 <- Copilot assigned without qualifying base license'
             '  +-- Copilot Studio              : 0 <- admin/developer tool, separate from productivity Copilot'
-            ('  Reclaim savings                : ' + [string][char]0x20AC + '312.00/yr  (immediate -- no usage, no readiness)')
+            ('  Reclaim savings                : ' + [string][char]0x20AC + '312.00/yr  (immediate -- no use in the report period)')
             '  Watchlist (at risk)             : 1 users  (zero Copilot usage but active in M365 workloads -- enablement candidates)'
         )
 
@@ -1375,13 +1375,22 @@ Describe 'Copilot audit log -- the state row, the day buckets and the .txt twins
         # a count row -- 100's watchlist card books 0 at Tier 2 -- and the two generators share one row builder, so the TIER list
         # lines read "(N accounts)" and a count-only line names the residual; the Identified-waste at-risk line lost the
         # "[advisory -- not in subtotal]" tail, which PR #401 made false. Those are the differences named below beside I3-5's.
+        # Audit finding 31: the Reclaim population can hold a person whose last Copilot use lies before the report period, so its labels
+        # say "no use in the report period" in place of "zero usage & zero readiness".
         $permitted = @(
+            @{ Difference = 'finding 31: the exec row of the Reclaim population'
+                Master = $masterRowCategories[0]
+                Now = 'Copilot Reclaim (no use in the report period)' }
             @{ Difference = 'I3-5 (1): the exec row reads "(Copilot adoption to review)" in place of "(zero usage, active in M365)"'
                 Master = $masterRowCategories[1]
                 Now = 'Copilot At Risk (Copilot adoption to review)' }
             @{ Difference = '2026-11-09: the TIER list reclaim line (now in the TIER 2 list, the card''s tier) counts "(1 accounts)" (the shared row builder)'
                 Master = $reclaimLine
-                Now = "    Copilot reclaim (zero usage/readiness) : ${euro}312.00  (1 accounts)"
+                Now = "    Copilot reclaim (no use in the report period) : ${euro}312.00  (1 accounts)"
+                Txt = $true }
+            @{ Difference = 'finding 31: the Identified waste line of the Reclaim population'
+                Master = $reclaimLine
+                Now = "    Copilot reclaim (no use in the report period) : ${euro}312.00  (1 users)"
                 Txt = $true }
             @{ Difference = 'I3-5 (2) + 2026-11-09: the TIER list .txt line reads "Copilot at risk (Copilot adoption to review)" and, the card booking 0, is the count-only review line that names the residual'
                 Master = $atRiskLine
@@ -6297,15 +6306,15 @@ Describe 'The Copilot watchlist wording end to end -- scenario 100, Build-UserRo
         (Get-WlSignature -Run $script:wlRuns['C']) | Should -BeExactly $signature -Because 'an Unread audit state and no audit key at all change the card, not the name of the population'
     }
 
-    It 'CONTROL (seat D, an idle holder nothing confirmed): the Reclaim population keeps its zero-usage labels on every surface -- the decision reworded the watchlist and nothing else' {
+    It 'CONTROL (seat D, an idle holder nothing confirmed): the Reclaim population keeps labels that say it has no use, within the report period since audit finding 31' {
         $run = $script:wlRuns['D']
         $run.Recs[0].Tag | Should -BeExactly 'COPILOT_RECLAIM'
         $run.Recs[0].Savings | Should -BeGreaterThan 0
-        @($run.Summary | Where-Object { $_.Tier -eq 'Tier 2' -and $_.Category -ceq 'Copilot Reclaim (zero usage & zero readiness)' }).Count | Should -Be 1 -Because '100''s reclaim card is Tier 2, so its row sits in the Tier 2 section since 2026-11-09'
+        @($run.Summary | Where-Object { $_.Tier -eq 'Tier 2' -and $_.Category -ceq 'Copilot Reclaim (no use in the report period)' }).Count | Should -Be 1 -Because '100''s reclaim card is Tier 2, so its row sits in the Tier 2 section since 2026-11-09'
         @($run.Summary | Where-Object { $_.Tier -eq 'Copilot' -and $_.Category -ceq 'Reclaim (zero Copilot, zero M365)' }).Count | Should -Be 1
-        @($run.Lines | Where-Object { $_ -match '^\s+Copilot reclaim \(zero usage/readiness\) ' }).Count | Should -Be 2
-        @($run.Lines | Where-Object { $_ -match 'RECLAIM \(no readiness\)\s+: 1 <- zero Copilot AND zero workload activity' }).Count | Should -Be 1
-        $reclaimItem = @($run.Parsed.copilot.items | Where-Object { $_[0] -ceq 'RECLAIM (no readiness)' })
+        @($run.Lines | Where-Object { $_ -match '^\s+Copilot reclaim \(no use in the report period\) ' }).Count | Should -Be 2
+        @($run.Lines | Where-Object { $_ -match 'RECLAIM \(no recent use\)\s+: 1 <- no Copilot use and no workload activity in the report period' }).Count | Should -Be 1
+        $reclaimItem = @($run.Parsed.copilot.items | Where-Object { $_[0] -ceq 'RECLAIM (no recent use)' })
         $reclaimItem.Count | Should -Be 1
         $reclaimItem[0][1] | Should -Match $script:wlBanned -Because 'non-vacuity of every scan above: this is a surface that DOES carry the words'
         # ... and the watchlist rows of a run with no watchlist holder are the neutral ones with a count of 0, not the old labels

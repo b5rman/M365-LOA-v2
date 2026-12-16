@@ -362,6 +362,10 @@ Describe 'Finding 31 card 100' {
             }
         }
     }
+    It 'names every use of an active holder, work Chat beside an app included' {
+        $run = Invoke-CueSet (New-CueSeat -Route 'active' -Copilot (Get-CueRow -Cells @{ Word = [datetime]::UtcNow.ToString('yyyy-MM-dd'); ChatWork = [datetime]::UtcNow.ToString('yyyy-MM-dd'); Refresh = [datetime]::UtcNow.ToString('yyyy-MM-dd') })) -Only 'COPILOT'
+        (Get-CueCard $run 'COPILOT_ACTIVE')[0].Text | Should -BeLike '*active in: Word (today), work Chat.*'
+    }
     It 'an idle row books EUR 327.60 under the live, the documented and the old layout (control)' {
         foreach ($row in (Get-CueRow), (Get-CueRow -Header $script:cueDocumented), (Get-CueRow -Only $script:cueLegacyKeys)) {
             $run = Invoke-CueSet (New-CueSeat -Copilot $row) -Only 'COPILOT'
@@ -466,6 +470,14 @@ Describe 'Finding 31 the idle-account cards' {
         $duplicate = Invoke-CueSet (New-CueSeat -Route $Route -Skus 'SPE_E3', 'Microsoft_365_Copilot', 'EMS' -Copilot (Get-CueRow -Cells @{ Word = '2026-12-10' }) -Set $shape)
         $duplicate.Csv.'Savings Breakdown' | Should -BeExactly 'DUPLICATE=131.04' -Because 'a duplicate license is one whatever the mailbox does'
     }
+    It 'a conversion that an archive already blocks lets no smaller plan through beside Copilot use, on the <Route> route' -ForEach @(@{ Route = 'never' }, @{ Route = 'dormant' }) {
+        $shape = @{ EmailReceive = 500; EmailTotal = 500; EmailIntensity = 'High'; HasAnyActivity = $true; MailboxSizeMB = 2000; ArchiveStatus = 'Active' }
+        $control = Get-CueCard (Invoke-CueSet (New-CueSeat -Route $Route -Copilot (Get-CueRow) -Set $shape)) 'SHARED_MBX_CANDIDATE'
+        $control[0].Metadata['ConversionBlocked'] | Should -BeTrue -Because 'the control is the blocked arm'
+        $run = Invoke-CueSet (New-CueSeat -Route $Route -Copilot (Get-CueRow -Cells @{ Word = '2026-12-10' }) -Set $shape)
+        Assert-CueHeld (Get-CueCard $run 'SHARED_MBX_CANDIDATE')[0] -Because $Route
+        Assert-CueMoney $run '0'
+    }
     It 'an Exchange DLP hold and the Copilot hold stand on one card' {
         $card = Get-CueCard (Invoke-CueSet (New-CueSeat -Route 'idle60' -Copilot (Get-CueRow -Cells @{ Word = '2026-12-10' }) -DlpCovered)) 'NO_ACTIVITY'
         Assert-CueHeld $card[0]
@@ -530,6 +542,7 @@ Describe 'Finding 31 the idle-account cards' {
         foreach ($case in @(@('Word', '2026-12-10', 'Copilot (Word)'), @('Word', 'soon', 'recent Copilot use is uncertain'))) {
             $run = & $of @{ $case[0] = $case[1] }
             Assert-CueMoney $run '0'
+            if ($case[1] -eq 'soon') { (Get-CueCard $run 'LEGACY_SERVICE')[0].Text | Should -Not -Match 'also shows|working user' -Because 'an unreadable date is no confirmed use' }
             (Get-CueCard $run 'LEGACY_SERVICE')[0].Text.Contains($case[2]) | Should -BeTrue -Because (Get-CueCard $run 'LEGACY_SERVICE')[0].Text
         }
     }
@@ -541,7 +554,7 @@ Describe 'Finding 31 the idle-account cards' {
         $of = { param($cells) Get-CueCard (Invoke-CueSet (New-CueSeat -Route 'active' -AllMeasured -Skus $Skus -Copilot (Get-CueRow -Cells $cells)) -Only $Tag) $Tag }
         (& $of @{ Word = '2026-12-10' }).Count | Should -Be 1 -Because 'Copilot in Word says nothing about Teams'
         (& $of @{ Teams = '2025-11-05' }).Count | Should -Be 1 -Because 'an old date is no recent use'
-        (& $of @{ Teams = '2026-12-10' }).Count | Should -Be 0
+        foreach ($cells in @{ Teams = '2026-12-10' }, @{ Teams = 'soon' }, @{ Teams = '2026-12-10'; Refresh = '' }) { (& $of $cells).Count | Should -Be 0 -Because ($cells | ConvertTo-Json -Compress) }
     }
     It 'use in the last 90 days protects an account that holds no Copilot license today' {
         $run = Invoke-CueSet (New-CueSeat -Route 'idle60' -Skus 'SPE_E3' -Copilot (Get-CueRow -Cells @{ Word = '2026-12-10' }))
@@ -561,5 +574,6 @@ Describe 'Finding 31 the idle-account cards' {
         $held = & $view @{ Word = '2026-12-10' }
         $held.DeltaBaseAnnualEUR | Should -Be 0
         $held.BlockCodes | Should -Contain 'RECENT_COPILOT_USE'
+        $held.Evidence | Should -BeLike '*recent Copilot use is recorded or cannot be ruled out*Target base kept as current*'
     }
 }

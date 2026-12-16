@@ -22,7 +22,7 @@
         # NEVER_SIGNED_IN parents named here, so a mailbox already booked for conversion to
         # an unlicensed shared mailbox also received a cross-family downgrade of the licence
         # it is about to lose. The helper's SAVINGS-AWARE default applies: a hedged candidate
-        # books nothing and leaves these downgrades live -- see its docstring.
+        # books nothing and leaves these downgrades live, one held over recent Copilot use does not -- see its docstring.
         if ($priorResults.ContainsKey('DISABLED_ACCOUNT') -or $priorResults.ContainsKey('DORMANT') -or
             $priorResults.ContainsKey('DORMANT_ADMIN') -or $priorResults.ContainsKey('AUTOMATION_ACCOUNT') -or
             $priorResults.ContainsKey('NO_ACTIVITY') -or $priorResults.ContainsKey('BACKGROUND_SYNC') -or

@@ -6132,6 +6132,7 @@ Describe 'M365-Heatmap.ps1 -- the Copilot audit-log state, the gated holder fiel
     Context 'the Watchlist category: the page reads the new key, else the old one an older executive summary carries' {
         It 'reads <Name>' -ForEach @(
             @{ Name = 'the new key'; Rows = @(@{ C = 'Watchlist (Copilot adoption to review)'; U = '3' }); Expected = 3 }
+            @{ Name = 'the key before audit finding 31'; Rows = @(@{ C = 'Watchlist (Copilot adoption to review, active M365)'; U = '4' }); Expected = 4 }
             @{ Name = 'the old key (an older executive-summary CSV)'; Rows = @(@{ C = 'Watchlist (zero Copilot, active M365)'; U = '2' }); Expected = 2 }
             @{ Name = 'the new key when both are present'; Rows = @(@{ C = 'Watchlist (zero Copilot, active M365)'; U = '2' }, @{ C = 'Watchlist (Copilot adoption to review)'; U = '5' }); Expected = 5 }
             @{ Name = 'neither key as 0'; Rows = @(); Expected = 0 }

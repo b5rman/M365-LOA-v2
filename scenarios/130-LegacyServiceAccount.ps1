@@ -314,7 +314,7 @@
         # Audit finding 31: Copilot activity that could not be dated books nothing either, and is said as that, never as use.
         $lsaCopilotUse = Get-LoaCopilotUse -Usage $ctx.CopilotUsage
         $lsaActivityContradicts = ($lsaOtherWork.Count -gt 0) -or $lsaCopilotUse.InUse
-        $lsaContradiction = if ($lsaOtherWork.Count -gt 0) { 'the non-email activity named below contradicts the Exchange-only premise' } else { 'the Copilot activity named below may contradict the Exchange-only premise' }
+        $lsaContradiction = if ($lsaOtherWork.Count -gt 0) { 'the non-email activity named below contradicts the Exchange-only premise' } else { 'the Copilot usage report entry named below may contradict the Exchange-only premise' }
         # DO THE TWO CARDS DESCRIBE THE SAME MOVE? Everything this scenario says or subtracts about
         # 120 hangs off this one question, so it is asked once. 120 always proposes Plan 2 -> Plan 1.
         # That is the same move as this card's only when this card is ALSO targeting Plan 1 and 120

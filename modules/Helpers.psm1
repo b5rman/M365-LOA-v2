@@ -4735,12 +4735,12 @@ function Get-LoaCopilotUse {
         - None:       a row without any of these. LastOldDate is the latest date before the period, if there is one.
         - NoRow:      the report holds no row for the user ($null).
         InUse is true for the first three: it protects. Confirmed is true for the first two: only then may a card say Copilot was used.
-        Detail lists the confirmed use ('Word, work Chat'). Apps holds the apps with a date in the period. Sentence is '' for None
-        without an old date.
+        Detail lists the confirmed use ('Word, work Chat'). TeamsNotIdle is true for a Teams date in the period or one that cannot be
+        placed: a card that takes Teams away asks it. Sentence is '' for None without an old date.
         The live service and Microsoft's documentation spell three columns differently (2026-12-16); both are read.
     #>
     param($Usage)
-    $use = [pscustomobject]@{ State = 'None'; InUse = $false; Confirmed = $false; Apps = [string[]]@(); Detail = ''; LastOldDate = $null; Sentence = '' }
+    $use = [pscustomobject]@{ State = 'None'; InUse = $false; Confirmed = $false; TeamsNotIdle = $false; Detail = ''; LastOldDate = $null; Sentence = '' }
     if (-not $Usage) {
         $use.State = 'NoRow'; $use.Sentence = 'The Copilot usage report has no row for this account.'
         return $use
@@ -4754,6 +4754,7 @@ function Get-LoaCopilotUse {
         $isDate = $name -match 'Last Activity Date$'
         if ($isDate) {
             $place = Get-LoaCopilotDatePlace -Value $property.Value -Window $window
+            if ($name -match '^Microsoft Teams ' -and $place -in 'In', 'Unplaced') { $use.TeamsNotIdle = $true }
             if ($place -eq 'Unplaced') { $uncertain = $true }
             elseif ($place -eq 'Before') {
                 $day = ConvertTo-LoaCopilotDate -Value $property.Value
@@ -4768,7 +4769,7 @@ function Get-LoaCopilotUse {
         } else { continue }
 
         $app = if ($isDate) { @($script:LoaCopilotAppColumns | Where-Object { $_.Column -eq $name -and $_.App -ne 'Chat' })[0] }
-        if ($app) { $qualifying.Add($app.App); $use.Apps += $app.App }
+        if ($app) { $qualifying.Add($app.App) }
         elseif ($name -match 'Chat \(?work\)?') { $qualifying.Add('work Chat') }
         elseif ($name -match 'Chat \(?web\)?') { $other.Add('web Chat') }
         elseif ($name -match '^Microsoft 365 (App|Copilot) ') { $other.Add('the Microsoft 365 app') }
@@ -12234,8 +12235,8 @@ function Test-SharedMbxConversionClaimed {
 
         TWO READINGS, and picking the wrong one costs real money in opposite directions.
 
-        DEFAULT -- SAVINGS-AWARE: a candidate is a claim only when it books Savings -gt 0
-        (and is not blocked). This is the repo's class-(a) rule, "a blocked or hedged prior
+        DEFAULT -- SAVINGS-AWARE: a candidate is a claim when it books Savings -gt 0
+        (and is not blocked), or when it is held over recent Copilot use (below). This is the repo's class-(a) rule, "a blocked or hedged prior
         is not a claim", and it is the reading every consumer wants unless it has a specific
         conflict with the conversion. 040/030 zero the figure on their PSTN-unmeasured hedge
         -- the seat holds a telephony licence and the call log was never collected, so the
@@ -12245,6 +12246,12 @@ function Test-SharedMbxConversionClaimed {
         CallRecords consent. The E3-to-E1 downgrade and the idle add-on reclaim are SAFE on
         exactly that shape (they keep the phone licence), and a hedged candidate books
         nothing, so there is no double count to prevent.
+
+        HELD OVER RECENT COPILOT USE (Metadata.CopilotUseHeld, audit finding 31): a claim under both readings above although it books
+        nothing. The account is under review, and a smaller plan read off its quiet mailbox would contradict the held card.
+        Set-LoaCopilotUseHold takes ConversionBlocked off such a card, so the BLOCKED rule below does not apply to it.
+        -ExceptCopilotHeld leaves this rule out; only Test-FullCostRemovalClaimed passes it. A held DORMANT or NEVER_SIGNED_IN card
+        is no claim there either, so its consumers speak beside all of 030's and 040's held cards alike.
 
         -IncludeHedged -- STAMP-AWARE: a candidate is a claim unless it carries
         Metadata.ConversionBlocked, whatever it books. Only for a consumer whose own remedy
@@ -12268,9 +12275,6 @@ function Test-SharedMbxConversionClaimed {
         Test-SkuClaimedByPrior pattern: a private copy of a single-claimant predicate is
         the drift that hid BF-008.
     #>
-    # A candidate held over recent Copilot use (audit finding 31) counts as a claim although it books nothing: the account is under
-    # review, and a smaller plan read off its quiet mailbox would contradict the held card. -ExceptCopilotHeld is for the caller that
-    # asks for cards reading licences alone (Test-FullCostRemovalClaimed), which may speak beside it.
     param($priorResults, [switch]$IncludeHedged, [switch]$ExceptCopilotHeld)
     if ($null -eq $priorResults -or -not $priorResults.ContainsKey('SHARED_MBX_CANDIDATE')) { return $false }
     $smcHedgedCounts = [bool]$IncludeHedged
@@ -12433,8 +12437,8 @@ function Test-FullCostRemovalClaimed {
         here, so this helper was blind to a seat those same two scenarios had already
         claimed -- and the claim is exactly the kind this predicate exists to catch, since
         converting the mailbox takes the license away. Delegated to
-        Test-SharedMbxConversionClaimed, called with its SAVINGS-AWARE default, so the
-        "Savings ALONE" rule above holds for it too: a hedged candidate (the
+        Test-SharedMbxConversionClaimed, called with its SAVINGS-AWARE default and
+        -ExceptCopilotHeld, so the "Savings ALONE" rule above holds for it too: a hedged candidate (the
         PSTN-unmeasured arm, which cannot cost the conversion yet) books nothing and is
         therefore not a claim, exactly like a Savings=0 DORMANT card. A blocked candidate
         is excluded as well. Only 090 and 260 want the stamp-aware reading, and they ask
