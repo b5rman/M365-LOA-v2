@@ -123,6 +123,11 @@
         # ("before removing the license") does not carry.
         $hold155 = if ($hasOrphanedMail) { Get-HoldDisclosure -Ctx $ctx -Tenant $tenant } else { @{ Suffix = ''; Demote = $false } }
         $holdUnverifiedNote = if ($hold155.Suffix) { "$($hold155.Suffix) A hold-bound mailbox must not be treated as freely convertible." } else { "" }
+        # The same unread data leaves the mailbox TYPE open: the shared and resource exemption at the top reads it, so without it a
+        # shared mailbox gets the text for a person's. The same condition as the hold note, which already puts the card at Review.
+        $typeUnreadNote = if ($hasOrphanedMail -and -not (Test-ExoDataVerified -Tenant $tenant -Ctx $ctx)) {
+            " The mailbox type was not established, so this may already be a shared, room or equipment mailbox. $(if ($mbSizeMB -le 51200) { 'Up to 50 GB those need no license, and the 30-day deletion and the conversion above would then not apply' } else { 'Above 50 GB those need a license too' }), so verify the type first."
+        } else { "" }
 
         $rec = [Recommendation]::new()
         $rec.Tier = 1; $rec.Confidence = 'High'
@@ -216,9 +221,9 @@
         # (plan D9 -- that helper is a separate, count-pinned one-sentence contract).
         # Text-only -- Savings/Tier/Confidence unchanged.
         if ($hasOrphanedMail -and $hasOrphanedOD) {
-            $rec.Text = "$($dataDetails -join '; ') present on an unlicensed account. Mailbox data is permanently deleted 30 days after license removal. Unlicensed OneDrive data becomes read-only after 60 days and is archived after 93 days, then enters deletion unless Microsoft 365 Archive billing is enabled. Archived data is billed at Microsoft's pay-as-you-go rate (USD 0.05/GB/month, plus a one-time USD 0.60/GB reactivation charge to restore access) when unlicensed-account billing is enabled. Option 1: back up the data. Option 2: $sharedMbxOption (mail/calendar only -- does not cover OneDrive). Option 3: re-license.$udSignInAnchor$holdUnverifiedNote"
+            $rec.Text = "$($dataDetails -join '; ') present on an unlicensed account. Mailbox data is permanently deleted 30 days after license removal. Unlicensed OneDrive data becomes read-only after 60 days and is archived after 93 days, then enters deletion unless Microsoft 365 Archive billing is enabled. Archived data is billed at Microsoft's pay-as-you-go rate (USD 0.05/GB/month, plus a one-time USD 0.60/GB reactivation charge to restore access) when unlicensed-account billing is enabled. Option 1: back up the data. Option 2: $sharedMbxOption (mail/calendar only -- does not cover OneDrive). Option 3: re-license.$udSignInAnchor$holdUnverifiedNote$typeUnreadNote"
         } elseif ($hasOrphanedMail) {
-            $rec.Text = "$($dataDetails -join '; ') present on an unlicensed account. Mailbox data is permanently deleted 30 days after license removal. Option 1: back up the data. Option 2: $sharedMbxOption. Option 3: re-license.$udSignInAnchor$holdUnverifiedNote"
+            $rec.Text = "$($dataDetails -join '; ') present on an unlicensed account. Mailbox data is permanently deleted 30 days after license removal. Option 1: back up the data. Option 2: $sharedMbxOption. Option 3: re-license.$udSignInAnchor$holdUnverifiedNote$typeUnreadNote"
         } else {
             $rec.Text = "$($dataDetails -join '; ') present on an unlicensed account. Unlicensed OneDrive data becomes read-only after 60 days and is archived after 93 days, then enters deletion unless Microsoft 365 Archive billing is enabled. Archived data is billed at Microsoft's pay-as-you-go rate (USD 0.05/GB/month, plus a one-time USD 0.60/GB reactivation charge to restore access) when unlicensed-account billing is enabled. Option 1: transfer the files or grant another user access to them. Option 2: back up the data. Option 3: enable Microsoft 365 Archive billing. Option 4: re-license.$udSignInAnchor"
         }
