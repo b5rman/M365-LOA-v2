@@ -922,15 +922,39 @@ Describe 'The seat-sweep workflow holds a money pull request to its sweep' {
         $sweep[0].Contains('git rev-list --parents -n 1 $env:LOA_SHA') | Should -BeTrue
         $sweep[0].Contains('$parents.Count -ne 2') | Should -BeTrue -Because 'anything but a two-parent merge is refused, not swept against a guess'
         $sweep[0].Contains('$baseline = $parents[0]') | Should -BeTrue
-        $sweep[0].Contains('./tools/Invoke-SeatSweep.ps1 -BaselineRef $baseline') | Should -BeTrue
+        $sweep[0].Contains('./tools/SeatSweep.Ci.ps1 -Baseline $baseline -Candidate $env:LOA_SHA -RunAttempt $env:LOA_RUN_ATTEMPT') | Should -BeTrue
+        $sweep[0] | Should -BeLike '*LOA_RUN_ATTEMPT: ${{ github.run_attempt }}*' -Because 'a re-run is how a sweep is asked for'
+        $sweep[0].Contains("-StoreDirectory (Join-Path `$env:RUNNER_TOOL_CACHE 'seat-sweep-store')") | Should -BeTrue -Because 'the workspace is cleaned between jobs'
+        $sweep[0].Contains('exit $LASTEXITCODE') | Should -BeTrue -Because 'an unswept head fails the check'
         $sweep[0] | Should -Not -BeLike '*origin/$env:LOA_BASE_REF*' -Because 'the base branch can move between the event and the job'
         $sweep[0].Contains('-WorkersPerTree $workers') | Should -BeTrue
         $sweep[0].Contains('[Environment]::ProcessorCount - 1') | Should -BeTrue
         $sweep[0] | Should -Not -BeLike '*-WorkerPriority*' -Because 'the tool''s default, below normal, keeps the owner''s machine usable'
         $gate = @($script:ssSteps | Where-Object { $_ -like '*./tools/Invoke-SeatSweepGate.ps1*' })
         $gate.Count | Should -Be 1
-        $gate[0] | Should -BeLike "*if: always() && steps.sweep.conclusion != 'skipped'*"
+        $gate[0] | Should -BeLike "*if: always() && steps.sweep.conclusion != 'skipped' && steps.sweep.outputs.state != 'not-requested'*"
         $gate[0] | Should -BeLike '*exit $LASTEXITCODE*' -Because 'the gate''s exit code is the check'
+    }
+    It 'never cancels a running sweep when a newer push arrives, and is triggered by pushes alone' {
+        # A push that changed nothing swept reuses the running sweep's verdict, so cancelling it would throw that away.
+        $script:ssCode | Should -Not -Match '(?m)^\s*concurrency:'
+        $script:ssCode | Should -Not -Match 'cancel-in-progress'
+        $script:ssCode | Should -Not -Match 'workflow_dispatch|issue_comment|pull_request_target'
+    }
+    It 'splits its own paths list into what a swept tree gives and what is the sweep''s code, as the store reads it' {
+        Import-Module (Join-Path $script:repoRoot 'tools/SeatSweep.Store.psm1') -Force
+        $pattern = Get-SeatSweepInputPattern -WorkflowText $script:ssText
+        $listed = @([regex]::Matches($script:ssCode, "(?m)^      - '([^']+)'") | ForEach-Object { $_.Groups[1].Value })
+        ($pattern.Tree.Count + $pattern.Tool.Count) | Should -Be $listed.Count -Because 'every entry of the list is hashed by one side or the other'
+        foreach ($file in 'scenarios/010-DisabledAccount.ps1', 'modules/Helpers.psm1', 'data/M365SkuPricing.csv') {
+            @($pattern.Tree | Where-Object { $file -cmatch $_ }).Count | Should -Be 1 -Because $file
+        }
+        foreach ($file in 'tools/SeatSweep.Worker.ps1', 'tools/SeatSweep.Ci.ps1', 'tools/SeatSweep.Grid.psd1', 'tools/Invoke-SeatSweep.ps1', 'tests/ScenarioTagScanner.psm1') {
+            @($pattern.Tool | Where-Object { $file -cmatch $_ }).Count | Should -Be 1 -Because $file
+        }
+        foreach ($file in 'CHANGELOG.md', 'tests/Scenarios.Tests.ps1', 'modules/ExcelWriter.psm1') {
+            @(@($pattern.Tree) + @($pattern.Tool) | Where-Object { $file -cmatch $_ }).Count | Should -Be 0 -Because $file
+        }
     }
     It 'uploads the report and the logs, not the two runs of several hundred MB each' {
         $upload = @($script:ssSteps | Where-Object { $_ -like '*actions/upload-artifact@*' })
