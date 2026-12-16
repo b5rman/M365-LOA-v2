@@ -23,7 +23,8 @@ param(
     [string]$ReportCsv,
     [string]$CustomerName = '',
     [string]$LogoPath,
-    [switch]$PayloadOnly
+    [switch]$PayloadOnly,
+    [ValidateSet('Legacy','Reviewed')][string]$AssessmentTextMode = 'Legacy'
 )
 
 # PowerShell 7.7 or later only (README, Requirements). On .NET 11 a double converts to a decimal exactly, so a money figure
@@ -128,7 +129,16 @@ $config      = Get-EngagementConfig -ScriptRoot $repoRoot
 # must be imported before RemediationEngine so TargetLicense's dependency guard binds to THIS
 # initialized instance instead of nesting a fresh empty one (every price would read 0).
 $skuData     = Initialize-SkuData -ScriptRoot $repoRoot -WarningAction SilentlyContinue
-$plan        = Build-RemediationPlan -UserRows $userRows -SkuRows $skuRows -ActionData $actionData -Config $config -SkuData $skuData
+$reviewed = $AssessmentTextMode -eq 'Reviewed'
+$plan = Build-RemediationPlan -UserRows $userRows -SkuRows $skuRows -ActionData $actionData -Config $config -SkuData $skuData -IncludePresentation:$reviewed
+if ($reviewed) {
+    if ($env:LOA_RUNTIME_HOST -eq 'MemoryV1') {
+        Import-LoaMemoryModule 'modules/RemediationText.psm1'
+    } else {
+        Import-Module "$repoRoot\modules\RemediationText.psm1" -Force -DisableNameChecking
+    }
+    $plan = ConvertTo-LoaRemediationDisplayPlan -Plan $plan
+}
 
 # ── Format report date from run timestamp ─────────────────────────────────────
 $reportDate = $runStamp
@@ -190,6 +200,7 @@ $strippedPlan = @{
     Totals         = $plan.Totals
     TargetLicense  = $strippedTargetLicense
 }
+if ($reviewed) { $strippedPlan.AssessmentTextMode = 'Reviewed' }
 
 $payload = @{
     customerName  = $CustomerName

@@ -160,7 +160,8 @@ function Build-RemediationPlan {
         # failing, so every existing caller (and every existing test) keeps working unchanged.
         # Untyped -- Initialize-SkuData's return shape is the contract, and a [hashtable] cast here
         # would turn a caller mistake into a bind-time crash instead of the fail-closed path.
-        [Parameter()]$SkuData = $null
+        [Parameter()]$SkuData = $null,
+        [switch]$IncludePresentation
     )
 
     # A zero rate makes every band 'none' silently -- fall back to the default so proposals are usable.
@@ -389,6 +390,14 @@ function Build-RemediationPlan {
             # '' is a pre-D3 or trimmed CSV. Only 'No', and only beside a measured absence,
             # may hide the activity block -- see pbiActivitySection in M365-RemediationPlan.ps1.
             PbiEntitlement = if ($row.PSObject.Properties['Power BI Entitlement']) { "$($row.'Power BI Entitlement')" } else { '' }
+        }
+
+        # Optional display transport only. Rec remains the source for every engine decision.
+        if ($IncludePresentation -and $row.PSObject.Properties['Assessment Details']) {
+            $userObj.AssessmentDetails = [string]$row.'Assessment Details'
+            if ($row.PSObject.Properties['Assessment Summary']) {
+                $userObj.AssessmentSummary = [string]$row.'Assessment Summary'
+            }
         }
 
         # Single-claimant savings tag. A user who actually has savings must NOT be
@@ -753,7 +762,9 @@ function Build-RemediationPlan {
         # the exception named and counted, then the review instruction. Counted over the members the package lists.
         $jointCount = @($accUsers | Where-Object { $_ -is [System.Collections.IDictionary] -and $_.Contains('JointReview') -and $_['JointReview'] }).Count
         $pkgSteps = "$($def.Steps)"
+        if ($IncludePresentation) { $displayEvidence = @{ ExchangeVerified = $exoVerified } }
         if (-not $isCompliance -and $jointCount -gt 0) {
+            if ($IncludePresentation) { $displayEvidence.JointCount = $jointCount }
             $pkgSteps = if ($jointCount -ge $accUsers.Count) { $jointReviewStep }
                         else { "$($def.Steps), except on the $jointCount room or equipment account(s) whose assessment also lists another license for removal; For those accounts: $jointReviewStep" }
         }
@@ -774,10 +785,16 @@ function Build-RemediationPlan {
                     $pairOwnText = $pairTwo[0]['PairedStep'].OwnEUR.ToString('0.00', $pairInvariant)
                     $pairOtherText = $pairTwo[0]['PairedStep'].OtherEUR.ToString('0.00', $pairInvariant)
                     $pairBothText = ($pairTwo[0]['PairedStep'].OwnEUR + $pairTwo[0]['PairedStep'].OtherEUR).ToString('0.00', $pairInvariant)
+                    if ($IncludePresentation) {
+                        $displayEvidence.Pair = 'TwoAction'
+                        $displayEvidence.Estimates = @($pairBothText, $pairOwnText, $pairOtherText)
+                    }
                     $pkgSteps = "$pkgSteps; this package also carries $($pairOtherDef.Action) on every account in it (EUR $pairOtherText per account): $($pairOtherDef.Steps); each account in this package books EUR $pairBothText in all, $($pairOwnDef.Action) (EUR $pairOwnText) plus $($pairOtherDef.Action) (EUR $pairOtherText), counted once"
                 } elseif ($pairMembers.Count -eq $accUsers.Count -and $pairTwo.Count -eq 0) {
+                    if ($IncludePresentation) { $displayEvidence.Pair = 'Fallback' }
                     $pkgSteps = "$pkgSteps; $pairedStepFallback"
                 } else {
+                    if ($IncludePresentation) { $displayEvidence.Pair = 'Mixed' }
                     $pkgSteps = "$pkgSteps; $pairedStepFallbackMixed"
                 }
             }
@@ -795,7 +812,7 @@ function Build-RemediationPlan {
                     '(could not be verified by the audit -- Exchange Online mailbox data is unavailable for some or all of these accounts; check manually before acting)'
             })
         }
-        [PSCustomObject]@{
+        $finalPackage = [PSCustomObject]@{
             Action = "$($def.Action)"
             Tags   = @($acc.Tags)
             Phase  = [int]$def.Phase
@@ -811,6 +828,8 @@ function Build-RemediationPlan {
             Band = Get-PaybackBand -EffortHours $hours -HourlyRateEUR $rate -AnnualSavingsEUR $sav
             DeadlineDate = $null   # pool package only; per-user packages have no renewal deadline
         }
+        if ($IncludePresentation) { $finalPackage | Add-Member NoteProperty DisplayEvidence $displayEvidence }
+        $finalPackage
     }
 
     $phases = foreach ($n in 1..3) {

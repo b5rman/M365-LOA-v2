@@ -15,7 +15,8 @@ param(
     # -- the plan is anonymized in PowerShell BEFORE serialization (see
     # ConvertTo-DemoAnonymizedPlan below), unlike the client-side ?demo=1 quick fix, whose
     # raw page source still carries the real data underneath.
-    [switch]$DemoOutput
+    [switch]$DemoOutput,
+    [ValidateSet('Legacy','Reviewed')][string]$AssessmentTextMode = 'Legacy'
 )
 
 # PowerShell 7.7 or later only (README, Requirements). On .NET 11 a double converts to a decimal exactly, so a money figure
@@ -190,6 +191,8 @@ function ConvertTo-DemoAnonymizedPlan {
             if ($u.PSObject.Properties.Match('Rec').Count -gt 0) {
                 $u.Rec = $recPlaceholder
             }
+            $u.PSObject.Properties.Remove('AssessmentSummary')
+            $u.PSObject.Properties.Remove('AssessmentDetails')
         }
     }
 
@@ -308,7 +311,16 @@ $config      = Get-EngagementConfig -ScriptRoot $repoRoot
 # binds to THIS initialized instance rather than nesting a fresh empty one) -- otherwise every price
 # reads 0 and the base-licence view silently reports the tenant as costing nothing.
 $skuData     = Initialize-SkuData -ScriptRoot $repoRoot -WarningAction SilentlyContinue
-$plan        = Build-RemediationPlan -UserRows $userRows -SkuRows $skuRows -ActionData $actionData -Config $config -SkuData $skuData
+$reviewed = $AssessmentTextMode -eq 'Reviewed'
+$plan = Build-RemediationPlan -UserRows $userRows -SkuRows $skuRows -ActionData $actionData -Config $config -SkuData $skuData -IncludePresentation:$reviewed
+if ($reviewed) {
+    if ($env:LOA_RUNTIME_HOST -eq 'MemoryV1') {
+        Import-LoaMemoryModule 'modules/RemediationText.psm1'
+    } else {
+        Import-Module "$repoRoot\modules\RemediationText.psm1" -Force -DisableNameChecking
+    }
+    $plan = ConvertTo-LoaRemediationDisplayPlan -Plan $plan
+}
 
 # ── Format report date from run timestamp ───────────────────────────────────────
 # 'MMMM yyyy' (month + year only, no day) to match the assessment heatmap header
@@ -498,6 +510,11 @@ header p{margin-top:4px;color:var(--text-secondary);font-size:13px;position:rela
 .trk-comp{color:var(--p-peach)}
 .verify-box{background:var(--teal-dim);border:1px solid var(--teal-glow);border-left:4px solid var(--p-teal);border-radius:8px;padding:10px 14px;font-size:13px;margin-bottom:14px}
 .modal-table{width:100%;border-collapse:collapse;font-size:13px;margin-top:6px}
+/* Keep long account lists scrollable without pushing the instructions off screen. */
+@media screen and (max-width:640px){
+  .modal-box{padding:20px 16px;overflow-wrap:anywhere}
+  .modal-box .modal-table{display:block;max-width:100%;overflow-x:auto;overflow-wrap:normal}
+}
 .modal-table th{text-align:left;font-size:11px;color:var(--text-dim);text-transform:uppercase;letter-spacing:.5px;padding:6px 8px;border-bottom:1px solid var(--navy-border)}
 .modal-table td{padding:5px 8px;border-bottom:1px solid var(--overlay-2)}
 .modal-table td.num{font-family:'JetBrains Mono',monospace;text-align:right;white-space:nowrap}
@@ -1171,7 +1188,8 @@ function buildUserOccur() {
     asArray(p.Users).forEach(function(u) {
       var id = userKeyOf(u);
       if (!id) return;
-      (USER_OCCUR[id] = USER_OCCUR[id] || []).push({ key: rowKey(p, isComp, u), label: String(p.Action || ''), isComp: !!isComp });
+      var display = p.Display && packageDisplay(p);
+      (USER_OCCUR[id] = USER_OCCUR[id] || []).push({ key: rowKey(p, isComp, u), label: display ? display.Title : String(p.Action || ''), isComp: !!isComp });
     });
   }
   asArray(REMPLAN.Phases).forEach(function(ph) { asArray(ph.Packages).forEach(function(p) { add(p, false); }); });
@@ -1460,17 +1478,41 @@ var PHASE_TITLES = [
   'Phase 3'
 ];
 
+function packageDisplay(p) {
+  var d = p.Display;
+  function text(s) { return typeof s === 'string' && s.trim().length > 0; }
+  return d && (d.Status === 'Reviewed' || d.Status === 'Fallback') &&
+    [d.Title, d.Lead, d.ScopeUnit, d.Verify].every(text) && typeof d.Question === 'string' &&
+    Array.isArray(d.Checks) && d.Checks.every(text) &&
+    asArray(p.Prerequisites).every(function(s){ return d.Checks.indexOf(s) >= 0; }) &&
+    (!p.VerificationQuestion || p.VerificationQuestion === d.Question) &&
+    Array.isArray(d.Actions) && d.Actions.length && d.Actions.every(text) ? d : null;
+}
+
+function packageInstructions(d) {
+  function list(title, items) {
+    if (!items.length) return '';
+    return '<div class="modal-section"><div class="m-label">' + title + '</div><ul class="lic-list">' +
+      items.map(function(s){ return '<li>' + escHtml(s) + '</li>'; }).join('') + '</ul></div>';
+  }
+  return '<p>' + escHtml(d.Lead) + '</p>' + list('Before making a change', d.Checks)
+    + (d.Question ? '<div class="verify-box">' + escHtml(d.Question) + '</div>' : '')
+    + list('Options after approval', d.Actions) + '<p>' + escHtml(d.Verify) + '</p>';
+}
+
 function pkgCard(p, phaseIdx, pkgIdx) {
+  var display = p.Display && packageDisplay(p);
   var save = Number(p.SavingsEUR) || 0;
   var isRooms = asArray(p.Tags).indexOf('TEAMS_ROOMS_BASIC') >= 0;
   var unit = isTenantPkg(p) ? (isRooms ? ' licence(s)' : ' SKU(s)') : ' user(s)';
+  if (display) unit = ' ' + display.ScopeUnit + (Number(p.UserCount) === 1 ? '' : 's');
   var amount = save > 0
     ? '<div class="pkg-amount">' + fmtEur(save) + ' &#8364;/yr</div>'
     : '<div class="pkg-amount is-zero">no direct savings</div>';
   var chips = '<span class="chip chip-users">' + Number(p.UserCount || 0) + unit + '</span>' + riskChip(p.RiskClass);
   if (p.DeadlineDate) chips += '<span class="chip chip-deadline">true-down before ' + escHtml(p.DeadlineDate) + '</span>';
   return '<div class="pkg-card" data-phase="' + phaseIdx + '" data-pkg="' + pkgIdx + '">'
-    + '<div class="pkg-title">' + escHtml(p.Action) + '</div>'
+    + '<div class="pkg-title">' + escHtml(display ? display.Title : p.Action) + '</div>'
     + amount
     + '<div class="pkg-chips">' + chips + '</div>'
     + pkgProgressHtml(p, false)
@@ -1518,7 +1560,9 @@ function renderPhases() {
     var rsPlaced = !rsHere;
     if (pkgs.length === 0) {
       if (rsHere) { h += rsHere; rsPlaced = true; }
-      else { h += '<div class="pkg-empty">Nothing found -- this area is already optimized.</div>'; }
+      else { h += '<div class="pkg-empty">' + (REMPLAN.AssessmentTextMode === 'Reviewed'
+        ? 'The audit identified no Phase ' + Number(ph.Number) + ' savings packages in this run.'
+        : 'Nothing found -- this area is already optimized.') + '</div>'; }
     } else {
       pkgs.forEach(function(p, ki) {
         if (!rsPlaced && (Number(p.SavingsEUR) || 0) < Number(rsm.additional)) { h += rsHere; rsPlaced = true; }
@@ -1540,10 +1584,12 @@ function renderPhases() {
     h += '<div class="pkg-empty">Nothing found -- no compliance licensing gaps were detected.</div>';
   } else {
     lane.forEach(function(p, ci) {
+      var display = p.Display && packageDisplay(p);
+      var unit = display ? (Number(p.UserCount) === 1 ? ' account' : ' accounts') : ' user(s)';
       h += '<div class="comp-card" data-comp="' + ci + '">'
-        + '<div class="pkg-title">' + escHtml(p.Action) + '</div>'
+        + '<div class="pkg-title">' + escHtml(display ? display.Title : p.Action) + '</div>'
         + '<div class="pkg-amount">' + fmtEur(p.ComplianceCostEUR) + ' &#8364;/yr</div>'
-        + '<div class="pkg-chips"><span class="chip chip-users">' + Number(p.UserCount || 0) + ' user(s)</span>' + riskChip(p.RiskClass) + '</div>'
+        + '<div class="pkg-chips"><span class="chip chip-users">' + Number(p.UserCount || 0) + unit + '</span>' + riskChip(p.RiskClass) + '</div>'
         + pkgProgressHtml(p, true)
         + '</div>';
     });
@@ -2126,7 +2172,8 @@ function renderPackageModal(p, isCompliance) {
   var save = Number(p.SavingsEUR) || 0;
   var isTenant = isTenantPkg(p);
   var isRooms = asArray(p.Tags).indexOf('TEAMS_ROOMS_BASIC') >= 0;
-  var h = '<h3>' + escHtml(p.Action) + '</h3>';
+  var display = p.Display && packageDisplay(p);
+  var h = '<h3>' + escHtml(display ? display.Title : p.Action) + '</h3>';
 
   // Affected users sorted A->Z by display name (case-insensitive). Pool SKU rows
   // are not users -- they stay biggest-reclaim-first. Computed up front (rather
@@ -2157,6 +2204,9 @@ function renderPackageModal(p, isCompliance) {
   if (p.DeadlineDate) h += '<span class="chip chip-deadline">true-down before ' + escHtml(p.DeadlineDate) + '</span>';
   h += '</div>';
 
+  if (display) {
+    h += packageInstructions(display);
+  } else {
   // Prerequisites -- bullet list (same .lic-list style as Steps/licenses); shown above Steps
   var prereqs = asArray(p.Prerequisites).map(function(q){ return String(q).trim(); }).filter(function(q){ return q; });
   if (prereqs.length > 0) {
@@ -2179,6 +2229,7 @@ function renderPackageModal(p, isCompliance) {
     h += '<div class="verify-box"><strong>Verification</strong> -- Ask per user: ' + escHtml(p.VerificationQuestion) + '</div>';
   }
 
+  }
   // Every affected row is checkable (auto-saved). Pool rows are SKUs -- still
   // checkable ("trued this SKU down") but no per-user detail drill-down.
   // chkTd: index-only data- attributes (no user data in the DOM -- XSS posture).
@@ -2473,7 +2524,17 @@ function renderUserModal(u) {
     // package's tags as the filter so unrelated savings findings are hidden.
     var recTags = String(u.AllTags || '').split(';').map(function(t){ return t.trim(); }).filter(function(t){ return t; });
     var onlyTags = (_modalIsComp && _modalPkg) ? asArray(_modalPkg.Tags) : null;
-    h += '<div class="modal-section"><div class="m-label">Assessment</div>' + formatRec(u.Rec, recTags, onlyTags, u.Category) + '</div>';
+    var details = typeof u.AssessmentDetails === 'string' ? u.AssessmentDetails.split(' | ') : [];
+    var valid = typeof u.AssessmentSummary === 'string' && details.length && details.length === recTags.length && details.every(function(s){ return s.trim(); });
+    var summary = valid && !onlyTags ? u.AssessmentSummary.trim() : '';
+    var body = valid ? formatRec(u.AssessmentDetails, recTags, onlyTags, u.Category)
+                     : formatRec(u.Rec, recTags, onlyTags, u.Category);
+    if (summary && summary.indexOf(' | ') < 0 && summary !== u.AssessmentDetails.trim()) {
+      var paragraphs = summary.split(/\r?\n\s*\r?\n/).map(function(s){ return '<p>' + escHtml(s) + '</p>'; }).join('');
+      var count = recTags.filter(function(tag,i){ return i === 0 || tag !== 'COPILOT_ACTIVE'; }).length;
+      body = paragraphs + '<details><summary>Supporting findings (' + count + ')</summary>' + body + '</details>';
+    }
+    h += '<div class="modal-section"><div class="m-label">Assessment</div>' + body + '</div>';
   }
   h += '<div class="modal-section"><a href="#" class="back-link" data-back="1">&#8592; Back to package</a></div>';
   document.getElementById('modal-content').innerHTML = h;
@@ -2679,6 +2740,8 @@ function DEMO_Anonymize() {
       user.Name = origName ? charName : '';
       user.UPN  = (origUpn && charName) ? (charName.toLowerCase().replace(/\s+/g, '.') + '@redacted.local') : '';
       user.Dept = DEMO_GetDeptName(user.Dept || '');
+      delete user.AssessmentSummary;
+      delete user.AssessmentDetails;
     });
   }
   asArray(REMPLAN.Phases).forEach(function(ph) { asArray(ph.Packages).forEach(anonPackageUsers); });
@@ -2787,12 +2850,21 @@ document.getElementById('modal-content').addEventListener('input', function(e) {
 
 // ---- "How it works" guide (orientation; opens in the shared modal) -------------
 function showHowItWorks() {
+  var reviewed = REMPLAN.AssessmentTextMode === 'Reviewed';
+  var firstPhase = reviewed ? 'Usually no end-user contact. The owner still checks prerequisites.'
+    : 'Quick wins -- no end-user interaction needed.';
+  var savings = reviewed ? 'Each account has at most one savings package. It may also need compliance work.'
+    : 'Teal: recoverable spend. Each user counts in exactly one package -- never double-counted.';
+  var coverage = reviewed ? 'Confirm protection with policy owners before changing scope. Coverage costs stay separate from savings.'
+    : 'Peach: cost to close gaps -- de-risk, not savings; never mixed into recoverable totals. Excluding the gap from policy scope avoids licensing it.';
+  var progress = reviewed ? 'Record progress in this browser. A checkmark does not change a license or confirm a saving.'
+    : 'Auto-saves in this browser instantly; survives reload.';
   _modalPkg = null; _modalIsComp = false; _rsModalActive = false;   // not a package view -- keeps Reset/Import from refreshing it
   var h = '<h3>How this remediation plan works</h3>'
     + '<p class="guide-lead">Every package (a card grouping users or SKUs behind one action) is <strong>advisory</strong> -- it presents options from observed usage; each decision stays with your organization.</p>'
     + '<div class="guide-modal">'
     + '<div class="modal-section"><div class="m-label">The three phases</div><ul class="guide-legend">'
-    +   '<li><span class="glabel">Phase 1</span><span>Quick wins -- no end-user interaction needed.</span></li>'
+    +   '<li><span class="glabel">Phase 1</span><span>' + firstPhase + '</span></li>'
     +   '<li><span class="glabel">Phase 2</span><span>Right-sizing -- confirm per user first; each package carries a verification question.</span></li>'
     +   '<li><span class="glabel">Phase 3</span><span>Structural changes -- plan alongside your broader roadmap.</span></li>'
     + '</ul></div>'
@@ -2805,11 +2877,11 @@ function showHowItWorks() {
     +   '<li><span class="chip chip-deadline">true-down before [date]</span><span>Pool package only: annual seats true down at renewal -- act before this date. No chip means no known renewal constraint.</span></li>'
     + '</ul></div>'
     + '<div class="modal-section"><div class="m-label">Figures</div><ul class="guide-legend">'
-    +   '<li><span class="trk trk-sav">Savings</span><span>Teal: recoverable spend. Each user counts in exactly one package -- never double-counted.</span></li>'
-    +   '<li><span class="trk trk-comp">Compliance</span><span>Peach: cost to close gaps -- de-risk, not savings; never mixed into recoverable totals. Excluding the gap from policy scope avoids licensing it.</span></li>'
+    +   '<li><span class="trk trk-sav">Savings</span><span>' + savings + '</span></li>'
+    +   '<li><span class="trk trk-comp">Compliance</span><span>' + coverage + '</span></li>'
     + '</ul></div>'
     + '<div class="modal-section"><div class="m-label">Tracking</div><ul class="guide-legend">'
-    +   '<li><span class="glabel">Tick a row</span><span>Auto-saves in this browser instantly; survives reload.</span></li>'
+    +   '<li><span class="glabel">Tick a row</span><span>' + progress + '</span></li>'
     +   '<li><span class="glabel">Export / Import</span><span>Portable backup, or move progress to another PC.</span></li>'
     +   '<li><span class="glabel-multi"><span class="xt-bub done">done</span><span class="xt-bub open">open</span></span><span>Shows whether that user is already handled on the other track (savings vs compliance).</span></li>'
     + '</ul></div>'

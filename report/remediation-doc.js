@@ -14,7 +14,7 @@
 
 const fs = require('fs');
 const path = require('path');
-const { Packer, HeadingLevel } = require('docx');
+const { Packer, HeadingLevel, Paragraph } = require('docx');
 const brand = require('./docx-brand.js');
 const { text: txt, para, emptyPara, pageBreak, heading, bullet } = brand;
 
@@ -289,6 +289,26 @@ const phases = asArray(plan.Phases);
 const complianceLane = asArray(plan.ComplianceLane);
 const unplanned = asArray(plan.Unplanned);
 const targetLicense = plan.TargetLicense || {};
+const reviewed = plan.AssessmentTextMode === 'Reviewed';
+
+function packageDisplay(p) {
+  const d = p.Display;
+  const text = s => typeof s === 'string' && s.trim().length > 0;
+  return reviewed && d && (d.Status === 'Reviewed' || d.Status === 'Fallback') &&
+    [d.Title, d.Lead, d.ScopeUnit, d.Verify].every(text) && typeof d.Question === 'string' &&
+    Array.isArray(d.Checks) && d.Checks.every(text) &&
+    asArray(p.Prerequisites).every(s => d.Checks.includes(s)) &&
+    (!p.VerificationQuestion || p.VerificationQuestion === d.Question) &&
+    Array.isArray(d.Actions) && d.Actions.length && d.Actions.every(text) ? d : null;
+}
+
+function scope(p) {
+  const count = num(p.UserCount);
+  if (!reviewed) return count;
+  const unit = packageDisplay(p)?.ScopeUnit || (isTenantPkg(p)
+    ? (asArray(p.Tags).includes('UNASSIGNED_POOL') ? 'license product' : 'room license') : 'account');
+  return count + ' ' + unit + (count === 1 ? '' : 's');
+}
 
 // Dashboard's exact phase titles -- KEEP IN SYNC with M365-RemediationPlan.ps1
 const PHASE_TITLES = {
@@ -322,7 +342,12 @@ const totSavings = num(totals.SavingsEUR);
 const totUsers   = num(totals.UserCount);
 const totComp    = num(totals.ComplianceCostEUR);
 
-const summaryRuns = [
+const summaryRuns = reviewed ? [
+  txt('The plan covers ' + totUsers + (totUsers === 1 ? ' account.' : ' accounts.')),
+  txt(' The audit estimates potential annual savings of '),
+  txt(fmtEur(totSavings), { bold: true, color: PURPLE }),
+  txt(' as of ' + capText(d.reportDate || '') + '. Check the prerequisites for each phase before approving changes.')
+] : [
   txt('The License Optimization Assessment of ' + capText(d.reportDate || '') +
       ' identified an estimated '),
   txt(fmtEur(totSavings) + '/yr', { bold: true, color: PURPLE }),
@@ -333,7 +358,9 @@ const summaryRuns = [
 
 children.push(para(summaryRuns, { after: 200 }));
 
-if (totComp > 0) {
+if (reviewed && (complianceLane.length || totComp > 0)) {
+  children.push(para('The plan records ' + fmtEur(totComp) + ' in estimated additional annual license costs. Compliance costs are separate from savings. Ask the policy owners what coverage is required.', { after: 200 }));
+} else if (totComp > 0) {
   children.push(para([
     txt('Separately, an estimated '),
     txt(fmtEur(totComp) + '/yr', { bold: true }),
@@ -343,7 +370,7 @@ if (totComp > 0) {
 
 // Per-phase summary table
 children.push(dataTable(
-  ['Phase', 'Packages', 'Users', 'Recoverable EUR/yr'],
+  ['Phase', 'Packages', 'Users', reviewed ? 'Potential savings EUR/yr' : 'Recoverable EUR/yr'],
   phases.map(ph => {
     const pkgs = asArray(ph.Packages);
     // Sum of ALREADY-ROUNDED per-row euro figures, not round(sum(raw)) -- so the
@@ -359,7 +386,8 @@ children.push(dataTable(
 
 children.push(emptyPara());
 children.push(para([
-  txt('All actions in this proposal are advisory: each work package presents options based on observed usage, and the appropriate decision for each user remains with your organization. Phase 2 packages require per-user verification -- no change is executed before confirmation.', { italics: true })
+  txt(reviewed ? 'This proposal is advisory. Your organization decides which changes to approve. Check each package first. Phase 2 also requires confirmation for each account.'
+    : 'All actions in this proposal are advisory: each work package presents options based on observed usage, and the appropriate decision for each user remains with your organization. Phase 2 packages require per-user verification -- no change is executed before confirmation.', { italics: true })
 ]));
 
 // ── PHASE SECTIONS ──────────────────────────────────────────────────────────
@@ -372,6 +400,18 @@ children.push(para([
 function packageDetails(pkgs) {
   const out = [];
   for (const pkg of pkgs) {
+    const display = packageDisplay(pkg);
+    if (display) {
+      // Link every check and question to its conditional action and outcome.
+      const lines = [display.Title, display.Lead, ...display.Checks, display.Question,
+        ...display.Actions, display.Verify].filter(Boolean);
+      lines.forEach((s, i) => out.push(new Paragraph({
+        children: [txt(capText(s), { bold: i === 0 || s === display.Question })],
+        keepNext: i < lines.length - 1, keepLines: true, spacing: { after: 80 }
+      })));
+      out.push(emptyPara());
+      continue;
+    }
     const runs = [txt(capText(pkg.Action), { bold: true })];
     out.push(para(runs, { after: 40 }));
     if (pkg.Steps && String(pkg.Steps).trim() !== '') {
@@ -403,7 +443,7 @@ for (const ph of phases) {
   children.push(heading(PHASE_TITLES[phNum] || ('Phase ' + phNum)));
 
   if (pkgs.length === 0) {
-    children.push(para('Nothing found -- this area is already optimized.'));
+    children.push(para(reviewed ? 'The audit identified no Phase ' + phNum + ' savings packages in this run.' : 'Nothing found -- this area is already optimized.'));
     continue;
   }
 
@@ -413,19 +453,19 @@ for (const ph of phases) {
   const phUsr = pkgs.reduce((a, p) => a + (isTenantPkg(p) ? 0 : num(p.UserCount)), 0);
   children.push(para([
     txt('Phase subtotal: ', { bold: true }),
-    txt(fmtEur(phSav) + '/yr recoverable', { bold: true, color: PURPLE }),
+    txt(fmtEur(phSav) + (reviewed ? '/yr potential savings' : '/yr recoverable'), { bold: true, color: PURPLE }),
     txt(' -- ' + phUsr + ' user(s) in scope')
   ], { after: 200 }));
 
   children.push(dataTable(
-    ['Action', 'Users', 'Recoverable EUR/yr', 'Deadline'],
+    reviewed ? ['Action', 'Scope', 'Potential annual savings', 'Deadline'] : ['Action', 'Users', 'Recoverable EUR/yr', 'Deadline'],
     pkgs.map(p => [
-      p.Action,
-      num(p.UserCount),
+      packageDisplay(p)?.Title || p.Action,
+      scope(p),
       fmtEur(p.SavingsEUR),
       p.DeadlineDate ? String(p.DeadlineDate) : '--'
     ]),
-    [4200, 900, 2400, 1860]
+    reviewed ? [3550, 1800, 2150, 1860] : [4200, 900, 2400, 1860]
   ));
 
   children.push(emptyPara());
@@ -506,7 +546,14 @@ if (num(targetLicense.AssessedCount) > 0) {
     // "0 candidate base-license change(s) ... worth EUR 0/yr".
     tlRuns.push(txt(', no candidate base-license change was identified. ' + tlRest));
   }
-  children.push(para(tlRuns, { after: 160 }));
+  if (reviewed && tlMovers > 0) {
+    const overlap = tlC > 0 ? ', including ' + fmtEur(tlC) + ' already in the plan. Do not add the two figures.' : '.';
+    const count = tlMovers + ' of ' + tlAssessed + ' accounts assessed for a base license';
+    children.push(para(count + (tlMovers === 1 ? ' has' : ' have') + ' a possible change. The annual estimate is '
+      + fmtEur(tlOpp) + overlap + ' ' + tlRest, { after: 160 }));
+  } else {
+    children.push(para(tlRuns, { after: 160 }));
+  }
 
   // Section 3.4 locked disclaimer -- rendered straight from the payload
   // (single source of truth = TargetLicense.Disclaimer, PS $script:TargetLicenseDisclaimer).
@@ -525,13 +572,14 @@ if (num(targetLicense.AssessedCount) > 0) {
 if (complianceLane.length > 0) {
   children.push(pageBreak());
   children.push(heading('Compliance'));
-  children.push(para('The packages below address licensing compliance gaps identified in the assessment. They carry an estimated annual cost rather than a saving -- de-risk, not savings; alternatively, affected users or mailboxes can be excluded from the relevant policies to avoid this cost. These amounts are never mixed into the recoverable-spend totals.'));
+  children.push(para(reviewed ? 'Ask the policy owners to confirm the required protection before considering any change in scope. Estimated coverage costs stay separate from savings.'
+    : 'The packages below address licensing compliance gaps identified in the assessment. They carry an estimated annual cost rather than a saving -- de-risk, not savings; alternatively, affected users or mailboxes can be excluded from the relevant policies to avoid this cost. These amounts are never mixed into the recoverable-spend totals.'));
 
   children.push(dataTable(
-    ['Action', 'Users', 'Compliance EUR/yr'],
+    ['Action', reviewed ? 'Scope' : 'Users', 'Compliance EUR/yr'],
     complianceLane.map(p => [
-      p.Action,
-      num(p.UserCount),
+      packageDisplay(p)?.Title || p.Action,
+      scope(p),
       fmtEur(p.ComplianceCostEUR)
     ]),
     [5600, 1200, 2560]
@@ -605,14 +653,16 @@ for (const a of assumptions) {
 children.push(emptyPara());
 children.push(heading('Methodology note', HeadingLevel.HEADING_2));
 children.push(para([
-  txt('Recoverable-spend and compliance figures in this proposal derive from the License Optimization Assessment at the audit point in time; usage patterns may have changed since. Every work package is presented for review and prioritization -- the appropriate decision for each user remains with your organization. Remediation effort and pricing are scoped separately.', { italics: true })
+  txt(reviewed ? 'The estimates reflect usage at the audit date. Recheck current needs before approving a package. EASI will scope the work and quote its fees separately.'
+    : 'Recoverable-spend and compliance figures in this proposal derive from the License Optimization Assessment at the audit point in time; usage patterns may have changed since. Every work package is presented for review and prioritization -- the appropriate decision for each user remains with your organization. Remediation effort and pricing are scoped separately.', { italics: true })
 ]));
 
 // ── PROPOSED NEXT STEP (closing page) ───────────────────────────────────────
 children.push(pageBreak());
 children.push(heading('Proposed next step'));
 children.push(para([
-  txt('We propose a phased remediation engagement, starting with the Phase 1 actions -- these require no end-user interaction. Phase 2 follows once the verification round with the affected users has been completed, and the Phase 3 changes can be planned alongside your broader roadmap.')
+  txt(reviewed ? 'Choose the packages to review and name an owner for each. Start with the Phase 1 checks where applicable. Confirm each Phase 2 change with the affected user or owner. Schedule Phase 3 work with the teams responsible.'
+    : 'We propose a phased remediation engagement, starting with the Phase 1 actions -- these require no end-user interaction. Phase 2 follows once the verification round with the affected users has been completed, and the Phase 3 changes can be planned alongside your broader roadmap.')
 ], { after: 200 }));
 children.push(para([
   txt('EASI will provide a quotation for the selected phases, scoped and discussed with you separately. The final commercial proposal will reflect the agreed scope and your contractual pricing.')
