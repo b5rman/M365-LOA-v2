@@ -115,7 +115,7 @@ BeforeAll {
     # The seat of one removal or right-size card: the same account as New-TpSeat builds, with the fields that make that card speak.
     function script:New-TpShape {
         param([string]$Shape, [string[]]$Skus, [string]$Log = 'zero', [hashtable]$Off = @{})
-        $seat = New-TpSeat -Skus $Skus -Log $Log -Off $Off -Quiet:($Shape -in 'disabled', 'idle', 'idleFlat', 'sync', 'never', 'dormant', 'dormantAdmin', 'dormantAdminBot', 'room', 'idleCloudPc', 'idleArchive', 'idleNoApps', 'idleCpcNoApps', 'neverBot', 'neverAdminBot', 'neverReceives', 'dormantBot', 'dormantReceives', 'neverArchive', 'neverBig', 'dormantArchive', 'dormantBig', 'disabledArchive', 'disabledNoSize')
+        $seat = New-TpSeat -Skus $Skus -Log $Log -Off $Off -Quiet:($Shape -in 'disabled', 'idle', 'idleFlat', 'sync', 'never', 'dormant', 'dormantAdmin', 'dormantAdminBot', 'room', 'idleCloudPc', 'idleArchive', 'idleNoApps', 'idleCpcNoApps', 'neverBot', 'neverAdminBot', 'neverReceives', 'dormantBot', 'dormantReceives', 'neverMail', 'dormantMail', 'neverArchive', 'neverBig', 'dormantArchive', 'dormantBig', 'disabledArchive', 'disabledNoSize')
         $c = $seat.Ctx
         $noUnattended = { $c.LastNonInteractiveSignIn = ''; $c.DaysSinceNonInteractive = ''; $c.HasRecentNonInteractive = $false }
         $bot = { $c.LastNonInteractiveSignIn = [DateTime]::UtcNow.AddDays(-3).ToString('yyyy-MM-dd'); $c.DaysSinceNonInteractive = 3; $c.HasRecentNonInteractive = $true; $c.NiSignatureVerdict = 'Automation'; $c.NiEvidence = ' The log shows steady unattended traffic.' }
@@ -137,6 +137,8 @@ BeforeAll {
             'neverReceives'  { $c.LastSignIn = ''; $c.DaysSinceSignIn = ''; & $noUnattended; & $receives }
             'dormantBot'     { $c.IsDormant = $true; $c.DaysSinceSignIn = 200; & $bot }
             'dormantReceives' { $c.IsDormant = $true; $c.DaysSinceSignIn = 200; & $noUnattended; & $receives }
+            'neverMail'      { $c.LastSignIn = ''; $c.DaysSinceSignIn = ''; & $noUnattended; & $receives; $c.EmailReceive = 400; $c.EmailTotal = 400; $c.MailboxSizeMB = 1500 }
+            'dormantMail'    { $c.IsDormant = $true; $c.DaysSinceSignIn = 200; & $noUnattended; & $receives; $c.EmailReceive = 400; $c.EmailTotal = 400; $c.MailboxSizeMB = 1500 }
             'neverArchive'   { $c.LastSignIn = ''; $c.DaysSinceSignIn = ''; & $noUnattended; & $receives; $c.EmailReceive = 400; $c.EmailTotal = 400; $c.MailboxSizeMB = 1500; $c.HasArchiveMailbox = $true; $c.ArchiveStatus = 'Active' }
             'neverBig'       { $c.LastSignIn = ''; $c.DaysSinceSignIn = ''; & $noUnattended; & $receives; $c.EmailReceive = 400; $c.EmailTotal = 400; $c.MailboxSizeMB = 60000 }
             'dormantArchive' { $c.IsDormant = $true; $c.DaysSinceSignIn = 200; & $noUnattended; & $receives; $c.EmailReceive = 400; $c.EmailTotal = 400; $c.MailboxSizeMB = 1500; $c.HasArchiveMailbox = $true; $c.ArchiveStatus = 'Active' }
@@ -750,7 +752,7 @@ Describe 'Every card that removes or replaces a suite, per call log (finding 32,
         $rec.Text | Should -Not -Match '(?i)savings:|candidate for removal|consider removing|reassigning the license|remove the license entirely|may be worth considering|would free|comparison only|considering license removal|consider Exchange Online Plan 2|/mo\)'
         $rec.Text | Should -Not -Match ([regex]::Escape($script:tpSentence))
         foreach ($key in 'ArchiveCapacityBasis', 'RequiredArchiveSkus') { $rec.Metadata.ContainsKey($key) | Should -BeFalse -Because 'it describes a target that is not proposed' }
-        if ($Shape -eq 'idleArchive') { $rec.Text | Should -Match 'is also not viable as it stands: an active archive mailbox is provisioned' }
+        if ($Shape -eq 'idleArchive') { $rec.Text | Should -Match 'service of this account first\. The move is also not viable as it stands: an active archive mailbox is provisioned' }
         if ($Shape -like '*NoApps') { $rec.Text | Should -Match 'app usage could not be measured this run'; $rec.Text | Should -Not -Match 'No M365 workload activity detected' }
     }
 
@@ -861,14 +863,15 @@ Describe 'Every card that removes or replaces a suite, per call log (finding 32,
     }
 
     It 'a card of <Card> carries one telephone note, whatever its arm books: <Shape>, <Name>, log <Log>' -ForEach @(
-        foreach ($case in @(@{ Card = '030'; Shape = 'never' }, @{ Card = '030'; Shape = 'neverBot' }, @{ Card = '030'; Shape = 'neverAdminBot' }, @{ Card = '030'; Shape = 'neverReceives' }
-            @{ Card = '040'; Shape = 'dormant' }, @{ Card = '040'; Shape = 'dormantBot' }, @{ Card = '040'; Shape = 'dormantAdmin' }, @{ Card = '040'; Shape = 'dormantAdminBot' }, @{ Card = '040'; Shape = 'dormantReceives' })) {
+        foreach ($case in @(@{ Card = '030'; Shape = 'never' }, @{ Card = '030'; Shape = 'neverBot' }, @{ Card = '030'; Shape = 'neverAdminBot' }, @{ Card = '030'; Shape = 'neverReceives' }, @{ Card = '030'; Shape = 'neverMail' }
+            @{ Card = '040'; Shape = 'dormant' }, @{ Card = '040'; Shape = 'dormantBot' }, @{ Card = '040'; Shape = 'dormantAdmin' }, @{ Card = '040'; Shape = 'dormantAdminBot' }, @{ Card = '040'; Shape = 'dormantReceives' }, @{ Card = '040'; Shape = 'dormantMail' })) {
             foreach ($stack in @(@{ Name = 'E5'; Skus = @('SPE_E5') }, @{ Name = 'E3 + Teams Phone'; Skus = @('SPE_E3', 'MCOEV') }, @{ Name = 'resource account license'; Skus = @('SPE_E3', 'PHONESYSTEM_VIRTUALUSER') })) { $case + $stack + @{ Log = 'none' } }
         }
     ) {
         $run = Invoke-TpChain -Seat (New-TpShape -Shape $Shape -Skus $Skus -Log $Log)
         $cards = @($run.Recs | Where-Object { $_.Tag -in 'NEVER_SIGNED_IN', 'DORMANT', 'DORMANT_ADMIN', 'AUTOMATION_ACCOUNT', 'SHARED_MBX_CANDIDATE' })
         $cards.Count | Should -BeGreaterThan 0
+        if ($Shape -like '*Mail') { @($cards.Tag) | Should -Contain 'SHARED_MBX_CANDIDATE' }
         foreach ($card in $cards) {
             $card.Savings | Should -Be 0
             $card.Metadata['RemediationIneligible'] | Should -BeTrue
@@ -898,6 +901,7 @@ Describe 'Every card that removes or replaces a suite, per call log (finding 32,
             $card[0].Savings | Should -Be 0
             $card[0].Text | Should -Match $Fact
             if (-not $open) { $card[0].Text | Should -Match $Advice; continue }
+            if ($Shape -like '*NoSize') { $card[0].Text | Should -Match 'The mailbox has an active in-place archive\.' }
             $card[0].Text | Should -Not -Match "$Advice|/mo|/yr|Exchange Online Plan|add-on is still needed"
             [regex]::Matches($card[0].Text, 'Verify the telephone service of this account first\.').Count | Should -Be 1
             $card[0].Metadata['RemediationIneligible'] | Should -BeTrue

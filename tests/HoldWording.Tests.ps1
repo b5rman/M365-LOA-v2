@@ -423,7 +423,8 @@ Describe 'Account cards say what the evidence shows, and move no figure' {
         @{ Marker = 'exclusion';  Target = 'a target that supports any hold that applies and carries the Cloud PC prerequisites' }
         @{ Marker = 'none';       Target = 'a target that carries the Cloud PC prerequisites' }
     ) {
-        $seat = New-HwSeat $Marker -Skus 'SPE_E5', 'Windows_365_S_2vCPU_4GB_64GB' -Set @{ DaysSinceSignIn = 5; HasAnyActivity = $false }
+        # Microsoft 365 E3: an E5 includes Phone System, and its card waits on the telephone service first (audit finding 32).
+        $seat = New-HwSeat $Marker -Skus 'SPE_E3', 'Windows_365_S_2vCPU_4GB_64GB' -Set @{ DaysSinceSignIn = 5; HasAnyActivity = $false }
         $card = Get-HwCard (Get-HwCards '050-NoActivity' $seat) 'NO_ACTIVITY'
         $card.Text | Should -Match ([regex]::Escape("or $Target, would open a downgrade path."))
         $card.Savings | Should -Be 0

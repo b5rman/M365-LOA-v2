@@ -7676,7 +7676,7 @@ Describe 'Scenario evaluation -- 050-NoActivity extended' {
         It 'Blocks the E1 downgrade when the mailbox is on litigation hold' {
             $ctx = New-E1DowngradeCtx
             $ctx.IsLitigationHold = $true
-            $tenant = New-TestTenantContext
+            $tenant = Disable-TestPhonePlan (New-TestTenantContext)
             $results = Invoke-Scenarios -Scenarios @($script:scenario050) -Context $ctx -TenantContext $tenant
             $rec = $results | Where-Object { $_.Tag -eq 'NO_ACTIVITY' }
             $rec | Should -Not -BeNullOrEmpty
@@ -25672,7 +25672,7 @@ Describe 'Scenario evaluation -- 026-NonHumanAddon (interactive add-ons on non-h
         $ctx = New-BaseUserContext
         $ctx.IsRoomOrEquipment = $true; $ctx.MailboxType = 'RoomMailbox'
         $ctx.SkuList = @('SPE_E5', 'Microsoft_365_Copilot')
-        $results = Invoke-Scenarios -Scenarios @((New-StubScenario 'NON_HUMAN_PREMIUM'), $script:s026) -Context $ctx -TenantContext $script:nhaTenant
+        $results = Invoke-Scenarios -Scenarios @((New-StubScenario 'NON_HUMAN_PREMIUM'), $script:s026) -Context $ctx -TenantContext (Disable-TestPhonePlan $script:nhaTenant)
         ($results | Where-Object { $_.Tag -eq 'NON_HUMAN_ADDON' }) | Should -BeNullOrEmpty
     }
 
@@ -28814,7 +28814,7 @@ Describe 'Task D2 -- full-cost-removal deference sweep + 245 PSTN evidence gate'
 
         It 'Defers when a full-cost DORMANT_ADMIN removal already claimed the account' {
             $f = New-D2Defender230Fixture
-            $supp = Invoke-Scenarios -Scenarios @((New-StubScenario 'DORMANT_ADMIN'), $script:d2s230) -Context $f.Ctx -TenantContext $f.Tenant
+            $supp = Invoke-Scenarios -Scenarios @((New-StubScenario 'DORMANT_ADMIN'), $script:d2s230) -Context $f.Ctx -TenantContext (Disable-TestPhonePlan $f.Tenant)
             ($supp | Where-Object { $_.Tag -eq 'DEFENDER_OVERLAP' }) | Should -BeNullOrEmpty
         }
 
@@ -32924,12 +32924,12 @@ Describe 'Same-seat fix -- 105-TeamsPhone TEAMS_PHONE_RIGHTSIZE defers to 020-Sh
             $tp.Count | Should -Be 1; $tp[0].Savings | Should -BeGreaterThan 0
         }
 
-        It 'Defers when a booked SHARED_MAILBOX claim sits on the seat (stub: 020 itself now holds a Teams Phone licence, finding 32)' {
+        It 'Defers when a booked SHARED_MAILBOX claim sits on the seat (handed over directly: the engine holds such a claim beside a Teams Phone licence, finding 32)' {
             $ctx = New-Ssf105Ctx
             $ctx.MdoCoverageNonBuiltIn = $true; $ctx.MdoSharedDomainOk = $true
-            $results = Invoke-Scenarios -Scenarios @((New-B3wTagStub -Tag 'SHARED_MAILBOX' -Savings 100), $script:ssf105) -Context $ctx -TenantContext $script:ssfTenant105
-            $sm = $results | Where-Object { $_.Tag -eq 'SHARED_MAILBOX' }
+            $sm = & (New-B3wTagStub -Tag 'SHARED_MAILBOX' -Savings 100).Evaluate $ctx @{} $script:ssfTenant105
             $sm | Should -Not -BeNullOrEmpty; $sm.Savings | Should -BeGreaterThan 0
+            $results = & $script:ssf105.Evaluate $ctx @{ 'SHARED_MAILBOX' = @($sm) } $script:ssfTenant105
             @($results | Where-Object { $_.Tag -eq 'TEAMS_PHONE_RIGHTSIZE' }).Count | Should -Be 0
         }
     }
@@ -32945,11 +32945,11 @@ Describe 'Same-seat fix -- 105-TeamsPhone TEAMS_PHONE_RIGHTSIZE defers to 020-Sh
             $tp.Count | Should -Be 1; $tp[0].Savings | Should -BeGreaterThan 0
         }
 
-        It 'Defers when a booked NON_HUMAN_PREMIUM claim sits on the seat (stub: 025 itself now holds a Teams Phone licence, finding 32)' {
+        It 'Defers when a booked NON_HUMAN_PREMIUM claim sits on the seat (handed over directly: the engine holds such a claim beside a Teams Phone licence, finding 32)' {
             $ctx = New-Ssf105Ctx
-            $results = Invoke-Scenarios -Scenarios @((New-B3wTagStub -Tag 'NON_HUMAN_PREMIUM' -Savings 100), $script:ssf105) -Context $ctx -TenantContext $script:ssfTenant105
-            $nh = $results | Where-Object { $_.Tag -eq 'NON_HUMAN_PREMIUM' }
+            $nh = & (New-B3wTagStub -Tag 'NON_HUMAN_PREMIUM' -Savings 100).Evaluate $ctx @{} $script:ssfTenant105
             $nh | Should -Not -BeNullOrEmpty; $nh.Savings | Should -BeGreaterThan 0
+            $results = & $script:ssf105.Evaluate $ctx @{ 'NON_HUMAN_PREMIUM' = @($nh) } $script:ssfTenant105
             @($results | Where-Object { $_.Tag -eq 'TEAMS_PHONE_RIGHTSIZE' }).Count | Should -Be 0
         }
     }
@@ -40386,8 +40386,10 @@ Describe 'Batch B wave 1 -- same-seat shared-mailbox stackers' {
 
         It 'Suppresses on a savings-bearing SHARED_MAILBOX or NON_HUMAN_PREMIUM claim' {
             foreach ($t in @('SHARED_MAILBOX', 'NON_HUMAN_PREMIUM')) {
-                $r = @(Invoke-Scenarios -Scenarios @((New-BwClaim $t), $script:bwS106) `
-                            -Context (New-BwIntlCtx) -TenantContext $script:bwT106 |
+                # Handed over directly: beside recorded calls the engine holds a whole-account claim on a calling plan (finding 32).
+                $claim = & (New-BwClaim $t).Evaluate (New-BwIntlCtx) @{} $script:bwT106
+                $claim.Savings | Should -BeGreaterThan 0
+                $r = @(& $script:bwS106.Evaluate (New-BwIntlCtx) @{ $t = @($claim) } $script:bwT106 |
                        Where-Object { $_.Tag -eq 'PSTN_RIGHTSIZE' })
                 $r.Count | Should -Be 0 -Because "$t already priced the whole account this plan sits on"
             }
@@ -40494,7 +40496,7 @@ Describe 'Batch B wave 1 -- same-seat shared-mailbox stackers' {
 
         It 'Suppresses when a savings-bearing SHARED_MAILBOX already claimed the whole account' {
             $r = @(Invoke-Scenarios -Scenarios @((New-BwClaim 'SHARED_MAILBOX'), $script:bwS250) `
-                        -Context (New-BwAcCtx) -TenantContext $script:bwTenant |
+                        -Context (New-BwAcCtx) -TenantContext (Disable-TestPhonePlan $script:bwTenant) |
                    Where-Object { $_.Tag -eq 'AUDIO_CONF_SHELFWARE' })
             $r.Count | Should -Be 0
         }

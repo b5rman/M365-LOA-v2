@@ -140,8 +140,11 @@
             $rec.Text       = "Shared mailbox size unknown (usage report missing). Review whether the mailbox is under 50 GB and not on hold before removing the license.$blockerNote020"
             $rec.Confidence = 'Review'
             $rec.Tier       = 2
-            # Audit finding 32: while the telephone service is open the card states the unread size and no condition for a removal.
-            if ($dlpGate020.Phone.Blocked) { Set-LoaRemovalHold -Rec $rec -Gate $dlpGate020 -RemovedSkus @($ctx.SkuList) -Lead 'Shared mailbox size unknown (usage report missing).' }
+            # Audit finding 32: while the telephone service is open the card states what is known and no condition for a removal.
+            if ($dlpGate020.Phone.Blocked) {
+                $sizeKeep020 = "$(if ($ctx.ArchiveStatus -eq 'Active') { ' The mailbox has an active in-place archive.' })$(if ($ctx.MdoCoverageNonBuiltIn -and $ctx.MdoSharedDomainOk) { ' A Defender for Office 365 policy covers the mailbox.' })"
+                Set-LoaRemovalHold -Rec $rec -Gate $dlpGate020 -RemovedSkus @($ctx.SkuList) -Lead 'Shared mailbox size unknown (usage report missing).' -Keep $sizeKeep020
+            }
             $results.Add($rec)
             return $results.ToArray()
         }
