@@ -138,6 +138,7 @@
                 # -- this saving beside 125's route over the whole stack. The room/equipment card below books nothing and
                 # stamps nothing: a card at 0 claims no licence -- nor does this card when 085's consolidation is the better route above.
                 if ($rec.Savings -gt 0) { $rec.Metadata = @{ FlaggedSkus = [string[]]@('MCOEV') } }
+                if ($tenant -and $tenant['IncludeAssessmentText'] -and $siBooked105 -gt 0) { $rec.Metadata.Presentation = @{ Swap=$phoneAnnual; Consolidation=$siBooked105; SwapPreferred=($increment105 -gt 0) } }
                 $results.Add($rec)
             }
         }
@@ -331,6 +332,7 @@
                     }
                 }
                 $rec.Text = "$tpPreamble$tpRouteNote$dormancyNote"
+                if ($tenant -and $tenant['IncludeAssessmentText']) { $rec.Metadata.Presentation = @{ Live=$tpLiveRoute; Direct=$tpDrCount; Calls=$tpCpCount; Measured=$tpRouteAuthoritative; ZeroMinute=$zeroMinutePlanHeld; Days=$(if ($tpPstnAvailable) { $tpWindow }) } }
                 $rec.Savings = 0; $rec.Confidence = 'Review'; $rec.Tier = 2
                 $results.Add($rec)
             }

@@ -390,6 +390,7 @@
                 # verdict cannot explain away (see Test-HasHumanTeamsSignal).
                 $rec = [Recommendation]::new()
                 $rec.Tag       = 'AUTOMATION_ACCOUNT'
+                if ($tenant -and $tenant['IncludeAssessmentText']) { $rec.Metadata.Presentation = @{ VerifyHold=$hold.Demote } }
                 $rec.Category  = 'Automation Account'
                 $rec.Priority  = 38
                 if ($ctx.IsAdmin) {
@@ -559,6 +560,7 @@
             # written last); an admin's is Tier 2 at Savings 0 (DORMANT_ADMIN carries the admin's money) and quotes no figure.
             $baseRec.Savings    = if ($ctx.IsAdmin) { [decimal]0 } else { $ctx.AnnualCost }
             $baseRec.Confidence = if ($hold.Demote) { 'Review' } else { 'High' }
+            if ($tenant -and $tenant['IncludeAssessmentText']) { $baseRec.Metadata.Presentation = @{ VerifyHold=$hold.Demote } }
             # Tier is admin-aware (D5 checkpoint, 2026-07-21): an admin's base DORMANT card
             # deliberately books NO savings -- the admin's money path is the DORMANT_ADMIN
             # sub-tag, not this base card (Task C4, 2026-07-25, later removed the base card's
@@ -680,6 +682,7 @@
 
             $rec2 = [Recommendation]::new()
             $rec2.Tag       = 'AUTOMATION_ACCOUNT'
+            if ($tenant -and $tenant['IncludeAssessmentText']) { $rec2.Metadata.Presentation = @{ VerifyHold=$hold.Demote } }
             $rec2.Category  = 'Automation Account'
             $rec2.Priority  = 38
             if ($ctx.IsAdmin) {
@@ -734,6 +737,7 @@
             $patternSignal = if ($ctx.AdminRoles -match 'Directory Synchronization Accounts') { "Directory Synchronization Accounts role" } else { "service account UPN pattern" }
             $rec2 = [Recommendation]::new()
             $rec2.Tag        = 'AUTOMATION_ACCOUNT'
+            if ($tenant -and $tenant['IncludeAssessmentText']) { $rec2.Metadata.Presentation = @{ VerifyHold=$hold.Demote } }
             $rec2.Category   = 'Automation Account'
             $rec2.Text       = "$patternSignal detected. No interactive sign-in for $daysSinceSignIn days. Review the account's purpose and consider whether converting to a dedicated Workload Identity is appropriate.$workloadHistoryNote$unassessedClause040$($hold.Suffix)$dataBackupNote"
             $rec2.Savings    = $ctx.AnnualCost
@@ -797,6 +801,7 @@
             $rec2.Category   = 'Dormant Admin Review'
             $rec2.Savings    = $ctx.AnnualCost
             $rec2.Confidence = if ($hold.Demote) { 'Review' } else { 'High' }
+            if ($tenant -and $tenant['IncludeAssessmentText']) { $rec2.Metadata.Presentation = @{ VerifyHold=$hold.Demote } }
             $rec2.Tier       = 1
             $rec2.Priority   = 39
             # Tier-1 stamping convention -- whole AnnualCost, so the whole PAID stack. This
@@ -1023,6 +1028,7 @@
                 # money sentence, so the clause qualifies both and comes before the OneDrive callout. KEEP BYTE-TWINNED with 030.
                 $rec2.Text = "Distribution-shape mailbox -- 0 sent / $([int]$ctx.EmailReceive) received in ${rpDays}d, $mbDisplay retained, no sign-in for ${daysSinceSignIn}d -- currently in MDO policy scope. ${mailFlowRecency040}Two paths worth considering. Path A: converting to a shared mailbox while keeping a standalone Defender for O365 P1 add-on ($([char]0x20AC)$($mdoP1Annual.ToString('N2', [cultureinfo]::InvariantCulture))/yr) so the MDO policy remains enforceable -- $pathANet. Path B: excluding this mailbox from MDO policy scope and removing the license -- $pathBNet.$unassessedClause040$odConversionNote"
                 $rec2.Savings    = $netSavings
+                if ($tenant -and $tenant['IncludeAssessmentText']) { $rec2.Metadata.Presentation = @{ Alternative=$ctx.AnnualCost } }
                 $rec2.Confidence = 'High'
                 # Tier 2, NOT 1 (2026-07-16 fix): this branch books a NETTED figure -- at
                 # Tier 1, OutputWriter's D5 rule would fall back to full AnnualCost whenever

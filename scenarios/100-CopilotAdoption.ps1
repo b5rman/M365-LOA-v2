@@ -377,6 +377,7 @@
                     if (-not $deferMoneyToRemoval) {
                         $rec = [Recommendation]::new()
                         $rec.Tag = 'COPILOT_RECLAIM'; $rec.Category = 'Copilot Reclaim'
+                        if ($tenant -and $tenant['IncludeAssessmentText']) { $rec.Metadata.Presentation = @{ Measured=$copilotMeasured; Onboarding=$onboardingWatch } }
                         if ($onboardingWatch) {
                             # BF-012: the finding stays VISIBLE (the add-on and its cost are
                             # still named, so the at-risk spend is not lost from the
@@ -453,6 +454,7 @@
 
                     $rec = [Recommendation]::new()
                     $rec.Tag = 'COPILOT_WATCHLIST'; $rec.Category = 'Copilot At Risk'
+                    if ($tenant -and $tenant['IncludeAssessmentText']) { $rec.Metadata.Presentation = @{ Measured=$copilotMeasured; AuditUse=($copilotUse100.State -eq 'Positive'); AnnualCost=$(if ($copilotPriced) { $copilotAnnual }) } }
                     # RC2 (finding #34): mirrors the RECLAIM branch's own $copilotMeasured
                     # check above -- when the Copilot report failed to download, "no Copilot
                     # activity" is unmeasured, not confirmed, so a genuinely active

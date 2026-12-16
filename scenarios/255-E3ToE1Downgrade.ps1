@@ -527,6 +527,7 @@
             # The hedged $cpcSupplyVerb and the conditional $cpcPrereqList are untouched --
             # both carry the RC2 fail-closed contract this card's comments above record.
             $rec.Text = "Holds $e3Name ($([char]0x20AC)$($e3Price.ToString('N2', [cultureinfo]::InvariantCulture))/mo) but uses only web/mobile apps (no desktop). This account also holds $cpcProductName255, and $e3Name $cpcSupplyVerb its $cpcPrereqList. $e1Name does not include them, so acting on this downgrade would break the Cloud PC assignment.$cpcUnknownNote Review whether the Cloud PC is still required, or whether its prerequisites would be sourced separately. ${staleXref255}${e5Xref255}"
+            if ($tenant -and $tenant['IncludeAssessmentText']) { $rec.Metadata.Presentation = @{ CloudPcBlocked=$true } }
             if ($dlpBlocked255) { $rec.Text = $rec.Text.TrimEnd() }
             else { $rec.Text += "If the Cloud PC dependency is ruled out, the downgrade would free up to approximately $([char]0x20AC)$($annualSave.ToString('N2', [cultureinfo]::InvariantCulture))/yr (before any compliance add-on netting)." }
             $rec.Text += "$actNote255$($dlpGate255.Note)"
@@ -1010,6 +1011,7 @@
         # $netAnnualSave is first set. The Cloud PC block card returns earlier with Savings 0
         # and is likewise unstamped.
         if ($rec.Savings -gt 0) { $rec.Metadata.FlaggedSkus = [string[]]@($userE3) }
+        if ($tenant -and $tenant['IncludeAssessmentText']) { $rec.Metadata.Presentation = @{ Target=$e1Name; Comparison=$(if ($rec.Savings -eq 0 -and -not $mamNoFigure255 -and -not $held255 -and -not $bookedPath255) { $netAnnualSave }) } }
         # Finding 27: a storage-blocked card is an advisory no remediation package acts on (R1), and names the suite it priced so 256 stands down on that suite.
         if ($odBlocked255) { $rec.Metadata['RemediationIneligible'] = $true; $rec.Metadata['OneDriveFitBlockedSku'] = [string]$userE3 }
         # The DLP right: the same advisory shape. 256 stands down on the named suite, and 271 drops its generic closing.

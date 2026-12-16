@@ -548,6 +548,7 @@
             $rec.Text = "No interactive sign-in on record, but the non-interactive sign-in log shows active unattended use.$($ctx.NiEvidence)$patternNote Review the account's purpose and consider converting to a dedicated Workload Identity (no user license needed).$rcvNote$teamsClientCaveat030$unassessedClause030$($hold030Verdict.Suffix)$dataBackupNote"
             $rec.Savings    = $ctx.AnnualCost
             $rec.Confidence = if ($hold030Verdict.Demote) { 'Review' } elseif ($isServiceAccountByPattern) { 'High' } else { 'Medium' }
+            if ($tenant -and $tenant['IncludeAssessmentText']) { $rec.Metadata.Presentation = @{ VerifyHold=$hold030Verdict.Demote } }
             $rec.Tier       = 1
             # Tier-1 stamping convention (tracker 2026-09-01-tier1-supersede-vs-partial-claim,
             # written down at OutputWriter's Tier-1 override): Savings is the whole AnnualCost,
@@ -591,6 +592,7 @@
             $rec.Text = "Possible automation account -- $patternSignal detected. No interactive sign-in on record. Review the account's purpose and consider converting to a dedicated Workload Identity (no user license needed).$unassessedClause030$($hold030Pattern.Suffix)$dataBackupNote"
             $rec.Savings    = $ctx.AnnualCost
             $rec.Confidence = if ($hold030Pattern.Demote) { 'Review' } else { 'Medium' }
+            if ($tenant -and $tenant['IncludeAssessmentText']) { $rec.Metadata.Presentation = @{ VerifyHold=$hold030Pattern.Demote } }
             $rec.Tier       = 1
             # Tier-1 stamping convention -- whole AnnualCost, so the whole PAID stack.
             if ($rec.Savings -gt 0) { $rec.Metadata['FlaggedSkus'] = [string[]](Get-PaidSkuStack -Ctx $ctx -Tenant $tenant) }
@@ -875,6 +877,7 @@
                     # money sentence, so the clause qualifies both and comes before the caveat and the OneDrive callout.
                     $rec.Text = "Distribution-shape mailbox -- 0 sent / $([int]$ctx.EmailReceive) received in ${rpd}d, $mbDisplay retained, and no interactive sign-in on record -- currently in MDO policy scope. ${mailFlowRecency030}Two paths worth considering. Path A: converting to a shared mailbox while keeping a standalone Defender for O365 P1 add-on ($([char]0x20AC)$($mdoP1Annual.ToString('N2', [cultureinfo]::InvariantCulture))/yr) so the MDO policy remains enforceable -- $pathANet. Path B: excluding this mailbox from MDO policy scope and removing the license -- $pathBNet.$unassessedClause030$teamsClientCaveat030$odConversionNote030"
                     $rec.Savings    = $netSavings
+                    if ($tenant -and $tenant['IncludeAssessmentText']) { $rec.Metadata.Presentation = @{ Alternative=$ctx.AnnualCost } }
                     $rec.Confidence = 'High'
                     # Tier 2: NETTED figure -- at Tier 1, OutputWriter's D5 rule would fall
                     # back to full AnnualCost whenever the netted figure clamps to exactly 0
@@ -1140,6 +1143,7 @@
                 $rec.Savings = 0
             }
             $rec.Confidence = if ($hold030.Demote) { 'Review' } else { $_signInConfidence }
+            if ($tenant -and $tenant['IncludeAssessmentText']) { $rec.Metadata.Presentation = @{ VerifyHold=$hold030.Demote } }
             $rec.Tier       = 1
             # Tier-1 stamping convention -- whole AnnualCost, so the whole PAID stack. Only
             # the priced leg above books, and the `-gt 0` gate is what keeps the zero-cost leg

@@ -741,6 +741,7 @@
                         $rec.Text += " Office is activated on $winActTotal Windows/Mac devices; confirm this account's desktop Office needs before changing licences."
                     }
                     $rec.Savings = [decimal]$selected080.AnnualSaving; $rec.Confidence = 'Medium'; $rec.Tier = 2
+                    if ($tenant -and $tenant['IncludeAssessmentText']) { $rec.Metadata.Presentation = @{ Target=$targetName080; Monthly=$targetPrice080; Basis=$selected080.CapacityBasis } }
                     if (-not ($exoDataVerified080 -or $holdAnswered080)) {
                         $rec.Text += " If no hold or retention policy applies, the price difference would be $([char]0x20AC)$($monthlySaving080.ToString('N2', [cultureinfo]::InvariantCulture))/mo ($([char]0x20AC)$($selected080.AnnualSaving.ToString('N2', [cultureinfo]::InvariantCulture))/yr). Hold status could not be verified this run (Exchange Online mailbox data is not available for this account) -- confirm no hold or retention policy applies before downgrading."
                         $rec.Savings = [decimal]0; $rec.Confidence = 'Review'
@@ -1298,6 +1299,7 @@
         $rec.Tag = 'FRONTLINE'; $rec.Category = 'Frontline Right-Sizing'
         # Code-review follow-up (cubic, PR #142): see FRONTLINE_RESCUE's identical note above.
         $rec.Metadata.FlaggedSkus = [string[]]@($userPremiumSku)
+        if ($tenant -and $tenant['IncludeAssessmentText']) { $rec.Metadata.Presentation = @{ Target=$targetName } }
         if ($winActTotal -gt 0) {
             # A co-held standalone Apps SKU (issue #45) means this downgrade would NOT
             # deactivate Office -- drop the unconditional claim in that case; the notes

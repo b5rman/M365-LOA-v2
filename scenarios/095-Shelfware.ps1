@@ -291,6 +291,7 @@
                 }
                 # Single-claimant metadata (095 convention): name the claimed SKU.
                 $rec.Metadata = @{ FlaggedSkus = [string[]]@($sku) }
+                if ($tenant -and $tenant['IncludeAssessmentText']) { $rec.Metadata.Presentation = @{ Product='Audio Conferencing'; Days=$pstnWindowDays095; Measured=$acAuthoritative } }
                 $results.Add($rec)
                 continue
             }

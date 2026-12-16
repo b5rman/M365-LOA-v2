@@ -342,6 +342,7 @@
                 $rec.Tag = 'BACKGROUND_SYNC'; $rec.Category = 'Background Sync Only'
                 $rec.Text = "User shows $spZeroWord050 M365 activity (no emails, chats, or $spFiles050), but OneDrive synced $(Get-LoaCountPhrase -Count $ctx.ODSynced -Singular 'file') in the background. This usually indicates an abandoned, powered-on device.$spNote050 Review device status and whether the account is actively used before considering license removal.$($hold050bg.Suffix)"
                 $rec.Savings = $ctx.AnnualCost; $rec.Confidence = if ($hold050bg.Demote) { 'Review' } else { 'Medium' }; $rec.Tier = 1
+                if ($tenant -and $tenant['IncludeAssessmentText']) { $rec.Metadata.Presentation = @{ VerifyHold=$hold050bg.Demote } }
                 # Tier-1 stamping convention (tracker
                 # 2026-09-01-tier1-supersede-vs-partial-claim, written down at OutputWriter's
                 # Tier-1 override): whole AnnualCost, so the whole PAID stack. The three sibling
@@ -1394,6 +1395,7 @@
                 $rec.Text = "No M365 workload activity detected in report period. The license may be a candidate for removal or reassignment.$storageWarning$powerPlatNote$copilotNote$complianceNote$holdWarning"
                 $rec.Savings = $ctx.AnnualCost
                 $rec.Confidence = if ($hold050.Demote) { 'Review' } elseif ($powerPlatNote -or $copilotDemotes) { 'Review' } else { 'High' }
+                if ($tenant -and $tenant['IncludeAssessmentText']) { $rec.Metadata.Presentation = @{ VerifyHold=$hold050.Demote } }
                 $rec.Tier = 1
                 # Tier-1 stamping convention -- this is the FLAT REMOVAL arm: it takes the
                 # whole stack away and books the whole AnnualCost, so it claims the whole

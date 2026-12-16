@@ -315,6 +315,7 @@
         $rec = [Recommendation]::new()
         $rec.Text = "Has $(Resolve-SkuFriendlyName $e5Sku) ($([char]0x20AC)$($e5Price.ToString('N2', [cultureinfo]::InvariantCulture))/mo) but $usageClaim.$voiceCtx The No-PSTN variant ($([char]0x20AC)$($noVoicePrice.ToString('N2', [cultureinfo]::InvariantCulture))/mo) may be worth considering. $savingsClaim$verifyNote"
         $rec.Savings = $bookedSavings; $rec.Confidence = $confidence; $rec.Tier = 2
+        if ($tenant -and $tenant['IncludeAssessmentText']) { $rec.Metadata.Presentation = @{ Source=$e5Sku; Target=$noVoiceSku; Comparison=$annSavings; Proxy=(-not $pstnEvidence.Authoritative); Days=$pstnWindowDays } }
         # BF-146 producer stamp (batch-B class (b)). This scenario resolves ONE E5 spelling
         # through the three-tier priced-target-preferred scan at :92-95 and prices only that
         # one, so a consumer deferring to E5_VOICE must be able to match the licence actually

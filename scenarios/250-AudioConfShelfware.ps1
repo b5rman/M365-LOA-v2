@@ -376,6 +376,7 @@
             $rec = [Recommendation]::new()
             $rec.Text = "Holds $e5Name$e5PriceLabel but $usageCtx If PSTN dial-in capability is not required, $noAudioName ($([char]0x20AC)$($noAudioPrice.ToString('N2', [cultureinfo]::InvariantCulture))/mo) may be a better fit. $acSavingsClaim250"
             $rec.Savings = if ($acProxyOnly250) { [decimal]0 } else { $annualSave }
+            if ($tenant -and $tenant['IncludeAssessmentText']) { $rec.Metadata.Presentation = @{ Source=$userE5; Target=$noAudioSku; Comparison=$annualSave; Proxy=$acProxyOnly250; Days=$pstnWindowDays } }
             # BF-146 producer stamp (batch-B class (b)). Inside the priced-delta guard on
             # purpose: this is the only arm that books euros, and it books them against the
             # ONE E5 spelling picked at :56-59 (priced-target-preferred). A consumer deferring
