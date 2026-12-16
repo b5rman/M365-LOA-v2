@@ -6,6 +6,42 @@ Newest first. Every entry records what changed for the assessments a customer se
 Pester test count the change was gated on. The current release is summarised in
 [README.md](README.md#version); everything else lives here.
 
+### Unreleased -- A smaller plan is proposed to a recent Copilot user only where it keeps what the use needs
+
+- Amounts are in EUR per year, retail excluding VAT. The checks used synthetic data. No new permission is needed and no new data is collected.
+
+- Before, assessments that proposed a smaller plan because a person works only in mail or on the web did not read recent Copilot use. They could book a move to an Exchange Online plan, a Frontline plan or Office 365 E1 for a person who had just used Copilot in Word or Excel.
+
+- Now one rule applies for a person with recent Copilot use, from the plan that is proposed. For Office 365 E1 or Microsoft 365 Business Basic (255, 190, 145, and 080 where an archive must be kept), the amount stays only where each of Word, Excel, PowerPoint, OneNote and Outlook used with Copilot also shows web or mobile use of the same app. Otherwise the card is held.
+
+- For that person a move to Microsoft 365 F3 or F1 (080, 081, 265) is held. So is a move to an Exchange Online plan alone (256) and the removal of the Exchange Online plan (275).
+
+- A move that keeps the desktop apps keeps its amount, such as 080 to Microsoft 365 E3 for a Cloud PC user.
+
+- Held means the card stays at Tier 2 and Review with EUR 0, in no remediation package.
+
+- A Copilot date that cannot be read, use that names no app, and a verified prompt that only the audit log shows also hold a move to E1 or Business Basic. Copilot use only in Chat, Edge, Loop or Teams does not.
+
+- Business Premium to Business Standard (260) keeps its amount, at Review, and asks you to check sensitivity labels, unless the tenant is shown to have none.
+
+- Never activated (271) and standalone apps (279) name no smaller plan where the rule holds it.
+
+- The E3 to E1 card (255) says "uses only web/mobile apps" only where such use was recorded. Otherwise it says the account shows no desktop Office use. This wording also changes for accounts without Copilot.
+
+- The right-sizing view applies the same rule and names no plan without Teams after Copilot use in Teams. Where only the Frontline plan is held, it can show Office 365 E1 or Business Basic instead. This includes accounts whose OneDrive report is missing, because the Frontline plan depends on that report and the view's E1 estimate does not.
+
+- The export has one new last column, "Copilot Plan Evidence", for example "Recent use: Word; Not readable: Excel". It holds app names and a status, never prompt content. The customer workbook leaves it out.
+
+- Unchanged: a Copilot date older than the report period protects nothing. An account without a row in the Copilot report, and without a verified prompt in the audit log, keeps its booking.
+
+- Examples, all with Microsoft 365 Copilot. Microsoft 365 E3 (no Teams), only email, Copilot in Word: was 354.36, now 0 (256). Microsoft 365 E3, Word on the web, Copilot in Word: stays 371.64 (255); with Copilot in Excel: was 371.64, now 0. Business Standard, Word on the web, Copilot in Outlook: was 76.44, now 0 (145). Exchange Online Plan 1 without mail use: was 42.00, now 0 (275).
+
+- An amount can also go up. Where a Frontline card is held, a later card that fits the use can book instead, for example 366.96 (Microsoft 365 F3) becomes 371.64 (Office 365 E1).
+
+- Known limit: the Copilot report does not say whether the desktop, web or mobile app was used, so the rule rests on the Microsoft 365 Apps report.
+
+- **Verified.** Tests: the test suite in CI on this change, 20,969 passed, 0 failed, 2 skipped of 20,971 across 117 containers (master before it: 20,808 of 20,810 across 117). The analyzer check passed. The seat sweep against a27e7d9 over 590,564 synthetic cases passed: 3,472 rows are lower and 328 higher, and every one of them is an account with Copilot use. Known issue, older than this change: on Office 365 E3 with Teams Phone and Power BI Pro, the move to a larger suite (085) and the move to E1 (190) can both book although they are alternatives. That now also happens on 4 synthetic accounts with Copilot use (285.24 together). Not tried against a live tenant.
+
 ### Unreleased -- The Intune card appears for every standalone Intune license
 
 - No new permission is needed and no new data is collected. The checks used synthetic data. The card books EUR 0.
