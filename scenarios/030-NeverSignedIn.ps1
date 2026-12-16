@@ -139,8 +139,7 @@
                 # withholds nothing. A NEW tag is hedged until someone decides otherwise --
                 # the safe direction, since the failure mode is a withheld saving, not a
                 # booked one.
-                # A card already held over the telephone service says it itself, without the removal advice this note qualifies.
-                if ($hr.Tag -notin @('ONBOARDING_WATCH','STALE_SIGNIN') -and -not $hr.Metadata.ContainsKey('TeamsPhoneBlockedSkus')) {
+                if ($hr.Tag -notin @('ONBOARDING_WATCH','STALE_SIGNIN')) {
                     $hr.Savings    = 0
                     $hr.Confidence = 'Review'
                     if ($hr.Tier -eq 1) { $hr.Tier = 2 }
