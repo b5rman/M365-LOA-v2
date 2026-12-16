@@ -337,7 +337,7 @@ function Test-TlFlag {
 
 # Audit finding 32. The tags whose package takes a license other than the base away from the account.
 $script:TL_LicenseRemovalTags = @('DUPLICATE', 'DUPLICATE_REVIEW', 'TEAMS_STANDALONE_SHELFWARE', 'TEAMS_PHONE_RIGHTSIZE', 'SUITE_INVERSION')
-$script:TlTelephoneFact = 'the licenses held include Teams Phone, or Phone System with calls recorded or not ruled out, and the target is not shown to keep both Teams and Phone System'
+$script:TlTelephoneFact = 'the licenses held include Teams Phone, a calling plan or calling minutes beside Phone System, or Phone System with calls recorded or not ruled out, and the target is not shown to keep both Teams and Phone System'
 
 # The block code of a row whose 'Litigation Hold' flag is set, from its 'Mailbox Hold Evidence' cell (Helpers
 # Get-LoaHoldEvidenceLabel writes it). Exact strings only: a blank or unknown value, or an export without the column,

@@ -5734,7 +5734,7 @@ function Get-LoaRemovalGate {
         [AllowEmptyCollection()][string[]]$TargetSkus = @(),
         [switch]$StaysInUse
     )
-    if ($null -eq $Tenant) { $Tenant = @{} }   # no audit context, so no license catalogue: only a voice license of its own is recognised
+    if ($null -eq $Tenant) { $Tenant = @{} }   # no audit context, so no license catalogue: a suite's built-in Phone System is then not recognised
     $dlp = if ($TargetSkus.Count -gt 0) {
         Get-LoaExchangeDlpMoveGate -Ctx $Ctx -Tenant $Tenant -PriorResults $PriorResults -RemovedSkus $RemovedSkus -TargetSkus $TargetSkus
     } else {
@@ -5791,8 +5791,9 @@ function Add-LoaTeamsPhoneRemovalNote {
     .DESCRIPTION
         A booked card on a quiet suite goes to Review with the request to verify the number. A card that removes everything and
         books nothing gets the gate's sentence and leaves the remediation package where the telephone service would end. The
-        booked arms are held by their own scenarios, which know the facts to keep; one that forgets is held here, with the bare
-        reason, so no arm can book the removal. A right-size card is left to its own gate.
+        booked arms are held by their own scenarios, which know the facts to keep. For the tags marked $true below, one that
+        forgets is held here, with the bare reason. Not covered here: a right-size card and 080 (each asks its own gate with its
+        target) and 160 (it removes the licenses a room does not need, not the whole list).
     #>
     param([Parameter(Mandatory)] $Rec, [Parameter(Mandatory)] $Ctx, [AllowNull()] $Tenant, [AllowNull()] $PriorResults)
     if (-not $Tenant -or -not $script:LoaPhoneRemovalCardTags.ContainsKey("$($Rec.Tag)") -or $Rec.Metadata.ContainsKey('TeamsPhoneBlockedSkus')) { return }
@@ -5805,9 +5806,9 @@ function Add-LoaTeamsPhoneRemovalNote {
     if (-not $all -or -not $gate.Blocked) { return }
     if ($Rec.Savings -gt 0) {
         $Rec.Text = "Removing the license is not proposed while this is open.$($gate.Note)"
-    } elseif ($Rec.Text -notmatch 'holds a telephony license and ') {   # the note of 030 and 040 says the same already
-        # Such a card may propose no change, so the sentence speaks of the licenses and not of "this change".
-        $Rec.Text = $Rec.Text.TrimEnd() + $gate.Note.Replace(' After this change no license on the account is shown to keep ', ' Without its licenses the account has nothing shown to keep ')
+    } else {
+        # Such a card may propose no change, so the sentence speaks of the licenses and not of a change.
+        $Rec.Text = $Rec.Text.TrimEnd() + $gate.Note.Replace(' After this change no license on the account is shown to keep ', ' Without its licenses the account has nothing shown to keep ').Replace(' The change would remove ', ' The account holds ')
     }
     Set-LoaTeamsPhoneHold -Rec $Rec -RemovedSkus @($removed)
 }

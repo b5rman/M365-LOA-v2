@@ -1330,7 +1330,7 @@
                 # Over the telephone service every arm is rewritten: the ones that book nothing still name the replacement and an amount.
                 if ($dlpGateE1050.Phone.Blocked -or ($dlpGateE1050.Blocked -and $netSave -gt 0 -and $m365AppMeasured050)) {
                     Set-LoaRemovalHold -Rec $rec -Gate $dlpGateE1050 -RemovedSkus @($noActBaseSku) -Proposal "A move to $e1TargetName" `
-                        -Lead $heldLead050 `
+                        -Lead "$heldLead050$(if ($e1Blocked) { " A move to $e1TargetName is also not viable as it stands: $($blockers -join '; ')." })" `
                         -Keep "$holdUnverifiedNote$storageWarning$powerPlatNote$copilotNote"
                     $rec.Metadata['NoActRightsizeSave'] = [decimal]0
                     $rec.Metadata.Remove('RightSizeTargetSku')

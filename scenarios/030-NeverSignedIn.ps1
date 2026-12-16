@@ -160,7 +160,8 @@
                     # was tried and reverted: it left dangling prose on real cards
                     # ("conversion would free approximately"), and [\d.,]+ can eat a
                     # sentence period, merging two bullets (the PR #107 class).
-                    $hr.Text += " NOTE: this account holds a telephony license and $pstnCause030, so whether the line is in active use could not be checked. No saving is claimed until that is confirmed, and any amounts above are shown for comparison only -- review the account's call history before acting."
+                    # Where the telephone gate blocks, Invoke-Scenarios adds its sentence, which names the license; one note is enough.
+                    if (-not $dlpGate030.Phone.Blocked) { $hr.Text += " NOTE: this account holds a telephony license and $pstnCause030, so whether the line is in active use could not be checked. No saving is claimed until that is confirmed, and any amounts above are shown for comparison only -- review the account's call history before acting." }
                     # Tier-1 stamping convention (tracker
                     # 2026-09-01-tier1-supersede-vs-partial-claim, written down at
                     # OutputWriter's Tier-1 override): a card that has just been zeroed
