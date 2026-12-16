@@ -1684,7 +1684,7 @@ function Build-ExecutiveSummary {
     # a Review card that asks for the usage to be verified and asserts no non-use), so no aggregate line may say "zero Copilot" or call them
     # enablement candidates. The dashboard reads this category and the pre-PR-3 one (an older exec CSV).
     & $addRow "Copilot" "Watchlist (Copilot adoption to review)" (& $tagCount @('COPILOT_WATCHLIST')) "" ""
-    & $addRow "Copilot" "Reclaim (zero Copilot, zero M365)" (& $tagCount @('COPILOT_RECLAIM')) (& $tagSavings @('COPILOT_RECLAIM')) ""
+    & $addRow "Copilot" "Reclaim (no use in the report period)" (& $tagCount @('COPILOT_RECLAIM')) (& $tagSavings @('COPILOT_RECLAIM')) ""
     # The Purview audit log's view of the same holders (PR 3). Count-only, like every row of this tier (no Amount, no subtotal): a state row that says
     # how much of the log was read, then the buckets of Get-LoaCopilotAuditView over the holders $cpTotal counts. Written ONLY outside the Unread
     # state, so a run on which no activity type is confirmed yet writes none of it; the .txt twin under COPILOT RECLAIM PIPELINE reads the same

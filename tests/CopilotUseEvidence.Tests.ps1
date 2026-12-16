@@ -363,8 +363,8 @@ Describe 'Finding 31 card 100' {
         }
     }
     It 'names every use of an active holder, work Chat beside an app included' {
-        $run = Invoke-CueSet (New-CueSeat -Route 'active' -Copilot (Get-CueRow -Cells @{ Word = [datetime]::UtcNow.ToString('yyyy-MM-dd'); ChatWork = [datetime]::UtcNow.ToString('yyyy-MM-dd'); Refresh = [datetime]::UtcNow.ToString('yyyy-MM-dd') })) -Only 'COPILOT'
-        (Get-CueCard $run 'COPILOT_ACTIVE')[0].Text | Should -BeLike '*active in: Word (today), work Chat.*'
+        $run = Invoke-CueSet (New-CueSeat -Route 'active' -Copilot (Get-CueRow -Cells @{ Word = '2026-12-10'; ChatWork = '2026-12-10' })) -Only 'COPILOT'
+        (Get-CueCard $run 'COPILOT_ACTIVE')[0].Text | Should -BeLike '*active in: Word (*), work Chat.*'
     }
     It 'an idle row books EUR 327.60 under the live, the documented and the old layout (control)' {
         foreach ($row in (Get-CueRow), (Get-CueRow -Header $script:cueDocumented), (Get-CueRow -Only $script:cueLegacyKeys)) {
@@ -497,6 +497,15 @@ Describe 'Finding 31 the idle-account cards' {
         $card[0].Metadata.ContainsKey('TeamsPhoneBlockedSkus') | Should -BeTrue
         Assert-CueMoney $run '0'
         @(Get-CuePackages $run).Count | Should -Be 0
+    }
+    It 'a conversion held over Teams Phone lets no smaller plan through beside Copilot use either, on the <Route> route' -ForEach @(@{ Route = 'never' }, @{ Route = 'dormant' }) {
+        $shape = @{ EmailReceive = 500; EmailTotal = 500; EmailIntensity = 'High'; HasAnyActivity = $true; MailboxSizeMB = 2000 }
+        $run = Invoke-CueSet (New-CueSeat -Route $Route -Skus 'SPE_E3', 'MCOEV', 'Microsoft_365_Copilot' -Copilot (Get-CueRow -Cells @{ Word = '2026-12-10' }) -Set $shape)
+        $card = Get-CueCard $run 'SHARED_MBX_CANDIDATE'
+        Assert-CueHeld $card[0] -Because $Route
+        $card[0].Text | Should -BeLike '*Verify the telephone service of this account first.*'
+        $card[0].Metadata.ContainsKey('ConversionBlocked') | Should -BeFalse
+        Assert-CueMoney $run '0'
     }
     It 'no large-mailbox card asks to remove the license beside it' {
         $big = @{ MailboxSizeMB = 20480 }

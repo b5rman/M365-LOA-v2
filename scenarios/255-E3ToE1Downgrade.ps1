@@ -81,8 +81,8 @@
         # (2026-09-03 same-seat sweep, the widest pair the matrix found -- 84 synthetic
         # seats): 040/030 emit that tag INSTEAD OF the DORMANT / NEVER_SIGNED_IN parents
         # listed above, so a receive-only E3 mailbox already booked for conversion to an
-        # unlicensed shared mailbox was ALSO offered this E1 downgrade. The helper is
-        # The helper is used with its SAVINGS-AWARE default, not presence-based: a BLOCKED candidate keeps
+        # unlicensed shared mailbox was ALSO offered this E1 downgrade. The helper
+        # is used with its SAVINGS-AWARE default, not presence-based: a BLOCKED candidate keeps
         # the licence, and a HEDGED one (the PSTN-unmeasured arm) books nothing while this
         # E1 downgrade stays a safe alternative -- it keeps the phone licence the hedge is
         # about. A BOOKED conversion takes the licence this card would downgrade, and one held over recent

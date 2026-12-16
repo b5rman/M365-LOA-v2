@@ -1741,12 +1741,12 @@ $copilotUsageMeasured = -not (@($copilotHolders) | Where-Object { $_.'Assessment
 # the per-process one a hashtable always had). medianInteractions is $null unless the state is Measured and a holder qualifies (JSON null).
 $copilotRoiFields = [ordered]@{
     total     = $copilotHolders.Count
-    # Audit finding 31 renamed two categories. The new key first, then the ones an older executive-summary CSV still carries.
+    # Audit finding 31 renamed three categories. The new key first, then the ones an older executive-summary CSV still carries.
     active    = [int](@('Active Users (Copilot use confirmed)', 'Active Users (Copilot usage detected)' | Where-Object { $copilotRoi.ContainsKey($_) } | ForEach-Object { $copilotRoi[$_] })[0])
     # The Watchlist category was renamed in audit-log PR 3 (review findings R3 and Q1: the population holds holders whose usage report never
     # downloaded, so it asserts no non-use): the new key first, else the old one an older executive-summary CSV still carries.
     watchlist = [int](@('Watchlist (Copilot adoption to review)', 'Watchlist (Copilot adoption to review, active M365)', 'Watchlist (zero Copilot, active M365)' | Where-Object { $copilotRoi.ContainsKey($_) } | ForEach-Object { $copilotRoi[$_] })[0])
-    reclaim   = if ($copilotRoi.ContainsKey('Reclaim (zero Copilot, zero M365)'))    { [int]$copilotRoi['Reclaim (zero Copilot, zero M365)'] }    else { 0 }
+    reclaim   = [int](@('Reclaim (no use in the report period)', 'Reclaim (zero Copilot, zero M365)' | Where-Object { $copilotRoi.ContainsKey($_) } | ForEach-Object { $copilotRoi[$_] })[0])
     annualInvestment = $copilotAnnualInvestment
     apps      = $cpAppStats
     measured  = $copilotUsageMeasured

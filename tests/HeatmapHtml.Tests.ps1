@@ -6141,6 +6141,14 @@ Describe 'M365-Heatmap.ps1 -- the Copilot audit-log state, the gated holder fiel
             $html = Invoke-CaPage -Rows (New-CaMedianHolders) -Extra $extra
             (Get-CaRoi -Html $html).watchlist | Should -Be $Expected
         }
+
+        It 'reads the active and the reclaim count under the name of audit finding 31 and under the one before it' {
+            foreach ($names in @(@('Active Users (Copilot use confirmed)', 'Reclaim (no use in the report period)'), @('Active Users (Copilot usage detected)', 'Reclaim (zero Copilot, zero M365)'))) {
+                $extra = @(foreach ($pair in @($names[0], '6'), @($names[1], '7')) { [PSCustomObject]@{ Tier = 'Copilot'; Category = $pair[0]; Users = $pair[1]; 'Annual Amount (EUR)' = ''; 'Pct of Spend' = '' } })
+                $roi = Get-CaRoi -Html (Invoke-CaPage -Rows (New-CaMedianHolders) -Extra $extra)
+                ($roi.active, $roi.reclaim) | Should -Be @(6, 7) -Because ($names -join ' and ')
+            }
+        }
     }
 
     Context 'the Provisioned vs Used matrix reads Copilot as used when the row carries COPILOT_ACTIVE, whatever the usage report column says (the verified-prompt shape of audit-log PR 3, Task 3)' {

@@ -959,7 +959,7 @@ Describe 'Copilot adoption -- tag-based counting (not primary-category-only)' {
         )
         $result = Build-ExecutiveSummary -UserRows $rows -SkuInventoryData @{}
         $watchRow = $result | Where-Object { $_.Tier -eq 'Copilot' -and $_.Category -eq 'Watchlist (Copilot adoption to review)' }
-        $reclaimRow = $result | Where-Object { $_.Tier -eq 'Copilot' -and $_.Category -eq 'Reclaim (zero Copilot, zero M365)' }
+        $reclaimRow = $result | Where-Object { $_.Tier -eq 'Copilot' -and $_.Category -eq 'Reclaim (no use in the report period)' }
         $watchRow.Users | Should -Be 1
         $reclaimRow.Users | Should -Be 1
     }
@@ -1015,7 +1015,7 @@ Describe 'Copilot adoption -- tag-based counting (not primary-category-only)' {
             (New-MockUserRow -UPN 'a@c.com' -AnnualCost 400 -Category 'Dormant' -Savings 400 -Tags 'DORMANT;COPILOT_RECLAIM')
         )
         $result = Build-ExecutiveSummary -UserRows $rows -SkuInventoryData @{}
-        $copilotReclaimRow = $result | Where-Object { $_.Tier -eq 'Copilot' -and $_.Category -eq 'Reclaim (zero Copilot, zero M365)' }
+        $copilotReclaimRow = $result | Where-Object { $_.Tier -eq 'Copilot' -and $_.Category -eq 'Reclaim (no use in the report period)' }
         $copilotReclaimRow.'Annual Amount (EUR)' | Should -Be 400
         $copilotReclaimRow.Users | Should -Be 1
     }
@@ -1111,7 +1111,7 @@ Describe 'Copilot audit log -- the state row, the day buckets and the .txt twins
                 'Total Copilot Holders'
                 'Active Users (Copilot use confirmed)'
                 'Watchlist (Copilot adoption to review)'
-                'Reclaim (zero Copilot, zero M365)'
+                'Reclaim (no use in the report period)'
                 'Copilot audit log: measured in the last 90 days'
                 'Copilot holders with no active day'
                 'Copilot holders with 1-2 active days'
@@ -1224,7 +1224,7 @@ Describe 'Copilot audit log -- the state row, the day buckets and the .txt twins
                 'Total Copilot Holders'
                 'Active Users (Copilot use confirmed)'
                 'Watchlist (Copilot adoption to review)'
-                'Reclaim (zero Copilot, zero M365)'
+                'Reclaim (no use in the report period)'
                 "Copilot audit log: observed ($Reason)"
                 "Copilot holders with activity observed ($Reason)"
                 'Copilot holders with usage unread'
@@ -1282,7 +1282,7 @@ Describe 'Copilot audit log -- the state row, the day buckets and the .txt twins
                 'Total Copilot Holders'
                 'Active Users (Copilot use confirmed)'
                 'Watchlist (Copilot adoption to review)'
-                'Reclaim (zero Copilot, zero M365)'
+                'Reclaim (no use in the report period)'
             ) -join ' | ') -Because 'master wrote exactly four Copilot rows, and the Watchlist one is the only label that changed (N4, N8)'
         @($summary | Where-Object { $_.Category -match 'audit log|Copilot holders with' }).Count | Should -Be 0
         @($summary | Where-Object { $_.Category -ceq 'Watchlist (zero Copilot, active M365)' }).Count | Should -Be 0 -Because 'the label that claimed "zero Copilot" is gone'
@@ -2234,7 +2234,7 @@ Describe 'Copilot Watchlist and arbitrage row money attribution (finding #3, nar
             (New-MockUserRow -UPN 'a@c.com' -AnnualCost 400 -Category 'Dormant' -Savings 400 -Tags 'DORMANT;COPILOT_RECLAIM')
         )
         $result = Build-ExecutiveSummary -UserRows $rows -SkuInventoryData @{}
-        $copilotReclaimRow = $result | Where-Object { $_.Tier -eq 'Copilot' -and $_.Category -eq 'Reclaim (zero Copilot, zero M365)' }
+        $copilotReclaimRow = $result | Where-Object { $_.Tier -eq 'Copilot' -and $_.Category -eq 'Reclaim (no use in the report period)' }
         $copilotReclaimRow.'Annual Amount (EUR)' | Should -Be 400
     }
 
@@ -2574,7 +2574,7 @@ Describe 'BF-152 -- arbitrage display rows book only their own tag slice (column
                 -Tags 'DORMANT;COPILOT_RECLAIM' -Breakdown 'DORMANT=400.00')
         )
         $sum = Build-ExecutiveSummary -UserRows $rows -SkuInventoryData @{}
-        $row = $sum | Where-Object { $_.Tier -eq 'Copilot' -and $_.Category -eq 'Reclaim (zero Copilot, zero M365)' } | Select-Object -First 1
+        $row = $sum | Where-Object { $_.Tier -eq 'Copilot' -and $_.Category -eq 'Reclaim (no use in the report period)' } | Select-Object -First 1
         (ConvertTo-StableDecimal $row.'Annual Amount (EUR)') | Should -Be ([decimal]400)
     }
 }
@@ -6070,7 +6070,7 @@ Describe 'The Copilot watchlist wording end to end -- scenario 100, Build-UserRo
         $script:wlDash = [string][char]0x2014   # the " -- " the parser puts between a count and its note ("$count -- $note")
         # The words that call a holder a non-user or an enablement candidate. The Reclaim population legitimately carries "zero" words (it IS zero Copilot and zero M365), so a scan runs over
         # the lines of the Copilot surfaces and must find them on Reclaim lines ONLY; seat D proves the scan sees them there.
-        $script:wlBanned = '(?i)zero usage|zero Copilot|no Copilot use|non-user|non-adopter|enablement candidate|candidate for enablement'
+        $script:wlBanned = '(?i)zero usage|zero Copilot|no Copilot use|no use in the report period|non-user|non-adopter|enablement candidate|candidate for enablement'
 
         function script:New-WlSeat {
             param([string[]]$Skus = @('SPE_E3', 'Microsoft_365_Copilot'), [bool]$Active)
@@ -6311,7 +6311,7 @@ Describe 'The Copilot watchlist wording end to end -- scenario 100, Build-UserRo
         $run.Recs[0].Tag | Should -BeExactly 'COPILOT_RECLAIM'
         $run.Recs[0].Savings | Should -BeGreaterThan 0
         @($run.Summary | Where-Object { $_.Tier -eq 'Tier 2' -and $_.Category -ceq 'Copilot Reclaim (no use in the report period)' }).Count | Should -Be 1 -Because '100''s reclaim card is Tier 2, so its row sits in the Tier 2 section since 2026-11-09'
-        @($run.Summary | Where-Object { $_.Tier -eq 'Copilot' -and $_.Category -ceq 'Reclaim (zero Copilot, zero M365)' }).Count | Should -Be 1
+        @($run.Summary | Where-Object { $_.Tier -eq 'Copilot' -and $_.Category -ceq 'Reclaim (no use in the report period)' }).Count | Should -Be 1
         @($run.Lines | Where-Object { $_ -match '^\s+Copilot reclaim \(no use in the report period\) ' }).Count | Should -Be 2
         @($run.Lines | Where-Object { $_ -match 'RECLAIM \(no recent use\)\s+: 1 <- no Copilot use and no workload activity in the report period' }).Count | Should -Be 1
         $reclaimItem = @($run.Parsed.copilot.items | Where-Object { $_[0] -ceq 'RECLAIM (no recent use)' })
