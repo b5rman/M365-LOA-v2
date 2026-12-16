@@ -126,7 +126,7 @@
         # The same unread data leaves the mailbox TYPE open: the shared and resource exemption at the top reads it, so without it a
         # shared mailbox gets the text for a person's. The same condition as the hold note, which already puts the card at Review.
         $typeUnreadNote = if ($hasOrphanedMail -and -not (Test-ExoDataVerified -Tenant $tenant -Ctx $ctx)) {
-            " The mailbox type was not established, so this may already be a shared, room or equipment mailbox, which needs no license up to 50 GB. The 30-day deletion and the conversion above would then not apply, so verify the type first."
+            " The mailbox type was not established, so this may already be a shared, room or equipment mailbox. $(if ($mbSizeMB -le 51200) { 'Up to 50 GB those need no license, and the 30-day deletion and the conversion above would then not apply' } else { 'Above 50 GB those need a license too' }), so verify the type first."
         } else { "" }
 
         $rec = [Recommendation]::new()

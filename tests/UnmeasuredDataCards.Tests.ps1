@@ -114,7 +114,7 @@ BeforeAll {
 Describe 'Card 271 names the trade-offs it could not check' {
     BeforeAll {
         function script:Get-Udc271 { param([hashtable]$With = @{}) $cards = Get-UdcCard -Seat (New-UdcSeat @With) -Tag 'NEVER_ACTIVATED'; $cards.Count | Should -Be 1; return $cards[0] }
-        $script:udcOpen271 = 'Trade-offs not checked for this account: {0} -- verify these before choosing a target.'
+        $script:udcOpen271 = 'Trade-offs not checked for this account: {0}. Verify them before choosing a target.'
     }
     It 'names <Says> when <Failed> could not be read' -ForEach @(
         @{ Failed = 'Mailbox';  Says = 'mailbox size' }
@@ -140,9 +140,14 @@ Describe 'Card 271 names the trade-offs it could not check' {
         (Get-Udc271 @{ ArchiveStatus = 'None'; GraphArchive = 'True' }).Text | Should -Not -Match 'archive'
         (Get-Udc271 @{ ArchiveStatus = 'Active'; GraphArchive = 'False' }).Text | Should -BeLike '*archive is capped at 50 GB on E1/Business Basic*'
     }
+    It 'counts Defender policies as a minimum on a partly read list, and as a number on a whole one' {
+        $partly = (Get-Udc271 @{ Failed = 'Mdo'; MdoCoverage = 'SafeLinks:Standard' }).Text
+        $partly | Should -BeLike '*Trade-offs vs. that class of target: at least 1 MDO policy require MDO P1*'
+        $partly | Should -Not -Match 'not checked'
+        (Get-Udc271 @{ MdoCoverage = 'SafeLinks:Standard' }).Text | Should -BeLike '*Trade-offs vs. that class of target: 1 MDO policy require MDO P1*'
+    }
     It 'says nothing of a check that <Why> (control)' -ForEach @(
         @{ Why = 'was made';                                         With = @{} }
-        @{ Why = 'found its trade-off on a partly read policy list'; With = @{ Failed = 'Mdo'; MdoCoverage = 'SafeLinks:Standard' } }
         @{ Why = 'does not apply to an on-premises mailbox';         With = @{ Failed = 'Mailbox'; MailboxType = ''; RecipientType = 'MailUser'; Mail = 0; Skus = 'SPE_E5' } }
         @{ Why = 'does not apply without a mailbox';                 With = @{ Failed = 'Mailbox'; MailboxType = ''; RecipientType = ''; Mail = 0; Skus = 'OFFICESUBSCRIPTION' } }
     ) {
@@ -252,7 +257,8 @@ Describe 'Card 100 claims no sign-in for Copilot Studio only where none was foun
 
 Describe 'Card 155 says when the mailbox type was not read' {
     BeforeAll {
-        $script:udcOpen155 = ' The mailbox type was not established, so this may already be a shared, room or equipment mailbox, which needs no license up to 50 GB. The 30-day deletion and the conversion above would then not apply, so verify the type first.'
+        $script:udcType155 = ' The mailbox type was not established, so this may already be a shared, room or equipment mailbox. {0}, so verify the type first.'
+        $script:udcSmall155 = 'Up to 50 GB those need no license, and the 30-day deletion and the conversion above would then not apply'
     }
     It 'adds the sentences with <Name>' -ForEach @(
         @{ Name = 'mail alone';                              With = @{ Failed = 'Exchange' } }
@@ -261,9 +267,17 @@ Describe 'Card 155 says when the mailbox type was not read' {
     ) {
         $cards = Get-UdcCard -Seat (New-UdcSeat -Skus @() -MailboxBytes 2GB @With) -Tag 'UNLICENSED_DATA'
         $cards.Count | Should -Be 1
-        $cards[0].Text.EndsWith($script:udcOpen155) | Should -BeTrue
+        $cards[0].Text.EndsWith($script:udcType155 -f $script:udcSmall155) | Should -BeTrue
         $cards[0].Confidence | Should -Be 'Review'
         $cards[0].Tier | Should -Be 1
+    }
+    It 'promises no exemption above 50 GB: <Size> MB' -ForEach @(
+        @{ Size = 51200; Says = 'Up to 50 GB those need no license, and the 30-day deletion and the conversion above would then not apply' }
+        @{ Size = 51201; Says = 'Above 50 GB those need a license too' }
+    ) {
+        $text = (Get-UdcCard -Seat (New-UdcSeat -Skus @() -MailboxBytes ($Size * 1MB) -Failed 'Exchange') -Tag 'UNLICENSED_DATA')[0].Text
+        $text.EndsWith($script:udcType155 -f $Says) | Should -BeTrue
+        ($text -match 'not viable at this size') | Should -Be ($Size -gt 51200)
     }
     It 'says nothing of the type with <Name> (control)' -ForEach @(
         @{ Name = 'a read user mailbox';    With = @{ MailboxBytes = 2GB };                                              Confidence = 'High' }

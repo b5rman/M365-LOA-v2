@@ -129,14 +129,16 @@
         }
         if ($ctx.MdoCoverageNonBuiltIn -and $ctx.MdoPolicyCoverage) {
             $mdoCount = @($ctx.MdoPolicyCoverage -split ';\s*' | Where-Object { $_.Trim() -and $_.Trim() -ne 'BuiltInProtection' }).Count
-            if ($mdoCount -gt 0) { [void]$tradeoffs.Add("$mdoCount MDO $(if ($mdoCount -eq 1) { 'policy' } else { 'policies' }) require MDO P1 (add standalone or scope-exclude)") }
+            # A partly read policy list shows this user in scope, but not of how many policies.
+            $mdoAtLeast = if ($tenant.ContainsKey('MdoCoverageChecked') -and -not $tenant.MdoCoverageChecked) { 'at least ' } else { '' }
+            if ($mdoCount -gt 0) { [void]$tradeoffs.Add("$mdoAtLeast$mdoCount MDO $(if ($mdoCount -eq 1) { 'policy' } else { 'policies' }) require MDO P1 (add standalone or scope-exclude)") }
         }
         if ($tenant.ContainsKey('CaDataLoaded') -and -not $tenant.CaDataLoaded) { $naUnchecked.Add('Conditional Access policies') }
-        # A partly read Defender policy list can still show this user in scope; the trade-off above then says so.
+        # A partly read Defender policy list that shows this user in scope is the "at least" trade-off above.
         if ($tenant.ContainsKey('MdoCoverageChecked') -and -not $tenant.MdoCoverageChecked -and -not $ctx.MdoCoverageNonBuiltIn -and $ctx.MailboxLocation -ne 'None') {
             $naUnchecked.Add('Defender for Office 365 policies')
         }
-        $naUncheckedNote = if ($naUnchecked.Count -gt 0) { " Trade-offs not checked for this account: $($naUnchecked -join ', ') -- verify these before choosing a target." } else { "" }
+        $naUncheckedNote = if ($naUnchecked.Count -gt 0) { " Trade-offs not checked for this account: $($naUnchecked -join ', '). Verify them before choosing a target." } else { "" }
 
         # Replace the generic "may still be active" hedge with the actual measured signal.
         # UsesWeb/UsesMobile + WebApps/MobileApps come from the M365 Apps Usage report,
