@@ -5792,7 +5792,7 @@ function Add-LoaTeamsPhoneRemovalNote {
         A booked card on a quiet suite goes to Review with the request to verify the number. A card that removes everything and
         books nothing gets the gate's sentence and leaves the remediation package where the telephone service would end. The
         booked arms are held by their own scenarios, which know the facts to keep. For the tags marked $true below, one that
-        forgets is held here, with the bare reason. Not covered here: a right-size card and 080 (each asks its own gate with its
+        still carries a saving when it arrives here is held, with the bare reason. Not covered here: a right-size card and 080 (each asks its own gate with its
         target) and 160 (it removes the licenses a room does not need, not the whole list).
     #>
     param([Parameter(Mandatory)] $Rec, [Parameter(Mandatory)] $Ctx, [AllowNull()] $Tenant, [AllowNull()] $PriorResults)

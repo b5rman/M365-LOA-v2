@@ -752,6 +752,8 @@
             $rec.Savings    = 0
             $rec.Confidence = 'Review'
             $rec.Tier       = 2
+            # Audit finding 32: while the telephone service is open the card states the unread size and no condition for a removal.
+            if ($dlpGate010.Phone.Blocked) { Set-LoaRemovalHold -Rec $rec -Gate $dlpGate010 -RemovedSkus @($ctx.SkuList) -Lead 'Account is disabled and converted to a shared mailbox; size unknown (usage report missing).' }
             $results.Add($rec)
             return $results.ToArray()
         }

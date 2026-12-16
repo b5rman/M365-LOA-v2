@@ -115,7 +115,7 @@ BeforeAll {
     # The seat of one removal or right-size card: the same account as New-TpSeat builds, with the fields that make that card speak.
     function script:New-TpShape {
         param([string]$Shape, [string[]]$Skus, [string]$Log = 'zero', [hashtable]$Off = @{})
-        $seat = New-TpSeat -Skus $Skus -Log $Log -Off $Off -Quiet:($Shape -in 'disabled', 'idle', 'idleFlat', 'sync', 'never', 'dormant', 'dormantAdmin', 'dormantAdminBot', 'room', 'idleCloudPc', 'idleArchive', 'idleNoApps', 'idleCpcNoApps', 'neverBot', 'neverAdminBot', 'neverReceives', 'dormantBot', 'dormantReceives', 'neverArchive', 'neverBig', 'dormantArchive', 'dormantBig', 'disabledArchive')
+        $seat = New-TpSeat -Skus $Skus -Log $Log -Off $Off -Quiet:($Shape -in 'disabled', 'idle', 'idleFlat', 'sync', 'never', 'dormant', 'dormantAdmin', 'dormantAdminBot', 'room', 'idleCloudPc', 'idleArchive', 'idleNoApps', 'idleCpcNoApps', 'neverBot', 'neverAdminBot', 'neverReceives', 'dormantBot', 'dormantReceives', 'neverArchive', 'neverBig', 'dormantArchive', 'dormantBig', 'disabledArchive', 'disabledNoSize')
         $c = $seat.Ctx
         $noUnattended = { $c.LastNonInteractiveSignIn = ''; $c.DaysSinceNonInteractive = ''; $c.HasRecentNonInteractive = $false }
         $bot = { $c.LastNonInteractiveSignIn = [DateTime]::UtcNow.AddDays(-3).ToString('yyyy-MM-dd'); $c.DaysSinceNonInteractive = 3; $c.HasRecentNonInteractive = $true; $c.NiSignatureVerdict = 'Automation'; $c.NiEvidence = ' The log shows steady unattended traffic.' }
@@ -142,6 +142,8 @@ BeforeAll {
             'dormantArchive' { $c.IsDormant = $true; $c.DaysSinceSignIn = 200; & $noUnattended; & $receives; $c.EmailReceive = 400; $c.EmailTotal = 400; $c.MailboxSizeMB = 1500; $c.HasArchiveMailbox = $true; $c.ArchiveStatus = 'Active' }
             'dormantBig'     { $c.IsDormant = $true; $c.DaysSinceSignIn = 200; & $noUnattended; & $receives; $c.EmailReceive = 400; $c.EmailTotal = 400; $c.MailboxSizeMB = 60000 }
             'sharedArchive'  { $c.MailboxType = 'SharedMailbox'; $c.IsSharedMailbox = $true; $c.HasArchiveMailbox = $true; $c.ArchiveStatus = 'Active' }
+            'sharedNoSize'   { $c.MailboxType = 'SharedMailbox'; $c.IsSharedMailbox = $true; $c.MailboxSizeMB = $null; $c.HasArchiveMailbox = $true; $c.ArchiveStatus = 'Active' }
+            'disabledNoSize' { $c.IsAccountEnabled = $false; $c.MailboxType = 'SharedMailbox'; $c.IsSharedMailbox = $true; $c.MailboxSizeMB = $null; $c.HasArchiveMailbox = $true; $c.ArchiveStatus = 'Active' }
             'disabledArchive' { $c.IsAccountEnabled = $false; $c.MailboxType = 'SharedMailbox'; $c.IsSharedMailbox = $true; $c.HasArchiveMailbox = $true; $c.ArchiveStatus = 'Active' }
             'web'            { $c.UsesWeb = $true; $c.MissingDataSources = [string[]]@() }
             'webArchive'     { $c.UsesWeb = $true; $c.HasArchiveMailbox = $true; $c.ArchiveStatus = 'Active'; $c.ArchiveSizeMB = 500 }
@@ -881,6 +883,8 @@ Describe 'Every card that removes or replaces a suite, per call log (finding 32,
         @{ Shape = 'neverBig'; Tag = 'SHARED_MBX_CANDIDATE'; Advice = 'conversion would free|Option 2'; Fact = 'over the 50 GB'; Name = 'E5'; Skus = @('SPE_E5') }
         @{ Shape = 'dormantArchive'; Tag = 'SHARED_MBX_CANDIDATE'; Advice = 'conversion would free|Option 2'; Fact = 'in-place archive'; Name = 'E5'; Skus = @('SPE_E5') }
         @{ Shape = 'dormantBig'; Tag = 'SHARED_MBX_CANDIDATE'; Advice = 'conversion would free|Option 2'; Fact = 'over the 50 GB'; Name = 'E5'; Skus = @('SPE_E5') }
+        @{ Shape = 'sharedNoSize'; Tag = 'SHARED_MAILBOX_RETAIN'; Advice = 'before removing the license'; Fact = 'size unknown'; Name = 'E5'; Skus = @('SPE_E5') }
+        @{ Shape = 'disabledNoSize'; Tag = 'DISABLED_SHARED_MAILBOX'; Advice = 'before removing the license'; Fact = 'size unknown'; Name = 'E5'; Skus = @('SPE_E5') }
         @{ Shape = 'sharedArchive'; Tag = 'SHARED_MAILBOX_RETAIN'; Advice = 'consider an Exchange Online Plan 2'; Fact = 'Removing the license will disable the archive'; Name = 'E5'; Skus = @('SPE_E5') }
         @{ Shape = 'disabledArchive'; Tag = 'DISABLED_SHARED_MAILBOX'; Advice = 'Consider Exchange Online Plan'; Fact = 'Keeping that license keeps the archive'; Name = 'E5'; Skus = @('SPE_E5') }
         @{ Shape = 'disabledArchive'; Tag = 'DISABLED_SHARED_MAILBOX'; Advice = 'consider an Exchange Online Plan 2'; Fact = 'Removing the license will disable the archive'; Name = 'F3 + Teams Phone'; Skus = @('SPE_F1', 'MCOEV'); Control = @('SPE_F1') }
@@ -894,7 +898,7 @@ Describe 'Every card that removes or replaces a suite, per call log (finding 32,
             $card[0].Savings | Should -Be 0
             $card[0].Text | Should -Match $Fact
             if (-not $open) { $card[0].Text | Should -Match $Advice; continue }
-            $card[0].Text | Should -Not -Match "$Advice|/mo|/yr"
+            $card[0].Text | Should -Not -Match "$Advice|/mo|/yr|Exchange Online Plan|add-on is still needed"
             [regex]::Matches($card[0].Text, 'Verify the telephone service of this account first\.').Count | Should -Be 1
             $card[0].Metadata['RemediationIneligible'] | Should -BeTrue
             if ($Tag -eq 'SHARED_MBX_CANDIDATE') { $card[0].Metadata['ConversionBlocked'] | Should -BeTrue }
