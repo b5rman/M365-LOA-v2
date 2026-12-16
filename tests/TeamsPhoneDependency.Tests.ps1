@@ -844,13 +844,13 @@ Describe 'Every card that removes or replaces a suite, per call log (finding 32,
         foreach ($tag in $tags) {
             $careless = @{ Tag = $tag; Category = 'x'; Tier = 1; Confidence = 'High'; Priority = 10; DependsOn = @(); Evaluate = {
                 param($ctx, $priorResults, $tenant)
-                $rec = [Recommendation]::new(); $rec.Tag = $tag; $rec.Text = 'The license may be a candidate for removal. Potential annual savings: 732.48.'; $rec.Savings = [decimal]732.48; $rec.Tier = 1; $rec.Confidence = 'High'
+                $rec = [Recommendation]::new(); $rec.Tag = $tag; $rec.Text = 'The license may be a candidate for removal. Potential annual savings: 732.48.'; $rec.Savings = 732.48d; $rec.Tier = 1; $rec.Confidence = 'High'
                 $rec.Metadata['FlaggedSkus'] = [string[]]@($ctx.SkuList); return $rec
             }.GetNewClosure() }
             foreach ($case in @(@{ Log = 'pstn'; Held = $true }, @{ Log = 'none'; Held = $true }, @{ Log = 'zero'; Held = $false })) {
                 $seat = New-TpShape -Shape disabled -Skus @('SPE_E5') -Log $case.Log
                 $rec = @(Invoke-Scenarios -Scenarios @($careless) -Context $seat.Ctx -TenantContext $seat.Tenant)[0]
-                $rec.Savings | Should -Be $(if ($case.Held) { [decimal]0 } else { [decimal]732.48 })
+                $rec.Savings | Should -Be $(if ($case.Held) { [decimal]0 } else { 732.48d })
                 $rec.Confidence | Should -Be 'Review'
                 if ($case.Held) {
                     $rec.Tier | Should -Be 2
