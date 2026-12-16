@@ -9,7 +9,8 @@ name: Seat Sweep
 # are its to fix, and the log ends with the command that reproduces the sweep.
 #
 # The sweep runs ON DEMAND (tools/SeatSweep.Ci.ps1). The run a push starts sweeps nothing: it restates the stored
-# verdict when no file the sweep reads has changed on either side, and otherwise FAILS as "not swept". Once the review
+# verdict when no file the sweep reads has changed on either side (and the same modules differ between the sides), and
+# otherwise FAILS as "not swept". Once the review
 # is done, re-running that job (gh run rerun <run-id> --failed) sweeps. A push that lands while a sweep is running
 # queues behind it, so a push that changed nothing swept turns green on its own when that sweep ends. A stored PASS is
 # restated, not re-swept, for a week; to force a fresh sweep, delete the runner's tool-cache folder seat-sweep-store.

@@ -7,6 +7,9 @@
 #   run key     -- the swept files of ONE tree plus the sweep's own code plus the UTC date. The date is there because a
 #                  seat's dates are written relative to the day of the run and some card texts print them, so results
 #                  of two days are not comparable rec by rec.
+# A run also records a hash of EVERY module of its tree, the ones the worker never loads included, and the comparison
+# softens a failure to a warning when a module differs between the sides. So the run key holds every module, and the
+# verdict key names the modules that differ.
 # Unknown never reuses: a git failure, an unreadable list or a list that matches no file throws.
 
 Set-StrictMode -Version Latest
@@ -15,6 +18,8 @@ $script:WorkflowPath = '.github/workflows/seat-sweep.yml'
 # A sweep reads the trees' own copy of these; everything else on the list is the sweep's own code, read from the candidate.
 $script:TreePrefixes = @('scenarios/', 'modules/', 'data/')
 $script:MetaName = 'meta.json'
+# The modules a run records, as tools/SeatSweep.Worker.ps1 lists them.
+$script:RecordedModulePattern = '^modules/[^/]+\.psm1$'
 $utf8NoBom = [System.Text.UTF8Encoding]::new($false)
 
 function ConvertTo-SweepHash {
@@ -52,8 +57,8 @@ function Get-SeatSweepInputPattern {
     return [pscustomobject]@{ Tree = $tree.ToArray(); Tool = $tool.ToArray() }
 }
 
-function Get-SeatSweepFileHash {
-    # One hash over mode, blob id and path of every file of the commit that a pattern matches.
+function Get-SeatSweepFileLine {
+    # Mode, blob id and path of every file of the commit that a pattern matches.
     param([Parameter(Mandatory)][string]$RepositoryRoot, [Parameter(Mandatory)][string]$Commit, [Parameter(Mandatory)][string[]]$Pattern)
     $listing = Invoke-SweepGit -RepositoryRoot $RepositoryRoot -Argument @('ls-tree', '-r', '--full-tree', $Commit)
     $matched = @(foreach ($line in $listing) {
@@ -61,7 +66,7 @@ function Get-SeatSweepFileHash {
             foreach ($p in $Pattern) { if ($path -cmatch $p) { $line; break } }
         })
     if ($matched.Count -eq 0) { throw "No file of commit $Commit matches the sweep's paths; refusing to compare nothing" }
-    return ConvertTo-SweepHash -Part $matched
+    return , $matched
 }
 
 function Get-SeatSweepKey {
@@ -74,13 +79,19 @@ function Get-SeatSweepKey {
     )
     $workflow = Invoke-SweepGit -RepositoryRoot $RepositoryRoot -Argument @('show', "${Candidate}:$($script:WorkflowPath)")
     $pattern = Get-SeatSweepInputPattern -WorkflowText ($workflow -join "`n")
-    $tool = Get-SeatSweepFileHash -RepositoryRoot $RepositoryRoot -Commit $Candidate -Pattern $pattern.Tool
-    $base = Get-SeatSweepFileHash -RepositoryRoot $RepositoryRoot -Commit $Baseline -Pattern $pattern.Tree
-    $head = Get-SeatSweepFileHash -RepositoryRoot $RepositoryRoot -Commit $Candidate -Pattern $pattern.Tree
+    $lines = { param($Commit, $Of) Get-SeatSweepFileLine -RepositoryRoot $RepositoryRoot -Commit $Commit -Pattern $Of }
+    $tool = ConvertTo-SweepHash -Part (& $lines $Candidate $pattern.Tool)
+    $base = ConvertTo-SweepHash -Part (& $lines $Baseline $pattern.Tree)
+    $head = ConvertTo-SweepHash -Part (& $lines $Candidate $pattern.Tree)
+    $baseModules = @(& $lines $Baseline $script:RecordedModulePattern)
+    $headModules = @(& $lines $Candidate $script:RecordedModulePattern)
+    # The paths whose line is on one side only: changed, added or removed modules.
+    $differing = @(Compare-Object -ReferenceObject $baseModules -DifferenceObject $headModules -CaseSensitive |
+            ForEach-Object { $_.InputObject.Substring($_.InputObject.IndexOf("`t") + 1) } | Sort-Object -Unique)
     return [pscustomobject]@{
-        Verdict      = ConvertTo-SweepHash -Part @('verdict', $Engine, $tool, $base, $head)
-        BaselineRun  = ConvertTo-SweepHash -Part @('run', $Engine, $tool, $base, $Date)
-        CandidateRun = ConvertTo-SweepHash -Part @('run', $Engine, $tool, $head, $Date)
+        Verdict      = ConvertTo-SweepHash -Part (@('verdict', $Engine, $tool, $base, $head) + $differing)
+        BaselineRun  = ConvertTo-SweepHash -Part @('run', $Engine, $tool, $base, (ConvertTo-SweepHash -Part $baseModules), $Date)
+        CandidateRun = ConvertTo-SweepHash -Part @('run', $Engine, $tool, $head, (ConvertTo-SweepHash -Part $headModules), $Date)
     }
 }
 

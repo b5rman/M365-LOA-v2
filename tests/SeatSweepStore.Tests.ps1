@@ -34,6 +34,7 @@ BeforeAll {
         Add-RepoFile $Path '.github/workflows/seat-sweep.yml' $workflow
         Add-RepoFile $Path 'scenarios/010-Card.ps1' 'card v1'
         Add-RepoFile $Path 'data/M365SkuPricing.csv' 'price v1'
+        Add-RepoFile $Path 'modules/ExcelWriter.psm1' 'a module the sweep does not load, v1'
         Add-RepoFile $Path 'tools/SeatSweep.Worker.ps1' 'worker v1'
         Add-RepoFile $Path 'CHANGELOG.txt' 'log v1'
         return (Save-RepoCommit $Path 'base')
@@ -79,12 +80,17 @@ Describe 'Get-SeatSweepKey -- the keys are built from the swept files and nothin
         $script:kHead = Save-RepoCommit $script:keyRepo 'card change'
         Add-RepoFile $script:keyRepo 'CHANGELOG.txt' 'log v2'
         Add-RepoFile $script:keyRepo 'tests/Card.Tests.ps1' 'a test'
-        Add-RepoFile $script:keyRepo 'modules/ExcelWriter.psm1' 'not swept'
-        $script:kHeadDocs = Save-RepoCommit $script:keyRepo 'changelog, a test and an unswept module'
+        $script:kHeadDocs = Save-RepoCommit $script:keyRepo 'changelog and a test'
         Add-RepoFile $script:keyRepo 'data/M365SkuPricing.csv' 'price v2'
         $script:kHeadPrice = Save-RepoCommit $script:keyRepo 'price change'
         Add-RepoFile $script:keyRepo 'tools/SeatSweep.Worker.ps1' 'worker v2'
         $script:kHeadTool = Save-RepoCommit $script:keyRepo 'sweep code change'
+        # A second line from the base: a change to a module the sweep does not load, without and with the card change.
+        & git -C $script:keyRepo checkout -q -b module $script:kBase | Out-Null
+        Add-RepoFile $script:keyRepo 'modules/ExcelWriter.psm1' 'a module the sweep does not load, v2'
+        $script:kBaseModule = Save-RepoCommit $script:keyRepo 'unswept module change'
+        Add-RepoFile $script:keyRepo 'scenarios/010-Card.ps1' 'card v2'
+        $script:kHeadModule = Save-RepoCommit $script:keyRepo 'card change on it'
 
         function script:Key { param($Base, $Head, $Date = '2026-12-16', $Engine = '7.7.0') Get-SeatSweepKey -RepositoryRoot $script:keyRepo -Baseline $Base -Candidate $Head -Date $Date -Engine $Engine }
         $script:k = Key $script:kBase $script:kHead
@@ -102,6 +108,17 @@ Describe 'Get-SeatSweepKey -- the keys are built from the swept files and nothin
     It 'changes the verdict key when only the sweep code changes' {
         # Against the commit before it, so the swept files of both sides are the same and only the sweep's code differs.
         (Key $script:kBase $script:kHeadTool).Verdict | Should -Not -BeExactly (Key $script:kBase $script:kHeadPrice).Verdict
+    }
+    It 'changes the verdict key when a module the sweep does not load differs between the sides' {
+        # The comparison softens a failure to a warning then, so a verdict from without the difference does not stand.
+        (Key $script:kBase $script:kHeadModule).Verdict | Should -Not -BeExactly $script:k.Verdict
+    }
+    It 'keeps the verdict key when both sides carry the same change to such a module' {
+        (Key $script:kBaseModule $script:kHeadModule).Verdict | Should -BeExactly $script:k.Verdict
+    }
+    It 'does not reuse a run saved before such a module changed' {
+        # The saved run records that module's hash; compared with today's tree it would read as a shared-code change.
+        (Key $script:kBaseModule $script:kHeadModule).BaselineRun | Should -Not -BeExactly $script:k.BaselineRun
     }
     It 'changes every key with the PowerShell version' {
         $other = Key $script:kBase $script:kHead -Engine '7.8.0'
