@@ -44,6 +44,48 @@ BeforeDiscovery {
     }
     $script:cadRows = @($script:cadAllRows | Where-Object { $_.Disclose })
     $script:cadDiscloseRoutes = @($script:cadRoutes | Where-Object { $_.Disclose })
+
+    # Finding 28 stage 2b: the conversions that are withheld. One line per seat: id; route; mailbox MB; Defender scope; archive; DLP policy; license; kind.
+    # The runs are built in BeforeAll from the same lines (the variables of this block are not there at run time); a control test fails if the two drift.
+    $cadSpec = @'
+        b030;030;200;plain;archive;nodlp;ENTERPRISEPACK;Archive
+        b040;040;200;plain;archive;nodlp;ENTERPRISEPACK;Archive
+        bm030;030;200;mdo;archive;nodlp;ENTERPRISEPACK;Archive
+        bm040;040;200;mdo;archive;nodlp;ENTERPRISEPACK;Archive
+        o50-030;030;51200;plain;noarch;nodlp;ENTERPRISEPACK;Oversize
+        o50-040;040;51200;plain;noarch;nodlp;ENTERPRISEPACK;Oversize
+        o50m-030;030;51200;mdo;noarch;nodlp;ENTERPRISEPACK;Oversize
+        o50m-040;040;51200;mdo;noarch;nodlp;ENTERPRISEPACK;Oversize
+        o51-030;030;51201;plain;noarch;nodlp;ENTERPRISEPACK;Oversize
+        o51-040;040;51201;plain;noarch;nodlp;ENTERPRISEPACK;Oversize
+        o60-030;030;61440;plain;noarch;nodlp;ENTERPRISEPACK;Oversize
+        o60-040;040;61440;plain;noarch;nodlp;ENTERPRISEPACK;Oversize
+        n-030;030;51199;plain;noarch;nodlp;ENTERPRISEPACK;Near
+        n-040;040;51199;plain;noarch;nodlp;ENTERPRISEPACK;Near
+        dlp-p030;030;200;plain;noarch;dlp;ENTERPRISEPACK;Dlp
+        dlp-m030;030;200;mdo;noarch;dlp;ENTERPRISEPACK;Dlp
+        dlp-p040;040;200;plain;noarch;dlp;ENTERPRISEPACK;Dlp
+        dlp-m040;040;200;mdo;noarch;dlp;ENTERPRISEPACK;Dlp
+        ph-p030;030;200;plain;noarch;nodlp;SPE_E5;Phone
+        ph-m030;030;200;mdo;noarch;nodlp;SPE_E5;Phone
+        ph-p040;040;200;plain;noarch;nodlp;SPE_E5;Phone
+        ph-m040;040;200;mdo;noarch;nodlp;SPE_E5;Phone
+        pho-030;030;51200;plain;noarch;nodlp;SPE_E5;PhoneBlocked
+        pho-040;040;51200;plain;noarch;nodlp;SPE_E5;PhoneBlocked
+        pha-030;030;200;plain;archive;nodlp;SPE_E5;PhoneBlocked
+        pha-040;040;200;plain;archive;nodlp;SPE_E5;PhoneBlocked
+'@
+    $script:cadWithheld = @(foreach ($line in ($cadSpec -split "`n")) {
+        $f = $line.Trim() -split ';'
+        if ($f.Count -ne 8) { continue }
+        @{ Id = $f[0]; Route = $f[1]; Size = [int]$f[2]; Mdo = ($f[3] -eq 'mdo'); Archive = ($f[4] -eq 'archive'); Dlp = ($f[5] -eq 'dlp'); Skus = $f[6]; Kind = $f[7]; Tag = 'SHARED_MBX_CANDIDATE' }
+    })
+    # Created only, interacted only and both: each beside every seat.
+    $script:cadWithheldRows = @(foreach ($cfg in $script:cadWithheld) {
+        foreach ($shape in @($script:cadPositive | Where-Object { $_.Shape -in 'c2i0', 'c0i7', 'c2i7' })) { $cfg + $shape }
+    })
+    $script:cadHeldRows = @($script:cadWithheldRows | Where-Object { $_.Kind -ne 'Near' })
+    $script:cadNearRows = @($script:cadWithheldRows | Where-Object { $_.Kind -eq 'Near' })
 }
 
 BeforeAll {
@@ -71,7 +113,7 @@ BeforeAll {
             [AllowNull()][hashtable]$Mail,
             [ValidateSet('recent', 'dormant', 'never')][string]$Arm = 'never',
             [string]$Verdict = '',
-            [switch]$MdoScope, [switch]$Archive, [switch]$Hold,
+            [switch]$MdoScope, [switch]$Archive, [switch]$Hold, [switch]$Dlp,
             [int]$MailboxMB = 200,
             [string]$Upn = 'seat@contoso.com'
         )
@@ -105,11 +147,13 @@ BeforeAll {
             $lookups.Email[$Upn] = [pscustomobject]$row
         }
         $lookups.Mailbox[$Upn] = [pscustomobject]@{ 'Storage Used (Byte)' = [int64]$MailboxMB * 1MB; 'Item Count' = 10; 'Has Archive' = $(if ($Archive) { 'True' } else { 'False' }) }
+        # An enforced Exchange DLP policy on every mailbox (the idiom of tests/ForwardingMailEvidence.Tests.ps1), read in part.
+        $policies = @(if ($Dlp) { [pscustomobject]@{ Name = 'Mail policy'; Mode = 'Enable'; Enabled = $true; ExchangeLocation = @('All') } })
         $tenant = @{
             SkuData = $script:cadSku; ReportPeriod = 'D90'; InactiveSignInDays = 30; MdoCoverageChecked = $true; BusinessFamilyProvisioned = 10
             UserDisabledPlansMap = $inventory.UserDisabledPlansMap; Lookups = $lookups; ExoConnected = $true; ExoDataPopulated = $true; CaDataLoaded = $true
             TenantFamily = 'Enterprise'; ManagedDevicesLoaded = $true
-            ComplianceData = @{ Loaded = $true; DlpPoliciesLoaded = $true; DlpReadState = 'Complete'; DlpPolicies = @() }
+            ComplianceData = @{ Loaded = $true; DlpPoliciesLoaded = $true; DlpReadState = $(if ($Dlp) { 'Partial' } else { 'Complete' }); DlpPolicies = $policies }
             AvailableData = [string[]]@('SignInData', 'ActivityData', 'ActivationsData', 'CopilotData', 'M365AppUsageData', 'EmailAppUsageData', 'TeamsDeviceData')
         }
         $context = Build-UserContext -UPN $Upn -Lookups $lookups -SkuInventoryData $inventory -SkuData $script:cadSku -Thresholds $thresholds -Now $script:cadNow `
@@ -241,6 +285,120 @@ BeforeAll {
     }
     foreach ($shape in 'zero', 'c2i7') {
         $script:cadRun["auto030-$shape"] = Invoke-CadSet (New-CadSeat -Arm never -Verdict 'Automation' -Mail (Get-CadMail $shape 10) -Upn "auto030-$shape@contoso.com")
+    }
+
+    # --- Finding 28 stage 2b: the conversions that are withheld (the same lines as BeforeDiscovery) ------------------------------
+    $cadSpecRun = @'
+        b030;030;200;plain;archive;nodlp;ENTERPRISEPACK;Archive
+        b040;040;200;plain;archive;nodlp;ENTERPRISEPACK;Archive
+        bm030;030;200;mdo;archive;nodlp;ENTERPRISEPACK;Archive
+        bm040;040;200;mdo;archive;nodlp;ENTERPRISEPACK;Archive
+        o50-030;030;51200;plain;noarch;nodlp;ENTERPRISEPACK;Oversize
+        o50-040;040;51200;plain;noarch;nodlp;ENTERPRISEPACK;Oversize
+        o50m-030;030;51200;mdo;noarch;nodlp;ENTERPRISEPACK;Oversize
+        o50m-040;040;51200;mdo;noarch;nodlp;ENTERPRISEPACK;Oversize
+        o51-030;030;51201;plain;noarch;nodlp;ENTERPRISEPACK;Oversize
+        o51-040;040;51201;plain;noarch;nodlp;ENTERPRISEPACK;Oversize
+        o60-030;030;61440;plain;noarch;nodlp;ENTERPRISEPACK;Oversize
+        o60-040;040;61440;plain;noarch;nodlp;ENTERPRISEPACK;Oversize
+        n-030;030;51199;plain;noarch;nodlp;ENTERPRISEPACK;Near
+        n-040;040;51199;plain;noarch;nodlp;ENTERPRISEPACK;Near
+        dlp-p030;030;200;plain;noarch;dlp;ENTERPRISEPACK;Dlp
+        dlp-m030;030;200;mdo;noarch;dlp;ENTERPRISEPACK;Dlp
+        dlp-p040;040;200;plain;noarch;dlp;ENTERPRISEPACK;Dlp
+        dlp-m040;040;200;mdo;noarch;dlp;ENTERPRISEPACK;Dlp
+        ph-p030;030;200;plain;noarch;nodlp;SPE_E5;Phone
+        ph-m030;030;200;mdo;noarch;nodlp;SPE_E5;Phone
+        ph-p040;040;200;plain;noarch;nodlp;SPE_E5;Phone
+        ph-m040;040;200;mdo;noarch;nodlp;SPE_E5;Phone
+        pho-030;030;51200;plain;noarch;nodlp;SPE_E5;PhoneBlocked
+        pho-040;040;51200;plain;noarch;nodlp;SPE_E5;PhoneBlocked
+        pha-030;030;200;plain;archive;nodlp;SPE_E5;PhoneBlocked
+        pha-040;040;200;plain;archive;nodlp;SPE_E5;PhoneBlocked
+'@
+    $script:cadSpecCfg = @(foreach ($line in ($cadSpecRun -split "`n")) {
+        $f = $line.Trim() -split ';'
+        if ($f.Count -ne 8) { continue }
+        @{ Id = $f[0]; Route = $f[1]; Size = [int]$f[2]; Mdo = ($f[3] -eq 'mdo'); Archive = ($f[4] -eq 'archive'); Dlp = ($f[5] -eq 'dlp'); Skus = $f[6]; Kind = $f[7] }
+    })
+    function script:New-CadWithheldSeat {
+        param($Cfg, [string]$Shape, [string]$Upn)
+        $arm = if ($Cfg.Route -eq '040') { 'dormant' } else { 'never' }
+        return New-CadSeat -Skus $Cfg.Skus -Arm $arm -MdoScope:$Cfg.Mdo -Archive:$Cfg.Archive -Dlp:$Cfg.Dlp -MailboxMB $Cfg.Size -Mail (Get-CadMail $Shape 150) -Upn $Upn
+    }
+    # The archive seats of the first runs above are the same seats: they are not built twice.
+    foreach ($cfg in $script:cadSpecCfg) {
+        foreach ($shape in 'zero', 'c2i0', 'c0i7', 'c2i7') {
+            $key = "$($cfg.Id)-$shape"
+            if (-not $script:cadRun.ContainsKey($key)) { $script:cadRun[$key] = Invoke-CadSet (New-CadWithheldSeat $cfg $shape "$key@contoso.com") }
+        }
+    }
+    # The text the calendar may never put on a card whose conversion is withheld.
+    $script:cadForbidden = 'delegates|The mailbox recorded|meetings? created|meeting interactions?'
+    function script:Get-CadMeta {
+        param($Card)
+        return (@($Card.Metadata.Keys | Sort-Object | ForEach-Object { "$_=$(@($Card.Metadata[$_]) -join '+')" }) -join '|')
+    }
+    function script:Get-CadHeldFacts {
+        param([string]$Key, [string]$Tag)
+        $facts = Get-CadFacts $Key $Tag
+        $cards = @(Get-CadCard $Key $Tag)
+        $facts['Count'] = $cards.Count
+        $facts['Meta'] = Get-CadMeta $cards[0]
+        return $facts
+    }
+    # What each kind of withheld card is, on the measured-zero twin and on the positive seat alike.
+    function script:Assert-CadKind {
+        param($Card, [string]$Kind, [string]$Because)
+        $Card | Should -Not -BeNullOrEmpty -Because $Because
+        $meta = $Card.Metadata
+        if ($Kind -eq 'Near') {
+            $Card.Tier | Should -Be 1 -Because $Because
+            $Card.Confidence | Should -BeExactly 'High' -Because $Because
+            Assert-CadMoney $Card.Savings 330.96d $Because
+            [bool]$meta['ConversionBlocked'] | Should -BeFalse -Because $Because
+            $meta.ContainsKey('RemediationIneligible') | Should -BeFalse -Because $Because
+            return
+        }
+        $Card.Tier | Should -Be 2 -Because $Because
+        $Card.Confidence | Should -BeExactly 'Review' -Because $Because
+        Assert-CadMoney $Card.Savings 0 $Because
+        $meta.ContainsKey('FlaggedSkus') | Should -BeFalse -Because "$Because : a withheld conversion claims no license"
+        switch ($Kind) {
+            'Archive' {
+                $meta['ConversionBlocked'] | Should -BeTrue -Because $Because
+                $meta.ContainsKey('RemediationIneligible') | Should -BeFalse -Because $Because
+                $Card.Text | Should -Match 'Conversion to an unlicensed shared mailbox is blocked' -Because $Because
+                $Card.Text | Should -Match 'in-place archive' -Because $Because
+            }
+            'Oversize' {
+                $meta['ConversionBlocked'] | Should -BeTrue -Because $Because
+                $meta.ContainsKey('RemediationIneligible') | Should -BeFalse -Because $Because
+                $Card.Text | Should -Match 'Conversion to an unlicensed shared mailbox is blocked' -Because $Because
+                $Card.Text | Should -Match 'at or over the 50 GB unlicensed shared-mailbox cap' -Because $Because
+            }
+            'Dlp' {
+                $meta['RemediationIneligible'] | Should -BeTrue -Because $Because
+                $meta.ContainsKey('ExchangeDlpBlockedSkus') | Should -BeTrue -Because $Because
+                $meta.ContainsKey('TeamsPhoneBlockedSkus') | Should -BeFalse -Because $Because
+                $Card.Text | Should -Match 'is not proposed while this is open' -Because $Because
+            }
+            'Phone' {
+                $meta['RemediationIneligible'] | Should -BeTrue -Because $Because
+                $meta.ContainsKey('TeamsPhoneBlockedSkus') | Should -BeTrue -Because $Because
+                $meta.ContainsKey('ExchangeDlpBlockedSkus') | Should -BeFalse -Because $Because
+                $Card.Text | Should -Match 'Verify the telephone service of this account first\.' -Because $Because
+            }
+            'PhoneBlocked' {
+                $meta['RemediationIneligible'] | Should -BeTrue -Because $Because
+                $meta['ConversionBlocked'] | Should -BeTrue -Because $Because
+                $meta.ContainsKey('TeamsPhoneBlockedSkus') | Should -BeTrue -Because $Because
+                $meta.ContainsKey('ExchangeDlpBlockedSkus') | Should -BeFalse -Because $Because
+                $Card.Text | Should -Match 'Verify the telephone service of this account first\.' -Because $Because
+                $Card.Text | Should -Match 'The conversion is also blocked' -Because $Because
+            }
+            default { throw "unknown kind $Kind" }
+        }
     }
 
     # --- the real CSV, read back --------------------------------------------------------------------------------------------
@@ -520,6 +678,94 @@ Describe 'Finding 28 stage 2: the archive and the hold act as they did, beside a
             $all | Should -Not -Match 'candidate for conversion to a shared mailbox'
             $all | Should -Not -Match 'Consider whether conversion to a shared mailbox'
             $all | Should -Not -Match 'before converting the mailbox'
+        }
+    }
+}
+
+# Finding 28 stage 2b (owner decisions 2026-12-17): where the conversion is withheld, the card is not touched. An archive-blocked or oversize mailbox
+# keeps its blocked card, a DLP-held or phone-held conversion keeps its held card, and none of them carries the calendar sentence or the request to
+# confirm the delegates: there is no conversion to confirm. Every seat below is compared with its own twin: the same mailbox with a measured-zero calendar.
+Describe 'Finding 28 stage 2b: the harness reaches the withheld conversion cards it claims to check' {
+    It '(control) <Id>: every shape was built, the mailbox is <Size> MB, and the measured-zero twin is the card it is named for (<Kind>)' -ForEach $script:cadWithheld {
+        foreach ($shape in 'zero', 'c2i0', 'c0i7', 'c2i7') {
+            $script:cadRun.ContainsKey("$Id-$shape") | Should -BeTrue -Because "$Id $shape"
+            $script:cadCsv.ContainsKey("$Id-$shape") | Should -BeTrue
+            [decimal]$script:cadRun["$Id-$shape"].Seat.Ctx.MailboxSizeMB | Should -Be $Size -Because "the size reached the context ($Id $shape)"
+        }
+        (Get-LoaCalendarUseReading -Ctx $script:cadRun["$Id-zero"].Seat.Ctx).Used | Should -BeFalse
+        foreach ($shape in 'c2i0', 'c0i7', 'c2i7') { (Get-LoaCalendarUseReading -Ctx $script:cadRun["$Id-$shape"].Seat.Ctx).Used | Should -BeTrue -Because "$Id $shape" }
+        $twin = @(Get-CadCard "$Id-zero" $Tag)
+        $twin.Count | Should -Be 1
+        Assert-CadKind $twin[0] $Kind "$Id zero"
+    }
+    It '(control) the 50 GB gate sits at 51200 MB: 51199 converts, 51200 and above are blocked, beside the same calendar: <Route>' -ForEach @(@{ Route = '030' }, @{ Route = '040' }) {
+        $near = (Get-CadCard "n-$Route-c2i7" 'SHARED_MBX_CANDIDATE')[0]
+        $at = (Get-CadCard "o50-$Route-c2i7" 'SHARED_MBX_CANDIDATE')[0]
+        $above = (Get-CadCard "o51-$Route-c2i7" 'SHARED_MBX_CANDIDATE')[0]
+        [bool]$near.Metadata['ConversionBlocked'] | Should -BeFalse
+        $near.Tier | Should -Be 1
+        $at.Metadata['ConversionBlocked'] | Should -BeTrue
+        $above.Metadata['ConversionBlocked'] | Should -BeTrue
+        $at.Text | Should -Not -Be $near.Text
+    }
+}
+
+Describe 'Finding 28 stage 2b: a withheld conversion keeps its financial outcome, its markers and its package beside a calendar' {
+    It '(control) <Id>, <Shape> (<Kind>): the same tags, cards, tier, confidence, amounts, SKU claims, markers and package as the measured-zero twin, and no conversion package' -ForEach $script:cadHeldRows {
+        $base = Get-CadHeldFacts "$Id-zero" $Tag
+        $run = Get-CadHeldFacts "$Id-$Shape" $Tag
+        foreach ($name in $base.Keys) { "$($run[$name])" | Should -BeExactly "$($base[$name])" -Because "$Id $Shape : $name" }
+        $base.Count | Should -Be 1
+        $card = (Get-CadCard "$Id-$Shape" $Tag)[0]
+        Assert-CadKind $card $Kind "$Id $Shape"
+        Assert-CadMoney ($script:cadRun["$Id-$Shape"].Row.'Estimated Annual Savings (EUR)') ([decimal]$script:cadRun["$Id-zero"].Row.'Estimated Annual Savings (EUR)') "$Id $Shape row"
+        (Get-CadPackages "$Id-$Shape").Keys | Should -Not -Contain 'Convert to shared mailboxes' -Because "$Id $Shape : a withheld conversion is in no conversion package"
+        (Get-CadPackages "$Id-zero").Keys | Should -Not -Contain 'Convert to shared mailboxes'
+    }
+    It '(control) <Id>, <Shape> (<Kind>): the card text is byte for byte the twin''s and carries no calendar sentence and no request to confirm the delegates' -ForEach $script:cadHeldRows {
+        $twin = (Get-CadCard "$Id-zero" $Tag)[0].Text
+        $text = (Get-CadCard "$Id-$Shape" $Tag)[0].Text
+        $text | Should -BeExactly $twin -Because "$Id $Shape"
+        $twin | Should -Not -Match $script:cadForbidden -Because 'the twin itself carries none'
+        $text | Should -Not -Match $script:cadForbidden -Because "$Id $Shape"
+        $text | Should -Not -Match 'Confirm that delegates use this calendar before converting the mailbox\.'
+        $text | Should -Not -Match 'meetings created|meeting interactions'
+    }
+    It '(control) <Id>, <Shape> (<Kind>): in the CSV the card''s own segment and All Tags are the twin''s, and no segment of the row asks for the delegates' -ForEach $script:cadHeldRows {
+        $twin = Get-CadSegment $script:cadCsv["$Id-zero"] $Tag
+        $segment = Get-CadSegment $script:cadCsv["$Id-$Shape"] $Tag
+        $segment | Should -Not -BeNullOrEmpty
+        $segment.Index | Should -Be $twin.Index
+        $segment.Text | Should -BeExactly $twin.Text -Because "$Id $Shape"
+        $script:cadCsv["$Id-$Shape"].'All Tags' | Should -BeExactly $script:cadCsv["$Id-zero"].'All Tags'
+        $segment.Text | Should -Not -Match $script:cadForbidden
+        $script:cadCsv["$Id-$Shape"].'Remediation Ineligible Tags' | Should -BeExactly $script:cadCsv["$Id-zero"].'Remediation Ineligible Tags'
+        $script:cadCsv["$Id-$Shape"].'Savings Breakdown' | Should -BeExactly $script:cadCsv["$Id-zero"].'Savings Breakdown'
+        $script:cadCsv["$Id-$Shape"].Assessment | Should -Not -Match 'Confirm that delegates use this calendar before converting the mailbox\.' -Because 'no segment of the row asks for the delegates'
+    }
+    It '(control) <Id>, <Shape> (<Kind>): the rendered dashboard card is the twin''s, with no calendar bullet and no request to confirm the delegates' -Skip:(-not $script:cadHasNode) -ForEach $script:cadHeldRows {
+        $twin = Get-CadRendered "$Id-zero" $Tag
+        $card = Get-CadRendered "$Id-$Shape" $Tag
+        $card.Html | Should -BeExactly $twin.Html -Because "$Id $Shape"
+        @($card.Bullets).Count | Should -Be @($twin.Bullets).Count
+        $card.Html | Should -Not -Match $script:cadForbidden
+        ($card.Bullets -join ' // ') | Should -Not -Match $script:cadForbidden
+        @($card.Bullets | Where-Object { $_ -ceq $script:cadConfirm }).Count | Should -Be 0
+    }
+}
+
+Describe 'Finding 28 stage 2b: a mailbox one megabyte under the cap is still converted, and still asks for its delegates' {
+    It '(control) <Id>, <Shape>: Tier 1, High, EUR 330.96, in the conversion package, with the evidence and the instruction in the card''s segment and its dashboard bullets' -ForEach $script:cadNearRows {
+        $card = (Get-CadCard "$Id-$Shape" $Tag)[0]
+        Assert-CadKind $card 'Near' "$Id $Shape"
+        Assert-CadMoney ($script:cadRun["$Id-$Shape"].Row.'Estimated Annual Savings (EUR)') 330.96d "$Id $Shape row"
+        (Get-CadPackages "$Id-$Shape").Keys | Should -Contain 'Convert to shared mailboxes'
+        $segment = (Get-CadSegment $script:cadCsv["$Id-$Shape"] $Tag).Text
+        $segment | Should -Match ([regex]::Escape("$(Get-CadEvidence $Says) $($script:cadConfirm)"))
+        if ($script:cadHasNodeNow) {
+            $bullets = (Get-CadRendered "$Id-$Shape" $Tag).Bullets
+            Test-CadPair $bullets (Get-CadEvidence $Says) $script:cadConfirm | Should -BeTrue -Because ($bullets -join ' // ')
+            @($bullets).Count | Should -BeLessOrEqual 7
         }
     }
 }
