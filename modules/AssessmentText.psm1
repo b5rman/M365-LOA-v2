@@ -42,6 +42,16 @@ function Get-LoaTrialProductMap {
             $products[$r.SkuPartNumber]=if ($pool.PaidSeats -eq 0) { 'Trial' } else { 'Mixed' }
         }
     }
+    if ($products.Count) {
+        # A recorded zero can also mean no price was available. Require the
+        # catalogue's free classification as well, and honour archived prices.
+        foreach ($r in $Inventory) {
+            if ($r.SkuPartNumber -and "$($r.'Monthly Unit Price (EUR)')" -match '^0+(?:[.,]0+)?$' -and
+                (Test-SkuRecognisedFree -Sku $r.SkuPartNumber)) {
+                $products[$r.SkuPartNumber]='Free'
+            }
+        }
+    }
     $products
 }
 
@@ -54,11 +64,13 @@ function Get-LoaTrialEstimateKind {
     # The export records amounts by finding, not by product. A paid add-on
     # beside a trial suite may account for the entire estimate. Only qualify
     # the estimate when every possible source has verified trial evidence.
-    $kind='Trial'
+    $kind=$null
     foreach ($product in ([string]$Row.'Assigned Licenses' -split ';')) {
         $split=$TrialProducts[$product.Trim()]
+        if ($split -eq 'Free') { continue }
         if ($split -eq 'Mixed') { $kind='Mixed' }
         elseif ($split -ne 'Trial') { return }
+        elseif (!$kind) { $kind='Trial' }
     }
     $kind
 }
@@ -89,6 +101,11 @@ function New-LoaPresentationEvidence {
                     $trialProducts[$key]=if ($pool.PaidSeats -eq 0) { 'Trial' } else { 'Mixed' }
                 }
             }
+        }
+    }
+    if ($trialProducts.Count) {
+        foreach ($key in $seats.Keys) {
+            if (Test-SkuRecognisedFree -Sku $key -SkuData $Tenant.SkuData) { $trialProducts[$key]='Free' }
         }
     }
     return @{ Seats=$seats; Devices=$Tenant.ManagedDevicesLoaded; Apps=(@($Tenant.AvailableData) -contains 'M365AppUsageData'); Defender=$Tenant.MdoCoverageChecked

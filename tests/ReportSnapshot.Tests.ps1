@@ -55,6 +55,10 @@ Describe 'LOA report snapshots and archived evidence' {
         $qualified.Public.TrialNotice | Should -Match 'trial.*list price'
         $qualified.Facts.Potential | Should -Be $paid.Facts.Potential
         $qualified.Signature | Should -BeExactly $paid.Signature
+        $free=New-SampleInventory @{SkuPartNumber='POWER_BI_STANDARD';ConsumedUnits=2;Available=0;'Monthly Unit Price (EUR)'='0,00';'Pricing Known'='False'}
+        $opts.Inventory+=@($free)
+        $row.'Assigned Licenses'='SPE_E5; POWER_BI_STANDARD'
+        (New-LoaReportSnapshot @opts -Mode $mode -Plan $plan).Public.TrialNotice | Should -Match 'trial.*list price'
         $trial.'Paid Seats'=1
         $trial.'Trial Seats'=1
         (New-LoaReportSnapshot @opts -Mode $mode -Plan $plan).Public.TrialNotice | Should -Match 'paid and trial'

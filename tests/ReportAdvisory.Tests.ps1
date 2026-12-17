@@ -70,6 +70,37 @@ Describe 'Presentation of trial and alternative opportunities' {
         $row.'Assigned Licenses'=''
         Get-LoaTrialEstimateKind $row $trial | Should -BeNullOrEmpty
     }
+    It 'retains a <_> estimate beside a confirmed free license in live and archived evidence' -ForEach @('Trial','Mixed') {
+        $kind=$_
+        $catalogue=Initialize-SkuData -ScriptRoot (Split-Path $PSScriptRoot) -WarningAction SilentlyContinue
+        $free=[pscustomobject]@{SkuPartNumber='POWER_BI_STANDARD';'Monthly Unit Price (EUR)'='0,00';'Pricing Known'='False';ConsumedUnits=1}
+        if ($kind -eq 'Mixed') { $sku.'Paid Seats'=1; $sku.'Trial Seats'=1 }
+        $subscription=@{Status='Enabled';ListComplete=$true;PaidLicenses=$sku.'Paid Seats';TrialLicenses=$sku.'Trial Seats';UnclassifiedSubscriptions=0}
+        $inventory=@{LkpSubscription=@{SPE_E5=$subscription};SubscribedSkus=@(
+            @{SkuPartNumber='SPE_E5';PrepaidUnits=@{Enabled=2;Warning=0};ConsumedUnits=2}
+            @{SkuPartNumber=$free.SkuPartNumber;PrepaidUnits=@{Enabled=1;Warning=0};ConsumedUnits=1}
+        )}
+        $live=(New-LoaPresentationEvidence $inventory @{SkuData=$catalogue}).TrialProducts
+        $archived=Get-LoaTrialProductMap @($sku,$free)
+        foreach ($map in $live,$archived) {
+            $row=New-ReviewRow DORMANT 'The €120 annual estimate applies to license reassignment.' 'Sign-in evidence.'
+            $row.'Assigned Licenses'='POWER_BI_STANDARD; SPE_E5'
+            Get-LoaTrialEstimateKind $row $map | Should -Be $kind
+            Set-LoaReviewedEvidence $row D90 $map
+            $row.'Assessment Summary' | Should -Match 'trial licenses|trial seats'
+            $row.'Assigned Licenses'='POWER_BI_STANDARD'
+            Get-LoaTrialEstimateKind $row $map | Should -BeNullOrEmpty
+        }
+        $row.'Assigned Licenses'='POWER_BI_STANDARD; SPE_E5'
+        $free.'Monthly Unit Price (EUR)'='12,50'
+        $free.'Pricing Known'='True'
+        Get-LoaTrialEstimateKind $row (Get-LoaTrialProductMap @($sku,$free)) | Should -BeNullOrEmpty
+        $free.SkuPartNumber='UNKNOWN_PRODUCT'
+        $free.'Monthly Unit Price (EUR)'='0'
+        $free.'Pricing Known'='False'
+        $row.'Assigned Licenses'='UNKNOWN_PRODUCT; SPE_E5'
+        Get-LoaTrialEstimateKind $row (Get-LoaTrialProductMap @($sku,$free)) | Should -BeNullOrEmpty
+    }
     It 'does not qualify zero-price or entirely paid products as trial value' {
         $sku.'Monthly Unit Price (EUR)'='0'
         (Get-LoaTrialProductMap @($sku)).Count | Should -Be 0
