@@ -589,7 +589,11 @@ function Set-LoaCustomerView {
             }
             $first=$Overflow.Index[$key]
             if (!$isSummary) { $cell.Value='View supporting findings ↗' }
+            # EPPlus sets the cell value from Display when assigning a link.
+            # Clear just the duplicate XML attribute afterwards. A long Display
+            # can prevent desktop Excel from opening the workbook.
             $cell.Hyperlink=[OfficeOpenXml.ExcelHyperLink]::new("'Full Findings'!A$first",$cell.Value)
+            $cell.Hyperlink.Display=$null
             if ($isSummary) {
                 # Excel limits hyperlink ScreenTips to 255 characters. Longer
                 # summaries get a readable note, including the final conditions.

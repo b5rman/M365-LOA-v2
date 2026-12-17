@@ -783,9 +783,10 @@ function Get-LoaRemediationText {
             'E3_TO_E1' {
                 $lead = "$mail $apps"
                 if (!$question -or $question -ceq 'Does this user need desktop Office apps?') {
-                    $question = 'Can each user work without desktop Office while retaining required mail, archive, security and SharePoint services?'
+                    $question = 'Has each user confirmed they can work without desktop Office while retaining required mail, archive, security and SharePoint services?'
+                    $checks = @($checks | Where-Object { $_ -cne 'User confirmation of no desktop need' })
                 }
-                $checks = @($checks | Where-Object { $_ -cnotin 'Mailbox under 50 GB', 'User confirmation of no desktop need' }) + @('Resolve unknown sizes and on-premises dependencies. Recheck the 50 GB limit, archive, retention and protection before switching.')
+                $checks = @($checks | Where-Object { $_ -cne 'Mailbox under 50 GB' }) + @('Resolve unknown sizes and on-premises dependencies. Recheck the 50 GB limit, archive, retention and protection before switching.')
             }
             'EXO_KIOSK' {
                 $lead = "$mail Exchange Kiosk depends on continued access through supported clients."

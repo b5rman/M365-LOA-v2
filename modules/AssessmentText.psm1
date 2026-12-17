@@ -203,8 +203,20 @@ function Get-LoaActionName($Tag, $Products, $Target) {
     }
 }
 
+function Get-LoaArchiveGap([string]$Text) {
+    # An unread expansion setting or an additional archive does not invalidate
+    # positive evidence that an archive exists. Keep those gaps specific.
+    @{
+        Status = $Text -match ('(?<!auto-expanding )(?<!additional )\barchive (?:status|state) could not be (?:verified|checked)\b' +
+            '|\bcould not verify the mailbox''s hold or archive (?:state|status)\b')
+        Expansion = $Text -match '\bauto-expanding archive (?:state|status) could not be (?:verified|checked)\b'
+        Additional = $Text -match '\badditional archive (?:state|status) could not be (?:verified|checked)\b'
+    }
+}
+
 function Get-LoaFindingText {
-    param([UserContext]$Context, [Recommendation]$Recommendation, [int]$Ordinal, [pscustomobject]$Row, [string]$ReportPeriod, [hashtable]$Evidence)
+    param([UserContext]$Context, [Recommendation]$Recommendation, [int]$Ordinal, [pscustomobject]$Row, [string]$ReportPeriod,
+          [hashtable]$Evidence, [hashtable]$ArchiveGap = (Get-LoaArchiveGap ($Row.Assessment ?? $Recommendation.Text)))
     $c = $Context
     $rec = $Recommendation
     $tag = $rec.Tag
@@ -213,12 +225,9 @@ function Get-LoaFindingText {
     # Cards without structured hold evidence still carry disclosures from
     # Get-HoldDisclosure and the scenario's own route. Match only explicit
     # gaps, never a routine reminder or a zero saving.
-    $verifyArchive = $rec.Text -match ('\barchive status could not be verified\b' +
-        '|\bhold and archive state could not be verified\b|\bcould not verify the mailbox''s hold or archive state\b')
-    $verifyExpansion = $rec.Text -match '\bhold and auto-expanding archive state could not be verified\b'
-    $verifyHold = $facts.VerifyHold -or $verifyExpansion -or $rec.Text -match (
-        '\bhold(?:, retention and archive| and archive)? (?:status|state)(?: and (?:mailbox use|any additional archive state))? could not be (?:verified|checked)\b' +
-        '|\bhold state cannot be read from Microsoft 365\b|\bcould not verify the mailbox''s hold or archive state\b')
+    $verifyHold = $facts.VerifyHold -or $rec.Text -match (
+        '\bhold(?:, retention and archive| and (?:auto-expanding )?archive)? (?:status|state)(?: and (?:mailbox use|any additional archive state))? could not be (?:verified|checked)\b' +
+        '|\bhold state cannot be read from Microsoft 365\b|\bcould not verify the mailbox''s hold or archive (?:state|status)\b')
     $target = $facts.Target
     $days = $ReportPeriod.TrimStart('D','d')
     $mb = Format-LoaSize $c.MailboxSizeMB
@@ -242,10 +251,10 @@ function Get-LoaFindingText {
     $background = if ("$($c.DaysSinceNonInteractive)" -ne '') { " A background sign-in occurred $(Format-LoaCount $c.DaysSinceNonInteractive day) ago." }
     # Report the explicit archive warning at account level, even on a deferred
     # change. A negative usage-report flag cannot clear the Exchange warning.
-    $archiveNote = if ($verifyArchive) { '' }
-    elseif ($c.HasArchiveMailbox -or $c.HasCrossPremisesArchive -or $c.ArchiveSizeMB -gt 0 -or $c.ArchiveStatus -eq 'Active') {
-        ' Preserve the active archive.'
-    } elseif ($c.MailboxHasArchive -in 'False','No') { ' No active archive was reported.' }
+    $archiveNote = if ($c.HasArchiveMailbox -or $c.HasCrossPremisesArchive -or $c.ArchiveSizeMB -gt 0 -or $c.ArchiveStatus -eq 'Active') {
+        ' Any change would need to preserve the active archive.'
+    } elseif ($ArchiveGap.Status -or $ArchiveGap.Expansion -or $ArchiveGap.Additional) { '' }
+    elseif ($c.MailboxHasArchive -in 'False','No') { ' No active archive was reported.' }
     elseif ($c.MailboxLocation -ne 'None') { ' Archive status is unknown.' }
     $holdNote = if ($c.HoldEvidenceState -eq 'None' -and !$c.IsLitigationHold) { ' No hold marker was detected.' }
     $products = if ($meta.FlaggedSkus) { (Format-LoaLicenseList ($meta.FlaggedSkus -join '; ')) -replace '; ', ', ' }
@@ -835,7 +844,8 @@ function Get-LoaFindingText {
     }
     $moneyKind = if ($rec.ComplianceCost -gt 0) { 'Cost' } elseif ($rec.Savings -gt 0) { 'Candidate' } elseif ($comparison -gt 0) { 'Comparison' } else { 'None' }
     [pscustomobject]@{
-        Ordinal=$Ordinal; Tag=$tag; Variant=$facts; VerifyHold=$verifyHold; VerifyExpansion=$verifyExpansion; VerifyArchive=$verifyArchive
+        Ordinal=$Ordinal; Tag=$tag; Variant=$facts; VerifyHold=$verifyHold
+        VerifyArchive=$ArchiveGap.Status; VerifyExpansion=$ArchiveGap.Expansion; VerifyAdditionalArchive=$ArchiveGap.Additional
         Subject=$(if ($tag -eq 'DUPLICATE' -and $meta.FlaggedSkus.Count -eq 1) { $meta.FlaggedSkus[0] } else { $facts.Source }); Target=$target
         Relation=$relation; Evidence=$rec.Text; Warnings=$blockers; PhoneBlocked=$phoneBlocked; PhoneCheck=$phoneCheck; Option=$rec.Category
         ActionName=$action; Tier=$rec.Tier; Products=$products; MoneyKind=$moneyKind; Summary=$message; Detail=$detail; Supported=$supported
@@ -857,6 +867,8 @@ function Get-LoaAccountText {
     $backup = ''
     $phone = ''
     $archiveStatusGap = if ($Findings.Where({$_.VerifyArchive}, 'First').Count) { 'Archive status could not be verified.' }
+    $expansionGap = if ($Findings.Where({$_.VerifyExpansion}, 'First').Count) { 'Auto-expanding archive status could not be verified.' }
+    $additionalGap = if ($Findings.Where({$_.VerifyAdditionalArchive}, 'First').Count) { 'The status of any additional archive could not be verified.' }
     if ($c.IsLitigationHold) {
         $evidence = $Row.'Mailbox Hold Evidence'
         if ($c.HoldEvidenceState -eq 'Affirmative' -and $c.HoldEvidenceKinds.Count) {
@@ -866,7 +878,10 @@ function Get-LoaAccountText {
         } else { $hold = 'A hold or retention marker does not establish what is preserved. Verify coverage first.' }
     } elseif ($Findings.Where({$_.VerifyHold -or $_.Variant.VerifyHold}, 'First').Count) {
         $hold = if ($c.HasCrossPremisesArchive) { 'Hold and retention status for the cloud archive could not be verified. Any change depends on preserving required coverage.' }
-                elseif ($Findings.Where({$_.VerifyExpansion}, 'First').Count) { 'Mailbox hold, retention and auto-expanding archive status could not be verified. Check coverage first.' }
+                elseif ($expansionGap) {
+                    $expansionGap = $null
+                    'Mailbox hold, retention and auto-expanding archive status could not be verified. Check coverage first.'
+                }
                 elseif ($archiveStatusGap) {
                     $archiveStatusGap = $null
                     'Mailbox hold, retention and archive status could not be verified. Check coverage first.'
@@ -893,7 +908,7 @@ function Get-LoaAccountText {
     $archiveRightsGap = if ($Findings.Evidence -match '(?:disable|covers) the archive could not be confirmed') {
         'Archive coverage could not be verified from the available license data.'
     }
-    $warnings = @($hold,$archiveStatusGap,$archiveSizeGap,$archiveRightsGap,$backup,$phone).Where({$_})
+    $warnings = @($hold,$archiveStatusGap,$expansionGap,$additionalGap,$archiveSizeGap,$archiveRightsGap,$backup,$phone).Where({$_})
     foreach ($warning in $warnings) { $parts.Add($warning) }
 
     $overlap = ($tags -contains 'DUPLICATE' -or $tags -contains 'PBI_PRO_WASTE') -and
@@ -919,7 +934,9 @@ function Get-LoaAccountText {
         $selected = if ($option.SwapPreferred) { $option.Swap } else { $option.Consolidation }
     }
     foreach ($f in $ordered) {
-        if ($alternative.Count -and $f.Tag -eq 'SUITE_INVERSION') { continue }
+        # A deferred phone card omits the comparison. Keep the separate E5
+        # assessment in that case, and never suppress a warning of its own.
+        if ($f.Tag -eq 'SUITE_INVERSION' -and $alternative.Count -and !$alternative[0].Warnings.Count -and !$f.Warnings.Count) { continue }
         $line = $f.Summary
         if ($f.Variant.Consolidation -gt 0) {
             $route = if ($f.Variant.SwapPreferred) { 'the device license swap' } else { 'E5 consolidation' }
@@ -1027,9 +1044,10 @@ function New-LoaAssessmentPresentation {
         }
         $segments = $Row.Assessment -split ' \| '
         if ($segments.Count -ne $tagged.Count) { return $fallback }
+        $archiveGap = Get-LoaArchiveGap $Row.Assessment
         $findings = for ($i=0; $i -lt $tagged.Count; $i++) {
             if (-not $segments[$i].Trim() -or $segments[$i] -cne $tagged[$i].Text) { return $fallback }
-            Get-LoaFindingText -Context $Context -Recommendation $tagged[$i] -Ordinal $i -Row $Row -ReportPeriod $ReportPeriod -Evidence $Evidence
+            Get-LoaFindingText -Context $Context -Recommendation $tagged[$i] -Ordinal $i -Row $Row -ReportPeriod $ReportPeriod -Evidence $Evidence -ArchiveGap $archiveGap
         }
         $rendered = Get-LoaAccountText -Findings @($findings) -Row $Row -Context $Context
         if ($rendered.Details.Count -ne $tagged.Count -or $rendered.Summary.Contains(' | ')) { return $fallback }

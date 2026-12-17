@@ -163,7 +163,7 @@ Describe 'Reviewed Excel display' -Skip:(-not (Get-Module -ListAvailable ImportE
     BeforeAll {
         Import-Module "$PSScriptRoot/../modules/ExcelWriter.psm1" -Force
         $overview = [pscustomobject]@{ Tier='Overview'; Category='Total Annual Spend'; Users=8; 'Annual Amount (EUR)'=984; 'Pct of Spend'='' }
-        $veryLong=('Detailed condition for retaining coverage. '*32)+'Final archive condition.'
+        $veryLong=((1..60 | ForEach-Object { "Condition $_ applies to the retained services." }) -join ' ')+' Final archive condition.'
         $rows[3].'Assessment Summary'=$veryLong
         $original = Export-LicenseOptimizationXlsx -UserRows $rows -SummaryRows @($overview) -OutputFolder $folder -Timestamp $stamp 6>$null
         & "$PSScriptRoot/../postprocess/M365-SummaryXLS.ps1" -OutputFolder $folder -SourceXlsx $original *> $null
@@ -216,12 +216,14 @@ Describe 'Reviewed Excel display' -Skip:(-not (Get-Module -ListAvailable ImportE
             if ($book -eq 'Assessment') {
                 $ws.Cells[2,4].Hyperlink | Should -Not -BeNullOrEmpty
                 $ws.Cells[2,4].Value | Should -Match '(?s)Check preservation first.*Review policy'
+                $veryLong.Length | Should -BeGreaterThan 2100
                 $ws.Cells[5,4].Value -replace '\s+•?\s*', ' ' | Should -BeExactly $veryLong
                 $ws.Cells[5,4].Hyperlink | Should -Not -BeNullOrEmpty
+                $ws.Cells[5,4].Hyperlink.Display | Should -BeNullOrEmpty -Because 'desktop Excel rejects a long duplicate of the cell text in the link'
                 $ws.Row(5).Height | Should -Be 18
                 $ws.Column(4).Width | Should -BeLessOrEqual 48
-                $ws.Cells[5,4].Comment.Text | Should -Match 'Final archive condition'
-                (Read-AccountNarrative 5 4) | Should -Match 'Final archive condition'
+                $ws.Cells[5,4].Comment.Text -replace '\s+•?\s*', ' ' | Should -BeExactly $veryLong
+                (Read-AccountNarrative 5 4) -replace '\s+•?\s*', ' ' | Should -BeExactly $veryLong
                 $ws.Cells[2,5].Hyperlink | Should -Not -BeNullOrEmpty
                 (Read-AccountNarrative 2 4) -replace '\r?\n+', ' ' | Should -BeExactly ($warning -replace '\r?\n+', ' ')
             } else {

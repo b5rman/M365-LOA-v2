@@ -118,6 +118,36 @@ Describe 'Assessment text contract' {
         $p.Row.Assessment=$p.Recommendations[0].Text='No hold marker was detected.'
         (New-LoaAssessmentPresentation @p).Summary | Should -Not -Match 'hold.*could not be verified'
     }
+    It 'honours an archive gap across findings in either order (<note>)' -ForEach @(
+        @{note='Archive status could not be verified.'; first=$true}
+        @{note='Hold and archive state could not be verified this run.'; first=$false}
+        @{note='Hold, retention and archive status could not be checked.'; first=$true}
+        @{note="This run could not verify the mailbox's hold or archive state."; first=$false}
+        @{note='Hold and auto-expanding archive state could not be verified this run.'; first=$true}
+    ) {
+        $tags=if ($first) { 'GUEST_REVIEW','EXO_RIGHTSIZE' } else { 'EXO_RIGHTSIZE','GUEST_REVIEW' }
+        $p=New-WordingExample @{Tags=$tags;Context=@{MailboxHasArchive='False'};Facts=@{}}
+        $p.Recommendations[[int](!$first)].Text=$note
+        $p.Row.Assessment=$p.Recommendations.Text -join ' | '
+        $r=New-LoaAssessmentPresentation @p
+        $r.Status | Should -Be 'Reviewed'
+        $r.Summary | Should -Match 'archive status could not be verified'
+        $r.Summary | Should -Not -Match 'No active archive|Archive status is unknown'
+        $r.Details | Should -Match ([regex]::Escape($note))
+        ($r.Details -split ' \| ').Count | Should -Be 2
+    }
+    It 'retains positive archive evidence alongside uncertainty about <scope>' -ForEach @(
+        @{scope='status';note='Hold and archive state could not be verified.'}
+        @{scope='additional archives';note='Hold status and any additional archive state could not be verified.'}
+    ) {
+        $p=New-WordingExample @{Tags=@('EXO_RIGHTSIZE');Context=@{HasArchiveMailbox=$true;MailboxHasArchive='False'};Facts=@{}}
+        $p.Row.Assessment=$p.Recommendations[0].Text=$note
+        $r=New-LoaAssessmentPresentation @p
+        $r.Summary | Should -Match 'active archive'
+        $r.Summary | Should -Not -Match 'No active archive'
+        $r.Summary | Should -Match 'could not be verified'
+        if ($scope -eq 'additional archives') { $r.Summary | Should -Match 'additional archive' }
+    }
     It 'keeps the guest replacement deferred alongside a live phone line' {
         $p=New-WordingExample @{Tags=@('GUEST_REVIEW','TEAMS_PHONE');Context=@{};Facts=@{GUEST_REVIEW=@{PhoneBlocked=$true};TEAMS_PHONE=@{Live=$true}}}
         $result=New-LoaAssessmentPresentation @p
@@ -147,7 +177,17 @@ Describe 'Assessment text contract' {
         $summary=(New-LoaAssessmentPresentation @p).Summary
         if ($warn) { $summary | Should -Match 'Defer.*phone service' }
         $summary | Should -Not -Match 'selected option alone|€120'
+        $summary | Should -Not -Match 'estimate uses'
         $summary | Should -Match "account is €$booked\.00"
+    }
+    It 'retains E5 consolidation when the phone alternative is deferred' {
+        $p=New-WordingExample @{Tags=@('SUITE_INVERSION','TEAMS_PHONE_RIGHTSIZE');Context=@{};Savings=100
+            Facts=@{SUITE_INVERSION=@{Savings=100};TEAMS_PHONE_RIGHTSIZE=@{Swap=120;Consolidation=100;SwapPreferred=$true;PhoneBlocked=$true}}}
+        $result=New-LoaAssessmentPresentation @p
+        $result.Summary | Should -Match 'E5'
+        $result.Summary | Should -Match 'Defer.*phone service'
+        $result.Summary | Should -Not -Match 'estimate uses|€120'
+        $result.Summary | Should -Match '€100\.00'
     }
     It 'keeps the active Copilot apps when there is also a meeting overlap and another finding' {
         $p=New-WordingExample @{Tags=@('COPILOT_ACTIVE','AI_OVERLAP_REVIEW','DUPLICATE');Context=@{CopilotActiveApps='Word, Teams'};Facts=@{}}

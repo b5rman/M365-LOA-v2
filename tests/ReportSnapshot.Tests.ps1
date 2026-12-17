@@ -236,6 +236,15 @@ Describe 'LOA report snapshots and archived evidence' {
         $s.Public.Notes[0].Kind | Should -Be 'Historical'
         $s.Public.Label | Should -Match '21 Jul 2026'
     }
+    It 'reports both unknown price and unverified quantities on a historically included product' {
+        $inv.'Pricing Known'='False'
+        $s=New-LoaReportSnapshot @opts -Mode Reproduce -Plan (New-SamplePlan -Original)
+        $s.Public.Notes.Count | Should -Be 1
+        $s.Public.Notes[0].Notice | Should -Match '2 unassigned.*Reference price unavailable.*Paid and trial quantities unverified'
+        $s.Public.Notes[0].Notice | Should -Match 'original assessment included.*€3,490'
+        $s.Facts.Potential | Should -Be 3642.48d
+        (New-LoaReportSnapshot @opts -Mode Reassess -Plan (New-SamplePlan)).Public.Notes.Count | Should -Be 0
+    }
     It 'changes only the selected pool term and reports unverified seats without a value' {
         $s=New-LoaReportSnapshot @opts -Mode Reassess -Plan (New-SamplePlan)
         $s.Facts.Keys | Should -Not -Contain 'Indicative'

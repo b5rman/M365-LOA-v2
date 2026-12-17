@@ -62,6 +62,9 @@ function Get-LoaBillingEvidence {
         }
         if ($Mode -eq 'Reproduce' -and $null -ne $booked -and ($unknown -or $actual -gt $seats.PaidAvailable)) {
             $kind = 'Historical'
+            if ($unknown -and $reason -in 'Reference price unavailable','No positive reference price') {
+                $reason+='. Paid and trial quantities unverified'
+            }
             $notice = "$name · $count unassigned. The original assessment included $(Format-LoaReportEuro $booked.SavingsEUR) a year. $reason in the archived inventory."
         } elseif ($kind -eq 'Paid' -and $reason -ne 'Paid subscription') { $kind = 'Information' }
         [pscustomobject]@{License=$name; Available=$count; Included=$actual; Evidence=$reason

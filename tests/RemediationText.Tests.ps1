@@ -162,6 +162,31 @@ Describe 'Reviewed remediation packages' {
         }
     }
 
+    It 'retains the unverified hold check with member counts for <_>' -ForEach @('DISABLED_ACCOUNT','SHARED_MBX_CANDIDATE') {
+        $row=New-MemberRow $_ -Reviewed
+        $row.Assessment='Exchange Online mailbox data is not available for this account, so hold status could not be verified.'
+        $plan=New-PackagePlan $row
+        $source=@($plan.Phases | ForEach-Object { $_.Packages })[0]
+        $source.DisplayEvidence.Counts.Total | Should -Be 1
+        $package=@((ConvertTo-LoaRemediationDisplayPlan $plan).Phases | ForEach-Object { $_.Packages })[0]
+        $package.Display.Status | Should -Be Reviewed
+        $package.Display.Lead | Should -Match 'could not verify hold or retention'
+        foreach ($checks in $package.Display.Checks,$package.Prerequisites) {
+            $checks -join ' ' | Should -Match 'hold or retention marker.*could not be verified by the audit.*Exchange Online mailbox data is unavailable'
+            $checks -join ' ' | Should -Not -Match 'already verified|audit found no hold'
+        }
+    }
+    It 'keeps user confirmation of desktop Office needs in the E3 to E1 decision' {
+        $plan=New-PackagePlan (New-MemberRow E3_TO_E1 -Reviewed)
+        $package=@((ConvertTo-LoaRemediationDisplayPlan $plan).Phases | ForEach-Object { $_.Packages })[0]
+        $package.Display.Question | Should -Match 'each user confirmed.*without desktop Office'
+        $package.Display.Question | Should -Match 'mail, archive, security and SharePoint'
+        $source=@($plan.Phases | ForEach-Object { $_.Packages })[0]
+        $source.VerificationQuestion='Is project approval recorded?'
+        $custom=@((ConvertTo-LoaRemediationDisplayPlan $plan).Phases | ForEach-Object { $_.Packages })[0]
+        $custom.Display.Question | Should -BeExactly 'Is project approval recorded?'
+        $custom.Display.Checks | Should -Contain 'User confirmation of no desktop need'
+    }
     It 'keeps the <level> licensing and policy alternatives with approval for <tag>' -ForEach @(
         @{tag='RISK_CA_COMPLIANCE';level='P2';policy='risk conditions'}
         @{tag='CA_COMPLIANCE';level='P1';policy='policy scope'}
