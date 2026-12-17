@@ -301,6 +301,7 @@
                 $rec.Text = "$lead$truncAbsence$truncVerify$groupNote$tail"
                 $rec.Savings = 0
             }
+            if ($tenant -and $tenant['IncludeAssessmentText']) { $rec.Metadata.Presentation = @{ Days=$days; Complete=$complete } }
             return $rec
         }
 
@@ -597,6 +598,7 @@
             # (Sol verdict 1) and nothing else: PPU, trial, inactive-capacity, the evidence-gap
             # codes and a truncated log all reach this same card, and none of them is one.
             $rec.Metadata = @{ PbiBlockerCode = $blockerCode; PbiLogComplete = [bool]$complete }
+            if ($tenant -and $tenant['IncludeAssessmentText']) { $rec.Metadata.Presentation = @{ Days=$days; Complete=$complete; EvidenceGap=$isEvidenceGap; Comparison=$(if ($priced -and -not $isEvidenceGap) { $proAnnual }) } }
             return $rec
         }
 

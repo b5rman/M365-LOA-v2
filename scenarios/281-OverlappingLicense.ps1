@@ -48,7 +48,7 @@
             }
             $rec = [Recommendation]::new()
             $rec.Tag = 'LICENSE_ERROR'
-            $rec.Text = "License assignment failed: $($ctx.LicenseErrors). Typical path: $errorGuidance."
+            $rec.Text = "License assignment failed: $(Format-LoaLicenseList $ctx.LicenseErrors -Errors). Typical path: $errorGuidance."
             $rec.Savings = 0; $rec.Confidence = 'High'; $rec.Tier = 2
             $results.Add($rec)
         }

@@ -865,7 +865,7 @@
       "evidence": [],
       "recommendation": {
         "action": "Validate/Assign",
-        "textTemplate": "PREREQ GAP — Entra Governance features require prerequisite subscriptions in the tenant (AAD_PREMIUM or AAD_PREMIUM_P2). Verify tenant prerequisites and renewal status."
+        "textTemplate": "Check whether the tenant has Microsoft Entra ID P1 or Microsoft Entra ID P2 for Entra Governance. Verify the subscription and renewal status."
       },
       "confidence": {
         "base": "Medium",
@@ -875,7 +875,7 @@
         "DOC-ENTRA-GOV-LIC"
       ],
       "manualCheck": [
-        "In Entra admin center: Billing > Licenses > Licensed features, confirm Governance prerequisites are present (AAD_PREMIUM or AAD_PREMIUM_P2).",
+        "In the Microsoft Entra admin center, go to Billing > Licenses > Licensed features and confirm that Microsoft Entra ID P1 or Microsoft Entra ID P2 is available for Entra Governance.",
         "If Governance SKU exists but prerequisites are missing/expired, features may not function as expected."
       ]
     },

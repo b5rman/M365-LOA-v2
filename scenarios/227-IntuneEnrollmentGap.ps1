@@ -67,7 +67,7 @@
         } else {
             # cubic PR #155: name the SKU so the pricing gap is actionable -- "the device
             # license" alone does not tell the reader which row is missing from the price file.
-            "Estimated cost: $E$($intuneUserAnnual.ToString('N2', [cultureinfo]::InvariantCulture))/yr (User). No list price is on file for the device license ($(Resolve-SkuFriendlyName 'INTUNE_A_D'), INTUNE_A_D), so no figure is quoted for that option."
+            "Estimated cost: $E$($intuneUserAnnual.ToString('N2', [cultureinfo]::InvariantCulture))/yr (User). No list price is on file for the device license ($(Resolve-SkuFriendlyName 'INTUNE_A_D')), so no figure is quoted for that option."
         }
         $deviceWord = if ($ctx.ManagedDeviceCount -eq 1) { "device" } else { "devices" }
 

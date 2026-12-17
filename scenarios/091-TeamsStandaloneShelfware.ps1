@@ -226,7 +226,7 @@
             $otherPaidSkus = @($ctx.SkuList | Where-Object { $_ -ne $tsSku -and (Test-SkuIsAssessable -Sku $_) -and (Get-SkuMonthlyPrice $_) -gt 0 })
             if ($otherPaidSkus.Count -gt 0) {
                 $rec.Tier = 2
-                $rec.Text += " This assessment covers only the standalone Teams license -- the account's other paid licenses ($($otherPaidSkus -join ', ')) are not included in this figure."
+                $rec.Text += " This assessment covers only the standalone Teams license -- the account's other paid licenses ($(Format-LicenseNameList -Skus $otherPaidSkus)) are not included in this figure."
             }
             $rec.Text += Get-UnassessedLicenceClause -Ctx $ctx -PriorResults $priorResults
             # LAST, after every note -- see the $moneyLine091 comment above.

@@ -10,14 +10,10 @@
 const fs = require('fs');
 const path = require('path');
 const { Packer, HeadingLevel } = require('docx');
-const brand = require('./docx-brand.js');
-const { text: txt, para, emptyPara, pageBreak, heading, bullet, calloutTable } = brand;
-
-// The template's single accent colour, used on headline figures only.
-const PURPLE = brand.BRAND.ACCENT;
+const template = require('./docx-brand.js');
 
 // ── CLI Args ────────────────────────────────────────────────────────────────
-const cli = brand.parseCli(process.argv.slice(2), path.resolve(__dirname, '..'));
+const cli = template.parseCli(process.argv.slice(2), path.resolve(__dirname, '..'));
 const inputPath  = cli.inputPath;
 const outputPath = cli.outputPath;
 
@@ -33,6 +29,10 @@ try {
   console.error(`Failed to read or parse input file "${inputPath}": ${err.message}`);
   process.exit(1);
 }
+
+const brand = template.forReport(data);
+const { text: txt, para, emptyPara, pageBreak, heading, bullet, calloutTable } = brand;
+const PURPLE = brand.BRAND.ACCENT;
 
 
 // ── Helper Functions ────────────────────────────────────────────────────────
@@ -97,7 +97,7 @@ function asKvRows(v) {
  */
 function kvTable(items, labelWidth = 5500, valueWidth = 3860) {
   return brand.kvTable(
-    items.filter(([k, v]) => v != null && v !== '').map(([k, v]) => [k, capText(v)]),
+    items.filter(([k, v]) => v != null && v !== '').map(([k, v]) => [k, capText(brand.reportText(v))]),
     labelWidth, valueWidth
   );
 }
@@ -111,11 +111,11 @@ function kvTable(items, labelWidth = 5500, valueWidth = 3860) {
  * @returns {Table}
  */
 function dataTable(headers, rows, widths) {
-  return brand.gridTable(headers, rows.map(row => row.map(capText)), widths);
+  return brand.gridTable(headers, rows.map(row => row.map(value => capText(brand.reportText(value)))), widths);
 }
 
 // ── Parse sections from data ────────────────────────────────────────────────
-const d = data;
+const d = { ...data, reportDate: brand.reportDate(data.reportDate) };
 
 // ── Build Document Sections ─────────────────────────────────────────────────
 const children = [];
@@ -123,7 +123,7 @@ const children = [];
 // ── COVER PAGE + TABLE OF CONTENTS (the EASI template composition) ───────────
 const coverChildren = [];
 const coverLines = [];
-if (d.customerName) coverLines.push([txt('Prepared for '), txt(capText(d.customerName), { bold: true })]);
+if (d.customerName) coverLines.push([txt('Prepared for ', brand.coverLabel), txt(capText(d.customerName), { bold: true, ...brand.coverName })]);
 if (d.reportDate)   coverLines.push([txt(capText(d.reportDate))]);
 const identity = brand.readIdentity(cli.engagementPath);
 coverChildren.push(...brand.coverPage({
@@ -140,22 +140,22 @@ coverChildren.push(para([
   txt('This report presents the findings of a Microsoft 365 license optimization assessment conducted on your tenant. The assessment analyzed all licensed users, shared mailboxes, room and equipment accounts, and unlicensed accounts targeted by security policies.')
 ]));
 coverChildren.push(para([
-  txt('Data was collected from 13+ Microsoft Graph usage-report endpoints, Exchange Online, Entra ID, and Security & Compliance \u2014 covering the last 90 days of activity. Each user was evaluated against the full set of optimization checks across three tiers:')
+  txt('The audit uses available sign-in, application, licensing and policy evidence. The findings fall into three groups.')
 ]));
 coverChildren.push(bullet([
-  txt('Tier 1 \u2014 Quick Wins: ', { bold: true }),
+  txt('Immediate optimization. ', { bold: true }),
   txt('Accounts where the full license cost may be reclaimable (disabled, dormant, inactive, or duplicate)')
 ]));
 coverChildren.push(bullet([
-  txt('Tier 2 \u2014 Right-Sizing: ', { bold: true }),
+  txt('License right-sizing. ', { bold: true }),
   txt('Active users whose usage pattern suggests a lighter license could meet their needs')
 ]));
 coverChildren.push(bullet([
-  txt('Tier 3 \u2014 Compliance & Review: ', { bold: true }),
+  txt('Compliance and additional findings. ', { bold: true }),
   txt('Security policy compliance gaps, informational observations, or areas requiring additional investment')
 ]));
 coverChildren.push(para([
-  txt('All findings are advisory. This report presents options, not decisions \u2014 the appropriate action for each user depends on your organization\u2019s specific requirements and policies.')
+  txt('The recommendations are advisory. Your organization decides which changes to approve based on business needs, data retention and security requirements.')
 ]));
 coverChildren.push(para([
   txt('This document should be read alongside the interactive HTML dashboard (for drill-down analysis) and the Excel workbook (for per-user detail).', { italics: true })
@@ -165,7 +165,7 @@ coverChildren.push(emptyPara());
 // ── DISCLAIMER ──────────────────────────────────────────────────────────────
 coverChildren.push(heading('Disclaimer'));
 coverChildren.push(para([
-  txt('All cost figures in this report are indicative estimates based on vendor list prices (EUR). Actual costs may differ due to EA, CSP, or volume pricing agreements. Copilot usage and Cloud PC analytics rely on Microsoft Graph beta APIs; these sections may show limited results until the APIs become generally available. All assessments are advisory and should be validated with stakeholders before any changes are made. Usage data is based on the last 90 days and may not reflect seasonal patterns.', { italics: true })
+  txt('Estimates use Microsoft list prices in euros. Agreements, renewal dates and seasonal usage may affect the savings you can realize. Some usage reports have limited coverage.', { italics: true })
 ]));
 coverChildren.push(emptyPara());
 coverChildren.push(para([
@@ -185,6 +185,7 @@ coverChildren.push(pageBreak());
 
 // ── EXECUTIVE FINANCIAL SUMMARY ─────────────────────────────────────────────
 coverChildren.push(heading('Executive Financial Summary'));
+if (d.reportView) coverChildren.push(para(d.reportView.Label, { italics: true, after: 100 }));
 
 // The headline money. M365-AssessmentDoc.ps1 sends each figure as a number when the run states it exactly, beside
 // the text field earlier payloads carry. A number is tested for presence, never truthiness: a measured zero prints.
@@ -198,31 +199,35 @@ const isAmount = v => typeof v === 'number' && Number.isFinite(v);
 function euro(v, digits) {
   return '€' + v.toLocaleString('de-DE', { minimumFractionDigits: digits, maximumFractionDigits: digits });
 }
-const spendText = isAmount(d.totalAnnualSpendAmount) ? euro(d.totalAnnualSpendAmount, 0) : (d.totalAnnualSpend || '');
-const potentialText = isAmount(d.optimizationPotentialAmount) ? euro(d.optimizationPotentialAmount, 0) : (d.optimizationPotential || '');
+const spendText = isAmount(d.totalAnnualSpendAmount) ? euro(d.totalAnnualSpendAmount, 0) : brand.reportMoney(d.totalAnnualSpend);
+const potentialText = isAmount(d.optimizationPotentialAmount) ? euro(d.optimizationPotentialAmount, 0) : brand.reportMoney(d.optimizationPotential);
 
 // Big numbers callout
 if (spendText || potentialText) {
+  const hasTrialValue = d.reportView?.HasTrialValue || d.reportView?.TrialNotice;
   coverChildren.push(calloutTable([
     [
-      brand.cellPara('Total Annual Spend'),
+      brand.cellPara(hasTrialValue ? 'Annual License Value' : 'Total Annual Spend'),
       brand.cellPara([txt(spendText || '—', { bold: true, size: 36 })])
     ],
     [
-      brand.cellPara('Estimated Optimization Potential'),
+      brand.cellPara(d.reportView?.TrialNotice ? 'Annual Optimization Potential' : 'Potential Annual Savings'),
       brand.cellPara([txt(potentialText || '—', { bold: true, color: PURPLE, size: 36 })]),
-      brand.cellPara(d.optimizationPct || '')
+      brand.cellPara(hasTrialValue ? String(d.optimizationPct || '').replace('annual spend', 'annual license value') : d.optimizationPct || '')
     ]
   ]));
   coverChildren.push(emptyPara());
 }
 
+if (d.reportView?.TrialNotice) coverChildren.push(para(d.reportView.TrialNotice, { after: 120 }));
+
 // Compliance cost callout -- its own guard: a compliance figure is reported whether or not the spend figures above
 // are present. A run that carries no total says so; a measured zero is printed as zero.
+coverChildren.push(para('Annual estimates are rounded for display. Totals use the original amounts, including cents.', { italics: true }));
 const complianceText = isAmount(d.complianceCostAmount) ? `${euro(d.complianceCostAmount, 0)}/yr`
-  : (d.complianceCost || (d.complianceCostUnavailable ? 'Not available' : ''));
+  : (brand.reportMoney(d.complianceCost) || (d.complianceCostUnavailable ? 'Not available' : ''));
 if (complianceText) {
-  let complianceNote = 'This represents the estimated annual cost of add-on licenses needed to close identified compliance gaps (Conditional Access, Defender for Office 365, Privileged Identity Management). Alternatively, affected users or mailboxes can be excluded from the relevant policies to avoid this cost.';
+  let complianceNote = 'The audit identified accounts that may need additional licenses to maintain security and compliance coverage. These costs are separate from potential savings.';
   if (d.complianceCostAmount === 0) {
     complianceNote = 'No add-on license cost is booked for compliance findings in this assessment.';
   } else if (!isAmount(d.complianceCostAmount) && !d.complianceCost) {
@@ -230,7 +235,7 @@ if (complianceText) {
   }
   coverChildren.push(calloutTable([[
     brand.cellPara([
-      txt('Estimated Compliance Remediation Cost: '),
+      txt('Potential Compliance Costs  '),
       txt(complianceText, { bold: true })
     ]),
     brand.cellPara([txt(complianceNote, { italics: true })])
@@ -268,7 +273,7 @@ function tierRows(items) {
     i.coFired
       ? [brand.cellPara(capText(i.category)), brand.cellPara([txt('Savings from other findings on these accounts', { italics: true, size: 16 })])]
       : capText(i.category),
-    capText(tierAmountCell(i)),
+    capText(brand.reportText(tierAmountCell(i))),
     capText(i.residual ? `${i.count} (overlapping subset)` : i.count)
   ]);
 }
@@ -276,13 +281,13 @@ function tierRows(items) {
 // Tier 1 Quick Wins
 const tier1Items = d.tier1 ? asArray(d.tier1.items) : [];
 if (tier1Items.length > 0) {
-  coverChildren.push(heading('Tier 1 — Quick Wins', HeadingLevel.HEADING_2));
+  coverChildren.push(heading('Immediate Optimization Opportunities', HeadingLevel.HEADING_2));
   coverChildren.push(para('Potential license cost that may be recoverable by reviewing dormant, disabled, or unused licenses.'));
-  coverChildren.push(brand.gridTable(['Category', 'Potential Annual Savings', 'Users'], tierRows(tier1Items), [5000, 2500, 1860]));
+  coverChildren.push(brand.gridTable(['Category', 'Potential Annual Savings', 'Accounts'], tierRows(tier1Items), [5000, 2500, 1860]));
   if (d.tier1.subtotal) {
     coverChildren.push(para([
-      txt('Tier 1 Subtotal: ', { bold: true }),
-      txt(d.tier1.subtotal, { bold: true, color: PURPLE })
+      txt('Immediate optimization subtotal   ', { bold: true }),
+      txt(brand.reportText(d.tier1.subtotal), { bold: true, color: PURPLE })
     ], { after: 200 }));
   }
 }
@@ -290,13 +295,13 @@ if (tier1Items.length > 0) {
 // Tier 2 Right-Sizing
 const tier2Items = d.tier2 ? asArray(d.tier2.items) : [];
 if (tier2Items.length > 0) {
-  coverChildren.push(heading('Tier 2 — Right-Sizing Opportunities', HeadingLevel.HEADING_2));
-  coverChildren.push(para('Potential savings identified through SKU downgrades, consolidation, and plan alignment. These opportunities should be reviewed with stakeholders before implementation.'));
-  coverChildren.push(brand.gridTable(['Opportunity', 'Potential Annual Savings', 'Users'], tierRows(tier2Items), [5000, 2500, 1860]));
+  coverChildren.push(heading('License Right-Sizing Opportunities', HeadingLevel.HEADING_2));
+  coverChildren.push(para('Usage patterns suggest that lower-cost licenses or consolidated subscriptions may meet current needs. Preserve required applications, services and security features.'));
+  coverChildren.push(brand.gridTable(['Opportunity', 'Potential Annual Savings', 'Accounts'], tierRows(tier2Items), [5000, 2500, 1860]));
   if (d.tier2.subtotal) {
     coverChildren.push(para([
-      txt('Tier 2 Subtotal: ', { bold: true }),
-      txt(d.tier2.subtotal, { bold: true, color: PURPLE })
+      txt('Right-sizing subtotal   ', { bold: true }),
+      txt(brand.reportText(d.tier2.subtotal), { bold: true, color: PURPLE })
     ], { after: 200 }));
   }
 }
@@ -315,26 +320,26 @@ const tenantRs = (d.tenantRightSizing && d.tenantRightSizing.amount) ? d.tenantR
 // adds a Tier 3 card's own savings to its row. A historical input has no Other rows and keeps the single line below.
 const otherItems = d.other ? asArray(d.other.items) : [];
 if (otherItems.length > 0) {
-  coverChildren.push(heading('Other — Compliance and Review Findings', HeadingLevel.HEADING_2));
-  coverChildren.push(para('Accounts whose main finding is a compliance or review finding. These findings book no savings of their own; any amount on these rows comes from other findings on the same accounts.'));
-  coverChildren.push(brand.gridTable(['Finding', 'Potential Annual Savings', 'Users'], tierRows(otherItems), [5000, 2500, 1860]));
+  coverChildren.push(heading('Compliance and Additional Findings', HeadingLevel.HEADING_2));
+  coverChildren.push(para('These accounts have a primary compliance or review finding. The savings below come from separate opportunities on the same accounts.'));
+  coverChildren.push(brand.gridTable(['Finding', 'Potential Annual Savings', 'Accounts'], tierRows(otherItems), [5000, 2500, 1860]));
 }
 if (d.otherSavings) {
   // FIX 2: append the /yr unit so this figure matches its Tier 1/Tier 2 subtotal siblings,
-  // which already carry it in the captured .txt value (e.g. "Tier 2 Subtotal: €4.745,64/yr").
+  // which already carry it in the captured .txt value (e.g. "Right-sizing subtotal   €4.745,64/yr").
   coverChildren.push(para(otherItems.length > 0
-    ? [txt('Other Subtotal: ', { bold: true }), txt(`${d.otherSavings}/yr`, { bold: true, color: PURPLE })]
-    : [txt('Other savings (secondary findings on compliance-primary users): '), txt(`${d.otherSavings}/yr`, { bold: true, color: PURPLE })], { after: 80 }));
-  // The equation's right side is the exact amount, so both sides balance: the number when the payload has one, else the
+    ? [txt('Other savings subtotal   ', { bold: true }), txt(`${brand.reportText(d.otherSavings)}/yr`, { bold: true, color: PURPLE })]
+    : [txt('Other savings (secondary findings on compliance-primary users): '), txt(`${brand.reportText(d.otherSavings)}/yr`, { bold: true, color: PURPLE })], { after: 80 }));
+  // Keep cents in the reconciliation equation. Older payloads fall back to the
   // summary text's exact-cents string, else (an older output folder) the whole-euro headline text.
   // With a Teams Rooms Pro-to-Basic amount (the tenant-level term that joined the headline 2026-10-11) the sum has a
   // fifth part; without one the sentence is the long-standing four-part form, unchanged.
   const equationTotal = isAmount(d.optimizationPotentialAmount) ? euro(d.optimizationPotentialAmount, 2)
-    : (d.optimizationPotentialExact || d.optimizationPotential || '—');
+    : brand.reportMoney(d.optimizationPotentialExact || d.optimizationPotential || '—', true);
   coverChildren.push(para([
     txt(tenantRs
-      ? `Tier 1 + Tier 2 + Other savings + Unassigned pool + Tenant right-sizing = ${equationTotal}`
-      : `Tier 1 + Tier 2 + Other savings + Unassigned pool = ${equationTotal}`, { italics: true })
+      ? `Immediate optimization + Right-sizing + Other savings + Unassigned licenses + Tenant right-sizing = ${equationTotal}`
+      : `Immediate optimization + Right-sizing + Other savings + Unassigned licenses = ${equationTotal}`, { italics: true })
   ], { after: 200 }));
 }
 
@@ -342,22 +347,29 @@ if (d.otherSavings) {
 const poolWasteItems = d.poolWaste ? asArray(d.poolWaste.items) : [];
 if (poolWasteItems.length > 0) {
   coverChildren.push(heading('Unassigned License Pool', HeadingLevel.HEADING_2));
-  coverChildren.push(para('Paid licenses with unassigned seats. Consider reducing seat count at next renewal or assigning to users who need them.'));
+  coverChildren.push(para('These unassigned licenses are included in the estimate. Consider reducing quantities at renewal if there is no planned use.'));
   coverChildren.push(dataTable(
-    ['SKU', 'Unassigned / Total', 'Potential Reclaim'],
+    ['License', 'Unassigned seats', 'Potential Annual Savings'],
     poolWasteItems.map(i => [i.sku, i.seats, i.amount]),
     [4500, 2500, 2360]
   ));
   if (d.poolWaste.total) {
     coverChildren.push(para([
-      txt('Pool Waste Total: ', { bold: true }),
-      txt(d.poolWaste.total, { bold: true, color: PURPLE })
+      txt('Unassigned licenses subtotal   ', { bold: true }),
+      txt(brand.reportText(d.poolWaste.total), { bold: true, color: PURPLE })
     ], { after: 200 }));
   }
 }
 
+if (d.reportView?.Notes?.length) {
+  coverChildren.push(heading(d.reportView.Heading, 2));
+  for (const note of d.reportView.Notes) {
+    coverChildren.push(para(brand.reportMoney(note.Notice), { after: 120 }));
+  }
+}
+
 // Tenant-level right-sizing: the Teams Rooms Pro licences that can move to the free Basic licence. Like the pool it
-// is a tenant figure no user row books, it is in Estimated Optimization Potential, and it is in neither tier subtotal.
+// is a tenant figure no user row books, it is in Potential Annual Savings, and it is in neither tier subtotal.
 if (tenantRs) {
   coverChildren.push(heading('Tenant-Level Right-Sizing', HeadingLevel.HEADING_2));
   coverChildren.push(dataTable(
@@ -382,7 +394,7 @@ const spendClaimed = (spendDynamics && spendNa.dynamicsClaimed && spendNa.dynami
 if (spendItems.length > 0 || spendDynamics) {
   coverChildren.push(heading('Spend Counted, Not Assessed', HeadingLevel.HEADING_2));
   coverChildren.push(para(spendClaimed
-    ? 'These amounts are inside the Total Annual Spend above. They are not savings, with one exception: the Dynamics 365 amount booked for removal below is already inside the Estimated Optimization Potential.'
+    ? 'These amounts are inside the Total Annual Spend above. They are not savings, with one exception: the Dynamics 365 amount booked for removal below is already inside the Potential Annual Savings.'
     : 'These amounts are inside the Total Annual Spend above. They are not savings, and no finding in this report books them.'));
   if (spendItems.length > 0) {
     coverChildren.push(dataTable(
@@ -393,16 +405,16 @@ if (spendItems.length > 0 || spendDynamics) {
     if (spendNa.total) {
       coverChildren.push(para([
         txt('Tenant-level subscriptions total: ', { bold: true }),
-        txt(spendNa.total, { bold: true, color: PURPLE })
+        txt(brand.reportText(spendNa.total), { bold: true, color: PURPLE })
       ], { after: 200 }));
     }
   }
   if (spendDynamics) {
     coverChildren.push(para([
-      txt(`Dynamics 365 user licenses: ${spendDynamics.accounts} account(s), `),
-      txt(`${spendDynamics.amount}/yr`, { bold: true, color: PURPLE }),
+      txt(`Dynamics 365 user licenses: ${spendDynamics.accounts} ${Number(spendDynamics.accounts) === 1 ? 'account' : 'accounts'}, `),
+      txt(`${brand.reportText(spendDynamics.amount)}/yr`, { bold: true, color: PURPLE }),
       txt(spendClaimed
-        ? `, of which ${spendClaimed.amount}/yr on ${spendClaimed.accounts} disabled, dormant or never-signed-in account(s) is booked for removal. The assessment collects no Dynamics usage, so these licences are counted in spend and not assessed, apart from the amount booked for removal.`
+        ? `, of which ${brand.reportText(spendClaimed.amount)}/yr on ${spendClaimed.accounts} disabled, dormant or never-signed-in ${Number(spendClaimed.accounts) === 1 ? 'account' : 'accounts'} is booked for removal. The assessment collects no Dynamics usage, so these licences are counted in spend and not assessed, apart from the amount booked for removal.`
         : '. The assessment collects no Dynamics usage, so these licences are counted in spend and are not assessed.')
     ], { after: 200 }));
   }
@@ -412,7 +424,14 @@ coverChildren.push(pageBreak());
 
 // ── ACCOUNT & ROLE OVERVIEW ─────────────────────────────────────────────────
 coverChildren.push(heading('Account & Role Overview'));
-const accountFlags = asKvRows(d.accountFlags);
+// The archive can carry a terse internal comment after a count. Keep the
+// measured count. Compliance scope and limitations are handled separately.
+function accountCounts(items) {
+  return asKvRows(items).filter(([,v]) => v != null && !/^0\s*<-/.test(String(v))).map(([name,value]) => [
+    brand.reportText(name), String(value).replace(/^(\d+(?:\s+\([^)]*\))?)\s*<-.*/, '$1')
+  ]);
+}
+const accountFlags = accountCounts(d.accountFlags);
 if (accountFlags.length > 0) {
   coverChildren.push(kvTable(accountFlags));
 }
@@ -421,9 +440,12 @@ coverChildren.push(emptyPara());
 
 // ── ACTIVITY-BASED FINDINGS ─────────────────────────────────────────────────
 coverChildren.push(heading('Activity-Based Findings'));
-const activityFlags = asKvRows(d.activityFlags);
+const activityFlags = accountCounts(d.activityFlags);
 if (activityFlags.length > 0) {
   coverChildren.push(kvTable(activityFlags));
+  if (activityFlags.some(([name]) => /^Dormant \(/i.test(name))) {
+    coverChildren.push(para('Dormant accounts had no recent interactive sign-in or qualifying workload activity. Reassignment may be appropriate once any continued access and data retention needs are addressed.'));
+  }
 }
 
 coverChildren.push(emptyPara());
@@ -433,7 +455,13 @@ coverChildren.push(pageBreak());
 
 // ── COMPLIANCE GAPS ─────────────────────────────────────────────────────────
 coverChildren.push(heading('Licensing Compliance'));
-const compliance = asKvRows(d.compliance);
+const compliance = asKvRows(d.compliance)
+  .filter(([,v]) => v != null && !/^0\s*<-/.test(String(v)))
+  .map(([label,v]) => [label,String(v).replace(/\s*<-\s*/g,' — ')
+    .replace('no licence to buy P1 against; exclude from policy or license the account',
+      'Appropriate licensing or a security-approved policy exception could be considered while maintaining required protection.')
+    .replace('Options: license the remaining population (MDO P1), or disable the workload protection.',
+      'Preserve required coverage. Consider Defender for Office 365 Plan 1 for accounts that need it.')]);
 // The Note below DEFINES a licensing gap -- a licence that may need to be added. The Purview
 // deployment row is deliberately not one: it reports how much Purview is CONFIGURED and makes
 // no claim about entitlement (see the PURVIEW DEPLOYMENT NOTICE block in SummaryEngine.psm1).
@@ -449,7 +477,7 @@ if (complianceGapRows.length > 0) {
   coverChildren.push(emptyPara());
   coverChildren.push(para([
     txt('Note: ', { bold: true }),
-    txt('Compliance gaps represent licenses that may need to be added to maintain policy coverage. Alternatively, exclude affected users from the policy to avoid the compliance cost.')
+    txt('Preserve required protection. Retain or acquire appropriate licensing where needed. Any exception to policy coverage requires explicit security owner approval.')
   ]));
 }
 if (purviewRows.length > 0) {
@@ -483,19 +511,23 @@ if (d.copilot && d.copilot.totalHolders > 0) {
     ],
     [
       brand.cellPara('Annual Investment'),
-      brand.cellPara([txt('\u20AC' + annualInvest.toLocaleString('de-DE'), { bold: true, size: 28 })]),
-      brand.cellPara('\u20AC' + (cpTotal > 0 ? Math.round(annualInvest / cpTotal / 12) : 0) + '/user/month')
+      brand.cellPara([txt('\u20AC' + annualInvest.toLocaleString('de-DE', {maximumFractionDigits:0}), { bold: true, size: 28 })]),
+      brand.cellPara('\u20AC' + (cpTotal > 0 ? (annualInvest / cpTotal / 12).toLocaleString('de-DE', {maximumFractionDigits:2}) : 0) + '/user/month')
     ],
     [
       brand.cellPara('Cost per Active User'),
       brand.cellPara([txt(costPerActive > 0 ? '\u20AC' + costPerActive.toLocaleString('de-DE') + '/yr' : '\u2014', { bold: true, size: 28 })]),
-      brand.cellPara(cpReclaim > 0 ? cpReclaim + ' reclaim candidate(s)' : cpWatchlist > 0 ? cpWatchlist + ' on watchlist' : 'All holders active')
+      brand.cellPara(cpReclaim > 0 ? cpReclaim + (cpReclaim === 1 ? ' reassignment candidate' : ' reassignment candidates') : cpWatchlist > 0 ? cpWatchlist + ' on watchlist' : 'All holders active')
     ]
   ]));
   coverChildren.push(emptyPara());
 
   // Pipeline detail
-  coverChildren.push(kvTable(asKvRows(d.copilot.items)));
+  coverChildren.push(para('Annual investment is existing expenditure. Active users with no recorded Copilot activity may benefit from training. Their license cost is excluded from reclaim savings unless a separate finding supports a change.'));
+  const cpItems = asKvRows(d.copilot.items).map(([label,v]) => [label, String(v).replace(/\s*<-\s*/g, ' — ')]);
+  const cpRows = cpItems.filter(([k,v]) => !(k === 'Watchlist (at risk)' && cpItems.some(([label]) => label === 'WATCHLIST (at risk)')) && !/^€?0(?:[.,]00)?(?:\/yr)?(?:\s|$)/.test(v))
+    .map(([k,v]) => [String(k).replace('KEEP (active usage)','Active usage').replace('WATCHLIST (at risk)','Adoption opportunity').replace('RECLAIM (no readiness)','Reassignment candidates'),v]);
+  if (cpRows.length) coverChildren.push(kvTable(cpRows));
   coverChildren.push(emptyPara());
 }
 
@@ -513,7 +545,7 @@ if (subscriptionAlerts.length > 0) {
   coverChildren.push(heading('Subscription Alerts'));
   coverChildren.push(para('The following subscriptions are expiring within 90 days or have non-standard status.'));
   coverChildren.push(dataTable(
-    ['SKU', 'Status', 'Days Remaining'],
+    ['License', 'Status', 'Days Remaining'],
     subscriptionAlerts.map(a => [a.sku, a.status, a.days]),
     [5500, 2000, 1860]
   ));
@@ -523,10 +555,10 @@ if (subscriptionAlerts.length > 0) {
 // ── SKU INVENTORY (conditional) ──────────────────────────────────────────────
 const skuInventory = asArray(d.skuInventory);
 if (skuInventory.length > 0) {
-  coverChildren.push(heading('SKU Inventory'));
+  coverChildren.push(heading('License Inventory'));
   coverChildren.push(para('Active license subscriptions with consumed seats and annual cost.'));
   coverChildren.push(dataTable(
-    ['SKU', 'Consumed / Total', 'Available', 'Annual Cost', 'Status'],
+    ['License', 'Consumed / Total', 'Available', 'Annual Cost', 'Status'],
     skuInventory.map(s => [s.sku, s.consumed, s.available, s.cost, s.status]),
     [3800, 1600, 1100, 1500, 1360]
   ));

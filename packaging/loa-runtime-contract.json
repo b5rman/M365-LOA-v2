@@ -30,6 +30,7 @@
     "ImportExcel": "7.8.10"
   },
   "moduleFiles": [
+    "modules/AssessmentText.psm1",
     "modules/AuditLogCollection.psm1",
     "modules/Classes.psm1",
     "modules/ComplianceCollection.psm1",
@@ -44,6 +45,8 @@
     "modules/PbiActivityCollection.psm1",
     "modules/PstnCollection.psm1",
     "modules/RemediationEngine.psm1",
+    "modules/RemediationText.psm1",
+    "modules/ReportSnapshot.psm1",
     "modules/ScenarioEngine.psm1",
     "modules/SecureReports.psm1",
     "modules/SignInLogCollection.psm1",

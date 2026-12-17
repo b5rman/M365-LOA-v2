@@ -1633,7 +1633,7 @@ function Build-ExecutiveSummary {
     $legacyMarketingAccounts = Get-LoaLegacyMarketingAccountCount -UserRows $UserRows
     if ($legacyMarketingAccounts -gt 0) {
         $legacyMarketingRetired = Get-LoaLegacyMarketingRetiredNote
-        & $addRow "Tenant" "Legacy Dynamics 365 Marketing user licences: $legacyMarketingAccounts account(s) hold D365_MARKETING_USER$legacyMarketingRetired, a licence Microsoft no longer renews since September 2025; user access is tenant-level under Customer Insights -- review at renewal" $legacyMarketingAccounts "" ""
+        & $addRow "Tenant" "Legacy Dynamics 365 Marketing user licences: $legacyMarketingAccounts account(s) hold Dynamics 365 for Marketing USL$legacyMarketingRetired, a licence Microsoft no longer renews since September 2025; user access is tenant-level under Customer Insights -- review at renewal" $legacyMarketingAccounts "" ""
     }
 
     # -- Product-Specific --
@@ -2425,7 +2425,7 @@ function Export-OptimizationSummaryText {
         $deptCost = ($_.Group | Measure-Object -Property 'Annual License Cost (EUR)' -Sum).Sum
         if (-not $deptCost) { $deptCost = 0 }
         [PSCustomObject]@{ Name = $_.Name; Count = $_.Count; Cost = [math]::Round($deptCost, 2) }
-    } | Sort-Object Cost -Descending | Select-Object -First 15
+    } | Sort-Object -Stable -Culture en-US -CaseSensitive @{Expression='Cost';Descending=$true},Name | Select-Object -First 15
     foreach ($d in $deptSorted) {
         $deptCostLines.Add("  $($d.Name): $($d.Count) users, $E$($d.Cost.ToString('N2'))/yr")
     }
@@ -2945,7 +2945,7 @@ function Export-OptimizationSummaryText {
     $txtLegacyMarketing = Get-LoaLegacyMarketingAccountCount -UserRows $UserRows
     if ($txtLegacyMarketing -gt 0) {
         $legacyMarketingRetired = Get-LoaLegacyMarketingRetiredNote
-        [void]$sb.AppendLine("  Legacy Marketing licences    : $txtLegacyMarketing account(s) hold D365_MARKETING_USER$legacyMarketingRetired, a licence Microsoft no longer renews since September 2025 <- user access is tenant-level under Customer Insights -- review at renewal")
+        [void]$sb.AppendLine("  Legacy Marketing licences    : $txtLegacyMarketing account(s) hold Dynamics 365 for Marketing USL$legacyMarketingRetired, a licence Microsoft no longer renews since September 2025 <- user access is tenant-level under Customer Insights -- review at renewal")
     }
 
     # DIGIT-LEADING BY CONTRACT: M365-AssessmentDoc.ps1's COMPLIANCE test captures a line only
@@ -3004,7 +3004,7 @@ function Export-OptimizationSummaryText {
         [void]$sb.AppendLine("GROUP-BASED LICENSING INVENTORY:")
         foreach ($g in $groupLicenseInventory) {
             $_gMembers = if ([int]$g.'Member Count' -lt 0) { 'unknown' } else { $g.'Member Count' }
-            [void]$sb.AppendLine("  $($g.'Group Name') [$($g.'Membership Type'), $_gMembers members]: $($g.'Assigned Licenses')")
+            [void]$sb.AppendLine("  $($g.'Group Name') [$($g.'Membership Type'), $_gMembers members]: $(Format-LoaLicenseList $g.'Assigned Licenses')")
         }
     }
 
@@ -3012,7 +3012,7 @@ function Export-OptimizationSummaryText {
     [void]$sb.AppendLine("================================================================")
     [void]$sb.AppendLine("ASSESSMENT DISTRIBUTION:")
     $catGroups = $UserRows | Where-Object { $_.'Assessment Category' -and $_.'Assessment Category' -ne 'No Findings' -and $_.'Assessment Category' -ne 'Unlicensed' } |
-        Group-Object 'Assessment Category' | Sort-Object Count -Descending
+        Group-Object 'Assessment Category' | Sort-Object -Stable -Culture en-US -CaseSensitive @{Expression='Count';Descending=$true},Name
     foreach ($g in $catGroups) {
         [void]$sb.AppendLine("  $($g.Name): $($g.Count)")
     }
@@ -3322,8 +3322,8 @@ function Export-DeltaReport {
             'User Principal Name'            = $dupn
             'Display Name'                   = if ($current) { & $getSafe $current 'Display Name' } else { & $getSafe $prior 'Display Name' }
             'Change Type'                    = $changeType
-            'Prior Licenses'                 = $priorLic
-            'Current Licenses'               = $currentLic
+            'Prior Licenses'                 = Format-LoaLicenseList $priorLic (& $getSafe $prior 'License Friendly Names')
+            'Current Licenses'               = Format-LoaLicenseList $currentLic (& $getSafe $current 'License Friendly Names')
             'License Changed'                = $licChanged
             'Prior Annual Cost (EUR)'        = $priorCost
             'Current Annual Cost (EUR)'      = $currentCost

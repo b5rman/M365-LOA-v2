@@ -417,6 +417,7 @@
             $rec.Savings = [decimal]0; $rec.Confidence = 'Review'; $rec.Tier = 2
         }
         $rec.Metadata = @{ FlaggedSkus = [string[]]@($sourceSku); PlanTargetSku = $targetSku }
+        if ($tenant -and $tenant['IncludeAssessmentText']) { $rec.Metadata.Presentation = @{ Target=$targetName } }
         return $rec
     }
 }

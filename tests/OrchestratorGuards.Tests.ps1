@@ -2827,6 +2827,7 @@ Set-StrictMode -Version Latest
 function Write-Host { param([Parameter(Position = 0)][object]$Object, [string]$ForegroundColor) $sink.Host.Add([pscustomobject]@{ Color = $ForegroundColor; Text = [string]$Object }) }
 function Write-Log { param([string]$Message, [string]$Level = 'INFO') $sink.Log.Add([pscustomobject]@{ Level = $Level; Text = $Message }) }
 $standardWordErrors = [System.Collections.Generic.List[string]]::new()
+$publicationErrors = [System.Collections.Generic.List[string]]::new()
 foreach ($word in $Words) { $standardWordErrors.Add($word) }
 $privacyRestoreFailed = $RestoreFailed
 '@

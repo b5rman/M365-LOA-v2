@@ -230,6 +230,7 @@
         if ($ctx.IsLitigationHold) {
             $rec = [Recommendation]::new()
             $rec.Tag = 'FRONTLINE_BLOCKED'; $rec.Category = 'Frontline Right-Sizing'
+            if ($tenant -and $tenant['IncludeAssessmentText']) { $rec.Metadata.Presentation = @{ BlockReason='Hold' } }
             # The marker wording is longer, so it takes sentences of its own (each stays within a rendered bullet).
             $hold080 = Get-LoaHoldWording -Ctx $ctx
             $holdBlock080 = if ($hold080.Confirmed) {
@@ -295,6 +296,7 @@
             if ($sizeUnmeasured080) {
                 $rec = [Recommendation]::new()
                 $rec.Tag = 'FRONTLINE_BLOCKED'; $rec.Category = 'Frontline Right-Sizing'
+                if ($tenant -and $tenant['IncludeAssessmentText']) { $rec.Metadata.Presentation = @{ BlockReason='Size' } }
                 $rec.Text = "Has $currentSuiteName ($([char]0x20AC)$($currentPrice.ToString('N2', [cultureinfo]::InvariantCulture))/mo) and only uses web/mobile apps. $archiveSizeSentence080, but the primary mailbox size could not be measured this run -- whether a rescue target (E1/Business Basic) fits under its quota cannot be verified. Confirm the mailbox size before considering any change."
                 $rec.Savings = 0; $rec.Confidence = 'Review'; $rec.Tier = 2
                 return (& $finish080 $rec)
@@ -388,6 +390,7 @@
                             " If the dependency is confirmed, a move to $cpcE3Name080 ($([char]0x20AC)$($cpcE3Price080.ToString('N2', [cultureinfo]::InvariantCulture))/mo) would free up to approximately $([char]0x20AC)$($cpcE3Save080.ToString('N2', [cultureinfo]::InvariantCulture))/yr."
                         } else { "" }
                         $rec.Tag = 'FRONTLINE_BLOCKED'; $rec.Category = 'Frontline Right-Sizing'
+                        if ($tenant -and $tenant['IncludeAssessmentText']) { $rec.Metadata.Presentation = @{ BlockReason='Cloud' } }
                         $rec.Text = "Has $currentSuiteName and only uses web/mobile apps. This account has archive coverage requirements ($mbDisp; $archiveSizeText080), so $f3FriendlyName is not suitable, and it also holds a $cpcG1Label080 license. The licensing data available to this audit holds no bundle detail for this license edition, so whether the current suite supplies the Cloud PC's licensing prerequisites could not be confirmed and is assumed as a precaution -- an E1/Business Basic rescue is not proposed, and no savings figure is booked here.$cpcG1CondFigure080"
                         $rec.Savings = 0; $rec.Confidence = 'Review'; $rec.Tier = 2
                         return (& $finish080 $rec)
@@ -406,6 +409,7 @@
                         return (& $finish080 $rec)
                     }
                     $rec.Tag = 'FRONTLINE_BLOCKED'; $rec.Category = 'Frontline Right-Sizing'
+                    if ($tenant -and $tenant['IncludeAssessmentText']) { $rec.Metadata.Presentation = @{ BlockReason='CloudArchive' } }
                     if ($cpcE3Price080 -le 0) {
                         # Price guard (R9): a card, never a silent drop -- name the product.
                         $rec.Text = "Has $currentSuiteName and only uses web/mobile apps. This account has archive coverage requirements ($mbDisp; $archiveSizeText080), so $f3FriendlyName is not suitable, and it also holds a $cpcG1Label080 license whose prerequisites rule out an E1/Business Basic rescue -- the target satisfying both constraints is $cpcE3Name080, which has no price in the current catalogue, so the saving could not be quantified. Review once current pricing for that edition is confirmed."
@@ -615,6 +619,7 @@
                 if (-not $rescueBundleKnown) {
                     $rec = [Recommendation]::new()
                     $rec.Tag = 'FRONTLINE_BLOCKED'; $rec.Category = 'Frontline Right-Sizing'
+                    if ($tenant -and $tenant['IncludeAssessmentText']) { $rec.Metadata.Presentation = @{ BlockReason='Bundle' } }
                     $rec.Text = "Has $currentSuiteName and only uses web/mobile apps. $archiveSizeSentence080. The licensing data available to this audit holds no bundle detail for this license edition, so any identity or security add-ons it includes could not be netted out and no savings figure is stated here."
                     $rec.Savings = 0; $rec.Confidence = 'Review'; $rec.Tier = 2
                     return (& $finish080 $rec)
@@ -760,6 +765,7 @@
                         $rec.Text += " Office is activated on $winActTotal Windows/Mac devices; confirm this account's desktop Office needs before changing licences."
                     }
                     $rec.Savings = [decimal]$selected080.AnnualSaving; $rec.Confidence = 'Medium'; $rec.Tier = 2
+                    if ($tenant -and $tenant['IncludeAssessmentText']) { $rec.Metadata.Presentation = @{ Target=$targetName080; Monthly=$targetPrice080; Basis=$selected080.CapacityBasis } }
                     if (-not ($exoDataVerified080 -or $holdAnswered080)) {
                         $rec.Text += " If no hold or retention policy applies, the price difference would be $([char]0x20AC)$($monthlySaving080.ToString('N2', [cultureinfo]::InvariantCulture))/mo ($([char]0x20AC)$($selected080.AnnualSaving.ToString('N2', [cultureinfo]::InvariantCulture))/yr). Hold status could not be verified this run (Exchange Online mailbox data is not available for this account) -- confirm no hold or retention policy applies before downgrading."
                         $rec.Savings = [decimal]0; $rec.Confidence = 'Review'
@@ -786,6 +792,7 @@
                 } | Select-Object -Unique)
                 $rec = [Recommendation]::new()
                 $rec.Tag = 'FRONTLINE_BLOCKED'; $rec.Category = 'Frontline Right-Sizing'
+                if ($tenant -and $tenant['IncludeAssessmentText']) { $rec.Metadata.Presentation = @{ BlockReason='ArchivePrice' } }
                 if (-not $sourcePriceKnown080) {
                     $rec.Text = "Has $currentSuiteName and only uses web/mobile apps. $archiveSizeSentence080, but the source license has no price in the current catalogue, so an archive-safe Frontline saving cannot be quantified. Review current pricing before acting."
                 } elseif ($unpricedNames080.Count -gt 0 -and $pricedEligible080.Count -eq 0) {
@@ -803,6 +810,7 @@
             # No rescue path (mailbox too large) - emit BLOCKED
             $rec = [Recommendation]::new()
             $rec.Tag = 'FRONTLINE_BLOCKED'; $rec.Category = 'Frontline Right-Sizing'
+            if ($tenant -and $tenant['IncludeAssessmentText']) { $rec.Metadata.Presentation = @{ BlockReason='ArchiveSize' } }
             $rec.Text = "Has $currentSuiteName and only uses web/mobile apps, with archive coverage requirements and a $mbDisp mailbox. $archiveSizeSentence080. $f3FriendlyName Exchange Kiosk caps the primary mailbox at 2 GB and includes no archive natively -- at this mailbox size, F3 is not a viable target on storage grounds alone, independent of the archive. Migrating or removing the archive would not by itself resolve the primary mailbox size gap; this account does not appear to be an F-series candidate on storage grounds."
             $rec.Savings = 0; $rec.Confidence = 'Review'; $rec.Tier = 2
             return (& $finish080 $rec)
@@ -821,6 +829,7 @@
         if ($winActTotal -gt 1) {
             $rec = [Recommendation]::new()
             $rec.Tag = 'FRONTLINE_BLOCKED'; $rec.Category = 'Frontline Right-Sizing'
+            if ($tenant -and $tenant['IncludeAssessmentText']) { $rec.Metadata.Presentation = @{ BlockReason='Desktop'; Activations=$winActTotal } }
             if ($coHeldAppsSku) {
                 $coHeldName = Resolve-SkuFriendlyName $coHeldAppsSku
                 $rec.Text = "Has $currentSuiteName and only uses web/mobile apps, but Office is activated on $winActTotal Windows/Mac devices. This account also separately holds $coHeldName, which independently entitles desktop Office regardless of a $currentSuiteName downgrade -- verify whether that entitlement still covers this account's desktop Office needs before assuming a $f3FriendlyName downgrade would deactivate Office on these devices."
@@ -912,6 +921,7 @@
             if ($e3Price -le 0) {
                 $rec = [Recommendation]::new()
                 $rec.Tag = 'FRONTLINE_BLOCKED'; $rec.Category = 'Frontline Right-Sizing'
+                if ($tenant -and $tenant['IncludeAssessmentText']) { $rec.Metadata.Presentation = @{ BlockReason='CloudPrice' } }
                 $rec.Metadata.FlaggedSkus = [string[]]@($userPremiumSku)
                 $rec.Text = "Has $currentSuiteName ($([char]0x20AC)$($currentPrice.ToString('N2', [cultureinfo]::InvariantCulture))/mo) but only uses web/mobile apps, and also holds a $cpcEditionLabel080 license -- the right-sized alternative for a Cloud PC user is $e3TargetName, which has no price in the current catalogue, so the saving from a move could not be quantified. Review once current pricing for that edition is confirmed."
                 $rec.Savings = 0; $rec.Confidence = 'Review'; $rec.Tier = 2
@@ -946,6 +956,7 @@
             if ($odUnmeasured080) { [void]$unmeasuredParts.Add('OneDrive size') }
             $rec = [Recommendation]::new()
             $rec.Tag = 'FRONTLINE_BLOCKED'; $rec.Category = 'Frontline Right-Sizing'
+            if ($tenant -and $tenant['IncludeAssessmentText']) { $rec.Metadata.Presentation = @{ BlockReason='Storage' } }
             $rec.Text = "Has $currentSuiteName ($([char]0x20AC)$($currentPrice.ToString('N2', [cultureinfo]::InvariantCulture))/mo) and only uses web/mobile apps, but $($unmeasuredParts -join ' and ') could not be measured this run -- the 2 GB Frontline kiosk ceiling cannot be verified. Confirm before considering any change."
             $rec.Savings = 0; $rec.Confidence = 'Review'; $rec.Tier = 2
             $rec.Metadata.FlaggedSkus = [string[]]@($userPremiumSku)
@@ -1016,6 +1027,7 @@
         if ($targetPrice -le 0) {
             $rec = [Recommendation]::new()
             $rec.Tag = 'FRONTLINE_BLOCKED'; $rec.Category = 'Frontline Right-Sizing'
+            if ($tenant -and $tenant['IncludeAssessmentText']) { $rec.Metadata.Presentation = @{ BlockReason='Price' } }
             $rec.Metadata.FlaggedSkus = [string[]]@($userPremiumSku)
             $rec.Text = "Has $currentSuiteName ($([char]0x20AC)$($currentPrice.ToString('N2', [cultureinfo]::InvariantCulture))/mo) but only uses web/mobile apps. The matching Frontline edition for this license, $targetName, has no price in the current catalogue, so the saving from a downgrade could not be quantified. Review once current pricing for that edition is confirmed."
             $rec.Savings = 0; $rec.Confidence = 'Review'; $rec.Tier = 2
@@ -1162,6 +1174,7 @@
             if ($mdoPrecautionAmount080 -gt 0 -and $savingsWithoutPrecaution080 -gt 0) {
                 $rec = [Recommendation]::new()
                 $rec.Tag = 'FRONTLINE_BLOCKED'; $rec.Category = 'Frontline Right-Sizing'
+                if ($tenant -and $tenant['IncludeAssessmentText']) { $rec.Metadata.Presentation = @{ BlockReason='Protection' } }
                 # Same producer-stamp contract as every other exit from this scenario (cubic,
                 # PR #142): downstream same-seat defers need to know WHICH suite this is about.
                 $rec.Metadata.FlaggedSkus = [string[]]@($userPremiumSku)
@@ -1319,6 +1332,7 @@
         # Code-review follow-up (cubic, PR #142): see FRONTLINE_RESCUE's identical note above.
         $rec.Metadata.FlaggedSkus = [string[]]@($userPremiumSku)
         $rec.Metadata['PlanTargetSku'] = $targetSku   # F3 or F1
+        if ($tenant -and $tenant['IncludeAssessmentText']) { $rec.Metadata.Presentation = @{ Target=$targetName } }
         if ($winActTotal -gt 0) {
             # A co-held standalone Apps SKU (issue #45) means this downgrade would NOT
             # deactivate Office -- drop the unconditional claim in that case; the notes

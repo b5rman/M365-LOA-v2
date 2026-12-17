@@ -344,6 +344,7 @@ function runsOf(content, opts = {}) {
  */
 function para(content, opts = {}) {
   const o = { children: runsOf(content, opts) };
+  if (opts.keepNext) o.keepNext = true;
   if (opts.align) o.alignment = opts.align;
   if (opts.after !== undefined) o.spacing = { after: opts.after };
   return new Paragraph(o);
@@ -379,9 +380,9 @@ function heading(str, level = HeadingLevel.HEADING_1) {
  * @param {number} [level] Bullet level (0 or 1).
  * @returns {Paragraph}
  */
-function bullet(content, level = 0) {
+function bullet(content, level = 0, keepNext = false) {
   return new Paragraph({
-    style: 'ListParagraph',
+    style: 'ListParagraph', keepNext,
     numbering: { reference: BULLETS_REF, level },
     children: runsOf(content)
   });
@@ -420,6 +421,7 @@ function fitWidths(widths) {
  */
 function cellPara(content, opts = {}) {
   const o = { spacing: singleSpaced, children: runsOf(content, opts) };
+  if (opts.keepNext) o.keepNext = true;
   if (opts.align) o.alignment = opts.align;
   return new Paragraph(o);
 }
@@ -680,7 +682,111 @@ function createDocument({ children, assets, footerDate, title, subject, author }
   });
 }
 
+// English-language customer reports use the same date and amount conventions as the dashboard.
+function reportDate(value) {
+  const match = /^(\d{2})\/(\d{2})\/(\d{4})$/.exec(value) || /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
+  if (!match) return value;
+  const [, a, m, b] = match;
+  const [day, year] = a.length === 4 ? [b, a] : [a, b];
+  const month = 'Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec'.split(' ')[Number(m)-1];
+  return month ? [day,month,year].join(' ') : value;
+}
+
+function reportText(value) {
+  return reportMoney(value).replace(/\bSKU(?:s\b|\(s\))/gi, 'licenses').replace(/\bSKU\b/g, 'license')
+    .replace(/ -- /g, ' — ');
+}
+
+function reportMoney(value, exact = false) {
+  return String(value ?? '').replace(/€(\d{1,3}(?:[.,\u00a0\u202f]\d{3})+|\d+)(?:[.,](\d{2}))?(?!\d|[.,]\d)/g,
+      (price, units, cents, offset, source) => {
+        const monthly = /^\s*(?:\/(?:user\/)?mo|(?:per|a|each) month|monthly)/i.test(source.slice(offset+price.length)) ||
+            /\bmonthly (?:cost|price|rate)(?: is|:)?\s*$/i.test(source.slice(0,offset));
+        const digits = (monthly || exact) && cents ? 2 : 0;
+        return '€' + Number(units.replace(/\D/g, '') + '.' + (cents || '00'))
+          .toLocaleString('de-DE', {minimumFractionDigits: digits, maximumFractionDigits: digits});
+      });
+}
+
+// The original July reports used a text-only cover, Axiforma and lightly
+// shaded tables. Share content with the current template, including all
+// disclosures, but leave the page design independent of the installed assets.
+function classicTemplate() {
+  const purple = '412888', grey = '6A6A8E', dark = '120C3A', font = 'Axiforma';
+  const run = (value, opts = {}) => new TextRun({
+    text: String(value ?? ''), font, color: dark, size: 20, ...opts
+  });
+  const paragraph = (value, opts = {}) => new Paragraph({
+    spacing: { after: opts.after ?? 120 }, alignment: opts.align || AlignmentType.LEFT,
+    keepNext: opts.keepNext, children: Array.isArray(value) ? value : [run(value, opts)]
+  });
+  const centered = (value, opts) => paragraph([run(value, opts)], { align: AlignmentType.CENTER });
+  const title = (value, level = HeadingLevel.HEADING_1) => {
+    const main = level === HeadingLevel.HEADING_1;
+    return new Paragraph({ heading: level, keepNext: true, spacing: { before: main ? 360 : 240, after: 120 },
+      children: [run(value, { bold: true, color: purple, size: main ? 28 : 24 })] });
+  };
+  const cellText = (value, opts = {}) => paragraph(value, { size: 18, color: grey, ...opts });
+  function table(rows, proportions, type) {
+    const widths = proportions.map(w => Math.round(w * 9360 / proportions.reduce((a,b) => a+b, 0)));
+    widths[0] += 9360 - widths.reduce((a,b) => a+b, 0);
+    const line = { style: BorderStyle.SINGLE, size: 1, color: 'CCCCCC' };
+    const boxes = type === 'boxes';
+    return new Table({
+      width: { size: 9360, type: WidthType.DXA }, columnWidths: widths,
+      rows: rows.map((row, i) => {
+        const header = type === 'grid' && i === 0;
+        return new TableRow({ tableHeader: header, cantSplit: true, children: row.map((v, j) => {
+          const label = header || (type === 'pairs' && j === 0);
+          const fill = boxes ? (row.length === 1 ? 'FFF0EB' : 'E8E0F5') : label ? 'F3F0FA' : null;
+          return new TableCell({
+            borders: { top: line, bottom: line, left: line, right: line },
+            width: { size: widths[j], type: WidthType.DXA },
+            shading: fill ? { fill, type: 'clear' } : undefined,
+            margins: boxes ? { top: 120, bottom: 120, left: 140, right: 140 } :
+              { top: 60, bottom: 60, left: 100, right: 100 },
+            children: Array.isArray(v) ? v : [cellText(v, { bold: label, color: label ? purple : dark })]
+          });
+        }) });
+      })
+    });
+  }
+  function cover({ title: name, lines, classification }) {
+    return [emptyPara(), emptyPara(), emptyPara(), centered('Microsoft 365', { size: 48, bold: true, color: purple }),
+      centered(name, { size: 40, bold: true, color: purple }), emptyPara(), emptyPara(),
+      ...lines.map(line => paragraph(line, { align: AlignmentType.CENTER })),
+      emptyPara(), emptyPara(), centered(classification, { size: 18, italics: true, color: 'D94070' }), pageBreak()];
+  }
+  function document({ children, author, subject, title: name }) {
+    const footer = new Footer({ children: [new Paragraph({ alignment: AlignmentType.CENTER,
+      children: [run('Confidential', { size: 14, color: grey, italics: true }),
+        run('  |  Prepared by EASI  |  Page ', { size: 14, color: grey }),
+        new TextRun({ children: [PageNumber.CURRENT], font, size: 14, color: grey })] })] });
+    const person = (author && String(author).trim()) || BRAND.CREATOR;
+    return new Document({ creator: person, lastModifiedBy: person, subject, title: name,
+      styles: { default: { document: { run: { font, color: dark, size: 20 } } } },
+      sections: [{ properties: { page: { size: { width: 11906, height: 16838 },
+        margin: { top: 1440, bottom: 1440, left: 1260, right: 1260 } } },
+        footers: { default: footer }, children }] });
+  }
+  return { ...module.exports, coverLabel: { color: grey, size: 24 }, coverName: { size: 28 }, text: run, para: paragraph, heading: title,
+    bullet: (v, level = 0, keepNext = false) => new Paragraph({ bullet: { level }, keepNext,
+      spacing: { after: 60 }, children: Array.isArray(v) ? v : [run(v)] }),
+    cellPara: cellText, gridTable: (h, rows, w) => table([h, ...rows], w, 'grid'),
+    kvTable: (rows, a = 5500, b = 3860) => table(rows, [a,b], 'pairs'),
+    calloutTable: cells => table([cells], cells.map(() => 1), 'boxes'),
+    coverPage: cover, tocPage: () => [], resolveAssets: () => ({}), createDocument: document };
+}
+
+// A payload without a style is a normal LOA run. Only the Current design
+// uses the newer artwork, numbered headings and contents page.
+function forReport(data) {
+  const style = data?.wordStyle ?? data?.reportView?.WordStyle ?? 'Classic';
+  return String(style).toLowerCase() === 'current' ? module.exports : classicTemplate();
+}
+
 module.exports = {
+  forReport, classicTemplate, reportDate, reportText, reportMoney,
   BRAND, ASSET_NAMES, ARTWORK,
   parseCli, resolveAssets, readIdentity, imageType, imageDimensions,
   documentStyles, numberingConfig, sectionProperties, headersAndFooters, createDocument,

@@ -913,9 +913,9 @@
         $mdoUnpricedNote = if (-not $mdoUnpricedNoSaving) {
             ""
         } elseif ($mdoUnpricedMeasured) {
-            " This user is in Defender for Office 365 policy scope, and no list price is on file for the standalone replacement (ATP_ENTERPRISE), so its cost could not be netted out and no saving is booked here."
+            " This user is in Defender for Office 365 policy scope, but no price is available for $(Resolve-SkuFriendlyName 'ATP_ENTERPRISE'), so no saving is booked."
         } else {
-            " Defender for Office 365 coverage could not be verified this run (Exchange Online mailbox data is not available for this account) and no list price is on file for the standalone replacement (ATP_ENTERPRISE), so its cost could not be netted out and no saving is booked here."
+            " Defender coverage is unverified because Exchange Online mailbox data is not available for this account, and no price is available for $(Resolve-SkuFriendlyName 'ATP_ENTERPRISE'), so no saving is booked."
         }
 
         # Batch 2 (co-held disclosure): a standalone Exchange plan provides no Teams service
@@ -1076,6 +1076,7 @@
             # e5Xref256 carries its own leading space when open; gate-off (empty) keeps
             # the pre-xref byte string -- no literal space before the interpolation.
             $cpcRec.Text = "Holds $cpcSuiteName$suitePriceLabel but shows activity in email only$actNote. This account also holds $cpcProductName256, and $cpcSuiteName $cpcSupplyVerb its $cpcPrereqList. A standalone Exchange Online plan does not include them, so acting on this downgrade would break the Cloud PC assignment.$cpcUnknownNote Review whether the Cloud PC is still required, or whether its prerequisites would be sourced separately.${e5Xref256}$cpcFigureNote$cpcMamNote"
+            if ($tenant -and $tenant['IncludeAssessmentText']) { $cpcRec.Metadata.Presentation = @{ CloudPcBlocked=$true } }
             # No figure beside a held DLP right: the Cloud PC is then not the only open question.
             if ($dlpBlocked256) {
                 if ($cpcFigureNote) { $cpcRec.Text = $cpcRec.Text.Replace($cpcFigureNote, '') }
@@ -1117,6 +1118,7 @@
         # Same producer contract as the Cloud PC card above -- both exits must stamp, or a
         # consumer's SKU-precise defer silently reads "no claim" on whichever path fired.
         $rec.Metadata.FlaggedSkus = [string[]]@($userSuite)
+        if ($tenant -and $tenant['IncludeAssessmentText']) { $rec.Metadata.Presentation = @{ Target=$targetSku; ReplacementCoverage=($compAddon -gt 0) } }
 
         # $mdoUnpricedNoSaving forces the else arm rather than zeroing afterwards: the else arm
         # already IS the "review this, no figure" shape (Savings 0, Confidence Review), so

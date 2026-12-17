@@ -129,7 +129,7 @@
         $otherSkuNote = ""
         if ($otherPaidSkus.Count -gt 0) {
             $tier = 2
-            $otherSkuNote = " This assessment covers only the standalone Exchange license -- the account's other paid licenses ($($otherPaidSkus -join ', ')) are not included in this figure."
+            $otherSkuNote = " This assessment covers only the standalone Exchange license -- the account's other paid licenses ($(Format-LicenseNameList -Skus $otherPaidSkus)) are not included in this figure."
         }
         $otherSkuNote += Get-UnassessedLicenceClause -Ctx $ctx -PriorResults $priorResults
 

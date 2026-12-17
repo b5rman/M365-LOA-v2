@@ -517,11 +517,11 @@ $plan = Build-RemediationPlan -UserRows $rows -SkuRows $skus -ActionData $ad -Co
             $text = Get-Content -LiteralPath $html.FullName -Raw
             $m = [regex]::Match($text, '(?s)<div class="label">Total Annual Spend</div>\s*<div class="value">([^<]*)</div>')
             $m.Success | Should -BeTrue
-            $m.Groups[1].Value | Should -Be ('&euro;' + [string]::Format('{0:N0}', $script:tsTotal) + '/yr')
+            $m.Groups[1].Value | Should -Be ('&euro;' + [string]::Format([cultureinfo]::InvariantCulture, '{0:N0}', $script:tsTotal) + '/yr')
             $s = [regex]::Match($text, '(?s)<div class="label">Potential Annual Savings</div>\s*<div class="value">([^<]*)</div>')
             $s.Success | Should -BeTrue
             $headline = (ConvertTo-StableDecimal (@($script:tsSummary | Where-Object { $_.Category -eq 'Estimated Optimization Potential' })[0].'Annual Amount (EUR)'))
-            $s.Groups[1].Value | Should -Be ('&euro;' + [string]::Format('{0:N0}', $headline) + '/yr')
+            $s.Groups[1].Value | Should -Be ('&euro;' + [string]::Format([cultureinfo]::InvariantCulture, '{0:N0}', $headline) + '/yr')
         }
     }
 }

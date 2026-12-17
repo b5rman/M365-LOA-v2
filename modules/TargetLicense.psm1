@@ -1419,7 +1419,7 @@ function Build-TargetLicenseModel {
         $row.TargetBaseListMonthlyEUR=[decimal]0
         $row.TargetBaseMonthlyEUR=[decimal]$cur.MonthlyEUR   # money reverts -> X-Y contributes 0
         $row.Confidence='Review'
-        $row.Evidence = "Target $($tgt.TargetSku) ($($usage.Tier)) identified from usage -- list price unconfirmed, review before acting."
+        $row.Evidence = "Target $(Format-LoaLicenseList $tgt.TargetSku) ($($usage.Tier)) identified from usage -- list price unconfirmed, review before acting."
         $row.TargetStack = [string[]]@(@($tgt.TargetSku) + $retained)
         return [PSCustomObject]$row
     }
@@ -1455,10 +1455,10 @@ function Build-TargetLicenseModel {
             # Its own sentence, not a $lbl variant: the fact is about the TEAMS axis, so the shared
             # "identified <tier> target prices at ..." framing (a rung comparison) would describe a
             # comparison that never decided anything here.
-            $row.Evidence = "Current base $($cur.BaseSku) at EUR $(Format-TlAmount $cur.MonthlyEUR)/mo -- measured Teams activity would support a no-Teams base, but a held Teams-dependent add-on requires the Teams entitlement, so no no-Teams target is offered. Target base kept as current -- review the add-on before revisiting the base."
+            $row.Evidence = "Current base $(Format-LoaLicenseList $cur.BaseSku) at EUR $(Format-TlAmount $cur.MonthlyEUR)/mo -- measured Teams activity would support a no-Teams base, but a held Teams-dependent add-on requires the Teams entitlement, so no no-Teams target is offered. Target base kept as current -- review the add-on before revisiting the base."
         } else {
             $lbl = if ($row.ClampReason -eq 'addback') { 'downgrade not cost-effective once required add-ons are retained -- review whether the lower base plus add-ons is worth pursuing' } else { 'already at or below the target rung cost -- validated' }
-            $row.Evidence = "Current base $($cur.BaseSku) at EUR $(Format-TlAmount $cur.MonthlyEUR)/mo -- identified $($usage.Tier) target ($($tgt.TargetSku)) prices at EUR $(Format-TlAmount $targetTotal)/mo: $lbl."
+            $row.Evidence = "Current base $(Format-LoaLicenseList $cur.BaseSku) at EUR $(Format-TlAmount $cur.MonthlyEUR)/mo -- identified $($usage.Tier) target ($(Format-LoaLicenseList $tgt.TargetSku)) prices at EUR $(Format-TlAmount $targetTotal)/mo: $lbl."
         }
         $row.TargetStack = $stackAll
         return [PSCustomObject]$row
@@ -1599,7 +1599,7 @@ function Build-TargetLicenseModel {
     # A disclosure that never reaches the card is not a disclosure -- so the blocker/disclosure prose
     # travels onto NON-blocked rows too.
     $blkNote = if ($usage.BlockReason) { " Note: $($usage.BlockReason)." } else { '' }
-    $secNote = if ($cur.SecondaryBaseSku) { " Secondary base SKU present: $($cur.SecondaryBaseSku) (not summed into the base figure)." } else { '' }
+    $secNote = if ($cur.SecondaryBaseSku) { " The base figure excludes the second license, $(Format-LoaLicenseList $cur.SecondaryBaseSku)." } else { '' }
     $addNote = if ($addon.Notes) { " $($addon.Notes)" } else { '' }
     $altNote = ''
     if ($cur.Teams -eq 'WithTeams' -and $usage.Teams -eq 'NoTeams' -and $interMonthly -lt $targetList) {
@@ -1612,7 +1612,7 @@ function Build-TargetLicenseModel {
     } else { '' }
     # Identifier-free by contract (SKU / tier / EUR only): the T3 leak test reads this field, and a
     # UPN or display name here would put a person's identity on a customer-facing card.
-    $row.Evidence = "Current base $($cur.BaseSku) ($($cur.Tier), $($cur.Teams)) at EUR $(Format-TlAmount $cur.MonthlyEUR)/mo -- usage indicates $($usage.Tier) ($($usage.Teams)). Target $($tgt.TargetSku) at EUR $(Format-TlAmount $targetTotal)/mo -- base delta EUR $(Format-TlAmount $delta)/mo (EUR $(Format-TlAmount ($delta*12))/yr).$altNote$addNote$secNote$blkNote$unpackagedNote"
+    $row.Evidence = "Current base $(Format-LoaLicenseList $cur.BaseSku) ($($cur.Tier), $($cur.Teams)) at EUR $(Format-TlAmount $cur.MonthlyEUR)/mo -- usage indicates $($usage.Tier) ($($usage.Teams)). Target $(Format-LoaLicenseList $tgt.TargetSku) at EUR $(Format-TlAmount $targetTotal)/mo -- base delta EUR $(Format-TlAmount $delta)/mo (EUR $(Format-TlAmount ($delta*12))/yr).$altNote$addNote$secNote$blkNote$unpackagedNote"
     return [PSCustomObject]$row
 }
 

@@ -16906,7 +16906,7 @@ Describe 'Scenario evaluation -- 275-StandaloneExoShelfware (deep-review money h
         $coHeldRec.Tier | Should -Be 2
         $coHeldRec.Savings | Should -Be $exoAnnual -Because 'the figure must cover only the standalone EXO SKU, not SHAREPOINTSTANDARD too'
         $coHeldRec.Text | Should -BeLike '*other paid licenses*'
-        $coHeldRec.Text | Should -BeLike '*SHAREPOINTSTANDARD*'
+        $coHeldRec.Text | Should -BeLike "*$(Resolve-SkuFriendlyName 'SHAREPOINTSTANDARD')*"
 
         $ctxSole = New-BaseUserContext
         $ctxSole.SkuList = @('EXCHANGESTANDARD')
@@ -17066,7 +17066,7 @@ Describe 'Scenario evaluation -- 091-TeamsStandaloneShelfware (deep-review money
         $rec.Savings | Should -Be $tsAnnual
         $rec.Text | Should -BeLike '*Reclaiming this license may be worth considering*' -Because 'SP activity here is attributable to the co-held SharePoint license, not this SKUs own bundled SharePoint'
         $rec.Text | Should -BeLike '*attributable to the co-held*'
-        $rec.Text | Should -BeLike '*SHAREPOINTSTANDARD*' -Because 'the co-held SKU providing independent SharePoint coverage must be named'
+        $rec.Text | Should -BeLike "*$(Resolve-SkuFriendlyName 'SHAREPOINTSTANDARD')*" -Because 'the co-held SKU providing independent SharePoint coverage must be named'
     }
 
     It 'Books only the standalone Teams SKU savings and demotes to Tier 2 when another paid SKU is co-held, but stays Tier 1 when it is the sole paid license (DR-001, bonus 2)' {
@@ -17086,7 +17086,7 @@ Describe 'Scenario evaluation -- 091-TeamsStandaloneShelfware (deep-review money
         $coHeldRec.Tier | Should -Be 2
         $coHeldRec.Savings | Should -Be $tsAnnual -Because 'the figure must cover only the standalone Teams SKU, not SHAREPOINTSTANDARD too'
         $coHeldRec.Text | Should -BeLike '*other paid licenses*'
-        $coHeldRec.Text | Should -BeLike '*SHAREPOINTSTANDARD*'
+        $coHeldRec.Text | Should -BeLike "*$(Resolve-SkuFriendlyName 'SHAREPOINTSTANDARD')*"
 
         $ctxSole = New-BaseUserContext
         $ctxSole.SkuList = @('Microsoft_Teams_Enterprise_New')
@@ -38802,7 +38802,7 @@ Describe '256-ExoOnlyDowngrade -- unmeasured Teams clients and an unpriceable MD
                 $r.Count | Should -Be 1 -Because 'the finding stays visible; only the money changes'
                 $r[0].Savings | Should -Be 0 -Because 'the netting added nothing, so the booked delta would have been the un-netted one'
                 $r[0].Confidence | Should -Be 'Review'
-                $r[0].Text | Should -Match 'ATP_ENTERPRISE' -Because 'BF-050 convention: name the unpriced SKU so the gap is actionable'
+                $r[0].Text | Should -Match ([regex]::Escape((Resolve-SkuFriendlyName 'ATP_ENTERPRISE'))) -Because 'name the unpriced replacement so the gap is actionable'
                 $r[0].Text | Should -Match 'no saving is booked'
                 # And it must not simultaneously claim the netting happened.
                 $r[0].Text | Should -Not -Match 'netted out of the figure as a precaution'
@@ -38855,7 +38855,7 @@ Describe '256-ExoOnlyDowngrade -- unmeasured Teams clients and an unpriceable MD
                 $r.Count | Should -Be 1 -Because 'the finding stays visible; only the money changes'
                 $r[0].Savings | Should -Be 0 -Because 'a required netting that could not be priced leaves the un-netted delta, which is exactly the overstatement BF-022b removed'
                 $r[0].Confidence | Should -Be 'Review'
-                $r[0].Text | Should -Match 'ATP_ENTERPRISE' -Because 'BF-050 convention: name the unpriced SKU so the gap is actionable'
+                $r[0].Text | Should -Match ([regex]::Escape((Resolve-SkuFriendlyName 'ATP_ENTERPRISE'))) -Because 'name the unpriced replacement so the gap is actionable'
                 $r[0].Text | Should -Match 'no saving is booked'
                 $r[0].Text | Should -Match 'in Defender for Office 365 policy scope' -Because 'a measured dependency is STATED, not hedged'
                 # ...and it must not borrow the unverified basis's wording about a fact this
@@ -50891,7 +50891,7 @@ Describe 'BF-137 -- a Dynamics Sales Copilot seat is never reclaimed as M365 Cop
         $rec.Savings | Should -Not -Be $script:bf137SalesAnnual -Because 'a Dynamics price must never be booked on this card'
         $rec.Savings | Should -Be 0
         $rec.Confidence | Should -Be 'Review'
-        $rec.Text | Should -Match 'Microsoft_365_Copilot_EDU'
+        $rec.Text | Should -Match ([regex]::Escape((Resolve-SkuFriendlyName 'Microsoft_365_Copilot_EDU')))
     }
 
     It 'CONTROL: the exclusion is targeted -- a Sales seat beside Copilot Studio keeps the Studio card' {
@@ -63189,7 +63189,7 @@ Describe 'Signal sweep batch 1 -- determinations replace answered asks' {
             $results = Invoke-Scenarios -Scenarios @($script:sw1s165) -Context $ctx -TenantContext (New-TestTenantContext)
             $r = $results | Select-Object -First 1
             $r | Should -Not -BeNullOrEmpty
-            $r.Text | Should -Match 'TEAMS_EXPLORATORY: MutuallyExclusiveViolation'
+            $r.Text | Should -Match 'Microsoft Teams Exploratory: MutuallyExclusiveViolation'
             $r.Text | Should -Match 'being observed now'
             $r.Savings | Should -Be 0
         }
@@ -72973,7 +72973,7 @@ Describe 'Spec D / D2 -- 025 defers the cause and the option set to the 020 reta
         It 'States the switch and names the missing price, in two sentences' {
             $t = $script:dtwoUnpriced.Text
             $t | Should -Match 'The retain assessment on this row keeps a license on the mailbox, so consider Exchange Online Plan 2 as a switch rather than a reclaim\.'
-            $t | Should -Match 'No pricing data is available for EXCHANGEENTERPRISE, so verify its cost before acting\.'
+            $t | Should -Match 'No pricing data is available for Exchange Online Plan 2, so verify its cost before acting\.'
         }
 
         It 'Renders no zero AMOUNT -- an unpriced target is never priced at nothing' {
@@ -80829,7 +80829,7 @@ Describe '125 round-5 review -- an undetermined licence keeps its replacement pl
                 -Because 'the account HOLDS that capability, so 110 raises no gap for it and states no cost'
         }
 
-        It 'THE CENSUS this file reasons with, on both bases (667 named / 668 named-or-priced)' {
+        It 'THE CENSUS this file reasons with, on both bases (669 named / 669 named-or-priced)' {
             # R6-4. The two review passes counted different populations and both were right;
             # the basis travels with the number wherever it appears. 2026-10-01: +1 on both bases
             # and +1 Unknown -- MICROSOFT_365_COPILOT_FOR_BUSINESS, named and priced, reads Unknown
@@ -80844,13 +80844,13 @@ Describe '125 round-5 review -- an undetermined licence keeps its replacement pl
             # keeps its bundle row, now naming the in-app plan, so it stays a determined No.
             $named = @(($script:minimalSkuData.FriendlyNames.Keys)) | Sort-Object -Unique
             $union = @(@($script:minimalSkuData.FriendlyNames.Keys) + @($script:minimalSkuData.MonthlyPrices.Keys)) | Sort-Object -Unique
-            $named.Count | Should -Be 667
-            $union.Count | Should -Be 668
+            $named.Count | Should -Be 669 # MDE_LITE was already priced.
+            $union.Count | Should -Be 669
             $c = @{ Yes = 0; No = 0; Unknown = 0 }
             foreach ($s in $union) { $c[(Get-SkuMailboxGrant -Sku $s -SkuData $script:minimalSkuData)]++ }
             $c['Yes'] | Should -Be 68
             $c['No'] | Should -Be 34
-            $c['Unknown'] | Should -Be 566
+            $c['Unknown'] | Should -Be 567 # Cross Tenant User Data Migration adds a label only.
         }
     }
 
@@ -86901,7 +86901,7 @@ Describe 'Lane B round 2 -- 256 follows the app-protection rule, the add-on note
                 $none.Count | Should -Be 1
                 $none[0].Savings | Should -BeOfType ([decimal])
                 $none[0].Savings | Should -Be 0
-                $none[0].Text | Should -BeLike '*no list price is on file for the standalone replacement (ATP_ENTERPRISE)*' -Because 'non-vacuity: the unpriced-netting review arm'
+                $none[0].Text | Should -BeLike "*No price is available for $(Resolve-SkuFriendlyName 'ATP_ENTERPRISE'), so no saving is booked.*" -Because 'non-vacuity: the unpriced-netting review arm'
                 $card = @(Invoke-R2One 'EXO_ONLY_DOWNGRADE' (New-R2Seat256 -Mdo -Evidence 'Covered'))
                 $card.Count | Should -Be 1
                 $card[0].Savings | Should -BeOfType ([decimal])

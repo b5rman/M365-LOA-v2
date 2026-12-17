@@ -173,7 +173,7 @@
                 # Structurally unreachable while EXCHANGEENTERPRISE is priced, but the
                 # unpriced arm below still renders this note, and a switch sentence naming a
                 # license with no price must say so rather than stay silent about it.
-                $retainNote025 = " The retain assessment on this row keeps a license on the mailbox, so consider Exchange Online Plan 2 as a switch rather than a reclaim. No pricing data is available for EXCHANGEENTERPRISE, so verify its cost before acting."
+                $retainNote025 = " The retain assessment on this row keeps a license on the mailbox, so consider Exchange Online Plan 2 as a switch rather than a reclaim. No pricing data is available for Exchange Online Plan 2, so verify its cost before acting."
             }
             # 020's ARCHIVE arm names a SECOND sufficient license -- Exchange Online Plan 1
             # plus the Archiving add-on -- which prices below Plan 2, so the figure booked
@@ -242,7 +242,7 @@
         # byte-identical to the strings that shipped before D2 -- the non-retain card is
         # unchanged, and a test pins it against the pre-D2 text verbatim.
         $nhLead025 = "$nhType is holding a premium user suite ($premiumNames). Non-human accounts typically do not require productivity suites."
-        $nhOptionUnpriced025 = if ($isRetain025) { "" } else { " $nhLicNeedClause025 consider switching to Exchange Online Plan 2 instead (no pricing data available for EXCHANGEENTERPRISE -- verify cost before acting)." }
+        $nhOptionUnpriced025 = if ($isRetain025) { "" } else { " $nhLicNeedClause025 consider switching to Exchange Online Plan 2 instead (no pricing data available for Exchange Online Plan 2 -- verify cost before acting)." }
         $nhOptionPriced025   = if ($isRetain025) { "" } else { " $nhLicNeedClause025 consider switching to Exchange Online Plan 2 ($([char]0x20AC)$($exo2Price.ToString('N2', [cultureinfo]::InvariantCulture))/mo) instead." }
         # ADVERSARIAL PASS 2026-09-06 (the SOURCE side of the same price guard the arm below
         # applies to the TARGET, and the 190/275/250 source-AND-target-priced convention).

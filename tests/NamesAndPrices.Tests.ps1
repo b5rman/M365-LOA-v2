@@ -234,6 +234,27 @@ BeforeAll {
     }
 }
 
+Describe 'Customer license labels' {
+    It 'has a product label for every entry in the shipped price list' {
+        $missing = @($script:npSku.MonthlyPrices.Keys | Where-Object {
+            [string]::IsNullOrWhiteSpace($script:npSku.FriendlyNames[$_]) -or $script:npSku.FriendlyNames[$_] -eq $_
+        })
+        $missing | Should -BeNullOrEmpty
+    }
+    It 'keeps product punctuation and group annotations while resolving each code' {
+        Format-LoaLicenseList 'SPE_E5; POWER_BI_PRO' 'SPE_E5+POWER_BI_PRO' | Should -BeExactly 'Microsoft 365 E5; Power BI Pro'
+        Format-LoaLicenseList 'Enterprise Mobility + Security E3; AAD_PREMIUM (2 plans disabled)' |
+            Should -BeExactly 'Enterprise Mobility + Security E3; Microsoft Entra ID P1 (2 plans disabled)'
+        Format-LoaLicenseList 'SPE_E5; Unmapped_SKU' | Should -BeExactly 'Microsoft 365 E5; Unmapped_SKU'
+        Format-LoaLicenseList '[UNLICENSED]' | Should -BeExactly '[UNLICENSED]'
+    }
+    It 'resolves archived error evidence without rewriting other identifiers' {
+        $errors = 'POWER_BI_PRO: CountViolation; PROJECT_P1: CountViolation'
+        $text = Format-LoaLicenseErrorEvidence "X_POWER_BI_PRO: CountViolation | $errors." $errors
+        $text | Should -BeExactly "X_POWER_BI_PRO: CountViolation | Power BI Pro: CountViolation; $(Resolve-SkuFriendlyName 'PROJECT_P1'): CountViolation."
+    }
+}
+
 Describe 'Names and prices 2026-10-11 -- the price list' {
     It 'prices the 22 new licences and the Step-Up at the owner-approved figures, none of them in the free set' {
         $script:npPriced.Count | Should -Be 23 -Because 'non-vacuity: 22 new licences plus the Step-Up'
@@ -350,7 +371,7 @@ Describe 'Names and prices 2026-10-11 -- the price list' {
 }
 
 Describe 'Names and prices 2026-10-11 -- the catalogue names' {
-    It 'names the ten part numbers the refresh tool added, with Microsoft''s text, and the catalogue holds 667 names' {
+    It 'names the ten part numbers the refresh tool added, with Microsoft''s text, and the catalogue holds 669 names' {
         $script:npNewNames.Count | Should -Be 10
         $bad = [System.Collections.Generic.List[string]]::new()
         foreach ($sku in $script:npNewNames.Keys) {
@@ -358,7 +379,9 @@ Describe 'Names and prices 2026-10-11 -- the catalogue names' {
             if ($script:npSku.FriendlyNames[$sku] -cne $script:npNewNames[$sku]) { $bad.Add("$sku is named '$($script:npSku.FriendlyNames[$sku])'") }
         }
         @($bad) | Should -BeNullOrEmpty -Because ($bad -join '; ')
-        $script:npSku.FriendlyNames.Count | Should -Be 667 -Because '659 + the ten additions - the two Power Automate spellings on no Microsoft list (2026-10-25)'
+        $script:npSku.FriendlyNames['Cross_tenant_user_data_migration'] | Should -BeExactly 'Cross Tenant User Data Migration'
+        $script:npSku.FriendlyNames['MDE_LITE'] | Should -BeExactly 'Microsoft Defender for Endpoint Plan 1'
+        $script:npSku.FriendlyNames.Count | Should -Be 669 -Because 'the 667 previous entries plus migration and endpoint protection'
     }
 
     It 'gives the introductory-pricing SKU Microsoft''s introductory name and the current part number the plain one (owner decision 2026-10-08)' {

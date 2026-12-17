@@ -1662,6 +1662,7 @@
                 $rec.Text = "External/guest user holding a paid license ($E$($ctx.AnnualCost.ToString('N2', [cultureinfo]::InvariantCulture))/yr).$contextStr" +
                     "B2B guests can access shared Teams and SharePoint resources via their home tenant license. " +
                     $(if ($guestNamesInversion125) {
+                        if ($tenant -and $tenant['IncludeAssessmentText']) { $rec.Metadata.Presentation = @{ GuestReplacement=$guestWholeLegAnnual125 } }
                         "The only replacement this assessment can price -- $($guestWholeLegNames125 -join ' + ') at $E$($guestWholeLegMonthly125.ToString('N2', [cultureinfo]::InvariantCulture))/mo ($E$($guestWholeLegAnnual125.ToString('N2', [cultureinfo]::InvariantCulture))/yr) -- costs more than the license itself, so no saving is put forward."
                     } elseif ($guestIncrementZero125) {
                         "Removing every license on this account outright and replacing it with $($guestWholeLegParts125 -join ' + ') would free $E$($guestHonest125.ToString('N2', [cultureinfo]::InvariantCulture))/yr in total, and $guestIncZeroPhrase125 already put forward $E$($guestPriorBooked125.ToString('N2', [cultureinfo]::InvariantCulture))/yr, so nothing further is booked here."
@@ -1674,6 +1675,7 @@
                         # legs are a superset of the residual legs and all three are priced, so an
                         # inverted residual stack is always an inverted whole route and the branch
                         # above takes it first. Kept so an unpriced leg can never fall to the vague hint.
+                        if ($tenant -and $tenant['IncludeAssessmentText']) { $rec.Metadata.Presentation = @{ GuestReplacement=$altAnnual } }
                         "The only replacement this assessment can price -- $($altParts -join ' + ') at $E$($altMonthly.ToString('N2', [cultureinfo]::InvariantCulture))/mo ($E$($altAnnual.ToString('N2', [cultureinfo]::InvariantCulture))/yr) -- costs more than the license itself, so no saving is put forward."
                     } else {
                         "A lower-cost alternative may exist for the required policy coverage."

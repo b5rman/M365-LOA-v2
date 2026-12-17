@@ -87,6 +87,27 @@ function ConvertTo-LoaDecimal {
 }
 
 # ── Private helper: currency number format on cost columns ──────────────────────
+# Export-Excel parses strings with CurrentCulture. Convert monetary fields on
+# the export copy only. Missing prices stay blank and genuine zero stays numeric.
+function ConvertTo-LoaExcelMoney {
+    param($Row)
+    foreach ($field in $Row.PSObject.Properties) {
+        if ($field.Name -notlike '* (EUR)' -or $field.Value -isnot [string]) { continue }
+        $raw = $field.Value.Trim()
+        if (!$raw -or $raw -in 'N/A','—','--','Unknown') { $field.Value = $null; continue }
+        if ($raw -notmatch '^-?€?\s*(?:\d+(?:[.,]\d+)?|\d{1,3}(?:\.\d{3})+,\d+|\d{1,3}(?:,\d{3})+\.\d+|\d{1,3}(?:\s\d{3})+(?:[.,]\d+)?)$') {
+            throw "Invalid amount in $($field.Name)."
+        }
+        # The CSV writer does not group integers. A lone separator is decimal,
+        # including sub-cent unit prices. Grouped imports have both separators.
+        $number = $raw -replace '[€\s]',''
+        if ($number.LastIndexOf(',') -gt $number.LastIndexOf('.')) {
+            $number = $number.Replace('.','').Replace(',','.')
+        } else { $number = $number.Replace(',','') }
+        $field.Value = [decimal]::Parse($number,[cultureinfo]::InvariantCulture)
+    }
+}
+
 function Set-XlsCurrencyFormat {
     param([OfficeOpenXml.ExcelWorksheet]$Worksheet)
     $lastCol = $Worksheet.Dimension.End.Column
@@ -96,6 +117,59 @@ function Set-XlsCurrencyFormat {
             $Worksheet.Column($c).Style.Numberformat.Format = [char]0x20AC + '#,##0.00'
         }
     }
+}
+
+# Apply this after every AutoSize operation, including the category sheets.
+# Preserve the complete cell values for the formula bar and downstream readers.
+function Set-LoaDetailedWorkbookLayout {
+    param($Workbook)
+    foreach ($sheet in $Workbook.Worksheets) {
+        if (!$sheet.Dimension) { continue }
+        $last=$sheet.Dimension.End.Row
+        $accountSheet=$false
+        for ($c=1; $c -le $sheet.Dimension.End.Column; $c++) {
+            if ($sheet.Column($c).Width -gt 48) { $sheet.Column($c).Width=48 }
+            if ($last -ge 2 -and $sheet.Cells[1,$c].Text -in 'Assessment Summary','Assessment Details','Assessment','Recommendation') {
+                $accountSheet=$true
+                $sheet.Cells[2,$c,$last,$c].Style.WrapText=$false
+            }
+        }
+        if ($accountSheet) {
+            for ($r=2; $r -le $last; $r++) { $sheet.Row($r).Height=18 }
+        }
+    }
+}
+
+# A single projection feeds User Report and the category tabs. Keep the unmodified
+# assessment on the source row for the CSV and every downstream machine reader.
+function ConvertTo-LoaAssessmentRow {
+    param($Row)
+    $summary = [string]$Row.PSObject.Properties['Assessment Summary']?.Value
+    $details = [string]$Row.PSObject.Properties['Assessment Details']?.Value
+    $tags = [string]$Row.PSObject.Properties['All Tags']?.Value
+    if ($summary.Contains(' | ')) { $summary = '' }
+    $parts = $details.Split(' | ', [StringSplitOptions]::None)
+    $noFinding = -not $tags.Trim() -and $Row.'Assessment Category' -in 'No Findings','Unlicensed'
+    if ($noFinding -and $summary.Trim() -and -not $details.Trim()) {
+        $details = ''
+    } elseif (-not $tags.Trim() -or $parts.Count -ne $tags.Split(';').Count -or @($parts -match '^\s*$').Count) {
+        $summary = ''
+        $details = [string]$Row.Assessment
+    } else {
+        $details = $parts -join "`n`n"
+    }
+    $result = [ordered]@{}
+    foreach ($p in $Row.PSObject.Properties) {
+        if ($p.Name -eq 'Assessment') {
+            $result['Assessment Summary'] = $summary
+            $result['Assessment Details'] = $details
+        } elseif ($p.Name -eq 'Assessment Confidence') {
+            $result['Primary finding confidence'] = $p.Value
+        } elseif ($p.Name -notin 'Savings Breakdown','Assessment Summary','Assessment Details','License Friendly Names') {
+            $result[$p.Name] = $p.Value
+        }
+    }
+    [pscustomobject]$result
 }
 
 # ── Public function ─────────────────────────────────────────────────────────────
@@ -176,7 +250,33 @@ function Export-LicenseOptimizationXlsx {
     # Export-Excel row-object site below that exports $UserRows wholesale (the "User Report"
     # sheet and the category tabs) -- Select-Object -ExcludeProperty on an absent property is
     # a documented no-op, not a throw, and preserves every other column's order.
-    $xlsxUserRows = @($UserRows | Select-Object -ExcludeProperty 'Savings Breakdown')
+    $reviewed = $UserRows[0].PSObject.Properties['Assessment Summary'] -and $UserRows[0].PSObject.Properties['Assessment Details']
+    if ($reviewed) {
+        $xlsxUserRows = @(foreach ($row in $UserRows) { ConvertTo-LoaAssessmentRow $row })
+    } else {
+        $xlsxUserRows = @($UserRows | Select-Object -ExcludeProperty 'Savings Breakdown','Assessment Summary','Assessment Details','License Friendly Names')
+    }
+    # Project names only on workbook copies. The CSV and the original rows must
+    # retain part numbers for entitlement checks, delta matching and pricing.
+    for ($i = 0; $i -lt $xlsxUserRows.Count; $i++) {
+        $copy = $xlsxUserRows[$i]
+        ConvertTo-LoaExcelMoney $copy
+        $source = $UserRows[$i]
+        $names = $source.PSObject.Properties['License Friendly Names']?.Value
+        if ($copy.PSObject.Properties['Assigned Licenses']) {
+            $copy.'Assigned Licenses' = Format-LoaLicenseList $source.'Assigned Licenses' $names
+        } elseif ($names) {
+            $copy | Add-Member NoteProperty 'Assigned Licenses' $names
+        }
+        if ($copy.PSObject.Properties['License Errors'] -and $copy.'License Errors') {
+            foreach ($field in 'Assessment','Assessment Summary','Assessment Details') {
+                if ($copy.PSObject.Properties[$field]?.Value) {
+                    $copy.$field = Format-LoaLicenseErrorEvidence $copy.$field $copy.'License Errors'
+                }
+            }
+            $copy.'License Errors' = Format-LoaLicenseList $copy.'License Errors' -Errors
+        }
+    }
 
     $xlFile = Join-Path $OutputFolder "M365_LicenseOptimization_$Timestamp.xlsx"
     if ($env:LOA_OUTPUT_PROFILE -eq 'Secure') {
@@ -366,8 +466,8 @@ function Export-LicenseOptimizationXlsx {
                 }
             }
             $consolidatedRows = $consolidated.Values | Sort-Object UserPrincipalName, SkuPartNumber |
-                Select-Object UserPrincipalName, DisplayName, Department, SkuPartNumber,
-                    @{ N='SkuFriendlyName'; E={ Resolve-SkuFriendlyName $_.SkuPartNumber } },
+                Select-Object UserPrincipalName, DisplayName, Department,
+                    @{ N='SkuFriendlyName'; E={ Format-LoaLicenseList $_.SkuPartNumber } },
                     TotalPlans, EnabledCount, DisabledCount,
                     @{ N='DisabledPlans'; E={ $_.DisabledPlans -join '; ' } }
 
@@ -397,6 +497,12 @@ function Export-LicenseOptimizationXlsx {
     if ($SkuInventoryCsvPath -and (Test-Path $SkuInventoryCsvPath)) {
         $skuRows = @(Import-Csv $SkuInventoryCsvPath)
         if ($skuRows.Count -gt 0) {
+            foreach ($skuRow in $skuRows) { ConvertTo-LoaExcelMoney $skuRow }
+            if ($skuRows[0].PSObject.Properties['SkuPartNumber']) {
+                $skuRows = @($skuRows | Select-Object @{ N='Friendly Name'; E={
+                    Format-LoaLicenseList $_.SkuPartNumber $_.PSObject.Properties['Friendly Name']?.Value
+                } }, * -ExcludeProperty 'SkuPartNumber','Friendly Name')
+            }
             # ConvertTo-XlsxSafeRows (DR-008)
             (ConvertTo-XlsxSafeRows -Rows $skuRows) | Export-Excel -Path $xlFile -WorksheetName "SKU Inventory" `
                 -TableName "SkuInventory" -TableStyle Medium6 -FreezeTopRow -AutoFilter -AutoSize -PassThru | ForEach-Object {
@@ -442,6 +548,11 @@ function Export-LicenseOptimizationXlsx {
     if ($GroupLicensingCsvPath -and (Test-Path $GroupLicensingCsvPath)) {
         $groupRows = @(Import-Csv $GroupLicensingCsvPath)
         if ($groupRows.Count -gt 0) {
+            foreach ($group in $groupRows) {
+                if ($group.PSObject.Properties['Assigned Licenses']) {
+                    $group.'Assigned Licenses' = Format-LoaLicenseList $group.'Assigned Licenses'
+                }
+            }
             # ConvertTo-XlsxSafeRows (DR-008)
             (ConvertTo-XlsxSafeRows -Rows $groupRows) | Export-Excel -Path $xlFile -WorksheetName "Group Licensing" `
                 -TableName "GroupLicensing" -TableStyle Medium6 -FreezeTopRow -AutoFilter -AutoSize
@@ -478,7 +589,7 @@ function Export-LicenseOptimizationXlsx {
                 Users                       = $_.Count
                 'Annual License Cost (EUR)' = [math]::Round($annualCost, 2)
             }
-        } | Sort-Object 'Annual License Cost (EUR)' -Descending
+        } | Sort-Object -Stable -Culture en-US -CaseSensitive @{Expression='Annual License Cost (EUR)';Descending=$true},Department
 
     if ($deptCost.Count -gt 0) {
         # ConvertTo-XlsxSafeRows (DR-008)
@@ -604,7 +715,8 @@ function Export-LicenseOptimizationXlsx {
                 # null-aware assignment below is load-bearing and must not be simplified away.
                 'Estimated Annual Savings (EUR)' = if ($anyContributed) { [math]::Round($sumSavings, 2) } else { $null }
             }
-        } | Sort-Object 'Estimated Annual Savings (EUR)' -Descending)
+        } | Sort-Object -Stable -Culture en-US -CaseSensitive @{Expression={ [decimal]$_.'Estimated Annual Savings (EUR)' };Descending=$true},
+            @{Expression='User Count';Descending=$true},'Assessment Category')
 
     if ($recPivot.Count -gt 0) {
         # ConvertTo-XlsxSafeRows (DR-008)
@@ -617,7 +729,7 @@ function Export-LicenseOptimizationXlsx {
             [int]$lastRow = $ws.Dimension.End.Row
             if ($lastRow -gt 1) {
                 $chart = $ws.Drawings.AddChart("RecPieChart", [OfficeOpenXml.Drawing.Chart.eChartType]::Pie3D)
-                $chart.Title.Text = "Assessment Distribution (by Cost)"
+                $chart.Title.Text = "Potential Annual Savings by Assessment Category"
                 $chart.SetPosition(1, 0, 4, 0)
                 $chart.SetSize(600, 400)
                 $series = $chart.Series.Add(
@@ -729,7 +841,12 @@ function Export-LicenseOptimizationXlsx {
 
         foreach ($r in $SummaryRows) {
             $execWs.Cells[$eRow, 1].Value = $r.Tier
-            $execWs.Cells[$eRow, 2].Value = $r.Category
+            $category = $r.Category
+            # Rebuilding from a legacy summary can carry this old product code in prose.
+            if ($r.Tier -eq 'Tenant' -and $category -like 'Legacy Dynamics 365 Marketing user licences:*D365_MARKETING_USER*') {
+                $category = $category.Replace('D365_MARKETING_USER', (Format-LoaLicenseList 'D365_MARKETING_USER'))
+            }
+            $execWs.Cells[$eRow, 2].Value = $category
             $execWs.Cells[$eRow, 3].Value = $r.Users
             $amtRaw = $r.'Annual Amount (EUR)'
             # Subscription Alert rows (Tier='Sub') repurpose these columns for
@@ -762,15 +879,17 @@ function Export-LicenseOptimizationXlsx {
         } else {
             Write-Host "  Executive Summary: $($SummaryRows.Count) rows" -ForegroundColor Green
         }
-        $pkg2.Save()
-        $pkg2.Dispose()
     } else {
         # No summary rows — just ensure tab order
         $pkg2 = Open-ExcelPackage -Path $xlFile
         if ($pkg2.Workbook.Worksheets["Executive Summary"]) {
             $pkg2.Workbook.Worksheets.MoveToStart("Executive Summary")
         }
+    }
+    try {
+        Set-LoaDetailedWorkbookLayout $pkg2.Workbook
         $pkg2.Save()
+    } finally {
         $pkg2.Dispose()
     }
 

@@ -8,6 +8,9 @@
     to produce a professionally formatted .docx report with EASI branding.
 .PARAMETER OutputFolder
     Folder containing the LOA output files (summary .txt, CSV).
+.PARAMETER WordStyle
+    Classic uses the July text cover and shaded tables. Current uses the artwork and contents page.
+    An explicit LogoPath selects Current unless WordStyle is specified.
 .PARAMETER CustomerName
     Customer name for the cover page.
 .PARAMETER SummaryFile
@@ -21,7 +24,10 @@ param(
     [Parameter(Mandatory)][string]$OutputFolder,
     [Parameter(Mandatory)][string]$CustomerName,
     [string]$SummaryFile,
-    [string]$LogoPath
+    [switch]$UseArchivedHeatmapGrouping,
+    [string]$LogoPath,
+    [hashtable]$ReportSnapshot,
+    [ValidateSet('Classic','Current')][string]$WordStyle = 'Classic'
 )
 
 # PowerShell 7.7 or later only (README, Requirements). On .NET 11 a double converts to a decimal exactly, so a money figure
@@ -708,6 +714,7 @@ if ($heatmapHtml) {
             # up to its .txt subtotal. A heatmap whose tiles carry no kind is the historical shape and keeps the code
             # below unchanged; a kind on some tiles with a field missing is malformed, never historical.
             $tilesProbe = @($Matches[1] | ConvertFrom-Json)
+            if ($PSBoundParameters['ReportSnapshot']) { $tilesProbe = $ReportSnapshot.Tiles }
             # A tile carrying ANY field the display rows PR 2 introduced is of the new schema; a new-schema set in which a
             # tile lacks its kind (or another field) is malformed, never historical (Fable review of PR 2).
             $pr2Fields = @('kind', 'base', 'savingsExact', 'complianceSavings', 'residual', 'home')
@@ -821,6 +828,10 @@ if ($heatmapHtml) {
             # healthy tenant with zero unassigned-seat SKUs), which aborts the WHOLE try block
             # and silently strands SUB_ALERTS/COPILOT_ROI/USERS on stale .txt values below.
             $poolSkus = @($Matches[1] | ConvertFrom-Json)
+            if ($PSBoundParameters['ReportSnapshot']) {
+                $poolSkus = $ReportSnapshot.PoolRows
+                if (!$poolSkus.Count) { $result.poolWaste.items=@(); $result.poolWaste.total='' }
+            }
             if ($poolSkus.Count -gt 0) {
                 $poolItems = @()
                 [decimal]$poolTotal = 0
@@ -899,7 +910,6 @@ if ($heatmapHtml) {
                 }
             }
             $result.recDistribution = @($catCounts.GetEnumerator() |
-                Sort-Object Value -Descending |
                 ForEach-Object { @{ category = $_.Key; count = [string]$_.Value } })
             Write-Host "  Rec distribution: $($result.recDistribution.Count) categories from USERS" -ForegroundColor DarkGray
         }
@@ -965,8 +975,55 @@ $result.complianceCostUnavailable = ($null -eq $complianceAmount -and -not $resu
 # identified as historical -- tiles without kinds, a .txt without that heading -- keeps the earlier caveat, because its
 # rows follow the retired category convention and were never meant to add up. The messages carry sections and
 # amounts, never an account.
+if ($PSBoundParameters['ReportSnapshot']) {
+    $result.reportView = $ReportSnapshot.Public
+    $f=$ReportSnapshot.Facts
+    if ($result.totalAnnualSpendAmount -ne $f.Spend -or $result.optimizationPotentialAmount -ne $f.Potential) {
+        throw 'Assessment Word amounts disagree with the report snapshot.'
+    }
+    $result.optimizationPct = $f.Percent.ToString('N1',[cultureinfo]::InvariantCulture) + '% of annual spend'
+}
 if ($heatmapTileError) {
     throw "Word report: $heatmapTileError. The report is not written; regenerate the heatmap with the same version as this script."
+}
+# Historical summaries used a different primary-category partition. Opt in only
+# for a replay and prove the newer grouping against independent source totals.
+if ($PSBoundParameters['UseArchivedHeatmapGrouping'] -or ($PSBoundParameters['ReportSnapshot'] -and !$txtModern -and $wordItemsSource -eq 'heatmap-modern')) {
+    if ($txtModern -or $wordItemsSource -ne 'heatmap-modern') {
+        throw 'Archived grouping requires a historical text summary and a current heatmap.'
+    }
+    $sourceCsv = Resolve-LoaRunCompanion -AnchorPath $SummaryFile -Prefix 'M365_LicenseOptimization' -Extension 'csv'
+    if (!$sourceCsv) { throw 'Archived grouping requires the account CSV.' }
+    [decimal]$assigned = 0
+    foreach ($row in (Import-Csv -LiteralPath $sourceCsv)) {
+        $value = ConvertFrom-LoaCsvAmount $row.'Estimated Annual Savings (EUR)'
+        if ($null -eq $value) { throw 'Missing account savings in the archive.' }
+        $assigned += $value
+    }
+    $groups = @{}
+    foreach ($key in 'tier1','tier2','other') {
+        [decimal]$groupSum = 0
+        foreach ($item in $result[$key].items) {
+            if (!$item.countOnly) { $groupSum += ConvertTo-LoaWordAmount $item.amount }
+        }
+        $groups[$key] = $groupSum
+    }
+    $pool = ConvertTo-LoaWordAmount $result.poolWaste.total
+    # An empty SKU table omits its display subtotal. Only a measured zero
+    # from the matching snapshot can stand in for that missing value.
+    if ($PSBoundParameters['ReportSnapshot']) {
+        if (!$result.poolWaste.total -and !$ReportSnapshot.PoolRows.Count -and $f.Pool -eq 0) { $pool = 0d }
+        if ($pool -ne $f.Pool) { throw 'Archived pool amounts do not reconcile with the report snapshot.' }
+    }
+    # The tenant Rooms figure comes from the archived text, outside both
+    # the account groups and the unassigned pool. Never infer it by subtraction.
+    $rooms = if ($result.tenantRightSizing) { ConvertTo-LoaWordAmount $result.tenantRightSizing.amount } else { 0d }
+    if ($null -eq $pool -or $null -eq $rooms -or $assigned -ne ($groups.tier1 + $groups.tier2 + $groups.other) -or
+        ($assigned + $pool + $rooms) -ne $result.optimizationPotentialAmount) {
+        throw 'Archived account and pool amounts do not reconcile with the heatmap and executive summary.'
+    }
+    foreach ($key in 'tier1','tier2') { $result[$key].subtotal = '€' + $groups[$key].ToString('N2',$deDE) }
+    $result.otherSavings = '€' + $groups.other.ToString('N2',$deDE)
 }
 if ($result.otherSavings) { $result.other.subtotal = $result.otherSavings }
 # A modern .txt makes the input modern whatever tiles are beside it: a historical heatmap paired with it (a same-run
@@ -995,7 +1052,7 @@ if ($skuCsvPath) {
         $available = $_.Available
         $cost = $_.'Annual Total Cost (EUR)'
         @{
-            sku       = $_.'Friendly Name'
+            sku       = Format-LoaLicenseList $_.PSObject.Properties['SkuPartNumber']?.Value $_.'Friendly Name'
             consumed  = "$consumed / $total"
             available = $available
             cost      = if ($cost) { [char]0x20AC + $cost } else { '' }
@@ -1013,6 +1070,19 @@ $timestamp = Get-Date -Format 'yyyyMMdd_HHmmss'
 $jsonPath = Join-Path $OutputFolder "report_data_$timestamp.json"
 $docxPath = Join-Path $OutputFolder "M365_AssessmentReport_$timestamp.docx"
 
+# An older text summary may have emitted ties in its input order. Use the
+# numeric rank here as well, without changing the amount strings in the payload.
+$result.departments = @($result.departments | Sort-Object -Stable -Culture en-US -CaseSensitive @{Expression={ ConvertTo-LoaWordAmount $_.cost };Descending=$true},name)
+if ($result.poolWaste.items.Count) {
+    $result.poolWaste.items = @($result.poolWaste.items | Sort-Object -Stable -Culture en-US -CaseSensitive @{Expression={ ConvertTo-LoaWordAmount $_.amount };Descending=$true},sku)
+}
+# Apply the same rule to the text fallback and the heatmap distribution.
+$result.recDistribution = @($result.recDistribution | Sort-Object -Stable -Culture en-US -CaseSensitive @{Expression={ [int]$_.count };Descending=$true},category)
+if (!$PSBoundParameters.ContainsKey('WordStyle')) {
+    if ($ReportSnapshot -and $ReportSnapshot.Public.WordStyle) { $WordStyle=$ReportSnapshot.Public.WordStyle }
+    elseif ($LogoPath) { $WordStyle='Current' }
+}
+$result.wordStyle = $WordStyle
 $result | ConvertTo-Json -Depth 10 | Set-Content -LiteralPath $jsonPath -Encoding UTF8
 
 $generatorDir = Join-Path $repoRoot 'report'
@@ -1044,9 +1114,9 @@ if ($LASTEXITCODE -eq 0) {
     Remove-Item -Path $jsonPath -Force -ErrorAction SilentlyContinue
     $wordRefresh = Complete-LoaWordDocument -Path $docxPath
     if ($wordRefresh.Finalized) {
-        Write-Host "  Word refresh: table of contents filled, document properties set" -ForegroundColor DarkGreen
+        Write-Host "  Word refresh: document fields and properties updated" -ForegroundColor DarkGreen
     } else {
-        Write-Host "  Word refresh skipped ($($wordRefresh.Reason)) -- Word fills the table of contents when the document is first opened" -ForegroundColor DarkYellow
+        Write-Host "  Word refresh skipped ($($wordRefresh.Reason))" -ForegroundColor DarkYellow
     }
 } else {
     Write-Host "Report generation failed. JSON data preserved at: $jsonPath" -ForegroundColor Red

@@ -329,7 +329,7 @@ Describe 'Assessment-text budget ratchet (PR S6)' {
             '080-FrontlinePipeline.ps1'     = 4
             '175-PowerBIReview.ps1'         = 3
             '190-Arbitrage.ps1'             = 3
-            '256-ExoOnlyDowngrade.ps1'      = 3
+            '256-ExoOnlyDowngrade.ps1'      = 2
             '081-BusinessToFrontline.ps1'   = 2
             # 105 lowered 2 -> 1 on 2026-10-13 (the calling-plan spellings): the fallback-basis
             # proxy caveat of the shelfware card is written once, in its own literal, and shared

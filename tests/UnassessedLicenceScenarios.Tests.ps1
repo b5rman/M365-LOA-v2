@@ -1673,7 +1673,7 @@ Describe '091-TeamsStandaloneShelfware and 275-StandaloneExoShelfware -- "anothe
     It '091 CONTROL: an ordinary paid licence beside it makes the card Tier 2 and is named' {
         $pbi = Get-UlCard -Def 'TEAMS_STANDALONE_SHELFWARE' -Shape 'nonGuestNoAct' -Skus @('Microsoft_Teams_Enterprise_New', 'POWER_BI_PRO')
         $pbi.Tier | Should -Be 2
-        $pbi.Text | Should -BeLike "*the account's other paid licenses (POWER_BI_PRO) are not included in this figure*"
+        $pbi.Text | Should -BeLike "*the account's other paid licenses (Power BI Pro) are not included in this figure*"
     }
     It '275: a Dynamics licence beside the standalone Exchange licence is no second paid SKU: Tier 1, and the clause stands before the money sentence' {
         $ctl = Get-UlCard -Def 'EXO_SHELFWARE' -Shape 'exMeasuredQuiet' -Skus @('EXCHANGESTANDARD')
@@ -1690,7 +1690,7 @@ Describe '091-TeamsStandaloneShelfware and 275-StandaloneExoShelfware -- "anothe
     It '275 CONTROL: an ordinary paid licence beside it makes the card Tier 2 and is named' {
         $pbi = Get-UlCard -Def 'EXO_SHELFWARE' -Shape 'exMeasuredQuiet' -Skus @('EXCHANGESTANDARD', 'POWER_BI_PRO')
         $pbi.Tier | Should -Be 2
-        $pbi.Text | Should -BeLike "*the account's other paid licenses (POWER_BI_PRO) are not included in this figure*"
+        $pbi.Text | Should -BeLike "*the account's other paid licenses (Power BI Pro) are not included in this figure*"
     }
 }
 

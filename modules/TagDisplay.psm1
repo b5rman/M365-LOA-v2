@@ -735,4 +735,138 @@ function Get-LoaPrimaryTag {
     return $tags[0]
 }
 
-Export-ModuleMember -Function Get-LoaTagDisplay, Get-LoaNeverPrimaryWithPeersTags, Get-LoaPrimaryTag
+# Order report copies only. Never change which package earned a saving, the
+# user/tag association, or the order of steps, prerequisites and findings.
+function Get-LoaOrderedReportPlan {
+    param([Parameter(Mandatory)][hashtable]$Plan, [switch]$ForMatching)
+
+    # A reviewed archive may already have been re-ordered by display title.
+    # Align it with the original by the underlying action before checking the
+    # package signature and copying wording. Never pair packages by rank alone.
+    $title = { if (!$ForMatching -and $_.Display.Title) { $_.Display.Title } else { $_.Action } }
+    $tags = { (@($_.Tags | Sort-Object -Culture en-US -CaseSensitive) -join '|') }
+    $savingsOrder = @(@{Expression='SavingsEUR';Descending=$true}, $title, 'Action', $tags)
+    $coverageOrder = @(@{Expression='ComplianceCostEUR';Descending=$true}, $title, 'Action', $tags)
+    $view = $Plan.Clone()
+    $view.Phases = @(foreach ($phase in $Plan.Phases) {
+        $copy = $phase.PSObject.Copy()
+        $copy.Packages = @($phase.Packages | Sort-Object -Stable -Culture en-US -CaseSensitive -Property $savingsOrder)
+        $copy
+    })
+    $view.ComplianceLane = @($Plan.ComplianceLane | Sort-Object -Stable -Culture en-US -CaseSensitive -Property $coverageOrder)
+    $view.Unplanned = @($Plan.Unplanned | Sort-Object -Stable -Culture en-US -CaseSensitive -Property @{Expression='SavingsEUR';Descending=$true},Tag)
+    $view
+}
+
+function Set-LoaDeadlineLabels {
+    param($Plan, [datetime]$AuditDate)
+    $AuditDate = $AuditDate.Date
+    foreach ($phase in $plan.Phases) {
+        foreach ($package in $phase.Packages) {
+            if (!$package.DeadlineDate) { continue }
+            $deadline = [datetime]::MinValue
+            $label = 'Check renewal date with procurement'
+            if ([datetime]::TryParseExact($package.DeadlineDate, [string[]]@('dd/MM/yyyy','yyyy-MM-dd'),
+                    [cultureinfo]::InvariantCulture, [Globalization.DateTimeStyles]::None, [ref]$deadline)) {
+                $day = $deadline.ToString('dd MMM yyyy', [cultureinfo]::InvariantCulture)
+                $label = if ($deadline -lt $auditDate) { "Recorded deadline passed · $day" }
+                         elseif ($deadline -eq $auditDate) { "Deadline on audit date · $day" }
+                         else { "Request seat reductions before $day" }
+            }
+            $package | Add-Member NoteProperty DeadlineLabel $label -Force
+        }
+    }
+}
+
+function Get-LoaReportAuditDate {
+    param([Parameter(Mandatory)][string]$ReportCsv)
+    # A copied or regenerated CSV can have a much newer modification time.
+    $name = [IO.Path]::GetFileName($ReportCsv)
+    $date = [datetime]::MinValue
+    if ($name -match '_(\d{8})_\d{6}\.csv$' -and
+        [datetime]::TryParseExact($Matches[1], 'yyyyMMdd', [cultureinfo]::InvariantCulture,
+            [Globalization.DateTimeStyles]::None, [ref]$date)) {
+        return $date
+    }
+    return (Get-Item -LiteralPath $ReportCsv).LastWriteTime.Date
+}
+
+function Get-LoaAssessmentStyles {
+    # The heatmap's assessment card is also used in remediation user details.
+    @'
+.modal-field{margin-bottom:14px}
+.modal-field .mf-label{font-size:11px;text-transform:uppercase;letter-spacing:.5px;color:var(--text-dim);margin-bottom:3px;font-weight:600}
+.modal-field .mf-value{font-size:13px;color:var(--text-primary);line-height:1.5}
+.modal-rec{background:var(--navy-surface);border:1px solid var(--navy-border);border-radius:8px;padding:14px;font-size:13px;line-height:1.6;color:var(--text-secondary);white-space:pre-wrap;word-break:break-word}
+.modal-rec p{margin:0 0 12px}
+.assessment-summary{line-height:1.55;white-space:normal;overflow-wrap:anywhere;margin-bottom:10px}
+.assessment-summary p{margin:0 0 8px}
+.assessment-summary p:first-child{font-weight:600;color:var(--text-primary)}
+.assessment-summary ul{padding-left:18px;margin:6px 0 10px;list-style:disc}
+.assessment-summary li{margin:0 0 5px}
+.assessment-summary li::marker{color:var(--p-teal)}
+.assessment-summary .assessment-estimate{border-top:1px solid var(--navy-border);padding-top:8px}
+.assessment-summary strong{color:var(--text-primary);white-space:nowrap}
+.modal-rec summary{cursor:pointer;color:var(--p-teal);font-weight:600;padding:6px 0}
+.modal-rec details[open] summary{margin-bottom:8px}
+.modal-rec details{cursor:auto}
+'@
+}
+
+function Get-LoaAssessmentSummaryScript {
+    # Embedded in both standalone HTML reports. Preserve authored paragraph boundaries,
+    # sentence order and qualifiers. Never interpret customer text as markup.
+    @'
+function formatSupportingFindings(summary, tags, cards) {
+  // Secondary Copilot activity is context, so it has no separate card.
+  const count = tags.filter((t, i) => i === 0 || t !== 'COPILOT_ACTIVE').length;
+  return formatAssessmentSummary(summary) + '<details><summary>Supporting findings (' + count + ')</summary>' + cards + '</details>';
+}
+function formatAssessmentField(body) {
+  return '<div class="modal-field"><div class="mf-label">Assessments</div>'
+    + '<div class="modal-rec" style="margin-top:6px">' + body + '</div></div>';
+}
+function formatAssessmentAmounts(value) {
+  // Current summaries use invariant N2. Archived detail cards can use decimal commas.
+  // Match a complete price, never a partial thousands group. Keep monthly rates precise.
+  return value.replace(/€(\d{1,3}(?:[.,\u00a0\u202f]\d{3})+|\d+)[.,](\d{2})(?!\d|[.,]\d)/g,
+    (price, units, cents, offset, source) => {
+      if (/^\s*(?:\/\s*mo|(?:per|a|each) month|monthly)/i.test(source.slice(offset + price.length)) ||
+          /\bmonthly (?:cost|price|rate)(?: is|:)?\s*$/i.test(source.slice(0, offset))) return price;
+      const amount = Number(units.replace(/\D/g, '') + '.' + cents);
+      return '€' + amount.toLocaleString('en-GB', {maximumFractionDigits:0});
+    });
+}
+function formatAssessmentSummary(summary) {
+  function text(s) {
+    return escHtml(formatAssessmentAmounts(s)).replace(/€\d+(?:[.,]\d+)*/g, '<strong>$&</strong>');
+  }
+  const blocks = [];
+  for (const paragraph of summary.split(/\r?\n\s*\r?\n/)) {
+    const sentences = paragraph.trim().split(/(?<=[.!?])\s+(?=[A-Z0-9])/);
+    if (!sentences[0]) continue;
+    blocks.push('<p>' + text(sentences.shift()) + '</p>');
+    let points = [];
+    function flush() {
+      if (points.length > 1) blocks.push('<ul>' + points.map(s => '<li>' + text(s) + '</li>').join(' ') + '</ul>');
+      else if (points.length) blocks.push('<p>' + text(points[0]) + '</p>');
+      points = [];
+    }
+    for (const s of sentences) {
+      // Separate the authored financial conclusion, keeping excluded comparisons
+      // and conditions in their original context. Never infer savings from a price.
+      if (/^(?:The €[\d,.]+ annual estimate\b|The (?:conditional )?annual estimate is\b|The selected alternative could save\b|Estimated annual coverage cost is\b|No savings are included\.)/.test(s)) {
+        flush();
+        blocks.push('<p class="assessment-estimate">' + text(s) + '</p>');
+      } else {
+        points.push(s);
+      }
+    }
+    flush();
+  }
+  return '<div class="assessment-summary">' + blocks.join(' ') + '</div>';
+}
+'@
+}
+
+Export-ModuleMember -Function Get-LoaOrderedReportPlan, Set-LoaDeadlineLabels, Get-LoaReportAuditDate, Get-LoaAssessmentStyles, Get-LoaAssessmentSummaryScript, Get-LoaTagDisplay, Get-LoaNeverPrimaryWithPeersTags, Get-LoaPrimaryTag

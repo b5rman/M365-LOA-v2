@@ -6,6 +6,15 @@ Newest first. Every entry records what changed for the assessments a customer se
 Pester test count the change was gated on. The current release is summarised in
 [README.md](README.md#version); everything else lives here.
 
+## Unreleased
+
+- Account summaries retain conditions, missing evidence and deferrals alongside the estimate. The customer workbook wraps the full summary beside each amount. Remediation checks include both Conditional Access options and confirmation of zero Teams use before a switch.
+- Billing follow-up shows unassigned seat counts for otherwise eligible products with a confirmed positive price and unverified billing. Historical reproductions identify amounts already counted and disclose missing price and seat evidence. Customer workbook reconciliation checks tenant savings against the plan, including runs without heatmap tiles.
+- Both Word styles run finalisation. Classic remains the default. Both documents use German number formatting. The assessment report retains cents in its reconciliation total.
+- New audits default to `-AssessmentTextMode Reviewed` for standalone and combined user summaries with supporting evidence in Excel and the dashboard. Reviewed CSV files retain all 126 existing fields and add `Assessment Summary` and `Assessment Details`. Legacy remains available for fixed-width integrations.
+- Added shared wording for the remediation dashboard and Word proposal. The reports present checks before actions, distinguish alternatives from included savings and keep existing progress keys.
+- Added synthetic regression comparisons for ordered findings, original export columns, target licences and remediation plans. Run `tools/Measure-AssessmentSummaries.ps1` on a reviewed CSV to check readability without printing account text.
+
 ### Unreleased -- A smaller plan is proposed to a recent Copilot user only where it keeps what the use needs
 
 - Amounts are in EUR per year, retail excluding VAT. The checks used synthetic data. No new permission is needed and no new data is collected.

@@ -342,6 +342,7 @@
             $mbxNames110 = ($ctx.SkuList | ForEach-Object { Resolve-SkuFriendlyName $_ }) -join '; '
             foreach ($r in $results) {
                 if ($r.Tag -notin @('MDO_COMPLIANCE','CA_MDO_COMBINED')) { continue }
+                if ($tenant -and $tenant['IncludeAssessmentText']) { $r.Metadata.Presentation = @{ MailboxUnlicensed=$true } }
                 $r.ComplianceCost = 0
                 $r.Confidence = 'Review'
                 $r.Text += " NOTE: this account has an Exchange Online mailbox, but the license it holds ($mbxNames110) entitles no mailbox. The mailbox itself is therefore unlicensed. Buying Defender for Office 365 would pay to protect an object the license does not cover. Review whether this mailbox should be licensed for Exchange Online or removed, since the license held today does not cover it."
@@ -484,6 +485,7 @@
         # period so both dashboards split it onto its own bullet.
         if ($ctx.IsLicensed -and (Test-AnyFullRemovalClaimed $priorResults)) {
             foreach ($r in $results) {
+                if ($tenant -and $tenant['IncludeAssessmentText'] -and $r.ComplianceCost -gt 0) { $r.Metadata.Presentation = @{ ExcludedCost=$r.ComplianceCost } }
                 $r.ComplianceCost = 0
                 $r.Text += " This account is also flagged for license removal elsewhere in this assessment, so no compliance cost is booked here -- if the license is reclaimed, removing the account from the policy or role assignment that creates this requirement is more realistic than purchasing the entitlement for it."
             }

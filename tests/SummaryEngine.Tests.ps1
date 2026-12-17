@@ -5996,7 +5996,7 @@ Describe 'Legacy Dynamics 365 Marketing user licences -- the tenant row and its 
         $row[0].Tier | Should -BeExactly 'Tenant'
         $row[0].Users | Should -Be 2 -Because 'two accounts hold the part number; a look-alike spelling (D365_MARKETING_USER_PLUS) is not it'
         $row[0].'Annual Amount (EUR)' | Should -Be ''
-        $row[0].Category | Should -BeExactly 'Legacy Dynamics 365 Marketing user licences: 2 account(s) hold D365_MARKETING_USER (retired 09/2023), a licence Microsoft no longer renews since September 2025; user access is tenant-level under Customer Insights -- review at renewal'
+        $row[0].Category | Should -BeExactly 'Legacy Dynamics 365 Marketing user licences: 2 account(s) hold Dynamics 365 for Marketing USL (retired 09/2023), a licence Microsoft no longer renews since September 2025; user access is tenant-level under Customer Insights -- review at renewal'
     }
 
     It 'the narrative twin is a LICENSING COMPLIANCE line in the shape the parser keeps: no colon in the label, a digit right after the colon, no money' {
@@ -6005,7 +6005,7 @@ Describe 'Legacy Dynamics 365 Marketing user licences -- the tenant row and its 
         $lineAt = [array]::IndexOf(@($r.Lines | ForEach-Object { $_ -match '^\s*Legacy Marketing licences\s*:' }), $true)
         $sectionAt | Should -BeGreaterThan -1
         $lineAt | Should -BeGreaterThan $sectionAt -Because 'it lives inside LICENSING COMPLIANCE, the one section that reaches the Word document'
-        $r.Lines[$lineAt] | Should -BeExactly '  Legacy Marketing licences    : 2 account(s) hold D365_MARKETING_USER (retired 09/2023), a licence Microsoft no longer renews since September 2025 <- user access is tenant-level under Customer Insights -- review at renewal'
+        $r.Lines[$lineAt] | Should -BeExactly '  Legacy Marketing licences    : 2 account(s) hold Dynamics 365 for Marketing USL (retired 09/2023), a licence Microsoft no longer renews since September 2025 <- user access is tenant-level under Customer Insights -- review at renewal'
         $r.Lines[$lineAt] | Should -Match ':\s*\d+' -Because 'the AssessmentDoc COMPLIANCE parser keeps a line only when a digit follows the colon'
         $r.Lines[$lineAt] | Should -Not -Match (':\s*[^\s\d]*' + [string][char]0x20AC) -Because 'count-only: no money after a colon'
     }
@@ -6025,10 +6025,10 @@ Describe 'Legacy Dynamics 365 Marketing user licences -- the tenant row and its 
         $r = Get-LmLinesOverCatalogue -CatalogueText $stripped -Stamp 'TSLM05'
         $row = @($r.Summary | Where-Object { $_.Category -like 'Legacy Dynamics 365 Marketing user licences:*' })
         $row.Count | Should -Be 1 -Because 'the notice itself does not depend on the catalogue key'
-        $row[0].Category | Should -BeExactly 'Legacy Dynamics 365 Marketing user licences: 2 account(s) hold D365_MARKETING_USER, a licence Microsoft no longer renews since September 2025; user access is tenant-level under Customer Insights -- review at renewal'
+        $row[0].Category | Should -BeExactly 'Legacy Dynamics 365 Marketing user licences: 2 account(s) hold Dynamics 365 for Marketing USL, a licence Microsoft no longer renews since September 2025; user access is tenant-level under Customer Insights -- review at renewal'
         $lineAt = [array]::IndexOf(@($r.Lines | ForEach-Object { $_ -match '^\s*Legacy Marketing licences\s*:' }), $true)
         $lineAt | Should -BeGreaterThan -1
-        $r.Lines[$lineAt] | Should -BeExactly '  Legacy Marketing licences    : 2 account(s) hold D365_MARKETING_USER, a licence Microsoft no longer renews since September 2025 <- user access is tenant-level under Customer Insights -- review at renewal'
+        $r.Lines[$lineAt] | Should -BeExactly '  Legacy Marketing licences    : 2 account(s) hold Dynamics 365 for Marketing USL, a licence Microsoft no longer renews since September 2025 <- user access is tenant-level under Customer Insights -- review at renewal'
     }
 
     It 'the month is the catalogue''s, not the code''s: a catalogue that dates the licence differently moves both texts together, right after the part number' {
@@ -6038,10 +6038,10 @@ Describe 'Legacy Dynamics 365 Marketing user licences -- the tenant row and its 
         $r = Get-LmLinesOverCatalogue -CatalogueText $moved -Stamp 'TSLM06'
         $row = @($r.Summary | Where-Object { $_.Category -like 'Legacy Dynamics 365 Marketing user licences:*' })
         $row.Count | Should -Be 1
-        $row[0].Category | Should -BeLike '*: 2 account(s) hold D365_MARKETING_USER (retired 02/2024), a licence Microsoft no longer renews since September 2025;*'
+        $row[0].Category | Should -BeLike '*: 2 account(s) hold Dynamics 365 for Marketing USL (retired 02/2024), a licence Microsoft no longer renews since September 2025;*'
         $lineAt = [array]::IndexOf(@($r.Lines | ForEach-Object { $_ -match '^\s*Legacy Marketing licences\s*:' }), $true)
         $lineAt | Should -BeGreaterThan -1
-        $r.Lines[$lineAt] | Should -BeLike '*: 2 account(s) hold D365_MARKETING_USER (retired 02/2024), a licence Microsoft no longer renews since September 2025 <- *'
+        $r.Lines[$lineAt] | Should -BeLike '*: 2 account(s) hold Dynamics 365 for Marketing USL (retired 02/2024), a licence Microsoft no longer renews since September 2025 <- *'
     }
 }
 

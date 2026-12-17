@@ -78,12 +78,17 @@ describe('remediation-doc.js payload validator -- valid payloads must pass', () 
     assert.equal(res.status, 0, `stderr: ${res.stderr}`);
   });
 
-  test('a large positive UserCount is accepted', () => {
-    const res = runRemediationDoc(
-      validRemediationPayload({ Totals: { SavingsEUR: 12345.67, UserCount: 3388, ComplianceCostEUR: 0 } })
-    );
-    assert.equal(res.status, 0, `stderr: ${res.stderr}`);
-  });
+  for (const mode of ['Reviewed', 'Legacy']) {
+    test(`a large positive UserCount uses German grouping in ${mode}`, () => {
+      const res = runRemediationDoc(
+        validRemediationPayload({ AssessmentTextMode: mode, Totals: { SavingsEUR: 12345.67, UserCount: 3388, ComplianceCostEUR: 0 } })
+      );
+      assert.equal(res.status, 0, `stderr: ${res.stderr}`);
+      const text = docxText(res.outputPath);
+      assert.match(text, /3\.388/);
+      assert.doesNotMatch(text, /3,388/);
+    });
+  }
 });
 
 describe('remediation-doc.js payload validator -- root and plan', () => {
@@ -554,14 +559,24 @@ describe('remediation-doc.js -- tenant-level packages add no users', () => {
     return docxText(res.outputPath);
   };
 
+  test('phase overview and detail round the combined figure once, as in the HTML', () => {
+    const text = render([
+      pkg('Review A', ['DORMANT'], 3, 500.40),
+      pkg('Review B', ['DUPLICATE'], 2, 399.40)
+    ]);
+    assert.ok(text.includes('Phase 2 2 5 \u20ac900'));
+    assert.ok(text.includes('\u20ac900/yr recoverable'));
+    assert.ok(!text.includes('\u20ac899'));
+  });
+
   test('the Teams Rooms package adds no users to the phase table or the phase subtotal', () => {
     const text = render([
       pkg('Reclaim dormant-user licenses', ['DORMANT'], 5, 500),
       pkg('Move Teams Rooms Pro devices to the free Basic licence', ['TEAMS_ROOMS_BASIC'], 2, 400)
     ]);
     assert.ok(text.includes('Phase 2 2 5 \u20ac900'), `Phase 2 should list 2 packages and 5 users. Got: ${text.slice(text.indexOf('Phase Packages'), text.indexOf('Phase Packages') + 200)}`);
-    assert.ok(text.includes('5 user(s) in scope'), 'the phase subtotal counts the five people only');
-    assert.ok(!text.includes('7 user(s) in scope'), 'two licence rows are not two more users');
+    assert.ok(text.includes('5 accounts in scope'), 'the phase subtotal counts the five people only');
+    assert.ok(!text.includes('7 accounts in scope'), 'two licence rows are not two more users');
   });
 
   test('the unassigned-seat pool package adds none either', () => {
@@ -570,7 +585,7 @@ describe('remediation-doc.js -- tenant-level packages add no users', () => {
       pkg('True-down unassigned licenses', ['UNASSIGNED_POOL'], 2, 400)
     ]);
     assert.ok(text.includes('Phase 2 2 5 \u20ac900'));
-    assert.ok(text.includes('5 user(s) in scope'));
+    assert.ok(text.includes('5 accounts in scope'));
   });
 
   test('CONTROL: the same two packages with an ordinary tag on the second DO add up to 7 users', () => {
@@ -579,7 +594,7 @@ describe('remediation-doc.js -- tenant-level packages add no users', () => {
       pkg('Downgrade E3 to E1', ['E3_TO_E1'], 2, 400)
     ]);
     assert.ok(text.includes('Phase 2 2 7 \u20ac900'), 'non-vacuity: an ordinary package is counted');
-    assert.ok(text.includes('7 user(s) in scope'));
+    assert.ok(text.includes('7 accounts in scope'));
   });
 });
 

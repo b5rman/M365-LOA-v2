@@ -224,7 +224,7 @@
                 $copilotPriced = $copilotPrice -gt 0
                 $cpPriceTag   = if ($copilotPriced) { "($([char]0x20AC)$($copilotPrice.ToString('N2', [cultureinfo]::InvariantCulture))/mo)" } else { "(not in the current price list)" }
                 $cpPriceTagYr = if ($copilotPriced) { "($([char]0x20AC)$($copilotPrice.ToString('N2', [cultureinfo]::InvariantCulture))/mo, $([char]0x20AC)$($copilotAnnual.ToString('N2', [cultureinfo]::InvariantCulture))/yr)" } else { "(not in the current price list)" }
-                $cpUnpricedNote = if ($copilotPriced) { "" } else { " The held Copilot license ($copilotSku) has no row in this run's price list, so no figure is booked -- confirm its cost before acting." }
+                $cpUnpricedNote = if ($copilotPriced) { "" } else { " The held Copilot license ($(Resolve-SkuFriendlyName $copilotSku)) has no row in this run's price list, so no figure is booked -- confirm its cost before acting." }
                 $cpReclaimTail = if ($copilotPriced) { " Savings: $([char]0x20AC)$($copilotPrice.ToString('N2', [cultureinfo]::InvariantCulture))/mo ($([char]0x20AC)$($copilotAnnual.ToString('N2', [cultureinfo]::InvariantCulture))/yr)." } else { $cpUnpricedNote }
                 $cpUnmeasuredTail = if ($copilotPriced) { " Annual cost: $([char]0x20AC)$($copilotAnnual.ToString('N2', [cultureinfo]::InvariantCulture))." } else { $cpUnpricedNote }
                 $cpAtRiskTail = if ($copilotPriced) { " At-risk spend: $([char]0x20AC)$($copilotPrice.ToString('N2', [cultureinfo]::InvariantCulture))/mo ($([char]0x20AC)$($copilotAnnual.ToString('N2', [cultureinfo]::InvariantCulture))/yr)." } else { $cpUnpricedNote }
@@ -382,6 +382,7 @@
                         $rec.Tag = 'COPILOT_RECLAIM'; $rec.Category = 'Copilot Reclaim'
                         # Audit finding 31: an older date, or no row in a loaded report, is said on the card. The booking stays.
                         $cpReportNote = if ($copilotMeasured -and $copilotUse.Sentence) { " $($copilotUse.Sentence)" } else { '' }
+                        if ($tenant -and $tenant['IncludeAssessmentText']) { $rec.Metadata.Presentation = @{ Measured=$copilotMeasured; Onboarding=$onboardingWatch; UsageState=$copilotUse.State; LastOldDate=$copilotUse.LastOldDate } }
                         if ($onboardingWatch) {
                             # BF-012: the finding stays VISIBLE (the add-on and its cost are
                             # still named, so the at-risk spend is not lost from the
@@ -461,6 +462,7 @@
 
                     $rec = [Recommendation]::new()
                     $rec.Tag = 'COPILOT_WATCHLIST'; $rec.Category = 'Copilot At Risk'
+                    if ($tenant -and $tenant['IncludeAssessmentText']) { $rec.Metadata.Presentation = @{ Measured=$copilotMeasured; UsageState=$copilotUse.State; LastOldDate=$copilotUse.LastOldDate; AuditUse=($copilotUse100.State -eq 'Positive'); AnnualCost=$(if ($copilotPriced) { $copilotAnnual }) } }
                     # RC2 (finding #34): mirrors the RECLAIM branch's own $copilotMeasured
                     # check above -- when the Copilot report failed to download, "no Copilot
                     # activity" is unmeasured, not confirmed, so a genuinely active
@@ -587,6 +589,7 @@
                 } else {
                     $rec = [Recommendation]::new()
                     $rec.Tag = 'AI_OVERLAP_REVIEW'; $rec.Category = 'Copilot Adoption'
+                    if ($tenant -and $tenant['IncludeAssessmentText'] -and $tpPriced) { $rec.Metadata.Presentation = @{ Comparison=$tpAnnual } }
                     # BF-050: the figure clause is dropped entirely when unpriced -- printing
                     # "EUR 0.00/mo (EUR 0.00/yr)" reads as a measured zero rather than a
                     # missing price. Savings was already 0 on this branch, so no money moves.

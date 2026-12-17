@@ -406,6 +406,7 @@
                         # cost -- a partial figure cannot carry Medium confidence.
                         $rec.Confidence = if ($cpcFullyPriced) { 'Medium' } else { 'Review' }
                         $rec.Savings = $cpcDownsizeAnnual
+                        if ($tenant -and $tenant['IncludeAssessmentText']) { $rec.Metadata.Presentation = @{ Alternative=$cpcAnnualCost; Complete=$cpcFullyPriced } }
                         # BF-161: the price parenthetical and the money tail go through the
                         # shared $cpcPriceTag / $cpcCostTail the absence arms already use,
                         # instead of interpolating the raw figures. Keyed on $cpcPriced, NEVER

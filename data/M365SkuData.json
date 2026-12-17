@@ -1,6 +1,8 @@
 {
   "_meta": "M365 SKU reference data for LOA (License Optimization Analyzer). Last updated: 2026-10-13.",
   "skuFriendlyNames": {
+    "Cross_tenant_user_data_migration": "Cross Tenant User Data Migration",
+    "MDE_LITE": "Microsoft Defender for Endpoint Plan 1",
     "AAD_PREMIUM": "Microsoft Entra ID P1",
     "AAD_PREMIUM_P2": "Microsoft Entra ID P2",
     "ADALLOM_STANDALONE": "Microsoft Defender for Cloud Apps",

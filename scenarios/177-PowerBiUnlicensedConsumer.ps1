@@ -384,6 +384,7 @@
         $rec.Confidence = if ($complete177 -and -not $licChanged177 -and $priced177) { 'High' } else { 'Review' }
         $rec.Tier       = 3
         $rec.Priority   = 177
+        if ($tenant -and $tenant['IncludeAssessmentText']) { $rec.Metadata.Presentation = @{ Days=$days177; Complete=$complete177; Target=$targetSku177 } }
         # No FlaggedSkus BY DESIGN (160:209 rule): this card books no savings, so it must
         # never be able to suppress another scenario's claim on a SKU.
         return $rec
