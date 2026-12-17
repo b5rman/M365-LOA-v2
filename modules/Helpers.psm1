@@ -10382,6 +10382,22 @@ function Get-LoaCalendarUsePhrase {
     return ($parts -join ' and ')
 }
 
+function Get-LoaCalendarConversionAdvice {
+    <#
+    .SYNOPSIS
+        The two sentences a shared-mailbox conversion card adds when the report shows calendar use (audit finding 28, stage 2).
+    .DESCRIPTION
+        A shared mailbox keeps its calendar, so calendar use does not stop the conversion; the report does not say who used it, so
+        the card names the counts (Get-LoaCalendarUsePhrase: an unread count has no label and no zero) and asks for the delegates to be
+        confirmed first: "The mailbox recorded 2 meetings created during the report period. Confirm that delegates use this calendar
+        before converting the mailbox." Empty unless the reading is Used (one measured positive), so a card with a measured zero, a
+        blank, an invalid cell or a missing column is byte for byte what it was. No padding: the caller splices it.
+    #>
+    param([Parameter(Mandatory)] $Reading)
+    if (-not $Reading.Used) { return '' }
+    return "The mailbox recorded $(Get-LoaCalendarUsePhrase -Reading $Reading) during the report period. Confirm that delegates use this calendar before converting the mailbox."
+}
+
 function Test-SkuIsArchiveAddOn {
     <#
     .SYNOPSIS
@@ -14165,6 +14181,7 @@ Export-ModuleMember -Function @(
     'Get-LoaMailCountReading',
     'Get-LoaCalendarUseReading',
     'Get-LoaCalendarUsePhrase',
+    'Get-LoaCalendarConversionAdvice',
     'Test-SkuIsArchiveAddOn',
     'Get-RetainedArchiveEntitlement',
     'Get-SwitchedOffArchiveLicenses',

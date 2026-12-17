@@ -1,0 +1,525 @@
+using module ..\modules\Classes.psm1
+
+# Audit finding 28, stage 2: a mailbox that would be converted to a shared mailbox and that a report shows used through its calendar.
+# 030 and 040 keep the conversion exactly as it was (eligibility, tier, confidence, SKU claims, booked amount, package): a shared mailbox
+# keeps its calendar. What changes is the advice. The card names the calendar counts, each by its own name ("The mailbox recorded 2
+# meetings created and 7 meeting interactions during the report period."; a count the report did not give has no label and no zero) and,
+# as the sentence right after it, asks for the delegates to be confirmed: "Confirm that delegates use this calendar before converting
+# the mailbox." On 030's secondary suggestion (a below-threshold receive-only mailbox) the profile no longer says "no other workload
+# activity" beside a measured calendar use, and still reports that mail was received and still offers the conversion.
+#
+# HOW THE CARDS ARE BUILT. A raw email report row goes through the real Build-UserContext, the whole scenario set in order and the real
+# row (as tests/CalendarUseEvidence.Tests.ps1 does); the rows are written by Export-LicenseOptimizationCsv and read back by Import-Csv;
+# the card's own segment of 'Assessment' is picked by its position in 'All Tags'; and the re-imported text and tags go through the
+# emitted dashboard's formatRec and the real formatRecBody in node (as tests/CardWordingRender.Tests.ps1 does). Synthetic contoso seats.
+#
+# A test marked (control) passes on stage 1 (f93ce16): it is there so that the change cannot satisfy the others by removing what must stay.
+
+BeforeDiscovery {
+    $script:cadHasNode = [bool](Get-Command node -ErrorAction SilentlyContinue)
+    # The calendar shapes that name a positive. Says = the exact passage a card must carry (the plan's wording table).
+    $script:cadPositive = @(
+        @{ Shape = 'c2i0';    Says = '2 meetings created and 0 meeting interactions' }
+        @{ Shape = 'c0i7';    Says = '0 meetings created and 7 meeting interactions' }
+        @{ Shape = 'c2i7';    Says = '2 meetings created and 7 meeting interactions' }
+        @{ Shape = 'c1i1';    Says = '1 meeting created and 1 meeting interaction' }
+        @{ Shape = 'c2blank'; Says = '2 meetings created' }
+        @{ Shape = 'c2miss';  Says = '2 meetings created' }
+        @{ Shape = 'blank7';  Says = '7 meeting interactions' }
+        @{ Shape = 'miss7';   Says = '7 meeting interactions' }
+    )
+    # route = scenario, tier and shape of the conversion card (the first line of each is the card the route is named for).
+    $script:cadRoutes = @(
+        @{ Route = 'p030'; Tag = 'SHARED_MBX_CANDIDATE'; Savings = 330.96d; Tier = 1; Confidence = 'High';   Blocked = $false; Convert = $true; Disclose = $true }
+        @{ Route = 'm030'; Tag = 'SHARED_MBX_CANDIDATE'; Savings = 310.20d; Tier = 2; Confidence = 'High';   Blocked = $false; Convert = $true; Disclose = $true }
+        @{ Route = 'p040'; Tag = 'SHARED_MBX_CANDIDATE'; Savings = 330.96d; Tier = 1; Confidence = 'High';   Blocked = $false; Convert = $true; Disclose = $true }
+        @{ Route = 'm040'; Tag = 'SHARED_MBX_CANDIDATE'; Savings = 310.20d; Tier = 2; Confidence = 'High';   Blocked = $false; Convert = $true; Disclose = $true }
+        @{ Route = 'b030'; Tag = 'SHARED_MBX_CANDIDATE'; Savings = 0;       Tier = 2; Confidence = 'Review'; Blocked = $true;  Convert = $false; Disclose = $false }
+        @{ Route = 'b040'; Tag = 'SHARED_MBX_CANDIDATE'; Savings = 0;       Tier = 2; Confidence = 'Review'; Blocked = $true;  Convert = $false; Disclose = $false }
+        @{ Route = 's030'; Tag = 'NEVER_SIGNED_IN';      Savings = 0;       Tier = 2; Confidence = 'Review'; Blocked = $false; Convert = $false; Disclose = $true }
+    )
+    # Every route beside every positive shape, and the routes whose card carries the disclosure beside the same shapes.
+    $script:cadAllRows = foreach ($route in $script:cadRoutes) {
+        foreach ($shape in $script:cadPositive) { $route + $shape }
+    }
+    $script:cadRows = @($script:cadAllRows | Where-Object { $_.Disclose })
+    $script:cadDiscloseRoutes = @($script:cadRoutes | Where-Object { $_.Disclose })
+}
+
+BeforeAll {
+    foreach ($module in 'Helpers', 'ScenarioEngine', 'UserContext', 'OutputWriter', 'TagDisplay', 'TargetLicense', 'RemediationEngine') {
+        Import-Module "$PSScriptRoot\..\modules\$module.psm1" -Force -DisableNameChecking
+    }
+    $script:cadRoot = (Resolve-Path "$PSScriptRoot\..").Path
+    $script:cadOldCulture = [System.Threading.Thread]::CurrentThread.CurrentCulture
+    [System.Threading.Thread]::CurrentThread.CurrentCulture = [System.Globalization.CultureInfo]::InvariantCulture
+    $script:cadNow = [datetime]::new(2026, 12, 1, 0, 0, 0, [System.DateTimeKind]::Utc)
+    $script:cadSku = Initialize-SkuData -ScriptRoot $script:cadRoot -WarningAction SilentlyContinue 6>$null
+    $script:cadActions = Import-RemediationActions -Path (Join-Path $script:cadRoot 'remediation\RemediationActions.json')
+    $script:cadScenarios = @(Import-Scenarios -Path (Join-Path $script:cadRoot 'scenarios'))
+    if ($script:cadScenarios.Count -lt 60) { throw "expected the whole scenario set, found $($script:cadScenarios.Count)" }
+    $script:cadHasNodeNow = [bool](Get-Command node -ErrorAction SilentlyContinue)
+
+    # The two sentences the cards add, spelled out (never built by the product helper).
+    $script:cadConfirm = 'Confirm that delegates use this calendar before converting the mailbox.'
+    function script:Get-CadEvidence { param([string]$Says) return "The mailbox recorded $Says during the report period." }
+
+    # One seat. -Mail holds the raw report cells by name (a name left out = a column the report lacks; $null = no row).
+    function script:New-CadSeat {
+        param(
+            [string[]]$Skus = @('ENTERPRISEPACK'),
+            [AllowNull()][hashtable]$Mail,
+            [ValidateSet('recent', 'dormant', 'never')][string]$Arm = 'never',
+            [string]$Verdict = '',
+            [switch]$MdoScope, [switch]$Archive, [switch]$Hold,
+            [int]$MailboxMB = 200,
+            [string]$Upn = 'seat@contoso.com'
+        )
+        $thresholds = @{ ExchangeLow = 50; ExchangeHigh = 500; TeamsLow = 20; TeamsHigh = 200; OneDriveLow = 10; OneDriveHigh = 100; SharePointLow = 10; SharePointHigh = 100; InactiveSignInDays = 30 }
+        $inventory = @{
+            LkpUserObj = @{}; UserLicenseMap = @{}; UserDisabledPlansMap = @{}; LkpSignIn = @{}; SignInDataLoaded = $true; MailboxSweepLoaded = $true
+            LkpMailboxType = @{}; LkpLitigationHold = @{}; LkpArchiveStatus = @{}; LkpAutoExpandingArchive = @{}; LkpForwardingTarget = @{}; LkpDeliverAndForward = @{}
+            LkpRecipientType = @{}; RecipientSweepLoaded = $true; LkpArchiveSizeMB = @{}; LkpCrossPremisesArchive = @{}; LkpSmtpToUpn = @{}; LkpRecipientArchiveStatus = @{}
+            LkpCloudPcUsageHours = @{}; LkpCloudPcDaysSinceSignIn = @{}; LkpCloudPcNeverSignedIn = @{}; LkpCloudPcStatus = @{}
+            HighPrivRoles = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+            LkpLicAssignment = @{}; SkuIdToPartNumber = @{}; GroupNameCache = @{}; SubscribedSkus = @()
+        }
+        $inventory.LkpUserObj[$Upn] = [pscustomobject]@{ DisplayName = $Upn; Department = 'Sales'; UserType = 'Member'; AccountEnabled = $true; CreatedDateTime = '2020-01-15T00:00:00Z' }
+        $inventory.UserLicenseMap[$Upn] = $Skus -join '; '
+        $inventory.UserDisabledPlansMap[$Upn] = @()
+        $inventory.LkpMailboxType[$Upn] = 'UserMailbox'
+        $inventory.LkpRecipientType[$Upn] = 'UserMailbox'
+        $archiveState = if ($Archive) { 'Active' } else { 'None' }
+        $inventory.LkpArchiveStatus[$Upn] = $archiveState; $inventory.LkpRecipientArchiveStatus[$Upn] = $archiveState
+        if ($Hold) { $inventory.LkpLitigationHold[$Upn] = $true }
+        if ($Arm -ne 'never') {
+            $signIn = $script:cadNow.AddDays($(if ($Arm -eq 'dormant') { -100 } else { -10 })).ToString('yyyy-MM-ddTHH:mm:ssZ')
+            $inventory.LkpSignIn[$Upn] = @{ lastSignInDateTime = $signIn; lastNonInteractiveSignInDateTime = $signIn }
+        }
+        $lookups = @{ ActiveUser = @{}; M365App = @{}; Email = @{}; Teams = @{}; OneDrive = @{}; SharePoint = @{}; Mailbox = @{}; EmailApp = @{}; ODUsage = @{}; TeamsDevice = @{}; Activations = @{}; CopilotUsage = @{} }
+        $lookups.ActiveUser[$Upn] = [pscustomobject]@{ 'User Principal Name' = $Upn; 'Is Deleted' = 'False' }
+        if ($null -ne $Mail) {
+            $row = [ordered]@{ 'User Principal Name' = $Upn }
+            $columns = [ordered]@{ Send = 'Send Count'; Receive = 'Receive Count'; Read = 'Read Count'; Created = 'Meeting Created Count'; Interacted = 'Meeting Interacted Count' }
+            foreach ($name in $columns.Keys) { if ($Mail.ContainsKey($name)) { $row[$columns[$name]] = $Mail[$name] } }
+            $lookups.Email[$Upn] = [pscustomobject]$row
+        }
+        $lookups.Mailbox[$Upn] = [pscustomobject]@{ 'Storage Used (Byte)' = [int64]$MailboxMB * 1MB; 'Item Count' = 10; 'Has Archive' = $(if ($Archive) { 'True' } else { 'False' }) }
+        $tenant = @{
+            SkuData = $script:cadSku; ReportPeriod = 'D90'; InactiveSignInDays = 30; MdoCoverageChecked = $true; BusinessFamilyProvisioned = 10
+            UserDisabledPlansMap = $inventory.UserDisabledPlansMap; Lookups = $lookups; ExoConnected = $true; ExoDataPopulated = $true; CaDataLoaded = $true
+            TenantFamily = 'Enterprise'; ManagedDevicesLoaded = $true
+            ComplianceData = @{ Loaded = $true; DlpPoliciesLoaded = $true; DlpReadState = 'Complete'; DlpPolicies = @() }
+            AvailableData = [string[]]@('SignInData', 'ActivityData', 'ActivationsData', 'CopilotData', 'M365AppUsageData', 'EmailAppUsageData', 'TeamsDeviceData')
+        }
+        $context = Build-UserContext -UPN $Upn -Lookups $lookups -SkuInventoryData $inventory -SkuData $script:cadSku -Thresholds $thresholds -Now $script:cadNow `
+            -EntraData @{ AdminRoles = @{}; PimEligibleRoles = $null; PimActiveRoles = $null; CaDataLoaded = $true } `
+            -ExoData @{ MdoCoverageByUpn = @{}; MdoPolicyDomains = @{}; MdoAllTenantSources = @{} }
+        if ($null -eq $context) { throw 'Build-UserContext returned no context' }
+        $context.CaPolicies = ''; $context.RiskPolicies = ''; $context.MdoPolicyCoverage = ''; $context.MdoCoverageNonBuiltIn = [bool]$MdoScope
+        if ($Verdict) { $context.NiSignatureVerdict = $Verdict }
+        # The seat is what it says it is, or the test fails here.
+        if ([bool]$context.IsDormant -ne ($Arm -eq 'dormant')) { throw "the seat is not on the $Arm arm -- IsDormant reads $($context.IsDormant)" }
+        if ([bool]$context.IsLitigationHold -ne [bool]$Hold) { throw 'the hold did not reach the context' }
+        if ([bool]($context.HasArchiveMailbox -or $context.ArchiveStatus -eq 'Active') -ne [bool]$Archive) { throw 'the archive did not reach the context' }
+        return @{ Ctx = $context; Tenant = $tenant; Inventory = $inventory }
+    }
+    # The whole scenario set in order, then the real row. A scenario that threw would read as "no card".
+    function script:Invoke-CadSet {
+        param($Seat)
+        Reset-ScenarioErrorTotal
+        $recs = @(Invoke-Scenarios -Scenarios $script:cadScenarios -Context $Seat.Ctx -TenantContext $Seat.Tenant)
+        if ((Get-ScenarioErrorTotal) -gt 0) { throw 'a scenario threw on this seat' }
+        $row = Build-UserRow -Context $Seat.Ctx -Recommendations $recs -PrimaryCategory (Get-PrimaryCategory -Results $recs) -SkuInventoryData $Seat.Inventory
+        return @{ Seat = $Seat; Recs = $recs; Row = $row }
+    }
+    function script:Get-CadCard { param([string]$Key, [string]$Tag) return @($script:cadRun[$Key].Recs | Where-Object { $_.Tag -eq $Tag }) }
+    function script:Get-CadTags { param([string]$Key) return @($script:cadRun[$Key].Recs | ForEach-Object { $_.Tag }) }
+    # action -> accounts in it, from the exported CSV text, through the real remediation plan.
+    function script:Get-CadPackages {
+        param([string[]]$Keys)
+        $csv = @($Keys | ForEach-Object { $script:cadRun[$_].Row } | ConvertTo-Csv | ConvertFrom-Csv)
+        $plan = Build-RemediationPlan -UserRows $csv -ActionData $script:cadActions -Config @{ HourlyRateEUR = [decimal]125 } -SkuData $script:cadSku
+        $map = @{}
+        foreach ($phase in @($plan.Phases)) { foreach ($package in @($phase.Packages)) { $map[$package.Action] = @($package.Users | ForEach-Object { $_.UPN }) } }
+        return $map
+    }
+    function script:Assert-CadMoney {
+        param($Value, [decimal]$Amount, [string]$Because)
+        $Value | Should -BeOfType ([decimal]) -Because $Because
+        $Value | Should -Be $Amount -Because $Because
+    }
+
+    # The shapes of the report row: raw cells by name, the mail columns measured at the route's own receive count.
+    function script:Get-CadMail {
+        param([string]$Shape, [int]$Receive)
+        $mail = @{ Send = 0; Receive = $Receive; Read = 0 }
+        switch ($Shape) {
+            'zero'     { $mail.Created = 0;  $mail.Interacted = 0 }
+            'cblank0'  { $mail.Created = ''; $mail.Interacted = 0 }
+            'bothmiss' { }
+            'c2i0'     { $mail.Created = 2;  $mail.Interacted = 0 }
+            'c0i7'     { $mail.Created = 0;  $mail.Interacted = 7 }
+            'c2i7'     { $mail.Created = 2;  $mail.Interacted = 7 }
+            'c1i1'     { $mail.Created = 1;  $mail.Interacted = 1 }
+            'c2blank'  { $mail.Created = 2;  $mail.Interacted = '' }
+            'c2miss'   { $mail.Created = 2 }
+            'blank7'   { $mail.Created = '';  $mail.Interacted = 7 }
+            'miss7'    { $mail.Interacted = 7 }
+            default    { throw "unknown calendar shape $Shape" }
+        }
+        return $mail
+    }
+    # The route -> the seat. 150 received, 200 MB, one paid SKU (the plan's fixture); the secondary suggestion has ten received.
+    function script:New-CadRouteSeat {
+        param([string]$Route, [string]$Shape, [string]$Upn)
+        $receive = if ($Route -eq 's030') { 10 } else { 150 }
+        $arm = if ($Route -like '*040') { 'dormant' } else { 'never' }
+        return New-CadSeat -Skus 'ENTERPRISEPACK' -Arm $arm -MdoScope:($Route -like 'm*') -Archive:($Route -like 'b*') -Mail (Get-CadMail $Shape $receive) -Upn $Upn
+    }
+
+    # --- the rendered card -------------------------------------------------------------------------------------------------
+    function script:Get-CadJsBlock {
+        param([string]$Html, [string]$Start, [string]$End)
+        $from = $Html.IndexOf($Start, [StringComparison]::Ordinal)
+        if ($from -lt 0) { throw "Rendered heatmap did not contain: $Start" }
+        $to = $Html.IndexOf($End, $from, [StringComparison]::Ordinal)
+        if ($to -lt $from) { throw "Rendered heatmap did not contain, after '$Start': $End" }
+        return $Html.Substring($from, $to - $from)
+    }
+    # The bullets of a fragment, decoded (the same regex tests/CardWordingRender.Tests.ps1 uses). It FLATTENS every list in the fragment.
+    function script:Get-CadBullets {
+        param([string]$Html)
+        return @([regex]::Matches($Html, '<li style="margin-bottom:4px;line-height:1.5">(?<text>.*?)</li>') |
+            ForEach-Object { [System.Net.WebUtility]::HtmlDecode($_.Groups['text'].Value) })
+    }
+    # The outer cards of formatRec's output, in tag order: each is { Html; Lists = the inner body lists; Bullets = those of its one list }.
+    function script:Get-CadCards {
+        param([string]$Html)
+        $chunks = @($Html -split '(?=<li style="margin-bottom:12px;padding:8px 10px;)' | Where-Object { $_ -like '<li style="margin-bottom:12px;*' })
+        return @($chunks | ForEach-Object {
+            $lists = @([regex]::Matches($_, '<ul style="margin:4px 0;padding-left:18px;list-style:disc">(?<body>.*?)</ul>') | ForEach-Object { $_.Groups['body'].Value })
+            @{ Html = $_; Lists = $lists; Bullets = $(if ($lists.Count -eq 1) { Get-CadBullets $lists[0] } else { @() }) }
+        })
+    }
+    # Is bullet i the evidence and its immediately following sibling the instruction? Whole-text equality, so extra text, a reversed order and an
+    # intervening bullet all fail.
+    function script:Test-CadPair {
+        param([string[]]$Bullets, [string]$Evidence, [string]$Confirm)
+        for ($i = 0; $i -lt $Bullets.Count - 1; $i++) {
+            if ($Bullets[$i] -ceq $Evidence -and $Bullets[$i + 1] -ceq $Confirm) { return $true }
+        }
+        return $false
+    }
+    # The segment of a re-imported row that belongs to the card of a tag: by its position in 'All Tags'.
+    function script:Get-CadSegment {
+        param($CsvRow, [string]$Tag)
+        $tags = @($CsvRow.'All Tags' -split ';\s*' | Where-Object { $_ })
+        $segments = @($CsvRow.Assessment -split ' \| ')
+        if ($segments.Count -ne $tags.Count) { throw "the row has $($tags.Count) tags and $($segments.Count) assessment segments" }
+        $index = [array]::IndexOf($tags, $Tag)
+        if ($index -lt 0) { return $null }
+        return @{ Index = $index; Text = $segments[$index] }
+    }
+
+    # --- the runs -----------------------------------------------------------------------------------------------------------
+    $script:cadRun = @{}
+    $routes = 'p030', 'm030', 'p040', 'm040', 'b030', 'b040', 's030'
+    $shapes = @('zero', 'cblank0', 'bothmiss', 'c2i0', 'c0i7', 'c2i7', 'c1i1', 'c2blank', 'c2miss', 'blank7', 'miss7')
+    foreach ($route in $routes) {
+        foreach ($shape in $shapes) {
+            $key = "$route-$shape"
+            $script:cadRun[$key] = Invoke-CadSet (New-CadRouteSeat -Route $route -Shape $shape -Upn "$key@contoso.com")
+        }
+    }
+    # Control seats: the archive alone and the hold alone on the 150-received eligible case, both beside a positive calendar and beside a zero one.
+    foreach ($arm in 'never', 'dormant') {
+        $n = if ($arm -eq 'never') { '030' } else { '040' }
+        foreach ($shape in 'zero', 'c2i7') {
+            $script:cadRun["hold$n-$shape"] = Invoke-CadSet (New-CadSeat -Arm $arm -Hold -Mail (Get-CadMail $shape 150) -Upn "hold$n-$shape@contoso.com")
+        }
+    }
+    foreach ($shape in 'zero', 'c2i7') {
+        $script:cadRun["auto030-$shape"] = Invoke-CadSet (New-CadSeat -Arm never -Verdict 'Automation' -Mail (Get-CadMail $shape 10) -Upn "auto030-$shape@contoso.com")
+    }
+
+    # --- the real CSV, read back --------------------------------------------------------------------------------------------
+    $rows = @($script:cadRun.Values | ForEach-Object { $_.Row })
+    $folder = Join-Path $TestDrive 'calendar-conversion'
+    New-Item -ItemType Directory -Force -Path $folder | Out-Null
+    # The synthetic two-card row of the plan's negative control: the same real row type, with the prepared text and tags.
+    $controlRow = $script:cadRun['p030-zero'].Row.PSObject.Copy()
+    $controlRow.'User Principal Name' = 'control@contoso.com'
+    $controlRow.'All Tags' = 'NEVER_SIGNED_IN; STALE_SIGNIN'
+    $controlRow.Assessment = "The mailbox received ten messages. The mailbox recorded 2 meetings created during the report period. | $($script:cadConfirm) The mailbox has a calendar."
+    $path = Export-LicenseOptimizationCsv -Rows (@($rows) + @($controlRow)) -OutputFolder $folder -Timestamp '20990101_000000' 6> $null
+    $script:cadCsv = @{}
+    foreach ($imported in @(Import-Csv -LiteralPath $path)) { $script:cadCsv[$imported.'User Principal Name' -replace '@contoso\.com$', ''] = $imported }
+
+    # --- the dashboard's formatRec in node, for every re-imported row ---------------------------------------------------------
+    $script:cadCards = @{}
+    if ($script:cadHasNodeNow) {
+        & "$PSScriptRoot\..\postprocess\M365-Heatmap.ps1" -OutputFolder $folder *> $null
+        $htmlPath = Get-ChildItem -LiteralPath $folder -Filter 'M365_OptimizationHeatmap_*.html' | Select-Object -First 1 -ExpandProperty FullName
+        if (-not $htmlPath) { throw 'Heatmap emitted no HTML' }
+        $html = Get-Content -Raw -LiteralPath $htmlPath
+        $jobs = @($script:cadCsv.Keys | ForEach-Object {
+            $r = $script:cadCsv[$_]
+            [ordered]@{ name = $_; text = [string]$r.Assessment; tags = @($r.'All Tags' -split ';\s*' | Where-Object { $_ }); category = [string]$r.'Assessment Category' }
+        })
+        $inputPath = Join-Path $folder 'cases.json'
+        $outputPath = Join-Path $folder 'cards.json'
+        [System.IO.File]::WriteAllText($inputPath, ($jobs | ConvertTo-Json -Depth 5 -AsArray), [System.Text.UTF8Encoding]::new($false))
+        $js = @(
+            Get-CadJsBlock $html 'const TAG_DISPLAY_LABELS =' 'const TAG_ROUTE_MAP ='
+            Get-CadJsBlock $html 'const TAG_LABEL_STYLE_MAP =' 'function showTab('
+            Get-CadJsBlock $html 'function escHtml(s)' '// ---- Universal sortable'
+            Get-CadJsBlock $html 'function cleanBody(s)' 'function renderSubAlerts('
+            Get-CadJsBlock $html 'function extractAmount(body)' 'const REC_LABEL_COLORS'
+            Get-CadJsBlock $html 'function styleNotes(html)' '// TAG_DISPLAY_LABELS is declared'
+            Get-CadJsBlock $html 'function getTagLabelStyle(tag)' '// Render a segment body'
+            Get-CadJsBlock $html 'function formatRecBody(body)' 'function formatRec(raw, tags, category)'
+            Get-CadJsBlock $html 'function formatRec(raw, tags, category)' 'function renderDashboard('
+            "const fs = require('fs');"
+            "const jobs = JSON.parse(fs.readFileSync($($inputPath | ConvertTo-Json -Compress), 'utf8'));"
+            'const out = {};'
+            'for (const j of jobs) { out[j.name] = formatRec(j.text, j.tags, j.category); }'
+            "fs.writeFileSync($($outputPath | ConvertTo-Json -Compress), JSON.stringify(out), 'utf8');"
+        ) -join "`n"
+        $scriptPath = Join-Path $folder 'render-cards.js'
+        [System.IO.File]::WriteAllText($scriptPath, $js, [System.Text.UTF8Encoding]::new($false))
+        $raw = (& node $scriptPath 2>&1 | Out-String)
+        if ($LASTEXITCODE -ne 0) { throw "formatRec failed in node: $raw" }
+        $rendered = [System.IO.File]::ReadAllText($outputPath, [System.Text.Encoding]::UTF8) | ConvertFrom-Json
+        foreach ($card in $rendered.PSObject.Properties) { $script:cadCards[$card.Name] = [string]$card.Value }
+    }
+    # The rendered card of a run's tag: the outer card at the tag's position in 'All Tags'.
+    function script:Get-CadRendered {
+        param([string]$Key, [string]$Tag)
+        $segment = Get-CadSegment $script:cadCsv[$Key] $Tag
+        if ($null -eq $segment) { return $null }
+        $cards = @(Get-CadCards $script:cadCards[$Key])
+        if ($cards.Count -ne @($script:cadCsv[$Key].'All Tags' -split ';\s*' | Where-Object { $_ }).Count) { throw "$Key rendered $($cards.Count) cards" }
+        return $cards[$segment.Index]
+    }
+    # One run's measured facts, to compare a positive with its measured-zero baseline.
+    function script:Get-CadFacts {
+        param([string]$Key, [string]$Tag)
+        $run = $script:cadRun[$Key]
+        $csv = $script:cadCsv[$Key]
+        $packages = Get-CadPackages $Key
+        return [ordered]@{
+            Tags       = (Get-CadTags $Key) -join ','
+            Cards      = (@($run.Recs | ForEach-Object { "$($_.Tag):$($_.Tier):$($_.Confidence):$([decimal]$_.Savings):$(@($_.Metadata['FlaggedSkus']) -join '+')" }) -join '|')
+            Row        = "$($run.Row.'Estimated Annual Savings (EUR)')"
+            Breakdown  = "$($csv.'Savings Breakdown')"
+            Ineligible = "$($csv.'Remediation Ineligible Tags')"
+            Packages   = (@($packages.Keys | Sort-Object | ForEach-Object { "$($_)=$(@($packages[$_]).Count)" }) -join ';')
+            Blocked    = [bool](@(Get-CadCard $Key $Tag)[0].Metadata['ConversionBlocked'])
+        }
+    }
+}
+
+AfterAll {
+    if ($script:cadOldCulture) { [System.Threading.Thread]::CurrentThread.CurrentCulture = $script:cadOldCulture }
+}
+
+Describe 'Finding 28 stage 2: the harness reaches the cards it claims to check' {
+    It '(control) every seat is on the route it is named for: <Route>' -ForEach $script:cadRoutes {
+        (Get-CadCard "$Route-zero" $Tag).Count | Should -Be 1
+        foreach ($shape in 'c2i0', 'c0i7', 'c2i7', 'c1i1', 'c2blank', 'c2miss', 'blank7', 'miss7', 'cblank0', 'bothmiss') {
+            $script:cadRun.ContainsKey("$Route-$shape") | Should -BeTrue -Because "$Route $shape"
+            $script:cadCsv.ContainsKey("$Route-$shape") | Should -BeTrue
+        }
+    }
+    It '(control) the positive shapes of this file are the shapes it ran, and each reads as the passage it is named for' -ForEach $script:cadPositive {
+        $script:cadRun.ContainsKey("p030-$Shape") | Should -BeTrue
+        $reading = Get-LoaCalendarUseReading -Ctx $script:cadRun["p030-$Shape"].Seat.Ctx
+        $reading.Used | Should -BeTrue
+        Get-LoaCalendarUsePhrase -Reading $reading | Should -BeExactly $Says
+    }
+    It '(control) the measured-zero baseline of each route is the card, tier, confidence and price the route is named for: <Route>' -ForEach $script:cadRoutes {
+        $card = (Get-CadCard "$Route-zero" $Tag)[0]
+        $card.Tier | Should -Be $Tier
+        $card.Confidence | Should -BeExactly $Confidence
+        Assert-CadMoney $card.Savings $Savings $Route
+        [bool]$card.Metadata['ConversionBlocked'] | Should -Be $Blocked
+        if ($Route -eq 's030') {
+            (Get-CadTags "$Route-zero") | Should -Not -Contain 'SHARED_MBX_CANDIDATE'
+            $card.Text | Should -Match 'Consider whether conversion to a shared mailbox'
+        }
+        if ($Convert) {
+            Assert-CadMoney ($script:cadRun["$Route-zero"].Row.'Estimated Annual Savings (EUR)') $Savings "$Route row"
+            (Get-CadPackages "$Route-zero").Keys | Should -Contain 'Convert to shared mailboxes'
+        }
+    }
+}
+
+Describe 'Finding 28 stage 2: the conversion is kept, whatever the calendar says' {
+    It '(control) <Route>, <Shape>: the conversion is kept: the same tags, cards, claims, price, ineligible marks and package as the measured-zero baseline' -ForEach $script:cadAllRows {
+        $base = Get-CadFacts "$Route-zero" $Tag
+        $run = Get-CadFacts "$Route-$Shape" $Tag
+        foreach ($name in $base.Keys) { "$($run[$name])" | Should -BeExactly "$($base[$name])" -Because "$Route $Shape : $name" }
+        $card = (Get-CadCard "$Route-$Shape" $Tag)[0]
+        $card.Tier | Should -Be $Tier
+        $card.Confidence | Should -BeExactly $Confidence
+        Assert-CadMoney $card.Savings $Savings "$Route $Shape"
+        if ($Convert) {
+            Assert-CadMoney ($script:cadRun["$Route-$Shape"].Row.'Estimated Annual Savings (EUR)') $Savings "$Route $Shape row"
+            (Get-CadPackages "$Route-$Shape").Keys | Should -Contain 'Convert to shared mailboxes' -Because 'membership in the conversion package matches the baseline'
+        }
+        $card.Metadata.ContainsKey('RemediationIneligible') | Should -BeFalse -Because 'the conversion is kept, not held'
+        if (-not $Disclose) {
+            $card.Text | Should -BeExactly (Get-CadCard "$Route-zero" $Tag)[0].Text -Because 'the blocked card is the existing card (the question of its disclosure is open)'
+        }
+    }
+    It '(control) a blank cell and a missing column leave the card byte for byte what it was: <Route>, <Shape>' -ForEach @(
+        foreach ($route in $script:cadRoutes) { foreach ($shape in 'cblank0', 'bothmiss') { @{ Route = $route.Route; Tag = $route.Tag; Shape = $shape } } }
+    ) {
+        $zero = (Get-CadCard "$Route-zero" $Tag)[0].Text
+        (Get-CadCard "$Route-$Shape" $Tag)[0].Text | Should -BeExactly $zero
+        $zero | Should -Not -Match 'The mailbox recorded'
+        $zero | Should -Not -Match 'delegates'
+    }
+}
+
+Describe 'Finding 28 stage 2: the card names the calendar counts and asks for the delegates, in the CSV' {
+    It '<Route>, <Shape>: the evidence sentence and the instruction stand in the card''s own segment, verbatim, contiguous, one space apart, once' -ForEach $script:cadRows {
+        $segment = Get-CadSegment $script:cadCsv["$Route-$Shape"] $Tag
+        $segment | Should -Not -BeNullOrEmpty
+        $pair = "$(Get-CadEvidence $Says) $($script:cadConfirm)"
+        ([regex]::Matches($segment.Text, [regex]::Escape($pair))).Count | Should -Be 1 -Because "$Route $Shape : the pair"
+        ([regex]::Matches($segment.Text, 'Confirm that delegates')).Count | Should -Be 1
+        ([regex]::Matches($segment.Text, 'The mailbox recorded')).Count | Should -Be 1
+    }
+    It '<Route>, <Shape>: a count the report did not give has no label and no zero in the disclosure' -ForEach @($script:cadRows | Where-Object { $_.Shape -in 'c2blank', 'c2miss', 'blank7', 'miss7' }) {
+        $disclosure = [regex]::Match((Get-CadSegment $script:cadCsv["$Route-$Shape"] $Tag).Text, 'The mailbox recorded [^.]*\.').Value
+        $disclosure | Should -BeExactly (Get-CadEvidence $Says)
+        if ($Shape -in 'c2blank', 'c2miss') { $disclosure | Should -Not -Match 'interaction|\b0\b' }
+        if ($Shape -in 'blank7', 'miss7') { $disclosure | Should -Not -Match 'created|\b0\b' }
+    }
+    It 'restoring the missing input as an explicit zero restores its label and its zero: <Route>' -ForEach $script:cadDiscloseRoutes {
+        (Get-CadSegment $script:cadCsv["$Route-c2i0"] $Tag).Text | Should -Match ([regex]::Escape('2 meetings created and 0 meeting interactions during the report period.'))
+        (Get-CadSegment $script:cadCsv["$Route-c0i7"] $Tag).Text | Should -Match ([regex]::Escape('0 meetings created and 7 meeting interactions during the report period.'))
+    }
+    It '(control) the measured-zero card carries no calendar disclosure: <Route>' -ForEach $script:cadRoutes {
+        $text = (Get-CadSegment $script:cadCsv["$Route-zero"] $Tag).Text
+        $text | Should -Not -Match 'The mailbox recorded'
+        $text | Should -Not -Match 'delegates'
+    }
+}
+
+Describe '030 secondary suggestion: the profile no longer claims "no other workload activity" beside a calendar' {
+    It '(control) beside a measured zero, a blank cell or a missing column the profile keeps the phrase in the CSV and in the rendered card: <Shape>' -ForEach @(@{ Shape = 'zero' }, @{ Shape = 'cblank0' }, @{ Shape = 'bothmiss' }) {
+        (Get-CadSegment $script:cadCsv["s030-$Shape"] 'NEVER_SIGNED_IN').Text | Should -Match 'The receive-only profile \(0 sent, 10 received, no other workload activity\) matches a mailbox used only to receive mail\.'
+        if ($script:cadHasNodeNow) {
+            ((Get-CadRendered "s030-$Shape" 'NEVER_SIGNED_IN').Bullets -join ' ') | Should -Match 'no other workload activity'
+        }
+    }
+    It '<Shape>: the phrase is absent from the whole card in the CSV and the rendered card, the receipt of mail is still reported and the conversion suggestion stays' -ForEach $script:cadPositive {
+        $text = (Get-CadSegment $script:cadCsv["s030-$Shape"] 'NEVER_SIGNED_IN').Text
+        $text | Should -Not -Match 'no other workload activity'
+        $text | Should -Match 'received mail in the last 90 days'
+        $text | Should -Match '0 sent, 10 received'
+        $text | Should -Match 'Consider whether conversion to a shared mailbox'
+        if ($script:cadHasNodeNow) {
+            $card = Get-CadRendered "s030-$Shape" 'NEVER_SIGNED_IN'
+            $card.Html | Should -Not -Match 'no other workload activity'
+            $card.Html | Should -Match 'received mail in the last 90 days'
+            ($card.Bullets -join ' ') | Should -Match 'Consider whether conversion to a shared mailbox'
+        }
+    }
+    It '(control) the card is the same Review card of EUR 0 with the same tier, unmarked: the calendar does not open the branch, the mail does' {
+        $card = (Get-CadCard 's030-c2i7' 'NEVER_SIGNED_IN')[0]
+        $card.Tier | Should -Be 2
+        $card.Confidence | Should -BeExactly 'Review'
+        $card.Metadata.ContainsKey('RemediationIneligible') | Should -BeFalse
+        Assert-CadMoney $card.Savings 0 'the secondary card'
+    }
+    It '(control) the automation card (the other branch with a conversion option) is absent beside a calendar, and present without it' {
+        (Get-CadTags 'auto030-zero') | Should -Contain 'AUTOMATION_ACCOUNT'
+        (Get-CadTags 'auto030-c2i7') | Should -Not -Contain 'AUTOMATION_ACCOUNT'
+        (Get-CadTags 'auto030-c2i7') | Should -Contain 'NEVER_SIGNED_IN'
+    }
+}
+
+Describe 'Finding 28 stage 2: the dashboard shows the evidence and its instruction as adjacent bullets of the card''s own list' {
+    It '<Route>, <Shape>: bullet i is the evidence sentence and its next sibling is the instruction, in the one body list of the target card' -Skip:(-not $script:cadHasNode) -ForEach $script:cadRows {
+        $card = Get-CadRendered "$Route-$Shape" $Tag
+        $card.Lists.Count | Should -Be 1 -Because 'one body list on the target card'
+        Test-CadPair $card.Bullets (Get-CadEvidence $Says) $script:cadConfirm | Should -BeTrue -Because "$Route $Shape : $($card.Bullets -join ' // ')"
+        @($card.Bullets | Where-Object { $_ -ceq $script:cadConfirm }).Count | Should -Be 1
+    }
+    It '<Route>, <Shape>: a count the report did not give has no label and no zero in the rendered disclosure' -Skip:(-not $script:cadHasNode) -ForEach @($script:cadRows | Where-Object { $_.Shape -in 'c2blank', 'c2miss', 'blank7', 'miss7' }) {
+        $bullet = @((Get-CadRendered "$Route-$Shape" $Tag).Bullets | Where-Object { $_ -like 'The mailbox recorded*' })
+        $bullet.Count | Should -Be 1
+        $bullet[0] | Should -BeExactly (Get-CadEvidence $Says)
+        if ($Shape -in 'c2blank', 'c2miss') { $bullet[0] | Should -Not -Match 'interaction|\b0\b' }
+        if ($Shape -in 'blank7', 'miss7') { $bullet[0] | Should -Not -Match 'created|\b0\b' }
+    }
+    It '(control) the measured-zero card renders no calendar bullet: <Route>' -Skip:(-not $script:cadHasNode) -ForEach $script:cadRoutes {
+        $card = Get-CadRendered "$Route-zero" $Tag
+        ($card.Bullets -join ' ') | Should -Not -Match 'The mailbox recorded'
+        ($card.Bullets -join ' ') | Should -Not -Match 'delegates'
+    }
+    It 'the card keeps the 7-bullet budget with the two new bullets, the only bullets added: <Route>' -Skip:(-not $script:cadHasNode) -ForEach $script:cadDiscloseRoutes {
+        $with = @((Get-CadRendered "$Route-c2i7" $Tag).Bullets).Count
+        $without = @((Get-CadRendered "$Route-zero" $Tag).Bullets).Count
+        $with | Should -Be ($without + 2) -Because 'the evidence and the instruction are the only bullets added'
+        $with | Should -BeLessOrEqual 7 -Because "$Route : $with bullets against the budget of 7"
+    }
+}
+
+Describe 'Finding 28 stage 2: a sentence of a neighbouring card cannot complete the pair (the synthetic two-card control)' {
+    It '(control) renders two outer cards in tag order, each with one body list of two direct sentence bullets, and the pair straddles the boundary' -Skip:(-not $script:cadHasNode) {
+        $csv = $script:cadCsv['control']
+        $csv.'All Tags' | Should -BeExactly 'NEVER_SIGNED_IN; STALE_SIGNIN'
+        $cards = @(Get-CadCards $script:cadCards['control'])
+        $cards.Count | Should -Be 2
+        foreach ($card in $cards) { $card.Lists.Count | Should -Be 1; $card.Bullets.Count | Should -Be 2 }
+        $cards[0].Bullets[-1] | Should -BeExactly 'The mailbox recorded 2 meetings created during the report period.'
+        $cards[1].Bullets[0] | Should -BeExactly $script:cadConfirm
+    }
+    It '(control) the pair check passes on the whole two-card output and fails on the target card''s own list' -Skip:(-not $script:cadHasNode) {
+        $evidence = 'The mailbox recorded 2 meetings created during the report period.'
+        $cards = @(Get-CadCards $script:cadCards['control'])
+        Test-CadPair (Get-CadBullets $script:cadCards['control']) $evidence $script:cadConfirm | Should -BeTrue -Because 'the whole output flattens both cards'
+        Test-CadPair $cards[0].Bullets $evidence $script:cadConfirm | Should -BeFalse -Because 'the target card holds only the evidence'
+        Test-CadPair $cards[1].Bullets $evidence $script:cadConfirm | Should -BeFalse
+    }
+    It '(control) the pair check can fail: extra text, a reversed order and an intervening bullet are each caught' {
+        $evidence = Get-CadEvidence '2 meetings created'
+        Test-CadPair @($evidence, $script:cadConfirm) $evidence $script:cadConfirm | Should -BeTrue
+        Test-CadPair @($evidence, "$($script:cadConfirm) Also.") $evidence $script:cadConfirm | Should -BeFalse
+        Test-CadPair @($script:cadConfirm, $evidence) $evidence $script:cadConfirm | Should -BeFalse
+        Test-CadPair @($evidence, 'Something else.', $script:cadConfirm) $evidence $script:cadConfirm | Should -BeFalse
+        Test-CadPair @("$evidence Plus.", $script:cadConfirm) $evidence $script:cadConfirm | Should -BeFalse
+    }
+}
+
+Describe 'Finding 28 stage 2: the archive and the hold act as they did, beside a calendar' {
+    It '(control) <Route>: an active archive alone gives the existing blocked candidate: Tier 2, Review, EUR 0, ConversionBlocked, the card as it was' -ForEach @(@{ Route = 'b030' }, @{ Route = 'b040' }) {
+        foreach ($shape in 'zero', 'c2i7') {
+            $card = Get-CadCard "$Route-$shape" 'SHARED_MBX_CANDIDATE'
+            $card.Count | Should -Be 1
+            $card[0].Tier | Should -Be 2
+            $card[0].Confidence | Should -BeExactly 'Review'
+            Assert-CadMoney $card[0].Savings 0 "$Route $shape"
+            $card[0].Metadata['ConversionBlocked'] | Should -BeTrue
+            $card[0].Text | Should -Match 'Conversion to an unlicensed shared mailbox is blocked'
+        }
+        (Get-CadCard "$Route-c2i7" 'SHARED_MBX_CANDIDATE')[0].Text | Should -BeExactly (Get-CadCard "$Route-zero" 'SHARED_MBX_CANDIDATE')[0].Text
+        (Get-CadPackages "$Route-c2i7").Keys | Should -Not -Contain 'Convert to shared mailboxes'
+    }
+    It '(control) <Arm>: a litigation hold alone removes the conversion tag, the offer and the package, beside a calendar and beside a zero' -ForEach @(@{ Arm = '030' }, @{ Arm = '040' }) {
+        foreach ($shape in 'zero', 'c2i7') {
+            $key = "hold$Arm-$shape"
+            (Get-CadTags $key) | Should -Not -Contain 'SHARED_MBX_CANDIDATE' -Because "$Arm $shape"
+            (Get-CadPackages $key).Keys | Should -Not -Contain 'Convert to shared mailboxes'
+            $all = @($script:cadRun[$key].Recs | ForEach-Object { $_.Text }) -join ' | '
+            $all | Should -Not -Match 'candidate for conversion to a shared mailbox'
+            $all | Should -Not -Match 'Consider whether conversion to a shared mailbox'
+            $all | Should -Not -Match 'before converting the mailbox'
+        }
+    }
+}

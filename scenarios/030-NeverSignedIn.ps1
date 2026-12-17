@@ -187,6 +187,10 @@
         $calendar030 = Get-LoaCalendarUseReading -Ctx $ctx
         $calendarOnly030 = $calendar030.Used -and -not $hasWorkloadSignal030
         $hasWorkloadSignal030 = $hasWorkloadSignal030 -or $calendar030.Used
+        # Stage 2: the conversion cards below KEEP their routing, tier, price and package beside a calendar (a shared mailbox keeps its calendar).
+        # They name the counts and ask for the delegates to be confirmed first. $calLead030 splices before a sentence: it ends in a space.
+        $calAdvice030 = Get-LoaCalendarConversionAdvice -Reading $calendar030
+        $calLead030 = if ($calAdvice030) { "$calAdvice030 " } else { '' }
 
         # A2 (PR-B): the watch is a NARRATIVE -- "provisioned, not touched yet, give it time"
         # -- and measured workload activity falsifies it outright. On the 20260825 reference
@@ -893,7 +897,7 @@
                     # removes the licence and any Teams client with it.
                     # The Dynamics 365 sentence follows Path B: the two paths are ONE unit with two inline figures and no labelled
                     # money sentence, so the clause qualifies both and comes before the caveat and the OneDrive callout.
-                    $rec.Text = "Distribution-shape mailbox -- 0 sent / $([int]$ctx.EmailReceive) received in ${rpd}d, $mbDisplay retained, and no interactive sign-in on record -- currently in MDO policy scope. ${mailFlowRecency030}Two paths worth considering. Path A: converting to a shared mailbox while keeping a standalone Defender for O365 P1 add-on ($([char]0x20AC)$($mdoP1Annual.ToString('N2', [cultureinfo]::InvariantCulture))/yr) so the MDO policy remains enforceable -- $pathANet. Path B: excluding this mailbox from MDO policy scope and removing the license -- $pathBNet.$unassessedClause030$teamsClientCaveat030$odConversionNote030"
+                    $rec.Text = "Distribution-shape mailbox -- 0 sent / $([int]$ctx.EmailReceive) received in ${rpd}d, $mbDisplay retained, and no interactive sign-in on record -- currently in MDO policy scope. ${mailFlowRecency030}${calLead030}Two paths worth considering. Path A: converting to a shared mailbox while keeping a standalone Defender for O365 P1 add-on ($([char]0x20AC)$($mdoP1Annual.ToString('N2', [cultureinfo]::InvariantCulture))/yr) so the MDO policy remains enforceable -- $pathANet. Path B: excluding this mailbox from MDO policy scope and removing the license -- $pathBNet.$unassessedClause030$teamsClientCaveat030$odConversionNote030"
                     $rec.Savings    = $netSavings
                     if ($tenant -and $tenant['IncludeAssessmentText']) { $rec.Metadata.Presentation = @{ Alternative=$ctx.AnnualCost } }
                     $rec.Confidence = 'High'
@@ -919,7 +923,7 @@
                     $moneyLine030 = if ($ctx.AnnualCost -gt 0) {
                         " Potential annual savings: $([char]0x20AC)$($ctx.AnnualCost.ToString('N2', [cultureinfo]::InvariantCulture))."
                     } else { "" }
-                    $rec.Text = "Distribution-shape mailbox -- 0 sent / $([int]$ctx.EmailReceive) received in ${rpd}d, $mbDisplay retained, and no interactive sign-in on record. ${mailFlowRecency030}May be a candidate for conversion to a shared mailbox (free under 50 GB, primary SMTP and aliases preserved).$teamsClientCaveat030$odConversionNote030$unassessedClause030$moneyLine030"
+                    $rec.Text = "Distribution-shape mailbox -- 0 sent / $([int]$ctx.EmailReceive) received in ${rpd}d, $mbDisplay retained, and no interactive sign-in on record. ${mailFlowRecency030}${calLead030}May be a candidate for conversion to a shared mailbox (free under 50 GB, primary SMTP and aliases preserved).$teamsClientCaveat030$odConversionNote030$unassessedClause030$moneyLine030"
                     $rec.Savings    = $ctx.AnnualCost
                     $rec.Confidence = 'High'
                     # Tier 1: Savings == full AnnualCost, so the override is numerically neutral.
@@ -970,10 +974,12 @@
                 # brings its own leading space -- so the profile is trimmed BEFORE the caveat
                 # is appended, or the two spaces meet (the first draft's own test caught it).
                 $rcvProfile030 = " The receive-only profile (0 sent, $([int]$ctx.EmailReceive) received, no other workload activity) matches a mailbox used only to receive mail. ${mailFlowRecency030}"
+                # Audit finding 28: "no other workload activity" is false beside a measured calendar use, so the profile says what the mail did and no more.
+                if ($calendar030.Used) { $rcvProfile030 = " The mail profile is receive-only (0 sent, $([int]$ctx.EmailReceive) received). ${mailFlowRecency030}" }
                 if ($onboardingBand030) {
                     $sharedMbxNote = $rcvProfile030.TrimEnd() + $teamsClientCaveat030
                 } else {
-                $sharedMbxNote = "${rcvProfile030}Consider whether conversion to a shared mailbox (free under 50 GB, primary SMTP and aliases preserved) would keep the mail flowing and free the license (approximately $([char]0x20AC)$($ctx.AnnualCost.ToString('N2', [cultureinfo]::InvariantCulture))/yr).$teamsClientCaveat030"
+                $sharedMbxNote = "${rcvProfile030}${calLead030}Consider whether conversion to a shared mailbox (free under 50 GB, primary SMTP and aliases preserved) would keep the mail flowing and free the license (approximately $([char]0x20AC)$($ctx.AnnualCost.ToString('N2', [cultureinfo]::InvariantCulture))/yr).$teamsClientCaveat030"
                 if ($ctx.MdoCoverageNonBuiltIn -and $mdoP1Annual -gt 0) {
                     $rawNet = [math]::Round($ctx.AnnualCost - $mdoP1Annual, 2)
                     $netProse = if ($rawNet -lt [decimal]0) { [decimal]0 } else { $rawNet }
