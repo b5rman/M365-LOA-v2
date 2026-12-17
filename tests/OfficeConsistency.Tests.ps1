@@ -131,12 +131,13 @@ Describe 'Customer Office reports' {
             $headers=@{}
             foreach ($c in 1..$ws.Dimension.End.Column) { $headers[$ws.Cells[1,$c].Text]=$c }
             $ws.Cells[2,$headers['Potential Annual Savings (€)']].Value | Should -Be 152.88
-            $ws.Row(2).Height | Should -BeGreaterThan 18
+            $ws.Row(2).Height | Should -Be 18
             $ws.Row(3).Height | Should -Be $ws.Row(2).Height
-            $ws.Column($headers['Assessment']).Width | Should -BeLessOrEqual 54
+            $ws.Column($headers['Assessment']).Width | Should -BeLessOrEqual 48
             $cell=$ws.Cells[2,$headers['Assessment']]
-            $cell.Hyperlink | Should -BeNullOrEmpty
-            $cell.Style.WrapText | Should -BeTrue
+            $cell.Hyperlink.ReferenceAddress | Should -Match "^'Full Findings'!A\d+$"
+            $cell.Hyperlink.ToolTip | Should -Match '€153 annual estimate applies to reassignment'
+            $cell.Style.WrapText | Should -BeFalse
             $cell.Text | Should -Match '(?s)Review access.*Preserve files.*€12.74/mo.*€153 annual estimate applies to reassignment'
             $ws.Cells[3,$headers['Supporting Findings']].Hyperlink | Should -Not -BeNullOrEmpty
             $full=$book.Workbook.Worksheets['Full Findings']

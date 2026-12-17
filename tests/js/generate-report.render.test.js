@@ -27,6 +27,20 @@ function render(payload) {
   return docxText(res.outputPath);
 }
 
+test('trial list prices and Conditional Access exceptions remain qualified on the page', () => {
+  const notice = 'The figures include trial licenses at list price.';
+  const text = render({
+    reportView: { Label: 'Assessment', TrialNotice: notice },
+    totalAnnualSpendAmount: 1000, optimizationPotentialAmount: 152.88,
+    compliance: [['Unlicensed in CA scope', '2 <- no licence to buy P1 against; exclude from policy or license the account']]
+  });
+  assert.ok(text.includes(notice));
+  assert.ok(text.includes('Annual License Value') && text.includes('Annual Optimization Potential'));
+  assert.ok(text.includes('€153'));
+  assert.ok(text.includes('security-approved policy exception'));
+  assert.ok(!text.includes('exclude from policy'));
+});
+
 describe('Licensing Compliance -- the Purview row must not sit under the gap Note', () => {
   test('when Purview is the ONLY compliance row, the gap Note is not printed at all', () => {
     // The Note defines the rows above it as licences that may need buying. The

@@ -891,6 +891,39 @@ function Get-LoaRemediationText {
     }
 }
 
+function ConvertTo-LoaCompliancePackage {
+    # Apply only to the reviewed display copy, including previously generated
+    # packages. Preserve any custom checks, questions and policy conditions.
+    param($Package)
+    if ($Package.Display.Status -ne 'Reviewed') { return $Package }
+    $result=$Package.PSObject.Copy()
+    $display=$Package.Display.PSObject.Copy()
+    $result.Display=$display
+    if ($Package.Tags -contains 'CA_MDO_COMBINED') {
+        $stock='Decision per population: license up or rescope'
+        if ($display.Checks -ccontains $stock -and $Package.Prerequisites -ccontains $stock) {
+            $advice='Consider licensing for sign-in and mail protection separately. A policy exception requires security owner approval for any loss of coverage.'
+            $display.Checks=[string[]]@($display.Checks | ForEach-Object { if ($_ -ceq $stock) { $advice } else { $_ } })
+            $result.Prerequisites=[string[]]@($Package.Prerequisites | ForEach-Object { if ($_ -ceq $stock) { $advice } else { $_ } })
+        }
+    }
+    $display.Actions=[string[]]@(foreach ($action in $display.Actions) {
+        switch -CaseSensitive ($action) {
+            $script:templates.CA_MDO_COMBINED.Action {
+                'Microsoft Entra ID P1 could cover Conditional Access, and Defender for Office 365 Plan 1 could cover mail protection. A narrower policy scope or explicit exclusions would require approval for any loss of enforcement.'
+            }
+            $script:templates.CA_COMPLIANCE.Action {
+                'Microsoft Entra ID P1 could provide coverage. An exception would require the security owner to accept the loss of policy enforcement.'
+            }
+            $script:templates.MDO_COMPLIANCE.Action {
+                'Defender for Office 365 Plan 1 could provide coverage. Limiting Safe Links, Safe Attachments or anti-phishing to entitled groups or using explicit exclusions would require security owner approval.'
+            }
+            default { $action }
+        }
+    })
+    $result
+}
+
 function Copy-LoaDisplayPackage {
     param($Package, $Track)
     $copy = $Package.PSObject.Copy()
@@ -905,6 +938,7 @@ function Copy-LoaDisplayPackage {
             $copy.Prerequisites = $text.Checks
         }
         $copy | Add-Member NoteProperty Display $text
+        if ($Track -eq 'Compliance' -and $Package.DisplayEvidence.Counts) { $copy=ConvertTo-LoaCompliancePackage $copy }
     } catch {
         Write-Warning 'Package wording unavailable. Showing the original instructions.'
     }
@@ -924,4 +958,4 @@ function ConvertTo-LoaRemediationDisplayPlan {
     $view
 }
 
-Export-ModuleMember -Function Get-LoaRemediationText, ConvertTo-LoaRemediationDisplayPlan
+Export-ModuleMember -Function Get-LoaRemediationText, ConvertTo-LoaRemediationDisplayPlan, ConvertTo-LoaCompliancePackage

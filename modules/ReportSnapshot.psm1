@@ -181,6 +181,31 @@ function Get-LoaPlanSignature {
     [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($json)))
 }
 
+function Get-LoaRightSizingNote($TargetLicense,[hashtable]$Actions) {
+    # Match the three display axes of rsIsTargetMove. An account overlap
+    # does not change the engine's Committed or Additional amounts.
+    $recovery=0
+    $onboarding=0
+    foreach ($u in $TargetLicense.Users) {
+        if ($u.Population -ne 'Assessed' -or !$u.UPN -or
+            ($u.CurrentBaseSku -ceq $u.TargetBaseSku -and $u.CurrentTier -ceq $u.TargetTier -and $u.CurrentTeams -ceq $u.TargetTeams)) { continue }
+        $tags=$Actions[$u.UPN] -split '\s*;\s*'
+        if ($tags -contains 'ONBOARDING_WATCH') { $onboarding++ }
+        if ($tags -match '^(NEVER_SIGNED_IN|DORMANT|DORMANT_ADMIN|DISABLED_ACCOUNT)$') { $recovery++ }
+    }
+    $lines=@(
+        if ($onboarding) {
+            $subject=if ($onboarding -eq 1) {'1 account is'} else {"$onboarding accounts are"}
+            "$subject still in the onboarding period. Future workload needs will determine whether a smaller license fits."
+        }
+        if ($recovery) {
+            $subject=if ($recovery -eq 1) {'1 account'} else {"$recovery accounts"}
+            "For $subject, a downgrade is an alternative to license recovery if access is still needed. The two estimates cannot be combined."
+        }
+    )
+    $lines -join ' '
+}
+
 function New-LoaReportSnapshot {
     [CmdletBinding()]
     param([ValidateSet('Live','Reproduce','Reassess')]$Mode='Live',[string]$Stamp,[string]$Period,
@@ -252,7 +277,9 @@ function New-LoaReportSnapshot {
                 ([string]$u.AllTags -replace '\s*;\s*',';') -ne $account.Tags) {
                 throw 'Remediation member findings or savings disagree with the account export.'
             }
-            $people[$u.UPN]=$true
+            # Only actual package membership counts. A secondary finding on
+            # the account may have been held out of the action plan.
+            $people[$u.UPN]=(@($people[$u.UPN]) + @($p.Tags)) -join ';'
             $seen[$u.UPN]=$true
         }
     }
@@ -280,6 +307,15 @@ function New-LoaReportSnapshot {
     if ($Mode -eq 'Reproduce') { $label+=" · Regenerated $today · Original results preserved" }
     if ($Mode -eq 'Reassess') { $label+=" · Reassessed $today · Current remediation and subscription rules applied to archived evidence" }
     $public=[ordered]@{Label=$label; Notes=$notes; Heading='Unassigned licenses · Billing review'}
+    $public.RightSizingNote=Get-LoaRightSizingNote $Plan.TargetLicense $people
+    $trialProducts=Get-LoaTrialProductMap $Inventory
+    if ($trialProducts.Count) {
+        $public.TrialNotice=if ($trialProducts.Values -contains 'Trial') {
+            'The figures include trial licenses at list price. Their value represents potential future cost avoidance. Actual savings depend on which licenses would otherwise be purchased.'
+        } else {
+            'Some subscriptions combine paid and trial seats. The audit cannot identify which assigned seats are billed. The figures reflect list prices and actual savings may be lower.'
+        }
+    }
     $facts=[ordered]@{Version=1;Mode=$Mode;Run=$Stamp;Period=$Period;Accounts=$indexed.Count;ActionAccounts=$people.Count
         Packages=$packages.Count;Effort=$hours;Assigned=$assigned;Pool=$pool;PoolProducts=$included.Count
         Spend=$spend;Potential=$potential;Percent=$pct;Compliance=$(if ($measured) {$cost})
@@ -293,6 +329,7 @@ function Get-LoaReportNotice {
     $encode = { param($v) [Net.WebUtility]::HtmlEncode([string]$v) }
     $lines = @("<div class='loa-report-note' style='font-size:12px;line-height:1.55;margin:10px 0;color:inherit;overflow-wrap:anywhere'>")
     $lines += "<div style='opacity:.85'>$(& $encode $View.Label)</div>"
+    if ($View.TrialNotice) { $lines += "<div style='font-weight:600;margin-top:4px'>$(& $encode $View.TrialNotice)</div>" }
     if ($View.Notes.Count) {
         $lines += "<details style='margin-top:8px;padding:10px 14px;border:1px solid rgba(231,174,79,.44);border-radius:8px;background:rgba(231,174,79,.07)'><summary style='cursor:pointer;font-weight:600;color:#f5c377'>$(& $encode $View.Heading)</summary>"
         foreach ($note in $View.Notes) {
@@ -317,6 +354,14 @@ function Add-LoaReportWorkbookView {
         $sheet.Row($n).Height=38
         $sheet.Cells[$n,1].Value=$info.Label
         $sheet.Cells[$n,1].Style.Font.Bold=$true
+        if ($Detailed -and $info.TrialNotice) {
+            $n++
+            $sheet.Cells[$n,1,$n,3].Merge=$true
+            $sheet.Cells[$n,1].Value=$info.TrialNotice
+            $sheet.Cells[$n,1].Style.WrapText=$true
+            $sheet.Cells[$n,1].Style.Font.Bold=$true
+            $sheet.Row($n).Height=72
+        }
         if ($info.Notes.Count) {
             $n++
             $sheet.Cells[$n,1].Value=$info.Heading
@@ -477,8 +522,10 @@ function Assert-LoaReportSet {
             Assert-LoaWorkbookPopulation $accounts $Snapshot.Accounts
             $view=@{}
             for ($i=2; $i -le $summary.Dimension.End.Row; $i++) { $view[$summary.Cells[$i,1].Text]=$summary.Cells[$i,3].Value }
-            if (!$view.ContainsKey($Snapshot.Public.Label) -or
-                ((ConvertTo-LoaReportMoney $view['Potential Annual Savings']) -ne $f.Potential) -or
+            $headline=if ($Snapshot.Public.TrialNotice) { 'Annual Optimization Potential' } else { 'Potential Annual Savings' }
+            if (!$view.ContainsKey($Snapshot.Public.Label) -or !$view.ContainsKey($headline) -or
+                ($Snapshot.Public.TrialNotice -and !$view.ContainsKey($Snapshot.Public.TrialNotice)) -or
+                ((ConvertTo-LoaReportMoney $view[$headline]) -ne $f.Potential) -or
                 ($null -ne $f.Compliance -and (ConvertTo-LoaReportMoney $view['Potential Compliance Costs']) -ne $f.Compliance)) {
                 throw 'Workbook totals disagree with this report set.'
             }
@@ -508,6 +555,7 @@ function Assert-LoaReportSet {
                 if ($amount -and !$body.Contains($expectedText)) { throw "$type is missing the expected amount $expectedText." }
             }
             if (!$body.Contains($Snapshot.Public.Label)) { throw "$type is missing the report basis." }
+            if ($Snapshot.Public.TrialNotice -and !$body.Contains($Snapshot.Public.TrialNotice)) { throw "$type is missing the trial disclosure." }
             foreach ($item in $Snapshot.Public.Notes) {
                 # Historical inclusions use grouped whole euros, localized for Word only.
                 $notice=$item.Notice -replace '(?<=€\d{1,3}(?:,\d{3})*),(?=\d{3}\b)','.'

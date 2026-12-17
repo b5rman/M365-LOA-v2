@@ -46,6 +46,10 @@ Describe 'Reviewed remediation packages' {
                 Replace=@('Business-family seat headroom for the Standard SKU')
                 With=@('Allow for the proposed seats within the Business Standard limit.')
             }
+            CA_MDO_COMBINED=@{
+                Replace=@('Decision per population: license up or rescope')
+                With=@('Consider licensing for sign-in and mail protection separately. A policy exception requires security owner approval for any loss of coverage.')
+            }
             CA_COMPLIANCE=@{
                 Replace=@('Decision: license up (Entra P1) or rescope the policy')
                 With=@('Consider Microsoft Entra ID P1 coverage or a change to policy scope. Any reduction in protection requires explicit security owner approval.')

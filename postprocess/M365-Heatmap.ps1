@@ -1925,6 +1925,7 @@ $jsSkuInventory = To-JsonString $skuInventoryJs
 
 $jsTopUsers  = To-JsonString $topUsers
 $jsSkuData   = To-JsonString $skuJs
+$hasTrialValue=$ReportSnapshot -and $ReportSnapshot['Public'] -and $ReportSnapshot.Public['TrialNotice']
 if ($ReportSnapshot) {
     $facts=$ReportSnapshot.Facts
     if ($kpiSavingsPot -ne $facts.Potential -or $unassignedWaste -ne $facts.Pool -or
@@ -2384,14 +2385,14 @@ $(Get-LoaAssessmentStyles)
       <div class="sub">$([math]::Round($kpiWithRec / [math]::Max($kpiTotalUsers,1) * 100, 0))% of users</div>
     </div>
     <div class="kpi" title="Per-user assigned: &euro;$_kpiAssignedTip$_kpiSpendTermsTip + Unassigned pool: &euro;$([string]::Format([cultureinfo]::InvariantCulture, '{0:N0}', $unassignedWaste))&#10;&#10;Combined annual license cost including unassigned seats shown to be paid, based on vendor CSP pricing (yearly commitment / 12 months, ex-VAT EUR).">
-      <div class="label">Total Annual Spend</div>
+      <div class="label">$(if ($hasTrialValue) {'Annual License Value'} else {'Total Annual Spend'})</div>
       <div class="value">&euro;$([string]::Format([cultureinfo]::InvariantCulture, '{0:N0}', $kpiTotalSpendWithPool))/yr</div>
       <div class="sub">assigned + unassigned</div>
     </div>
     <div class="kpi good" title="Per-user savings: &euro;$([string]::Format([cultureinfo]::InvariantCulture, '{0:N0}', $_kpiPerUserR)) + Unassigned licenses: &euro;$([string]::Format([cultureinfo]::InvariantCulture, '{0:N0}', $_kpiPoolR))$_kpiRoomsTip&#10;&#10;Individual tiles may overlap (users can appear in multiple tiles), so tile totals do not sum to this figure.">
-      <div class="label">Potential Annual Savings</div>
+      <div class="label">$(if ($hasTrialValue) {'Annual Optimization Potential'} else {'Potential Annual Savings'})</div>
       <div class="value">&euro;$([string]::Format([cultureinfo]::InvariantCulture, '{0:N0}', $kpiSavingsPot))/yr</div>
-      <div class="sub">$kpiSavingsPct% of annual spend</div>
+      <div class="sub">$kpiSavingsPct% of annual $(if ($hasTrialValue) {'license value'} else {'spend'})</div>
     </div>
 $(if ($kpiCompCost -gt 0) {
     "    <div class=`"kpi`" title=`"Cost to close compliance gaps (CA P1, MDO P1, PIM P2) for users covered by security policies but missing the required license entitlement.&#10;&#10;This figure is not additive with savings -- see the How It Works guide for details.`">

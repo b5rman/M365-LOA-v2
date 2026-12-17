@@ -206,17 +206,19 @@ const potentialText = isAmount(d.optimizationPotentialAmount) ? euro(d.optimizat
 if (spendText || potentialText) {
   coverChildren.push(calloutTable([
     [
-      brand.cellPara('Total Annual Spend'),
+      brand.cellPara(d.reportView?.TrialNotice ? 'Annual License Value' : 'Total Annual Spend'),
       brand.cellPara([txt(spendText || '—', { bold: true, size: 36 })])
     ],
     [
-      brand.cellPara('Potential Annual Savings'),
+      brand.cellPara(d.reportView?.TrialNotice ? 'Annual Optimization Potential' : 'Potential Annual Savings'),
       brand.cellPara([txt(potentialText || '—', { bold: true, color: PURPLE, size: 36 })]),
-      brand.cellPara(d.optimizationPct || '')
+      brand.cellPara(d.reportView?.TrialNotice ? String(d.optimizationPct || '').replace('annual spend', 'annual license value') : d.optimizationPct || '')
     ]
   ]));
   coverChildren.push(emptyPara());
 }
+
+if (d.reportView?.TrialNotice) coverChildren.push(para(d.reportView.TrialNotice, { after: 120 }));
 
 // Compliance cost callout -- its own guard: a compliance figure is reported whether or not the spend figures above
 // are present. A run that carries no total says so; a measured zero is printed as zero.
@@ -455,6 +457,8 @@ coverChildren.push(heading('Licensing Compliance'));
 const compliance = asKvRows(d.compliance)
   .filter(([,v]) => v != null && !/^0\s*<-/.test(String(v)))
   .map(([label,v]) => [label,String(v).replace(/\s*<-\s*/g,' — ')
+    .replace('no licence to buy P1 against; exclude from policy or license the account',
+      'Appropriate licensing or a security-approved policy exception could be considered while maintaining required protection.')
     .replace('Options: license the remaining population (MDO P1), or disable the workload protection.',
       'Preserve required coverage. Consider Defender for Office 365 Plan 1 for accounts that need it.')]);
 // The Note below DEFINES a licensing gap -- a licence that may need to be added. The Purview

@@ -472,7 +472,7 @@ function Format-LoaOfficeSummary {
             if ($notes.Count) { $notes -join "`n" }
         }
     }
-    $paragraphs -join "`n`n"
+    $paragraphs -join "`n"
 }
 
 function Set-LoaCustomerHeaders {
@@ -541,9 +541,9 @@ function Set-LoaCustomerView {
         return
     }
     $sumCol=$headers['Assessment Summary']; $detailCol=$headers['Assessment Details']
-    $Sheet.Column($sumCol).Width=54
-    $Sheet.Column($detailCol).Width=36
-    $Sheet.Cells[2,$sumCol,$end,$sumCol].Style.WrapText=$true
+    $Sheet.Column($sumCol).Width=48
+    $Sheet.Column($detailCol).Width=32
+    $Sheet.Cells[2,$sumCol,$end,$sumCol].Style.WrapText=$false
     $Sheet.Cells[2,$detailCol,$end,$detailCol].Style.WrapText=$false
     if ($headers['Primary finding confidence']) {
         $null=$Sheet.Cells[1,$headers['Primary finding confidence']].AddComment('Confidence applies to the primary finding.', 'EASI')
@@ -569,24 +569,15 @@ function Set-LoaCustomerView {
             $summary.Value='No license issues identified.'
             $detail.Value=$null
         }
-        # Size for the summary only. Excel caps row heights at 409.5 points.
-        $lines=0
-        foreach ($line in ($summary.Text -split '\r?\n')) {
-            $lines+=[math]::Max(1.0,[math]::Ceiling($line.Length / 45.0))
-        }
-        $Sheet.Row($r).Height=[math]::Min(409.5d,18d*$lines)
-        # Keep the summary in the cell. When the row cannot grow any further,
-        # link the full text to readable lines as well, separately from details.
+        # Keep the whole summary beside the amount for copying and filtering.
+        # All account tabs use one line, independent of the narrative length.
+        $Sheet.Row($r).Height=18
         $upn=$Sheet.Cells[$r,$headers['User Principal Name']].Text
         foreach ($cell in $summary,$detail) {
             $isSummary=$cell.Start.Column -eq $sumCol
-            if ($isSummary) {
-                if (18d*$lines -le 409.5d) { continue }
-                $section='Assessment'
-            } else {
-                if (!$cell.Value -or ($cell.Text.Length -le 28 -and $cell.Text -notmatch '[\r\n]')) { continue }
-                $section='Supporting Findings'
-            }
+            $limit=if ($isSummary) { 38 } else { 28 }
+            if (!$cell.Value -or ($cell.Text.Length -le $limit -and $cell.Text -notmatch '[\r\n]')) { continue }
+            $section=if ($isSummary) { 'Assessment' } else { 'Supporting Findings' }
             $key="$section|$upn"
             if (!$Overflow.Index.ContainsKey($key)) {
                 $Overflow.Index[$key]=$Overflow.Rows.Count+2
@@ -599,6 +590,20 @@ function Set-LoaCustomerView {
             $first=$Overflow.Index[$key]
             if (!$isSummary) { $cell.Value='View supporting findings ↗' }
             $cell.Hyperlink=[OfficeOpenXml.ExcelHyperLink]::new("'Full Findings'!A$first",$cell.Value)
+            if ($isSummary) {
+                # Excel limits hyperlink ScreenTips to 255 characters. Longer
+                # summaries get a readable note, including the final conditions.
+                if ($cell.Text.Length -le 240) {
+                    $cell.Hyperlink.ToolTip=$cell.Text
+                } else {
+                    $cell.Hyperlink.ToolTip='Open the complete assessment in Full Findings'
+                    $noteLines=foreach ($line in ($cell.Text -split '\r?\n')) {
+                        foreach ($part in [regex]::Matches($line,'.{1,62}(?:\s|$)|.{1,62}')) { $part.Value.TrimEnd() }
+                    }
+                    $note=$cell.AddComment(($noteLines -join [Environment]::NewLine),'Assessment')
+                    $note.AutoFit=$true
+                }
+            }
             $cell.Style.Font.UnderLine=$true
         }
     }
@@ -697,6 +702,15 @@ function Set-LoaSavingsView {
         $r++
     }
     Set-LoaCustomerHeaders $Sheet 2 'Accounts'
+    $trialNotice=if ($ReportSnapshot -and $ReportSnapshot['Public']) { $ReportSnapshot.Public['TrialNotice'] }
+    if ($trialNotice) {
+        Set-LoaCustomerHeaders $Sheet 3 'Annual Optimization Potential (€)'
+        $Sheet.Cells[$r,1,$r,3].Merge=$true
+        $Sheet.Cells[$r,1].Value=$trialNotice
+        $Sheet.Cells[$r,1].Style.WrapText=$true
+        $Sheet.Cells[$r,1].Style.Font.Bold=$true
+        $Sheet.Row($r).Height=54
+    }
     if (!$Sheet.Tables.Count) { $Sheet.Tables.Add($Sheet.Cells[1,1,$lastCategoryRow,3],'RecSummary').TableStyle='Medium6' }
     $Sheet.Column(1).Width=62; $Sheet.Column(2).Width=16; $Sheet.Column(3).Width=34
     $r+=2
@@ -720,7 +734,11 @@ function Set-LoaSavingsView {
     if ($cost) { $totals['Potential Compliance Costs']=$coverage }
     foreach ($entry in $totals.GetEnumerator()) {
         $r++
-        $Sheet.Cells[$r,1].Value=$entry.Key
+        $Sheet.Cells[$r,1].Value=if ($trialNotice -and $entry.Key -eq 'Potential Annual Savings') {
+            'Annual Optimization Potential'
+        } elseif ($trialNotice -and $entry.Key -eq 'Savings on assigned licenses') {
+            'Optimization potential on assigned licenses'
+        } else { $entry.Key }
         $Sheet.Cells[$r,3].Value=$entry.Value
         $Sheet.Cells[$r,3].Style.Numberformat.Format='€#,##0.00'
     }
@@ -1167,7 +1185,9 @@ if ($recTab) {
     if ($chartRows -gt 0) {
         $chart = $recTab.Drawings.AddChart("AssessmentPieChart",
             [OfficeOpenXml.Drawing.Chart.eChartType]::BarClustered)
-        $chart.Title.Text = "Potential Annual Savings by Assessment Category"
+        $chart.Title.Text = if ($ReportSnapshot -and $ReportSnapshot['Public'] -and $ReportSnapshot.Public['TrialNotice']) {
+            'Annual Optimization Potential by Assessment Category'
+        } else { 'Potential Annual Savings by Assessment Category' }
         $chart.SetPosition(1, 0, 4, 0)
         $chart.SetSize(800, [Math]::Max(400, 26*$chartRows))
         $series = $chart.Series.Add(

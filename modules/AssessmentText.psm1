@@ -28,9 +28,27 @@ function Get-LoaScopeText($Value, $Name) {
 }
 # Same-run observations only. A null count, an unavailable source and a measured zero
 # are deliberately distinct. No queries or changes to the evaluation context.
+function Get-LoaTrialProductMap {
+    # Use the same verified split even when every seat is assigned. A mixed
+    # subscription cannot establish which account uses a trial seat.
+    param($Inventory)
+    $products=@{}
+    foreach ($r in $Inventory) {
+        if (!$r.SkuPartNumber -or $r.'Pricing Known' -eq 'False' -or
+            "$($r.'Monthly Unit Price (EUR)')" -notmatch '^(?=.*[1-9])\d+(?:[.,]\d+)?$' -or
+            "$($r.ConsumedUnits)" -notmatch '^\d+$' -or [int]$r.ConsumedUnits -le 0) { continue }
+        $pool=Get-LoaPaidPool -InventoryRow $r
+        if ($pool.Split -eq 'Verified' -and $pool.TrialSeats -gt 0 -and [int]$r.ConsumedUnits -le [int]$r.Total) {
+            $products[$r.SkuPartNumber]=if ($pool.PaidSeats -eq 0) { 'Trial' } else { 'Mixed' }
+        }
+    }
+    $products
+}
+
 function New-LoaPresentationEvidence {
     param($Inventory, $Tenant)
     $seats = @{}
+    $trialProducts = @{}
     foreach ($sku in $Inventory.SubscribedSkus) {
         $key = $sku.SkuPartNumber
         if (!$key) { continue }
@@ -42,11 +60,21 @@ function New-LoaPresentationEvidence {
             "$($sku.ConsumedUnits)" -notmatch '^\d+$') {
             $seats[$key] = $null
         } else {
-            $seats[$key] = [long]$units.Enabled + [long]$units.Warning - [long]$sku.ConsumedUnits
+            $total = [long]$units.Enabled + [long]$units.Warning
+            $seats[$key] = $total - [long]$sku.ConsumedUnits
+            # A free trial beside a paid product cannot explain that product's
+            # estimate. Use only a positive price already in the audit catalogue.
+            if ($subscription.TrialLicenses -gt 0 -and $sku.ConsumedUnits -gt 0 -and $seats[$key] -ge 0 -and
+                $Tenant.SkuData.MonthlyPrices -and $Tenant.SkuData.MonthlyPrices[$key] -gt 0) {
+                $pool=Get-LoaPaidPool -Total $total -Consumed $sku.ConsumedUnits -Subscription $subscription
+                if ($pool.Split -eq 'Verified' -and $pool.TrialSeats -gt 0) {
+                    $trialProducts[$key]=if ($pool.PaidSeats -eq 0) { 'Trial' } else { 'Mixed' }
+                }
+            }
         }
     }
     return @{ Seats=$seats; Devices=$Tenant.ManagedDevicesLoaded; Apps=(@($Tenant.AvailableData) -contains 'M365AppUsageData'); Defender=$Tenant.MdoCoverageChecked
-        Pim=$Tenant.PimDataLoaded; Exchange=$Tenant.ExoDataPopulated }
+        Pim=$Tenant.PimDataLoaded; Exchange=$Tenant.ExoDataPopulated; TrialProducts=$trialProducts }
 }
 
 function Get-LoaAssignmentText($Errors, $Seats) {
@@ -959,7 +987,7 @@ function New-LoaAssessmentPresentation {
             $summary = if ($Context.IsLicensed) { 'The available data revealed no license issues for this account.' }
                        elseif ($Context.IsAccountEnabled) { 'No license is assigned to this account.' }
                        else { 'Sign-in is blocked and no license is assigned.' }
-            if ($Context.MissingDataSourcesStr) { $summary += " Unavailable data includes $($Context.MissingDataSourcesStr)." }
+            if ($Context.MissingDataSourcesStr) { $summary += ' Some usage or storage records were incomplete, limiting the assessment.' }
             return @{ Summary=$summary; Details=''; Status='NoFinding' }
         }
         $segments = $Row.Assessment -split ' \| '
@@ -983,17 +1011,76 @@ function New-LoaAssessmentPresentation {
 # Run only on the customer copy. The original tag order, evidence and financial
 # columns remain available to the engines and to historical comparisons.
 function Set-LoaReviewedEvidence {
-    param([Parameter(Mandatory)]$Row,[string]$ReportPeriod)
+    param([Parameter(Mandatory)]$Row,[string]$ReportPeriod,[hashtable]$TrialProducts)
     $summary = [string]$Row.'Assessment Summary'
     $detail = [string]$Row.'Assessment Details'
+    if (!$Row.'All Tags') {
+        $Row.'Assessment Summary' = $summary -replace ' Unavailable data includes [\w; ]+\.$',' Some usage or storage records were incomplete, limiting the assessment.'
+        return
+    }
     if (!$detail) { return }
     $tags = @($Row.'All Tags' -split '\s*;\s*')
     $parts = @($detail -split ' \| ')
     if ($parts.Count -ne $tags.Count) { return }
     $summary = $summary.Replace('Confirm future needs.', 'Consider whether upcoming work requires Teams.')
+    if ($TrialProducts.Count -and $Row.'Estimated Annual Savings (EUR)' -match '[1-9]' -and $summary -notmatch 'trial license|trial seats') {
+        $products=@($Row.'Assigned Licenses' -split '\s*;\s*' | Where-Object { $_ })
+        $trial=@($products | Where-Object { $TrialProducts[$_] -eq 'Trial' })
+        if ($trial.Count -and $trial.Count -eq $products.Count) {
+            if ($summary -match 'The (€[\d,.]+) annual estimate applies to license reassignment\.$') {
+                $summary=$summary.Replace($Matches[0],"The $($Matches[1]) annual estimate reflects list-price value for trial licenses. Reassignment could reduce future purchases.")
+            } else {
+                $summary+=' This estimate reflects the list-price value of trial licenses. Any saving depends on future purchases.'
+            }
+        } elseif ($trial.Count -or $products.Where({$TrialProducts[$_] -eq 'Mixed'}).Count) {
+            $summary+=' The subscription includes trial seats. Actual savings depend on which seats are billed.'
+        }
+    }
     for ($i=0; $i -lt $tags.Count; $i++) {
         $text = $parts[$i]
+        # A deferred card used to repeat the summary verbatim before the actual
+        # evidence. Only remove the known prefix if the summary conveys the
+        # same safeguards and non-empty evidence remains for the tag.
+        $dlp='Preserve Exchange data loss prevention coverage.'
+        $copilot='Review Copilot use and preserve the access it requires before changing licenses.'
+        if ($text -match '^Defer (?<action>.+?)\. (?=Review Copilot use|Preserve Exchange data loss prevention)') {
+            $prefix=$Matches[0]
+            $action=$Matches.action
+            $replacement="Whether $action is suitable depends on continued access to required services."
+            if ($tags[$i] -eq 'NEVER_ACTIVATED') { $replacement='No desktop Office activation was recorded.' }
+            if ($tags[$i] -eq 'SHARED_MAILBOX') {
+                $replacement='The shared mailbox may still need its current license.'
+                if ($text -match 'Shared mailbox \([^)]+\) is under 50 GB') {
+                    $replacement='The shared mailbox is below 50 GB but may still need its current license.'
+                }
+            } elseif ($tags[$i] -eq 'AUTOMATION_ACCOUNT') {
+                $replacement=if ($text.Contains('Directory Synchronization Accounts role detected')) {
+                    'This account appears to support directory synchronization. A smaller license may be suitable if synchronization can continue.'
+                } else { 'This account may support automation. A license change depends on maintaining that service.' }
+            }
+            $needsCopilot=$text.StartsWith($prefix+$copilot)
+            if ($needsCopilot) {
+                $prefix+=$copilot+' '
+                if ($Row.'Copilot Plan Evidence' -eq 'Verified prompt in the audit log') {
+                    $replacement+=' The audit recorded Copilot activity.'
+                }
+            }
+            $needsDlp=$text.StartsWith($prefix+$dlp)
+            if ($needsDlp) { $prefix+=$dlp+' ' }
+            $requirements=@(
+                if ($needsCopilot) { 'required Copilot access' }
+                if ($needsDlp) { 'equivalent Exchange data loss prevention coverage' }
+            )
+            $replacement+=" Any alternative would need to maintain $($requirements -join ' and ')."
+            if ($summary.Contains($prefix.TrimEnd()) -and $text.StartsWith($prefix) -and $text.Substring($prefix.Length).Trim()) {
+                $summary=$summary.Replace($prefix.TrimEnd(),$replacement)
+                $text=$text.Substring($prefix.Length)
+            }
+        }
         switch ($tags[$i]) {
+            { $_ -in 'CA_COMPLIANCE','RISK_CA_COMPLIANCE','CA_MDO_COMBINED','MDO_COMPLIANCE' } {
+                $text=$text -replace '(?:The policies still apply to the account technically; however, )?Purchasing [^.]+ for a (?:disabled, )?license-less account is rarely realistic -- review [^.]+\.','Appropriate licensing or an approved policy exception could be considered if required protection remains in place.'
+            }
             BACKGROUND_SYNC {
                 $text = $text -replace 'This usually indicates an abandoned, powered-on device\.( Review device status and whether the account is actively used before considering license removal\.)?', 'Background sync alone cannot establish whether the device is still needed. Consider any service that depends on this account.'
                 $text = $text -replace 'User shows 0 interactive M365 activity \([^)]+\), but OneDrive synced (\d+) file\(s\) in the background\.', 'OneDrive recorded background sync. Files synced: $1.'
@@ -1027,10 +1114,15 @@ function Set-LoaReviewedEvidence {
                 $text = $text.Replace('At-risk spend:', 'Existing expenditure:').Replace('Candidate for enablement/training before reclaiming.', 'Consider training before reassignment.')
             }
         }
+        # Drop a repeated opening sentence only when a distinct supporting
+        # statement remains. Never collapse a card or shift tag positions.
+        if ($text -cmatch '^(.+?[.!?]) (\S.*)$' -and $summary.StartsWith($Matches[1]+' ',[StringComparison]::Ordinal)) {
+            $text=$Matches[2]
+        }
         $parts[$i] = $text.Replace('IMPORTANT: ', '').Replace('SKU(s)','licenses').Replace('SKU availability','license availability').Replace('Review whether the license can be removed to reduce costs.', 'Reassignment depends on continued access to required services and data.').Replace('already show as disabled','appear disabled')
     }
     # Archived prose has no safe boundary between an estimate and its conditions.
-    $Row.'Assessment Summary' = $summary
+    $Row.'Assessment Summary' = $summary.Replace('Preserve administrator access and any mailbox used for alerts.', 'Administrator access and any mailbox used for alerts may still be needed.').Replace('Check whether the user needs SharePoint Plan 2 features.', 'A smaller plan depends on whether SharePoint Plan 2 features are needed.')
     $Row.'Assessment Details' = $parts -join ' | '
 }
 
@@ -1044,8 +1136,8 @@ function Add-LoaAssessmentPresentation {
         $copy = New-LoaAssessmentPresentation @PSBoundParameters
         $Row.'Assessment Summary' = $copy.Summary
         $Row.'Assessment Details' = $copy.Details
-        Set-LoaReviewedEvidence $Row $ReportPeriod
+        Set-LoaReviewedEvidence $Row $ReportPeriod $Evidence.TrialProducts
         return $copy.Status
     } catch { return 'Failed' }
 }
-Export-ModuleMember -Function Set-LoaReviewedEvidence,New-LoaPresentationEvidence,New-LoaAssessmentPresentation,Get-LoaFindingText,Get-LoaAccountText,Add-LoaAssessmentPresentation
+Export-ModuleMember -Function Get-LoaTrialProductMap,Set-LoaReviewedEvidence,New-LoaPresentationEvidence,New-LoaAssessmentPresentation,Get-LoaFindingText,Get-LoaAccountText,Add-LoaAssessmentPresentation

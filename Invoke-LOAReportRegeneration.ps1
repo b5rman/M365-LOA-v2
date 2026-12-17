@@ -62,6 +62,7 @@ $serviceFile=Get-ArchiveSource ServicePlanDetail -Optional
 $trendFile=Get-ArchiveSource CopilotTrend -Optional
 $accountRows=@(Import-Csv -LiteralPath $accountFile)
 $skuRows=@(Import-Csv -LiteralPath $inventoryFile)
+$trialProducts=Get-LoaTrialProductMap $skuRows
 $summaryRows=@(Import-Csv -LiteralPath $summaryFile)
 $tenant=(@($summaryRows | Where-Object { $_.Tier -eq 'Overview' -and $_.Category -eq 'Tenant' })[0]).Users
 if (!$tenant) { throw 'The archived summary has no tenant.' }
@@ -104,7 +105,7 @@ foreach ($r in $accountRows) {
         $detail=if ($u.AssessmentDetails) { $u.AssessmentDetails } else { $r.Assessment }
         $r | Add-Member NoteProperty 'Assessment Details' $detail
     }
-    Set-LoaReviewedEvidence $r $period
+    Set-LoaReviewedEvidence $r $period $trialProducts
     if (!$r.'Assessment Summary' -and $r.'Assessment Details' -and $r.'All Tags') {
         # Old exports cannot reconstruct context that was never collected.
         # Retain the cards, without guessing a fresh account recommendation.
@@ -134,6 +135,7 @@ if ($Mode -eq 'Reproduce') {
         }
         $plan.AssessmentTextMode='Reviewed'
     }
+    $plan.ComplianceLane=@(foreach ($p in $plan.ComplianceLane) { ConvertTo-LoaCompliancePackage $p })
     foreach ($p in (Get-LoaReportPackage $plan)) {
         foreach ($u in $p.Users) {
             if ($p.Tags -contains 'UNASSIGNED_POOL' -or $p.Tags -contains 'TEAMS_ROOMS_BASIC') {

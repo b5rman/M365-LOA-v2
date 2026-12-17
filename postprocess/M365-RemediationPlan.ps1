@@ -315,6 +315,7 @@ $skuData     = Initialize-SkuData -ScriptRoot $repoRoot -WarningAction SilentlyC
 $reviewed = $AssessmentTextMode -eq 'Reviewed'
 if ($ReportSnapshot) {
     $plan = $ReportSnapshot.Plan.Clone()
+    if ($ReportSnapshot['Public'] -and $ReportSnapshot.Public['TrialNotice']) { $plan.TrialNotice=$ReportSnapshot.Public.TrialNotice }
     $reviewed = $plan['AssessmentTextMode'] -eq 'Reviewed'
 } else {
 $plan = Build-RemediationPlan -UserRows $userRows -SkuRows $skuRows -ActionData $actionData -Config $config -SkuData $skuData -IncludePresentation:$reviewed
@@ -342,6 +343,9 @@ if ($plan.TargetLicense -and $plan.TargetLicense.Users) {
     }
     $plan.TargetLicense = $plan.TargetLicense.PSObject.Copy()
     $plan.TargetLicense | Add-Member NoteProperty LicenseNames $displayNames -Force
+    if ($ReportSnapshot -and $ReportSnapshot['Public'] -and $ReportSnapshot.Public['RightSizingNote']) {
+        $plan.TargetLicense | Add-Member NoteProperty ReviewNote $ReportSnapshot.Public.RightSizingNote -Force
+    }
 }
 
 # Date labels reflect the audit, even when its files have been copied.
@@ -1500,7 +1504,7 @@ function renderKpis() {
   var comp = Number(t.ComplianceCostEUR) || 0;
   var h = '';
   h += '<div class="kpi good" title="Potential savings across all packages. Each account contributes savings to at most one package.">'
-    + '<div class="label">Potential Annual Savings</div><div class="value">' + fmtEur(t.SavingsEUR) + '/yr</div><div class="sub">across all savings packages</div></div>';
+    + '<div class="label">' + (REMPLAN.TrialNotice ? 'Annual Optimization Potential' : 'Potential Annual Savings') + '</div><div class="value">' + fmtEur(t.SavingsEUR) + '/yr</div><div class="sub">' + (REMPLAN.TrialNotice ? 'includes trial subscription value' : 'across all savings packages') + '</div></div>';
   h += '<div class="kpi" title="Includes review packages with no direct savings and the compliance packages.">'
     + '<div class="label">Remediation Packages</div><div class="value">' + pkgCount + '</div><div class="sub">across savings &amp; compliance</div></div>';
   h += '<div class="kpi comp" title="Estimated annual cost to close licensing or security gaps. This cost is separate from potential savings.">'
@@ -1887,6 +1891,7 @@ function rsModel() {
 
   return {
     tl: tl,
+    reviewNote: tl.ReviewNote || '',
     movers: rsMovers,
     count: rsCount,
     assessed: Number(tl.AssessedCount || 0),
@@ -1929,7 +1934,7 @@ function rsTileHtml(m) {
   return '<div class="pkg-card rs-tile" data-rs="1">'
     + '<div class="pkg-title">License Right-Sizing</div>'
     + '<div class="pkg-amount">' + fmtEur(m.additional) + '/yr</div>'
-    + '<div class="pkg-amount-note">beyond the packaged actions</div>'
+    + '<div class="pkg-amount-note">' + (m.reviewNote ? 'alternative options · outside the phase total' : 'beyond the packaged actions') + '</div>'
     + '<div class="pkg-chips">' + chips + '</div>'
     + progressBarHtml(progCount(keys), keys.length)
     + '</div>';
@@ -1953,6 +1958,7 @@ function renderRightsizingModal() {
             ? ' <span class="rs-headline">' + rsCount + (rsCount === 1 ? ' candidate change, ' : ' candidate changes, ') + fmtEur(rsOpp) + '/yr identified</span>'
             : '')
         + '</h3>';
+  if (tl.ReviewNote) { h += '<div class="section-desc">' + escHtml(tl.ReviewNote) + '</div>'; }
   // The zero-mover lead is gated on the ROWS as well as the count, so the mirror image of the
   // trimmed-payload case above (an aggregate reporting nothing while the cohort carries movers)
   // can never print "No base-license changes identified" over a populated table.

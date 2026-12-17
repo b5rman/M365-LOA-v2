@@ -354,7 +354,7 @@ if (reviewed) {
     brand.cellPara([txt(amount, {bold: true, color: PURPLE, size: 28})])
   ];
   children.push(brand.calloutTable([
-    indicator('Potential Annual Savings', fmtEur(totSavings) + '/yr'),
+    indicator(d.reportView?.TrialNotice ? 'Annual Optimization Potential' : 'Potential Annual Savings', fmtEur(totSavings) + '/yr'),
     indicator('Remediation Packages', String(count)),
     indicator('Potential Compliance Costs', fmtEur(totComp) + '/yr'),
     indicator('Accounts with Actions', userCountText)
@@ -363,7 +363,7 @@ if (reviewed) {
 }
 const summaryRuns = reviewed ? [
   txt('The plan covers ' + userCountText + (totUsers === 1 ? ' account.' : ' accounts.')),
-  txt(' The audit estimates potential annual savings of '),
+  txt(d.reportView?.TrialNotice ? ' The estimated annual optimization potential is ' : ' The audit estimates potential annual savings of '),
   txt(fmtEur(totSavings), { bold: true, color: PURPLE }),
   txt(' as of ' + capText(d.reportDate || '') + '. Annual estimates are rounded for display.')
 ] : [
@@ -376,6 +376,7 @@ const summaryRuns = reviewed ? [
 ];
 
 children.push(para(summaryRuns, { after: 200 }));
+if (d.reportView?.TrialNotice) children.push(para(d.reportView.TrialNotice, { after: 120 }));
 if (d.reportView?.Notes?.length) {
   children.push(para([txt(d.reportView.Heading, { bold: true })], { after: 60 }));
   for (const note of d.reportView.Notes) children.push(para(brand.reportMoney(note.Notice), { after: 120 }));
@@ -577,8 +578,10 @@ if (num(targetLicense.AssessedCount) > 0) {
   if (reviewed && tlMovers > 0) {
     const overlap = tlC > 0 ? ', including ' + fmtEur(tlC) + ' already in the plan. Do not add the two figures.' : '.';
     const count = tlMovers + ' of ' + tlAssessed + ' accounts assessed for a base license';
+    const note = d.reportView?.RightSizingNote;
+    const context = (tlCorrect || tlHeld || tlOnPrem) ? ' ' + tlRest : '';
     children.push(para(count + (tlMovers === 1 ? ' has' : ' have') + ' a possible change. The annual estimate is '
-      + fmtEur(tlOpp) + overlap + ' ' + tlRest, { after: 160 }));
+      + fmtEur(tlOpp) + overlap + context + (note ? ' ' + note : ''), { after: 160 }));
   } else {
     children.push(para(tlRuns, { after: 160 }));
   }
