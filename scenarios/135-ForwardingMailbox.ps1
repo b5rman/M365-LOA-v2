@@ -202,7 +202,9 @@
         } elseif ($held135) {
             "No savings are counted for converting this mailbox. $heldClause135"
         } elseif ($calendar135.Used) {
-            "No savings are counted for converting this mailbox. A free Mail Contact has no calendar, so that conversion is not proposed. Review whether anyone still uses the mailbox's calendar.$(if ($legacyFired135) { " $legacyActivityCaveat135" })"
+            # No legacy-protocol caveat here: it says a Mail Contact could replace the mailbox once that access is retired, the route this
+            # sentence withdraws.
+            "No savings are counted for converting this mailbox. A free Mail Contact has no calendar, so that conversion is not proposed. Review whether anyone still uses the mailbox's calendar."
         } else {
             "No savings are counted for converting this mailbox. A free Mail Contact could handle forwarding alone. Review whether anyone or any application still needs the mailbox.$(if ($legacyFired135) { " $legacyActivityCaveat135" })"
         }

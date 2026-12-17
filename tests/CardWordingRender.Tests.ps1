@@ -1592,6 +1592,9 @@ BeforeAll {
         $c.MailboxSizeMB = 5120; $c.HasArchiveMailbox = $false; $c.HoldEvidenceState = ''; $c.HoldEvidenceKinds = [string[]]@()
         $c.Mailbox = [pscustomobject]@{ x = 1 }; $c.Email = [pscustomobject]@{ x = 1 }; $c.EmailIntensity = 'Low'
         if (-not $Silent) { $c.EmailTotal = 10; $c.EmailSend = 5; $c.EmailReceive = 5 }
+        # The silent mailbox has the row a real feed gives, meeting columns included (audit finding 28): a row without them makes 275 add
+        # its missing-column sentence, which is not the card this case renders.
+        if ($Silent) { $c.Email = [pscustomobject]@{ 'Send Count' = '0'; 'Receive Count' = '0'; 'Read Count' = '0'; 'Meeting Created Count' = '0'; 'Meeting Interacted Count' = '0' } }
         if ($Legacy) { $c.EmailApp = [pscustomobject]@{ 'POP3 App' = 'True' } }
         return $c
     }

@@ -276,14 +276,15 @@ Describe 'Finding 28 card 275: the standalone mailbox with no mail and a calenda
             $card[0].Text | Should -Match 'Calendar use of this mailbox could not be checked[^.]*\. (Potential annual savings|Removing)|Calendar use of this mailbox could not be checked[^.]*\.( Potential annual savings: \S+)$' -Because 'the money sentence stays last'
         }
     }
-    It 'a card that books nothing makes no claim to qualify: an archive that holds the license carries no disclosure' {
+    It 'a card that books nothing still says the calendar was not checked: an archive that holds the license prints the same unused-mailbox text' {
         $seat = New-CalSeat -NoActiveRow -Mail @{ Send = 0; Receive = 0; Read = 0 }
         $seat.Ctx.HasArchiveMailbox = $true
         $card = @(Invoke-CalScenario '275-StandaloneExoShelfware.ps1' $seat)
         $card.Count | Should -Be 1
         Assert-CalMoney $card[0].Savings 0 'held by the archive'
         $card[0].Tier | Should -Be 2
-        $card[0].Text | Should -Not -Match 'Calendar use'
+        $card[0].Text | Should -Match 'zero email activity'
+        $card[0].Text | Should -Match ([regex]::Escape('Calendar use of this mailbox could not be checked: the email activity report lacks a meeting count column.'))
     }
     It 'a missing column beside the surviving positive still stands the card down: <Missing>' -ForEach @(
         @{ Missing = 'Created';    Mail = @{ Send = 0; Receive = 0; Read = 0; Interacted = 35 } }
@@ -670,6 +671,13 @@ Describe 'Finding 28 card 135: the forwarding mailbox with a calendar' {
             Assert-CalMoney $card[0].Savings 0 '135'
             $card[0].Metadata['RemediationIneligible'] | Should -BeTrue
         }
+    }
+    It 'beside a legacy-protocol card the calendar arm does not offer the Mail Contact it withdrew; the mail-read twin still carries the caveat' {
+        $cal = @(Invoke-CalScenario '135-ForwardingMailbox.ps1' (New-CalForward 'recent' -Mail @{ Send = 0; Receive = 0; Read = 0; Created = 9; Interacted = 0 }) -Prior @{ LEGACY_SERVICE = 0 })
+        $cal[0].Text | Should -Match 'A free Mail Contact has no calendar, so that conversion is not proposed'
+        $cal[0].Text | Should -Not -Match 'could replace it only once that access is retired'
+        $read = @(Invoke-CalScenario '135-ForwardingMailbox.ps1' (New-CalForward 'recent' -Mail @{ Send = 0; Receive = 0; Read = 1; Created = 0; Interacted = 0 }) -Prior @{ LEGACY_SERVICE = 0 })
+        $read[0].Text | Should -Match 'could replace it only once that access is retired'
     }
     It 'a card says only what the report gave: a missing count has no label and no zero' {
         $text = @(Invoke-CalScenario '135-ForwardingMailbox.ps1' (New-CalForward 'recent' -Mail @{ Send = 0; Receive = 0; Read = 0; Created = 2 }))[0].Text
