@@ -675,7 +675,7 @@ Describe 'Finding 28 card 135: the forwarding mailbox with a calendar' {
     It 'beside a legacy-protocol card the calendar arm does not offer the Mail Contact it withdrew; the mail-read twin still carries the caveat' {
         $cal = @(Invoke-CalScenario '135-ForwardingMailbox.ps1' (New-CalForward 'recent' -Mail @{ Send = 0; Receive = 0; Read = 0; Created = 9; Interacted = 0 }) -Prior @{ LEGACY_SERVICE = 0 })
         $cal[0].Text | Should -Match 'A free Mail Contact has no calendar, so that conversion is not proposed'
-        $cal[0].Text | Should -Not -Match 'could replace it only once that access is retired'
+        $cal[0].Text | Should -Not -Match 'could replace it only once that access is retired|is an option'
         $read = @(Invoke-CalScenario '135-ForwardingMailbox.ps1' (New-CalForward 'recent' -Mail @{ Send = 0; Receive = 0; Read = 1; Created = 0; Interacted = 0 }) -Prior @{ LEGACY_SERVICE = 0 })
         $read[0].Text | Should -Match 'could replace it only once that access is retired'
     }

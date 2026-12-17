@@ -275,9 +275,10 @@
         # Audit finding 28: the email report also counts meetings created and meetings interacted with, which EmailTotal and EmailRead
         # do not hold, so a mailbox used through its calendar alone reads as unused above. A positive count is use. A count that is
         # blank or invalid on a column this report holds leaves this seat's use unread, so the claim is withheld for it. A column
-        # the report lacks (it lacks it for every account) keeps the booking above and says so on every card this file gives: the arms
-        # that book nothing (an archive that holds the license, a held Exchange DLP right) print the same unused-mailbox text and a
-        # conditional figure, so they carry the sentence too.
+        # the report lacks (it lacks it for every account) keeps the booking above and says so on every arm of the removal card below:
+        # the arms that book nothing (an archive that holds the license, a held Exchange DLP right) print the same unused-mailbox text
+        # and a conditional figure, so they carry the sentence too. The frontline-held card above returns before this reading; it
+        # proposes no removal and makes no unused-mailbox claim to qualify.
         $calendar275 = Get-LoaCalendarUseReading -Ctx $ctx
         if ($calendar275.State -in 'Used', 'ValueUnread') { return $null }
         $calendarNote275 = if ($calendar275.State -eq 'ColumnAbsent') { " Calendar use of this mailbox could not be checked: the email activity report lacks a meeting count column." } else { "" }
