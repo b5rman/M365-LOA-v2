@@ -27,6 +27,16 @@ function render(payload) {
   return docxText(res.outputPath);
 }
 
+test('trial inventory can affect annual value without qualifying a paid-only saving', () => {
+  const text = render({
+    reportView: { Label: 'Assessment', HasTrialValue: true },
+    totalAnnualSpendAmount: 1000, optimizationPotentialAmount: 152.88,
+    optimizationPct: '15% of annual spend'
+  });
+  assert.ok(text.includes('Annual License Value') && text.includes('15% of annual license value'));
+  assert.ok(text.includes('Potential Annual Savings') && !text.includes('Annual Optimization Potential'));
+});
+
 test('trial list prices and Conditional Access exceptions remain qualified on the page', () => {
   const notice = 'The figures include trial licenses at list price.';
   const text = render({

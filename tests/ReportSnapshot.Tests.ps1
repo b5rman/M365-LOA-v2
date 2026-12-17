@@ -33,6 +33,33 @@ Describe 'LOA report snapshots and archived evidence' {
         )
         $opts=@{Stamp='20260721_124546';Period='D90';Rows=@($row);Inventory=@($inv);Summary=$summary}
     }
+    It 'limits the trial notice to positive savings on the relevant assignment in <_> mode' -ForEach @('Live','Reproduce','Reassess') {
+        $mode=$_
+        $plan=New-SamplePlan -Original
+        $trial=New-SampleInventory @{SkuPartNumber='SPE_E5';ConsumedUnits=2;Available=0;'Seat Split'='Verified';'Paid Seats'=0;'Trial Seats'=2}
+        $opts.Inventory=@($inv,$trial)
+        $row | Add-Member NoteProperty 'Assigned Licenses' 'POWER_BI_PRO'
+        $other=$row.PSObject.Copy()
+        $other.'User Principal Name'='other'
+        $other.'Estimated Annual Savings (EUR)'='0,00'
+        $other.'Assigned Licenses'='SPE_E5'
+        $opts.Rows=@($row,$other)
+        $summary[0].Users=2
+        $paid=New-LoaReportSnapshot @opts -Mode $mode -Plan $plan
+        $paid.Public.TrialNotice | Should -BeNullOrEmpty
+        $paid.Public.HasTrialValue | Should -BeTrue
+        $row.'Assigned Licenses'='SPE_E5; POWER_BI_PRO'
+        (New-LoaReportSnapshot @opts -Mode $mode -Plan $plan).Public.TrialNotice | Should -BeNullOrEmpty
+        $row.'Assigned Licenses'='SPE_E5'
+        $qualified=New-LoaReportSnapshot @opts -Mode $mode -Plan $plan
+        $qualified.Public.TrialNotice | Should -Match 'trial.*list price'
+        $qualified.Facts.Potential | Should -Be $paid.Facts.Potential
+        $qualified.Signature | Should -BeExactly $paid.Signature
+        $trial.'Paid Seats'=1
+        $trial.'Trial Seats'=1
+        (New-LoaReportSnapshot @opts -Mode $mode -Plan $plan).Public.TrialNotice | Should -Match 'paid and trial'
+    }
+
     It 'requires all eligible accounts and rejects invalid profile data even for a zero-value finding' {
         $r=[pscustomobject]@{'User Principal Name'='security@example.invalid';'Assessment Category'='Security Gap'
             'All Tags'='SECURITY_GAP';'Estimated Annual Savings (EUR)'=0;'Estimated Compliance Cost (EUR)'=0}

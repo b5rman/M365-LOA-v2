@@ -45,6 +45,24 @@ function Get-LoaTrialProductMap {
     $products
 }
 
+function Get-LoaTrialEstimateKind {
+    param($Row,[hashtable]$TrialProducts)
+    if (!$TrialProducts.Count) { return }
+    $amount=([string]$Row.'Estimated Annual Savings (EUR)' -replace '[\u20ac\s]','')
+    if ($amount -notmatch '^(?=.*[1-9])\d+(?:[.,]\d+)*$') { return }
+
+    # The export records amounts by finding, not by product. A paid add-on
+    # beside a trial suite may account for the entire estimate. Only qualify
+    # the estimate when every possible source has verified trial evidence.
+    $kind='Trial'
+    foreach ($product in ([string]$Row.'Assigned Licenses' -split ';')) {
+        $split=$TrialProducts[$product.Trim()]
+        if ($split -eq 'Mixed') { $kind='Mixed' }
+        elseif ($split -ne 'Trial') { return }
+    }
+    $kind
+}
+
 function New-LoaPresentationEvidence {
     param($Inventory, $Tenant)
     $seats = @{}
@@ -1023,17 +1041,22 @@ function Set-LoaReviewedEvidence {
     $parts = @($detail -split ' \| ')
     if ($parts.Count -ne $tags.Count) { return }
     $summary = $summary.Replace('Confirm future needs.', 'Consider whether upcoming work requires Teams.')
-    if ($TrialProducts.Count -and $Row.'Estimated Annual Savings (EUR)' -match '[1-9]' -and $summary -notmatch 'trial license|trial seats') {
-        $products=@($Row.'Assigned Licenses' -split '\s*;\s*' | Where-Object { $_ })
-        $trial=@($products | Where-Object { $TrialProducts[$_] -eq 'Trial' })
-        if ($trial.Count -and $trial.Count -eq $products.Count) {
-            if ($summary -match 'The (€[\d,.]+) annual estimate applies to license reassignment\.$') {
+    # An archived summary may already include our previous generic caveat.
+    # Reapply only this exact suffix using the same evidence as a fresh run.
+    $mixedNote=' The subscription includes trial seats. Actual savings depend on which seats are billed.'
+    if ($TrialProducts.Count -and $summary.EndsWith($mixedNote,[StringComparison]::Ordinal)) {
+        $summary=$summary.Substring(0,$summary.Length-$mixedNote.Length)
+    }
+    if ($TrialProducts.Count -and $summary -notmatch 'trial license|trial seats') {
+        $kind=Get-LoaTrialEstimateKind $Row $TrialProducts
+        if ($kind -eq 'Trial') {
+            if ($summary -match 'The (\u20ac[\d,.]+) annual estimate applies to license reassignment\.$') {
                 $summary=$summary.Replace($Matches[0],"The $($Matches[1]) annual estimate reflects list-price value for trial licenses. Reassignment could reduce future purchases.")
             } else {
                 $summary+=' This estimate reflects the list-price value of trial licenses. Any saving depends on future purchases.'
             }
-        } elseif ($trial.Count -or $products.Where({$TrialProducts[$_] -eq 'Mixed'}).Count) {
-            $summary+=' The subscription includes trial seats. Actual savings depend on which seats are billed.'
+        } elseif ($kind -eq 'Mixed') {
+            $summary+=$mixedNote
         }
     }
     for ($i=0; $i -lt $tags.Count; $i++) {
@@ -1140,4 +1163,4 @@ function Add-LoaAssessmentPresentation {
         return $copy.Status
     } catch { return 'Failed' }
 }
-Export-ModuleMember -Function Get-LoaTrialProductMap,Set-LoaReviewedEvidence,New-LoaPresentationEvidence,New-LoaAssessmentPresentation,Get-LoaFindingText,Get-LoaAccountText,Add-LoaAssessmentPresentation
+Export-ModuleMember -Function Get-LoaTrialProductMap,Get-LoaTrialEstimateKind,Set-LoaReviewedEvidence,New-LoaPresentationEvidence,New-LoaAssessmentPresentation,Get-LoaFindingText,Get-LoaAccountText,Add-LoaAssessmentPresentation

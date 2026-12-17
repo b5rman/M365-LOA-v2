@@ -204,15 +204,16 @@ const potentialText = isAmount(d.optimizationPotentialAmount) ? euro(d.optimizat
 
 // Big numbers callout
 if (spendText || potentialText) {
+  const hasTrialValue = d.reportView?.HasTrialValue || d.reportView?.TrialNotice;
   coverChildren.push(calloutTable([
     [
-      brand.cellPara(d.reportView?.TrialNotice ? 'Annual License Value' : 'Total Annual Spend'),
+      brand.cellPara(hasTrialValue ? 'Annual License Value' : 'Total Annual Spend'),
       brand.cellPara([txt(spendText || '—', { bold: true, size: 36 })])
     ],
     [
       brand.cellPara(d.reportView?.TrialNotice ? 'Annual Optimization Potential' : 'Potential Annual Savings'),
       brand.cellPara([txt(potentialText || '—', { bold: true, color: PURPLE, size: 36 })]),
-      brand.cellPara(d.reportView?.TrialNotice ? String(d.optimizationPct || '').replace('annual spend', 'annual license value') : d.optimizationPct || '')
+      brand.cellPara(hasTrialValue ? String(d.optimizationPct || '').replace('annual spend', 'annual license value') : d.optimizationPct || '')
     ]
   ]));
   coverChildren.push(emptyPara());

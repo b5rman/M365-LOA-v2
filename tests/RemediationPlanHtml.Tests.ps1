@@ -2760,7 +2760,7 @@ Describe 'M365-RemediationPlan.ps1 -- License Right-Sizing drill-down runtime (n
         function script:Invoke-RsHarness {
             param([bool]$WithUsers, [int[]]$ModalIndexes = @(), [switch]$EmptyUsers,
                   [switch]$NoAssessed, [switch]$NoOnPrem, [switch]$NoCommitted, [switch]$ModalOverAllStates,
-                  [switch]$PriceGuardedMover, [switch]$PartialCohort, [switch]$NoMovers)
+                  [switch]$PriceGuardedMover, [switch]$PartialCohort, [switch]$NoMovers, [string]$ReviewNote)
             $payloadJson = New-TlPayload -WithUsers $WithUsers -EmptyUsers:$EmptyUsers `
                                          -NoAssessed:$NoAssessed -NoOnPrem:$NoOnPrem -NoCommitted:$NoCommitted `
                                          -PriceGuardedMover:$PriceGuardedMover -PartialCohort:$PartialCohort `
@@ -2780,6 +2780,7 @@ var _rsModalActive = false, _modalPkg = null, _modalIsComp = false;
 var PROGRESS = {};
 $fns
 var REMPLAN = $payloadJson;
+REMPLAN.TargetLicense.ReviewNote = $(ConvertTo-Json -InputObject $ReviewNote -Compress);
 console.log('%%TILE%%');
 console.log(rsTileHtml(rsModel()) || '');
 renderRightsizingModal();
@@ -2920,6 +2921,17 @@ console.log(__get('modal-content').innerHTML);
         # counts still reach the reader through the proposal document.
         $script:rsRtNoMovers['TILE'].Trim()  | Should -BeNullOrEmpty
         $script:rsRtNoMovers['PANEL'].Trim() | Should -BeNullOrEmpty
+    }
+
+    It 'keeps the additional amount neutral for the note "<_>"' -ForEach @(
+        '1 account is still in the onboarding period.'
+        'For 1 account, a downgrade is an alternative to license recovery if access is still needed.'
+    ) {
+        $view=Invoke-RsHarness -WithUsers $true -ReviewNote $_
+        $view.TILE | Should -Match '<div class="pkg-amount">€24/yr</div>'
+        $view.TILE | Should -Match 'beyond the packaged actions'
+        $view.TILE | Should -Not -Match 'alternative options'
+        $view.PANEL | Should -Match ([regex]::Escape($_))
     }
 
     It 'States Additional on the tile face and never the whole opportunity (money integrity)' {

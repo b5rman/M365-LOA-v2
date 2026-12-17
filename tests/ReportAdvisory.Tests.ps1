@@ -33,6 +33,43 @@ Describe 'Presentation of trial and alternative opportunities' {
         (Get-LoaTrialProductMap @($sku)).Count | Should -Be 0
         (Get-LoaTrialProductMap @([pscustomobject]@{SkuPartNumber='SPE_E5';'Is Trial'='True'})).Count | Should -Be 0
     }
+    It 'does not attribute a paid add-on saving to a separate <_> subscription' -ForEach @('Trial','Mixed') {
+        $kind=$_
+        $summary='The estimate applies to the separate Power BI Pro license.'
+        $row=New-ReviewRow DUPLICATE $summary 'Power BI Pro is already included in the suite.'
+        $row.'Assigned Licenses'='SPE_E5; POWER_BI_PRO'
+        $row | Add-Member NoteProperty 'Savings Breakdown' 'DUPLICATE=120.00'
+        Set-LoaReviewedEvidence $row D90 @{SPE_E5=$kind}
+        $row.'Assessment Summary' | Should -BeExactly $summary
+        $row.'Estimated Annual Savings (EUR)' | Should -Be 120
+        $row.'Assessment Summary'+=' The subscription includes trial seats. Actual savings depend on which seats are billed.'
+        Set-LoaReviewedEvidence $row D90 @{SPE_E5=$kind}
+        $row.'Assessment Summary' | Should -BeExactly $summary
+    }
+    It 'distinguishes an uncertain billed seat from a confirmed all-trial assignment' {
+        $row=New-ReviewRow DORMANT 'The €120 annual estimate applies to license reassignment.' 'Sign-in evidence.'
+        Set-LoaReviewedEvidence $row D90 @{SPE_E5='Mixed'}
+        $row.'Assessment Summary' | Should -Match 'which seats are billed'
+        $row.'Assessment Summary' | Should -Not -Match 'value for trial licenses'
+        $archived=$row.'Assessment Summary'
+        Set-LoaReviewedEvidence $row D90 @{SPE_E5='Mixed'}
+        $row.'Assessment Summary' | Should -BeExactly $archived
+    }
+    It 'requires positive savings and verified subscription evidence for every possible source' {
+        $trial=@{SPE_E5='Trial';POWER_BI_PRO='Trial'}
+        $row=New-ReviewRow DORMANT 'Estimate.' 'Evidence.'
+        $row.'Assigned Licenses'='SPE_E5; POWER_BI_PRO'
+        foreach ($amount in '0,00','-120.00','') {
+            $row.'Estimated Annual Savings (EUR)'=$amount
+            Get-LoaTrialEstimateKind $row $trial | Should -BeNullOrEmpty
+        }
+        $row.'Estimated Annual Savings (EUR)'='€1.200,50'
+        Get-LoaTrialEstimateKind $row $trial | Should -Be Trial
+        $trial.POWER_BI_PRO='Mixed'
+        Get-LoaTrialEstimateKind $row $trial | Should -Be Mixed
+        $row.'Assigned Licenses'=''
+        Get-LoaTrialEstimateKind $row $trial | Should -BeNullOrEmpty
+    }
     It 'does not qualify zero-price or entirely paid products as trial value' {
         $sku.'Monthly Unit Price (EUR)'='0'
         (Get-LoaTrialProductMap @($sku)).Count | Should -Be 0

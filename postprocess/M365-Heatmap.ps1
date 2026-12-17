@@ -1925,7 +1925,8 @@ $jsSkuInventory = To-JsonString $skuInventoryJs
 
 $jsTopUsers  = To-JsonString $topUsers
 $jsSkuData   = To-JsonString $skuJs
-$hasTrialValue=$ReportSnapshot -and $ReportSnapshot['Public'] -and $ReportSnapshot.Public['TrialNotice']
+$hasTrialEstimate=$ReportSnapshot -and $ReportSnapshot['Public'] -and $ReportSnapshot.Public['TrialNotice']
+$hasTrialValue=$hasTrialEstimate -or ($ReportSnapshot -and $ReportSnapshot['Public'] -and $ReportSnapshot.Public['HasTrialValue'])
 if ($ReportSnapshot) {
     $facts=$ReportSnapshot.Facts
     if ($kpiSavingsPot -ne $facts.Potential -or $unassignedWaste -ne $facts.Pool -or
@@ -2390,7 +2391,7 @@ $(Get-LoaAssessmentStyles)
       <div class="sub">assigned + unassigned</div>
     </div>
     <div class="kpi good" title="Per-user savings: &euro;$([string]::Format([cultureinfo]::InvariantCulture, '{0:N0}', $_kpiPerUserR)) + Unassigned licenses: &euro;$([string]::Format([cultureinfo]::InvariantCulture, '{0:N0}', $_kpiPoolR))$_kpiRoomsTip&#10;&#10;Individual tiles may overlap (users can appear in multiple tiles), so tile totals do not sum to this figure.">
-      <div class="label">$(if ($hasTrialValue) {'Annual Optimization Potential'} else {'Potential Annual Savings'})</div>
+      <div class="label">$(if ($hasTrialEstimate) {'Annual Optimization Potential'} else {'Potential Annual Savings'})</div>
       <div class="value">&euro;$([string]::Format([cultureinfo]::InvariantCulture, '{0:N0}', $kpiSavingsPot))/yr</div>
       <div class="sub">$kpiSavingsPct% of annual $(if ($hasTrialValue) {'license value'} else {'spend'})</div>
     </div>

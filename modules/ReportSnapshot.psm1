@@ -310,10 +310,24 @@ function New-LoaReportSnapshot {
     $public.RightSizingNote=Get-LoaRightSizingNote $Plan.TargetLicense $people
     $trialProducts=Get-LoaTrialProductMap $Inventory
     if ($trialProducts.Count) {
-        $public.TrialNotice=if ($trialProducts.Values -contains 'Trial') {
-            'The figures include trial licenses at list price. Their value represents potential future cost avoidance. Actual savings depend on which licenses would otherwise be purchased.'
-        } else {
-            'Some subscriptions combine paid and trial seats. The audit cannot identify which assigned seats are billed. The figures reflect list prices and actual savings may be lower.'
+        # A trial can affect annual license value without contributing to
+        # savings. Only describe estimates backed by the account evidence.
+        $public.HasTrialValue=$true
+        $kinds=@{}
+        foreach ($row in $Rows) {
+            $kind=Get-LoaTrialEstimateKind $row $trialProducts
+            if ($kind) { $kinds[$kind]=$true }
+        }
+        $messages=@(
+            if ($kinds.Trial) {
+                'Estimates for trial licenses use list prices. They represent future costs that could be avoided if those licenses would otherwise be purchased.'
+            }
+            if ($kinds.Mixed) {
+                'For estimates involving subscriptions with both paid and trial seats, the audit cannot identify which seats are billed. Savings on those subscriptions may be lower.'
+            }
+        )
+        if ($messages.Count) {
+            $public.TrialNotice=$messages -join ' '
         }
     }
     $facts=[ordered]@{Version=1;Mode=$Mode;Run=$Stamp;Period=$Period;Accounts=$indexed.Count;ActionAccounts=$people.Count

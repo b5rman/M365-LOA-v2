@@ -1504,7 +1504,7 @@ function renderKpis() {
   var comp = Number(t.ComplianceCostEUR) || 0;
   var h = '';
   h += '<div class="kpi good" title="Potential savings across all packages. Each account contributes savings to at most one package.">'
-    + '<div class="label">' + (REMPLAN.TrialNotice ? 'Annual Optimization Potential' : 'Potential Annual Savings') + '</div><div class="value">' + fmtEur(t.SavingsEUR) + '/yr</div><div class="sub">' + (REMPLAN.TrialNotice ? 'includes trial subscription value' : 'across all savings packages') + '</div></div>';
+    + '<div class="label">' + (REMPLAN.TrialNotice ? 'Annual Optimization Potential' : 'Potential Annual Savings') + '</div><div class="value">' + fmtEur(t.SavingsEUR) + '/yr</div><div class="sub">across all savings packages</div></div>';
   h += '<div class="kpi" title="Includes review packages with no direct savings and the compliance packages.">'
     + '<div class="label">Remediation Packages</div><div class="value">' + pkgCount + '</div><div class="sub">across savings &amp; compliance</div></div>';
   h += '<div class="kpi comp" title="Estimated annual cost to close licensing or security gaps. This cost is separate from potential savings.">'
@@ -1891,7 +1891,6 @@ function rsModel() {
 
   return {
     tl: tl,
-    reviewNote: tl.ReviewNote || '',
     movers: rsMovers,
     count: rsCount,
     assessed: Number(tl.AssessedCount || 0),
@@ -1934,7 +1933,7 @@ function rsTileHtml(m) {
   return '<div class="pkg-card rs-tile" data-rs="1">'
     + '<div class="pkg-title">License Right-Sizing</div>'
     + '<div class="pkg-amount">' + fmtEur(m.additional) + '/yr</div>'
-    + '<div class="pkg-amount-note">' + (m.reviewNote ? 'alternative options · outside the phase total' : 'beyond the packaged actions') + '</div>'
+    + '<div class="pkg-amount-note">beyond the packaged actions</div>'
     + '<div class="pkg-chips">' + chips + '</div>'
     + progressBarHtml(progCount(keys), keys.length)
     + '</div>';
