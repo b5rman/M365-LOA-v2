@@ -25,7 +25,117 @@ BeforeAll {
 }
 Describe 'Reviewed remediation packages' {
     It 'checks all actions with measured member evidence in the reviewed plan' {
+        # Expected substitutions for this measured fixture, independent of the display clone.
+        # All other catalogue checks must survive verbatim. With-only entries supply
+        # the check for an action whose catalogue has no prerequisites.
+        $changes=@{
+            ARCHIVE_WASTE=@{With=@('Confirm retained Plan 2 archive rights cover each archive and hold.')}
+            AUTOMATION_ACCOUNT=@{
+                Replace=@('No license removal where the mailbox carries a hold or retention marker (already verified by the audit -- accounts with a hold or retention marker are flagged Review-confidence in their assessment)')
+                With=@('Keep the license if a hold or retention marker applies. The audit flags these accounts for review.')
+            }
+            BACKGROUND_SYNC=@{
+                Replace=@('Zero interactive activity with only background OneDrive sync (likely an abandoned, powered-on device)')
+                With=@('Preserve stored files and identify any service or device that still relies on the account.')
+            }
+            BIZ_DOWNGRADE=@{
+                Replace=@('Web/mobile-only usage confirmed')
+                With=@('Resolve unmeasured app use and confirm required protection and access immediately before a switch.')
+            }
+            BIZ_PREMIUM_WASTE=@{
+                Replace=@('Business-family seat headroom for the Standard SKU')
+                With=@('Allow for the proposed seats within the Business Standard limit.')
+            }
+            CA_COMPLIANCE=@{
+                Replace=@('Decision: license up (Entra P1) or rescope the policy')
+                With=@('Consider Microsoft Entra ID P1 coverage or a change to policy scope. Any reduction in protection requires explicit security owner approval.')
+            }
+            COPILOT_WATCHLIST=@{
+                Replace=@('Adoption/training decision per user')
+                With=@('Identify the work that depends on Copilot and any gaps in the usage evidence.')
+            }
+            CPC_NEVER_SIGNED_IN=@{With=@('Ask the user or manager about upcoming work.')}
+            DEFENDER_OVERLAP=@{With=@('Check which Defender services remain enabled under E5.')}
+            DEFENDER_REVIEW=@{
+                Replace=@('Base SKU supports the Defender Suite (M365 E3 / Business Premium)')
+                With=@('Confirm that the base license supports the Defender Suite (Microsoft 365 E3 or Business Premium).')
+            }
+            DISABLED_ACCOUNT=@{
+                Replace=@('No hold or retention marker on the mailbox (already verified by the audit)')
+                With=@('The audit found no hold or retention marker. Keep the license if a hold or retention requirement arises before release.', 'Assign an owner to preserve required content and any active phone or application service.')
+            }
+            DORMANT=@{
+                Replace=@('Manager confirmation per user', 'Check leave/seasonal status with HR', 'No license removal where the mailbox carries a hold or retention marker (already verified by the audit -- users with a hold or retention marker in this package are flagged Review-confidence in their assessment and should retain the license)')
+                With=@('Ask each manager whether the account is still needed.', 'Ask HR about leave or seasonal work.', 'Keep the license if a hold or retention marker applies. The audit flags these accounts for review.')
+            }
+            DORMANT_ADMIN=@{
+                Replace=@('No license removal where the mailbox carries a hold or retention marker (already verified by the audit -- admins with a hold or retention marker are flagged Review-confidence in their assessment)')
+                With=@('Keep the license if a hold or retention marker applies. The audit flags these accounts for review.')
+            }
+            DUPLICATE_REVIEW=@{
+                Replace=@('Resolve unmapped SKU coverage manually first')
+                With=@('Confirm which services the unidentified license covers.')
+            }
+            E3_TO_E1=@{
+                Replace=@('Mailbox under 50 GB', 'User confirmation of no desktop need')
+                With=@('Resolve unknown sizes and on-premises dependencies. Recheck the 50 GB limit, archive, retention and protection before switching.')
+            }
+            ENTRA_BUNDLE=@{With=@('Compare the assigned P2 and Governance licenses with Entra Suite.')}
+            ENTRA_SUITE_OVERLAP=@{With=@('Verify Governance coverage and active Entra assignments.')}
+            EXO_SHELFWARE=@{
+                Replace=@('No hold or retention marker on the mailbox (already verified by the audit -- mailboxes with a hold or retention marker are excluded from this package)')
+                With=@('Keep licenses for mailboxes with a hold or retention marker. Their assessments identify these separately.')
+            }
+            NEVER_ACTIVATED=@{
+                Replace=@('Verify alternative Office routes (Cloud PC, Citrix)')
+                With=@('Check whether Office is needed through a Cloud PC or Citrix.')
+            }
+            NEVER_SIGNED_IN=@{
+                Replace=@('Confirm account is not pre-provisioned for planned onboarding', 'No license removal where the mailbox carries a hold or retention marker (already verified by the audit for accounts where Exchange Online data was collected; accounts with a hold or retention marker are demoted to Review)')
+                With=@('Check whether the account is reserved for an upcoming start date.', 'Keep the license if a hold or retention marker applies. Check any mailbox without Exchange Online evidence before release.')
+            }
+            NO_ACTIVITY=@{
+                Replace=@('Manager confirmation per user', 'Check Power Platform / Copilot web usage manually (invisible to reports)', 'No license removal or downgrade where the mailbox carries a hold or retention marker (already verified by the audit -- users with a hold or retention marker in this package are flagged Review-confidence in their assessment and should retain the license)')
+                With=@('Ask each manager whether the account is still needed.', 'Check for Power Platform or Copilot web use outside the scope of the audit.', 'Keep the current license without downgrading if a hold or retention marker applies. The audit flags these accounts for review.')
+            }
+            OVERLAPPING=@{With=@('Compare the services enabled by the direct and group assignments.')}
+            PBI_PRO_WASTE=@{With=@('Confirm the retained E5 assignment enables Power BI Pro.')}
+            REDUNDANT_ARCHIVE=@{With=@('Confirm retained Plan 2 archive rights cover each archive and hold.')}
+            RISK_CA_COMPLIANCE=@{
+                Replace=@('Decision: license up (Entra P2) or remove risk conditions')
+                With=@('Consider Microsoft Entra ID P2 coverage or, with security owner approval, removing risk conditions for specific exceptions. Preserve risk-based protection for everyone else.')
+            }
+            ROOM_EQUIPMENT=@{
+                Replace=@('Resource account holds a non-room SKU alongside Teams Rooms')
+                With=@('The resource account has another license alongside Teams Rooms.')
+            }
+            SHARED_MAILBOX=@{
+                Replace=@('Mailbox under 50 GB', 'No hold or retention marker on the mailbox (already verified by the audit -- mailboxes with a hold or retention marker are reported separately in their per-user assessment and must retain the license)', 'No active archive in use')
+                With=@('Keep licenses for mailboxes with a hold or retention marker. Their assessments identify these separately.', 'Recheck the 50 GB limit, archive and hold status immediately before release. Preserve required files separately.')
+            }
+            SHARED_MBX_CANDIDATE=@{
+                Replace=@('No hold or retention marker on the mailbox (already verified by the audit)', 'Identify delegates/owners')
+                With=@('The audit found no hold or retention marker. Keep the license if a hold or retention requirement arises before release.', 'Identify the mailbox owner and delegates.')
+            }
+            STALE_ACTIVATION=@{With=@('Ask the user which devices are still in use.')}
+            STALE_SIGNIN=@{
+                Replace=@('Workload activity exists -- verify the access route')
+                With=@('The audit recorded activity. Identify how the account accesses these services.')
+            }
+            TEAMS_UNBUNDLING=@{
+                Replace=@('EEA unbundled SKU availability for the suite')
+                With=@('Confirm that the agreement offers the same suite without Teams in the EEA.')
+            }
+            VIRAL_CLEANUP=@{With=@('Compare each trial or self-service license with the paid suite.')}
+            VISIO_SEEDED=@{With=@('Confirm the user needs only the included Visio web app.')}
+        }
+        $catalog.Actions.Count | Should -Be 96
         foreach ($tag in $catalog.Actions.Keys) {
+            $raw=@($catalog.Actions[$tag].Prerequisites | Where-Object { $_ })
+            $change=$changes[$tag]
+            foreach ($original in $change.Replace) { $raw | Should -Contain $original -Because $tag }
+            $expected=@($raw | Where-Object { $_ -cnotin $change.Replace })
+            if ($change) { $expected+=$change.With }
             $plan=New-PackagePlan (New-MemberRow $tag -Reviewed)
             $source=@($plan.Phases | ForEach-Object { $_.Packages })+@($plan.ComplianceLane)
             $source[0].DisplayEvidence.Counts.Total | Should -Be 1 -Because $tag
@@ -33,7 +143,12 @@ Describe 'Reviewed remediation packages' {
             $package=(@($view.Phases | ForEach-Object { $_.Packages })+@($view.ComplianceLane))[0]
             $package.Display.Status | Should -Be Reviewed -Because $tag
             $package.Display.Checks | Should -Not -BeNullOrEmpty -Because $tag
-            $package.Prerequisites | Should -Be $package.Display.Checks -Because $tag
+            $package.Display.Checks.Count | Should -Be $expected.Count -Because $tag
+            $package.Prerequisites.Count | Should -Be $expected.Count -Because $tag
+            foreach ($check in $expected) {
+                $package.Display.Checks | Should -Contain $check -Because $tag
+                $package.Prerequisites | Should -Contain $check -Because $tag
+            }
             $package.Display.Actions | Should -Not -BeNullOrEmpty -Because $tag
             $package.Display.Verify | Should -Not -BeNullOrEmpty -Because $tag
             if ($tag -eq 'SHARED_MAILBOX') {

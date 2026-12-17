@@ -78,12 +78,17 @@ describe('remediation-doc.js payload validator -- valid payloads must pass', () 
     assert.equal(res.status, 0, `stderr: ${res.stderr}`);
   });
 
-  test('a large positive UserCount is accepted', () => {
-    const res = runRemediationDoc(
-      validRemediationPayload({ Totals: { SavingsEUR: 12345.67, UserCount: 3388, ComplianceCostEUR: 0 } })
-    );
-    assert.equal(res.status, 0, `stderr: ${res.stderr}`);
-  });
+  for (const mode of ['Reviewed', 'Legacy']) {
+    test(`a large positive UserCount uses German grouping in ${mode}`, () => {
+      const res = runRemediationDoc(
+        validRemediationPayload({ AssessmentTextMode: mode, Totals: { SavingsEUR: 12345.67, UserCount: 3388, ComplianceCostEUR: 0 } })
+      );
+      assert.equal(res.status, 0, `stderr: ${res.stderr}`);
+      const text = docxText(res.outputPath);
+      assert.match(text, /3\.388/);
+      assert.doesNotMatch(text, /3,388/);
+    });
+  }
 });
 
 describe('remediation-doc.js payload validator -- root and plan', () => {

@@ -345,6 +345,7 @@ if (d.reportView) children.push(para(d.reportView.Label, { italics: true, after:
 const totSavings = num(totals.SavingsEUR);
 const totUsers   = num(totals.UserCount);
 const totComp    = num(totals.ComplianceCostEUR);
+const userCountText = totUsers.toLocaleString('de-DE');
 
 if (reviewed) {
   const count = phases.reduce((n, ph) => n + asArray(ph.Packages).length, complianceLane.length);
@@ -356,12 +357,12 @@ if (reviewed) {
     indicator('Potential Annual Savings', fmtEur(totSavings) + '/yr'),
     indicator('Remediation Packages', String(count)),
     indicator('Potential Compliance Costs', fmtEur(totComp) + '/yr'),
-    indicator('Accounts with Actions', totUsers.toLocaleString('en-GB'))
+    indicator('Accounts with Actions', userCountText)
   ]));
   children.push(emptyPara());
 }
 const summaryRuns = reviewed ? [
-  txt('The plan covers ' + totUsers + (totUsers === 1 ? ' account.' : ' accounts.')),
+  txt('The plan covers ' + userCountText + (totUsers === 1 ? ' account.' : ' accounts.')),
   txt(' The audit estimates potential annual savings of '),
   txt(fmtEur(totSavings), { bold: true, color: PURPLE }),
   txt(' as of ' + capText(d.reportDate || '') + '. Annual estimates are rounded for display.')
@@ -370,7 +371,7 @@ const summaryRuns = reviewed ? [
       ' identified an estimated '),
   txt(fmtEur(totSavings) + '/yr', { bold: true, color: PURPLE }),
   txt(' in recoverable license spend across '),
-  txt(String(totUsers) + ' users', { bold: true }),
+  txt(userCountText + ' users', { bold: true }),
   txt('. The work is grouped into the phased packages below, sequenced from no-interaction reclaims through per-user verified right-sizing to structural changes.')
 ];
 

@@ -49,16 +49,16 @@ function Get-LoaBillingEvidence {
             $reason = 'Trial recorded'
         } elseif (!$unknown -and $seats.NotCounted -gt 0) {
             $reason = if ($seats.PaidAvailable) { 'Only the verified paid quantity is included' } else { 'No spare paid seats established' }
+        } elseif ($null -eq $price -or $r.'Pricing Known' -eq 'False') {
+            $reason = 'Reference price unavailable'
+        } elseif ($price -le 0) {
+            $reason = 'No positive reference price'
         } elseif ($unknown) {
             $reason = if (!$status) { 'Subscription status unavailable' } else { 'Paid and trial quantities unverified' }
             if ($null -eq $booked) {
                 $kind = 'Unverified'
                 $notice = "$name · $count unassigned. $reason. Please confirm billing before renewal. These seats are excluded from estimated savings."
             }
-        } elseif ($null -eq $price -or $r.'Pricing Known' -eq 'False') {
-            $reason = 'Reference price unavailable'
-        } elseif ($price -le 0) {
-            $reason = 'No positive reference price'
         }
         if ($Mode -eq 'Reproduce' -and $null -ne $booked -and ($unknown -or $actual -gt $seats.PaidAvailable)) {
             $kind = 'Historical'

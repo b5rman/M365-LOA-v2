@@ -243,20 +243,27 @@ Describe 'LOA report snapshots and archived evidence' {
         $s.Facts.Unplanned | Should -Be 10
         $s.Facts.Potential | Should -Be 152.88d
     }
-    It 'withholds a speculative value for <why>' -ForEach @(
-        @{why='known trial';cells=@{'Is Trial'='True'}}
-        @{why='free product';cells=@{'Monthly Unit Price (EUR)'='0'}}
-        @{why='missing price';cells=@{'Monthly Unit Price (EUR)'=''}}
-        @{why='unknown price';cells=@{'Pricing Known'='False'}}
-        @{why='locked';cells=@{'Subscription Status'='LockedOut'}}
-        @{why='suspended';cells=@{CapabilityStatus='Suspended'}}
-        @{why='invalid quantity';cells=@{Total=1}}
-        @{why='mixed verified subscription';cells=@{'Seat Split'='Verified';'Paid Seats'=1;'Trial Seats'=1}}
-        @{why='contradictory split';cells=@{'Seat Split'='Verified';'Paid Seats'=5;'Trial Seats'=1}}
-        @{why='live subscription without renewal date';cells=@{'Subscription Status'='Enabled'}}
-        @{why='tenant';cells=@{AppliesTo='Company'}}
+    It 'reports the correct billing evidence and notice for <why>' -ForEach @(
+        @{why='known trial';expectedKind='Information';cells=@{'Is Trial'='True'}}
+        @{why='free product';expectedKind='Information';cells=@{'Monthly Unit Price (EUR)'='0'}}
+        @{why='missing price';expectedKind='Information';cells=@{'Monthly Unit Price (EUR)'=''}}
+        @{why='unknown price';expectedKind='Information';cells=@{'Pricing Known'='False'}}
+        @{why='locked';expectedKind='Information';cells=@{'Subscription Status'='LockedOut'}}
+        @{why='suspended';expectedKind='Information';cells=@{CapabilityStatus='Suspended'}}
+        @{why='invalid quantity';expectedKind='Information';cells=@{Total=1}}
+        @{why='mixed verified subscription';expectedKind='Information';cells=@{'Seat Split'='Verified';'Paid Seats'=1;'Trial Seats'=1}}
+        @{why='contradictory split';expectedKind='Information';cells=@{'Seat Split'='Verified';'Paid Seats'=5;'Trial Seats'=1}}
+        @{why='live subscription without renewal date';expectedKind='Paid';cells=@{'Subscription Status'='Enabled'}}
+        @{why='tenant';expectedKind=$null;cells=@{AppliesTo='Company'}}
     ) {
         $observations=@(Get-LoaBillingEvidence @((New-SampleInventory $cells)) @{} Reassess)
+        if (!$expectedKind) {
+            $observations.Count | Should -Be 0
+            return
+        }
+        $observations.Count | Should -Be 1
+        $observations[0].Kind | Should -BeExactly $expectedKind
+        $observations[0].Notice | Should -BeExactly ''
         $observations | ConvertTo-Json | Should -Not -Match 'Indicative|Upper|Monthly|€|up to'
     }
     It 'rejects a repeated inventory product' {

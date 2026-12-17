@@ -575,20 +575,32 @@ function Set-LoaCustomerView {
             $lines+=[math]::Max(1.0,[math]::Ceiling($line.Length / 45.0))
         }
         $Sheet.Row($r).Height=[math]::Min(409.5d,18d*$lines)
-        if (!$detail.Value -or ($detail.Text.Length -le 28 -and $detail.Text -notmatch '[\r\n]')) { continue }
+        # Keep the summary in the cell. When the row cannot grow any further,
+        # link the full text to readable lines as well, separately from details.
         $upn=$Sheet.Cells[$r,$headers['User Principal Name']].Text
-        if (!$Overflow.Index.ContainsKey($upn)) {
-            $Overflow.Index[$upn]=$Overflow.Rows.Count+2
-            foreach ($line in ($detail.Text -split "`n")) {
-                foreach ($chunk in [regex]::Matches($line,'.{1,100}(?:\s|$)|.{1,100}')) {
-                    $Overflow.Rows.Add(@($upn,'Supporting Findings',$chunk.Value))
+        foreach ($cell in $summary,$detail) {
+            $isSummary=$cell.Start.Column -eq $sumCol
+            if ($isSummary) {
+                if (18d*$lines -le 409.5d) { continue }
+                $section='Assessment'
+            } else {
+                if (!$cell.Value -or ($cell.Text.Length -le 28 -and $cell.Text -notmatch '[\r\n]')) { continue }
+                $section='Supporting Findings'
+            }
+            $key="$section|$upn"
+            if (!$Overflow.Index.ContainsKey($key)) {
+                $Overflow.Index[$key]=$Overflow.Rows.Count+2
+                foreach ($line in ($cell.Text -split '\r?\n')) {
+                    foreach ($chunk in [regex]::Matches($line,'.{1,100}(?:\s|$)|.{1,100}')) {
+                        $Overflow.Rows.Add(@($upn,$section,$chunk.Value))
+                    }
                 }
             }
+            $first=$Overflow.Index[$key]
+            if (!$isSummary) { $cell.Value='View supporting findings ↗' }
+            $cell.Hyperlink=[OfficeOpenXml.ExcelHyperLink]::new("'Full Findings'!A$first",$cell.Value)
+            $cell.Style.Font.UnderLine=$true
         }
-        $first=$Overflow.Index[$upn]
-        $detail.Value='View supporting findings ↗'
-        $detail.Hyperlink=[OfficeOpenXml.ExcelHyperLink]::new("'Full Findings'!A$first",$detail.Value)
-        $detail.Style.Font.UnderLine=$true
     }
 }
 

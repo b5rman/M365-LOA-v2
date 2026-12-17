@@ -4,6 +4,79 @@ BeforeAll {
     . "$PSScriptRoot/AssessmentPresentationFixtures.ps1"
     $examples = Get-Content "$PSScriptRoot/fixtures/AssessmentExamples.json" -Raw | ConvertFrom-Json -AsHashtable
 }
+Describe 'Evidence from real scenario evaluations' {
+    BeforeAll {
+        Import-Module "$PSScriptRoot/../modules/Helpers.psm1" -DisableNameChecking
+        $catalog=Initialize-SkuData -ScriptRoot "$PSScriptRoot/.."
+        function Get-ScenarioPresentation($id,$fields,[switch]$WithoutExchange) {
+            $tenant=@{
+                SkuData=$catalog; AvailableData=[string[]]@('SignInData','ActivityData','ActivationsData','M365AppUsageData','CopilotData','TeamsDeviceData')
+                ManagedDevicesLoaded=$true; BusinessFamilyProvisioned=0
+                ReportPeriod='D90'; UserDisabledPlansMap=@{}; Lookups=@{Activations=@{}}
+                ComplianceData=@{Loaded=$true;DlpPoliciesLoaded=$true;DlpReadState='Complete';DlpPolicies=@();DlpPolicyCount=0;DlpUserScope=@{};DlpSenderGroups=@{}}
+            }
+            if ($WithoutExchange) { $tenant.ExoConnected=$false }
+            $ctx=[UserContext]@{UPN='fixture';IsLicensed=$true;IsAccountEnabled=$true;SkuList=@('SPE_E3');AnnualCost=400
+                MailboxSizeMB=500;CaPolicies='';MdoPolicyCoverage='';HasAnyActivity=$true;UsesWeb=$true;TeamsUsesWeb=$true
+                M365App=[pscustomobject]@{};ActiveUser=[pscustomobject]@{}}
+            $ctx.EffectiveSkuSet=[Collections.Generic.HashSet[string]]::new()
+            foreach ($key in $fields.Keys) { $ctx.$key=$fields[$key] }
+            $definition=& (Get-ChildItem "$PSScriptRoot/../scenarios/$id-*.ps1")[0].FullName
+            $rec=@(& $definition.Evaluate $ctx @{} $tenant)[0]
+            $rec | Should -Not -BeNullOrEmpty
+            if (!$rec.Tag) { $rec.Tag=$definition.Tag }
+            $row=[pscustomobject]@{Assessment=$rec.Text;'All Tags'=$rec.Tag;'Estimated Annual Savings (EUR)'=$rec.Savings;'Estimated Compliance Cost (EUR)'=0}
+            New-LoaAssessmentPresentation -Context $ctx -Row $row -Recommendations @($rec) -ReportPeriod D90
+        }
+    }
+    It 'keeps the hold uncertainty emitted by scenario <id> when Exchange was unread' -ForEach @(
+        @{id='010';fields=@{IsAccountEnabled=$false}}
+        @{id='025';fields=@{IsSharedMailbox=$true}}
+        @{id='050';fields=@{HasAnyActivity=$false;UsesWeb=$false;TeamsUsesWeb=$false;M365App=$null}}
+        @{id='080';fields=@{HasArchiveMailbox=$true;ArchiveSizeMB=250}}
+        @{id='081';fields=@{SkuList=@('STANDARDPACK');EmailTotal=25;EmailReceive=25}}
+        @{id='120';fields=@{SkuList=@('EXCHANGEENTERPRISE');Mailbox=[pscustomobject]@{};Email=[pscustomobject]@{};EmailTotal=25;MailboxHasArchive='False'}}
+        @{id='125';fields=@{IsGuest=$true;IsB2BInvitedGuest=$true;MailboxType='UserMailbox';EmailTotal=25;HasAnyActivity=$false}}
+        @{id='130';fields=@{EmailApp=[pscustomobject]@{'IMAP4 App'='True'};EmailClientsStr='IMAP4';EmailTotal=25;EmailReceive=25}}
+        @{id='160';fields=@{SkuList=@('EXCHANGESTANDARD');IsRoomOrEquipment=$true;SignInDataLoaded=$true;AccountCreatedDate='2025-01-01'}}
+        @{id='190';fields=@{SkuList=@('ENTERPRISEPACK');EmailTotal=25;MailboxHasArchive='False'}}
+        @{id='210';fields=@{SkuList=@('EXCHANGEARCHIVE_ADDON','EXCHANGESTANDARD');HasExchangeEntitlement=$true;ArchiveStatus='None';MailboxHasArchive='False';MissingDataSources=@()}}
+        @{id='255';fields=@{}}
+        @{id='256';fields=@{EmailTotal=25;UsesWeb=$false;TeamsUsesWeb=$false}}
+        @{id='260';fields=@{SkuList=@('SPB')}}
+        @{id='265';fields=@{SkuList=@('SPE_F1');MailboxSizeMB=0}}
+        @{id='275';fields=@{SkuList=@('EXCHANGESTANDARD');HasAnyActivity=$false}}
+    ) {
+        $result=Get-ScenarioPresentation $id $fields -WithoutExchange
+        $result.Details | Should -Match 'hold'
+        $result.Summary | Should -Match 'hold.*retention.*could not be verified'
+        if ($id -in '120','125','190','255','256','260','275') {
+            $result.Summary | Should -Match 'archive status could not be verified'
+            $result.Summary | Should -Not -Match 'No active archive'
+        }
+        $result.Summary | Should -Not -MatchExactly '\. (?:an Exchange Online plan|the proposed plan) '
+    }
+    It 'keeps the 020 archive disclosure even when the usage report shows no archive on <_>' -ForEach 'SPE_E3','SPE_E5' {
+        $result=Get-ScenarioPresentation '020' @{IsSharedMailbox=$true;MailboxHasArchive='False';SkuList=@($_)}
+        if ($_ -eq 'SPE_E5') { $result.Summary | Should -Match 'Defer.*phone service' }
+        $result.Details | Should -Match 'archive status could not be verified'
+        $result.Summary | Should -Match 'archive status could not be verified'
+        $result.Summary | Should -Not -Match 'No active archive'
+    }
+    It 'keeps a measured negative distinct from the 020 archive warning' {
+        $result=Get-ScenarioPresentation '020' @{IsSharedMailbox=$true;ArchiveStatus='None';MailboxHasArchive='False'}
+        $result.Summary | Should -Match 'No active archive'
+        $result.Summary | Should -Not -Match 'archive status could not be verified'
+    }
+    It 'keeps the 010 archive size gap and any missing entitlement evidence for a shared mailbox (<_>)' -ForEach @($true,$false) {
+        $shared=$_
+        $result=Get-ScenarioPresentation '010' @{IsAccountEnabled=$false;HasArchiveMailbox=$true;ArchiveStatus='Active';IsSharedMailbox=$shared;SkuList=@('UNKNOWN')}
+        $result.Details | Should -Match 'used size was not measured'
+        $result.Summary | Should -Match 'archive size was not measured'
+        if ($shared) { $result.Summary | Should -Match 'archive coverage could not be verified' }
+    }
+}
+
 Describe 'Assessment text contract' {
     It 'keeps deferrals, coverage conditions and report gaps beside the estimate even in a long summary' {
         $summary=('Several independent findings apply to this account. ' * 10) +
@@ -62,6 +135,27 @@ Describe 'Assessment text contract' {
         $summary | Should -Match "$route.*€$amount\.00"
         $summary | Should -Match 'account.*€265\.20'
         $summary | Should -Not -Match 'alternative could save €265'
+    }
+    It 'omits a <reason> phone alternative and preserves the booked account amount' -ForEach @(
+        @{reason='deferred';warn=$true;booked=50}
+        @{reason='deferred within the account total';warn=$true;booked=150}
+        @{reason='larger than the account total';warn=$false;booked=50}
+    ) {
+        $p=New-WordingExample @{Tags=@('TEAMS_PHONE_RIGHTSIZE','INACTIVE_ADDON');Context=@{};Savings=$booked
+            Facts=@{TEAMS_PHONE_RIGHTSIZE=@{Swap=120;Consolidation=100;SwapPreferred=$true;PhoneBlocked=$warn}
+                    INACTIVE_ADDON=@{Savings=$booked}}}
+        $summary=(New-LoaAssessmentPresentation @p).Summary
+        if ($warn) { $summary | Should -Match 'Defer.*phone service' }
+        $summary | Should -Not -Match 'selected option alone|€120'
+        $summary | Should -Match "account is €$booked\.00"
+    }
+    It 'keeps the active Copilot apps when there is also a meeting overlap and another finding' {
+        $p=New-WordingExample @{Tags=@('COPILOT_ACTIVE','AI_OVERLAP_REVIEW','DUPLICATE');Context=@{CopilotActiveApps='Word, Teams'};Facts=@{}}
+        (New-LoaAssessmentPresentation @p).Summary | Should -Match 'Copilot activity was recorded in Word, Teams'
+    }
+    It 'retains desktop access evidence even with no unchecked policies beside <_>' -ForEach 'E3_TO_E1','BIZ_DOWNGRADE','EXO_ONLY_DOWNGRADE' {
+        $p=New-WordingExample @{Tags=@($_,'NEVER_ACTIVATED');Context=@{CpcUsageHours=8};Facts=@{}}
+        (New-LoaAssessmentPresentation @p).Summary | Should -Match 'active Cloud PC may require desktop apps'
     }
     It 'keeps unchecked policy evidence when never activated accompanies <_>' -ForEach 'E3_TO_E1','BIZ_DOWNGRADE','EXO_ONLY_DOWNGRADE' {
         $p=New-WordingExample @{Tags=@($_,'NEVER_ACTIVATED');Context=@{};Facts=@{NEVER_ACTIVATED=@{Unchecked=@('Conditional Access policies')}}}
