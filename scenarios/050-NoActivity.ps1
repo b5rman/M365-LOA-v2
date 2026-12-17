@@ -118,6 +118,11 @@
         # KEEP IN LOCKSTEP WITH 170:228 -- that branch's activity conjunct is written as this
         # gate's literal complement and the disjointness is test-pinned in both directions.
         $hasMailReads050 = [int]$ctx.EmailRead -gt 0
+        # Audit finding 28: a meeting created or interacted with in the email report is use of the mailbox no counter above holds, so it
+        # follows the mail-read exit here, in the gate and in the passive-sync test. Only a positive count counts (Get-LoaCalendarUseReading):
+        # a measured zero, a blank or invalid cell and a missing column leave the account as it was.
+        # KEEP IN LOCKSTEP WITH 170, which carries the same term in its activity conjunct and in its sync-only wording predicate.
+        $hasCalendarUse050 = (Get-LoaCalendarUseReading -Ctx $ctx).Used
 
         # Audit-log PR 2 (spec 6.2): a person the Purview audit log shows at work -- a Power Apps launch, a flow or an agent authored, an agent
         # or Copilot interaction (agent authoring included: someone who builds agents without conversing with them is at work) -- is not an idle
@@ -198,7 +203,7 @@
         $phone050 = Get-LoaTeamsPhoneGate -Ctx $ctx -Tenant $tenant -PriorResults $priorResults -RemovedSkus @($ctx.SkuList)
 
         # Check for any workload activity
-        if ($ctx.HasAnyActivity -or $hasHumanTeams050 -or $hasMailReads050 -or $hasAuditHumanUse050) {
+        if ($ctx.HasAnyActivity -or $hasHumanTeams050 -or $hasMailReads050 -or $hasCalendarUse050 -or $hasAuditHumanUse050) {
             # -- Passive OneDrive Sync detection ("Ghost in the Machine") --
             # Sync client on abandoned device syncs in background - user looks "active" but isn't
             # BF-048: the human-Teams exclusion is load-bearing HERE too, not only on the gate
@@ -219,7 +224,7 @@
             $spReading050 = Get-LoaSharePointCountReading -Ctx $ctx
             $isPassiveSyncOnly = ($ctx.ODSynced -gt 0 -and $ctx.ODViewed -eq 0 -and $ctx.ODShared -eq 0 -and
                 $ctx.EmailTotal -eq 0 -and $ctx.TeamsTotal -eq 0 -and $ctx.SPTotal -le 0 -and $spReading050 -ne 'Used' -and
-                -not $hasHumanTeams050 -and -not $hasMailReads050 -and -not $hasAuditHumanUse050 -and
+                -not $hasHumanTeams050 -and -not $hasMailReads050 -and -not $hasCalendarUse050 -and -not $hasAuditHumanUse050 -and
                 -not $ctx.UsesDesktop -and -not $ctx.UsesWeb -and -not $ctx.UsesMobile)
             # Audit finding 32 (owner, 2026-12-15): somebody who calls has not abandoned the device. The recorded call decides, not
             # the gate's state: a standalone voice license with calls reads Held.
