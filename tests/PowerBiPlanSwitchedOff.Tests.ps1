@@ -1129,6 +1129,11 @@ Describe 'Audit finding 34 -- 177 selects the Power BI remedy and its price from
             $own = Invoke-F34 -Skus @('SPE_E3', 'POWER_BI_PRO') -Rows @((New-F34Row)) -Workspaces $script:fuPpuMap
             $stays = @(& $script:fuDef.Evaluate $own.Seat.Ctx @{ BACKGROUND_SYNC = @($prior) } $own.Seat.Tenant | Where-Object { $null -ne $_ })
             [decimal]$stays[0].ComplianceCost | Should -Be $script:f34AddonAnnual
+            # Two Pro-bearing suites: the move replaces one of them and the other still supplies the base.
+            $pair = Invoke-F34 -Skus @('SPE_E5', 'ENTERPRISEPREMIUM') -Rows @((New-F34Row)) -Workspaces $script:fuPpuMap
+            $held = @(& $script:fuDef.Evaluate $pair.Seat.Ctx @{ BACKGROUND_SYNC = @($prior) } $pair.Seat.Tenant | Where-Object { $null -ne $_ })
+            [decimal]$held[0].ComplianceCost | Should -Be $script:f34AddonAnnual
+            $held[0].Text | Should -Not -Match 'Another recommendation'
         }
 
         It '176 keeps its card where 177 cannot answer: <Name>' -ForEach @(

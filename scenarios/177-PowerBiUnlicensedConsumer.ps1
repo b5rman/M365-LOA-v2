@@ -319,7 +319,8 @@
         # the cost stays), but the suite it moves the seat to carries no Power BI Pro, so a base that
         # only a suite supplies is not one the remedy may build on: the add-on alone would grant
         # nothing after that move. The remedy is then priced as for an account with no base. A
-        # standalone Power BI Pro is not part of a suite move and stays a base.
+        # standalone Power BI Pro is not part of a suite move and stays a base. So does a second
+        # Pro-bearing suite: 050 replaces one suite and leaves every other held licence in place.
         $suiteMoveBooked177 = $false
         foreach ($moveTag177 in 'NO_ACTIVITY', 'BACKGROUND_SYNC') {
             if ($null -eq $priorResults -or -not $priorResults.ContainsKey($moveTag177)) { continue }
@@ -331,7 +332,7 @@
                 if ((Test-SkuGrantsPowerBiPro -Sku $moveTarget177 -SkuData $skuData177 -SkuList @($moveTarget177)) -ne 'Yes') { $suiteMoveBooked177 = $true }
             }
         }
-        $liveBaseLeaving177 = $liveBase177 -and $suiteMoveBooked177 -and -not $liveDirectPro177 -and -not $removalClaimed177
+        $liveBaseLeaving177 = $liveBase177 -and $suiteMoveBooked177 -and -not $liveDirectPro177 -and ($yesSuites177.Count -eq 1) -and -not $removalClaimed177
         $liveOwned177 = $liveBase177 -and -not $removalClaimed177 -and -not $liveBaseLeaving177
         # An account that will hold no licence (B1 and BF-070 below) books nothing whatever
         # the remedy, so there is no price to compare and the card keeps naming the single
