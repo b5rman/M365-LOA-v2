@@ -10300,30 +10300,86 @@ function Get-LoaMailCountReading {
     #>
     param([AllowNull()] $Ctx)
     $reading = @{}
-    $rowAbsent = Test-ActivityReportRowAbsent -Ctx $Ctx -Source Email
-    foreach ($name in 'Send', 'Receive', 'Read') {
-        $column = "$name Count"
-        $state = 'RowAbsent'
-        $value = $null
-        if (-not $rowAbsent) {
-            $row = $Ctx.Email
-            if ($row -is [System.Collections.IDictionary]) {
-                $present = $row.Contains($column)
-                $cell = $row[$column]
-            } else {
-                $property = $row.PSObject.Properties[$column]
-                $present = $null -ne $property
-                $cell = if ($present) { $property.Value } else { $null }
-            }
-            $value = ConvertTo-LoaWholeNumber $cell
-            $state = if (-not $present) { 'ColumnAbsent' } elseif ($null -eq $value) { 'ValueUnread' } else { 'Measured' }
-        }
-        $reading[$name] = @{ State = $state; Value = $value }
-    }
+    foreach ($name in 'Send', 'Receive', 'Read') { $reading[$name] = Get-LoaEmailReportCell -Ctx $Ctx -Column "$name Count" }
     # $null -eq 0 is $false, so an unread count is never a zero here.
     $reading['InteractionClear'] = $reading.Send.Value -eq 0 -and $reading.Read.Value -eq 0
     $reading['AllZero'] = $reading.InteractionClear -and $reading.Receive.Value -eq 0
     return $reading
+}
+
+function Get-LoaEmailReportCell {
+    <#
+    .SYNOPSIS
+        One count cell of an account's email report row as @{ State; Value }, read from the raw cell (audit findings 29 and 28).
+    .DESCRIPTION
+        State is Measured (Value is the count, [long], 0 or more), RowAbsent (no row for the account), ColumnAbsent (the row has
+        no such column) or ValueUnread (the cell is blank or not a nonnegative whole number, ConvertTo-LoaWholeNumber). Value is
+        $null in every state but Measured. The raw cell is read, never the context's processed counter: that one reads a missing
+        row, a missing column and a blank cell as 0.
+    #>
+    param([AllowNull()] $Ctx, [Parameter(Mandatory)] [string]$Column)
+    if (Test-ActivityReportRowAbsent -Ctx $Ctx -Source Email) { return @{ State = 'RowAbsent'; Value = $null } }
+    $row = $Ctx.Email
+    if ($row -is [System.Collections.IDictionary]) {
+        $present = $row.Contains($Column)
+        $cell = $row[$Column]
+    } else {
+        $property = $row.PSObject.Properties[$Column]
+        $present = $null -ne $property
+        $cell = if ($present) { $property.Value } else { $null }
+    }
+    $value = ConvertTo-LoaWholeNumber $cell
+    $state = if (-not $present) { 'ColumnAbsent' } elseif ($null -eq $value) { 'ValueUnread' } else { 'Measured' }
+    return @{ State = $state; Value = $value }
+}
+
+function Get-LoaCalendarUseReading {
+    <#
+    .SYNOPSIS
+        What one account's email report row says about calendar use: meetings created and meetings interacted with (audit finding 28).
+    .DESCRIPTION
+        The Graph email report row carries 'Meeting Created Count' and 'Meeting Interacted Count' beside send, receive and read.
+        UserContext keeps none of the two, so a person who lives in a calendar and sends and reads no mail read as "no Exchange
+        activity". A decision that rests on that asks here. The same meeting may sit in both counts, so they are never added.
+
+        Created and Interacted are each @{ State; Value } as Get-LoaEmailReportCell reads them. State names the account:
+          Used          either count reads above 0, whatever the other cell holds. The only state that changes a card that
+                        books nothing when the calendar is quiet (030, 040, 050, 135).
+          ValueUnread   no count above 0, and a present column holds a blank or invalid cell. Wins over a missing column.
+          RowAbsent     no row for the account (Test-ActivityReportRowAbsent): there is nothing to read.
+          ColumnAbsent  no count above 0, every cell present reads 0, and a column is not in the report.
+          Measured      both counts are there and read 0.
+        Used is a positive; no other state is evidence of use.
+    .PARAMETER Ctx
+        The [UserContext] (untyped, as Get-LoaMailCountReading). The row may be an object or a dictionary; $null is an absent row.
+    #>
+    param([AllowNull()] $Ctx)
+    $created = Get-LoaEmailReportCell -Ctx $Ctx -Column 'Meeting Created Count'
+    $interacted = Get-LoaEmailReportCell -Ctx $Ctx -Column 'Meeting Interacted Count'
+    $cells = @($created, $interacted)
+    # $null -gt 0 is $false, so an unread count is never a positive.
+    $state = if (@($cells | Where-Object { $_.Value -gt 0 }).Count -gt 0) { 'Used' }
+             elseif (@($cells | Where-Object { $_.State -eq 'ValueUnread' }).Count -gt 0) { 'ValueUnread' }
+             elseif ($created.State -eq 'RowAbsent') { 'RowAbsent' }
+             elseif (@($cells | Where-Object { $_.State -eq 'ColumnAbsent' }).Count -gt 0) { 'ColumnAbsent' }
+             else { 'Measured' }
+    return @{ Created = $created; Interacted = $interacted; State = $state; Used = ($state -eq 'Used') }
+}
+
+function Get-LoaCalendarUsePhrase {
+    <#
+    .SYNOPSIS
+        The calendar counts a card names, from a Get-LoaCalendarUseReading: "9 meetings created and 35 meeting interactions".
+    .DESCRIPTION
+        Names each count that was measured (a measured 0 included) and leaves out one that was not read: an unavailable count has no
+        label and no zero. Empty when neither was measured. The wording says what the report recorded, not who did it.
+    #>
+    param([Parameter(Mandatory)] $Reading)
+    $parts = @(
+        if ($Reading.Created.State -eq 'Measured') { Get-LoaCountPhrase -Count $Reading.Created.Value -Singular 'meeting created' -Plural 'meetings created' }
+        if ($Reading.Interacted.State -eq 'Measured') { Get-LoaCountPhrase -Count $Reading.Interacted.Value -Singular 'meeting interaction' -Plural 'meeting interactions' }
+    )
+    return ($parts -join ' and ')
 }
 
 function Test-SkuIsArchiveAddOn {
@@ -14107,6 +14163,8 @@ Export-ModuleMember -Function @(
     'Test-ActivityReportRowAbsent',
     'Get-LoaSharePointCountReading',
     'Get-LoaMailCountReading',
+    'Get-LoaCalendarUseReading',
+    'Get-LoaCalendarUsePhrase',
     'Test-SkuIsArchiveAddOn',
     'Get-RetainedArchiveEntitlement',
     'Get-SwitchedOffArchiveLicenses',

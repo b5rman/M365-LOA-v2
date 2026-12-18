@@ -272,6 +272,17 @@
         # counters above read a missing count as 0. 135 holds its conversion on a missing send or read count, which releases this card.
         if ($ctx.ForwardingTarget -and -not (Get-LoaMailCountReading -Ctx $ctx).AllZero) { return $null }
 
+        # Audit finding 28: the email report also counts meetings created and meetings interacted with, which EmailTotal and EmailRead
+        # do not hold, so a mailbox used through its calendar alone reads as unused above. A positive count is use. A count that is
+        # blank or invalid on a column this report holds leaves this seat's use unread, so the claim is withheld for it. A column
+        # the report lacks (it lacks it for every account) keeps the booking above and says so on every arm of the removal card below:
+        # the arms that book nothing (an archive that holds the license, a held Exchange DLP right) print the same unused-mailbox text
+        # and a conditional figure, so they carry the sentence too. The frontline-held card above returns before this reading; it
+        # proposes no removal and makes no unused-mailbox claim to qualify.
+        $calendar275 = Get-LoaCalendarUseReading -Ctx $ctx
+        if ($calendar275.State -in 'Used', 'ValueUnread') { return $null }
+        $calendarNote275 = if ($calendar275.State -eq 'ColumnAbsent') { " Calendar use of this mailbox could not be checked: the email activity report lacks a meeting count column." } else { "" }
+
         $dlpGate275 = if ($userExo -eq 'EXCHANGEENTERPRISE') {
             Get-LoaExchangeDlpGate -Ctx $ctx -Tenant $tenant -PriorResults $priorResults -RemovedSkus @($userExo)
         } else { @{ Blocked = $false; Note = '' } }
@@ -293,7 +304,7 @@
         # test the SKU rather than the bare EXO_SHELFWARE tag. Stamped on the single rec exit
         # -- only a positive final saving carries the claim; retention and price-guarded zero
         # variants leave the SKU available to downstream scenarios.
-        $rec.Text = "Standalone $exoName$exoPriceParen with zero email activity (no sends, receives, or reads) in the last $rpDays days. As this is a standalone email license with no other workloads, the license may no longer be needed. $considerSentence Removing the license outright starts Microsoft's 30-day grace period, after which the mailbox content is permanently deleted and cannot be recovered.$policyWarning$otherSkuNote$priceGuardNote$exoUnverifiedNote$archiveNote$($dlpGate275.Note)$savingsLine"
+        $rec.Text = "Standalone $exoName$exoPriceParen with zero email activity (no sends, receives, or reads) in the last $rpDays days. As this is a standalone email license with no other workloads, the license may no longer be needed. $considerSentence Removing the license outright starts Microsoft's 30-day grace period, after which the mailbox content is permanently deleted and cannot be recovered.$policyWarning$otherSkuNote$priceGuardNote$exoUnverifiedNote$calendarNote275$archiveNote$($dlpGate275.Note)$savingsLine"
         $rec.Savings = if ($archiveRetentionRequired -or $dlpGate275.Blocked) { 0 } else { $exoAnnual }
         if ($rec.Savings -gt 0) { $rec.Metadata.FlaggedSkus = [string[]]@($userExo) }
         if ($dlpGate275.Blocked) { $rec.Metadata['RemediationIneligible'] = $true }
