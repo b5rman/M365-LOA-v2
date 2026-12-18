@@ -825,9 +825,9 @@ Describe 'Audit finding 34 -- 177 selects the Power BI remedy and its price from
         }
 
         It 'mixed: CONFIRMED ordinary content beside UNCERTAIN Premium Per User content prices the ordinary remedy only (<Suite>, <Name>)' -ForEach @(
-            @{ Suite = 'SPE_E5'; Name = 'null'; Value = $null; Owed = 0.00; Remedy = 'Consider turning that service plan back on for this account, or removing its access to that content.' }
-            @{ Suite = 'SPE_E5'; Name = 'malformed'; Value = 'n/a'; Owed = 0.00; Remedy = 'Consider turning that service plan back on for this account, or removing its access to that content.' }
-            @{ Suite = 'SPE_E3'; Name = 'blank'; Value = ''; Owed = 145.20; Remedy = 'Consider assigning a Power BI Pro license to this account.' }
+            @{ Suite = 'SPE_E5'; Name = 'null'; Value = $null; Owed = 0.00d; Remedy = 'Consider turning that service plan back on for this account, or removing its access to that content.' }
+            @{ Suite = 'SPE_E5'; Name = 'malformed'; Value = 'n/a'; Owed = 0.00d; Remedy = 'Consider turning that service plan back on for this account, or removing its access to that content.' }
+            @{ Suite = 'SPE_E3'; Name = 'blank'; Value = ''; Owed = 145.20d; Remedy = 'Consider assigning a Power BI Pro license to this account.' }
         ) {
             $off = if ($Suite -eq 'SPE_E5') { $script:f34E5Off } else { @{} }
             $rows = @((New-F34Row -WorkspaceId $script:f34Ws2 -IsSuccess $true), (New-F34Row -WorkspaceId $script:f34Ws -IsSuccess $Value))
