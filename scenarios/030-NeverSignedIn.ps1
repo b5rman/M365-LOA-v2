@@ -191,6 +191,9 @@
         # They name the counts and ask for the delegates to be confirmed first. $calLead030 splices before a sentence: it ends in a space.
         $calAdvice030 = Get-LoaCalendarConversionAdvice -Reading $calendar030
         $calLead030 = if ($calAdvice030) { "$calAdvice030 " } else { '' }
+        # Beside the calendar sentence the Defender-scoped card opens its two paths with a colon, so the opener and Path A are one bullet
+        # and the card stays within seven. Without calendar use the text is what it was.
+        $pathsLead030 = if ($calAdvice030) { 'Two paths worth considering: Path A: ' } else { 'Two paths worth considering. Path A: ' }
 
         # A2 (PR-B): the watch is a NARRATIVE -- "provisioned, not touched yet, give it time"
         # -- and measured workload activity falsifies it outright. On the 20260825 reference
@@ -897,7 +900,7 @@
                     # removes the licence and any Teams client with it.
                     # The Dynamics 365 sentence follows Path B: the two paths are ONE unit with two inline figures and no labelled
                     # money sentence, so the clause qualifies both and comes before the caveat and the OneDrive callout.
-                    $rec.Text = "Distribution-shape mailbox -- 0 sent / $([int]$ctx.EmailReceive) received in ${rpd}d, $mbDisplay retained, and no interactive sign-in on record -- currently in MDO policy scope. ${mailFlowRecency030}${calLead030}Two paths worth considering. Path A: converting to a shared mailbox while keeping a standalone Defender for O365 P1 add-on ($([char]0x20AC)$($mdoP1Annual.ToString('N2', [cultureinfo]::InvariantCulture))/yr) so the MDO policy remains enforceable -- $pathANet. Path B: excluding this mailbox from MDO policy scope and removing the license -- $pathBNet.$unassessedClause030$teamsClientCaveat030$odConversionNote030"
+                    $rec.Text = "Distribution-shape mailbox -- 0 sent / $([int]$ctx.EmailReceive) received in ${rpd}d, $mbDisplay retained, and no interactive sign-in on record -- currently in MDO policy scope. ${mailFlowRecency030}${calLead030}${pathsLead030}converting to a shared mailbox while keeping a standalone Defender for O365 P1 add-on ($([char]0x20AC)$($mdoP1Annual.ToString('N2', [cultureinfo]::InvariantCulture))/yr) so the MDO policy remains enforceable -- $pathANet. Path B: excluding this mailbox from MDO policy scope and removing the license -- $pathBNet.$unassessedClause030$teamsClientCaveat030$odConversionNote030"
                     $rec.Savings    = $netSavings
                     if ($tenant -and $tenant['IncludeAssessmentText']) { $rec.Metadata.Presentation = @{ Alternative=$ctx.AnnualCost } }
                     $rec.Confidence = 'High'
@@ -976,10 +979,12 @@
                 $rcvProfile030 = " The receive-only profile (0 sent, $([int]$ctx.EmailReceive) received, no other workload activity) matches a mailbox used only to receive mail. ${mailFlowRecency030}"
                 # Audit finding 28: "no other workload activity" is false beside a measured calendar use, so the profile says what the mail did and no more.
                 if ($calendar030.Used) { $rcvProfile030 = " The mail profile is receive-only (0 sent, $([int]$ctx.EmailReceive) received). ${mailFlowRecency030}" }
+                # A card held for Exchange DLP or the telephone service proposes no conversion now, so its suggestion asks for no delegates.
+                $calLeadSec030 = if ($dlpGate030.Blocked) { '' } else { $calLead030 }
                 if ($onboardingBand030) {
                     $sharedMbxNote = $rcvProfile030.TrimEnd() + $teamsClientCaveat030
                 } else {
-                $sharedMbxNote = "${rcvProfile030}${calLead030}Consider whether conversion to a shared mailbox (free under 50 GB, primary SMTP and aliases preserved) would keep the mail flowing and free the license (approximately $([char]0x20AC)$($ctx.AnnualCost.ToString('N2', [cultureinfo]::InvariantCulture))/yr).$teamsClientCaveat030"
+                $sharedMbxNote = "${rcvProfile030}${calLeadSec030}Consider whether conversion to a shared mailbox (free under 50 GB, primary SMTP and aliases preserved) would keep the mail flowing and free the license (approximately $([char]0x20AC)$($ctx.AnnualCost.ToString('N2', [cultureinfo]::InvariantCulture))/yr).$teamsClientCaveat030"
                 if ($ctx.MdoCoverageNonBuiltIn -and $mdoP1Annual -gt 0) {
                     $rawNet = [math]::Round($ctx.AnnualCost - $mdoP1Annual, 2)
                     $netProse = if ($rawNet -lt [decimal]0) { [decimal]0 } else { $rawNet }
