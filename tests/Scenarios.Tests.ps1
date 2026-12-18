@@ -10384,6 +10384,27 @@ Describe 'Scenario evaluation -- 255-E3ToE1Downgrade compliance netting' {
         }
     }
 
+    It 'Audit finding 07: beside a kept Entra ID P1, an open role scope is named as such -- not as an uncollected policy list, and not as "no policy scope"' {
+        $seat = {
+            param([string[]]$Missing = @(), [string]$Ca = '')
+            $ctx = New-E3E1Ctx
+            $ctx.SkuList = @('SPE_E3', 'AAD_PREMIUM'); $ctx.CaPolicies = $Ca
+            if ($Missing.Count -gt 0) { $ctx.MissingDataSources = [string[]]$Missing }
+            @(Invoke-Scenarios -Scenarios @($script:scenario255) -Context $ctx -TenantContext $script:tenant | Where-Object { $_.Tag -eq 'E3_TO_E1' })
+        }
+        $plain = & $seat
+        $plain.Count | Should -Be 1
+        $plain[0].Text | Should -Match 'no Conditional Access policy scope' -Because 'control: a measured empty scope is stated'
+        $open = & $seat @('EntraCARoles')
+        $open.Count | Should -Be 1
+        $open[0].Savings | Should -Be $plain[0].Savings
+        $open[0].Text | Should -Match 'scoped to an admin role whose membership was not read completely, so the CA dependency of this account could not be checked\.'
+        $open[0].Text | Should -Not -Match 'could not be collected this run|no Conditional Access policy scope'
+        $confirmed = & $seat @('EntraCARoles') 'Test CA Policy'
+        $confirmed.Count | Should -Be 1
+        $confirmed[0].Text | Should -Not -Match 'could not be collected this run|membership was not read completely|no Conditional Access policy scope'
+    }
+
     It 'Nets Entra ID P1 out of the delta when the user is in CA policy scope (SPE_E3)' {
         $ctxNoCa = New-E3E1Ctx
         $baselineResults = Invoke-Scenarios -Scenarios @($script:scenario255) -Context $ctxNoCa -TenantContext $script:tenant
@@ -23563,6 +23584,26 @@ Describe 'PR4a -- new scenario: EXO-only downgrade (2026-07-05)' {
             $rUnknown[0].Savings | Should -Be $rKnown[0].Savings -Because 'the Entra-fetch class hedges in text and never moves the figure (200/255/260 convention)'
         }
 
+        It 'Audit finding 07: beside a kept Entra ID P1, an open role scope is named as such, and a confirmed scope gets no hedge' {
+            $seat = {
+                param([string[]]$Skus, [string[]]$Missing = @(), [string]$Ca = '')
+                $ctx = New-Bf022Ctx
+                $ctx.SkuList = $Skus; $ctx.CaPolicies = $Ca
+                $ctx.MissingDataSources = [string[]]$Missing
+                Invoke-Bf022 -Ctx $ctx -Tenant (New-TestTenantContext)
+            }
+            $plain = & $seat @('SPE_E3', 'AAD_PREMIUM')
+            $plain.Count | Should -Be 1
+            $open = & $seat @('SPE_E3', 'AAD_PREMIUM') @('EntraCARoles')
+            $open.Count | Should -Be 1
+            $open[0].Savings | Should -Be $plain[0].Savings
+            $open[0].Text | Should -Match 'scoped to an admin role whose membership was not read completely, so the CA dependency of this account could not be checked\.'
+            $open[0].Text | Should -Not -Match 'could not be collected this run'
+            $plain[0].Text | Should -Not -Match 'could not be collected this run|membership was not read completely'
+            (& $seat @('SPE_E3', 'AAD_PREMIUM') @('EntraCARoles') 'Test CA Policy')[0].Text | Should -Not -Match 'could not be collected this run|membership was not read completely'
+            (& $seat @('SPE_E3') @('EntraCARoles')).Count | Should -Be 0 -Because 'the only Entra ID plan would go while the scope is unknown'
+        }
+
         It 'BF-022a: the CA disclosure also reaches the hedged (else) branch, not just the confident one' {
             # The two branch texts are built separately; a note wired into only one of them
             # disappears for exactly the population already flagged as uncertain.
@@ -33961,6 +34002,29 @@ Describe 'Data fix -- 260-BizPremiumSecurityWaste CaDataLoaded gate (BF-038)' {
         $ctx.CaPolicies = ''
         $ctx.MdoCoverageNonBuiltIn = $false
         return $ctx
+    }
+
+    It 'Audit finding 07: beside a kept Entra ID P1, an open role scope is named as such (not "could not be collected", not "no CA scoped")' {
+        $seat = {
+            param([string[]]$Skus, [string[]]$Missing = @())
+            $ctx = New-B2BizPremCtx
+            $ctx.SkuList = $Skus
+            [void]$ctx.EffectiveSkuSet.Add('AAD_PREMIUM')   # the suite's own Entra ID P1 plan is on: that is what the move would take away
+            if ($Missing.Count -gt 0) { $ctx.MissingDataSources = [string[]]$Missing }
+            $tenant = New-TestTenantContext
+            $tenant.ManagedDevicesLoaded = $true
+            @(Invoke-Scenarios -Scenarios @($script:b2s260) -Context $ctx -TenantContext $tenant | Where-Object { $_.Tag -eq 'BIZ_PREMIUM_WASTE' })
+        }
+        $plain = & $seat @('SPB', 'AAD_PREMIUM')
+        $plain.Count | Should -Be 1
+        $plain[0].Text | Should -BeLike '*No Conditional Access policy scoped*' -Because 'control: a measured empty scope is stated'
+        $open = & $seat @('SPB', 'AAD_PREMIUM') @('EntraCARoles')
+        $open.Count | Should -Be 1
+        $open[0].Savings | Should -Be $plain[0].Savings
+        $open[0].Text | Should -Match 'scoped to an admin role whose membership was not read completely, so the CA dependency of this account could not be checked\.'
+        $open[0].Text | Should -Not -Match 'could not be collected this run|No Conditional Access policy scoped'
+        (& $seat @('SPB') @('EntraCARoles')).Count | Should -Be 0 -Because 'the only Entra ID plan would go while the scope is unknown'
+        (& $seat @('SPB')).Count | Should -Be 1
     }
 
     It 'States CA could not be collected (not "no CA scoped") when CaDataLoaded is false' {
@@ -45311,6 +45375,25 @@ Describe 'BF-102 (a) -- unmeasured CA and MDO signals in 050 and 080' {
             $ctx.CaPolicies = ''
             return $ctx
         }
+    }
+
+    It '050 (audit finding 07): on a suite without Entra ID P1 an open role scope keeps the money and is named as such' {
+        $seat = {
+            param([string[]]$Missing = @())
+            $ctx = New-D2E1RightSizeCtx
+            $ctx.SkuList = @('ENTERPRISEPACK')
+            if ($Missing.Count -gt 0) { $ctx.MissingDataSources = [string[]]$Missing }
+            @(Invoke-Scenarios -Scenarios @($script:d2b102aS050) -Context $ctx -TenantContext (New-TestTenantContext) | Where-Object { $_.Tag -eq 'NO_ACTIVITY' })
+        }
+        $plain = & $seat
+        $plain.Count | Should -Be 1
+        $plain[0].Savings | Should -BeGreaterThan 0
+        $open = & $seat @('EntraCARoles')
+        $open.Count | Should -Be 1
+        $open[0].Savings | Should -Be $plain[0].Savings
+        $open[0].Text | Should -Match 'scoped to an admin role whose membership was not read completely, so the CA dependency of this account could not be checked\.'
+        $open[0].Text | Should -Not -Match 'could not be collected this run'
+        $plain[0].Text | Should -Not -Match 'could not be collected this run|membership was not read completely'
     }
 
     It '050: a failed CA collection keeps the money and discloses the gap' {

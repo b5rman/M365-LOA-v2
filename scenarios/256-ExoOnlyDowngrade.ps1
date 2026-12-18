@@ -730,7 +730,7 @@
         # OUTSIDE the $compAddon guard -- the whole point is that the netting did not happen.
         $caLoaded256 = if ($tenant -and $tenant.ContainsKey('CaDataLoaded')) { [bool]$tenant.CaDataLoaded } else { $true }
         # Audit finding 07: a Conditional Access policy names a role whose holders are not all known. Confirmed for no policy, the account may still need the
-        # Entra ID plan this change takes away, so the change is not proposed; beside a confirmed scope or a surviving plan only the wording is hedged.
+        # Entra ID plan this change takes away, so the change is not proposed; beside a surviving plan the card says what is open (Get-LoaCaUncheckedSentence), beside a confirmed scope it nets as always.
         if (Test-LoaCaScopeUnresolved -Ctx $ctx) {
             if (($bundlesEntraP1 -or $bundlesEntraP2) -and [string]::IsNullOrWhiteSpace([string]$ctx.CaPolicies) -and -not $survivesEntra256) { return $null }
         }
