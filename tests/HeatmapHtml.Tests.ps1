@@ -5154,13 +5154,13 @@ foreach ($shape in @(@{ K = 'pro'; Id = 'ws-shared'; W = (New-A8Ws 'Finance Repo
         $parsed[1] | Should -BeLike '*Consider assigning a Power BI Pro license*'
     }
 
-    It 'The Premium Per User card chips its compliance cost too, at the PPU figure' {
+    It 'The Premium Per User card chips its compliance cost too, at the figure of the Premium Per User remedy' {
         $parsed = Get-A8Chip -Text $script:a8Cards.ppu.Text
         $parsed[0] | Should -Not -BeNullOrEmpty -Because "the shipped extractAmount found no amount in: $($script:a8Cards.ppu.Text)"
         $parsed[0] | Should -BeLike 'Estimated compliance cost: *'
         $parsed[0] | Should -BeLike "*$($script:a8Cards.ppu.Cost.ToString('N2', [cultureinfo]::InvariantCulture))*"
         $script:a8Cards.ppu.Cost | Should -BeGreaterThan $script:a8Cards.pro.Cost -Because 'PPU costs more than Pro, or this test is not about two different figures'
-        $parsed[1] | Should -BeLike '*Consider assigning a Premium Per User license*'
+        $parsed[1] | Should -BeLike '*Consider assigning a Power BI Pro license and the Premium Per User add-on*'
     }
 
     It 'MUTATION: the trailing licence parenthetical this PR removed really did kill the chip' {

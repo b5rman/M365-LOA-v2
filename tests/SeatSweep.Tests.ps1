@@ -704,10 +704,10 @@ Describe 'SeatSweep.Grid.psd1 -- the default grid' {
         }
     }
     It 'covers the expanded Exchange review matrix without removing an existing axis' {
-        $script:grid.Shapes.Count | Should -Be 560 -Because '558 before the two IMAP shapes of audit finding 10 (dated IMAP use on the web-only measured mailbox, and the same with a standalone Exchange Online Plan 2 switched off); 552 before the six conversion shapes of audit finding 28 (the never signed in and the dormant mailbox that receives 150 messages, beside a measured-zero calendar and a positive in each column); 533 before the nineteen calendar shapes of audit finding 28 (a measured-zero twin and a positive in each column on seven seats, and a blank cell on the standalone mailbox); 523 before the ten Copilot use shapes of the plan changes (audit finding 31); 515 before the eight Copilot use shapes of audit finding 31; 507 before the eight recorded-call shapes of the remaining telephone routes (audit finding 32); 485 before the 22 forwarding shapes of audit finding 29; 481 before the four telephone shapes of audit finding 32; 474 before the seven mailbox shapes of card 265 (2026-12-14); 465 before the nine removal and conversion DLP shapes of audit finding 37; 457 before the eight DLP twins of the remaining routes (audit finding 37); 453 before the four SharePoint-row shapes of the background-sync seat (audit finding 30); 431 before the twenty-two Exchange data loss prevention shapes of audit finding 37; 418 before the thirteen shapes of audit finding 27 (six email-only and seven web-only seats on the 1 TB boundary and the unmeasured states); 411 before the seven OneDrive storage shapes of audit finding 26; 401 before the ten hold-evidence shapes of audit finding 01 (eDiscovery, exclusion and unresolved markers); 348 before Lane B (24 Intune evidence shapes), Lane D (12 licence-state shapes) and Lane C (10 governance evidence shapes); 394 before the four room shapes and the three guest shapes (two shared-mailbox, one without Exchange) of the room provider rule and the guest netting (2026-11-22)'
+        $script:grid.Shapes.Count | Should -Be 564 -Because '562 before the two IMAP shapes of audit finding 10 (dated IMAP use on the web-only measured mailbox, and the same with a standalone Exchange Online Plan 2 switched off); 558 before the four Power BI viewer shapes of audit finding 34 (a Premium Per User workspace and its ordinary control, each with the Microsoft 365 E5 Power BI Pro plan on and off); 552 before the six conversion shapes of audit finding 28 (the never signed in and the dormant mailbox that receives 150 messages, beside a measured-zero calendar and a positive in each column); 533 before the nineteen calendar shapes of audit finding 28 (a measured-zero twin and a positive in each column on seven seats, and a blank cell on the standalone mailbox); 523 before the ten Copilot use shapes of the plan changes (audit finding 31); 515 before the eight Copilot use shapes of audit finding 31; 507 before the eight recorded-call shapes of the remaining telephone routes (audit finding 32); 485 before the 22 forwarding shapes of audit finding 29; 481 before the four telephone shapes of audit finding 32; 474 before the seven mailbox shapes of card 265 (2026-12-14); 465 before the nine removal and conversion DLP shapes of audit finding 37; 457 before the eight DLP twins of the remaining routes (audit finding 37); 453 before the four SharePoint-row shapes of the background-sync seat (audit finding 30); 431 before the twenty-two Exchange data loss prevention shapes of audit finding 37; 418 before the thirteen shapes of audit finding 27 (six email-only and seven web-only seats on the 1 TB boundary and the unmeasured states); 411 before the seven OneDrive storage shapes of audit finding 26; 401 before the ten hold-evidence shapes of audit finding 01 (eDiscovery, exclusion and unresolved markers); 348 before Lane B (24 Intune evidence shapes), Lane D (12 licence-state shapes) and Lane C (10 governance evidence shapes); 394 before the four room shapes and the three guest shapes (two shared-mailbox, one without Exchange) of the room provider rule and the guest netting (2026-11-22)'
         $script:grid.Stacks.Count | Should -Be 280 -Because '277 before the three stacks of audit finding 10 (Office 365 E1 and Microsoft 365 E3 beside a standalone Exchange Online Plan 1, Office 365 E1 beside a standalone Plan 2); 275 before the call queue and shared phone stacks (audit finding 32, the remaining routes); 268 before the seven telephone stacks of audit finding 32; 266 before the two Exchange Online (Plan 2) stacks beside a licence that keeps the Exchange DLP right (audit finding 37); 265 before the Office 365 E1 + Office 365 F3 stack of audit finding 26; 245 before the two Teams Rooms stacks of 2026-11-21, 247 before the seven Teams Rooms follow-up stacks of 2026-11-22, 254 before the four stacks of the guest Teams Phone netting and the room provider rule, 258 before the two stacks of 085 beside a whole-account shared-mailbox route, 260 before the two stacks of 180 and 250 beside 070''s removal of the E5, 262 before the three stacks of 085''s consolidation beside 105''s Teams Phone swap (2026-11-23)'
         (@($script:grid.Families).Count * @($script:grid.PstnData).Count *
-            $script:grid.Shapes.Count * $script:grid.Stacks.Count) | Should -Be 627200
+            $script:grid.Shapes.Count * $script:grid.Stacks.Count) | Should -Be 631680
         $script:grid.Shapes.ContainsKey('exConfirmedArchiveAbsent') | Should -BeTrue
         @($script:grid.Shapes['exConfirmedArchiveAbsent']) | Should -Contain 'archiveConfirmedAbsent'
         $confirmedAbsent = $script:grid.Traits['archiveConfirmedAbsent']
@@ -1928,9 +1928,11 @@ Describe 'SeatSweep.Grid.psd1 -- a switched-off service plan is stated on a lice
         # exMeasuredWebDisF3Kiosk and exMeasuredArchiveWeb0DisF3Kiosk, the Kiosk plan of an F3 off (twins: exMeasuredWeb, exMeasuredArchiveWeb0).
         # 75 since audit finding 37: exMeasuredWebDlpCoveredDisSpo, the standalone SharePoint plan off beside an enforced Exchange DLP
         # policy (twin: exMeasuredWebDlpCovered). 76 since card 265: nonGuestF1FitNoMbxDisKiosk, an F3 with its mailbox plan off and no mailbox
-        # (twin: nonGuestF1FitNoMbx). 78 since audit finding 10: exWebImapPlan2Off, a standalone Exchange Online Plan 2 off beside dated IMAP use
+        # (twin: nonGuestF1FitNoMbx). 79 since audit finding 34: nonGuestActivePbiViewerPpuDisE5PowerBi and
+        # nonGuestActivePbiViewerSharedDisE5PowerBi, Microsoft 365 E5's Power BI Pro plan off beside a view-only log off qualifying capacity
+        # (twins: nonGuestActivePbiViewerPpu, nonGuestActivePbiViewerShared). 80 since audit finding 10: exWebImapPlan2Off, a standalone Exchange Online Plan 2 off beside dated IMAP use
         # (twin: exWebImap).
-        $withPlanOff.Count | Should -Be 78
+        $withPlanOff.Count | Should -Be 80
         foreach ($s in $withPlanOff) {
             @(@($script:dpGrid.Shapes[$s]) | Where-Object { $_ -in $script:dpTraits }).Count | Should -Be 1 -Because "$s switches one plan off"
             $twin = @(@($script:dpGrid.Shapes[$s]) | Where-Object { $_ -notin $script:dpTraits }) -join ','
@@ -1959,7 +1961,7 @@ Describe 'SeatSweep.Grid.psd1 -- tenant data for the scenarios that read it per 
                             'alCopilotPrompt', 'alCopilotPromptC', 'alCopilotTeams', 'alCopilotTeamsC', 'alCopilotWord', 'alCopilotWordC',
                             'alCopilotPromptPartialC', 'alCopilotUndatedC', 'alMsAgent', 'alMsAgentC', 'alZeroMeasuredCopilot', 'alZeroMeasuredMsAgent')
         @($script:tdGrid.Traits.Keys | Where-Object { $script:tdGrid.Traits[$_].ContainsKey('_Tenant') -or $script:tdGrid.Traits[$_].ContainsKey('_TenantData') } | Sort-Object) |
-            Should -Be @(@('cpcIdle', 'cpcLowUse', 'dlpClear', 'dlpCovered', 'dlpUnread', 'dlpDenied', 'dlpExcluded', 'dlpSimulation', 'exoUnverified', 'pbiLogAuthor', 'pbiLogViewer', 'pbiNoEvents', 'syncStaleSignIn') + $auditLogTraits | Sort-Object)
+            Should -Be @(@('cpcIdle', 'cpcLowUse', 'dlpClear', 'dlpCovered', 'dlpUnread', 'dlpDenied', 'dlpExcluded', 'dlpSimulation', 'exoUnverified', 'pbiLogAuthor', 'pbiLogViewer', 'pbiLogViewerPpu', 'pbiLogViewerShared', 'pbiNoEvents', 'syncStaleSignIn') + $auditLogTraits | Sort-Object)
     }
     It 'gives each Cloud PC trait usage data in the collector''s shape, keyed by the Base UPN, and context fields that agree with it' {
         foreach ($case in @(@{ Trait = 'cpcIdle'; Hours = 0.0 }, @{ Trait = 'cpcLowUse'; Hours = 5.0 })) {
@@ -2010,6 +2012,48 @@ Describe 'SeatSweep.Grid.psd1 -- tenant data for the scenarios that read it per 
         @($row.ViewedDatasetIds).Count | Should -BeGreaterThan 0
         foreach ($ds in @($row.ViewedDatasetIds)) { $t.PbiDatasetMap[$ds] | Should -BeIn @($row.ViewedWorkspaceIds) }
         $t.HasQualifyingPbiCapacity | Should -BeTrue
+    }
+    It 'audit finding 34: the Premium Per User viewer and its ordinary control differ by the workspace entry alone, off qualifying capacity, and are the reducer''s own row' {
+        $ppu = $script:tdGrid.Traits.pbiLogViewerPpu
+        $shared = $script:tdGrid.Traits.pbiLogViewerShared
+        # Everything but the workspace map is the same value on both.
+        foreach ($k in @($ppu.Keys | Where-Object { $_ -ne '_Tenant' })) { ($shared[$k] | ConvertTo-Json -Compress) | Should -Be ($ppu[$k] | ConvertTo-Json -Compress) -Because $k }
+        @($shared._Tenant.Keys | Sort-Object) | Should -Be @($ppu._Tenant.Keys | Sort-Object)
+        foreach ($k in @($ppu._Tenant.Keys | Where-Object { $_ -ne 'PbiWorkspaceMap' })) {
+            ($shared._Tenant[$k] | ConvertTo-Json -Depth 6 -Compress) | Should -Be ($ppu._Tenant[$k] | ConvertTo-Json -Depth 6 -Compress) -Because $k
+        }
+        $ppu._Tenant.HasQualifyingPbiCapacity | Should -BeFalse -Because 'a Premium Per User capacity is not one a free viewer may read from'
+        $ppu._Tenant.PbiActivityComplete | Should -BeTrue
+        $row = $ppu._Tenant.PbiActivityProfile[$script:tdUpn]
+        $ws = @($row.ViewerWorkspaceIds)[0]
+        $pe = $ppu._Tenant.PbiWorkspaceMap[$ws]; $se = $shared._Tenant.PbiWorkspaceMap[$ws]
+        $pe.IsPpu | Should -BeTrue; $pe.Sku | Should -Be 'PPU'; $pe.AllowsFreeViewers | Should -BeFalse; $pe.IsShared | Should -BeTrue; $pe.IsUnresolvedCapacity | Should -BeFalse
+        $se.IsPpu | Should -BeFalse; $se.Sku | Should -Be ''; $se.AllowsFreeViewers | Should -BeFalse; $se.IsShared | Should -BeTrue; $se.IsUnresolvedCapacity | Should -BeFalse
+        $pe.Name | Should -Be $se.Name
+        $ppu.PbiRole | Should -Be $row.Role; $ppu.PbiEventCount | Should -Be $row.EventCount
+        $row.LastActivityUtc | Should -BeNullOrEmpty
+        # The collector's own reduction of the same events, key for key: a hand-shaped row that drifted from the
+        # reducer (the confirmed set above all, which 177's Premium Per User remedy reads) fails here.
+        Import-Module (Join-Path $script:repoRoot 'modules\PbiActivityCollection.psm1') -Force -DisableNameChecking
+        $rows = @(1..[int]$row.EventCount | ForEach-Object { [PSCustomObject]@{ UserId = $script:tdUpn; Activity = @($row.ViewerOps)[0]; WorkspaceId = $ws; DatasetId = @($row.ViewedDatasetIds)[0]; ConsumptionMethod = @($row.ConsumptionMethods)[0] } })
+        $built = (ConvertTo-PbiUserProfile -Rows $rows)[$script:tdUpn]
+        @($row.Keys | Sort-Object) | Should -Be @($built.Keys | Sort-Object)
+        foreach ($k in @($built.Keys)) { (@($row[$k]) -join ',') | Should -BeExactly (@($built[$k]) -join ',') -Because $k }
+        @($row.ConfirmedWorkspaceIds) | Should -Be @($ws)
+        foreach ($t in @($ppu._Tenant, $shared._Tenant)) {
+            $f = Get-PbiSharedConsumptionFacts -UserProfile $t.PbiActivityProfile[$script:tdUpn] -WorkspaceMap $t.PbiWorkspaceMap
+            $f.SharedWorkspaceCount | Should -Be 1
+            $f.UnconfirmedPpuWorkspaceCount | Should -Be 0
+        }
+        (Get-PbiSharedConsumptionFacts -UserProfile $row -WorkspaceMap $ppu._Tenant.PbiWorkspaceMap).HasPpuConsumption | Should -BeTrue
+        (Get-PbiSharedConsumptionFacts -UserProfile $row -WorkspaceMap $shared._Tenant.PbiWorkspaceMap).HasPpuConsumption | Should -BeFalse
+        # The four shapes, each a twin of the active member, and the stacks the changed figures are booked on.
+        @($script:tdGrid.Shapes.nonGuestActivePbiViewerPpu) | Should -Be (@($script:tdGrid.Shapes.nonGuestActive) + 'pbiLogViewerPpu')
+        @($script:tdGrid.Shapes.nonGuestActivePbiViewerShared) | Should -Be (@($script:tdGrid.Shapes.nonGuestActive) + 'pbiLogViewerShared')
+        @($script:tdGrid.Shapes.nonGuestActivePbiViewerPpuDisE5PowerBi) | Should -Be (@($script:tdGrid.Shapes.nonGuestActivePbiViewerPpu) + 'disE5PowerBi')
+        @($script:tdGrid.Shapes.nonGuestActivePbiViewerSharedDisE5PowerBi) | Should -Be (@($script:tdGrid.Shapes.nonGuestActivePbiViewerShared) + 'disE5PowerBi')
+        $keys = @($script:tdGrid.Stacks | ForEach-Object { @($_) -join '+' })
+        foreach ($k in @('SPE_E3', 'SPE_E5')) { $keys | Should -Contain $k -Because 'the suite alone: no Power BI licence on the first, the bundled plan on the second' }
     }
     It 'carries no last-activity date, so no card text moves with the calendar' {
         $script:tdGrid.Traits.pbiLogViewer._Tenant.PbiActivityProfile[$script:tdUpn].LastActivityUtc | Should -BeNullOrEmpty

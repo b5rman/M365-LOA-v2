@@ -234,6 +234,65 @@ function Test-PbiRowFailed {
     return $false
 }
 
+function Get-PbiRowSuccessState {
+    <#
+    .SYNOPSIS
+        Classifies an activity-log row's IsSuccess as Absent, Succeeded, Failed or Uncertain.
+    .DESCRIPTION
+        Test-PbiRowFailed answers the COUNTING question ("did the log say this attempt
+        failed"), and everything that is not a positive failure keeps counting. This answers
+        the stricter question a compliance charge needs: did the log give any reason to doubt
+        that the event happened.
+
+            Absent     the row carries no IsSuccess property at all. That is the DOCUMENTED
+                       shape of a view row: every ViewReport and ViewDashboard sample in
+                       Learn's Admin - Get Activity Events reference omits the property, and
+                       the Power BI audit schema lists no field as mandatory. The log made no
+                       statement, so the row stands as the event it records.
+            Succeeded  the property is present and positively reads true (a boolean, the
+                       text 'true' in either casing, or 1) -- the form Learn's GetSnapshots
+                       sample carries.
+            Failed     the property positively reads false. Exactly the rows
+                       Test-PbiRowFailed drops; the two must never disagree.
+            Uncertain  the property is PRESENT but null, blank or not a recognised status.
+                       The log did say something about this event and it cannot be read, so
+                       success is not established.
+
+        Absent and Uncertain are kept apart on purpose. Get-PbiPropertyValue folds an absent
+        property, a null value and a blank string into one $null, which is right for every
+        other read in this module and wrong here: treating the documented no-status view row
+        as doubtful would discard nearly all real view evidence, while treating a malformed
+        status as that same clean row would let an unreadable value stand up a charge.
+
+        Takes the ROW, unlike Test-PbiRowFailed, because presence is the fact being read.
+    #>
+    param(
+        [AllowNull()]
+        $Row
+    )
+
+    if ($null -eq $Row) { return 'Absent' }
+    $prop = $Row.PSObject.Properties['IsSuccess']
+    if ($null -eq $prop) { return 'Absent' }
+    $value = $prop.Value
+    if ($null -eq $value) { return 'Uncertain' }
+    if ($value -is [bool]) {
+        if ($value) { return 'Succeeded' }
+        return 'Failed'
+    }
+    if ($value -is [int] -or $value -is [long] -or $value -is [double] -or $value -is [decimal]) {
+        if ($value -eq 0) { return 'Failed' }
+        if ($value -eq 1) { return 'Succeeded' }
+        return 'Uncertain'
+    }
+
+    $text = "$value".Trim()
+    if ([string]::IsNullOrWhiteSpace($text)) { return 'Uncertain' }
+    if ($text -ieq 'false' -or $text -eq '0') { return 'Failed' }
+    if ($text -ieq 'true' -or $text -eq '1') { return 'Succeeded' }
+    return 'Uncertain'
+}
+
 function ConvertTo-PbiUserProfile {
     <#
     .SYNOPSIS
@@ -258,6 +317,14 @@ function ConvertTo-PbiUserProfile {
                                consumption helper reads (see below)
             AuthorWorkspaceIds HashSet of workspace ids seen on AUTHOR operations only
             AllWorkspaceIds    HashSet of workspace ids seen on ANY operation
+            ConfirmedWorkspaceIds
+                               HashSet of workspace ids carrying at least one VIEWER or
+                               AUTHOR row whose status is Absent or Succeeded (see
+                               Get-PbiRowSuccessState). A subset of the viewer and author
+                               sets, never a replacement for them.
+            UncertainEventCount
+                               int: counted rows whose IsSuccess is present but null, blank
+                               or unreadable. They are INCLUDED in EventCount.
             ConsumptionMethods HashSet of distinct ConsumptionMethod values seen
             EventCount         SUCCESSFUL (or status-absent) rows attributed to this user
             ViewerEventCount   of those, the ones carrying a viewer operation
@@ -288,6 +355,14 @@ function ConvertTo-PbiUserProfile {
         direction only ever keeps evidence the log itself did not qualify. The count therefore
         stays "rows attributed to this user" in the sense the CSV's 'Power BI Events' column
         reports, minus the ones the log says did not happen.
+
+        ACTIVITY evidence and AFFIRMATIVE COMPLIANCE evidence are kept apart. Every count
+        and set above follows the counting rule: a row counts unless the log says it failed.
+        ConfirmedWorkspaceIds follows the stricter one: a workspace enters it only through a
+        consumption row the log gave no reason to doubt. A row whose IsSuccess is present
+        but unreadable still counts as activity and still names its workspace in the viewer
+        or author set, but it confirms nothing, so the consumption helper will not raise a
+        Premium Per User requirement on it alone.
 
         ViewedWorkspaceIds, AuthorWorkspaceIds and AllWorkspaceIds are separate on purpose
         and none is a superset the others can be derived from cheaply at the call site.
@@ -369,6 +444,8 @@ function ConvertTo-PbiUserProfile {
                 ViewerWorkspaceIds = $viewedSet
                 AuthorWorkspaceIds = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
                 AllWorkspaceIds    = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+                ConfirmedWorkspaceIds = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+                UncertainEventCount = 0
                 ConsumptionMethods = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
                 EventCount         = 0
                 ViewerEventCount   = 0
@@ -390,6 +467,14 @@ function ConvertTo-PbiUserProfile {
             continue
         }
         $entry.EventCount++
+
+        # The counting rule above is unchanged: this row is activity. Whether it is also
+        # AFFIRMATIVE evidence is a separate read (see Get-PbiRowSuccessState). 'Failed'
+        # cannot reach here; were the two helpers ever to disagree, the row would read as
+        # unconfirmed, which is the direction that charges nothing.
+        $successState = Get-PbiRowSuccessState -Row $row
+        $rowConfirmed = ($successState -eq 'Absent') -or ($successState -eq 'Succeeded')
+        if (-not $rowConfirmed) { $entry.UncertainEventCount++ }
 
         $op = Get-PbiPropertyValue -Row $row -Name 'Activity'
         if ($null -eq $op) { $op = Get-PbiPropertyValue -Row $row -Name 'Operation' }
@@ -425,6 +510,9 @@ function ConvertTo-PbiUserProfile {
                 [void]$entry.AllWorkspaceIds.Add($wsId)
                 if ($isViewerOp) { [void]$entry.ViewedWorkspaceIds.Add($wsId) }
                 elseif ($isAuthorOp) { [void]$entry.AuthorWorkspaceIds.Add($wsId) }
+                # Consumption rows only, like the two sets it qualifies: an administration
+                # or unrecognised operation confirms no consumption however clean its status.
+                if ($rowConfirmed -and ($isViewerOp -or $isAuthorOp)) { [void]$entry.ConfirmedWorkspaceIds.Add($wsId) }
             }
         }
 
@@ -870,7 +958,11 @@ function Get-PbiSharedConsumptionFacts {
             ConsumptionEventCount      successful viewer + author events for this account
             HasViewerConsumption       a VIEWED workspace landed in the Shared bucket
             HasAuthorConsumption       an AUTHORED workspace landed in the Shared bucket
-            HasPpuConsumption          a counted workspace is a Premium Per User workspace
+            HasPpuConsumption          a counted Premium Per User workspace carries a
+                                       CONFIRMED consumption event
+            UnconfirmedPpuWorkspaceCount
+                                       counted Premium Per User workspaces with no confirmed
+                                       consumption event
             AuthorOnFreeCapacityCount  counted workspaces the AUTHOR rule alone admitted
 
         The four counts partition the CONSUMPTION set -- ViewerWorkspaceIds UNION
@@ -918,8 +1010,18 @@ function Get-PbiSharedConsumptionFacts {
         workspace the account authored in never lands there.
 
         HasPpuConsumption is $true when ANY counted workspace (viewer or author) carries
-        IsPpu. PPU content needs PPU from every consumer, so a caller must not prescribe Pro
-        for it -- pricing Pro there both understates the cost and names the wrong licence.
+        IsPpu AND is in the profile's ConfirmedWorkspaceIds. PPU content needs PPU from every
+        consumer, so a caller must not prescribe Pro for it -- pricing Pro there both
+        understates the cost and names the wrong licence.
+
+        The confirmation term is what keeps an unreadable status from standing up the
+        dearest charge this feature books. The counts above follow the reducer's counting
+        rule, under which a row whose IsSuccess is present but null, blank or malformed is
+        still activity. That row is not AFFIRMATIVE evidence, so a PPU workspace reached only
+        through such rows is still counted in SharedWorkspaceCount and still named, but it
+        lands in UnconfirmedPpuWorkspaceCount and leaves HasPpuConsumption alone. It is a
+        POSITIVE test: a profile with no ConfirmedWorkspaceIds key confirms nothing, so a
+        hand-shaped profile cannot claim a PPU requirement by omission.
 
         The four counts still partition the consumption set exactly, and the partition is
         what makes that possible: a shared, resolved workspace with AllowsFreeViewers goes to
@@ -962,6 +1064,7 @@ function Get-PbiSharedConsumptionFacts {
         HasViewerConsumption       = $false
         HasAuthorConsumption       = $false
         HasPpuConsumption          = $false
+        UnconfirmedPpuWorkspaceCount = 0
         AuthorOnFreeCapacityCount  = 0
     }
 
@@ -987,6 +1090,16 @@ function Get-PbiSharedConsumptionFacts {
         }
     }
     if ($consumption.Count -eq 0) { return $result }
+
+    # Affirmative evidence, read once. Trimmed and case-insensitive like the consumption
+    # keys it is compared with. An absent or null key leaves the set empty.
+    $confirmed = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    if ($UserProfile.ContainsKey('ConfirmedWorkspaceIds') -and $null -ne $UserProfile['ConfirmedWorkspaceIds']) {
+        foreach ($raw in @($UserProfile['ConfirmedWorkspaceIds'])) {
+            $confirmedKey = "$raw".Trim()
+            if (-not [string]::IsNullOrWhiteSpace($confirmedKey)) { [void]$confirmed.Add($confirmedKey) }
+        }
+    }
 
     $map = $WorkspaceMap
     if ($null -eq $map) { $map = @{} }
@@ -1029,7 +1142,12 @@ function Get-PbiSharedConsumptionFacts {
         if ($authorOwed) { $result.HasAuthorConsumption = $true }
         # PPU is read from the map, never inferred from AllowsFreeViewers: the collector sets
         # both, and a PPU workspace is free-viewable by nobody.
-        if ([bool](Get-PbiMapEntryValue -Entry $entry -Name 'IsPpu' -Default $false)) { $result.HasPpuConsumption = $true }
+        # A PPU requirement is raised only on a CONFIRMED consumption event there; a
+        # workspace reached only through rows of unreadable status is counted apart.
+        if ([bool](Get-PbiMapEntryValue -Entry $entry -Name 'IsPpu' -Default $false)) {
+            if ($confirmed.Contains($key)) { $result.HasPpuConsumption = $true }
+            else { $result.UnconfirmedPpuWorkspaceCount++ }
+        }
         # Admitted by the author rule ALONE: the viewer rule refused it because Free covers
         # viewing there. The caller uses this to avoid offering a move to capacity that has
         # already happened.
