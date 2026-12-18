@@ -46,10 +46,10 @@ BeforeDiscovery {
     }
     $script:cadRows = @($script:cadAllRows | Where-Object { $_.Disclose })
     $script:cadDiscloseRoutes = @($script:cadRoutes | Where-Object { $_.Disclose })
-    # Microsoft 365 E5 with a complete call log and no call (the telephone check adds its two-sentence note to a booked card):
+    # Microsoft 365 E5 with a complete call log and no call (the telephone check adds its one-sentence note to a booked card):
     # q = alone, qall = with a Dynamics license, no Teams device report and OneDrive content. Zero / With = the bullets of the card
-    # beside a measured-zero calendar and beside 2 created / 7 interacted. Over seven: quiet-p030-qall beside a calendar (accepted by
-    # the owner, 2026-12-18, until the telephone note is shortened) and the two Defender-scoped qall cards, with and without a calendar.
+    # beside a measured-zero calendar and beside 2 created / 7 interacted. Over seven since the note became one sentence (2026-12-18):
+    # only the Defender-scoped 030 card with every optional sentence (quiet-m030-qall), at eight with and without a calendar.
     $script:cadQuiet = @(
         @{ Id = 'quiet-p030-q';     Route = 'p030';  Extra = 'q';    Zero = 4; With = 5 }
         @{ Id = 'quiet-p030-qall';  Route = 'p030';  Extra = 'qall'; Zero = 6; With = 7 }
@@ -980,7 +980,7 @@ Describe 'Finding 28 stage 2, review: beside the telephone note of a quiet E5 ac
             $card = (Get-CadCard "$Id-$shape" $Tag)[0]
             $note = 'No PSTN or Direct Routing calls were recorded during the period checked, so before switching verify that no assigned telephone number or operational phone service depends on Teams.'
             $card.Text.Contains($note) | Should -Be ($Route -notlike 's*') -Because "$Id $shape"
-            if ($script:cadHasNode -and $Route -notlike 's*') { Test-CadOne @((Get-CadRendered "$Id-$shape" $Tag).Bullets) $note | Should -BeTrue -Because 'the telephone note is one bullet' }
+            if ($script:cadHasNodeNow -and $Route -notlike 's*') { Test-CadOne @((Get-CadRendered "$Id-$shape" $Tag).Bullets) $note | Should -BeTrue -Because 'the telephone note is one bullet' }
             $card.Confidence | Should -BeExactly 'Review'
             $card.Text | Should -Not -Match 'Verify the telephone service of this account first' -Because 'the account is quiet, not held'
         }
