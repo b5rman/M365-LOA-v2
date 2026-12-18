@@ -40,6 +40,7 @@
             $removableGroups = [System.Collections.Generic.List[string]]::new()
             # A licence kept by several healthy groups is covered by them TOGETHER (a plan one switches off counts as kept
             # when another enables it), so no single group need enable every plan: the sentence then says so.
+            # The list holds one entry per group; two groups that share a display name are two entries and print once.
             $jointCover281 = $false
             foreach ($part in $removableParts) {
                 $names = if ($ctx.RemovableDirectGroupsBySku -and $ctx.RemovableDirectGroupsBySku.ContainsKey($part)) { @($ctx.RemovableDirectGroupsBySku[$part]) } else { @() }

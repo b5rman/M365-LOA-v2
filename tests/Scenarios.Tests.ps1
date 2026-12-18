@@ -4898,10 +4898,18 @@ Describe 'Scenario evaluation -- 281-OverlappingLicense' {
         $rec.Text | Should -Not -Match 'the group assignment was active'
     }
 
+    It 'finding 33: two covering groups that share one display name still get the TOGETHER sentence, and the name prints once' {
+        $rec = (Get-Or281 'TwoSameName')[0]
+        $rec.Text | Should -Match '^Microsoft 365 E3 assigned both directly and via group \(LIC-E3-A\)\.'
+        $rec.Text.Contains(' At audit time the group assignments named were active, without errors, and together enabled every service plan the direct assignment enables. ') | Should -BeTrue
+        $rec.Text | Should -Not -Match 'the group assignment was active'
+    }
+
     It 'finding 33: one group that keeps every plan keeps the single-group sentence (<Name>)' -ForEach @(
         @{ Name = 'GroupActive' }
         @{ Name = 'EqualDisabledSets' }
         @{ Name = 'SafePlusUnsafe' }
+        @{ Name = 'TwoSingleGroups' }
     ) {
         $results = Get-Or281 $Name
         $rec = $results | Where-Object Tag -eq 'OVERLAPPING'
