@@ -859,7 +859,7 @@ function Get-LoaFindingText {
         Subject=$(if ($tag -eq 'DUPLICATE' -and $meta.FlaggedSkus.Count -eq 1) { $meta.FlaggedSkus[0] } else { $facts.Source }); Target=$target
         Relation=$relation; Evidence=$rec.Text; Warnings=$blockers; PhoneBlocked=$phoneBlocked; PhoneCheck=$phoneCheck; Option=$rec.Category
         ActionName=$action; Tier=$rec.Tier; Products=$products; MoneyKind=$moneyKind; Summary=$message; Detail=$detail; Supported=$supported
-        Rank=$rank; Savings=$rec.Savings; Comparison=$comparison
+        Rank=$rank; Savings=$rec.Savings; Comparison=$comparison; Calendar=$calendar.Trim()
     }
 }
 
@@ -1003,6 +1003,11 @@ function Get-LoaAccountText {
                 $line = 'Check whether another provider handles calls.'
             }
             if ($f.Tag -eq 'E5_CONSOLIDATION' -and $phone) { $line = 'E5 consolidation offers no lower price.' }
+        }
+        # One account has one calendar: where several cards name the counts, the first summary line carries the sentence.
+        if ($f.Calendar -and "$line".Contains($f.Calendar)) {
+            if ($seen[$f.Calendar]) { $line = $line.Replace(" $($f.Calendar)", '') }
+            $seen[$f.Calendar] = $true
         }
         $parts.Add($line)
     }

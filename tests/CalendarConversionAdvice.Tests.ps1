@@ -1057,3 +1057,46 @@ Describe 'Finding 28, summary: the short Assessment Summary names the calendar w
         (Get-CadFinding -Tag 'DORMANT' -Text $script:cadNamed -Period 'D30').Summary | Should -Match ([regex]::Escape('The calendar recorded 2 meetings created and 7 meeting interactions in 30 days.'))
     }
 }
+
+Describe 'Finding 28, summary: an account with several cards that name the counts says it once' {
+    BeforeAll {
+        $script:cadPair = {
+            param([string[]]$Tags, [string[]]$Texts, [string]$Shape = 'c2i7')
+            $run = $script:cadRun["p030-$Shape"]
+            $recs = @(for ($i = 0; $i -lt $Tags.Count; $i++) {
+                $rec = [Recommendation]::new()
+                $rec.Tag = $Tags[$i]; $rec.Category = $Tags[$i]; $rec.Text = $Texts[$i]; $rec.Tier = 2; $rec.Confidence = 'Review'
+                $rec
+            })
+            $row = $run.Row | Select-Object *
+            $row.'All Tags' = $Tags -join '; '
+            $row.Assessment = $Texts -join ' | '
+            $row.'Estimated Annual Savings (EUR)' = 0
+            New-LoaAssessmentPresentation -Evidence @{} -Context $run.Seat.Ctx -Recommendations $recs -Row $row -ReportPeriod 'D90'
+        }
+    }
+    It '<First> beside <Second>: one sentence, on the first summary line' -ForEach @(
+        @{ First = 'STALE_SIGNIN';    Second = 'STORAGE_WARNING' }
+        @{ First = 'NEVER_SIGNED_IN'; Second = 'STORAGE_WARNING' }
+        @{ First = 'DORMANT';         Second = 'AUTOMATION_ACCOUNT' }
+    ) {
+        $copy = & $script:cadPair @($First, $Second) @($script:cadNamed, $script:cadNamed)
+        $copy.Status | Should -BeExactly 'Reviewed'
+        ([regex]::Matches($copy.Summary, 'The calendar recorded')).Count | Should -Be 1
+        $copy.Summary | Should -Not -Match '  '
+        # Both lines are still there: the second card keeps the rest of its own summary.
+        $alone = (& $script:cadPair @($Second) @($script:cadUnnamed)).Summary
+        $alone | Should -Not -BeNullOrEmpty
+        $copy.Summary | Should -Match ([regex]::Escape(($alone -split '(?<=\.) ')[0]))
+    }
+    It '(control) one of the two cards names the counts: the sentence is there once, whichever card it is' -ForEach @(
+        @{ Texts = @('named', 'plain') }, @{ Texts = @('plain', 'named') }
+    ) {
+        $map = @{ named = $script:cadNamed; plain = $script:cadUnnamed }
+        $copy = & $script:cadPair @('STALE_SIGNIN', 'STORAGE_WARNING') @($map[$Texts[0]], $map[$Texts[1]])
+        ([regex]::Matches($copy.Summary, [regex]::Escape($script:cadSummarySays))).Count | Should -Be 1
+    }
+    It '(control) neither card names the counts: no sentence' {
+        (& $script:cadPair @('STALE_SIGNIN', 'STORAGE_WARNING') @($script:cadUnnamed, $script:cadUnnamed)).Summary | Should -Not -Match 'The calendar recorded'
+    }
+}
