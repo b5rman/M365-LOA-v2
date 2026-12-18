@@ -1024,17 +1024,17 @@ Describe 'Scenario 185 after 070 -- a Teams Rooms licence beside the E5 stack is
         $bundle = Get-Rf70Cards -Recs $run.Recs -Tags @('BUNDLE')
         $bundle.Count | Should -Be 1
         $bundle[0].Savings | Should -BeOfType ([decimal])
-        $bundle[0].Savings | Should -Be ([decimal]148.56)
+        $bundle[0].Savings | Should -Be (148.56d)
         $bundle[0].Confidence | Should -BeExactly 'High'
         (@(@($bundle[0].Metadata['FlaggedSkus']) | Sort-Object) -join ',') | Should -BeExactly (@($script:f35Stack | Sort-Object) -join ',') -Because 'only the stack funds the figure'
         $powerBi = @($run.Recs | Where-Object { $_.Savings -gt 0 -and (Get-Rf70Flagged $_) -split ',' -contains 'POWER_BI_PRO' })
         $powerBi.Count | Should -Be 1 -Because "Power BI Pro is claimed once: $(Get-Rf70Texts $run.Recs)"
         $powerBi[0].Tag | Should -BeExactly 'DUPLICATE'
         $powerBi[0].Savings | Should -Be (Get-Rf70Annual 'POWER_BI_PRO')
-        (Get-Rf70Annual 'POWER_BI_PRO') | Should -Be ([decimal]145.20)
+        (Get-Rf70Annual 'POWER_BI_PRO') | Should -Be (145.20d)
         @($run.Recs | Where-Object { @((Get-Rf70Flagged $_) -split ',' | Where-Object { $_ -and (Test-SkuIsTeamsRoomsLicense -Sku $_) }).Count -gt 0 }).Count | Should -Be 0 -Because 'no card stamps the Rooms licence'
-        Assert-Rf70Row -Row $run.Row -Amount ([decimal]293.76) -Where 'the seat with the Rooms licence'
-        Assert-Rf70Row -Row $twin.Row -Amount ([decimal]293.76) -Where 'the twin without the Rooms licence'
+        Assert-Rf70Row -Row $run.Row -Amount (293.76d) -Where 'the seat with the Rooms licence'
+        Assert-Rf70Row -Row $twin.Row -Amount (293.76d) -Where 'the twin without the Rooms licence'
         "$($run.Row.'Savings Breakdown')" | Should -BeExactly "$($twin.Row.'Savings Breakdown')"
     }
 }

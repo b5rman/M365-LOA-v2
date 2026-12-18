@@ -18862,7 +18862,7 @@ Describe 'Batch 2 -- 185-BundleConsolidation E5_CONSOLIDATION suppression + EEA 
             @($results | Where-Object { $_.Tag -eq 'BUNDLE' }).Count | Should -Be 1
             $results.Count | Should -Be 1
             $results[0].Savings | Should -BeOfType ([decimal])
-            $results[0].Savings | Should -Be ([decimal]148.56)
+            $results[0].Savings | Should -Be (148.56d)
             $results[0].Confidence | Should -BeExactly 'High'
             $results[0].Tier | Should -Be 2
             (@($results[0].Metadata.FlaggedSkus) -join ',') | Should -BeExactly 'ENTERPRISEPREMIUM,EMSPREMIUM,WIN10_VDA_E5' -Because 'neither the Rooms licence nor Power BI Pro funds the figure'
@@ -18871,7 +18871,7 @@ Describe 'Batch 2 -- 185-BundleConsolidation E5_CONSOLIDATION suppression + EEA 
         }
 
         It 'SENTENCE, both bundle families and the without-audio variants: <Name>' -ForEach @(
-            @{ Name = 'E5 stack, Teams Rooms Pro without Audio Conferencing'; Stack = @('ENTERPRISEPREMIUM', 'EMSPREMIUM', 'WIN10_VDA_E5'); Rooms = 'Microsoft_Teams_Rooms_Pro_without_Audio_Conferencing'; Covered = 'POWER_BI_PRO'; Annual = 148.56 }
+            @{ Name = 'E5 stack, Teams Rooms Pro without Audio Conferencing'; Stack = @('ENTERPRISEPREMIUM', 'EMSPREMIUM', 'WIN10_VDA_E5'); Rooms = 'Microsoft_Teams_Rooms_Pro_without_Audio_Conferencing'; Covered = 'POWER_BI_PRO'; Annual = 148.56d }
             @{ Name = 'E5 stack without Audio Conferencing, Teams Rooms Pro'; Stack = @('ENTERPRISEPREMIUM_NOPSTNCONF', 'EMSPREMIUM', 'WIN10_VDA_E5'); Rooms = 'Microsoft_Teams_Rooms_Pro'; Covered = 'POWER_BI_PRO'; Annual = $null }
             @{ Name = 'E5 stack without Audio Conferencing, Teams Rooms Pro without Audio Conferencing'; Stack = @('ENTERPRISEPREMIUM_NOPSTNCONF', 'EMSPREMIUM', 'WIN10_VDA_E5'); Rooms = 'Microsoft_Teams_Rooms_Pro_without_Audio_Conferencing'; Covered = 'POWER_BI_PRO'; Annual = $null }
             @{ Name = 'E3 stack, Teams Rooms Pro'; Stack = @('ENTERPRISEPACK', 'EMS', 'WIN10_PRO_ENT_SUB'); Rooms = 'Microsoft_Teams_Rooms_Pro'; Covered = 'EXCHANGEENTERPRISE'; Annual = $null }
@@ -18896,7 +18896,7 @@ Describe 'Batch 2 -- 185-BundleConsolidation E5_CONSOLIDATION suppression + EEA 
             $survivor = " The consolidation covers only the three named licenses; co-held $(Resolve-SkuFriendlyName 'VISIOCLIENT') remains separate cost on top of the bundle."
             $tail = "$survivor$(& $script:f35Rooms @('Microsoft_Teams_Rooms_Pro'))$(& $script:f35Superseded 'POWER_BI_PRO')"
             $results[0].Text.EndsWith($tail, [StringComparison]::Ordinal) | Should -BeTrue -Because "survivor, retained and superseded, each naming its own licence: $($results[0].Text)"
-            $results[0].Savings | Should -Be ([decimal]148.56)
+            $results[0].Savings | Should -Be (148.56d)
         }
 
         It 'SENTENCE: two priced Rooms licences are named in one plural sentence, once each' {
@@ -18918,14 +18918,14 @@ Describe 'Batch 2 -- 185-BundleConsolidation E5_CONSOLIDATION suppression + EEA 
             @($results | Where-Object { $_.Metadata -and $_.Metadata.ContainsKey('FlaggedSkus') -and (@($_.Metadata.FlaggedSkus) | Where-Object { Test-SkuIsTeamsRoomsLicense -Sku $_ }) }).Count | Should -Be 0 -Because 'no card claims the Rooms licence'
             $bundle = @($results | Where-Object { $_.Tag -eq 'BUNDLE' })
             $bundle.Count | Should -Be 1
-            $bundle[0].Savings | Should -Be ([decimal]148.56)
+            $bundle[0].Savings | Should -Be (148.56d)
             (@($bundle[0].Metadata.FlaggedSkus) -join ',') | Should -BeExactly 'ENTERPRISEPREMIUM,EMSPREMIUM,WIN10_VDA_E5'
             $bundle[0].Text | Should -Not -Match ([regex]::Escape((Resolve-SkuFriendlyName 'POWER_BI_PRO'))) -Because 'its euros are already on the duplicate card'
             $bundle[0].Text | Should -Not -Match 'the bundle would cover the co-held'
             $bundle[0].Text.EndsWith("/yr).$(& $script:f35Rooms @('Microsoft_Teams_Rooms_Pro'))", [StringComparison]::Ordinal) | Should -BeTrue -Because "the card ends on the retained sentence: $($bundle[0].Text)"
             $total = [decimal]0
             foreach ($rec in $results) { $total += [decimal]$rec.Savings }
-            $total | Should -Be ([decimal]148.56 + $powerBiAnnual) -Because 'the stack consolidation plus Power BI Pro once'
+            $total | Should -Be (148.56d + $powerBiAnnual) -Because 'the stack consolidation plus Power BI Pro once'
         }
 
         It 'a zero-priced Teams Rooms Basic stays unnamed: the card reads exactly like the seat without it (control)' {
@@ -18946,11 +18946,11 @@ Describe 'Batch 2 -- 185-BundleConsolidation E5_CONSOLIDATION suppression + EEA 
                     Evaluate = { param($ctx, $pr, $tenant) $r = [Recommendation]::new(); $r.Tag = 'F35_STUB'; $r.Savings = $Savings; $r.Tier = 2; $r.Confidence = 'High'; $r.Metadata.FlaggedSkus = [string[]]@('Microsoft_Teams_Rooms_Pro'); return $r }.GetNewClosure()
                 }
             }
-            $claimed = & $script:f35Run -Skus $skus -Scenarios @((& $stub 416.40), $script:b2s185)
+            $claimed = & $script:f35Run -Skus $skus -Scenarios @((& $stub 416.40d), $script:b2s185)
             $bundle = @($claimed | Where-Object { $_.Tag -eq 'BUNDLE' })
             $bundle.Count | Should -Be 1
             $bundle[0].Text | Should -Not -Match ([regex]::Escape((Resolve-SkuFriendlyName 'Microsoft_Teams_Rooms_Pro'))) -Because 'the earlier card tells that licence''s story'
-            $bundle[0].Savings | Should -Be ([decimal]148.56)
+            $bundle[0].Savings | Should -Be (148.56d)
             $hedged = & $script:f35Run -Skus $skus -Scenarios @((& $stub 0), $script:b2s185)
             $bundle = @($hedged | Where-Object { $_.Tag -eq 'BUNDLE' })
             $bundle[0].Text.EndsWith("$(& $script:f35Rooms @('Microsoft_Teams_Rooms_Pro'))$(& $script:f35Superseded 'POWER_BI_PRO')", [StringComparison]::Ordinal) | Should -BeTrue -Because "a card that books nothing is no claim: $($bundle[0].Text)"
