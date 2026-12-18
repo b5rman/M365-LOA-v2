@@ -1592,6 +1592,9 @@ BeforeAll {
         $c.MailboxSizeMB = 5120; $c.HasArchiveMailbox = $false; $c.HoldEvidenceState = ''; $c.HoldEvidenceKinds = [string[]]@()
         $c.Mailbox = [pscustomobject]@{ x = 1 }; $c.Email = [pscustomobject]@{ x = 1 }; $c.EmailIntensity = 'Low'
         if (-not $Silent) { $c.EmailTotal = 10; $c.EmailSend = 5; $c.EmailReceive = 5 }
+        # The silent mailbox has the row a real feed gives, meeting columns included (audit finding 28): a row without them makes 275 add
+        # its missing-column sentence, which is not the card this case renders.
+        if ($Silent) { $c.Email = [pscustomobject]@{ 'Send Count' = '0'; 'Receive Count' = '0'; 'Read Count' = '0'; 'Meeting Created Count' = '0'; 'Meeting Interacted Count' = '0' } }
         if ($Legacy) { $c.EmailApp = [pscustomobject]@{ 'POP3 App' = 'True' } }
         return $c
     }
@@ -1611,6 +1614,9 @@ BeforeAll {
         New-CwCase "dlp-275-$state" '275-StandaloneExoShelfware.ps1' (New-CwDlpCtx -Silent) (New-CwDlpTenant $state)
         New-CwCase "dlp-130-$state" '130-LegacyServiceAccount.ps1' (New-CwDlpCtx -Legacy) (New-CwDlpTenant $state)
     }
+    # Audit finding 28: the held 275 card on a feed without the meeting columns carries the missing-column sentence too.
+    $c = New-CwDlpCtx -Silent; $c.Email = [pscustomobject]@{ 'Send Count' = '0'; 'Receive Count' = '0'; 'Read Count' = '0' }
+    New-CwCase 'dlp-275-covered-nocal' '275-StandaloneExoShelfware.ps1' $c (New-CwDlpTenant 'covered')
     foreach ($read in @($true, $false)) {
         foreach ($teams in @($false, $true)) {
             $c = New-CwCtx @('SPB', 'M365_PURVIEW_SUITE_BUSINESS'); $c.MatchedScopedCaPolicy = $false; $c.ManagedDeviceCount = 0
@@ -4822,6 +4828,14 @@ Describe 'Audit finding 37 -- the Exchange data loss prevention sentences throug
         @($bullets | Where-Object { $_ -ceq $script:cwDlpVerify }).Count | Should -Be 1
         @($bullets | Where-Object { $_ -match 'booked (now|here)\.$' }).Count | Should -Be 1 -Because 'the figure is shown for comparison in a bullet of its own'
         @(Get-CwChips $script:cwCards[$Case]).Count | Should -Be 0 -Because 'a card that books nothing chips no figure'
+    }
+    It 'dlp-275-covered-nocal: the held card on a feed without meeting columns says so in one bullet beside the cause, and chips no figure' -Skip:(-not $script:cwHasNode) {
+        $bullets = @(Get-CwBullets $script:cwCards['dlp-275-covered-nocal'])
+        @($bullets | Where-Object { $_ -ceq 'Calendar use of this mailbox could not be checked: the email activity report lacks a meeting count column.' }).Count | Should -Be 1 -Because ($bullets -join ' | ')
+        @($bullets | Where-Object { $_ -ceq $script:cwDlpCovered }).Count | Should -Be 1
+        @(Get-CwChips $script:cwCards['dlp-275-covered-nocal']).Count | Should -Be 0
+        $script:cwCards['dlp-275-covered'] | Should -Not -Match 'Calendar use'
+        Assert-CwWholeBullets 'dlp-275-covered-nocal'
     }
     It 'the clear twins carry no data loss prevention wording, and the 275 clear card keeps the chip the covered one loses' -Skip:(-not $script:cwHasNode) {
         foreach ($case in 'dlp-120-clear', 'dlp-275-clear', 'dlp-130-clear') {

@@ -1,0 +1,694 @@
+using module ..\modules\Classes.psm1
+
+# Audit finding 28: a mailbox used through its calendar (meetings created, meetings interacted with) is not an unused mailbox. The
+# Graph email report row carries 'Meeting Created Count' and 'Meeting Interacted Count'; UserContext keeps neither, so five cards that
+# book "unused" money fired on a person who lives in the calendar and reads and sends no mail. Stage 1 = the guards: 275 stands down,
+# and 030, 040, 050 and 135 (170 beside 050) change their route, ONLY on a positive count. A measured zero, a blank or invalid cell and
+# a missing column leave each of them where it was; 275 alone withholds its claim from a seat whose present calendar cell is unreadable.
+#
+# HOW THE SEATS ARE BUILT. A raw email report row goes through the real Build-UserContext, the whole scenario set in order, the real
+# row, a CSV round trip and the real remediation plan. Synthetic contoso seats, production email thresholds (50 / 500).
+#
+# A test marked (control) passes on master 7f627bd: it is there so that the change cannot satisfy the others by removing what must stay.
+
+BeforeDiscovery {
+    $script:calCells = @(
+        @{ Cell = 0;                     State = 'Measured';    Value = 0L }
+        @{ Cell = '0';                   State = 'Measured';    Value = 0L }
+        @{ Cell = ' 9 ';                 State = 'Measured';    Value = 9L }
+        @{ Cell = '2147483648';          State = 'Measured';    Value = 2147483648L }
+        @{ Cell = '';                    State = 'ValueUnread'; Value = $null }
+        @{ Cell = '  ';                  State = 'ValueUnread'; Value = $null }
+        @{ Cell = $null;                 State = 'ValueUnread'; Value = $null }
+        @{ Cell = '-1';                  State = 'ValueUnread'; Value = $null }
+        @{ Cell = 'x3';                  State = 'ValueUnread'; Value = $null }
+        @{ Cell = '9.0';                 State = 'ValueUnread'; Value = $null }
+        @{ Cell = '9223372036854775808'; State = 'ValueUnread'; Value = $null }
+    )
+    # The calendar shapes that are a positive. Says = what a card must name; the mail columns are all measured zeros.
+    $script:calUsed = @(
+        @{ Name = 'created only';    Created = 9; Interacted = 0;  Says = '9 meetings created and 0 meeting interactions' }
+        @{ Name = 'interacted only'; Created = 0; Interacted = 35; Says = '0 meetings created and 35 meeting interactions' }
+        @{ Name = 'both';            Created = 9; Interacted = 35; Says = '9 meetings created and 35 meeting interactions' }
+    )
+}
+
+BeforeAll {
+    foreach ($module in 'Helpers', 'ScenarioEngine', 'UserContext', 'OutputWriter', 'TagDisplay', 'TargetLicense', 'RemediationEngine') {
+        Import-Module "$PSScriptRoot\..\modules\$module.psm1" -Force -DisableNameChecking
+    }
+    $script:calRoot = (Resolve-Path "$PSScriptRoot\..").Path
+    $script:calOldCulture = [System.Threading.Thread]::CurrentThread.CurrentCulture
+    [System.Threading.Thread]::CurrentThread.CurrentCulture = [System.Globalization.CultureInfo]::InvariantCulture
+    $script:calNow = [datetime]::new(2026, 12, 1, 0, 0, 0, [System.DateTimeKind]::Utc)
+    $script:calSku = Initialize-SkuData -ScriptRoot $script:calRoot -WarningAction SilentlyContinue 6>$null
+    $script:calActions = Import-RemediationActions -Path (Join-Path $script:calRoot 'remediation\RemediationActions.json')
+    $script:calScenarios = @(Import-Scenarios -Path (Join-Path $script:calRoot 'scenarios'))
+    if ($script:calScenarios.Count -lt 60) { throw "expected the whole scenario set, found $($script:calScenarios.Count)" }
+    $script:calZeroMail = @{ Send = 0; Receive = 0; Read = 0; Created = 0; Interacted = 0 }
+
+    # One seat. -Mail holds the raw report cells by name (a name left out = a column the report lacks; $null = no row). The mail columns
+    # default to measured zeros, so a seat says only what its test says.
+    function script:New-CalSeat {
+        param(
+            [string[]]$Skus = @('EXCHANGESTANDARD'),
+            [AllowNull()][hashtable]$Mail = $script:calZeroMail,
+            [ValidateSet('recent', 'dormant', 'never')][string]$Arm = 'recent',
+            [string]$Forward = '',
+            [string]$Verdict = '',
+            [switch]$NoActiveRow, [switch]$TeamsWeb, [switch]$OdSync, [switch]$BigMailbox, [int]$MailboxMB = 10,
+            [int]$AccountAgeDays = 0,
+            [string]$Upn = 'seat@contoso.com'
+        )
+        $thresholds = @{ ExchangeLow = 50; ExchangeHigh = 500; TeamsLow = 20; TeamsHigh = 200; OneDriveLow = 10; OneDriveHigh = 100; SharePointLow = 10; SharePointHigh = 100; InactiveSignInDays = 30 }
+        $inventory = @{
+            LkpUserObj = @{}; UserLicenseMap = @{}; UserDisabledPlansMap = @{}; LkpSignIn = @{}; SignInDataLoaded = $true; MailboxSweepLoaded = $true
+            LkpMailboxType = @{}; LkpLitigationHold = @{}; LkpArchiveStatus = @{}; LkpAutoExpandingArchive = @{}; LkpForwardingTarget = @{}; LkpDeliverAndForward = @{}
+            LkpRecipientType = @{}; RecipientSweepLoaded = $true; LkpArchiveSizeMB = @{}; LkpCrossPremisesArchive = @{}; LkpSmtpToUpn = @{}; LkpRecipientArchiveStatus = @{}
+            LkpCloudPcUsageHours = @{}; LkpCloudPcDaysSinceSignIn = @{}; LkpCloudPcNeverSignedIn = @{}; LkpCloudPcStatus = @{}
+            HighPrivRoles = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+            LkpLicAssignment = @{}; SkuIdToPartNumber = @{}; GroupNameCache = @{}; SubscribedSkus = @()
+        }
+        $created = if ($AccountAgeDays -gt 0) { $script:calNow.AddDays(-$AccountAgeDays).ToString('yyyy-MM-ddTHH:mm:ssZ') } else { '2020-01-15T00:00:00Z' }
+        $inventory.LkpUserObj[$Upn] = [pscustomobject]@{ DisplayName = $Upn; Department = 'Sales'; UserType = 'Member'; AccountEnabled = $true; CreatedDateTime = $created }
+        $inventory.UserLicenseMap[$Upn] = $Skus -join '; '
+        $inventory.UserDisabledPlansMap[$Upn] = @()
+        $inventory.LkpMailboxType[$Upn] = 'UserMailbox'
+        $inventory.LkpRecipientType[$Upn] = 'UserMailbox'
+        $inventory.LkpArchiveStatus[$Upn] = 'None'; $inventory.LkpRecipientArchiveStatus[$Upn] = 'None'
+        if ($Forward) { $inventory.LkpForwardingTarget[$Upn] = $Forward; $inventory.LkpDeliverAndForward[$Upn] = $false }
+        if ($Arm -ne 'never') {
+            $signIn = $script:calNow.AddDays($(if ($Arm -eq 'dormant') { -100 } else { -10 })).ToString('yyyy-MM-ddTHH:mm:ssZ')
+            $inventory.LkpSignIn[$Upn] = @{ lastSignInDateTime = $signIn; lastNonInteractiveSignInDateTime = $signIn }
+        }
+        $lookups = @{ ActiveUser = @{}; M365App = @{}; Email = @{}; Teams = @{}; OneDrive = @{}; SharePoint = @{}; Mailbox = @{}; EmailApp = @{}; ODUsage = @{}; TeamsDevice = @{}; Activations = @{}; CopilotUsage = @{} }
+        if (-not $NoActiveRow) { $lookups.ActiveUser[$Upn] = [pscustomobject]@{ 'User Principal Name' = $Upn; 'Is Deleted' = 'False' } }
+        if ($null -ne $Mail) {
+            $row = [ordered]@{ 'User Principal Name' = $Upn }
+            $columns = [ordered]@{ Send = 'Send Count'; Receive = 'Receive Count'; Read = 'Read Count'; Created = 'Meeting Created Count'; Interacted = 'Meeting Interacted Count' }
+            foreach ($name in $columns.Keys) { if ($Mail.ContainsKey($name)) { $row[$columns[$name]] = $Mail[$name] } }
+            $lookups.Email[$Upn] = [pscustomobject]$row
+        }
+        $mailboxBytes = if ($BigMailbox) { [int64]12GB } else { [int64]$MailboxMB * 1MB }
+        $lookups.Mailbox[$Upn] = [pscustomobject]@{ 'Storage Used (Byte)' = $mailboxBytes; 'Item Count' = 10; 'Has Archive' = 'False' }
+        if ($TeamsWeb) { $lookups.TeamsDevice[$Upn] = [pscustomobject]@{ 'User Principal Name' = $Upn; 'Used Web' = 'Yes' } }
+        if ($OdSync) { $lookups.OneDrive[$Upn] = [pscustomobject]@{ 'User Principal Name' = $Upn; 'Viewed Or Edited File Count' = 0; 'Synced File Count' = 5; 'Shared Internally File Count' = 0; 'Shared Externally File Count' = 0 } }
+        $tenant = @{
+            SkuData = $script:calSku; ReportPeriod = 'D90'; InactiveSignInDays = 30; MdoCoverageChecked = $true; BusinessFamilyProvisioned = 10
+            UserDisabledPlansMap = $inventory.UserDisabledPlansMap; Lookups = $lookups; ExoConnected = $true; ExoDataPopulated = $true; CaDataLoaded = $true
+            TenantFamily = 'Enterprise'; ManagedDevicesLoaded = $true
+            ComplianceData = @{ Loaded = $true; DlpPoliciesLoaded = $true; DlpReadState = 'Complete'; DlpPolicies = @() }
+            AvailableData = [string[]]@('SignInData', 'ActivityData', 'ActivationsData', 'CopilotData', 'M365AppUsageData', 'EmailAppUsageData', 'TeamsDeviceData')
+        }
+        $context = Build-UserContext -UPN $Upn -Lookups $lookups -SkuInventoryData $inventory -SkuData $script:calSku -Thresholds $thresholds -Now $script:calNow `
+            -EntraData @{ AdminRoles = @{}; PimEligibleRoles = $null; PimActiveRoles = $null; CaDataLoaded = $true } `
+            -ExoData @{ MdoCoverageByUpn = @{}; MdoPolicyDomains = @{}; MdoAllTenantSources = @{} }
+        if ($null -eq $context) { throw 'Build-UserContext returned no context' }
+        $context.CaPolicies = ''; $context.RiskPolicies = ''; $context.MdoPolicyCoverage = ''; $context.MdoCoverageNonBuiltIn = $false
+        if ($Verdict) { $context.NiSignatureVerdict = $Verdict }
+        # The seat is what it says it is, or the test fails here.
+        if ([bool]$context.IsDormant -ne ($Arm -eq 'dormant')) { throw "the seat is not on the $Arm arm -- IsDormant reads $($context.IsDormant)" }
+        if ($Forward -and [string]::IsNullOrWhiteSpace($context.ForwardingTarget)) { throw 'the forward did not reach the context' }
+        return @{ Ctx = $context; Tenant = $tenant; Inventory = $inventory }
+    }
+    # The whole scenario set in order, then the real row. A scenario that threw would read as "no card".
+    function script:Invoke-CalSet {
+        param($Seat)
+        Reset-ScenarioErrorTotal
+        $recs = @(Invoke-Scenarios -Scenarios $script:calScenarios -Context $Seat.Ctx -TenantContext $Seat.Tenant)
+        if ((Get-ScenarioErrorTotal) -gt 0) { throw 'a scenario threw on this seat' }
+        $row = Build-UserRow -Context $Seat.Ctx -Recommendations $recs -PrimaryCategory (Get-PrimaryCategory -Results $recs) -SkuInventoryData $Seat.Inventory
+        return @{ Seat = $Seat; Recs = $recs; Row = $row }
+    }
+    function script:Get-CalCard { param($Run, [string]$Tag) return @($Run.Recs | Where-Object { $_.Tag -eq $Tag }) }
+    # One card on its own, beside prior cards given as tag -> saving.
+    function script:Invoke-CalScenario {
+        param([string]$File, $Seat, [hashtable]$Prior = @{})
+        $definition = & (Join-Path $script:calRoot "scenarios\$File")
+        $results = [System.Collections.Generic.Dictionary[string, System.Collections.Generic.List[Recommendation]]]::new([StringComparer]::OrdinalIgnoreCase)
+        foreach ($tag in $Prior.Keys) {
+            $rec = [Recommendation]::new(); $rec.Tag = $tag; $rec.Savings = [decimal]$Prior[$tag]; $rec.Tier = 2; $rec.Confidence = 'Review'; $rec.Text = 'prior'
+            $results[$tag] = [System.Collections.Generic.List[Recommendation]]::new(); $results[$tag].Add($rec)
+        }
+        return @(& $definition.Evaluate $Seat.Ctx $results $Seat.Tenant | Where-Object { $null -ne $_ })
+    }
+    function script:Get-CalTags { param($Run) return @($Run.Recs | ForEach-Object { $_.Tag }) }
+    # The packages of a run: action -> accounts in it, from the exported CSV text.
+    function script:Get-CalPackages {
+        param([object[]]$Runs)
+        $csv = @($Runs | ForEach-Object { $_.Row } | ConvertTo-Csv | ConvertFrom-Csv)
+        $plan = Build-RemediationPlan -UserRows $csv -ActionData $script:calActions -Config @{ HourlyRateEUR = [decimal]125 } -SkuData $script:calSku
+        $map = @{}
+        foreach ($phase in @($plan.Phases)) { foreach ($package in @($phase.Packages)) { $map[$package.Action] = @($package.Users | ForEach-Object { $_.UPN }) } }
+        return $map
+    }
+    # What the exported row says after the CSV round trip.
+    function script:Get-CalCsvRow { param($Run) return @($Run.Row | ConvertTo-Csv | ConvertFrom-Csv)[0] }
+    function script:Assert-CalMoney {
+        param($Value, [decimal]$Amount, [string]$Because)
+        $Value | Should -BeOfType ([decimal]) -Because $Because
+        $Value | Should -Be $Amount -Because $Because
+    }
+    function script:Get-CalRowMoney { param($Run) return $Run.Row.'Estimated Annual Savings (EUR)' }
+}
+
+AfterAll {
+    if ($script:calOldCulture) { [System.Threading.Thread]::CurrentThread.CurrentCulture = $script:calOldCulture }
+}
+
+Describe 'Finding 28 calendar evidence: what one email report row says' {
+    It 'reads <Cell> as <State>, from an object and from a dictionary, in either column' -ForEach $script:calCells {
+        foreach ($column in 'Meeting Created Count', 'Meeting Interacted Count') {
+            $other = if ($column -eq 'Meeting Created Count') { 'Meeting Interacted Count' } else { 'Meeting Created Count' }
+            $table = @{ $column = $Cell; $other = 0 }
+            foreach ($row in [pscustomobject]$table, $table) {
+                $reading = Get-LoaCalendarUseReading -Ctx ([pscustomobject]@{ Email = $row; MissingDataSources = @() })
+                $own = if ($column -eq 'Meeting Created Count') { $reading.Created } else { $reading.Interacted }
+                $own.State | Should -BeExactly $State
+                if ($null -eq $Value) { $own.Value | Should -BeNullOrEmpty } else { $own.Value | Should -BeOfType ([long]); $own.Value | Should -Be $Value }
+                $reading.Used | Should -BeExactly ($null -ne $Value -and $Value -gt 0)
+                $reading.State | Should -BeExactly $(if ($Value -gt 0) { 'Used' } elseif ($State -eq 'ValueUnread') { 'ValueUnread' } else { 'Measured' })
+            }
+        }
+    }
+    It 'a positive in either column is use, whatever the other cell holds' {
+        foreach ($other in '', 'x', -1, 0, 5) {
+            foreach ($pair in @{ 'Meeting Created Count' = 3; 'Meeting Interacted Count' = $other }, @{ 'Meeting Created Count' = $other; 'Meeting Interacted Count' = 3 }) {
+                (Get-LoaCalendarUseReading -Ctx ([pscustomobject]@{ Email = [pscustomobject]$pair; MissingDataSources = @() })).State | Should -BeExactly 'Used'
+            }
+        }
+        $missing = Get-LoaCalendarUseReading -Ctx ([pscustomobject]@{ Email = [pscustomobject]@{ 'Meeting Interacted Count' = 35 }; MissingDataSources = @() })
+        $missing.State | Should -BeExactly 'Used' -Because 'a surviving positive proves use beside a missing column'
+        $missing.Created.State | Should -BeExactly 'ColumnAbsent'
+    }
+    It 'ranks the states: an unreadable cell beats a missing column, a missing column beats a measured zero' {
+        $of = { param($row) (Get-LoaCalendarUseReading -Ctx ([pscustomobject]@{ Email = [pscustomobject]$row; MissingDataSources = @() })).State }
+        & $of @{ 'Meeting Created Count' = ''; 'Meeting Interacted Count' = 0 } | Should -BeExactly 'ValueUnread'
+        & $of @{ 'Meeting Interacted Count' = '' } | Should -BeExactly 'ValueUnread'
+        & $of @{ 'Meeting Created Count' = 0 } | Should -BeExactly 'ColumnAbsent'
+        & $of @{ 'Meeting Interacted Count' = 0 } | Should -BeExactly 'ColumnAbsent'
+        & $of @{ 'User Principal Name' = 'seat@contoso.com' } | Should -BeExactly 'ColumnAbsent'
+        & $of @{ 'Meeting Created Count' = 0; 'Meeting Interacted Count' = 0 } | Should -BeExactly 'Measured'
+    }
+    It 'an absent row is no zero and no use, whether the row or the marker says so, and a null context never throws' {
+        $zero = [pscustomobject]@{ 'Meeting Created Count' = 0; 'Meeting Interacted Count' = 0 }
+        foreach ($context in $null, [pscustomobject]@{ Email = $null }, [pscustomobject]@{ Email = $zero; MissingDataSources = @('EmailActivity') }) {
+            $reading = Get-LoaCalendarUseReading -Ctx $context
+            $reading.State | Should -BeExactly 'RowAbsent'
+            $reading.Used | Should -BeFalse
+        }
+    }
+    It 'reads the raw cell: the context counters read a blank as 0 and cannot tell it from a measured zero' {
+        $seat = New-CalSeat -Mail @{ Send = 0; Receive = 0; Read = 0; Created = ''; Interacted = 0 }
+        $seat.Ctx.EmailTotal | Should -Be 0
+        (Get-LoaCalendarUseReading -Ctx $seat.Ctx).Created.State | Should -BeExactly 'ValueUnread'
+    }
+    It 'names only the counts that were measured, a measured zero included' {
+        $of = { param($row) Get-LoaCalendarUsePhrase -Reading (Get-LoaCalendarUseReading -Ctx ([pscustomobject]@{ Email = [pscustomobject]$row; MissingDataSources = @() })) }
+        & $of @{ 'Meeting Created Count' = 1; 'Meeting Interacted Count' = 1 } | Should -BeExactly '1 meeting created and 1 meeting interaction'
+        & $of @{ 'Meeting Created Count' = 2; 'Meeting Interacted Count' = '' } | Should -BeExactly '2 meetings created'
+        & $of @{ 'Meeting Interacted Count' = 7 } | Should -BeExactly '7 meeting interactions'
+        & $of @{ 'Meeting Created Count' = 0; 'Meeting Interacted Count' = 7 } | Should -BeExactly '0 meetings created and 7 meeting interactions'
+        & $of @{ 'User Principal Name' = 'seat@contoso.com' } | Should -BeExactly ''
+    }
+    It '(control) the mail reader is unchanged: it still reads its three columns from the same row' {
+        $reading = Get-LoaMailCountReading -Ctx ([pscustomobject]@{ Email = [pscustomobject]@{ 'Send Count' = 0; 'Receive Count' = ''; 'Meeting Created Count' = 9 }; MissingDataSources = @() })
+        $reading.Send.State | Should -BeExactly 'Measured'
+        $reading.Receive.State | Should -BeExactly 'ValueUnread'
+        $reading.Read.State | Should -BeExactly 'ColumnAbsent'
+    }
+    It '(control) Build-UserContext keeps EmailTotal as send plus receive and the intensity as it was, whatever the calendar says' {
+        $seat = New-CalSeat -Mail @{ Send = 2; Receive = 3; Read = 0; Created = 90; Interacted = 350 }
+        $seat.Ctx.EmailTotal | Should -Be 5
+        $seat.Ctx.EmailIntensity | Should -BeExactly 'Low'
+        (New-CalSeat -Mail $script:calZeroMail).Ctx.EmailTotal | Should -Be 0
+    }
+}
+
+Describe 'Finding 28 card 275: the standalone mailbox with no mail and a calendar' {
+    # The seat has no Active User report row, which is how 050 leaves a zero-activity standalone mailbox to 275 in the whole set.
+    It '(control) a measured-zero twin is booked as before: Tier 1, the whole plan, the whole set' {
+        $run = Invoke-CalSet (New-CalSeat -NoActiveRow)
+        $card = Get-CalCard $run 'EXO_SHELFWARE'
+        $card.Count | Should -Be 1
+        Assert-CalMoney $card[0].Savings 42 '275'
+        $card[0].Tier | Should -Be 1
+        Assert-CalMoney (Get-CalRowMoney $run) 42 'the row'
+        $card[0].Text | Should -Not -Match 'calendar' -Because 'a fully measured feed has nothing to disclose'
+    }
+    It '<Name>: the card stands down in the whole set and the row books nothing' -ForEach $script:calUsed {
+        $run = Invoke-CalSet (New-CalSeat -NoActiveRow -Mail @{ Send = 0; Receive = 0; Read = 0; Created = $Created; Interacted = $Interacted })
+        (Get-CalCard $run 'EXO_SHELFWARE').Count | Should -Be 0
+        Assert-CalMoney (Get-CalRowMoney $run) 0 'the row'
+        "$($run.Row.'Savings Breakdown')" | Should -Not -Match 'EXO_SHELFWARE'
+        @(Invoke-Scenarios -Scenarios @($script:calScenarios | Where-Object { $_.Tag -eq 'EXO_SHELFWARE' }) -Context $run.Seat.Ctx -TenantContext $run.Seat.Tenant).Count | Should -Be 0
+    }
+    It 'a blank or invalid cell on a present column withholds the claim from that seat only: <Cell> in <Column>' -ForEach @(
+        @{ Cell = '';    Column = 'Created' }, @{ Cell = '';    Column = 'Interacted' }
+        @{ Cell = 'x3';  Column = 'Created' }, @{ Cell = '-1';  Column = 'Interacted' }
+        @{ Cell = $null; Column = 'Created' }, @{ Cell = '1.0'; Column = 'Interacted' }
+    ) {
+        $mail = @{ Send = 0; Receive = 0; Read = 0; Created = 0; Interacted = 0 }; $mail[$Column] = $Cell
+        $unread = Invoke-CalSet (New-CalSeat -NoActiveRow -Upn 'unread@contoso.com' -Mail $mail)
+        $zero = Invoke-CalSet (New-CalSeat -NoActiveRow -Upn 'measured@contoso.com')
+        (Get-CalCard $unread 'EXO_SHELFWARE').Count | Should -Be 0
+        Assert-CalMoney (Get-CalRowMoney $unread) 0 'the unreadable seat'
+        Assert-CalMoney (Get-CalRowMoney $zero) 42 'the measured seat in the same feed'
+        (Get-CalCard $zero 'EXO_SHELFWARE').Count | Should -Be 1
+    }
+    It 'an unreadable cell beside a missing column still withholds' {
+        $run = Invoke-CalSet (New-CalSeat -NoActiveRow -Mail @{ Send = 0; Receive = 0; Read = 0; Created = '' })
+        (Get-CalCard $run 'EXO_SHELFWARE').Count | Should -Be 0
+    }
+    It 'a missing <Missing> column keeps the booking and says so, on every seat of the feed' -ForEach @(
+        @{ Missing = 'Created';    Mail = @{ Send = 0; Receive = 0; Read = 0; Interacted = 0 } }
+        @{ Missing = 'Interacted'; Mail = @{ Send = 0; Receive = 0; Read = 0; Created = 0 } }
+        @{ Missing = 'both';       Mail = @{ Send = 0; Receive = 0; Read = 0 } }
+    ) {
+        foreach ($upn in 'one@contoso.com', 'two@contoso.com') {
+            $run = Invoke-CalSet (New-CalSeat -NoActiveRow -Upn $upn -Mail $Mail)
+            $card = Get-CalCard $run 'EXO_SHELFWARE'
+            $card.Count | Should -Be 1 -Because 'a column the report lacks for every account is not withheld feed-wide'
+            Assert-CalMoney $card[0].Savings 42 '275'
+            Assert-CalMoney (Get-CalRowMoney $run) 42 'the row'
+            $card[0].Tier | Should -Be 1
+            ([regex]::Matches($card[0].Text, 'Calendar use of this mailbox could not be checked: the email activity report lacks a meeting count column\.')).Count | Should -Be 1
+            $card[0].Text | Should -Match 'Calendar use of this mailbox could not be checked[^.]*\. (Potential annual savings|Removing)|Calendar use of this mailbox could not be checked[^.]*\.( Potential annual savings: \S+)$' -Because 'the money sentence stays last'
+        }
+    }
+    It 'a card that books nothing still says the calendar was not checked: an archive that holds the license prints the same unused-mailbox text' {
+        $seat = New-CalSeat -NoActiveRow -Mail @{ Send = 0; Receive = 0; Read = 0 }
+        $seat.Ctx.HasArchiveMailbox = $true
+        $card = @(Invoke-CalScenario '275-StandaloneExoShelfware.ps1' $seat)
+        $card.Count | Should -Be 1
+        Assert-CalMoney $card[0].Savings 0 'held by the archive'
+        $card[0].Tier | Should -Be 2
+        $card[0].Text | Should -Match 'zero email activity'
+        $card[0].Text | Should -Match ([regex]::Escape('Calendar use of this mailbox could not be checked: the email activity report lacks a meeting count column.'))
+    }
+    It 'a missing column beside the surviving positive still stands the card down: <Missing>' -ForEach @(
+        @{ Missing = 'Created';    Mail = @{ Send = 0; Receive = 0; Read = 0; Interacted = 35 } }
+        @{ Missing = 'Interacted'; Mail = @{ Send = 0; Receive = 0; Read = 0; Created = 9 } }
+    ) {
+        $run = Invoke-CalSet (New-CalSeat -NoActiveRow -Mail $Mail)
+        (Get-CalCard $run 'EXO_SHELFWARE').Count | Should -Be 0
+        Assert-CalMoney (Get-CalRowMoney $run) 0 'the row'
+    }
+    It '(control) a report row the account has none of keeps today booking, with nothing to disclose' {
+        $run = Invoke-CalSet (New-CalSeat -NoActiveRow -Mail $null)
+        $card = Get-CalCard $run 'EXO_SHELFWARE'
+        $card.Count | Should -Be 1
+        Assert-CalMoney $card[0].Savings 42 '275'
+        $card[0].Text | Should -Not -Match 'Calendar use'
+    }
+    It '(control) one mail read stands the card down with a measured-zero calendar' {
+        $run = Invoke-CalSet (New-CalSeat -NoActiveRow -Mail @{ Send = 0; Receive = 0; Read = 1; Created = 0; Interacted = 0 })
+        (Get-CalCard $run 'EXO_SHELFWARE').Count | Should -Be 0
+    }
+    It 'a mixed feed keeps the seat that earns: the calendar seat loses the shelfware card and the measured seat keeps it' {
+        $runs = @(
+            Invoke-CalSet (New-CalSeat -NoActiveRow -Upn 'cal@contoso.com' -Mail @{ Send = 0; Receive = 0; Read = 0; Created = 9; Interacted = 35 })
+            Invoke-CalSet (New-CalSeat -NoActiveRow -Upn 'zero@contoso.com')
+        )
+        $csv = @($runs | ForEach-Object { $_.Row } | ConvertTo-Csv | ConvertFrom-Csv)
+        @($csv | Where-Object { $_.'All Tags' -match 'EXO_SHELFWARE' } | ForEach-Object { $_.'User Principal Name' }) | Should -Be @('zero@contoso.com')
+    }
+}
+
+Describe 'Finding 28 card 040: the dormant account with no mail and a calendar' {
+    It '(control) the priced shared-mailbox conversion of a received-mail account is the same card, price and package beside a calendar: <Name>' -ForEach $script:calUsed {
+        $base = Invoke-CalSet (New-CalSeat -Skus 'ENTERPRISEPACK' -Arm dormant -MailboxMB 200 -Mail @{ Send = 0; Receive = 150; Read = 0; Created = 0; Interacted = 0 })
+        $run = Invoke-CalSet (New-CalSeat -Skus 'ENTERPRISEPACK' -Arm dormant -MailboxMB 200 -Mail @{ Send = 0; Receive = 150; Read = 0; Created = $Created; Interacted = $Interacted })
+        (Get-CalTags $base) | Should -Be @('SHARED_MBX_CANDIDATE')
+        (Get-CalTags $run) | Should -Be @('SHARED_MBX_CANDIDATE')
+        $card = (Get-CalCard $run 'SHARED_MBX_CANDIDATE')[0]
+        Assert-CalMoney $card.Savings 330.96d 'the conversion'
+        $card.Tier | Should -Be 1
+        Assert-CalMoney (Get-CalRowMoney $run) 330.96d 'the row'
+        (Get-CalPackages $run).Keys | Should -Contain 'Convert to shared mailboxes'
+        (Get-CalPackages $base).Keys | Should -Contain 'Convert to shared mailboxes'
+    }
+    It '(control) a measured-zero twin is DORMANT, Tier 1, the whole annual cost' {
+        $run = Invoke-CalSet (New-CalSeat -Skus 'ENTERPRISEPACK' -Arm dormant)
+        $card = Get-CalCard $run 'DORMANT'
+        $card.Count | Should -Be 1
+        $card[0].Tier | Should -Be 1
+        Assert-CalMoney $card[0].Savings 330.96d 'DORMANT'
+        Assert-CalMoney (Get-CalRowMoney $run) 330.96d 'the row'
+        $card[0].Text | Should -Match 'record no last-activity date for any workload'
+    }
+    It '<Name>: STALE_SIGNIN at Tier 2, Review, EUR 0, marked, and no DORMANT, in the row and the CSV' -ForEach $script:calUsed {
+        $run = Invoke-CalSet (New-CalSeat -Skus 'ENTERPRISEPACK' -Arm dormant -Mail @{ Send = 0; Receive = 0; Read = 0; Created = $Created; Interacted = $Interacted })
+        (Get-CalCard $run 'DORMANT').Count | Should -Be 0
+        $card = Get-CalCard $run 'STALE_SIGNIN'
+        $card.Count | Should -Be 1
+        Assert-CalMoney $card[0].Savings 0 'STALE_SIGNIN'
+        $card[0].Tier | Should -Be 2
+        $card[0].Confidence | Should -BeExactly 'Review'
+        $card[0].Metadata['RemediationIneligible'] | Should -BeTrue -Because 'the calendar is the one signal that opens the branch'
+        $card[0].Text | Should -Match ([regex]::Escape("calendar activity ($Says recorded)"))
+        $card[0].Text | Should -Not -Match 'record no last-activity date'
+        "$($run.Row.'Savings Breakdown')" | Should -Not -Match 'DORMANT'
+        (Get-CalCsvRow $run).'Remediation Ineligible Tags' | Should -Match 'STALE_SIGNIN'
+        (Get-CalCsvRow $run).'All Tags' | Should -Match 'STALE_SIGNIN'
+    }
+    It 'a mixed row keeps its unrelated claim beside the calendar: the E3 swap books, the whole-account removal does not' {
+        $run = Invoke-CalSet (New-CalSeat -Skus 'ENTERPRISEPACK' -Arm dormant -Mail @{ Send = 0; Receive = 0; Read = 0; Created = 9; Interacted = 35 })
+        "$($run.Row.'Savings Breakdown')" | Should -BeExactly 'TEAMS_UNBUNDLING=93.48'
+        Assert-CalMoney (Get-CalRowMoney $run) 93.48d 'the row'
+    }
+    It '(control) the unmarked mail-read twin is STALE_SIGNIN too and keeps its routing' {
+        $run = Invoke-CalSet (New-CalSeat -Skus 'ENTERPRISEPACK' -Arm dormant -Mail @{ Send = 0; Receive = 0; Read = 4; Created = 0; Interacted = 0 })
+        $card = Get-CalCard $run 'STALE_SIGNIN'
+        $card.Count | Should -Be 1
+        $card[0].Metadata.ContainsKey('RemediationIneligible') | Should -BeFalse
+        (Get-CalCard $run 'DORMANT').Count | Should -Be 0
+    }
+    It 'no automation reading books the whole account beside the calendar: <Name>' -ForEach $script:calUsed {
+        $mail = @{ Send = 0; Receive = 0; Read = 0; Created = $Created; Interacted = $Interacted }
+        $zero = Invoke-CalSet (New-CalSeat -Skus 'ENTERPRISEPACK' -Arm dormant -Verdict 'Automation')
+        $cal = Invoke-CalSet (New-CalSeat -Skus 'ENTERPRISEPACK' -Arm dormant -Verdict 'Automation' -Mail $mail)
+        (Get-CalCard $cal 'AUTOMATION_ACCOUNT').Count | Should -Be 0
+        (Get-CalCard $cal 'STALE_SIGNIN').Count | Should -Be 1
+        "$($cal.Row.'Savings Breakdown')" | Should -Not -Match 'AUTOMATION_ACCOUNT|DORMANT'
+        $cal.Row.'Estimated Annual Savings (EUR)' | Should -BeLessThan 330.96d
+        (Get-CalTags $zero) | Should -Not -Contain 'STALE_SIGNIN'
+    }
+    It 'a service-pattern account is not booked as an automation account beside a calendar' {
+        $mail = @{ Send = 0; Receive = 0; Read = 0; Created = 9; Interacted = 0 }
+        $run = Invoke-CalSet (New-CalSeat -Skus 'ENTERPRISEPACK' -Arm dormant -Upn 'svc_scan@contoso.com' -Mail $mail)
+        (Get-CalTags $run) | Should -Not -Contain 'AUTOMATION_ACCOUNT'
+        (Get-CalTags $run) | Should -Not -Contain 'DORMANT'
+        (Get-CalTags (Invoke-CalSet (New-CalSeat -Skus 'ENTERPRISEPACK' -Arm dormant -Upn 'svc_scan@contoso.com'))) | Should -Contain 'AUTOMATION_ACCOUNT'
+    }
+    It '(control) a measured zero, a blank, an invalid cell and a missing column beside a measured zero change nothing: <Name>' -ForEach @(
+        @{ Name = 'blank created';        Mail = @{ Send = 0; Receive = 0; Read = 0; Created = '';   Interacted = 0 } }
+        @{ Name = 'invalid interacted';   Mail = @{ Send = 0; Receive = 0; Read = 0; Created = 0;    Interacted = 'x3' } }
+        @{ Name = 'created missing';      Mail = @{ Send = 0; Receive = 0; Read = 0; Interacted = 0 } }
+        @{ Name = 'interacted missing';   Mail = @{ Send = 0; Receive = 0; Read = 0; Created = 0 } }
+        @{ Name = 'both missing';         Mail = @{ Send = 0; Receive = 0; Read = 0 } }
+        @{ Name = 'no row';               Mail = $null }
+    ) {
+        $run = Invoke-CalSet (New-CalSeat -Skus 'ENTERPRISEPACK' -Arm dormant -Mail $Mail)
+        (Get-CalCard $run 'DORMANT').Count | Should -Be 1
+        Assert-CalMoney (Get-CalRowMoney $run) 330.96d 'the row'
+        (Get-CalCard $run 'STALE_SIGNIN').Count | Should -Be 0
+    }
+    It 'a missing column beside the surviving positive routes like the positive: <Name>' -ForEach @(
+        @{ Name = 'created missing';    Mail = @{ Send = 0; Receive = 0; Read = 0; Interacted = 35 } }
+        @{ Name = 'interacted missing'; Mail = @{ Send = 0; Receive = 0; Read = 0; Created = 9 } }
+        @{ Name = 'a blank beside a positive'; Mail = @{ Send = 0; Receive = 0; Read = 0; Created = ''; Interacted = 35 } }
+    ) {
+        $run = Invoke-CalSet (New-CalSeat -Skus 'ENTERPRISEPACK' -Arm dormant -Mail $Mail)
+        (Get-CalCard $run 'DORMANT').Count | Should -Be 0
+        (Get-CalCard $run 'STALE_SIGNIN').Count | Should -Be 1
+    }
+    It 'a calendar card alone is in no review package; the unmarked mail-read twin is' {
+        # Exchange Plan 1 alone, dormant: no other card fires, so the single claim is the one under test.
+        $cal = Invoke-CalSet (New-CalSeat -Arm dormant -Upn 'calendar@contoso.com' -Mail @{ Send = 0; Receive = 0; Read = 0; Created = 9; Interacted = 35 })
+        $read = Invoke-CalSet (New-CalSeat -Arm dormant -Upn 'reader@contoso.com' -Mail @{ Send = 0; Receive = 0; Read = 4; Created = 0; Interacted = 0 })
+        (Get-CalTags $cal) | Should -Contain 'STALE_SIGNIN'
+        (Get-CalTags $read) | Should -Contain 'STALE_SIGNIN'
+        $both = Get-CalPackages @($cal, $read)
+        $reviewPackage = 'Review stale sign-in accounts'
+        $both.Keys | Should -Contain $reviewPackage
+        $both[$reviewPackage] | Should -Be @('reader@contoso.com')
+        (Get-CalPackages $cal).Keys | Should -Not -Contain $reviewPackage
+        @((Get-CalPackages $cal).Values | ForEach-Object { $_ }) | Should -Not -Contain 'calendar@contoso.com'
+    }
+}
+
+Describe 'Finding 28 card 030: the account with no sign-in on record and a calendar' {
+    It '(control) the priced shared-mailbox conversion of a received-mail account is the same card, price and package beside a calendar: <Name>' -ForEach $script:calUsed {
+        $base = Invoke-CalSet (New-CalSeat -Skus 'ENTERPRISEPACK' -Arm never -MailboxMB 200 -Mail @{ Send = 0; Receive = 150; Read = 0; Created = 0; Interacted = 0 })
+        $run = Invoke-CalSet (New-CalSeat -Skus 'ENTERPRISEPACK' -Arm never -MailboxMB 200 -Mail @{ Send = 0; Receive = 150; Read = 0; Created = $Created; Interacted = $Interacted })
+        (Get-CalTags $base) | Should -Be @('SHARED_MBX_CANDIDATE')
+        (Get-CalTags $run) | Should -Be @('SHARED_MBX_CANDIDATE')
+        $card = (Get-CalCard $run 'SHARED_MBX_CANDIDATE')[0]
+        Assert-CalMoney $card.Savings 330.96d 'the conversion'
+        $card.Tier | Should -Be 1
+        Assert-CalMoney (Get-CalRowMoney $run) 330.96d 'the row'
+        (Get-CalPackages $run).Keys | Should -Contain 'Convert to shared mailboxes'
+        (Get-CalPackages $base).Keys | Should -Contain 'Convert to shared mailboxes'
+    }
+    It '(control) a measured-zero twin is NEVER_SIGNED_IN, Tier 1, the whole annual cost' {
+        $run = Invoke-CalSet (New-CalSeat -Skus 'ENTERPRISEPACK' -Arm never)
+        $card = Get-CalCard $run 'NEVER_SIGNED_IN'
+        $card.Count | Should -Be 1
+        $card[0].Tier | Should -Be 1
+        Assert-CalMoney $card[0].Savings 330.96d 'NEVER_SIGNED_IN'
+        Assert-CalMoney (Get-CalRowMoney $run) 330.96d 'the row'
+    }
+    It '<Name>: the activity card at Tier 2, Review, EUR 0, marked, naming the calendar' -ForEach $script:calUsed {
+        $run = Invoke-CalSet (New-CalSeat -Skus 'ENTERPRISEPACK' -Arm never -Mail @{ Send = 0; Receive = 0; Read = 0; Created = $Created; Interacted = $Interacted })
+        $card = Get-CalCard $run 'NEVER_SIGNED_IN'
+        $card.Count | Should -Be 1
+        Assert-CalMoney $card[0].Savings 0 'NEVER_SIGNED_IN'
+        $card[0].Tier | Should -Be 2
+        $card[0].Confidence | Should -BeExactly 'Review'
+        $card[0].Metadata['RemediationIneligible'] | Should -BeTrue
+        $card[0].Text | Should -Match ([regex]::Escape("yet activity was detected in the last 90 days (calendar activity: $Says)"))
+        $card[0].Text | Should -Not -Match 'genuinely never signed in'
+        Assert-CalMoney (Get-CalRowMoney $run) 0 'the row'
+        (Get-CalCsvRow $run).'Remediation Ineligible Tags' | Should -Match 'NEVER_SIGNED_IN'
+        (Get-CalPackages $run).Keys | Should -Not -Contain 'Reclaim never-used licenses'
+    }
+    It 'beside an automation reading the whole account is not booked: <Name>' -ForEach $script:calUsed {
+        $run = Invoke-CalSet (New-CalSeat -Skus 'ENTERPRISEPACK' -Arm never -Verdict 'Automation' -Mail @{ Send = 0; Receive = 0; Read = 0; Created = $Created; Interacted = $Interacted })
+        (Get-CalTags $run) | Should -Not -Contain 'AUTOMATION_ACCOUNT'
+        Assert-CalMoney (Get-CalRowMoney $run) 0 'the row'
+        (Get-CalCard $run 'NEVER_SIGNED_IN').Count | Should -Be 1
+    }
+    It '(control) a verdict that reads automation books the whole account on a measured-zero calendar' {
+        $run = Invoke-CalSet (New-CalSeat -Skus 'ENTERPRISEPACK' -Arm never -Verdict 'Automation')
+        (Get-CalTags $run) | Should -Contain 'AUTOMATION_ACCOUNT'
+    }
+    It '(control) the mail-read twin is the same card, unmarked' {
+        $run = Invoke-CalSet (New-CalSeat -Skus 'ENTERPRISEPACK' -Arm never -Mail @{ Send = 0; Receive = 0; Read = 4; Created = 0; Interacted = 0 })
+        $card = Get-CalCard $run 'NEVER_SIGNED_IN'
+        $card.Count | Should -Be 1
+        $card[0].Tier | Should -Be 2
+        $card[0].Metadata.ContainsKey('RemediationIneligible') | Should -BeFalse
+    }
+    It '(control) a calendar beside received mail keeps the card unmarked: the mail already opens the branch' {
+        $run = Invoke-CalSet (New-CalSeat -Skus 'ENTERPRISEPACK' -Arm never -Mail @{ Send = 0; Receive = 12; Read = 0; Created = 9; Interacted = 0 })
+        $card = Get-CalCard $run 'NEVER_SIGNED_IN'
+        $card.Count | Should -Be 1
+        $card[0].Tier | Should -Be 2
+        $card[0].Metadata.ContainsKey('RemediationIneligible') | Should -BeFalse
+    }
+    It 'inside the onboarding window the calendar opens the activity card, which the watch tag carries, marked' {
+        $run = Invoke-CalSet (New-CalSeat -Skus 'ENTERPRISEPACK' -Arm never -AccountAgeDays 45 -Mail @{ Send = 0; Receive = 0; Read = 0; Created = 9; Interacted = 35 })
+        $card = Get-CalCard $run 'ONBOARDING_WATCH'
+        $card.Count | Should -Be 1
+        $card[0].Text | Should -Match 'calendar activity: 9 meetings created and 35 meeting interactions'
+        $card[0].Metadata['RemediationIneligible'] | Should -BeTrue
+        Assert-CalMoney (Get-CalRowMoney $run) 0 'the row'
+    }
+    It '(control) a measured zero, a blank, an invalid cell and a missing column beside a measured zero change nothing: <Name>' -ForEach @(
+        @{ Name = 'blank created';        Mail = @{ Send = 0; Receive = 0; Read = 0; Created = '';   Interacted = 0 } }
+        @{ Name = 'invalid interacted';   Mail = @{ Send = 0; Receive = 0; Read = 0; Created = 0;    Interacted = 'x3' } }
+        @{ Name = 'created missing';      Mail = @{ Send = 0; Receive = 0; Read = 0; Interacted = 0 } }
+        @{ Name = 'interacted missing';   Mail = @{ Send = 0; Receive = 0; Read = 0; Created = 0 } }
+        @{ Name = 'both missing';         Mail = @{ Send = 0; Receive = 0; Read = 0 } }
+        @{ Name = 'no row';               Mail = $null }
+    ) {
+        $run = Invoke-CalSet (New-CalSeat -Skus 'ENTERPRISEPACK' -Arm never -Mail $Mail)
+        $card = Get-CalCard $run 'NEVER_SIGNED_IN'
+        $card.Count | Should -Be 1
+        $card[0].Tier | Should -Be 1
+        Assert-CalMoney (Get-CalRowMoney $run) 330.96d 'the row'
+    }
+    It 'a missing column beside the surviving positive routes like the positive: <Name>' -ForEach @(
+        @{ Name = 'created missing';    Mail = @{ Send = 0; Receive = 0; Read = 0; Interacted = 35 } }
+        @{ Name = 'interacted missing'; Mail = @{ Send = 0; Receive = 0; Read = 0; Created = 9 } }
+    ) {
+        $run = Invoke-CalSet (New-CalSeat -Skus 'ENTERPRISEPACK' -Arm never -Mail $Mail)
+        $card = Get-CalCard $run 'NEVER_SIGNED_IN'
+        $card[0].Tier | Should -Be 2
+        Assert-CalMoney (Get-CalRowMoney $run) 0 'the row'
+    }
+}
+
+Describe 'Finding 28 card 050: the signed-in account with nothing else, beside a calendar' {
+    It '(control) a measured-zero twin earns its NO_ACTIVITY claim' {
+        $run = Invoke-CalSet (New-CalSeat -Skus 'ENTERPRISEPACK')
+        (Get-CalCard $run 'NO_ACTIVITY').Count | Should -Be 1
+        Assert-CalMoney (Get-CalRowMoney $run) 226.56d 'the row'
+    }
+    It '(control) a measured-zero twin with only OneDrive sync earns its BACKGROUND_SYNC claim' {
+        $run = Invoke-CalSet (New-CalSeat -Skus 'ENTERPRISEPACK' -OdSync)
+        $card = Get-CalCard $run 'BACKGROUND_SYNC'
+        $card.Count | Should -Be 1
+        $card[0].Tier | Should -Be 2
+        (Get-CalTags $run) | Should -Not -Contain 'NO_ACTIVITY'
+    }
+    It '<Name>: no NO_ACTIVITY, no COLD_STORAGE, nothing booked from 050' -ForEach $script:calUsed {
+        $run = Invoke-CalSet (New-CalSeat -Skus 'ENTERPRISEPACK' -BigMailbox -Mail @{ Send = 0; Receive = 0; Read = 0; Created = $Created; Interacted = $Interacted })
+        (Get-CalTags $run) | Should -Not -Contain 'NO_ACTIVITY'
+        (Get-CalTags $run) | Should -Not -Contain 'COLD_STORAGE'
+        (Get-CalTags $run) | Should -Not -Contain 'BACKGROUND_SYNC'
+        "$($run.Row.'Savings Breakdown')" | Should -Not -Match 'NO_ACTIVITY|BACKGROUND_SYNC|COLD_STORAGE'
+        @(Invoke-Scenarios -Scenarios @($script:calScenarios | Where-Object { $_.Tag -eq 'NO_ACTIVITY' }) -Context $run.Seat.Ctx -TenantContext $run.Seat.Tenant).Count | Should -Be 0
+    }
+    It '<Name>: OneDrive sync as the only other activity is not an abandoned device' -ForEach $script:calUsed {
+        $run = Invoke-CalSet (New-CalSeat -Skus 'ENTERPRISEPACK' -OdSync -Mail @{ Send = 0; Receive = 0; Read = 0; Created = $Created; Interacted = $Interacted })
+        (Get-CalTags $run) | Should -Not -Contain 'BACKGROUND_SYNC'
+        (Get-CalTags $run) | Should -Not -Contain 'NO_ACTIVITY'
+        "$($run.Row.'Savings Breakdown')" | Should -Not -Match 'BACKGROUND_SYNC|NO_ACTIVITY'
+    }
+    It '(control) a mail read leaves the same exit' {
+        $run = Invoke-CalSet (New-CalSeat -Skus 'ENTERPRISEPACK' -OdSync -Mail @{ Send = 0; Receive = 0; Read = 4; Created = 0; Interacted = 0 })
+        (Get-CalTags $run) | Should -Not -Contain 'BACKGROUND_SYNC'
+    }
+    It '(control) a measured zero, a blank, an invalid cell and a missing column change nothing: <Name>' -ForEach @(
+        @{ Name = 'blank created';      Mail = @{ Send = 0; Receive = 0; Read = 0; Created = '';   Interacted = 0 } }
+        @{ Name = 'invalid interacted'; Mail = @{ Send = 0; Receive = 0; Read = 0; Created = 0;    Interacted = 'x3' } }
+        @{ Name = 'created missing';    Mail = @{ Send = 0; Receive = 0; Read = 0; Interacted = 0 } }
+        @{ Name = 'both missing';       Mail = @{ Send = 0; Receive = 0; Read = 0 } }
+    ) {
+        foreach ($sync in $false, $true) {
+            $run = Invoke-CalSet (New-CalSeat -Skus 'ENTERPRISEPACK' -OdSync:$sync -Mail $Mail)
+            (Get-CalTags $run) | Should -Contain $(if ($sync) { 'BACKGROUND_SYNC' } else { 'NO_ACTIVITY' })
+            if (-not $sync) { Assert-CalMoney (Get-CalRowMoney $run) 226.56d 'the row' }
+        }
+    }
+    It 'a missing column beside the surviving positive takes the exit: <Name>' -ForEach @(
+        @{ Name = 'created missing';    Mail = @{ Send = 0; Receive = 0; Read = 0; Interacted = 35 } }
+        @{ Name = 'interacted missing'; Mail = @{ Send = 0; Receive = 0; Read = 0; Created = 9 } }
+    ) {
+        (Get-CalTags (Invoke-CalSet (New-CalSeat -Skus 'ENTERPRISEPACK' -Mail $Mail))) | Should -Not -Contain 'NO_ACTIVITY'
+    }
+}
+
+Describe 'Finding 28 card 170: the storage warning keeps step with 050' {
+    It '(control) a measured-zero twin on a big mailbox is idle: no storage warning, the cold-storage card instead' {
+        $run = Invoke-CalSet (New-CalSeat -Skus 'ENTERPRISEPACK' -BigMailbox)
+        (Get-CalTags $run) | Should -Not -Contain 'STORAGE_WARNING'
+        (Get-CalTags $run) | Should -Contain 'COLD_STORAGE'
+    }
+    It '<Name>: a big mailbox with a calendar is in use, so it is a data-hygiene observation that names the calendar' -ForEach $script:calUsed {
+        $run = Invoke-CalSet (New-CalSeat -Skus 'ENTERPRISEPACK' -BigMailbox -Mail @{ Send = 0; Receive = 0; Read = 0; Created = $Created; Interacted = $Interacted })
+        $card = Get-CalCard $run 'STORAGE_WARNING'
+        $card.Count | Should -Be 1
+        Assert-CalMoney $card[0].Savings 0 'STORAGE_WARNING'
+        $card[0].Text | Should -Match ([regex]::Escape("Measured activity in the report period: $Says."))
+        $card[0].Text | Should -Match 'The account is in use, so this is a data-hygiene observation'
+        $card[0].Text | Should -Not -Match 'only measured activity is OneDrive sync'
+    }
+    It 'sync traffic beside a calendar is not "the only measured activity"' {
+        $run = Invoke-CalSet (New-CalSeat -Skus 'ENTERPRISEPACK' -BigMailbox -OdSync -Mail @{ Send = 0; Receive = 0; Read = 0; Created = 9; Interacted = 35 })
+        $card = Get-CalCard $run 'STORAGE_WARNING'
+        $card.Count | Should -Be 1
+        $card[0].Text | Should -Match 'The account is in use'
+        $card[0].Text | Should -Not -Match 'only measured activity is OneDrive sync'
+    }
+    It '(control) sync traffic with a measured-zero calendar keeps its sync-only wording, and a mail read does not' {
+        # 050 books BACKGROUND_SYNC first on an abandoned device; the wording predicate is read on the card alone.
+        $seat = New-CalSeat -Skus 'ENTERPRISEPACK' -BigMailbox -OdSync
+        $card = @(Invoke-Scenarios -Scenarios @($script:calScenarios | Where-Object { $_.Tag -eq 'STORAGE_WARNING' -or $_.Priority -eq 170 }) -Context $seat.Ctx -TenantContext $seat.Tenant | Where-Object { $_.Tag -eq 'STORAGE_WARNING' })
+        $card.Count | Should -Be 1
+        $card[0].Text | Should -Match 'only measured activity is OneDrive sync'
+        $withRead = New-CalSeat -Skus 'ENTERPRISEPACK' -BigMailbox -OdSync -Mail @{ Send = 0; Receive = 0; Read = 4; Created = 0; Interacted = 0 }
+        $card = @(Invoke-Scenarios -Scenarios @($script:calScenarios | Where-Object { $_.Priority -eq 170 }) -Context $withRead.Ctx -TenantContext $withRead.Tenant | Where-Object { $_.Tag -eq 'STORAGE_WARNING' })
+        $card[0].Text | Should -Not -Match 'only measured activity is OneDrive sync'
+    }
+    It 'the 050 gate and the 170 conjunct leave no seat to both or neither: a calendar seat is 170, not 050' {
+        $seat = New-CalSeat -Skus 'ENTERPRISEPACK' -BigMailbox -Mail @{ Send = 0; Receive = 0; Read = 0; Created = 9; Interacted = 0 }
+        $run = Invoke-CalSet $seat
+        ((Get-CalTags $run) -contains 'STORAGE_WARNING') | Should -BeTrue
+        ((Get-CalTags $run) -contains 'COLD_STORAGE') | Should -BeFalse
+    }
+}
+
+Describe 'Finding 28 card 135: the forwarding mailbox with a calendar' {
+    # The recent seat has Teams on the web, or 050 and 275 take it before the forward does. Both arms are external forwards. On the
+    # dormant arm 040 books the whole plan first and nets 135 to 0, so 135's own booking is read on the card alone there.
+    BeforeAll {
+        function script:New-CalForward {
+            param([string]$Arm, [hashtable]$Mail = $script:calZeroMail, [string]$Upn = 'seat@contoso.com')
+            return New-CalSeat -Arm $Arm -Forward 'desk@partner.example' -TeamsWeb:($Arm -eq 'recent') -Mail $Mail -Upn $Upn
+        }
+    }
+    It '(control) recent: a measured-zero twin books the conversion, unmarked, and is in the package' {
+        $run = Invoke-CalSet (New-CalForward 'recent')
+        $card = Get-CalCard $run 'FORWARDING_MAILBOX'
+        $card.Count | Should -Be 1
+        Assert-CalMoney $card[0].Savings 42 '135'
+        $card[0].Tier | Should -Be 2
+        $card[0].Metadata.ContainsKey('RemediationIneligible') | Should -BeFalse
+        Assert-CalMoney (Get-CalRowMoney $run) 42 'the row'
+        (Get-CalPackages $run).Keys | Should -Contain 'Replace forward-only mailboxes'
+    }
+    It '(control) dormant: a measured-zero twin books the conversion on the card alone, and the whole row once, through 040' {
+        Assert-CalMoney (Invoke-CalScenario '135-ForwardingMailbox.ps1' (New-CalForward 'dormant'))[0].Savings 42 '135 alone'
+        $run = Invoke-CalSet (New-CalForward 'dormant')
+        Assert-CalMoney (Get-CalRowMoney $run) 42 'the row'
+        "$($run.Row.'Savings Breakdown')" | Should -BeExactly 'DORMANT=42.00'
+        (Get-CalCard $run 'FORWARDING_MAILBOX').Count | Should -Be 1
+    }
+    It '<Arm>, <Name>: the card stays at Tier 2, Review, EUR 0, marked, offers no Mail Contact and is in no package' -ForEach @(
+        foreach ($arm in 'recent', 'dormant') { foreach ($shape in $script:calUsed) { @{ Arm = $arm; Name = $shape.Name; Created = $shape.Created; Interacted = $shape.Interacted; Says = $shape.Says } } }
+    ) {
+        $seat = New-CalForward $Arm -Mail @{ Send = 0; Receive = 0; Read = 0; Created = $Created; Interacted = $Interacted }
+        $alone = @(Invoke-CalScenario '135-ForwardingMailbox.ps1' $seat)
+        $alone.Count | Should -Be 1 -Because '256 defers on the presence of the tag'
+        Assert-CalMoney $alone[0].Savings 0 '135 alone'
+        $run = Invoke-CalSet $seat
+        $card = Get-CalCard $run 'FORWARDING_MAILBOX'
+        $card.Count | Should -Be 1
+        Assert-CalMoney $card[0].Savings 0 '135'
+        $card[0].Tier | Should -Be 2
+        $card[0].Confidence | Should -BeExactly 'Review'
+        $card[0].Metadata['RemediationIneligible'] | Should -BeTrue
+        $card[0].Text | Should -Match ([regex]::Escape("The email activity report recorded $Says during the reporting period."))
+        $card[0].Text | Should -Match 'A free Mail Contact has no calendar, so that conversion is not proposed'
+        $card[0].Text | Should -Not -Match 'could handle forwarding alone|is an option'
+        "$($run.Row.'Savings Breakdown')" | Should -Not -Match 'FORWARDING_MAILBOX|DORMANT'
+        Assert-CalMoney (Get-CalRowMoney $run) 0 'the row'
+        (Get-CalCsvRow $run).'Remediation Ineligible Tags' | Should -Match 'FORWARDING_MAILBOX'
+        (Get-CalPackages $run).Keys | Should -Not -Contain 'Replace forward-only mailboxes'
+        (Get-CalPackages $run).Keys | Should -Not -Contain 'Reclaim dormant-user licenses'
+    }
+    It '(control) <Arm>: a mail read holds the conversion with a measured-zero calendar, as before' -ForEach @(@{ Arm = 'recent' }, @{ Arm = 'dormant' }) {
+        $seat = New-CalForward $Arm -Mail @{ Send = 0; Receive = 0; Read = 1; Created = 0; Interacted = 0 }
+        $card = @(Invoke-CalScenario '135-ForwardingMailbox.ps1' $seat)
+        Assert-CalMoney $card[0].Savings 0 '135'
+        $card[0].Text | Should -Not -Match 'meeting'
+    }
+    It '(control) <Arm>: a measured zero, a blank, an invalid cell and a missing column change nothing' -ForEach @(@{ Arm = 'recent' }, @{ Arm = 'dormant' }) {
+        foreach ($mail in @{ Send = 0; Receive = 0; Read = 0; Created = ''; Interacted = 0 }, @{ Send = 0; Receive = 0; Read = 0; Created = 0; Interacted = 'x3' },
+            @{ Send = 0; Receive = 0; Read = 0; Interacted = 0 }, @{ Send = 0; Receive = 0; Read = 0; Created = 0 }, @{ Send = 0; Receive = 0; Read = 0 }) {
+            $card = @(Invoke-CalScenario '135-ForwardingMailbox.ps1' (New-CalForward $Arm -Mail $mail))
+            Assert-CalMoney $card[0].Savings 42 '135'
+            $card[0].Text | Should -Not -Match 'meeting'
+            $card[0].Metadata.ContainsKey('RemediationIneligible') | Should -BeFalse
+        }
+    }
+    It '<Arm>: a missing column beside the surviving positive holds the conversion' -ForEach @(@{ Arm = 'recent' }, @{ Arm = 'dormant' }) {
+        foreach ($mail in @{ Send = 0; Receive = 0; Read = 0; Interacted = 35 }, @{ Send = 0; Receive = 0; Read = 0; Created = 9 }) {
+            $card = @(Invoke-CalScenario '135-ForwardingMailbox.ps1' (New-CalForward $Arm -Mail $mail))
+            Assert-CalMoney $card[0].Savings 0 '135'
+            $card[0].Metadata['RemediationIneligible'] | Should -BeTrue
+        }
+    }
+    It 'beside a legacy-protocol card the calendar arm does not offer the Mail Contact it withdrew; the mail-read twin still carries the caveat' {
+        $cal = @(Invoke-CalScenario '135-ForwardingMailbox.ps1' (New-CalForward 'recent' -Mail @{ Send = 0; Receive = 0; Read = 0; Created = 9; Interacted = 0 }) -Prior @{ LEGACY_SERVICE = 0 })
+        $cal[0].Text | Should -Match 'A free Mail Contact has no calendar, so that conversion is not proposed'
+        $cal[0].Text | Should -Not -Match 'could replace it only once that access is retired|is an option'
+        $read = @(Invoke-CalScenario '135-ForwardingMailbox.ps1' (New-CalForward 'recent' -Mail @{ Send = 0; Receive = 0; Read = 1; Created = 0; Interacted = 0 }) -Prior @{ LEGACY_SERVICE = 0 })
+        $read[0].Text | Should -Match 'could replace it only once that access is retired'
+    }
+    It 'a card says only what the report gave: a missing count has no label and no zero' {
+        $text = @(Invoke-CalScenario '135-ForwardingMailbox.ps1' (New-CalForward 'recent' -Mail @{ Send = 0; Receive = 0; Read = 0; Created = 2 }))[0].Text
+        $text | Should -Match 'recorded 2 meetings created during the reporting period'
+        $text | Should -Not -Match 'interaction'
+    }
+    It 'a mixed run: only the seat with a measured-zero calendar is in the package' {
+        $runs = @(
+            Invoke-CalSet (New-CalForward 'recent' -Upn 'zero@contoso.com')
+            Invoke-CalSet (New-CalForward 'recent' -Upn 'cal@contoso.com' -Mail @{ Send = 0; Receive = 0; Read = 0; Created = 9; Interacted = 0 })
+        )
+        (Get-CalPackages $runs)['Replace forward-only mailboxes'] | Should -Be @('zero@contoso.com')
+    }
+}

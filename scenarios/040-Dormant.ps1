@@ -139,7 +139,14 @@
         # $clearlyActive (:244) deliberately keeps its own read-blind Low bars: it decides whether
         # the hygiene card is noise for a demonstrably busy user, not whether the account is used.
         $hasMailReads040 = ([int]$ctx.EmailRead -gt 0)
-        $hasInteractiveActivity = $hasInteractiveActivityExclReads -or $hasMailReads040
+        # Audit finding 28: a meeting created or interacted with in the email report is use of the mailbox that neither EmailTotal nor
+        # EmailRead holds. Like a read it joins $hasInteractiveActivity and NOT $hasInteractiveActivityExclReads, so the conversion gate
+        # below ($sharedMbxShape) stays reachable. ONLY a positive count counts: a measured zero, a blank or invalid cell and a missing
+        # column leave the account where it was. Where the calendar is the one signal that opens the branch, the STALE_SIGNIN card it
+        # produces is an advisory no remediation package may act on (Metadata.RemediationIneligible, the 01 routing contract).
+        $calendar040 = Get-LoaCalendarUseReading -Ctx $ctx
+        $calendarOnly040 = $calendar040.Used -and -not ($hasInteractiveActivityExclReads -or $hasMailReads040)
+        $hasInteractiveActivity = $hasInteractiveActivityExclReads -or $hasMailReads040 -or $calendar040.Used
         # Initialize $baseRec so the post-sub-tag fallback at the end of this scenario
         # has a defined variable in either branch (STALE_SIGNIN never assigns it).
         $baseRec = $null
@@ -350,6 +357,8 @@
             # routes an account into this branch, and they can be the only one it has, so the
             # card must be able to name them rather than assert activity it never identifies.
             if ($hasMailReads040) { [void]$activityDetails.Add("mailbox read activity ($(Get-LoaCountPhrase -Count ([int]$ctx.EmailRead) -Singular 'message' -Plural 'messages') read)") }
+            # Audit finding 28: the calendar can be the only signal that routes the account here. Said as what the report recorded.
+            if ($calendar040.Used) { [void]$activityDetails.Add("calendar activity ($(Get-LoaCalendarUsePhrase -Reading $calendar040) recorded)") }
             # Channels join on ';' -- each entry now carries its own ':' source list.
             # $rpDays / $wlSummary are hoisted above this branch (run-review item D).
             $activityStr = if ($activityDetails.Count -gt 0) { " ($($activityDetails -join '; '))" } else { "" }
@@ -378,7 +387,7 @@
             # opening reports is direct evidence the automation verdict cannot explain away,
             # and without it the fold above would route the seat here and this arm would
             # rebook it at Tier 1 under the verdict's own wording.
-            if ($ctx.NiSignatureVerdict -eq 'Automation' -and -not $hasHumanTeamsSignal -and -not $hasMailReads040 -and -not $hasLivePstn040 -and -not $hasHumanPbiSignal) {
+            if ($ctx.NiSignatureVerdict -eq 'Automation' -and -not $hasHumanTeamsSignal -and -not $hasMailReads040 -and -not $calendar040.Used -and -not $hasLivePstn040 -and -not $hasHumanPbiSignal) {
                 # NI sign-in log evidence says this "working" account is a machine, not a
                 # human riding background token refreshes -- the exact real-tenant case
                 # STALE_SIGNIN was built to describe (interactive-quiet but workload-active)
@@ -475,6 +484,7 @@
                 $rec.Confidence = 'Review'
                 $rec.Tier       = 2
                 $rec.Priority   = 45
+                if ($calendarOnly040) { $rec.Metadata['RemediationIneligible'] = $true }
                 if (-not $clearlyActive) { $results.Add($rec) }
             }
         } else {

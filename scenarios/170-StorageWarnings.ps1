@@ -410,8 +410,11 @@
         $bf056AllLow     = ([int]$ctx.EmailSend + [int]$ctx.EmailReceive) -lt 50 -and
                            [int]$ctx.TeamsTotal -lt 20 -and [int]$ctx.ODTotal -lt 10 -and [int]$ctx.SPTotal -lt 10
         $bf056MailReads  = [int]$ctx.EmailRead -gt 0
+        # Audit finding 28: meetings created or interacted with in the email report are the same human-use signal as a read, and 050 now
+        # reads them (its gate and its passive-sync test). KEEP IN LOCKSTEP WITH 050's $hasCalendarUse050.
+        $bf056Calendar   = Get-LoaCalendarUseReading -Ctx $ctx
         $bf056AuditUse   = Test-AuditLogHumanUse -Ctx $ctx -Tenant $tenant
-        if ($bf056BigData -and $bf056AllLow -and ($ctx.HasAnyActivity -or $bf056HumanTeams -or $bf056MailReads -or $bf056AuditUse)) {
+        if ($bf056BigData -and $bf056AllLow -and ($ctx.HasAnyActivity -or $bf056HumanTeams -or $bf056MailReads -or $bf056Calendar.Used -or $bf056AuditUse)) {
             $bf056SizeParts = [System.Collections.Generic.List[string]]::new()
             if ($null -ne $mbSizeMB -and $mbSizeMB -gt 10240) { [void]$bf056SizeParts.Add("mailbox $([math]::Round($mbSizeMB / 1024, 1)) GB") }
             if ($null -ne $odStorageMB -and $odStorageMB -gt 51200) { [void]$bf056SizeParts.Add("OneDrive $([math]::Round($odStorageMB / 1024, 1)) GB") }
@@ -433,6 +436,7 @@
             # into $bf056EmailCount: that figure is the one the Low bar tested (below 50 sent or
             # received), and adding reads to it would contradict the claim standing next to it.
             if ($bf056MailReads) { [void]$bf056ActParts.Add("$(Get-LoaCountPhrase -Count ([int]$ctx.EmailRead) -Singular 'message' -Plural 'messages') read") }
+            if ($bf056Calendar.Used) { [void]$bf056ActParts.Add((Get-LoaCalendarUsePhrase -Reading $bf056Calendar)) }
             if ($ctx.TeamsTotal -gt 0) { [void]$bf056ActParts.Add("$(Get-LoaCountPhrase -Count $ctx.TeamsTotal -Singular 'Teams chat, call, or meeting action' -Plural 'Teams chat, call, and meeting actions')") }
             if ($ctx.ODTotal -gt 0)    { [void]$bf056ActParts.Add("$(Get-LoaCountPhrase -Count $ctx.ODTotal -Singular 'OneDrive action')") }
             if ($ctx.SPTotal -gt 0)    { [void]$bf056ActParts.Add("$(Get-LoaCountPhrase -Count $ctx.SPTotal -Singular 'SharePoint action')") }
@@ -489,7 +493,7 @@
             # outer gate cannot do this job: HasAnyActivity is already true on the sync-only shape, so the gate is satisfied by the sync traffic
             # itself, and only this wording predicate can tell the card the account has a person behind it.
             $bf056SyncOnly = ([int]$ctx.ODSynced -gt 0 -and [int]$ctx.ODViewed -eq 0 -and [int]$ctx.ODShared -eq 0 -and
-                              $bf056EmailCount -eq 0 -and [int]$ctx.EmailRead -eq 0 -and
+                              $bf056EmailCount -eq 0 -and [int]$ctx.EmailRead -eq 0 -and -not $bf056Calendar.Used -and
                               [int]$ctx.TeamsTotal -eq 0 -and [int]$ctx.SPTotal -eq 0 -and
                               -not $bf056HumanTeams -and -not $bf056AuditUse -and
                               -not $ctx.UsesDesktop -and -not $ctx.UsesWeb -and -not $ctx.UsesMobile -and

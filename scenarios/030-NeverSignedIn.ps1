@@ -180,6 +180,13 @@
         }
         $hasWorkloadSignal030 = ($ctx.EmailSend -gt 0 -or $ctx.EmailReceive -gt 0 -or [int]$ctx.EmailRead -gt 0 -or $ctx.TeamsTotal -gt 0 -or $ctx.ODTotal -gt 0 -or $ctx.SPTotal -gt 0 -or
                                  $ctx.UsesDesktop -or $ctx.UsesWeb -or $ctx.UsesMobile -or $hasHumanTeamsSignal -or $hasTeamsClientUse030 -or $hasLivePstn030 -or $hasHumanPbiSignal)
+        # Audit finding 28: a meeting created or interacted with in the email report is use of the mailbox that none of the counters above
+        # holds. ONLY a positive count is a signal: a measured zero, a blank or invalid cell and a missing column leave the account as it
+        # was. Where the calendar is the one signal that opens the activity branch below, its card is an advisory a remediation package may
+        # not act on (Metadata.RemediationIneligible, the 01 routing contract); beside any other signal the card keeps its routing.
+        $calendar030 = Get-LoaCalendarUseReading -Ctx $ctx
+        $calendarOnly030 = $calendar030.Used -and -not $hasWorkloadSignal030
+        $hasWorkloadSignal030 = $hasWorkloadSignal030 -or $calendar030.Used
 
         # A2 (PR-B): the watch is a NARRATIVE -- "provisioned, not touched yet, give it time"
         # -- and measured workload activity falsifies it outright. On the 20260825 reference
@@ -505,7 +512,8 @@
         # AnnualCost at Tier 1, and a measured report view is exactly the human evidence
         # the verdict cannot explain away. The seat falls through to the activity branch
         # below, which names the views and books nothing.
-        if ($ctx.NiSignatureVerdict -eq 'Automation' -and -not $hasHumanTeamsSignal -and -not $hasTeamsClientUse030 -and -not $onboardingBand030 -and -not $hasLivePstn030 -and -not $hasHumanPbiSignal) {
+        # Audit finding 28: -not $calendar030.Used, as for a mail read in 040: the verdict cannot explain away a person's meetings.
+        if ($ctx.NiSignatureVerdict -eq 'Automation' -and -not $hasHumanTeamsSignal -and -not $hasTeamsClientUse030 -and -not $onboardingBand030 -and -not $hasLivePstn030 -and -not $calendar030.Used -and -not $hasHumanPbiSignal) {
             # RC-F7 (cubic r1): mirror the file's existing $patternSignal idiom below -- a
             # role match (Directory Synchronization Accounts) is not a "naming pattern", so
             # the corroboration sentence must not claim one when the role is what matched.
@@ -652,6 +660,9 @@
                 # also sent or received, "email activity" already covers the reads.
                 [void]$activityDetails.Add("mailbox read activity")
             }
+            # Audit finding 28: the calendar can be the only signal that brought the account here, and an empty list renders a literal "()".
+            # No ',' inside the entry: the list is comma-joined, so a nested comma would read as another finding.
+            if ($calendar030.Used) { [void]$activityDetails.Add("calendar activity: $(Get-LoaCalendarUsePhrase -Reading $calendar030)") }
             if ($ctx.TeamsTotal -gt 0) { [void]$activityDetails.Add("Teams activity") }
             if ($ctx.ODTotal -gt 0) { [void]$activityDetails.Add("OneDrive activity") }
             if ($ctx.SPTotal -gt 0) { [void]$activityDetails.Add("SharePoint activity") }
@@ -1042,6 +1053,7 @@
             # falsely booked).
             # Tier 2 lets the scenario's own Savings=0 actually reach the CSV.
             $rec.Tier       = 2
+            if ($calendarOnly030) { $rec.Metadata['RemediationIneligible'] = $true }
             $results.Add($rec)
         } else {
             $rpd = if ($tenant -and $tenant.ContainsKey('ReportPeriod')) { $tenant.ReportPeriod -replace '\D','' } else { '90' }
