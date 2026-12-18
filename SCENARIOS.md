@@ -235,7 +235,7 @@ An account without a row in the Copilot usage report, and without a verified pro
 | 159 | **Large data on a barely-used account** | Mailbox over 10 GB or OneDrive over 50 GB on an account whose activity is measurable but low — a data-hygiene observation, no saving claimed; a person the Purview audit log shows launching Power Apps, authoring flows or agents, using Copilot, or Microsoft's own agents counts as in use, and the card names that evidence (once the audit log is confirmed to record that activity) |
 | 160 | **Stale Intune per-device license** | Per-device Intune license where ALL enrolled devices have not synced in 90+ days — likely retired hardware, the license is paying for a dead device |
 | 161 | **Never-synced Intune per-device license** | Per-device Intune license where ALL enrolled devices were provisioned but never synced — typically a failed provisioning or undelivered device |
-| 162 | **Overlapping assignments** | Same license assigned both directly and via group-based licensing — no cost impact, removing the direct assignment simplifies administration |
+| 162 | **Overlapping assignments** | The overlapping-license card appears only when a license is held directly and through a group, the group assignment is active and error-free, its group name can be read, and it keeps each service plan the direct assignment enables. It offers removal of the direct assignment only for licenses that pass these checks, and it names the group that keeps the license. No cost impact. |
 
 ## Cloud PC Optimization
 | # | Check | Description |
