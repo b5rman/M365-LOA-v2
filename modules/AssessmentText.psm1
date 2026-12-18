@@ -781,7 +781,7 @@ function Get-LoaFindingText {
         if ($meta.CopilotUseHeld -or $facts.CopilotBlocked) { 'Review Copilot use and preserve the access it requires before changing licenses.' }
         if ($meta.ExchangeDlpBlockedSkus -or $facts.DlpBlocked) { 'Preserve Exchange data loss prevention coverage.' }
         if ($meta.OneDriveFitBlockedSku) { 'OneDrive storage exceeds the proposed limit.' }
-        if ($meta.MailProtocolBlockedSkus) { 'The mailbox is used over IMAP or POP, which the proposed plan does not include.' }
+        if ($meta.MailProtocolBlockedSkus) { 'The mailbox is used over IMAP, which a Frontline plan does not include.' }
     )
     if ($blockers.Count) {
         $label = if ($action) { $action } elseif ($rec.Category) { "the $($rec.Category) option" } else { 'this license change' }

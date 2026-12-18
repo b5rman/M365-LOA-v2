@@ -12709,7 +12709,7 @@ function Get-LoaMailProtocolMoveGate {
     if ($used.Count -gt 0) {
         $gate.Blocked = $true
         $gate.Protocols = [string[]]$used.ToArray()
-        $gate.Note = " The email app usage report shows $($used -join ' and ') access to this mailbox, which the smaller plan does not include, and no other license on the account keeps an Exchange Online Plan 1 or Plan 2 mailbox."
+        $gate.Note = " The email app usage report shows $($used -join ' and ') access to this mailbox, which the smaller plan does not include, and no license that would remain on the account keeps an Exchange Online Plan 1 or Plan 2 mailbox."
         return $gate
     }
     $why = switch ($gate.Reading) {

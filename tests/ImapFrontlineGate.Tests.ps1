@@ -51,7 +51,6 @@ BeforeAll {
     $script:imapActions = Import-RemediationActions -Path (Join-Path $script:imapRoot 'remediation\RemediationActions.json')
     $script:imapScenarios = @(Import-Scenarios -Path (Join-Path $script:imapRoot 'scenarios'))
     if ($script:imapScenarios.Count -lt 60) { throw "expected the whole scenario set, found $($script:imapScenarios.Count)" }
-    $script:imapHasGate = [bool](Get-Command Get-LoaMailProtocolMoveGate -ErrorAction SilentlyContinue)
 
     # The email app usage report row of the seat. Web = Outlook on the web was used.
     function script:New-ImapAppRow {
@@ -284,7 +283,7 @@ Describe 'Finding 10 gate: the selected target and what stays' {
     It 'the note and the disclosure are whole sentences that start with a space' {
         $imap = New-ImapSeat -Skus 'SPE_E3' -App (New-ImapAppRow -Cells @{ 'IMAP4 App' = '2026-12-10' })
         (Get-LoaMailProtocolMoveGate -Ctx $imap.Ctx -Tenant $imap.Tenant -RemovedSkus 'SPE_E3' -TargetSkus 'SPE_F1').Note |
-            Should -BeExactly ' The email app usage report shows IMAP access to this mailbox, which the smaller plan does not include, and no other license on the account keeps an Exchange Online Plan 1 or Plan 2 mailbox.'
+            Should -BeExactly ' The email app usage report shows IMAP access to this mailbox, which the smaller plan does not include, and no license that would remain on the account keeps an Exchange Online Plan 1 or Plan 2 mailbox.'
         $unread = New-ImapUnreadSeat -Skus 'SPE_E3' -Kind Unread
         (Get-LoaMailProtocolMoveGate -Ctx $unread.Ctx -Tenant $unread.Tenant -RemovedSkus 'SPE_E3' -TargetSkus 'SPE_F1').Disclosure |
             Should -BeExactly ' IMAP use could not be checked this run (the email app usage report was not collected). The smaller plan does not include IMAP access, so confirm no IMAP client is in use before any change.'
@@ -307,7 +306,7 @@ Describe 'Finding 10: <Route> holds the Frontline move on IMAP access in use' -F
         $card.Count | Should -Be 1
         $run.Recs.Count | Should -Be 1
         Assert-ImapHeld $card[0] $Skus[0]
-        $card[0].Text | Should -BeLike '* The email app usage report shows IMAP access to this mailbox, which the smaller plan does not include, and no other license on the account keeps an Exchange Online Plan 1 or Plan 2 mailbox.*'
+        $card[0].Text | Should -BeLike '* The email app usage report shows IMAP access to this mailbox, which the smaller plan does not include, and no license that would remain on the account keeps an Exchange Online Plan 1 or Plan 2 mailbox.*'
         Assert-ImapMoney $run 0
         [decimal]::Parse($run.Csv.'Estimated Annual Savings (EUR)', [cultureinfo]::InvariantCulture) | Should -Be 0
     }
@@ -352,7 +351,7 @@ Describe 'Finding 10: <Route> holds the Frontline move on IMAP access in use' -F
     It 'keeps EUR <Amount> on POP use alone: the kiosk mailbox keeps POP' {
         $run = Invoke-ImapSet -Seat (New-ImapSeat -Skus $Skus -App (New-ImapAppRow -Cells @{ 'POP3 App' = '2026-12-10' })) -Only $Scenario
         Assert-ImapMoney $run $Amount
-        (Get-ImapCard $run $Tag)[0].Metadata['PlanTargetSku'] | Should -Match 'F1$|DESKLESSPACK' -Because 'the F3 target'
+        (Get-ImapCard $run $Tag)[0].Metadata['PlanTargetSku'] | Should -Match '^(SPE_F1|DESKLESSPACK)$' -Because 'the F3 target'
     }
     It 'keeps EUR <Amount> for an account the joined report has no row for (control)' {
         $seat = New-ImapSeat -Skus $Skus -App $null -Feed @{ 'other@contoso.com' = (New-ImapAppRow -Cells @{ 'IMAP4 App' = '2026-12-10' }) }
@@ -403,6 +402,15 @@ Describe 'Finding 10: the F1 target' {
         (Get-ImapCard $run $Tag)[0].Metadata['PlanTargetSku'] | Should -BeExactly 'M365_F1'
         (Get-ImapCard $run $Tag)[0].Savings | Should -BeGreaterThan 0
     }
+    It '<Route> keeps the F1 move beside POP use where an active Exchange Online Plan 1 stays, and falls back where its plan is off' -ForEach $script:imapRoutes {
+        $pop = New-ImapAppRow -Cells @{ 'POP3 App' = '2026-12-10' }
+        $stays = Invoke-ImapSet -Seat (New-ImapSeat -Skus ($Skus + 'EXCHANGESTANDARD') -App $pop -NoMail) -Only $Scenario
+        (Get-ImapCard $stays $Tag)[0].Metadata['PlanTargetSku'] | Should -BeExactly 'M365_F1'
+        $off = Invoke-ImapSet -Seat (New-ImapSeat -Skus ($Skus + 'EXCHANGESTANDARD') -App $pop -NoMail -Off @{ EXCHANGESTANDARD = @('EXCHANGE_S_STANDARD') }) -Only $Scenario
+        $card = Get-ImapCard $off $Tag
+        $card.Count | Should -Be 1
+        $card[0].Metadata['PlanTargetSku'] | Should -Not -BeExactly 'M365_F1'
+    }
 }
 
 Describe 'Finding 10: the archive rescue keeps its own guards' {
@@ -415,6 +423,57 @@ Describe 'Finding 10: the archive rescue keeps its own guards' {
         $card[0].Savings | Should -BeGreaterThan 0
         $card[0].Savings | Should -Be (Get-ImapCard $without 'FRONTLINE_RESCUE')[0].Savings
         $card[0].Text | Should -BeExactly (Get-ImapCard $without 'FRONTLINE_RESCUE')[0].Text
+    }
+}
+
+Describe 'Finding 10: F3 competes in the archive rescue only where IMAP is not in use' {
+    BeforeAll {
+        # Conditional Access in scope: the Office 365 E1 route must buy Entra ID P1, so Microsoft 365 F3 is the cheaper target.
+        $script:imapRescueSet = @{ HasArchiveMailbox = $true; ArchiveStatus = 'Active'; ArchiveSizeMB = 60000; CaPolicies = 'Require MFA' }
+        $script:imapRescueFree = Invoke-ImapSet -Seat (New-ImapSeat -Skus 'SPE_E3' -App (New-ImapAppRow) -Set $script:imapRescueSet) -Only FRONTLINE
+    }
+    It 'picks Microsoft 365 F3 without IMAP use (control)' {
+        $card = Get-ImapCard $script:imapRescueFree 'FRONTLINE_RESCUE'
+        $card.Count | Should -Be 1
+        $card[0].Metadata['PlanTargetSku'] | Should -BeExactly 'SPE_F1'
+        $card[0].Savings | Should -BeGreaterThan 0
+        $card[0].Text | Should -Not -Match 'IMAP'
+        $card[0].Metadata.ContainsKey('MailProtocolUnchecked') | Should -BeFalse
+    }
+    It 'leaves F3 out on dated IMAP use: the card moves to the plan that keeps Exchange Online Plan 1, for less' {
+        $run = Invoke-ImapSet -Seat (New-ImapSeat -Skus 'SPE_E3' -App (New-ImapAppRow -Cells @{ 'IMAP4 App' = '2026-12-10' }) -Set $script:imapRescueSet) -Only FRONTLINE
+        $card = Get-ImapCard $run 'FRONTLINE_RESCUE'
+        $card.Count | Should -Be 1
+        $card[0].Metadata['PlanTargetSku'] | Should -BeExactly 'STANDARDPACK'
+        $card[0].Savings | Should -BeGreaterThan 0
+        $card[0].Savings | Should -BeLessThan (Get-ImapCard $script:imapRescueFree 'FRONTLINE_RESCUE')[0].Savings
+    }
+    It 'keeps F3 and its amount on a report that is <_>, and says IMAP use could not be checked before the amount' -ForEach 'Unread', 'NoColumn', 'Opaque' {
+        $seat = New-ImapUnreadSeat -Skus 'SPE_E3' -Kind $_
+        foreach ($name in $script:imapRescueSet.Keys) { $seat.Ctx.$name = $script:imapRescueSet[$name] }
+        $card = Get-ImapCard (Invoke-ImapSet -Seat $seat -Only FRONTLINE) 'FRONTLINE_RESCUE'
+        $card.Count | Should -Be 1
+        $card[0].Metadata['PlanTargetSku'] | Should -BeExactly 'SPE_F1'
+        $card[0].Savings | Should -Be (Get-ImapCard $script:imapRescueFree 'FRONTLINE_RESCUE')[0].Savings
+        $card[0].Metadata['MailProtocolUnchecked'] | Should -BeExactly $_
+        $at = $card[0].Text.IndexOf(' IMAP use could not be checked this run (')
+        $at | Should -BeGreaterThan 0
+        $at | Should -BeLessThan $card[0].Text.LastIndexOf(' Potential ')
+    }
+}
+
+Describe 'Finding 10: the held 081 card claims web-only use only where the Microsoft 365 Apps report was read' {
+    It 'says "uses web/mobile apps only" with the report (control)' {
+        $run = Invoke-ImapSet -Seat (New-ImapSeat -Skus 'STANDARDPACK' -App (New-ImapAppRow -Cells @{ 'IMAP4 App' = '2026-12-10' })) -Only FRONTLINE_DOWNGRADE
+        (Get-ImapCard $run 'FRONTLINE_DOWNGRADE')[0].Text | Should -BeLike '* and uses web/mobile apps only, which would otherwise suit a Frontline (F3/F1) plan. *'
+    }
+    It 'says desktop app use was not measured without it, and stays held' {
+        $run = Invoke-ImapSet -Seat (New-ImapSeat -Skus 'STANDARDPACK' -App (New-ImapAppRow -Cells @{ 'IMAP4 App' = '2026-12-10' }) -Without 'M365AppUsageData') -Only FRONTLINE_DOWNGRADE
+        $card = Get-ImapCard $run 'FRONTLINE_DOWNGRADE'
+        $card.Count | Should -Be 1
+        Assert-ImapHeld $card[0] 'STANDARDPACK'
+        $card[0].Text | Should -BeLike '* and shows web/mobile use, which may suit a Frontline (F3/F1) plan (desktop app use was not measured this run). *'
+        $card[0].Text | Should -Not -Match 'apps only'
     }
 }
 

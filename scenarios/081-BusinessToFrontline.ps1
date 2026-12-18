@@ -158,8 +158,9 @@
         # Agents plan releases it -- a statement about today's entitlement, not about the licence a past event used. It is asked ONCE, with the HELD source spelling ($sourceSku). D1b is
         # filed, not decided: whether a co-held Microsoft 365 Copilot or standalone Copilot Studio licence should release the block. Agent and Copilot CHAT never block (owner decision 2026-10-23).
         $authoringBlocks081 = Test-AuditLogAgentAuthoringBlocksF1 -Ctx $ctx -Tenant $tenant -SourceSku $sourceSku
-        # Audit finding 10: F1 has no mailbox, and the F3 kiosk mailbox keeps POP access.
-        $popUsed081 = (Get-LoaMailProtocolReading -Ctx $ctx -Tenant $tenant -Protocol POP3) -eq 'Used'
+        # Audit finding 10: F1 has no mailbox, and the F3 kiosk mailbox keeps POP access. A full mailbox that stays keeps it too.
+        $popUsed081 = (Get-LoaMailProtocolReading -Ctx $ctx -Tenant $tenant -Protocol POP3) -eq 'Used' -and
+            -not (Test-LoaFullExchangeRemains -Ctx $ctx -Tenant $tenant -PriorResults $priorResults -RemovedSkus @($sourceSku))
         $isF1 = ($ctx.EmailTotal -eq 0 -and [int]$ctx.EmailRead -eq 0 -and $ctx.ODTotal -eq 0 -and $ctx.SPTotal -eq 0 -and
                  $null -ne $ctx.MailboxSizeMB -and $ctx.MailboxSizeMB -lt 5 -and $ctx.Email -and $ctx.OneDrive -and -not $popUsed081 -and $ppUse081.State -ne 'Positive' -and -not $authoringBlocks081)
 
@@ -209,8 +210,11 @@
         # stays at Review, books nothing and names no target. An unread report keeps the decision below and says so.
         $imapGate081 = Get-LoaMailProtocolMoveGate -Ctx $ctx -Tenant $tenant -PriorResults $priorResults -RemovedSkus @($sourceSku) -TargetSkus @($targetSku)
         if ($imapGate081.Blocked) {
+            # Without the Microsoft 365 Apps usage report desktop use is not measured, so the lead does not claim it.
+            $imapAppsRead081 = $tenant -and $tenant.ContainsKey('AvailableData') -and (@($tenant.AvailableData) -contains 'M365AppUsageData')
+            $imapLead081 = if ($imapAppsRead081) { 'uses web/mobile apps only, which would otherwise suit a Frontline (F3/F1) plan' } else { 'shows web/mobile use, which may suit a Frontline (F3/F1) plan (desktop app use was not measured this run)' }
             $rec = [Recommendation]::new()
-            $rec.Text = "Holds $sourceName ($([char]0x20AC)$($sourcePrice.ToString('N2', [cultureinfo]::InvariantCulture))/mo) and uses web/mobile apps only, which would otherwise suit a Frontline (F3/F1) plan.$($imapGate081.Note) A move to a Frontline plan is not proposed while that access is in use."
+            $rec.Text = "Holds $sourceName ($([char]0x20AC)$($sourcePrice.ToString('N2', [cultureinfo]::InvariantCulture))/mo) and $imapLead081.$($imapGate081.Note) A move to a Frontline plan is not proposed while that access is in use."
             $rec.Savings = [decimal]0; $rec.Confidence = 'Review'; $rec.Tier = 2
             $rec.Metadata = @{ RemediationIneligible = $true; MailProtocolBlockedSkus = [string[]]@($sourceSku) }
             return $rec
