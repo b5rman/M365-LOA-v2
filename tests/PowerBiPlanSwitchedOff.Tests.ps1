@@ -662,9 +662,13 @@ Describe 'Audit finding 34 -- 177 selects the Power BI remedy and its price from
         $r.RowCost | Should -Be 0
         $r.Actions | Should -Not -Contain $script:f34Action
     }
-    It 'an active standalone Power BI Pro is outside 177: 176 keeps its own blocked-viewer review at EUR 0, in the review-only action' {
-        $r = Invoke-F34 -Skus @('SPE_E3', 'POWER_BI_PRO') -Rows @((New-F34Row), (New-F34Row)) -Workspaces @{ $script:f34Ws = (New-F34Ws Ppu) }
-        $r.Card.Count | Should -Be 0 -Because 'by design: 177 is the account with no live Power BI licence'
+    It 'an active standalone Power BI Pro on ORDINARY shared content is outside 177: 176 keeps its own blocked-viewer review at EUR 0, in the review-only action' {
+        # Until the follow-up to audit finding 34 this case ran on a Premium Per User workspace and pinned the silence
+        # there as designed. That silence was the gap: the Premium Per User seat is now the add-on Context at the end
+        # of this Describe, and this test keeps what was right about it -- a live Power BI Pro covers ordinary shared
+        # content, so 177 is silent and 176's review stands alone.
+        $r = Invoke-F34 -Skus @('SPE_E3', 'POWER_BI_PRO') -Rows @((New-F34Row), (New-F34Row)) -Workspaces @{ $script:f34Ws = (New-F34Ws Shared) }
+        $r.Card.Count | Should -Be 0 -Because 'a live Power BI Pro covers ordinary shared content'
         $blocked = @(Get-PbTag $r.Seat 'PBI_VIEWER_BLOCKED')
         $blocked.Count | Should -Be 1
         $blocked[0].Confidence | Should -Be 'Review'
@@ -912,6 +916,259 @@ Describe 'Audit finding 34 -- 177 selects the Power BI remedy and its price from
             $card[0].Text | Should -Match ([regex]::Escape('This account currently holds no Power BI Pro or Premium Per User license, and its licenses changed during the period.'))
             $card[0].Text | Should -Match ([regex]::Escape($script:f34Unsure))
             [decimal]$card[0].ComplianceCost | Should -Be 0
+        }
+    }
+
+    # Follow-up to audit finding 34: an account whose Power BI Pro is LIVE (standalone, or bundled with the plan on) and
+    # which consumes Premium Per User content without a Premium Per User entitlement owes the step-up. Before this
+    # change 177 cleared any live Pro, so these seats had no card. Every case runs the real reducer, every scenario,
+    # Build-UserRow and Build-RemediationPlan.
+    #   MUTANT a1: 177 clears any live Pro again                           -> every 102.00 below reads no card.
+    #   MUTANT a2: the live arm fires on any shared content                -> the ordinary-workspace half of the pair gets a card.
+    #   MUTANT a3: the live arm reads IsPpu instead of the confirmed flag  -> the unreadable-status cases book 102.00.
+    #   MUTANT a4: the live base ignores a switched-off Power BI Pro plan  -> the standalone-plan-off and two-copy cases get a card.
+    #   MUTANT a5: 176 keeps its card beside the new one                   -> the stand-down case shows two cards.
+    Context 'Active Power BI Pro on Premium Per User content owes the add-on' {
+        BeforeAll {
+            $script:fuRule = 'Consuming content in a Premium Per User workspace requires a Premium Per User license, and this account holds Power BI Pro only.'
+            $script:fuRemedy = 'Consider assigning the Premium Per User add-on to this account, or removing its access to that content.'
+            $script:fuCosted = 'This account already holds Power BI Pro, so only the add-on is costed.'
+            $script:fuTrial = 'A Premium Per User trial may be covering this access today, which this assessment cannot see.'
+            $script:fuPpuMap = @{ $script:f34Ws = (New-F34Ws Ppu) }
+            $script:fuSharedMap = @{ $script:f34Ws = (New-F34Ws Shared) }
+            $script:fuDef = @($script:pbScenarios | Where-Object { $_.Tag -eq 'PBI_UNLICENSED_CONSUMER' })[0]
+        }
+
+        It 'THE PAIR on <Name>: the Premium Per User workspace books the add-on, the same seat on an ordinary workspace has no card' -ForEach @(
+            @{ Name = 'Microsoft 365 E5'; Skus = @('SPE_E5') }
+            @{ Name = 'Office 365 E5'; Skus = @('ENTERPRISEPREMIUM') }
+            @{ Name = 'Microsoft 365 E3 + Power BI Pro'; Skus = @('SPE_E3', 'POWER_BI_PRO') }
+            @{ Name = 'Power BI Pro alone'; Skus = @('POWER_BI_PRO') }
+        ) {
+            $ppu = Invoke-F34 -Skus $Skus -Rows @((New-F34Row), (New-F34Row)) -Workspaces $script:fuPpuMap
+            $shared = Invoke-F34 -Skus $Skus -Rows @((New-F34Row), (New-F34Row)) -Workspaces $script:fuSharedMap
+            $ppu.Card.Count | Should -Be 1
+            $shared.Card.Count | Should -Be 0 -Because 'a live Power BI Pro covers ordinary shared content'
+            [decimal]$ppu.Card[0].ComplianceCost | Should -Be $script:f34AddonAnnual
+            [decimal]$ppu.Card[0].Savings | Should -Be 0 -Because 'a compliance cost is never a saving'
+            $ppu.Card[0].Confidence | Should -Be 'High'
+            $ppu.RowCost | Should -Be $script:f34AddonAnnual
+            $shared.RowCost | Should -Be 0
+            # Non-vacuity: the two seats are the same seat but for the workspace entry.
+            ($ppu.Seat.Ctx.SkuList -join ',') | Should -BeExactly ($shared.Seat.Ctx.SkuList -join ',')
+            Get-PbSorted $ppu.Seat.Maps.Flat | Should -BeExactly (Get-PbSorted $shared.Seat.Maps.Flat)
+            $ppu.Seat.Tenant.PbiWorkspaceMap[$script:f34Ws].IsPpu | Should -BeTrue
+            $shared.Seat.Tenant.PbiWorkspaceMap[$script:f34Ws].IsPpu | Should -BeFalse
+            [int]$ppu.Seat.Tenant.PbiActivityProfile[$script:pbUpn].ViewerEventCount | Should -Be 2
+            # Card, row and package agree, and nothing on the seat reclaims the Power BI Pro the add-on builds on.
+            "$($ppu.Row.'Remediation Ineligible Tags')" | Should -BeNullOrEmpty
+            ($ppu.Actions -join '|') | Should -BeExactly $script:f34Action
+            $ppu.Compliance.Count | Should -Be 1
+            [decimal]$ppu.Compliance[0].ComplianceCostEUR | Should -Be $script:f34AddonAnnual
+            [decimal]$ppu.Plan.Totals.ComplianceCostEUR | Should -Be $script:f34AddonAnnual
+            [decimal]$ppu.Plan.Totals.SavingsEUR | Should -Be 0
+            @($ppu.Seat.Recs | Where-Object { $_.Tag -like 'PBI_*' -and $_.Tag -ne 'PBI_UNLICENSED_CONSUMER' }).Count | Should -Be 0 -Because 'one Power BI card on the seat'
+        }
+
+        It 'the card says what the account holds, names the add-on alone, mentions the trial and ends on the 102.00 it books' {
+            $r = Invoke-F34 -Skus @('SPE_E5') -Rows @((New-F34Row), (New-F34Row)) -Workspaces $script:fuPpuMap
+            $text = $r.Card[0].Text
+            foreach ($s in @($script:fuRule, $script:fuRemedy, $script:fuCosted, $script:fuTrial)) { $text | Should -Match ([regex]::Escape($s)) }
+            $text | Should -Not -Match 'holds none'
+            $text | Should -Not -Match 'turned off|back on' -Because 'the plan is on: there is nothing to switch'
+            $text | Should -Not -Match 'F64' -Because 'moving a Premium Per User workspace is not this card''s call'
+            $text.Trim() | Should -Match ([regex]::Escape((Get-F34Money $script:f34AddonAnnual)) + '$') -Because 'the money sentence is last and ends on the amount (the chip contract)'
+            "$($r.Compliance[0].Steps)" | Should -Match 'Premium Per User add-on'
+        }
+
+        It 'authoring in the Premium Per User workspace owes the same add-on (<Name>)' -ForEach @(
+            @{ Name = 'Microsoft 365 E5'; Skus = @('SPE_E5') }
+            @{ Name = 'Microsoft 365 E3 + Power BI Pro'; Skus = @('SPE_E3', 'POWER_BI_PRO') }
+        ) {
+            $r = Invoke-F34 -Skus $Skus -Rows @((New-F34Row -Activity 'EditReport')) -Workspaces $script:fuPpuMap
+            $r.Seat.Ctx.PbiRole | Should -Be 'Author'
+            $r.Card.Count | Should -Be 1
+            [decimal]$r.Card[0].ComplianceCost | Should -Be $script:f34AddonAnnual
+            $r.Card[0].Text | Should -Match ([regex]::Escape($script:fuRule))
+        }
+
+        It 'one confirmed Premium Per User event beside ordinary shared content still books the add-on once' {
+            $ws = @{ $script:f34Ws = (New-F34Ws Ppu -Name 'Contoso PPU'); $script:f34Ws2 = (New-F34Ws Shared -Name 'Contoso Finance') }
+            $r = Invoke-F34 -Skus @('SPE_E5') -Workspaces $ws -Rows @((New-F34Row), (New-F34Row -WorkspaceId $script:f34Ws2))
+            $r.Card.Count | Should -Be 1
+            [decimal]$r.Card[0].ComplianceCost | Should -Be $script:f34AddonAnnual
+            $r.RowCost | Should -Be $script:f34AddonAnnual
+        }
+
+        It 'evidence that is not a confirmed Premium Per User view never charges an active Power BI Pro seat: <Name>' -ForEach @(
+            @{ Name = 'IsSuccess false'; Rows = 'False'; Ws = 'Ppu' }
+            @{ Name = 'IsSuccess null'; Rows = 'Null'; Ws = 'Ppu' }
+            @{ Name = 'IsSuccess blank'; Rows = 'Blank'; Ws = 'Ppu' }
+            @{ Name = 'IsSuccess not a status'; Rows = 'Word'; Ws = 'Ppu' }
+            @{ Name = 'a workspace-administration operation'; Rows = 'Admin'; Ws = 'Ppu' }
+            @{ Name = 'a workspace the inventory does not list'; Rows = 'Ok'; Ws = 'None' }
+            @{ Name = 'a capacity the admin API did not return'; Rows = 'Ok'; Ws = 'Unresolved' }
+        ) {
+            $rows = switch ($Rows) {
+                'False' { @((New-F34Row -IsSuccess $false)) }
+                'Null'  { @((New-F34Row -IsSuccess $null)) }
+                'Blank' { @((New-F34Row -IsSuccess '')) }
+                'Word'  { @((New-F34Row -IsSuccess 'Succeeded')) }
+                'Admin' { @((New-F34Row -Activity 'DeleteGroupMembers')) }
+                default { @((New-F34Row)) }
+            }
+            $map = switch ($Ws) {
+                'None' { @{} }
+                'Unresolved' { $e = New-F34Ws Ppu; $e.IsUnresolvedCapacity = $true; @{ $script:f34Ws = $e } }
+                default { $script:fuPpuMap }
+            }
+            foreach ($skus in @(@('SPE_E5'), @('SPE_E3', 'POWER_BI_PRO'))) {
+                $r = Invoke-F34 -Skus $skus -Rows $rows -Workspaces $map
+                $r.Card.Count | Should -Be 0 -Because ($skus -join '+')
+                $r.RowCost | Should -Be 0
+            }
+            # CONTROL: the same seat with a clean view of a listed, resolved Premium Per User workspace is charged.
+            [decimal](Invoke-F34 -Skus @('SPE_E5') -Rows @((New-F34Row)) -Workspaces $script:fuPpuMap).Card[0].ComplianceCost | Should -Be $script:f34AddonAnnual
+        }
+
+        It 'an account that already holds a Premium Per User entitlement, a trial licence or a licence the catalogue cannot answer for stays silent: <Name>' -ForEach @(
+            @{ Name = 'Power BI Pro + the add-on'; Skus = @('SPE_E3', 'POWER_BI_PRO', 'PBI_PREMIUM_PER_USER_ADDON') }
+            @{ Name = 'Microsoft 365 E5 + the add-on'; Skus = @('SPE_E5', 'PBI_PREMIUM_PER_USER_ADDON') }
+            @{ Name = 'Microsoft 365 E5 + Premium Per User'; Skus = @('SPE_E5', 'PBI_PREMIUM_PER_USER') }
+            @{ Name = 'the self-service trial'; Skus = @('SPE_E3', 'POWER_BI_INDIVIDUAL_USER') }
+            @{ Name = 'the trial beside Power BI Pro'; Skus = @('SPE_E3', 'POWER_BI_PRO', 'POWER_BI_INDIVIDUAL_USER') }
+            @{ Name = 'a paid licence with no catalogue row'; Skus = @('SPE_E5', 'ENTERPRISEPREMIUM_GOV') }
+        ) {
+            $r = Invoke-F34 -Skus $Skus -Rows @((New-F34Row), (New-F34Row)) -Workspaces $script:fuPpuMap
+            $r.Card.Count | Should -Be 0
+            $r.RowCost | Should -Be 0
+        }
+
+        It 'a switched-off Power BI Pro plan the flat set cannot attribute keeps the seat silent: <Name>' -ForEach @(
+            @{ Name = 'the standalone licence with its own plan off'; Skus = @('SPE_E3', 'POWER_BI_PRO'); Off = @{ POWER_BI_PRO = @('BI_AZURE_P2') } }
+            @{ Name = 'Microsoft 365 E5 with the plan off beside a standalone licence'; Skus = @('SPE_E5', 'POWER_BI_PRO'); Off = @{ SPE_E5 = @('BI_AZURE_P2') } }
+            @{ Name = 'two suites, one with the plan off'; Skus = @('SPE_E5', 'ENTERPRISEPREMIUM'); Off = @{ SPE_E5 = @('BI_AZURE_P2') } }
+        ) {
+            $r = Invoke-F34 -Skus $Skus -Off $Off -Rows @((New-F34Row)) -Workspaces $script:fuPpuMap
+            $r.Card.Count | Should -Be 0
+            $r.RowCost | Should -Be 0
+        }
+
+        It 'two copies of Power BI Pro, both on, are a live base: the add-on is booked once and the base is never reclaimed twice (<Name>)' -ForEach @(
+            @{ Name = 'two suites'; Skus = @('SPE_E5', 'ENTERPRISEPREMIUM') }
+            @{ Name = 'a suite and the standalone licence'; Skus = @('SPE_E5', 'POWER_BI_PRO') }
+        ) {
+            $r = Invoke-F34 -Skus $Skus -Rows @((New-F34Row)) -Workspaces $script:fuPpuMap
+            $r.Card.Count | Should -Be 1
+            [decimal]$r.Card[0].ComplianceCost | Should -Be $script:f34AddonAnnual
+            $r.Card[0].Text | Should -Match ([regex]::Escape($script:fuRule))
+            # Whatever reclaims a redundant copy leaves one copy in place: at most one card books Power BI Pro's euros.
+            $proClaims = @($r.Seat.Recs | Where-Object { $_.Savings -gt 0 -and $_.Metadata -and $_.Metadata.ContainsKey('FlaggedSkus') -and (@($_.Metadata.FlaggedSkus) -contains 'POWER_BI_PRO') })
+            $proClaims.Count | Should -BeLessOrEqual 1
+        }
+
+        It '176 stands down beside the add-on card, and keeps its own card wherever 177 does not fire' {
+            $skus = @('SPE_E3', 'POWER_BI_PRO')
+            $ppu = Invoke-F34 -Skus $skus -Rows @((New-F34Row)) -Workspaces $script:fuPpuMap
+            @(Get-PbTag $ppu.Seat 'PBI_VIEWER_BLOCKED').Count | Should -Be 0 -Because 'its "the seat is in use" card would sit beside a card that says Pro does not cover this content'
+            $ppu.Card.Count | Should -Be 1
+            $shared = Invoke-F34 -Skus $skus -Rows @((New-F34Row)) -Workspaces $script:fuSharedMap
+            @(Get-PbTag $shared.Seat 'PBI_VIEWER_BLOCKED').Count | Should -Be 1
+            $shared.Card.Count | Should -Be 0
+            $unsure = Invoke-F34 -Skus $skus -Rows @((New-F34Row -IsSuccess '')) -Workspaces $script:fuPpuMap
+            @(Get-PbTag $unsure.Seat 'PBI_VIEWER_BLOCKED').Count | Should -Be 1 -Because 'an unconfirmed event charges nothing, so 176 keeps the seat'
+            $unsure.Card.Count | Should -Be 0
+            $off = Invoke-F34 -Skus $skus -Off @{ POWER_BI_PRO = @('BI_AZURE_P2') } -Rows @((New-F34Row)) -Workspaces $script:fuPpuMap
+            (@(Get-PbTag $off.Seat 'PBI_VIEWER_BLOCKED').Count + $off.Card.Count) | Should -BeLessOrEqual 1 -Because 'never both cards'
+            if ($off.Card.Count -eq 0) { @(Get-PbTag $off.Seat 'PBI_VIEWER_BLOCKED').Count | Should -Be 1 -Because '177 is silent there, so 176 keeps its card' }
+        }
+
+        It 'no card offers Fabric (Free) or reclaims Power BI Pro on a seat that views Premium Per User content beside F64 content' {
+            $ws = @{ $script:f34Ws = (New-F34Ws Ppu -Name 'Contoso PPU'); $script:f34Ws2 = (New-F34Ws F64 -Name 'Contoso Finance') }
+            $r = Invoke-F34 -Skus @('SPE_E3', 'POWER_BI_PRO') -Workspaces $ws -Rows @((New-F34Row), (New-F34Row -WorkspaceId $script:f34Ws2))
+            $r.Card.Count | Should -Be 1
+            [decimal]$r.Card[0].ComplianceCost | Should -Be $script:f34AddonAnnual
+            @(Get-PbTag $r.Seat 'PBI_VIEWER_FREE').Count | Should -Be 0
+            @($r.Seat.Recs | Where-Object { $_.Tag -like 'PBI_*' -and $_.Savings -gt 0 }).Count | Should -Be 0
+            [decimal](ConvertTo-StableDecimal $r.Row.'Estimated Annual Savings (EUR)') | Should -Be 0
+        }
+
+        It 'the cheaper remedy that can be priced is booked once: <Name>' -ForEach @(
+            @{ Name = 'the add-on has no price row -> the full licence'; Prices = @{ PBI_PREMIUM_PER_USER_ADDON = $null }; Owed = 249.60 }
+            @{ Name = 'the add-on costs more than the full licence -> the full licence'; Prices = @{ PBI_PREMIUM_PER_USER_ADDON = 30.00 }; Owed = 249.60 }
+            @{ Name = 'a tie -> the full licence'; Prices = @{ PBI_PREMIUM_PER_USER_ADDON = 20.80 }; Owed = 249.60 }
+            @{ Name = 'the full licence has no price row -> the add-on'; Prices = @{ PBI_PREMIUM_PER_USER = $null }; Owed = 102.00 }
+        ) {
+            $r = Invoke-F34Priced -Prices $Prices -Body { Invoke-F34 -Skus @('SPE_E5') -Rows @((New-F34Row)) -Workspaces $script:fuPpuMap }
+            $r.Card.Count | Should -Be 1
+            [decimal]$r.Card[0].ComplianceCost | Should -Be ([decimal]$Owed)
+            $r.RowCost | Should -Be ([decimal]$Owed)
+            $r.Card[0].Text.Trim() | Should -Match ([regex]::Escape((Get-F34Money ([decimal]$Owed))) + '$')
+            if ([decimal]$Owed -eq 249.60d) {
+                $r.Card[0].Text | Should -Match ([regex]::Escape('Consider assigning a Premium Per User license to this account.'))
+                $r.Card[0].Text | Should -Not -Match ([regex]::Escape($script:fuCosted))
+            }
+            if ($Prices.ContainsKey('PBI_PREMIUM_PER_USER_ADDON') -and $null -eq $Prices['PBI_PREMIUM_PER_USER_ADDON']) {
+                $r.Card[0].Text | Should -Match ([regex]::Escape('The Premium Per User add-on is not in the current price list, so the full license is quoted.'))
+            }
+        }
+
+        It 'with neither Premium Per User price in the catalogue the card is a Review with no cost and no package acts on it' {
+            $r = Invoke-F34Priced -Prices @{ PBI_PREMIUM_PER_USER_ADDON = $null; PBI_PREMIUM_PER_USER = $null } -Body { Invoke-F34 -Skus @('SPE_E5') -Rows @((New-F34Row)) -Workspaces $script:fuPpuMap }
+            $r.Card.Count | Should -Be 1
+            [decimal]$r.Card[0].ComplianceCost | Should -Be 0
+            $r.RowCost | Should -Be 0
+            $r.Card[0].Confidence | Should -Be 'Review'
+            $r.Card[0].Metadata['RemediationIneligible'] | Should -BeTrue
+            $r.Card[0].Text | Should -Match 'is not in the current price list, so no compliance cost is quoted'
+            $r.Card[0].Text | Should -Not -Match 'Estimated compliance cost'
+            "$($r.Row.'Remediation Ineligible Tags')" | Should -Match 'PBI_UNLICENSED_CONSUMER'
+            $r.Actions.Count | Should -Be 0
+        }
+
+        It 'a licence change inside the window states what the account holds now and keeps the figure at Review' {
+            $log = New-F34Log -Rows @((New-F34Row)) -Workspaces $script:fuPpuMap
+            $seat = Invoke-PbSeat -Skus @('SPE_E5') -TenantOver $log.Tenant -Props (@{ LastLicenseChange = [datetime]::UtcNow.AddDays(-2).ToString('yyyy-MM-dd') } + $log.Props)
+            $card = @(Get-PbTag $seat 'PBI_UNLICENSED_CONSUMER')
+            $card.Count | Should -Be 1
+            $card[0].Text | Should -Match ([regex]::Escape('This account currently holds Power BI Pro but no Premium Per User license, and its licenses changed during the period.'))
+            $card[0].Text | Should -Not -Match 'holds no Power BI Pro'
+            $card[0].Confidence | Should -Be 'Review'
+            [decimal]$card[0].ComplianceCost | Should -Be $script:f34AddonAnnual
+        }
+
+        It 'a truncated log keeps the card and the figure, at Review, and says the count may be low' {
+            $log = New-F34Log -Rows @((New-F34Row)) -Workspaces $script:fuPpuMap
+            $over = @{}; foreach ($k in $log.Tenant.Keys) { $over[$k] = $log.Tenant[$k] }
+            $over.PbiActivityComplete = $false
+            $seat = Invoke-PbSeat -Skus @('SPE_E5') -TenantOver $over -Props $log.Props
+            $card = @(Get-PbTag $seat 'PBI_UNLICENSED_CONSUMER')
+            $card.Count | Should -Be 1
+            $card[0].Confidence | Should -Be 'Review'
+            [decimal]$card[0].ComplianceCost | Should -Be $script:f34AddonAnnual
+            $card[0].Text | Should -Match ([regex]::Escape('The activity log was only partly read; the events above are real, the count may be low.'))
+        }
+
+        It 'a seat already claimed for licence removal books nothing and is not told to build on a base that is leaving' {
+            $log = New-F34Log -Rows @((New-F34Row)) -Workspaces $script:fuPpuMap
+            $seat = Invoke-PbSeat -Skus @('SPE_E5') -TenantOver $log.Tenant -Props $log.Props
+            $claim = [Recommendation]::new(); $claim.Tag = 'DORMANT'; $claim.Tier = 1; $claim.Savings = [decimal]$seat.Ctx.AnnualCost
+            $prior = [System.Collections.Generic.Dictionary[string, System.Collections.Generic.List[Recommendation]]]::new([StringComparer]::OrdinalIgnoreCase)
+            $prior['DORMANT'] = [System.Collections.Generic.List[Recommendation]]::new(); $prior['DORMANT'].Add($claim)
+            $claimed = @(& $script:fuDef.Evaluate $seat.Ctx $prior $seat.Tenant | Where-Object { $null -ne $_ })
+            $claimed.Count | Should -Be 1
+            [decimal]$claimed[0].ComplianceCost | Should -Be 0
+            $claimed[0].Text | Should -Match ([regex]::Escape('This account is also flagged for license removal elsewhere in this assessment, so no compliance cost is booked here.'))
+            $claimed[0].Text | Should -Not -Match 'add-on'
+            $claimed[0].Text | Should -Not -Match 'Estimated compliance cost'
+        }
+
+        It 'a disabled account and a guest stay out of the card, as before' {
+            $log = New-F34Log -Rows @((New-F34Row)) -Workspaces $script:fuPpuMap
+            foreach ($p in @(@{ IsAccountEnabled = $false }, @{ IsGuest = $true })) {
+                $seat = Invoke-PbSeat -Skus @('SPE_E5') -TenantOver $log.Tenant -Props ($p + $log.Props)
+                @(Get-PbTag $seat 'PBI_UNLICENSED_CONSUMER').Count | Should -Be 0
+            }
         }
     }
 }

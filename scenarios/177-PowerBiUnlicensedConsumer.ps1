@@ -53,6 +53,16 @@
 # books the add-on (audit finding 34 -- the toggle alone was offered there at EUR 0, which
 # named a remedy that leaves the account out of compliance).
 #
+# An account whose Power BI Pro is LIVE -- the standalone licence, or a suite with the plan on --
+# is cleared for ordinary shared content and NOT for Premium Per User content: Pro does not open
+# a Premium Per User workspace, so a confirmed event there owes the step-up (follow-up to audit
+# finding 34; before it, any live Pro cleared the account and the seat had no card). That arm is
+# the narrowest one in the file: it needs a CONFIRMED Premium Per User event, no Premium Per User
+# entitlement and no trial licence on the account, and a Pro base the flat disabled-plan set does
+# not put in doubt. The base is owned and on, so only the add-on is compared with the full licence.
+# The service asks for Premium Per User when the content is opened and offers a trial this audit
+# cannot see, so the card says a trial may be covering the access today.
+#
 # The ACTION and the PRICE are chosen together, once, from the highest confirmed workspace
 # requirement, the Pro base the account owns and the prices the catalogue carries (the money
 # block below). Never two remedies booked on one seat.
@@ -103,7 +113,9 @@
         # Any 'Unknown' silences the card (see note 1 in the header). A 'Yes' clears the
         # account, EXCEPT where the Yes came from a suite row whose Power BI Pro service plan
         # is switched off for this account -- see the disabled-plan block below. Only an
-        # all-'No' stack, no licence at all, or that one voided suite reaches the finding.
+        # all-'No' stack, no licence at all, or that one voided suite reaches the finding on
+        # ORDINARY shared content. A live Power BI Pro goes on to one question only: confirmed
+        # Premium Per User content, which Pro does not cover (the gate after the workspace rule).
         $skuData177 = if ($null -ne $tenant -and $tenant.ContainsKey('SkuData')) { $tenant.SkuData } else { $null }
         $held177 = @($ctx.SkuList | Where-Object { -not [string]::IsNullOrWhiteSpace("$_") })
         # The spellings that ARE a Power BI licence in their own right (Helpers'
@@ -113,6 +125,13 @@
         # it as a voidable suite would accuse on an inference rather than on a row.
         $directPbi177 = @('POWER_BI_PRO', 'PBI_PREMIUM_PER_USER', 'POWER_BI_PREMIUM_PER_USER',
                           'POWER_BI_INDIVIDUAL_USER', 'PBI_PREMIUM_PER_USER_ADDON')
+        # The one direct spelling that is Power BI Pro and nothing more. It clears the account for
+        # ordinary shared content, exactly as before, and is the base the Premium Per User add-on
+        # steps up from. The other four direct spellings are a Premium Per User entitlement (either
+        # full spelling, or the add-on once the helper has found its Pro base) or the self-service
+        # trial, and a free trial must never stand up a paid claim (178's rule): those still clear
+        # the account outright.
+        $liveDirectPro177 = $false
         $yesSuites177 = [System.Collections.Generic.List[string]]::new()
         foreach ($sku177 in $held177) {
             $verdict177 = Test-SkuGrantsPowerBiPro -Sku $sku177 -SkuData $skuData177 -SkuList $held177
@@ -121,6 +140,7 @@
             # Zero-width strip and trim mirror the helper's own, so a polluted spelling
             # cannot slip past the direct list and be treated as a suite.
             $clean177 = ($sku177 -replace "[$([char]0x200B)$([char]0xFEFF)]", '').Trim()
+            if ($clean177 -eq 'POWER_BI_PRO') { $liveDirectPro177 = $true; continue }
             if ($clean177 -in $directPbi177) { return $null }
             [void]$yesSuites177.Add($clean177)
         }
@@ -139,19 +159,28 @@
         # still license the account -- so the card stays silent (the 274 rule again). An
         # absent map, an absent key and a null value all read as "nothing disabled", which is
         # also the direction that does not accuse.
-        $offSuite177 = ''
-        if ($yesSuites177.Count -gt 0) {
-            if ($yesSuites177.Count -gt 1) { return $null }
-            $pbiPlanOff177 = $false
-            if ($null -ne $tenant -and $tenant.ContainsKey('UserDisabledPlansMap') -and $tenant.UserDisabledPlansMap -and
-                $tenant.UserDisabledPlansMap.ContainsKey($ctx.UPN)) {
-                $disabled177 = $tenant.UserDisabledPlansMap[$ctx.UPN]
-                if ($null -ne $disabled177) {
-                    $pbiPlanOff177 = $disabled177.Contains('BI_AZURE_P2') -or $disabled177.Contains('POWER_BI_PRO')
-                }
+        #
+        # $liveBase177 is the other outcome of the same read: Power BI Pro is held and NOTHING in
+        # the set says a Power BI Pro plan is off, so the account is licensed for ordinary shared
+        # content and the only question left is Premium Per User content (decided below, on the
+        # collector's confirmed flag). It fails closed the same way. With the standalone licence,
+        # or with two suites, a token in the set cannot be attributed -- it may be the very copy
+        # the add-on would build on -- so the seat stays silent, as it always has.
+        $pbiPlanOff177 = $false
+        if ($null -ne $tenant -and $tenant.ContainsKey('UserDisabledPlansMap') -and $tenant.UserDisabledPlansMap -and
+            $tenant.UserDisabledPlansMap.ContainsKey($ctx.UPN)) {
+            $disabled177 = $tenant.UserDisabledPlansMap[$ctx.UPN]
+            if ($null -ne $disabled177) {
+                $pbiPlanOff177 = $disabled177.Contains('BI_AZURE_P2') -or $disabled177.Contains('POWER_BI_PRO')
             }
-            if (-not $pbiPlanOff177) { return $null }
-            $offSuite177 = $yesSuites177[0]
+        }
+        $offSuite177 = ''
+        $liveBase177 = $false
+        if ($liveDirectPro177 -or $yesSuites177.Count -gt 1) {
+            if ($pbiPlanOff177) { return $null }
+            $liveBase177 = $true
+        } elseif ($yesSuites177.Count -eq 1) {
+            if ($pbiPlanOff177) { $offSuite177 = $yesSuites177[0] } else { $liveBase177 = $true }
         }
 
         # -- the workspace rule ----------------------------------------------------------
@@ -195,6 +224,12 @@
         # understates the cost. It wins over every other shape when both are present,
         # because PPU covers plain shared consumption too.
         $hasPpu177 = $facts177.HasPpuConsumption -eq $true
+        # A live Power BI Pro covers everything here except CONFIRMED Premium Per User content.
+        # Ordinary shared content, authoring on capacity, and Premium Per User content reached
+        # only through events whose status is unreadable all leave this account with nothing
+        # this file can establish, so it is silent -- never a Review, because on a licensed
+        # account an unconfirmed requirement is not a finding.
+        if ($liveBase177 -and -not $hasPpu177) { return $null }
         # A Premium Per User workspace reached ONLY through events whose IsSuccess is present
         # but unreadable (null, blank or not a status). The collector still counts those as
         # activity, so the workspace is in the shared count and is named, but it does not
@@ -277,6 +312,9 @@
         # the plan is then on its way out.
         $planOffOwned177 = -not [string]::IsNullOrWhiteSpace($offSuite177)
         $baseOwned177 = $planOffOwned177 -and -not $removalClaimed177
+        # The same rule for the base that is owned AND on: nothing to switch, only the add-on to
+        # buy -- unless the seat is on its way out.
+        $liveOwned177 = $liveBase177 -and -not $removalClaimed177
         # An account that will hold no licence (B1 and BF-070 below) books nothing whatever
         # the remedy, so there is no price to compare and the card keeps naming the single
         # full licence it always named.
@@ -288,6 +326,7 @@
         #   Ppu          buy the full Premium Per User licence         PPU content
         #   ProAddon     buy Power BI Pro + the PPU add-on             PPU content, no base
         #   EnableAddon  switch the plan back on + buy the PPU add-on  PPU content, base owned
+        #   Addon        buy the PPU add-on                            PPU content, live Pro base
         #   None         PPU content and no remedy the catalogue can price
         #   Confirm      the only counted content is PPU and no event there is confirmed
         # $hasPpu177 is the HIGHEST CONFIRMED requirement: the collector raises it only for a
@@ -316,6 +355,11 @@
             if ($baseOwned177) {
                 # The base is already paid for, so only the increment is compared.
                 $stepRemedy177 = 'EnableAddon'
+                $stepOk177 = $addonAnnual177 -gt 0
+                $stepAnnual177 = $addonAnnual177
+            } elseif ($liveOwned177) {
+                # Power BI Pro is held and on: the increment is the add-on and nothing else.
+                $stepRemedy177 = 'Addon'
                 $stepOk177 = $addonAnnual177 -gt 0
                 $stepAnnual177 = $addonAnnual177
             }
@@ -347,6 +391,7 @@
             'Confirm'     { 'PBI_PREMIUM_PER_USER' }
             'ProAddon'    { 'PBI_PREMIUM_PER_USER_ADDON' }
             'EnableAddon' { 'PBI_PREMIUM_PER_USER_ADDON' }
+            'Addon'       { 'PBI_PREMIUM_PER_USER_ADDON' }
             default       { 'POWER_BI_PRO' }
         }
         $targetName177 = if ($hasPpu177 -or $ppuUnconfirmedOnly177) { 'Premium Per User' } else { 'Power BI Pro' }
@@ -397,7 +442,14 @@
         # licence can do on ANY capacity, so the author forms say so inline and pre-empt the
         # capacity alternative offered further down. That replaces a separate authoring
         # sentence, which restated the licence requirement a second time.
-        if ($licChanged177) {
+        if ($licChanged177 -and $liveBase177) {
+            # The live arm's own form of the next sentence: saying this account holds no Power BI
+            # Pro would be false.
+            $parts177.Add("This account currently holds Power BI Pro but no Premium Per User license, and its licenses changed during the period.")
+        } elseif ($liveBase177) {
+            # Reached only with a confirmed Premium Per User event (the gate above).
+            $parts177.Add("Consuming content in a Premium Per User workspace requires a Premium Per User license, and this account holds Power BI Pro only.")
+        } elseif ($licChanged177) {
             $parts177.Add("This account currently holds no Power BI Pro or Premium Per User license, and its licenses changed during the period.")
         } elseif ($hasPpu177 -or $ppuUnconfirmedOnly177) {
             $parts177.Add("Consuming content in a Premium Per User workspace requires a Premium Per User license, and this account holds none.")
@@ -416,6 +468,15 @@
             $parts177.Add("The log does not state whether these events succeeded, so a Premium Per User requirement is not confirmed.")
         } elseif ($ppuUnconfirmedPart177) {
             $parts177.Add("The log does not state whether the events in Premium Per User content succeeded, so that content is not costed here.")
+        }
+
+        # The service asks for Premium Per User when the content is opened, and offers an
+        # in-product trial that is not a licence assignment and that no data this audit reads
+        # carries. A confirmed event on a Pro-only account may therefore be a trial in progress:
+        # the licence is still what keeps the access once it ends, so the figure stays, and the
+        # card says what it cannot see. Live arm only -- no other card's wording moves.
+        if ($liveBase177) {
+            $parts177.Add("A Premium Per User trial may be covering this access today, which this assessment cannot see.")
         }
 
         # The one place a suite's Yes was voided, stated as the fact it is: the bundle carries
@@ -439,6 +500,9 @@
                 $parts177.Add("Consider turning that service plan back on for this account and assigning the Premium Per User add-on, or removing its access to that content.")
                 $parts177.Add("The add-on builds on Power BI Pro, so that service plan must be on before the add-on takes effect.")
             }
+            'Addon' {
+                $parts177.Add("Consider assigning the Premium Per User add-on to this account, or removing its access to that content.")
+            }
             'ProAddon' {
                 $parts177.Add("Consider assigning a Power BI Pro license and the Premium Per User add-on to this account.")
                 if ($ppuAnnual177 -gt 0) { $parts177.Add("Together they cost less than a full Premium Per User license.") }
@@ -449,6 +513,8 @@
             'None' {
                 if ($baseOwned177) {
                     $parts177.Add("Consider turning that service plan back on for this account and assigning the Premium Per User add-on, or removing its access to that content.")
+                } elseif ($liveOwned177) {
+                    $parts177.Add("Consider assigning the Premium Per User add-on to this account, or removing its access to that content.")
                 } else {
                     $parts177.Add("Consider assigning a Premium Per User license to this account.")
                 }
@@ -458,7 +524,7 @@
                 # The base is owned but the step-up could not be priced, so the full licence
                 # is the remedy the card can stand behind -- and it says why. (A PRICED add-on
                 # that lost the comparison needs no note: the cheaper licence is the one named.)
-                if ($remedy177 -eq 'Ppu' -and $baseOwned177 -and $addonAnnual177 -le 0) {
+                if ($remedy177 -eq 'Ppu' -and ($baseOwned177 -or $liveOwned177) -and $addonAnnual177 -le 0) {
                     $parts177.Add("The Premium Per User add-on is not in the current price list, so the full license is quoted.")
                 }
             }
@@ -499,6 +565,9 @@
         }
         elseif ($remedy177 -eq 'EnableAddon') {
             $parts177.Add("The suite already covers Power BI Pro, so only the add-on is costed.")
+        }
+        elseif ($remedy177 -eq 'Addon') {
+            $parts177.Add("This account already holds Power BI Pro, so only the add-on is costed.")
         }
 
         # The money sentence ends on the AMOUNT, with nothing after it. Both dashboards'

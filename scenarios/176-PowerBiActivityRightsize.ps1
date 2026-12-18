@@ -455,6 +455,42 @@
             # blocker is already CUSTOMER PROSE naming the workspace, the Premium Per User
             # licence, the trial, the inactive capacity or the unresolvable id, so the card
             # states the measured cause rather than a guess.
+            #
+            # STAND-DOWN beside 177's active-Pro card (follow-up to audit finding 34). On a seat
+            # with a CONFIRMED event in a Premium Per User workspace and no Premium Per User
+            # entitlement, 177 says Power BI Pro does not cover that content and prices the
+            # add-on. This card would sit beside it saying the seat "is in use" and offering a
+            # move to Fabric (Free) -- two answers for one licence. 177 runs AFTER this file, so
+            # the defer is BY PREDICATE (the 175 B4 pattern), and the predicate is 177's own gate
+            # restricted to the seats that reach this line (a licensed, human account holding the
+            # standalone licence, no Premium Per User spelling, no Pro-bearing suite):
+            #   - an enabled member (177 exits on a disabled account and on a guest);
+            #   - no held licence the catalogue cannot answer for, and no trial licence;
+            #   - nothing in the flat disabled-plan set that says a Power BI Pro plan is off;
+            #   - the collector's confirmed Premium Per User flag.
+            # Wherever any of them fails 177 is silent and this card stays, so the seat never
+            # loses both. tests/PowerBiPlanSwitchedOff.Tests.ps1 pins the two files against each
+            # other; a change to 177's gate has to be mirrored here.
+            if ($ctx.IsAccountEnabled -and -not $ctx.IsGuest) {
+                $skuData176 = if ($null -ne $tenant -and $tenant.ContainsKey('SkuData')) { $tenant.SkuData } else { $null }
+                $held176 = @($ctx.SkuList | Where-Object { -not [string]::IsNullOrWhiteSpace("$_") })
+                $answerable176 = $true
+                foreach ($sku176 in $held176) {
+                    $clean176 = ("$sku176" -replace "[$([char]0x200B)$([char]0xFEFF)]", '').Trim()
+                    if ($clean176 -eq 'POWER_BI_INDIVIDUAL_USER' -or
+                        (Test-SkuGrantsPowerBiPro -Sku $sku176 -SkuData $skuData176 -SkuList $held176) -eq 'Unknown') { $answerable176 = $false; break }
+                }
+                $pbiPlanOff176 = $false
+                if ($null -ne $tenant -and $tenant.ContainsKey('UserDisabledPlansMap') -and $tenant.UserDisabledPlansMap -and
+                    $tenant.UserDisabledPlansMap.ContainsKey($ctx.UPN)) {
+                    $disabled176 = $tenant.UserDisabledPlansMap[$ctx.UPN]
+                    if ($null -ne $disabled176) {
+                        $pbiPlanOff176 = $disabled176.Contains('BI_AZURE_P2') -or $disabled176.Contains('POWER_BI_PRO')
+                    }
+                }
+                if ($answerable176 -and -not $pbiPlanOff176 -and
+                    ((Get-PbiSharedConsumptionFacts -UserProfile $pbiProfile -WorkspaceMap $wsMap).HasPpuConsumption -eq $true)) { return $null }
+            }
             $rec.Tag = 'PBI_VIEWER_BLOCKED'
             $rec.Savings = 0
             $rec.Confidence = 'Review'

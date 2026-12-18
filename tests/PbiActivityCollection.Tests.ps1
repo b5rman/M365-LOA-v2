@@ -2870,8 +2870,42 @@ Describe 'Audit finding 34 -- only a successful event in a resolved Premium Per 
         $script:f34Def.Tag | Should -Be 'PBI_UNLICENSED_CONSUMER'
         $script:f34Addon | Should -Be 102.00d
         (Test-SkuGrantsPowerBiPro -Sku 'SPE_E5' -SkuData $script:f34Sku -SkuList @('SPE_E5')) | Should -Be 'Yes'
-        # With the plan ON the account is licensed and the card is silent: the switched-off plan is what the cases read.
-        (Invoke-F34Chain -PlanOn -Rows @((New-F34Row 'ws-ppu')) -Map @{ 'ws-ppu' = (New-F34Ws 'Sales PPU' -Ppu) }).Card.Count | Should -Be 0
+        # With the plan ON the account is licensed for ordinary shared content and the card is silent: the switched-off
+        # plan is what the cases below read. (Premium Per User content on a live Power BI Pro is the last case here.)
+        (Invoke-F34Chain -PlanOn -Rows @((New-F34Row 'ws-1')) -Map @{ 'ws-1' = (New-F34Ws 'Sales') }).Card.Count | Should -Be 0
+    }
+
+    It 'LIVE Power BI Pro (<Name>): only a CONFIRMED Premium Per User event owes the add-on, through the real reducer' -ForEach @(
+        @{ Name = 'the suite with the plan on'; Skus = @('SPE_E5') }
+        @{ Name = 'the standalone licence'; Skus = @('SPE_E3', 'POWER_BI_PRO') }
+    ) {
+        # Follow-up to audit finding 34. The pair differs by the workspace entry alone.
+        # MUTANT: 177 clears any live Pro again -> the first figure reads no card.
+        # MUTANT: the live arm reads IsPpu, not the confirmed flag -> the unreadable-status rows are charged.
+        $ppuMap = @{ 'ws-1' = (New-F34Ws 'Sales' -Ppu) }
+        $ppu = Invoke-F34Chain -PlanOn -Skus $Skus -Rows @((New-F34Row 'ws-1')) -Map $ppuMap
+        $shared = Invoke-F34Chain -PlanOn -Skus $Skus -Rows @((New-F34Row 'ws-1')) -Map @{ 'ws-1' = (New-F34Ws 'Sales') }
+        $ppu.Facts.HasPpuConsumption | Should -BeTrue
+        $ppu.Card.Count | Should -Be 1
+        $shared.Card.Count | Should -Be 0
+        [decimal]$ppu.Card[0].ComplianceCost | Should -Be $script:f34Addon
+        [decimal]$ppu.Card[0].Savings | Should -Be 0
+        $ppu.Card[0].Text | Should -Match 'this account holds Power BI Pro only'
+        $ppu.Card[0].Text | Should -Not -Match 'turned off|back on'
+        # Not affirmative evidence: a refused view, an unreadable status, an unresolved capacity, an unlisted workspace.
+        $silent = @(
+            (Invoke-F34Chain -PlanOn -Skus $Skus -Rows @((New-F34Row 'ws-1' -IsSuccess $false)) -Map $ppuMap)
+            (Invoke-F34Chain -PlanOn -Skus $Skus -Rows @((New-F34Row 'ws-1' -IsSuccess $null)) -Map $ppuMap)
+            (Invoke-F34Chain -PlanOn -Skus $Skus -Rows @((New-F34Row 'ws-1' -IsSuccess '')) -Map $ppuMap)
+            (Invoke-F34Chain -PlanOn -Skus $Skus -Rows @((New-F34Row 'ws-1' -IsSuccess 'Succeeded')) -Map $ppuMap)
+            (Invoke-F34Chain -PlanOn -Skus $Skus -Rows @((New-F34Row 'ws-1')) -Map @{ 'ws-1' = (New-F34Ws 'Sales' -Ppu -Unresolved) })
+            (Invoke-F34Chain -PlanOn -Skus $Skus -Rows @((New-F34Row 'ws-1')) -Map @{})
+        )
+        foreach ($r in $silent) { $r.Facts.HasPpuConsumption | Should -BeFalse; $r.Card.Count | Should -Be 0 }
+        [int]$silent[1].Entry.UncertainEventCount | Should -Be 1 -Because 'non-vacuity: the reducer counted the row and did not confirm it'
+        # One confirmed event beside an unreadable one decides it.
+        $both = Invoke-F34Chain -PlanOn -Skus $Skus -Rows @((New-F34Row 'ws-1' -IsSuccess ''), (New-F34Row 'ws-1' -IsSuccess $true)) -Map $ppuMap
+        [decimal]$both.Card[0].ComplianceCost | Should -Be $script:f34Addon
     }
 
     It 'a successful view of a Premium Per User workspace owes the add-on; the same view of an ordinary shared workspace owes nothing' {
