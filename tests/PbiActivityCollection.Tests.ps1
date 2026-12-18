@@ -2858,7 +2858,7 @@ Describe 'Audit finding 34 -- only a successful event in a resolved Premium Per 
 
     It 'premise: the scenario loaded, the add-on is priced and the suite carries Power BI Pro' {
         $script:f34Def.Tag | Should -Be 'PBI_UNLICENSED_CONSUMER'
-        $script:f34Addon | Should -Be 102.00
+        $script:f34Addon | Should -Be 102.00d
         (Test-SkuGrantsPowerBiPro -Sku 'SPE_E5' -SkuData $script:f34Sku -SkuList @('SPE_E5')) | Should -Be 'Yes'
         # With the plan ON the account is licensed and the card is silent: the switched-off plan is what the cases read.
         (Invoke-F34Chain -PlanOn -Rows @((New-F34Row 'ws-ppu')) -Map @{ 'ws-ppu' = (New-F34Ws 'Sales PPU' -Ppu) }).Card.Count | Should -Be 0

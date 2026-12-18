@@ -447,9 +447,9 @@ Describe 'Audit finding 34 -- 177 selects the Power BI remedy and its price from
     }
 
     It 'premise: the three prices are in the catalogue and the add-on is the cheapest step to Premium Per User' {
-        $script:f34ProAnnual | Should -Be 145.20
-        $script:f34AddonAnnual | Should -Be 102.00
-        $script:f34PpuAnnual | Should -Be 249.60
+        $script:f34ProAnnual | Should -Be 145.20d
+        $script:f34AddonAnnual | Should -Be 102.00d
+        $script:f34PpuAnnual | Should -Be 249.60d
         @($script:pbRows['SPE_E5']) | Should -Contain 'POWER_BI_PRO'
         @($script:pbRows['SPE_E3']) | Should -Not -Contain 'POWER_BI_PRO'
     }
@@ -587,7 +587,7 @@ Describe 'Audit finding 34 -- 177 selects the Power BI remedy and its price from
         $ppu = Invoke-F34 -Skus @('SPE_E3') -Rows @((New-F34Row)) -Workspaces @{ $script:f34Ws = (New-F34Ws Ppu) }
         $shared = Invoke-F34 -Skus @('SPE_E3') -Rows @((New-F34Row)) -Workspaces @{ $script:f34Ws = (New-F34Ws Shared) }
         $pair = $script:f34ProAnnual + $script:f34AddonAnnual
-        $pair | Should -Be 247.20; $pair | Should -BeLessThan $script:f34PpuAnnual
+        $pair | Should -Be 247.20d; $pair | Should -BeLessThan $script:f34PpuAnnual
         [decimal]$ppu.Card[0].ComplianceCost | Should -Be $pair -Because 'Power BI Pro plus the add-on, booked once, never beside the full licence'
         $ppu.RowCost | Should -Be $pair
         $ppu.Card[0].Text | Should -Match ([regex]::Escape('Consider assigning a Power BI Pro license and the Premium Per User add-on to this account.'))
