@@ -45,8 +45,11 @@
             # says why it stays. Below the price skip on purpose: a zero-priced Teams Rooms Basic stays unnamed, as before.
             $roomsRetained185 = [System.Collections.Generic.List[string]]::new()
             # ASSIGN, NEVER PIPE (see Get-BundleStackNetting below). An earlier card that books a saving on the Rooms
-            # licence itself (070 compares one Rooms licence with another) is that card's story: nothing here may call
-            # the same licence retained.
+            # licence itself is that card's story, and the licence is then left out of the sentence. ONE EXCEPTION,
+            # owner ruling 2026-12-18: -HoldSafe, as on every other lookup in this file. A removal that waits on a
+            # litigation hold (030/040 on a held seat, Metadata.HoldBlocked) is not a claim here, so on that seat the
+            # removal card names the Rooms licence in its figure AND this card says the licence is retained: it does
+            # stay while the hold stands (2026-10-09 hold ruling).
             $priorClaimed185 = Get-PriorClaimedSkus -PriorResults $PriorResults -HoldSafe
             foreach ($heldSku in $SkuList) {
                 if ($heldSku -in $StackMembers) { continue }

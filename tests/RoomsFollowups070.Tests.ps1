@@ -992,7 +992,7 @@ Describe 'Scenario 070 -- the transition note on the dashboard: the Duplicate Re
 # AUDIT FINDING 35 (2026-12-18) -- SCENARIO 185 BESIDE A TEAMS ROOMS LICENCE, IN PRODUCTION ORDER. The consolidation card (185) compares the plans of every co-held licence with the target
 # bundle. The row of Teams Rooms Pro lies wholly inside Microsoft 365 E5's, so 185 listed the device licence as one the bundle would supersede. 070 runs first and claims the standalone
 # Power BI Pro through Office 365 E5; 185 then keeps its own figure, names the Rooms licence as retained for its device and names no licence 070 already claimed. The seat is a PERSON: on a room
-# mailbox scenario 160 books the whole stack and 185 has no priced card. Text and money are pinned in separate tests: the money did not move, so only the sentence test is red on master 7f627bd.
+# mailbox scenario 160 speaks for the stack first (where it books the stack, 185 has no priced card; where it hedges at EUR 0, 185 keeps its priced card). Text and money are pinned in separate tests: the money did not move, so only the sentence test is red on master 7f627bd.
 Describe 'Scenario 185 after 070 -- a Teams Rooms licence beside the E5 stack is retained for its device, and Power BI Pro is counted once -- audit finding 35' {
     BeforeAll {
         $script:f35Stack = @('ENTERPRISEPREMIUM', 'EMSPREMIUM', 'WIN10_VDA_E5')

@@ -18937,13 +18937,13 @@ Describe 'Batch 2 -- 185-BundleConsolidation E5_CONSOLIDATION suppression + EEA 
             $results[0].Savings | Should -Be $control[0].Savings
         }
 
-        It 'a Rooms licence an earlier card already books a saving on is not called retained (hand-built prior), while a Savings-0 card on it changes nothing' {
+        It 'a Rooms licence an earlier card already books a saving on is not called retained (hand-built prior), while a Savings-0 card or a removal that waits on a hold changes nothing' {
             $skus = $script:f35E5 + @('Microsoft_Teams_Rooms_Pro', 'POWER_BI_PRO')
             $stub = {
-                param([decimal]$Savings)
+                param([decimal]$Savings, [bool]$HoldBlocked = $false)
                 return @{
                     Tag = 'F35_STUB'; Category = 'Stub'; Tier = 2; Confidence = 'High'; Priority = 71; DependsOn = @()
-                    Evaluate = { param($ctx, $pr, $tenant) $r = [Recommendation]::new(); $r.Tag = 'F35_STUB'; $r.Savings = $Savings; $r.Tier = 2; $r.Confidence = 'High'; $r.Metadata.FlaggedSkus = [string[]]@('Microsoft_Teams_Rooms_Pro'); return $r }.GetNewClosure()
+                    Evaluate = { param($ctx, $pr, $tenant) $r = [Recommendation]::new(); $r.Tag = 'F35_STUB'; $r.Savings = $Savings; $r.Tier = 2; $r.Confidence = 'High'; $r.Metadata.FlaggedSkus = [string[]]@('Microsoft_Teams_Rooms_Pro'); if ($HoldBlocked) { $r.Metadata.HoldBlocked = $true }; return $r }.GetNewClosure()
                 }
             }
             $claimed = & $script:f35Run -Skus $skus -Scenarios @((& $stub 416.40d), $script:b2s185)
@@ -18954,6 +18954,12 @@ Describe 'Batch 2 -- 185-BundleConsolidation E5_CONSOLIDATION suppression + EEA 
             $hedged = & $script:f35Run -Skus $skus -Scenarios @((& $stub 0), $script:b2s185)
             $bundle = @($hedged | Where-Object { $_.Tag -eq 'BUNDLE' })
             $bundle[0].Text.EndsWith("$(& $script:f35Rooms @('Microsoft_Teams_Rooms_Pro'))$(& $script:f35Superseded 'POWER_BI_PRO')", [StringComparison]::Ordinal) | Should -BeTrue -Because "a card that books nothing is no claim: $($bundle[0].Text)"
+            # Owner ruling 2026-12-18: a removal that waits on a litigation hold is not a claim here (-HoldSafe), so the licence is still called retained.
+            $held = & $script:f35Run -Skus $skus -Scenarios @((& $stub 416.40d $true), $script:b2s185)
+            $bundle = @($held | Where-Object { $_.Tag -eq 'BUNDLE' })
+            $bundle.Count | Should -Be 1
+            $bundle[0].Text.EndsWith("$(& $script:f35Rooms @('Microsoft_Teams_Rooms_Pro'))$(& $script:f35Superseded 'POWER_BI_PRO')", [StringComparison]::Ordinal) | Should -BeTrue -Because "a removal that waits on a hold keeps the licence on the seat: $($bundle[0].Text)"
+            $bundle[0].Savings | Should -Be 148.56d
         }
     }
 }
