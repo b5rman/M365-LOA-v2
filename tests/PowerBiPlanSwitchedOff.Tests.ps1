@@ -1062,9 +1062,96 @@ Describe 'Audit finding 34 -- 177 selects the Power BI remedy and its price from
             $r.Card.Count | Should -Be 1
             [decimal]$r.Card[0].ComplianceCost | Should -Be $script:f34AddonAnnual
             $r.Card[0].Text | Should -Match ([regex]::Escape($script:fuRule))
-            # Whatever reclaims a redundant copy leaves one copy in place: at most one card books Power BI Pro's euros.
+            $r.RowCost | Should -Be $script:f34AddonAnnual
+        }
+
+        It 'a suite and the standalone licence: the redundant copy is reclaimed exactly once, beside the add-on' {
+            $r = Invoke-F34 -Skus @('SPE_E5', 'POWER_BI_PRO') -Rows @((New-F34Row)) -Workspaces $script:fuPpuMap
             $proClaims = @($r.Seat.Recs | Where-Object { $_.Savings -gt 0 -and $_.Metadata -and $_.Metadata.ContainsKey('FlaggedSkus') -and (@($_.Metadata.FlaggedSkus) -contains 'POWER_BI_PRO') })
-            $proClaims.Count | Should -BeLessOrEqual 1
+            $proClaims.Count | Should -Be 1 -Because 'one copy is redundant and one is the base the add-on builds on'
+            [decimal]$proClaims[0].Savings | Should -Be $script:f34ProAnnual
+            [decimal]$r.Card[0].ComplianceCost | Should -Be $script:f34AddonAnnual
+        }
+
+        It 'names the Premium Per User workspaces and no workspace that Power BI Pro already covers' {
+            $ids = @('00000000-0000-4000-8000-0000000000a1', '00000000-0000-4000-8000-0000000000a2', '00000000-0000-4000-8000-0000000000a3')
+            $ws = @{ $script:f34Ws = (New-F34Ws Ppu -Name 'Zeta Premium'); $ids[0] = (New-F34Ws Shared -Name 'Alpha'); $ids[1] = (New-F34Ws Shared -Name 'Beta'); $ids[2] = (New-F34Ws Shared -Name 'Gamma') }
+            $rows = @((New-F34Row)) + @($ids | ForEach-Object { New-F34Row -WorkspaceId $_ })
+            $r = Invoke-F34 -Skus @('SPE_E5') -Workspaces $ws -Rows $rows
+            $r.Card.Count | Should -Be 1
+            $r.Card[0].Text | Should -Match ([regex]::Escape('That includes 1 Premium Per User workspace: Zeta Premium.'))
+            $r.Card[0].Text | Should -Not -Match 'Alpha|Beta|Gamma|shared capacity|1 more'
+            # Two Premium Per User workspaces: both named, the count theirs alone.
+            $ws[$ids[0]] = (New-F34Ws Ppu -Name 'Alpha Premium')
+            $two = Invoke-F34 -Skus @('SPE_E5') -Workspaces $ws -Rows $rows
+            $two.Card[0].Text | Should -Match ([regex]::Escape('That includes 2 Premium Per User workspaces: Alpha Premium and Zeta Premium.'))
+            # The switched-off arm keeps the sentence it shipped with.
+            $older = Invoke-F34 -Skus @('SPE_E5') -Off $script:f34E5Off -Workspaces $ws -Rows $rows
+            $older.Card[0].Text | Should -Match 'That includes 4 workspaces on shared capacity: '
+        }
+
+        It 'a booked suite right-size takes the suite-borne base away: the remedy is costed without it, and says why' {
+            $log = New-F34Log -Rows @((New-F34Row)) -Workspaces $script:fuPpuMap
+            $over = @{}
+            foreach ($k in $script:pbGrid.TenantWithPstn.Keys) { $over[$k] = Copy-PbValue $script:pbGrid.TenantWithPstn[$k] }
+            foreach ($k in $log.Tenant.Keys) { $over[$k] = $log.Tenant[$k] }
+            $over['_TenantData'] = @('PbiActivityData', 'PstnData')
+            $seat = Invoke-PbSeat -Skus @('SPE_E5') -Traits @('ca') -TenantOver $over -Props $log.Props
+            $move = @(Get-PbTag $seat 'NO_ACTIVITY' | Where-Object { $_.Savings -gt 0 -and $_.Metadata.ContainsKey('RightSizeTargetSku') })
+            $move.Count | Should -Be 1 -Because 'the premise: a right-size to a suite without Power BI Pro is booked on this seat'
+            $card = @(Get-PbTag $seat 'PBI_UNLICENSED_CONSUMER')
+            $card.Count | Should -Be 1
+            $owed = [decimal]($script:f34ProAnnual + $script:f34AddonAnnual)
+            [decimal]$card[0].ComplianceCost | Should -Be $owed
+            $card[0].Text | Should -Match ([regex]::Escape('Another recommendation in this assessment moves this account to a suite without Power BI Pro, so the remedy is costed without it.'))
+            $card[0].Text | Should -Match ([regex]::Escape('Consider assigning a Power BI Pro license and the Premium Per User add-on to this account.'))
+            $card[0].Text | Should -Not -Match ([regex]::Escape($script:fuCosted))
+            $card[0].Text.Trim() | Should -Match ([regex]::Escape((Get-F34Money $owed)) + '$')
+
+            # The same seat against priors that leave the base where it is: the add-on alone.
+            $live = Invoke-F34 -Skus @('SPE_E5') -Rows @((New-F34Row)) -Workspaces $script:fuPpuMap
+            foreach ($case in @(
+                    @{ Why = 'a right-size that books nothing'; Savings = 0; Target = $move[0].Metadata['RightSizeTargetSku'] }
+                    @{ Why = 'a move to a suite that carries Power BI Pro'; Savings = 100; Target = 'ENTERPRISEPREMIUM' }
+                    @{ Why = 'a card that names no target'; Savings = 100; Target = '' })) {
+                $prior = [Recommendation]::new(); $prior.Tag = 'NO_ACTIVITY'; $prior.Savings = $case.Savings
+                $prior.Metadata['NoActRightsizeSave'] = [decimal]$case.Savings
+                if ($case.Target) { $prior.Metadata['RightSizeTargetSku'] = $case.Target }
+                $kept = @(& $script:fuDef.Evaluate $live.Seat.Ctx @{ NO_ACTIVITY = @($prior) } $live.Seat.Tenant | Where-Object { $null -ne $_ })
+                [decimal]$kept[0].ComplianceCost | Should -Be $script:f34AddonAnnual -Because $case.Why
+                $kept[0].Text | Should -Not -Match 'Another recommendation'
+            }
+            $prior = [Recommendation]::new(); $prior.Tag = 'BACKGROUND_SYNC'; $prior.Savings = 100
+            $prior.Metadata['NoActRightsizeSave'] = [decimal]100; $prior.Metadata['RightSizeTargetSku'] = [string]$move[0].Metadata['RightSizeTargetSku']
+            $gone = @(& $script:fuDef.Evaluate $live.Seat.Ctx @{ BACKGROUND_SYNC = @($prior) } $live.Seat.Tenant | Where-Object { $null -ne $_ })
+            [decimal]$gone[0].ComplianceCost | Should -Be $owed
+            # A standalone Power BI Pro is not part of a suite move.
+            $own = Invoke-F34 -Skus @('SPE_E3', 'POWER_BI_PRO') -Rows @((New-F34Row)) -Workspaces $script:fuPpuMap
+            $stays = @(& $script:fuDef.Evaluate $own.Seat.Ctx @{ BACKGROUND_SYNC = @($prior) } $own.Seat.Tenant | Where-Object { $null -ne $_ })
+            [decimal]$stays[0].ComplianceCost | Should -Be $script:f34AddonAnnual
+        }
+
+        It '176 keeps its card where 177 cannot answer: <Name>' -ForEach @(
+            @{ Name = 'a licence the catalogue cannot place'; Skus = @('SPE_E3', 'POWER_BI_PRO', 'PBI_PREMIUM_PER_USER_DEPT') }
+            @{ Name = 'the self-service trial'; Skus = @('SPE_E3', 'POWER_BI_PRO', 'POWER_BI_INDIVIDUAL_USER') }
+        ) {
+            $r = Invoke-F34 -Skus $Skus -Rows @((New-F34Row)) -Workspaces $script:fuPpuMap
+            $r.Card.Count | Should -Be 0
+            @(Get-PbTag $r.Seat 'PBI_VIEWER_BLOCKED').Count | Should -Be 1 -Because 'a stand-down with no card behind it would leave the seat unreported'
+        }
+
+        It '176 keeps its card on <Name>, which 177 never reports' -ForEach @(
+            @{ Name = 'a guest'; Prop = 'IsGuest'; Value = $true }
+            @{ Name = 'a disabled account'; Prop = 'IsAccountEnabled'; Value = $false }
+        ) {
+            $r = Invoke-F34 -Skus @('SPE_E3', 'POWER_BI_PRO') -Rows @((New-F34Row)) -Workspaces $script:fuPpuMap
+            $def176 = @($script:pbScenarios | Where-Object { $_.Priority -eq 176 })[0]
+            @(& $def176.Evaluate $r.Seat.Ctx @{} $r.Seat.Tenant | Where-Object { $null -ne $_ }).Count | Should -Be 0 -Because 'the premise: on the member seat the card stands down'
+            $r.Seat.Ctx.$Prop = $Value
+            $kept = @(& $def176.Evaluate $r.Seat.Ctx @{} $r.Seat.Tenant | Where-Object { $null -ne $_ })
+            $kept.Count | Should -Be 1
+            $kept[0].Tag | Should -Be 'PBI_VIEWER_BLOCKED'
+            @(& $script:fuDef.Evaluate $r.Seat.Ctx @{} $r.Seat.Tenant | Where-Object { $null -ne $_ }).Count | Should -Be 0
         }
 
         It '176 stands down beside the add-on card, and keeps its own card wherever 177 does not fire' {

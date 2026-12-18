@@ -963,6 +963,13 @@ function Get-PbiSharedConsumptionFacts {
             UnconfirmedPpuWorkspaceCount
                                        counted Premium Per User workspaces with no confirmed
                                        consumption event
+            PpuWorkspaceCount          counted Premium Per User workspaces that carry a
+                                       CONFIRMED consumption event (above zero exactly when
+                                       HasPpuConsumption is true)
+            PpuWorkspaceNames          up to 3 of THOSE names, sorted and stood in for like
+                                       SharedWorkspaceNames; a subset of the counted set, for
+                                       a caller that must name the Premium Per User content
+                                       and nothing else
             AuthorOnFreeCapacityCount  counted workspaces the AUTHOR rule alone admitted
 
         The four counts partition the CONSUMPTION set -- ViewerWorkspaceIds UNION
@@ -1065,6 +1072,8 @@ function Get-PbiSharedConsumptionFacts {
         HasAuthorConsumption       = $false
         HasPpuConsumption          = $false
         UnconfirmedPpuWorkspaceCount = 0
+        PpuWorkspaceCount          = 0
+        PpuWorkspaceNames          = [string[]]@()
         AuthorOnFreeCapacityCount  = 0
     }
 
@@ -1105,6 +1114,7 @@ function Get-PbiSharedConsumptionFacts {
     if ($null -eq $map) { $map = @{} }
 
     $names = [System.Collections.Generic.List[string]]::new()
+    $ppuNames = [System.Collections.Generic.List[string]]::new()
     foreach ($key in @($consumption.Keys)) {
         $origin = $consumption[$key]
         if (-not $map.ContainsKey($key)) { $result.UnmappedWorkspaceCount++; continue }
@@ -1140,12 +1150,13 @@ function Get-PbiSharedConsumptionFacts {
         # F64 workspace must never raise one.
         if ($viewerOwed) { $result.HasViewerConsumption = $true }
         if ($authorOwed) { $result.HasAuthorConsumption = $true }
+        $isConfirmedPpu = $false
         # PPU is read from the map, never inferred from AllowsFreeViewers: the collector sets
         # both, and a PPU workspace is free-viewable by nobody.
         # A PPU requirement is raised only on a CONFIRMED consumption event there; a
         # workspace reached only through rows of unreadable status is counted apart.
         if ([bool](Get-PbiMapEntryValue -Entry $entry -Name 'IsPpu' -Default $false)) {
-            if ($confirmed.Contains($key)) { $result.HasPpuConsumption = $true }
+            if ($confirmed.Contains($key)) { $result.HasPpuConsumption = $true; $isConfirmedPpu = $true }
             else { $result.UnconfirmedPpuWorkspaceCount++ }
         }
         # Admitted by the author rule ALONE: the viewer rule refused it because Free covers
@@ -1155,6 +1166,7 @@ function Get-PbiSharedConsumptionFacts {
         $name = "$(Get-PbiMapEntryValue -Entry $entry -Name 'Name' -Default '')".Trim()
         if ([string]::IsNullOrWhiteSpace($name)) { $name = $key }
         [void]$names.Add($name)
+        if ($isConfirmedPpu) { $result.PpuWorkspaceCount++; [void]$ppuNames.Add($name) }
     }
 
     if ($names.Count -gt 0) {
@@ -1163,6 +1175,10 @@ function Get-PbiSharedConsumptionFacts {
         # locale. Ordinal-ignore-case is stable across every host.
         $names.Sort([StringComparer]::OrdinalIgnoreCase)
         $result.SharedWorkspaceNames = [string[]]@($names | Select-Object -First 3)
+    }
+    if ($ppuNames.Count -gt 0) {
+        $ppuNames.Sort([StringComparer]::OrdinalIgnoreCase)
+        $result.PpuWorkspaceNames = [string[]]@($ppuNames | Select-Object -First 3)
     }
 
     return $result

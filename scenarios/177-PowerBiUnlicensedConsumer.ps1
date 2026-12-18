@@ -314,7 +314,25 @@
         $baseOwned177 = $planOffOwned177 -and -not $removalClaimed177
         # The same rule for the base that is owned AND on: nothing to switch, only the add-on to
         # buy -- unless the seat is on its way out.
-        $liveOwned177 = $liveBase177 -and -not $removalClaimed177
+        #
+        # A booked 050 RIGHT-SIZE is not a removal claim (BF-070 below: the seat keeps a licence, so
+        # the cost stays), but the suite it moves the seat to carries no Power BI Pro, so a base that
+        # only a suite supplies is not one the remedy may build on: the add-on alone would grant
+        # nothing after that move. The remedy is then priced as for an account with no base. A
+        # standalone Power BI Pro is not part of a suite move and stays a base.
+        $suiteMoveBooked177 = $false
+        foreach ($moveTag177 in 'NO_ACTIVITY', 'BACKGROUND_SYNC') {
+            if ($null -eq $priorResults -or -not $priorResults.ContainsKey($moveTag177)) { continue }
+            foreach ($movePrior177 in @($priorResults[$moveTag177] | Where-Object { $_.Savings -gt 0 })) {
+                # Read off the card's own stamped target: a move to a suite that still carries
+                # Power BI Pro leaves the base where it is.
+                $moveTarget177 = if ($movePrior177.Metadata) { [string]$movePrior177.Metadata['RightSizeTargetSku'] } else { '' }
+                if ([string]::IsNullOrWhiteSpace($moveTarget177)) { continue }
+                if ((Test-SkuGrantsPowerBiPro -Sku $moveTarget177 -SkuData $skuData177 -SkuList @($moveTarget177)) -ne 'Yes') { $suiteMoveBooked177 = $true }
+            }
+        }
+        $liveBaseLeaving177 = $liveBase177 -and $suiteMoveBooked177 -and -not $liveDirectPro177 -and -not $removalClaimed177
+        $liveOwned177 = $liveBase177 -and -not $removalClaimed177 -and -not $liveBaseLeaving177
         # An account that will hold no licence (B1 and BF-070 below) books nothing whatever
         # the remedy, so there is no price to compare and the card keeps naming the single
         # full licence it always named.
@@ -429,7 +447,20 @@
             elseif ($items177.Count -eq 2) { "$($items177[0]) and $($items177[1])" }
             else { (@($items177[0..($items177.Count - 2)]) -join ', ') + " and $($items177[-1])" }
         $wsPhrase177 = Get-LoaCountPhrase -Count $sharedCount177 -Singular 'workspace'
-        if ([string]::IsNullOrWhiteSpace($wsList177)) {
+        # The live arm names the Premium Per User workspaces and nothing else: Power BI Pro covers
+        # every other counted workspace, so the general list would name compliant content -- and
+        # could leave the one workspace the card is about out of its three names.
+        $ppuCount177 = 0
+        if ($facts177.ContainsKey('PpuWorkspaceCount') -and $null -ne $facts177['PpuWorkspaceCount']) { $ppuCount177 = [int]$facts177['PpuWorkspaceCount'] }
+        if ($liveBase177 -and $ppuCount177 -gt 0) {
+            $ppuItems177 = @()
+            if ($null -ne $facts177['PpuWorkspaceNames']) { $ppuItems177 = @($facts177['PpuWorkspaceNames']) }
+            if ($ppuCount177 -gt $ppuItems177.Count) { $ppuItems177 = @($ppuItems177) + @("$($ppuCount177 - $ppuItems177.Count) more") }
+            $ppuList177 = if ($ppuItems177.Count -eq 1) { "$($ppuItems177[0])" }
+                elseif ($ppuItems177.Count -eq 2) { "$($ppuItems177[0]) and $($ppuItems177[1])" }
+                else { (@($ppuItems177[0..($ppuItems177.Count - 2)]) -join ', ') + " and $($ppuItems177[-1])" }
+            $parts177.Add("That includes $(Get-LoaCountPhrase -Count $ppuCount177 -Singular 'Premium Per User workspace'): $ppuList177.")
+        } elseif ([string]::IsNullOrWhiteSpace($wsList177)) {
             $parts177.Add("That includes $wsPhrase177 on shared capacity.")
         } else {
             $parts177.Add("That includes $wsPhrase177 on shared capacity: $wsList177.")
@@ -477,6 +508,10 @@
         # card says what it cannot see. Live arm only -- no other card's wording moves.
         if ($liveBase177) {
             $parts177.Add("A Premium Per User trial may be covering this access today, which this assessment cannot see.")
+        }
+        # Why a card that says the account holds Power BI Pro goes on to cost Power BI Pro.
+        if ($liveBaseLeaving177) {
+            $parts177.Add("Another recommendation in this assessment moves this account to a suite without Power BI Pro, so the remedy is costed without it.")
         }
 
         # The one place a suite's Yes was voided, stated as the fact it is: the bundle carries

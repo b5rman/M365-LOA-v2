@@ -2607,10 +2607,10 @@ Describe 'Get-PbiSharedConsumptionFacts' {
         $authorOnly.HasViewerConsumption | Should -BeFalse -Because 'the viewed workspace is on qualifying capacity, which a free licence may consume'
     }
 
-    It 'Always returns all eleven contract keys, on every early-exit path too' {
+    It 'Always returns all thirteen contract keys, on every early-exit path too' {
         $expected = @('AuthorOnFreeCapacityCount', 'ConsumptionEventCount', 'FreeCapacityWorkspaceCount',
                       'HasAuthorConsumption', 'HasPpuConsumption', 'HasViewerConsumption',
-                      'PersonalWorkspaceCount', 'SharedWorkspaceCount', 'SharedWorkspaceNames', 'UnconfirmedPpuWorkspaceCount',
+                      'PersonalWorkspaceCount', 'PpuWorkspaceCount', 'PpuWorkspaceNames', 'SharedWorkspaceCount', 'SharedWorkspaceNames', 'UnconfirmedPpuWorkspaceCount',
                       'UnmappedWorkspaceCount')
         foreach ($f in @(
                 (Get-PbiSharedConsumptionFacts -UserProfile $null -WorkspaceMap $script:PbiFactsMap),
@@ -2620,6 +2620,18 @@ Describe 'Get-PbiSharedConsumptionFacts' {
                 (Get-PbiSharedConsumptionFacts -UserProfile (New-PbiFactsProfile -Ids @('ws-shared')) -WorkspaceMap $script:PbiFactsMap))) {
             (@($f.Keys) | Sort-Object) -join ',' | Should -BeExactly ($expected -join ',')
         }
+    }
+
+    It 'Counts and names the CONFIRMED Premium Per User workspaces apart from the rest' {
+        $f = Get-PbiSharedConsumptionFacts -UserProfile (New-PbiFactsProfile -Ids @('ws-shared', 'ws-ppu', 'ws-f64')) -WorkspaceMap $script:PbiFactsMap
+        $f.SharedWorkspaceCount | Should -Be 2
+        $f.PpuWorkspaceCount | Should -Be 1
+        ($f.PpuWorkspaceNames -join ',') | Should -BeExactly 'PpuSpace'
+        ($f.SharedWorkspaceNames -join ',') | Should -BeExactly 'Finance,PpuSpace'
+        $unsure = Get-PbiSharedConsumptionFacts -UserProfile (New-PbiFactsProfile -Ids @('ws-shared', 'ws-ppu') -ConfirmedIds @('ws-shared')) -WorkspaceMap $script:PbiFactsMap
+        $unsure.PpuWorkspaceCount | Should -Be 0 -Because 'an unconfirmed Premium Per User workspace is counted apart and never named as owed'
+        $unsure.PpuWorkspaceNames.Count | Should -Be 0
+        $unsure.UnconfirmedPpuWorkspaceCount | Should -Be 1
     }
 
     It 'Names the shared workspaces it counted, and only those' {

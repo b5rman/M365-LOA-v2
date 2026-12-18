@@ -4683,10 +4683,11 @@ Describe 'A4 -- PBI_UNLICENSED_CONSUMER reaches both summary surfaces' {
         $lines = Get-Content $txtPath
         $totalLine = @($lines | Where-Object { $_ -match 'Licensing check flags' }) | Select-Object -First 1
         $totalLine | Should -Match ': 1 total' -Because 'the sub-lines are the members summing into this figure'
-        $subLine = @($lines | Where-Object { $_ -match 'Power BI \(no Pro/PPU\)' }) | Select-Object -First 1
+        $subLine = @($lines | Where-Object { $_ -match 'Power BI \(license gap\)' }) | Select-Object -First 1
         $subLine | Should -Not -BeNullOrEmpty
         $subLine | Should -Match ':\s*1' -Because 'the AssessmentDoc parser captures a compliance line only on a digit after the colon'
-        $subLine | Should -Match 'shared-capacity Power BI content with no Power BI license'
+        $subLine | Should -Match 'Power BI content without the license that content requires'
+        $subLine | Should -Not -Match 'no Power BI license|no Pro' -Because 'the tag also counts accounts that hold Power BI Pro and consume Premium Per User content'
     }
 
     It 'CONTROL: with no such tag both surfaces read zero rather than omitting the lines' {
@@ -4697,7 +4698,7 @@ Describe 'A4 -- PBI_UNLICENSED_CONSUMER reaches both summary surfaces' {
         [int]$own.Users | Should -Be 0
         $txtPath = Export-OptimizationSummaryText -UserRows $noneRows -SummaryRows $exec `
             -OutputFolder $TestDrive -Timestamp 'A4PBINONE'
-        @(Get-Content $txtPath | Where-Object { $_ -match 'Power BI \(no Pro/PPU\)' }) | Select-Object -First 1 | Should -Match ':\s*0'
+        @(Get-Content $txtPath | Where-Object { $_ -match 'Power BI \(license gap\)' }) | Select-Object -First 1 | Should -Match ':\s*0'
     }
 }
 

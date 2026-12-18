@@ -2877,10 +2877,10 @@ function Export-OptimizationSummaryText {
     [void]$sb.AppendLine("    PIM (no P2)                : $licensingCheckPIM <- users with PIM roles without Entra ID P2")
     [void]$sb.AppendLine("    Frontline desktop breach   : $licensingCheckFrontline <- F1/F3 users with desktop Office activations (audit risk)")
     [void]$sb.AppendLine("    Unattended license in use  : $licensingCheckUnattended <- unattended/RPA-only accounts showing a person's own use")
-    # Names BOTH qualifying licenses, for the reason its exec-CSV twin above does. The label
-    # column is fixed-width here, so it is the compact "(no Pro/PPU)" rather than the CSV row's
-    # prose; the trailing explanation already said "no Power BI license" and is unchanged.
-    [void]$sb.AppendLine("    Power BI (no Pro/PPU)      : $licensingCheckPbiConsumer <- accounts acting on shared-capacity Power BI content with no Power BI license")
+    # The count includes accounts that hold Power BI Pro and consume Premium Per User content,
+    # so neither the label nor the explanation may say the account holds no Power BI license:
+    # both name the gap as the license the CONTENT requires. The label column is fixed-width.
+    [void]$sb.AppendLine("    Power BI (license gap)     : $licensingCheckPbiConsumer <- accounts acting on Power BI content without the license that content requires")
     [void]$sb.AppendLine("  License assignment errors    : $licenseErrors <- group-based licensing failures (insufficient seats, conflicts)")
     # -- EX-15 / EX-01 tenant-level MDO notices: the narrative twins of the two exec-CSV
     # "Tenant" rows in Build-ExecutiveSummary (same file). They live HERE, in LICENSING
