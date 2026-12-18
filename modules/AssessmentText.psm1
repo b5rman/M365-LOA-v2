@@ -533,7 +533,8 @@ function Get-LoaFindingText {
         }
         'PBI_OVERLAP' { 'Check whether Premium Per User includes Pro or is an add-on that depends on Pro. Review the assignment source before releasing either license.' }
         'OVERLAPPING' {
-            $product = if ($c.OverlappingSkus) { " for $(Format-LoaLicenseList $c.OverlappingSkus)" }
+            # Audit finding 33: only the licences whose direct assignment is proven removable. OverlappingSkus is the descriptive list and can name one that is not.
+            $product = if ($c.RemovableDirectSkus) { " for $(Format-LoaLicenseList $c.RemovableDirectSkus)" }
             "Direct and group assignments overlap$product. Keeping only the group assignment could simplify administration if it enables every required service. This does not reduce license spend."
         }
         'LICENSE_ERROR' { Get-LoaAssignmentText $c.LicenseErrors $Evidence.Seats }
