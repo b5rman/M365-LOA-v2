@@ -1136,6 +1136,42 @@ Describe 'Audit finding 34 -- 177 selects the Power BI remedy and its price from
             $held[0].Text | Should -Not -Match 'Another recommendation'
         }
 
+        It 'a booked suite right-size also takes the switched-off base away: no plan toggle is offered on a suite that is leaving' {
+            $why = 'Another recommendation in this assessment moves this account to a suite without Power BI Pro, so the remedy is costed without it.'
+            $log = New-F34Log -Rows @((New-F34Row)) -Workspaces $script:fuPpuMap
+            $over = @{}
+            foreach ($k in $script:pbGrid.TenantWithPstn.Keys) { $over[$k] = Copy-PbValue $script:pbGrid.TenantWithPstn[$k] }
+            foreach ($k in $log.Tenant.Keys) { $over[$k] = $log.Tenant[$k] }
+            $over['_TenantData'] = @('PbiActivityData', 'PstnData')
+            $seat = Invoke-PbSeat -Skus @('SPE_E5') -Off $script:f34E5Off -Traits @('ca') -TenantOver $over -Props $log.Props
+            $move = @(Get-PbTag $seat 'NO_ACTIVITY' | Where-Object { $_.Savings -gt 0 -and $_.Metadata.ContainsKey('RightSizeTargetSku') })
+            $move.Count | Should -Be 1 -Because 'the premise: a right-size to a suite without Power BI Pro is booked on this seat'
+            $card = @(Get-PbTag $seat 'PBI_UNLICENSED_CONSUMER')
+            $card.Count | Should -Be 1
+            $owed = [decimal]($script:f34ProAnnual + $script:f34AddonAnnual)
+            [decimal]$card[0].ComplianceCost | Should -Be $owed
+            $card[0].Text | Should -Match ([regex]::Escape($why))
+            $card[0].Text | Should -Not -Match 'turning that service plan back on|only the add-on is costed'
+            $card[0].Text.Trim() | Should -Match ([regex]::Escape((Get-F34Money $owed)) + '$')
+
+            # Ordinary shared content on the same seat: Power BI Pro is bought, not switched on for nothing.
+            $prior = [Recommendation]::new(); $prior.Tag = 'NO_ACTIVITY'; $prior.Savings = 100
+            $prior.Metadata['NoActRightsizeSave'] = [decimal]100; $prior.Metadata['RightSizeTargetSku'] = [string]$move[0].Metadata['RightSizeTargetSku']
+            $shared = Invoke-F34 -Skus @('SPE_E5') -Off $script:f34E5Off -Rows @((New-F34Row)) -Workspaces $script:fuSharedMap
+            [decimal]$shared.Card[0].ComplianceCost | Should -Be 0 -Because 'the premise: with no move booked the plan toggle costs nothing'
+            $gone = @(& $script:fuDef.Evaluate $shared.Seat.Ctx @{ NO_ACTIVITY = @($prior) } $shared.Seat.Tenant | Where-Object { $null -ne $_ })
+            [decimal]$gone[0].ComplianceCost | Should -Be $script:f34ProAnnual
+            $gone[0].Text | Should -Match ([regex]::Escape($why))
+            $gone[0].Text | Should -Match ([regex]::Escape('Consider assigning a Power BI Pro license to this account.'))
+            $gone[0].Text | Should -Not -Match 'turning that service plan back on|The suite already covers'
+            # A move that books nothing leaves the toggle in place.
+            $prior.Savings = 0
+            $kept = @(& $script:fuDef.Evaluate $shared.Seat.Ctx @{ NO_ACTIVITY = @($prior) } $shared.Seat.Tenant | Where-Object { $null -ne $_ })
+            [decimal]$kept[0].ComplianceCost | Should -Be 0
+            $kept[0].Text | Should -Match 'turning that service plan back on'
+            $kept[0].Text | Should -Not -Match 'Another recommendation'
+        }
+
         It '176 keeps its card where 177 cannot answer: <Name>' -ForEach @(
             @{ Name = 'a licence the catalogue cannot place'; Skus = @('SPE_E3', 'POWER_BI_PRO', 'PBI_PREMIUM_PER_USER_DEPT') }
             @{ Name = 'the self-service trial'; Skus = @('SPE_E3', 'POWER_BI_PRO', 'POWER_BI_INDIVIDUAL_USER') }

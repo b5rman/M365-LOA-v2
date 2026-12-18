@@ -311,7 +311,6 @@
         # another card has claimed the seat for licence removal, because the suite supplying
         # the plan is then on its way out.
         $planOffOwned177 = -not [string]::IsNullOrWhiteSpace($offSuite177)
-        $baseOwned177 = $planOffOwned177 -and -not $removalClaimed177
         # The same rule for the base that is owned AND on: nothing to switch, only the add-on to
         # buy -- unless the seat is on its way out.
         #
@@ -332,7 +331,12 @@
                 if ((Test-SkuGrantsPowerBiPro -Sku $moveTarget177 -SkuData $skuData177 -SkuList @($moveTarget177)) -ne 'Yes') { $suiteMoveBooked177 = $true }
             }
         }
-        $liveBaseLeaving177 = $liveBase177 -and $suiteMoveBooked177 -and -not $liveDirectPro177 -and ($yesSuites177.Count -eq 1) -and -not $removalClaimed177
+        # One rule for both owned bases, the live one and the switched-off one: a plan cannot be
+        # turned back on in a suite the account no longer holds.
+        $baseLeaving177 = $suiteMoveBooked177 -and -not $liveDirectPro177 -and ($yesSuites177.Count -eq 1) -and -not $removalClaimed177
+        $liveBaseLeaving177 = $liveBase177 -and $baseLeaving177
+        $offBaseLeaving177 = $planOffOwned177 -and $baseLeaving177
+        $baseOwned177 = $planOffOwned177 -and -not $removalClaimed177 -and -not $offBaseLeaving177
         $liveOwned177 = $liveBase177 -and -not $removalClaimed177 -and -not $liveBaseLeaving177
         # An account that will hold no licence (B1 and BF-070 below) books nothing whatever
         # the remedy, so there is no price to compare and the card keeps naming the single
@@ -511,7 +515,7 @@
             $parts177.Add("A Premium Per User trial may be covering this access today, which this assessment cannot see.")
         }
         # Why a card that says the account holds Power BI Pro goes on to cost Power BI Pro.
-        if ($liveBaseLeaving177) {
+        if ($liveBaseLeaving177 -or $offBaseLeaving177) {
             $parts177.Add("Another recommendation in this assessment moves this account to a suite without Power BI Pro, so the remedy is costed without it.")
         }
 
