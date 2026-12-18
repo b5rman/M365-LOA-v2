@@ -47,7 +47,7 @@
         group-by-group read did not find (MUST be 0 for discovery to be complete), and groups found group-by-group that the principal's direct list
         does not show. Both sides hold what the collector counts: eligibility and time-bound assignments (a permanent assignment is
         ordinary membership, which the principalId filter never returns). A mail-enabled security group whose PIM lists Graph refuses with
-        exactly 400 and no JSON error body is counted as not PIM-capable, as the collector does, and leaves the verdict alone; any other unfinished read does not.
+        HTTP 400 and ResourceTypeNotSupported on both first pages without items is counted as not PIM-capable, as the collector does, and leaves the verdict alone; any other unfinished read does not.
     A label is printed in quotes, cut down to printable ASCII and 64 characters; a value holding an '@', a '/' or a '\' is printed as (not a label).
     NOTHING ELSE leaves the tool: no group, user, role, review, package or tenant name or id, no date, no link, no error message. A refused or failed
     read is never shown as zero items: what is not shown as read was not read.
@@ -154,13 +154,6 @@ function Get-ProbeValue {
     return $Object.$Key
 }
 
-function Get-ProbeKeyName {
-    param($Object)
-    if ($Object -is [System.Collections.IDictionary]) { return @($Object.Keys | ForEach-Object { [string]$_ } | Sort-Object) }
-    if ($null -eq $Object -or $Object -is [string] -or $Object -is [ValueType]) { return @() }
-    return @($Object.PSObject.Properties | ForEach-Object { $_.Name } | Sort-Object)
-}
-
 function Add-ProbeCount {
     param([hashtable]$Counts, $Key)
     $label = Format-ProbeLabel $Key
@@ -183,37 +176,8 @@ function Get-ProbeId {
 }
 
 function Get-ProbeFailure {
-    # What a failed read may print: the status, the error code label, key NAMES and two yes/no facts. Never the message or any value.
     param([System.Management.Automation.ErrorRecord]$ErrorRecord)
-    $failure = [ordered]@{ Status = $null; ExceptionType = $ErrorRecord.Exception.GetType().Name; BodyRead = $false; Code = '(none)'; ErrorKeys = @(); InnerKeys = @(); NamesScope = $false; NotAuthorized = $false }
-    $response = $null
-    try { $response = $ErrorRecord.Exception.Response } catch { $response = $null }
-    if ($null -ne $response) {
-        try { $failure.Status = [int]$response.StatusCode } catch { $failure.Status = $null }
-    }
-    $body = $null
-    if ($ErrorRecord.ErrorDetails -and $ErrorRecord.ErrorDetails.Message) { $body = [string]$ErrorRecord.ErrorDetails.Message }
-    elseif ($ErrorRecord.Exception.Message) { $body = [string]$ErrorRecord.Exception.Message }
-    if ($body) {
-        $failure.NamesScope = $body -match $scopePattern
-        $failure.NotAuthorized = $body -match 'not authorized'
-        $first = $body.IndexOf('{')
-        $last = $body.LastIndexOf('}')
-        try {
-            if ($first -lt 0 -or $last -le $first) { throw 'no JSON' }
-            $parsed = $body.Substring($first, $last - $first + 1) | ConvertFrom-Json -AsHashtable -ErrorAction Stop
-            $failure.BodyRead = $true
-            $errorObject = Get-ProbeValue $parsed 'error'
-            if ($null -ne $errorObject) {
-                $failure.ErrorKeys = Get-ProbeKeyName $errorObject
-                $failure.Code = Format-ProbeLabel (Get-ProbeValue $errorObject 'code')
-                $failure.InnerKeys = Get-ProbeKeyName (Get-ProbeValue $errorObject 'innerError')
-            }
-        } catch {
-            $failure.BodyRead = $false
-        }
-    }
-    return $failure
+    Get-LoaGraphFailureInfo -ErrorRecord $ErrorRecord -ScopePattern $scopePattern
 }
 
 function Read-ProbeList {
@@ -234,7 +198,7 @@ function Read-ProbeList {
             break
         }
         $read.Pages++
-        if (-not (Test-ProbeKey $page 'value')) {
+        if (-not (Test-ProbeKey $page 'value') -or $page.value -isnot [System.Collections.IList]) {
             # A page without a value key is NOT an empty page (the Lane B probe saw Graph answer a list with nothing at all): not complete.
             $read.NoValuePages++
             $read.Outcome = 'no-value'
@@ -264,7 +228,7 @@ function Format-ProbeRead {
             if ($null -ne $f.Status) { $status = "status $($f.Status)" }
             $yesNo = { param($b) if ($b) { 'yes' } else { 'no' } }
             $body = 'no JSON found in the body'
-            if ($f.BodyRead) { $body = "error code $($f.Code), error keys [$($f.ErrorKeys -join ',')], inner error keys [$($f.InnerKeys -join ',')]" }
+            if ($f.BodyRead) { $body = "error code $(Format-ProbeLabel $f.Code), error keys [$($f.ErrorKeys -join ',')], inner error keys [$($f.InnerKeys -join ',')]" }
             return "NOT complete, $($Read.Outcome) at page $($Read.FailedPage) after $($Read.Pages) page(s) and $($Read.Items) item(s): $status, exception $($f.ExceptionType), $body; names a governance scope: $(& $yesNo $f.NamesScope); says not authorized: $(& $yesNo $f.NotAuthorized)"
         }
     }
@@ -404,7 +368,7 @@ try {
     $eligibleGroups = [System.Collections.Generic.List[string]]::new()
     # The groups whose PIM reads did not complete: their shape and how each read ended (labels and status only).
     $failedGroups = [System.Collections.Generic.List[string]]::new()
-    # The collector's rule (owner 2026-11-08): a mail-enabled security group whose PIM list Graph refuses at once with exactly 400 is not PIM-capable.
+    # Apply the same paired refusal decision as the collector.
     # Every other unfinished group read leaves discovery incomplete.
     $notPimCapable = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
     $unsettledReads = 0
@@ -442,17 +406,27 @@ try {
         }
         Add-ProbeOutcome $assignTally $read
         if ($eligRead.Outcome -ne 'complete' -or $read.Outcome -ne 'complete') {
-            $settledAll = $true
-            foreach ($groupRead in $eligRead, $read) {
-                if ($groupRead.Outcome -eq 'complete') { continue }
-                if ($groupRead.Outcome -eq 'failed' -and $null -ne $groupRead.Failure -and $groupRead.Failure.Status -eq 400 -and -not $groupRead.Failure.BodyRead -and $groupRead.Pages -eq 0 -and $mailSecuritySet.Contains($groupId)) { continue }
-                $settledAll = $false
-                $unsettledReads++
+            $reads = @{}
+            foreach ($kind in 'Eligibility','Assignment') {
+                $part = if ($kind -eq 'Eligibility') { $eligRead } else { $read }
+                $failure = $part.Failure
+                $reads[$kind] = @{
+                    Complete = $part.Outcome -eq 'complete'
+                    Pages = $part.Pages
+                    ItemCount = $part.Items
+                    Status = if ($failure) { $failure.Status }
+                    BodyState = if ($failure) { $failure.BodyState }
+                    ErrorCode = if ($failure) { $failure.Code }
+                }
             }
-            # A group whose other list answered with items IS readable through PIM: its refused list is a gap, as in the collector.
-            if ($settledAll -and ($seenElig.N + $seenAssign.N) -gt 0) { $settledAll = $false; $unsettledReads++ }
+            $state = Get-LoaPimGroupReadState -MailSecurityGroup ($mailSecuritySet.Contains($groupId)) -Reads $reads
             $groupVerdict = 'discovery not complete'
-            if ($settledAll) { [void]$notPimCapable.Add($groupId); $groupVerdict = 'not PIM-capable (Graph refuses its PIM lists with 400)' }
+            if ($state -eq 'Unsupported') {
+                [void]$notPimCapable.Add($groupId)
+                $groupVerdict = 'not PIM-capable (Graph refuses its PIM lists with 400)'
+            } else {
+                foreach ($part in $reads.Values) { if (!$part.Complete) { $unsettledReads++ } }
+            }
             $failedGroups.Add("$($candidateShape[$groupId]); eligibility: $(Format-ProbeRead $eligRead); assignments: $(Format-ProbeRead $read); counted as: $groupVerdict")
         }
         if ($seenAssign.N -gt 0) { $assign.GroupsWith++ }

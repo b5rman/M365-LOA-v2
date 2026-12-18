@@ -163,55 +163,8 @@ function Format-ProbeCount {
 }
 
 function Get-ProbeFailure {
-    # What a failed read may print: the status, the error code label, key NAMES and three yes/no facts. Never the message or any value.
     param([System.Management.Automation.ErrorRecord]$ErrorRecord)
-    $failure = [ordered]@{ Status = $null; ExceptionType = $ErrorRecord.Exception.GetType().Name; BodySource = 'none'; BodyLength = 0; JsonStart = -1; Embedded = $false; Code = '(none)'; ErrorKeys = @(); InnerKeys = @(); BodyRead = $false; NamesScope = $false; NotAuthorized = $false; NestedJson = $false }
-    $response = $null
-    try { $response = $ErrorRecord.Exception.Response } catch { $response = $null }
-    if ($null -ne $response) {
-        try { $failure.Status = [int]$response.StatusCode } catch { $failure.Status = $null }
-    }
-    # The SDK puts the response body in ErrorDetails; when it does not, the exception message may carry it. Which one was read is printed.
-    $body = $null
-    if ($ErrorRecord.ErrorDetails -and $ErrorRecord.ErrorDetails.Message) {
-        $body = [string]$ErrorRecord.ErrorDetails.Message
-        $failure.BodySource = 'error details'
-    } elseif ($ErrorRecord.Exception.Message) {
-        $body = [string]$ErrorRecord.Exception.Message
-        $failure.BodySource = 'exception message'
-    }
-    if ($body) {
-        $failure.BodyLength = $body.Length
-        $failure.NamesScope = $body -match 'DeviceManagementApps\.Read(Write)?\.All'
-        $failure.NotAuthorized = $body -match 'not authorized'
-        # The SDK can put text before the JSON body; when the whole text is not JSON, the span from the first '{' to the last '}' is tried, and
-        # where it starts is printed (a character offset, never the text).
-        $json = $body
-        $first = $body.IndexOf('{')
-        $last = $body.LastIndexOf('}')
-        $failure.JsonStart = $first
-        try {
-            try { $parsed = $body | ConvertFrom-Json -AsHashtable -ErrorAction Stop }
-            catch {
-                if ($first -lt 0 -or $last -le $first) { throw }
-                $json = $body.Substring($first, $last - $first + 1)
-                $parsed = $json | ConvertFrom-Json -AsHashtable -ErrorAction Stop
-                $failure.Embedded = $true
-            }
-            $failure.BodyRead = $true
-            $errorObject = Get-ProbeValue $parsed 'error'
-            if ($null -ne $errorObject) {
-                $failure.ErrorKeys = Get-ProbeKeyName $errorObject
-                $failure.Code = Format-ProbeLabel (Get-ProbeValue $errorObject 'code')
-                $failure.InnerKeys = Get-ProbeKeyName (Get-ProbeValue $errorObject 'innerError')
-                $message = [string](Get-ProbeValue $errorObject 'message')
-                $failure.NestedJson = $message.TrimStart().StartsWith('{')
-            }
-        } catch {
-            $failure.BodyRead = $false
-        }
-    }
-    return $failure
+    Get-LoaGraphFailureInfo -ErrorRecord $ErrorRecord -ScopePattern 'DeviceManagementApps\.Read(Write)?\.All'
 }
 
 function Read-ProbeList {
@@ -270,7 +223,7 @@ function Format-ProbeRead {
             if ($f.BodyRead) {
                 $where = 'the whole body is JSON'
                 if ($f.Embedded) { $where = "JSON found inside the text from character $($f.JsonStart) of $($f.BodyLength)" }
-                $body = "body read from $($f.BodySource), $where, error code $($f.Code), error keys [$($f.ErrorKeys -join ',')], inner error keys [$($f.InnerKeys -join ',')]"
+                $body = "body read from $($f.BodySource), $where, error code $(Format-ProbeLabel $f.Code), error keys [$($f.ErrorKeys -join ',')], inner error keys [$($f.InnerKeys -join ',')]"
             }
             return "NOT complete, $($Read.Outcome) at page $($Read.FailedPage) after $($Read.Pages) page(s) and $($Read.Items) item(s): $status, exception $($f.ExceptionType), $body; names the DeviceManagementApps scope: $(& $yesNo $f.NamesScope); says not authorized: $(& $yesNo $f.NotAuthorized); nests a JSON message: $(& $yesNo $f.NestedJson)"
         }

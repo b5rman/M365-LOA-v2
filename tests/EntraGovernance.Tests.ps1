@@ -209,8 +209,9 @@ Describe 'Get-EntraGovernanceEvidence -- PIM-managed-group discovery, the four f
         function script:Get-EgGroupPolicyUri { param([string]$G) "v1.0/policies/roleManagementPolicies?`$filter=scopeId eq '$G' and scopeType eq 'Group'&`$expand=rules" }
         function script:Get-EgMembersUri { param([string]$G) 'v1.0/groups/' + $G + '/transitiveMembers/microsoft.graph.user?$select=userPrincipalName&$top=999' }
         function script:Get-EgMemberOfUri { param([string]$U) 'v1.0/users/' + $U + '/transitiveMemberOf/microsoft.graph.group?$select=id&$top=999' }
+        $script:egUnsupported = '{"error":{"code":"ResourceTypeNotSupported"}}'
         function script:New-EgError {
-            # No JSON body by default: the form probe runs 1, 1b and 2 saw. -Body adds Graph's JSON error body as the SDK's ErrorDetails.
+            # Supply the Graph body through ErrorDetails only when present.
             param([int]$Status = 500, [string]$Body = '')
             $exception = [System.Exception]::new('ZZCANARY-message alice@contoso.com 99999999-9999-9999-9999-999999999999')
             Add-Member -InputObject $exception -NotePropertyName Response -NotePropertyValue ([pscustomobject]@{ StatusCode = $Status })
@@ -435,15 +436,86 @@ Describe 'Get-EntraGovernanceEvidence -- PIM-managed-group discovery, the four f
             @($global:LoaEgCalls | Select-Object -Unique) | Should -Be @($script:egDirPolicyUri) -Because 'RoleManagement.Read.Directory is not a governance permission; nothing else is asked'
         }
     }
-    It 'a mail-enabled security group whose PIM lists Graph refuses with 400 is not PIM-capable: discovery stays complete (probe runs 1, 1b, 2)' {
+    It 'B2 collector leaves <_> unresolved and logs one paired warning' -ForEach @('no code','empty first','empty second','other type','ambiguous','bad request','header','embedded') {
+        $group = New-EgGroup -Id $script:egG[1]
+        $group.mailEnabled = $_ -ne 'other type'
+        Set-EgRoute $script:egGroupsUri @{ value = @($group) }
+        $first = $second = New-EgError -Status 400 -Body $script:egUnsupported
+        switch ($_) {
+            'no code' { $first = $second = New-EgError -Status 400 }
+            'empty first' { $first = @{ value = @() } }
+            'empty second' { $second = @{ value = @() } }
+            'header' { $second = New-EgError -Status 400 -Body "Response: $script:egUnsupported`n`nno body" }
+            'embedded' { $second = New-EgError -Status 400 -Body "example $script:egUnsupported in a diagnostic" }
+            'ambiguous' { $second = New-EgError -Status 400 -Body ($script:egUnsupported * 2) }
+            'bad request' { $second = New-EgError -Status 400 -Body '{"error":{"code":"BadRequest"}}' }
+        }
+        Set-EgRoute (Get-EgEligUri $script:egG[1]) $first
+        Set-EgRoute (Get-EgAssignUri $script:egG[1]) $second
+        $run = Invoke-EgCollector
+        $run.Evidence.FeatureReasons.PimGroups | Should -Be 'GroupDiscovery'
+        Should -Invoke Write-Log -ModuleName EntraCollection -Times 1 -Exactly -ParameterFilter { $Level -eq 'WARN' -and $Message -like '*PIM group*incomplete*' }
+    }
+    It 'B2 logs the consent failure once when both lists are skipped for subsequent groups' {
+        Set-EgRoute $script:egGroupsUri @{ value = @((New-EgGroup -Id $script:egG[1]), (New-EgGroup -Id $script:egG[2])) }
+        Set-EgRoute (Get-EgEligUri $script:egG[1]) (New-EgError -Status 403)
+        Set-EgRoute (Get-EgAssignUri $script:egG[1]) (New-EgError -Status 403)
+        (Invoke-EgCollector).Evidence.FeatureReasons.PimGroups | Should -Be 'MissingScope'
+        Should -Invoke Write-Log -ModuleName EntraCollection -Times 1 -Exactly -ParameterFilter { $Level -eq 'WARN' -and $Message -like '*PIM group*incomplete*' }
+    }
+    It 'B2 interruption between the two PIM reads remains observable' {
+        Mock Read-GraphListComplete -ModuleName EntraCollection -ParameterFilter { $Uri -like '*assignmentScheduleInstances*' } { throw 'ZZCANARY' }
+        Set-EgRoute $script:egGroupsUri @{ value = @((New-EgGroup -Id $script:egG[1])) }
+        Set-EgRoute (Get-EgEligUri $script:egG[1]) @{ value = @() }
+        (Invoke-EgCollector).Evidence.FeatureReasons.PimGroups | Should -Be 'Error'
+        Should -Invoke Write-Log -ModuleName EntraCollection -Times 1 -Exactly -ParameterFilter { $Level -eq 'ERROR' -and $Message -like '*unexpected error*' }
+    }
+    It 'B2 collector to cards 200 and 232 preserves independent amounts and withholds unresolved P2' {
+        $group = New-EgGroup -Id $script:egG[1]
+        $group.mailEnabled = $true
+        Set-EgRoute $script:egGroupsUri @{ value = @($group) }
+        $ctx = New-EgCtx -Skus @('SPE_E3','AAD_PREMIUM_P2','ENTRA_ID_GOVERNANCE')
+        $p2 = Get-SkuMonthlyPrice 'AAD_PREMIUM_P2'
+        $delta = [math]::Round(($p2 - (Get-SkuMonthlyPrice 'AAD_PREMIUM')) * 12, 2)
+        $bundle = [math]::Round(($p2 + (Get-SkuMonthlyPrice 'ENTRA_ID_GOVERNANCE') - (Get-SkuMonthlyPrice 'ENTRA_SUITE')) * 12, 2)
+        $delta | Should -BeGreaterThan 0
+        $bundle | Should -BeGreaterThan 0
+        foreach ($explicit in $true,$false) {
+            $body = if ($explicit) { $script:egUnsupported } else { '' }
+            Set-EgRoute (Get-EgEligUri $script:egG[1]) (New-EgError -Status 400 -Body $body)
+            Set-EgRoute (Get-EgAssignUri $script:egG[1]) (New-EgError -Status 400 -Body $body)
+            $tenant = New-EgTenant -Governance (Invoke-EgCollector).Evidence
+            foreach ($priced in $true,$false) {
+                if (!$priced) {
+                    $tenant.SkuData = $script:egSkuData.Clone()
+                    $tenant.SkuData.MonthlyPrices = $script:egSkuData.MonthlyPrices.Clone()
+                    $tenant.SkuData.MonthlyPrices.Remove('AAD_PREMIUM')
+                }
+                $recs = Invoke-EgScenarios -Ctx $ctx -Tenant $tenant -Tags @('ENTRA_P2_DOWNGRADE','ENTRA_SUITE_OVERLAP')
+                $down = @($recs | Where-Object Tag -eq 'ENTRA_P2_DOWNGRADE')[0]
+                $alt = @($recs | Where-Object Tag -eq 'ENTRA_BUNDLE')[0]
+                $down.Savings | Should -Be $(if ($explicit -and $priced) { $delta } else { 0 })
+                $alt.Savings | Should -Be $(if ($explicit -and !$priced) { $bundle } else { 0 })
+                if (!$explicit) {
+                    $down.Metadata.GovernanceUnresolved | Should -BeTrue
+                    $down.Metadata.ContainsKey('FlaggedSkus') | Should -BeFalse
+                    $down.Confidence | Should -Be 'Review'
+                    $alt.Confidence | Should -Be 'Review'
+                }
+            }
+        }
+    }
+    It 'a mail-enabled security group whose PIM lists explicitly refuse the resource is not PIM-capable' {
         $mailSecurity = New-EgGroup -Id $script:egG[1]; $mailSecurity.mailEnabled = $true
         Set-EgRoute $script:egGroupsUri @{ value = @($mailSecurity, (New-EgGroup -Id $script:egG[2])) }
-        Set-EgRoute (Get-EgEligUri $script:egG[1]) (New-EgError -Status 400)
-        Set-EgRoute (Get-EgAssignUri $script:egG[1]) (New-EgError -Status 400)
+        Set-EgRoute (Get-EgEligUri $script:egG[1]) (New-EgError -Status 400 -Body $script:egUnsupported)
+        Set-EgRoute (Get-EgAssignUri $script:egG[1]) (New-EgError -Status 400 -Body $script:egUnsupported)
         Set-EgRoute (Get-EgEligUri $script:egG[2]) @{ value = @((New-EgInstance -Principal $script:egU[1])) }
         Set-EgRoute (Get-EgAssignUri $script:egG[2]) @{ value = @() }
         Set-EgRoute (Get-EgGroupPolicyUri $script:egG[2]) @{ value = @() }
         $ev = (Invoke-EgCollector).Evidence
+        Should -Invoke Write-Log -ModuleName Helpers -Times 0 -Exactly -ParameterFilter { $Level -eq 'WARN' }
+        Should -Invoke Write-Log -ModuleName EntraCollection -Times 1 -Exactly -ParameterFilter { $Message -like '*PIM group*unsupported*' }
         $ev.Complete | Should -BeTrue
         $ev.GroupDiscoveryComplete | Should -BeTrue
         $ev.CandidateGroupCount | Should -Be 2 -Because 'the group is still a candidate and still read'
@@ -455,9 +527,9 @@ Describe 'Get-EntraGovernanceEvidence -- PIM-managed-group discovery, the four f
         $mailSecurity = New-EgGroup -Id $script:egG[4]; $mailSecurity.mailEnabled = $true
         $mailOff = New-EgGroup -Id $script:egG[5]; $mailOff.mailEnabled = $false
         foreach ($case in @(
-                @{ Name = 'a plain security group, 400'; Group = (New-EgGroup -Id $script:egG[1]); Error = (New-EgError -Status 400) }
-                @{ Name = 'a security group that is not mail-enabled, 400'; Group = $mailOff; Error = (New-EgError -Status 400) }
-                @{ Name = 'a mail-enabled Microsoft 365 group, 400'; Group = $mailUnified; Error = (New-EgError -Status 400) }
+                @{ Name = 'a plain security group, 400'; Group = (New-EgGroup -Id $script:egG[1]); Error = (New-EgError -Status 400 -Body $script:egUnsupported) }
+                @{ Name = 'a security group that is not mail-enabled, 400'; Group = $mailOff; Error = (New-EgError -Status 400 -Body $script:egUnsupported) }
+                @{ Name = 'a mail-enabled Microsoft 365 group, 400'; Group = $mailUnified; Error = (New-EgError -Status 400 -Body $script:egUnsupported) }
                 @{ Name = 'a mail-enabled security group, 400 with a JSON error body'; Group = $mailSecurity; Error = (New-EgError -Status 400 -Body '{"error":{"code":"BadRequest","message":"ZZCANARY"}}') }
                 @{ Name = 'a mail-enabled security group, 500'; Group = $mailSecurity; Error = (New-EgError -Status 500) }
                 @{ Name = 'a mail-enabled security group, 404'; Group = $mailSecurity; Error = (New-EgError -Status 404) })) {
@@ -482,9 +554,9 @@ Describe 'Get-EntraGovernanceEvidence -- PIM-managed-group discovery, the four f
         $ev.Complete | Should -BeTrue
         @($ev.DependentUpns['PimGroups']) | Should -Be @('user2@contoso.com')
         # A later page: both lists otherwise empty, so only the page-1 condition keeps the 400 from being read as a refusal.
-        Set-EgRoute (Get-EgEligUri $script:egG[1]) @{ value = @() }
+        Set-EgRoute (Get-EgEligUri $script:egG[1]) (New-EgError -Status 400 -Body $script:egUnsupported)
         Set-EgRoute (Get-EgAssignUri $script:egG[1]) @{ value = @(); '@odata.nextLink' = 'https://graph.microsoft.com/v1.0/a?$skiptoken=a2' }
-        Set-EgRoute 'https://graph.microsoft.com/v1.0/a?$skiptoken=a2' (New-EgError -Status 400)
+        Set-EgRoute 'https://graph.microsoft.com/v1.0/a?$skiptoken=a2' (New-EgError -Status 400 -Body $script:egUnsupported)
         $ev = (Invoke-EgCollector).Evidence
         $ev.FeatureReasons['PimGroups'] | Should -Be 'GroupDiscovery'
     }
@@ -492,7 +564,7 @@ Describe 'Get-EntraGovernanceEvidence -- PIM-managed-group discovery, the four f
         $mailSecurity = New-EgGroup -Id $script:egG[1]; $mailSecurity.mailEnabled = $true
         Set-EgRoute $script:egGroupsUri @{ value = @($mailSecurity) }
         Set-EgRoute (Get-EgEligUri $script:egG[1]) @{ value = @((New-EgInstance -Principal $script:egU[1])) }
-        Set-EgRoute (Get-EgAssignUri $script:egG[1]) (New-EgError -Status 400)
+        Set-EgRoute (Get-EgAssignUri $script:egG[1]) (New-EgError -Status 400 -Body $script:egUnsupported)
         Set-EgRoute (Get-EgGroupPolicyUri $script:egG[1]) @{ value = @() }
         $ev = (Invoke-EgCollector).Evidence
         $ev.FeatureReasons['PimGroups'] | Should -Be 'GroupDiscovery'
@@ -501,7 +573,7 @@ Describe 'Get-EntraGovernanceEvidence -- PIM-managed-group discovery, the four f
         # The other way round: the eligibility list refused, the assignment list answering (a permanent member is still an answer).
         Initialize-EgWorld
         Set-EgRoute $script:egGroupsUri @{ value = @($mailSecurity) }
-        Set-EgRoute (Get-EgEligUri $script:egG[1]) (New-EgError -Status 400)
+        Set-EgRoute (Get-EgEligUri $script:egG[1]) (New-EgError -Status 400 -Body $script:egUnsupported)
         Set-EgRoute (Get-EgAssignUri $script:egG[1]) @{ value = @((New-EgInstance -Principal $script:egU[2])) }
         $ev = (Invoke-EgCollector).Evidence
         $ev.FeatureReasons['PimGroups'] | Should -Be 'GroupDiscovery'
@@ -510,8 +582,8 @@ Describe 'Get-EntraGovernanceEvidence -- PIM-managed-group discovery, the four f
     It 'a group refused under the 400 rule does not use up the first read of its kind: a 403 on the next group is still consent missing' {
         $mailSecurity = New-EgGroup -Id $script:egG[1]; $mailSecurity.mailEnabled = $true
         Set-EgRoute $script:egGroupsUri @{ value = @($mailSecurity, (New-EgGroup -Id $script:egG[2]), (New-EgGroup -Id $script:egG[3])) }
-        Set-EgRoute (Get-EgEligUri $script:egG[1]) (New-EgError -Status 400)
-        Set-EgRoute (Get-EgAssignUri $script:egG[1]) (New-EgError -Status 400)
+        Set-EgRoute (Get-EgEligUri $script:egG[1]) (New-EgError -Status 400 -Body $script:egUnsupported)
+        Set-EgRoute (Get-EgAssignUri $script:egG[1]) (New-EgError -Status 400 -Body $script:egUnsupported)
         Set-EgRoute (Get-EgEligUri $script:egG[2]) (New-EgError -Status 403)
         Set-EgRoute (Get-EgAssignUri $script:egG[2]) @{ value = @() }
         Set-EgRoute (Get-EgAssignUri $script:egG[3]) @{ value = @() }
@@ -835,12 +907,16 @@ Describe 'tools/Invoke-GovernanceProbe.ps1 -- the owner-run probe' {
             Clock      = { $global:LoaGpClock += 2.0; $global:LoaGpClock }
         }
         function script:New-GpError {
-            # -NoBody: no JSON body at all, the form probe runs 1, 1b and 2 saw on the refused group.
-            param([int]$Status = 403, [switch]$NoBody)
+            # No readable JSON is inconclusive, even when both lists fail.
+            param([int]$Status = 403, [switch]$NoBody, [switch]$Unsupported)
             $exception = [System.Exception]::new('ZZCANARY message alice@contoso.com')
             Add-Member -InputObject $exception -NotePropertyName Response -NotePropertyValue ([pscustomobject]@{ StatusCode = $Status })
             $record = [System.Management.Automation.ErrorRecord]::new($exception, 'GpTest', [System.Management.Automation.ErrorCategory]::NotSpecified, $null)
             if ($NoBody) { return $record }
+            if ($Unsupported) {
+                $record.ErrorDetails = [System.Management.Automation.ErrorDetails]::new('{"error":{"code":"ResourceTypeNotSupported"}}')
+                return $record
+            }
             $record.ErrorDetails = [System.Management.Automation.ErrorDetails]::new('{"error":{"code":"Forbidden","message":"Missing PrivilegedEligibilitySchedule.Read.AzureADGroup ZZCANARY","innerError":{"request-id":"ZZCANARY"}}}')
             $record
         }
@@ -935,10 +1011,44 @@ Describe 'tools/Invoke-GovernanceProbe.ps1 -- the owner-run probe' {
         $run = Invoke-Gp
         Find-GpLine $run.Lines 'cross-check' | Should -Match 'groups found both ways 1; groups in a principal''s own list that the group-by-group read did not find: 0 candidate, 0 not in the candidate set; .*discovery complete for the sample'
     }
-    It 'a mail-enabled security group whose PIM lists answer 400 is counted as not PIM-capable and leaves the verdict complete; a 400 from a plain security group does not' {
+    It 'B1 isolates the response body and redacts diagnostics for <_>' -ForEach @('BadRequest','Request_UnsupportedQuery','ResourceTypeNotSupported') {
+        $expected = $_
+        $nl = if ($expected -eq 'BadRequest') { "`n" } else { "`r`n" }
+        $sample = @('X-Diagnostic: {"trace":"ZZCANARYheader"}','X-Other: {"error":{"code":"Wrong"}}','',
+            ('{"error":{"code":"' + $expected + '","message":"échec { } ZZCANARYbody","ZZCANARYkey":1,"innerError":{"ZZCANARYinner":1}}}')) -join $nl
+        $record = New-GpError -Status 400
+        $record.ErrorDetails = [System.Management.Automation.ErrorDetails]::new($sample)
+        Add-GpRoute 'eligibilityScheduleInstances' $record
+        Add-GpTenant
+        $output = (Invoke-Gp).Lines
+        (Find-GpLine $output 'eligibility instances:') | Should -Match "error code '?$expected"
+        [bool](($output -join ' ') -match 'ZZCANARY') | Should -BeFalse
+    }
+    It 'B2 probe rejects <_> as proof of unsupported membership' -ForEach @('no code','empty first','empty second','later page','other type','malformed page','embedded') {
+        $group = @{ id = $script:gpG1; securityEnabled = $true; mailEnabled = ($_ -ne 'other type'); groupTypes = @() }
+        Add-GpRoute '^v1\.0/groups\?' @{ value = @($group) }
+        $first = $second = New-GpError -Status 400 -Unsupported
+        switch ($_) {
+            'no code' { $first = $second = New-GpError -Status 400 -NoBody }
+            'empty first' { $first = @{ value = @() } }
+            'empty second' { $second = @{ value = @() } }
+            'malformed page' { $first = @{ value = $null }; $second = @{ value = @() } }
+            'embedded' { $first.ErrorDetails = [System.Management.Automation.ErrorDetails]::new('example {"error":{"code":"ResourceTypeNotSupported"}} in a diagnostic') }
+            'later page' {
+                Add-GpRoute 'ZZCANARYcontinuation' $first
+                $first = @{ value = @(); '@odata.nextLink' = 'ZZCANARYcontinuation' }
+            }
+        }
+        Add-GpRoute 'eligibilityScheduleInstances' $first
+        Add-GpRoute 'assignmentScheduleInstances' $second
+        $run = Invoke-Gp
+        Find-GpLine $run.Lines 'candidate groups counted as not PIM-capable' | Should -Match ' 0; other PIM reads not complete [12]'
+        [bool](($run.Lines -join ' ') -match 'ZZCANARY') | Should -BeFalse
+    }
+    It 'a mail-enabled security group whose PIM lists both explicitly refuse the resource is counted as not PIM-capable and leaves the verdict complete; a 400 from a plain security group does not' {
         $g4 = 'aaaaaaaa-0000-0000-0000-000000000004'
         Add-GpRoute '^v1\.0/groups\?' @{ value = @(@{ id = $script:gpG1; securityEnabled = $true; groupTypes = @() }, @{ id = $g4; securityEnabled = $true; mailEnabled = $true; groupTypes = @() }) }
-        Add-GpRoute "ScheduleInstances\?\`$filter=groupId eq '$g4'$" (New-GpError -Status 400 -NoBody)
+        Add-GpRoute "ScheduleInstances\?\`$filter=groupId eq '$g4'$" (New-GpError -Status 400 -Unsupported)
         Add-GpTenant
         $run = Invoke-Gp
         Find-GpLine $run.Lines 'candidate group whose PIM reads did not complete' | Should -Match '^Governance probe: candidate group whose PIM reads did not complete \(1 of 1\): security yes, mail-enabled yes, Microsoft 365 no, .*; counted as: not PIM-capable \(Graph refuses its PIM lists with 400\)\.$'
@@ -947,13 +1057,13 @@ Describe 'tools/Invoke-GovernanceProbe.ps1 -- the owner-run probe' {
         # Control: the same 400 from a security group that is not mail-enabled leaves discovery NOT complete.
         Reset-Gp
         Add-GpRoute '^v1\.0/groups\?' @{ value = @(@{ id = $script:gpG1; securityEnabled = $true; groupTypes = @() }, @{ id = $g4; securityEnabled = $true; mailEnabled = $false; groupTypes = @() }) }
-        Add-GpRoute "ScheduleInstances\?\`$filter=groupId eq '$g4'$" (New-GpError -Status 400 -NoBody)
+        Add-GpRoute "ScheduleInstances\?\`$filter=groupId eq '$g4'$" (New-GpError -Status 400 -Unsupported)
         Add-GpTenant
         $run = Invoke-Gp
         Find-GpLine $run.Lines 'candidate group whose PIM reads did not complete' | Should -Match 'counted as: discovery not complete\.$'
         Find-GpLine $run.Lines 'candidate groups counted as not PIM-capable' | Should -Match ' 0; other PIM reads not complete 2\.$'
         Find-GpLine $run.Lines 'cross-check' | Should -Match 'discovery NOT shown complete'
-        # A 400 that carries a JSON error body is not the observed refusal: it leaves discovery NOT complete.
+        # A different 400 code is not an explicit refusal: it leaves discovery NOT complete.
         Reset-Gp
         Add-GpRoute '^v1\.0/groups\?' @{ value = @(@{ id = $script:gpG1; securityEnabled = $true; groupTypes = @() }, @{ id = $g4; securityEnabled = $true; mailEnabled = $true; groupTypes = @() }) }
         Add-GpRoute "ScheduleInstances\?\`$filter=groupId eq '$g4'$" (New-GpError -Status 400)
@@ -964,7 +1074,7 @@ Describe 'tools/Invoke-GovernanceProbe.ps1 -- the owner-run probe' {
         # A mail-enabled security group whose other list answers with items is readable through PIM: its refused list is a gap.
         Reset-Gp
         Add-GpRoute '^v1\.0/groups\?' @{ value = @(@{ id = $script:gpG1; securityEnabled = $true; groupTypes = @() }, @{ id = $g4; securityEnabled = $true; mailEnabled = $true; groupTypes = @() }) }
-        Add-GpRoute "eligibilityScheduleInstances\?\`$filter=groupId eq '$g4'$" (New-GpError -Status 400 -NoBody)
+        Add-GpRoute "eligibilityScheduleInstances\?\`$filter=groupId eq '$g4'$" (New-GpError -Status 400 -Unsupported)
         Add-GpRoute "assignmentScheduleInstances\?\`$filter=groupId eq '$g4'$" @{ value = @(@{ accessId = 'member'; memberType = 'direct'; assignmentType = 'assigned'; principalId = $script:gpU1 }) }
         Add-GpTenant
         $run = Invoke-Gp
@@ -989,7 +1099,7 @@ Describe 'tools/Invoke-GovernanceProbe.ps1 -- the owner-run probe' {
         Find-GpLine $run.Lines 'roles on the token:' | Should -BeExactly 'Governance probe: roles on the token: Group.Read.All, PrivilegedEligibilitySchedule.Read.AzureADGroup; not shaped like a permission name 2.'
         Find-GpLine $run.Lines 'v1.0 groups:' | Should -Match 'candidates for PIM for Groups 3,.*of the candidates mail-enabled 3 \(of which mail-enabled security groups, not Microsoft 365, 1\), in a restricted management administrative unit 1\.$'
         $failed = Find-GpLine $run.Lines 'candidate group whose PIM reads did not complete'
-        $failed | Should -Match '^Governance probe: candidate group whose PIM reads did not complete \(1 of 1\): security yes, mail-enabled yes, Microsoft 365 no, role-assignable not set, management-restricted no; eligibility: NOT complete, failed at page 1 .*status 400, exception Exception, no JSON found in the body.*; assignments: read complete: 1 page\(s\), 0 item\(s\); counted as: not PIM-capable \(Graph refuses its PIM lists with 400\)\.$'
+        $failed | Should -Match '^Governance probe: candidate group whose PIM reads did not complete \(1 of 1\): security yes, mail-enabled yes, Microsoft 365 no, role-assignable not set, management-restricted no; eligibility: NOT complete, failed at page 1 .*status 400, exception Exception, no JSON found in the body.*; assignments: read complete: 1 page\(s\), 0 item\(s\); counted as: discovery not complete\.$'
         ($run.Lines -join "`n") | Should -Not -Match 'ZZCANARY|alice|contoso|aaaaaaaa|bbbbbbbb|https?://'
     }
     It 'a run limited by -MaxGroups is reported NOT complete' {

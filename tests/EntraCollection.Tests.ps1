@@ -1857,6 +1857,16 @@ Describe 'tools/Invoke-MamPolicyProbe.ps1' {
     }
 
     Context 'the shapes a failed read can take' {
+        It 'B1 isolates the response body and redacts diagnostics for <_>' -ForEach @('BadRequest','Request_UnsupportedQuery','ResourceTypeNotSupported') {
+            $expected = $_
+            $nl = if ($expected -eq 'BadRequest') { "`n" } else { "`r`n" }
+            $sample = @('X-Diagnostic: {"trace":"ZZCANARYheader"}','X-Other: {"error":{"code":"Wrong"}}','',
+                ('{"error":{"code":"' + $expected + '","message":"échec { } ZZCANARYbody","ZZCANARYkey":1,"innerError":{"ZZCANARYinner":1}}}')) -join $nl
+            Add-MamProbeRoute '.' (New-MamProbeError -Status 400 -Body $sample)
+            $output = (Invoke-MamProbeTool).Lines
+            (Find-MamProbeLine $output 'v1.0 managedAppPolicies') | Should -Match "error code '$expected'"
+            [bool](($output -join ' ') -match 'ZZCANARY') | Should -BeFalse
+        }
         It 'a plain-text body with no JSON in it prints the lengths and what was read, never the text' {
             Add-MamProbeRoute '.' (New-MamProbeError -Status 403 -Body 'ZZCANARY plain text body without any json')
             $ran = Invoke-MamProbeTool
