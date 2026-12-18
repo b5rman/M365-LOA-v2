@@ -69524,23 +69524,29 @@ Describe 'A4 -- 177-PowerBiUnlicensedConsumer (Power BI consumed without a Power
     }
 
     # -- A8 finding 1: PPU content is costed and worded at PPU -------------------------
-    It 'a PPU workspace is worded and COSTED at Premium Per User, with no capacity option' {
+    It 'a PPU workspace is worded and COSTED at a Premium Per User remedy, with no capacity option' {
         # Learn (service-premium-per-user-faq): every consumer of a Premium Per User
         # workspace needs a PPU licence. The card used to prescribe Pro and book Pro for
         # them, which names the wrong product and understates the bill.
-        # MUTANT: cost it at Pro (drop the $hasPpu177 leg from $targetSku177) -> the
-        # ComplianceCost assertion below fails, and it fails LOUDLY because the two prices
-        # are asserted to differ.
+        # Audit finding 34: with no Pro base the cheaper of the full licence and Power BI Pro
+        # plus the add-on is booked, once -- on the live price list that is the pair.
+        # MUTANT: cost it at Pro alone (drop the $hasPpu177 branch of the remedy) -> the
+        # ComplianceCost assertion below fails, and it fails LOUDLY because the figures are
+        # asserted to differ.
         $ppuAnnual = [math]::Round((Get-SkuMonthlyPrice 'PBI_PREMIUM_PER_USER') * 12, 2)
-        $ppuAnnual | Should -BeGreaterThan $script:p177Annual -Because 'PPU costs more than Pro, or this test cannot tell the two figures apart'
+        $pairAnnual = $script:p177Annual + [math]::Round((Get-SkuMonthlyPrice 'PBI_PREMIUM_PER_USER_ADDON') * 12, 2)
+        $pairAnnual | Should -BeGreaterThan $script:p177Annual -Because 'the add-on is priced, or this test cannot tell the pair from Pro alone'
+        $pairAnnual | Should -BeLessThan $ppuAnnual -Because 'the premise: the pair is the cheaper remedy on the live price list'
         $r = Invoke-P177 -Ctx (New-P177Ctx) -Tenant (New-P177Tenant -Rows @(
             (New-P177Row -Activity 'ViewReport' -WorkspaceId 'ws-ppu')
         ) -WorkspaceMap @{ 'ws-ppu' = (New-P177Ws -Name 'Sales PPU' -Ppu) } -Capacity $true)
         $r.Count | Should -Be 1
-        $r[0].ComplianceCost | Should -Be $ppuAnnual
+        $r[0].ComplianceCost | Should -Be $pairAnnual
         $r[0].Text | Should -Match 'Consuming content in a Premium Per User workspace requires a Premium Per User license, and this account holds none\.'
-        $r[0].Text | Should -Match 'Consider assigning a Premium Per User license to this account\.'
-        $r[0].Text | Should -Not -Match 'Consider assigning a Power BI Pro license'
+        $r[0].Text | Should -Match 'Consider assigning a Power BI Pro license and the Premium Per User add-on to this account\.'
+        $r[0].Text | Should -Match 'Together they cost less than a full Premium Per User license\.'
+        $r[0].Text | Should -Not -Match 'Consider assigning a Power BI Pro license to this account'
+        $r[0].Text.Trim() | Should -Match ([regex]::Escape("Estimated compliance cost: $($script:p177Eur)$($pairAnnual.ToString('N2', [cultureinfo]::InvariantCulture))/yr.") + '$')
         # The capacity alternative is withheld: moving a PPU workspace onto shared capacity
         # changes who may open it and what the tenant pays, which is not this card's call.
         # The fixture DOES declare qualifying capacity, so this is a real suppression.
@@ -69548,9 +69554,9 @@ Describe 'A4 -- 177-PowerBiUnlicensedConsumer (Power BI consumed without a Power
     }
 
     It 'PPU wins over plain shared consumption when the account did both' {
-        # PPU covers plain shared consumption too, so the dearer, wider licence is the one
-        # the card asks for -- never two prescriptions on one seat.
-        $ppuAnnual = [math]::Round((Get-SkuMonthlyPrice 'PBI_PREMIUM_PER_USER') * 12, 2)
+        # PPU covers plain shared consumption too, so the dearer, wider requirement is the
+        # one the card prices -- never two prescriptions on one seat.
+        $ppuAnnual = $script:p177Annual + [math]::Round((Get-SkuMonthlyPrice 'PBI_PREMIUM_PER_USER_ADDON') * 12, 2)
         $r = Invoke-P177 -Ctx (New-P177Ctx) -Tenant (New-P177Tenant -Rows @(
             (New-P177Row -Activity 'ViewReport' -WorkspaceId 'ws-ppu')
             (New-P177Row -Activity 'ViewReport' -WorkspaceId 'ws-shared')
@@ -69564,22 +69570,34 @@ Describe 'A4 -- 177-PowerBiUnlicensedConsumer (Power BI consumed without a Power
         $r[0].Text | Should -Match 'Premium Per User workspace requires a Premium Per User license'
     }
 
-    It 'an unpriced Premium Per User books nothing and names the gap as PPU, not as Pro' {
-        # Price-guarded on its OWN row (the PR #207 rule): the row is removed from the live
-        # catalogue for the duration of the call and restored in a finally.
+    It 'an unpriced Premium Per User remedy books nothing and names the gap as PPU, not as Pro' {
+        # Price-guarded on its OWN row (the PR #207 rule): the rows are removed from the live
+        # catalogue for the duration of the call and restored in a finally. Audit finding 34:
+        # with the full licence unpriced the pair is still a priced remedy, so BOTH the full
+        # licence and the add-on must be missing before no cost can be stated.
         $saved = $script:minimalSkuData.MonthlyPrices['PBI_PREMIUM_PER_USER']
+        $savedAddon = $script:minimalSkuData.MonthlyPrices['PBI_PREMIUM_PER_USER_ADDON']
         $script:minimalSkuData.MonthlyPrices.Remove('PBI_PREMIUM_PER_USER')
         try {
+            $pair = Invoke-P177 -Ctx (New-P177Ctx) -Tenant (New-P177Tenant -Rows @(
+                (New-P177Row -Activity 'ViewReport' -WorkspaceId 'ws-ppu')
+            ) -WorkspaceMap @{ 'ws-ppu' = (New-P177Ws -Name 'Sales PPU' -Ppu) })
+            $pair[0].ComplianceCost | Should -Be ($script:p177Annual + [math]::Round($savedAddon * 12, 2)) -Because 'the pair is priced, so it is the remedy'
+            $pair[0].Text | Should -Not -Match 'cost less than a full' -Because 'no comparison is claimed against a licence with no price'
+            $script:minimalSkuData.MonthlyPrices.Remove('PBI_PREMIUM_PER_USER_ADDON')
             $r = Invoke-P177 -Ctx (New-P177Ctx) -Tenant (New-P177Tenant -Rows @(
                 (New-P177Row -Activity 'ViewReport' -WorkspaceId 'ws-ppu')
             ) -WorkspaceMap @{ 'ws-ppu' = (New-P177Ws -Name 'Sales PPU' -Ppu) })
             $r.Count | Should -Be 1
             $r[0].ComplianceCost | Should -Be 0
             $r[0].Confidence | Should -Be 'Review'
+            $r[0].Text | Should -Match 'Consider assigning a Premium Per User license to this account\.'
             $r[0].Text | Should -Match 'Premium Per User is not in the current price list, so no compliance cost is quoted\.'
             $r[0].Text | Should -Not -Match 'Estimated compliance cost'
+            $r[0].Metadata['RemediationIneligible'] | Should -BeTrue -Because 'a purchase with no stated cost is a review no package acts on (R1)'
         } finally {
             $script:minimalSkuData.MonthlyPrices['PBI_PREMIUM_PER_USER'] = $saved
+            $script:minimalSkuData.MonthlyPrices['PBI_PREMIUM_PER_USER_ADDON'] = $savedAddon
         }
     }
 
@@ -69598,9 +69616,9 @@ Describe 'A4 -- 177-PowerBiUnlicensedConsumer (Power BI consumed without a Power
         $card = $claimed | Where-Object { $_.Tag -eq 'PBI_UNLICENSED_CONSUMER' } | Select-Object -First 1
         $card.ComplianceCost | Should -Be 0
         $card.Text | Should -Match 'more realistic than buying Premium Per User\.'
-        # CONTROL: unclaimed, the same PPU fixture books the PPU figure.
+        # CONTROL: unclaimed, the same PPU fixture books the cheaper PPU remedy (the pair).
         (Invoke-P177 -Ctx (New-P177Ctx) -Tenant (& $ppuTenant))[0].ComplianceCost |
-            Should -Be ([math]::Round((Get-SkuMonthlyPrice 'PBI_PREMIUM_PER_USER') * 12, 2))
+            Should -Be ($script:p177Annual + [math]::Round((Get-SkuMonthlyPrice 'PBI_PREMIUM_PER_USER_ADDON') * 12, 2))
     }
 
     # -- A8 finding 2: an unlicensed AUTHOR on qualifying capacity is not compliant -----

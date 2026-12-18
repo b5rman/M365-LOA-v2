@@ -44,10 +44,18 @@
 # free capacity buys free viewing, never free authoring: an unlicensed account publishing
 # into an F64+ workspace owes Pro even though every reader there is covered.
 #
-# The switched-off-plan shape owes nothing at all. Its suite already carries Power BI Pro,
-# so the gap is real but the fix is an admin toggle: the card offers that toggle (or removing
-# the access) and books EUR 0, because quoting the Pro price there would tell the customer to
-# buy a second copy of a licence they have already paid for.
+# The switched-off-plan shape owes nothing FOR POWER BI PRO. Its suite already carries Power BI
+# Pro, so on ordinary shared content the gap is real but the fix is an admin toggle: the card
+# offers that toggle (or removing the access) and books EUR 0, because quoting the Pro price
+# there would tell the customer to buy a second copy of a licence they have already paid for.
+# On Premium Per User content the toggle is only half the remedy: the suite's Pro is the base
+# the Premium Per User ADD-ON steps up from, so the card says to switch the plan back on AND
+# books the add-on (audit finding 34 -- the toggle alone was offered there at EUR 0, which
+# named a remedy that leaves the account out of compliance).
+#
+# The ACTION and the PRICE are chosen together, once, from the highest confirmed workspace
+# requirement, the Pro base the account owns and the prices the catalogue carries (the money
+# block below). Never two remedies booked on one seat.
 #
 # Confidence is High only on a COMPLETE activity log whose licence state did not move inside
 # the evidence window. A truncated log still proves PRESENCE (which is what this finding is),
@@ -187,6 +195,23 @@
         # understates the cost. It wins over every other shape when both are present,
         # because PPU covers plain shared consumption too.
         $hasPpu177 = $facts177.HasPpuConsumption -eq $true
+        # A Premium Per User workspace reached ONLY through events whose IsSuccess is present
+        # but unreadable (null, blank or not a status). The collector still counts those as
+        # activity, so the workspace is in the shared count and is named, but it does not
+        # raise $hasPpu177: an unreadable status must never by itself stand up the Premium
+        # Per User charge. Two shapes follow, and both matter only while no PPU event is
+        # confirmed -- a confirmed one decides the remedy whatever else the log holds.
+        #   only  every counted workspace is such a PPU workspace. No remedy is established:
+        #         Pro does not open PPU content and the PPU requirement is unconfirmed.
+        #   part  ordinary shared content is counted beside it. The ordinary remedy stands on
+        #         its own evidence and the card says the PPU content is left out of the cost.
+        # Read positively, so a facts shape without the key reads as nothing unconfirmed.
+        $ppuUnconfirmed177 = 0
+        if ($facts177.ContainsKey('UnconfirmedPpuWorkspaceCount') -and $null -ne $facts177['UnconfirmedPpuWorkspaceCount']) {
+            $ppuUnconfirmed177 = [int]$facts177['UnconfirmedPpuWorkspaceCount']
+        }
+        $ppuUnconfirmedOnly177 = (-not $hasPpu177) -and ($ppuUnconfirmed177 -gt 0) -and ($ppuUnconfirmed177 -ge $sharedCount177)
+        $ppuUnconfirmedPart177 = (-not $hasPpu177) -and ($ppuUnconfirmed177 -gt 0) -and (-not $ppuUnconfirmedOnly177)
         # Author on qualifying capacity ONLY: every counted workspace was admitted by the
         # author rule alone, so the content already sits on F64+/Premium capacity and a move
         # there is not an option to offer. Compared against the shared count so a MIXED
@@ -227,34 +252,109 @@
         }
 
         # -- money -----------------------------------------------------------------------
-        # The entitlement owed decides the price, so the PPU shape is costed at PPU. Both
-        # legs are price-guarded on their OWN row: an unpriced target books nothing and says
-        # so, rather than printing a EUR 0.00 that reads as a free licence.
+        # The entitlement owed decides the price, so Premium Per User content is costed at a
+        # Premium Per User remedy. Every leg is price-guarded on its OWN row: an unpriced
+        # remedy books nothing and says so, rather than printing a EUR 0.00 that reads as a
+        # free licence.
         #
         # The product NAME is this file's own literal, matching the rule sentences below
         # ("a Power BI Pro or Premium Per User license"), which is the wording the card has
         # used since it shipped. The catalogue spells PBI_PREMIUM_PER_USER "Power BI Premium
         # Per User", and using that here would name the same licence two ways on one card.
         $eur177 = [char]0x20AC
-        $targetSku177 = if ($hasPpu177) { 'PBI_PREMIUM_PER_USER' } else { 'POWER_BI_PRO' }
-        $targetName177 = if ($hasPpu177) { 'Premium Per User' } else { 'Power BI Pro' }
-        $proMonthly177 = Get-SkuMonthlyPrice $targetSku177
+        $proMonthly177 = Get-SkuMonthlyPrice 'POWER_BI_PRO'
         $proAnnual177 = [math]::Round($proMonthly177 * 12, 2)
+        $ppuAnnual177 = [math]::Round((Get-SkuMonthlyPrice 'PBI_PREMIUM_PER_USER') * 12, 2)
+        $addonAnnual177 = [math]::Round((Get-SkuMonthlyPrice 'PBI_PREMIUM_PER_USER_ADDON') * 12, 2)
+
+        # BF-070, computed BEFORE the remedy because it decides what the account will own:
+        # see the guard's own note where the cost is zeroed below.
+        $removalClaimed177 = $ctx.IsLicensed -and (Test-AnyFullRemovalClaimed $priorResults)
+
+        # The Pro base the remedy may build on: the one suite whose Power BI Pro plan is
+        # switched off (bought, and re-enableable by an admin). It stops being a base once
+        # another card has claimed the seat for licence removal, because the suite supplying
+        # the plan is then on its way out.
+        $planOffOwned177 = -not [string]::IsNullOrWhiteSpace($offSuite177)
+        $baseOwned177 = $planOffOwned177 -and -not $removalClaimed177
+        # An account that will hold no licence (B1 and BF-070 below) books nothing whatever
+        # the remedy, so there is no price to compare and the card keeps naming the single
+        # full licence it always named.
+        $costable177 = $ctx.IsLicensed -and -not $removalClaimed177
+
+        # The remedy and its price, chosen TOGETHER (audit finding 34). One of:
+        #   Pro          buy Power BI Pro                              ordinary content, no base
+        #   Enable       switch the suite's plan back on, EUR 0        ordinary content, base owned
+        #   Ppu          buy the full Premium Per User licence         PPU content
+        #   ProAddon     buy Power BI Pro + the PPU add-on             PPU content, no base
+        #   EnableAddon  switch the plan back on + buy the PPU add-on  PPU content, base owned
+        #   None         PPU content and no remedy the catalogue can price
+        #   Confirm      the only counted content is PPU and no event there is confirmed
+        # $hasPpu177 is the HIGHEST CONFIRMED requirement: the collector raises it only for a
+        # successful view or authoring event in a workspace the inventory resolved as Premium
+        # Per User, so a failed attempt or an unanswered workspace never selects a PPU remedy.
+        #
+        # On PPU content the step-up (the add-on on top of a Pro base) is compared with the
+        # full licence and the cheaper one that can be PRICED is booked, once. A leg whose
+        # price row is missing is not viable -- it is never read as free -- so an unpriced
+        # add-on falls back to the full licence and an unpriced full licence to the step-up.
+        # A tie goes to the full licence: one assignment instead of two.
+        $remedy177 = 'Pro'
+        $remedyAnnual177 = $proAnnual177
         $priced177 = $proMonthly177 -gt 0
+        if ($ppuUnconfirmedOnly177) {
+            # Nothing to price: the requirement itself is not established. Never the Pro
+            # figure (Pro does not open Premium Per User content) and never the suite toggle.
+            $remedy177 = 'Confirm'
+            $remedyAnnual177 = 0
+            $priced177 = $false
+        } elseif ($hasPpu177) {
+            $fullOk177 = $ppuAnnual177 -gt 0
+            $stepRemedy177 = 'ProAddon'
+            $stepOk177 = ($proAnnual177 -gt 0) -and ($addonAnnual177 -gt 0)
+            $stepAnnual177 = $proAnnual177 + $addonAnnual177
+            if ($baseOwned177) {
+                # The base is already paid for, so only the increment is compared.
+                $stepRemedy177 = 'EnableAddon'
+                $stepOk177 = $addonAnnual177 -gt 0
+                $stepAnnual177 = $addonAnnual177
+            }
+            if ($costable177 -and $stepOk177 -and (-not $fullOk177 -or $stepAnnual177 -lt $ppuAnnual177)) {
+                $remedy177 = $stepRemedy177
+                $remedyAnnual177 = $stepAnnual177
+            } elseif ($fullOk177 -or -not $costable177) {
+                $remedy177 = 'Ppu'
+                $remedyAnnual177 = $ppuAnnual177
+            } else {
+                $remedy177 = 'None'
+                $remedyAnnual177 = 0
+            }
+            $priced177 = $remedyAnnual177 -gt 0
+        } elseif ($baseOwned177) {
+            # Ordinary shared content and the suite already carries Power BI Pro: the realistic
+            # remediation is an admin toggle that costs nothing. Quoting the annual Pro price
+            # here would tell the customer to buy a second copy of a licence they already own
+            # -- the finding is real, the bill is not. $priced177 keeps reading the Pro row,
+            # as it always has: Confidence below is not this change's to move.
+            $remedy177 = 'Enable'
+            $remedyAnnual177 = 0
+        }
+        # The licence the card NAMES where one name is needed, and the SKU the presentation
+        # layer is told about: the dearest licence the remedy assigns.
+        $targetSku177 = switch ($remedy177) {
+            'Ppu'         { 'PBI_PREMIUM_PER_USER' }
+            'None'        { 'PBI_PREMIUM_PER_USER' }
+            'Confirm'     { 'PBI_PREMIUM_PER_USER' }
+            'ProAddon'    { 'PBI_PREMIUM_PER_USER_ADDON' }
+            'EnableAddon' { 'PBI_PREMIUM_PER_USER_ADDON' }
+            default       { 'POWER_BI_PRO' }
+        }
+        $targetName177 = if ($hasPpu177 -or $ppuUnconfirmedOnly177) { 'Premium Per User' } else { 'Power BI Pro' }
 
         # B1, from 110-ComplianceGaps by way of 227: buying a Power BI licence for an account
         # the customer never licensed at all is not a realistic remediation, so no figure is
         # booked for one. The FINDING stays -- the access is real today.
-        $compCost177 = if ($ctx.IsLicensed -and $priced177) { $proAnnual177 } else { 0 }
-
-        # And nothing is booked when the account's own suite already carries Power BI Pro and
-        # the service plan has merely been switched off. B1's reasoning, one step further on:
-        # the entitlement is bought and paid for, so the realistic remediation is an admin
-        # toggle that costs nothing. Quoting the annual Pro price here would tell the customer
-        # to buy a second copy of a licence they already own -- the finding is real, the bill
-        # is not.
-        $planOffOwned177 = -not [string]::IsNullOrWhiteSpace($offSuite177)
-        if ($planOffOwned177) { $compCost177 = 0 }
+        $compCost177 = if ($ctx.IsLicensed -and $priced177) { $remedyAnnual177 } else { 0 }
 
         # BF-070, 227's guard verbatim in intent: when another scenario has already claimed
         # this seat for FULL licence removal, the seat will be unlicensed once the reclaim
@@ -262,7 +362,6 @@
         # a licence-less account. Savings-aware via Test-AnyFullRemovalClaimed, so a 050
         # RIGHT-SIZE NO_ACTIVITY -- which keeps a cheaper licence and keeps the access -- is
         # deliberately NOT a claim. Gated on IsLicensed so it and B1 can never both fire.
-        $removalClaimed177 = $ctx.IsLicensed -and (Test-AnyFullRemovalClaimed $priorResults)
         if ($removalClaimed177) { $compCost177 = 0 }
 
         # -- the card ---------------------------------------------------------------------
@@ -300,7 +399,7 @@
         # sentence, which restated the licence requirement a second time.
         if ($licChanged177) {
             $parts177.Add("This account currently holds no Power BI Pro or Premium Per User license, and its licenses changed during the period.")
-        } elseif ($hasPpu177) {
+        } elseif ($hasPpu177 -or $ppuUnconfirmedOnly177) {
             $parts177.Add("Consuming content in a Premium Per User workspace requires a Premium Per User license, and this account holds none.")
         } elseif ($authorOnCapacityOnly177) {
             $parts177.Add("Publishing or editing content requires a Power BI Pro or Premium Per User license even on F64+ or Premium capacity, and this account holds none.")
@@ -308,6 +407,15 @@
             $parts177.Add("Working in that content requires a Power BI Pro or Premium Per User license on any capacity, and this account holds none.")
         } else {
             $parts177.Add("Viewing that content requires a Power BI Pro or Premium Per User license, and this account holds none.")
+        }
+
+        # The evidence gap, stated as a fact about the log and placed straight after the rule
+        # it qualifies. One sentence per shape; neither is reachable once a PPU event is
+        # confirmed.
+        if ($ppuUnconfirmedOnly177) {
+            $parts177.Add("The log does not state whether these events succeeded, so a Premium Per User requirement is not confirmed.")
+        } elseif ($ppuUnconfirmedPart177) {
+            $parts177.Add("The log does not state whether the events in Premium Per User content succeeded, so that content is not costed here.")
         }
 
         # The one place a suite's Yes was voided, stated as the fact it is: the bundle carries
@@ -318,21 +426,48 @@
             $parts177.Add("Its $(Resolve-SkuFriendlyName $offSuite177) suite includes Power BI Pro, but that service plan is turned off for this account.")
         }
 
-        # The remedy follows what the account already owns. Where the suite carries Power BI
-        # Pro and only the service plan is off, both options are free admin changes and
-        # buying a licence is not one of them -- so that shape gets its own pair. It stands
-        # down once another card has claimed the seat for licence removal, because the suite
-        # supplying the plan is then on its way out.
-        if ($planOffOwned177 -and -not $removalClaimed177) {
-            $parts177.Add("Consider turning that service plan back on for this account, or removing its access to that content.")
-        } else {
-            $parts177.Add("Consider assigning a $targetName177 license to this account.")
+        # The remedy sentence is the one $remedy177 chose above, so the action the card names
+        # and the figure it books cannot disagree. Where the suite carries Power BI Pro and
+        # only the service plan is off, switching it back on is part of every remedy that
+        # builds on it -- and on Premium Per User content the card says outright that the
+        # add-on needs that plan on, because the add-on alone grants nothing.
+        switch ($remedy177) {
+            'Enable' {
+                $parts177.Add("Consider turning that service plan back on for this account, or removing its access to that content.")
+            }
+            'EnableAddon' {
+                $parts177.Add("Consider turning that service plan back on for this account and assigning the Premium Per User add-on, or removing its access to that content.")
+                $parts177.Add("The add-on builds on Power BI Pro, so that service plan must be on before the add-on takes effect.")
+            }
+            'ProAddon' {
+                $parts177.Add("Consider assigning a Power BI Pro license and the Premium Per User add-on to this account.")
+                if ($ppuAnnual177 -gt 0) { $parts177.Add("Together they cost less than a full Premium Per User license.") }
+            }
+            'Confirm' {
+                $parts177.Add("Consider confirming that this account opened that content before assigning a license.")
+            }
+            'None' {
+                if ($baseOwned177) {
+                    $parts177.Add("Consider turning that service plan back on for this account and assigning the Premium Per User add-on, or removing its access to that content.")
+                } else {
+                    $parts177.Add("Consider assigning a Premium Per User license to this account.")
+                }
+            }
+            default {
+                $parts177.Add("Consider assigning a $targetName177 license to this account.")
+                # The base is owned but the step-up could not be priced, so the full licence
+                # is the remedy the card can stand behind -- and it says why. (A PRICED add-on
+                # that lost the comparison needs no note: the cheaper licence is the one named.)
+                if ($remedy177 -eq 'Ppu' -and $baseOwned177 -and $addonAnnual177 -le 0) {
+                    $parts177.Add("The Premium Per User add-on is not in the current price list, so the full license is quoted.")
+                }
+            }
         }
         # Two shapes suppress the capacity alternative. On PPU content it is a different
         # decision altogether -- moving a PPU workspace onto capacity changes who may open it
         # and what it costs the tenant, and it is not this card's call. For an author whose
         # content is already on qualifying capacity there is nothing left to move.
-        if ($hasCapacity177 -and -not $hasPpu177 -and -not $authorOnCapacityOnly177) {
+        if ($hasCapacity177 -and -not $hasPpu177 -and -not $ppuUnconfirmedOnly177 -and -not $authorOnCapacityOnly177) {
             $parts177.Add("Alternatively, moving that content to the tenant's F64+ or Premium capacity lets view-only users work on Fabric (Free).")
         }
 
@@ -348,7 +483,11 @@
             $parts177.Add("This account is also flagged for license removal elsewhere in this assessment, so no compliance cost is booked here.")
             $parts177.Add("If the license is reclaimed, removing its access to that content is more realistic than buying $targetName177.")
         }
-        elseif ($planOffOwned177) {
+        elseif ($remedy177 -eq 'Confirm') {
+            # Ordered BEFORE the price guard: the price list is not why no figure appears.
+            $parts177.Add("No compliance cost is booked until that is confirmed.")
+        }
+        elseif ($remedy177 -eq 'Enable') {
             # Ordered BEFORE the price guard on purpose: when the licence is already owned
             # there is nothing to price, so the price list is not the reason no figure appears.
             $parts177.Add("The suite already covers this license, so no compliance cost is booked here.")
@@ -357,6 +496,9 @@
             # Unpriced target convention (106/232/026/176): name the gap, book nothing, and
             # never print a EUR 0.00 that reads as a measured zero-cost licence.
             $parts177.Add("$targetName177 is not in the current price list, so no compliance cost is quoted.")
+        }
+        elseif ($remedy177 -eq 'EnableAddon') {
+            $parts177.Add("The suite already covers Power BI Pro, so only the add-on is costed.")
         }
 
         # The money sentence ends on the AMOUNT, with nothing after it. Both dashboards'
@@ -367,7 +509,7 @@
         # sentence above, so nothing is lost. Verified by running the shipped cleanBody /
         # extractAmount chain over this card in tests/HeatmapHtml.Tests.ps1.
         if ($compCost177 -gt 0) {
-            $parts177.Add("Estimated compliance cost: $eur177$($proAnnual177.ToString('N2', [cultureinfo]::InvariantCulture))/yr.")
+            $parts177.Add("Estimated compliance cost: $eur177$($remedyAnnual177.ToString('N2', [cultureinfo]::InvariantCulture))/yr.")
         }
 
         $rec = [Recommendation]::new()
@@ -385,6 +527,16 @@
         $rec.Tier       = 3
         $rec.Priority   = 177
         if ($tenant -and $tenant['IncludeAssessmentText']) { $rec.Metadata.Presentation = @{ Days=$days177; Complete=$complete177; Target=$targetSku177 } }
+        # R1 (audit finding 01): a purchase whose cost the catalogue cannot state is a review,
+        # not a costed control, so no remediation package may act on it. OutputWriter lists the
+        # tag in 'Remediation Ineligible Tags' only while the card books nothing. The costed
+        # purchase and the EUR 0 plan toggle are verified remedies and keep their package; so
+        # do the two shapes whose remedy is removing access (no licence at all, and a seat
+        # already claimed for removal).
+        #
+        # 'Confirm' is a review in EVERY population, the unlicensed and removal-claimed ones
+        # included: the consumption that would justify removing access is itself unconfirmed.
+        if ($remedy177 -eq 'Confirm' -or ($costable177 -and -not $priced177 -and $remedy177 -ne 'Enable')) { $rec.Metadata['RemediationIneligible'] = $true }
         # No FlaggedSkus BY DESIGN (160:209 rule): this card books no savings, so it must
         # never be able to suppress another scenario's claim on a SKU.
         return $rec
