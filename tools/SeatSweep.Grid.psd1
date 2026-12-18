@@ -36,8 +36,10 @@
 #
 # The grid started as the PR #255 review sweep (laneE-adv7, 16,168 seats), ported verbatim except
 # for two shape names (gNoMbxOd5g / gNoMbxCaOd5g, which the prototype called *BigOd* while
-# setting 5 GB), and has been extended since. CURRENT TOTAL: 611,616 seats
-# (552 shapes x 277 stacks x 2 families x 2 PstnData states) -- audit finding 28, the calendar (four traits with the raw email report row and its two meeting
+# setting 5 GB), and has been extended since. CURRENT TOTAL: 616,048 seats
+# (556 shapes x 277 stacks x 2 families x 2 PstnData states) -- audit finding 34, the Power BI remedy (two traits, a view-only log in a Premium Per User workspace
+# and its ordinary shared-capacity control, and four shapes: each on the active member, and again with the Microsoft 365 E5 Power BI Pro plan off; no stack;
+# 611,616 seats before it) -- audit finding 28, the calendar (four traits with the raw email report row and its two meeting
 # columns, and nineteen shapes: a measured-zero twin and a positive in each column on the never signed in, dormant, idle, external-forward (recent and dormant)
 # and standalone-mailbox seats, and a blank cell on the last; no stack; 590,564 seats before it) -- audit finding 31, the plan changes (one trait with an unreadable app date and ten
 # shapes, recent Copilot use beside each card that proposes a smaller plan; no stack; 579,484 seats before it) -- audit finding 31 (recent Copilot use: three traits with the raw usage report row
@@ -779,6 +781,48 @@
                                            AllowsFreeViewers = $true; IsPpu = $false; IsTrial = $false; IsUnresolvedCapacity = $false; Type = 'Workspace'; IsShared = $true } }
                                        PbiDatasetMap = @{ '00000000-0000-4000-8000-0000000000d1' = '00000000-0000-4000-8000-0000000000a1' }
                                        PbiWorkspaceMapComplete = $true; HasQualifyingPbiCapacity = $true } }
+        # 2026-12-18, audit finding 34: the view-only log off qualifying capacity, where 177 has something to accuse.
+        # The same complete log and inventory shape as pbiLogViewer, the seat's row view-only (12 ViewReport events,
+        # every one confirmed, in one workspace on one model), and a tenant that owns no F64+ or Premium capacity. The
+        # two traits differ by the workspace entry ALONE, as Get-PbiData writes it: pbiLogViewerPpu's is a Premium Per
+        # User workspace (dedicated, the capacity SKU 'PPU'), pbiLogViewerShared's the same workspace on ordinary
+        # shared capacity (no capacity, SKU or state) -- the control. On a stack with no Power BI licence 177 prices
+        # Power BI Pro + the Premium Per User add-on against the full licence on the first and Power BI Pro on the
+        # second; with Microsoft 365 E5's Power BI Pro plan switched off (disE5PowerBi) it books the add-on alone on
+        # the first and the free plan toggle on the second. The row carries the reducer's ConfirmedWorkspaceIds: 177's
+        # Premium Per User remedy needs a confirmed event there, and a row without the key confirms nothing.
+        pbiLogViewerPpu = @{ PbiRole = 'Viewer'; PbiEventCount = 12; PbiClients = 'Power BI Web'; _TenantData = @('PbiActivityData')
+                          _Tenant = @{ PbiActivityLoaded = $true; PbiActivityComplete = $true; PbiActivityWindowDays = 27; PbiActivityDaysRead = 28
+                                       PbiActivityProfile = @{ 'testuser@contoso.com' = @{
+                                           Role = 'Viewer'; EventCount = 12; ViewerEventCount = 12; AuthorEventCount = 0; FailedEventCount = 0
+                                           UncertainEventCount = 0
+                                           ViewerOps = @('ViewReport'); AuthorOps = @(); OtherOps = @()
+                                           ViewedWorkspaceIds = @('00000000-0000-4000-8000-0000000000a2'); ViewerWorkspaceIds = @('00000000-0000-4000-8000-0000000000a2')
+                                           AuthorWorkspaceIds = @(); AllWorkspaceIds = @('00000000-0000-4000-8000-0000000000a2')
+                                           ConfirmedWorkspaceIds = @('00000000-0000-4000-8000-0000000000a2')
+                                           ViewedDatasetIds = @('00000000-0000-4000-8000-0000000000d2'); ViewerOpsWithoutDataset = 0
+                                           ConsumptionMethods = @('Power BI Web'); LastActivityUtc = $null } }
+                                       PbiWorkspaceMap = @{ '00000000-0000-4000-8000-0000000000a2' = @{
+                                           Name = 'Contoso Finance'; CapacityId = '00000000-0000-4000-8000-0000000000c2'; Sku = 'PPU'; CapacityState = 'Active'
+                                           AllowsFreeViewers = $false; IsPpu = $true; IsTrial = $false; IsUnresolvedCapacity = $false; Type = 'Workspace'; IsShared = $true } }
+                                       PbiDatasetMap = @{ '00000000-0000-4000-8000-0000000000d2' = '00000000-0000-4000-8000-0000000000a2' }
+                                       PbiWorkspaceMapComplete = $true; HasQualifyingPbiCapacity = $false } }
+        pbiLogViewerShared = @{ PbiRole = 'Viewer'; PbiEventCount = 12; PbiClients = 'Power BI Web'; _TenantData = @('PbiActivityData')
+                          _Tenant = @{ PbiActivityLoaded = $true; PbiActivityComplete = $true; PbiActivityWindowDays = 27; PbiActivityDaysRead = 28
+                                       PbiActivityProfile = @{ 'testuser@contoso.com' = @{
+                                           Role = 'Viewer'; EventCount = 12; ViewerEventCount = 12; AuthorEventCount = 0; FailedEventCount = 0
+                                           UncertainEventCount = 0
+                                           ViewerOps = @('ViewReport'); AuthorOps = @(); OtherOps = @()
+                                           ViewedWorkspaceIds = @('00000000-0000-4000-8000-0000000000a2'); ViewerWorkspaceIds = @('00000000-0000-4000-8000-0000000000a2')
+                                           AuthorWorkspaceIds = @(); AllWorkspaceIds = @('00000000-0000-4000-8000-0000000000a2')
+                                           ConfirmedWorkspaceIds = @('00000000-0000-4000-8000-0000000000a2')
+                                           ViewedDatasetIds = @('00000000-0000-4000-8000-0000000000d2'); ViewerOpsWithoutDataset = 0
+                                           ConsumptionMethods = @('Power BI Web'); LastActivityUtc = $null } }
+                                       PbiWorkspaceMap = @{ '00000000-0000-4000-8000-0000000000a2' = @{
+                                           Name = 'Contoso Finance'; CapacityId = ''; Sku = ''; CapacityState = ''
+                                           AllowsFreeViewers = $false; IsPpu = $false; IsTrial = $false; IsUnresolvedCapacity = $false; Type = 'Workspace'; IsShared = $true } }
+                                       PbiDatasetMap = @{ '00000000-0000-4000-8000-0000000000d2' = '00000000-0000-4000-8000-0000000000a2' }
+                                       PbiWorkspaceMapComplete = $true; HasQualifyingPbiCapacity = $false } }
 
         # 2026-10-22, the first consumers of the Purview audit-log fields (PR 2 of the audit-log lane). The worker stamps the fourteen
         # audit-log fields through the swept tree's own Set-AuditLogContextFields, from the tenant data an al* trait puts on its seat
@@ -1662,6 +1706,16 @@
         nonGuestActiveDisPaFlow               = @('active', 'disPaFlow')
         nonGuestActivePbiNoEventsDisE5PowerBi = @('active', 'pbiNoEvents', 'disE5PowerBi')
         nonGuestActivePbiViewerDisE5PowerBi   = @('active', 'pbiLogViewer', 'disE5PowerBi')
+        # 2026-12-18, audit finding 34: the active member viewing content off qualifying capacity, each a twin of
+        # nonGuestActive that differs from it by that one trait, and each again with Microsoft 365 E5's Power BI Pro
+        # plan switched off. The Premium Per User pair is where 177's compliance cost follows the workspace (Power BI
+        # Pro + the add-on instead of the full licence on a stack with no Power BI licence; the add-on instead of
+        # nothing with the bundled plan off); the ordinary pair is the control that keeps Power BI Pro and the free
+        # plan toggle. Four shapes.
+        nonGuestActivePbiViewerPpu                = @('active', 'pbiLogViewerPpu')
+        nonGuestActivePbiViewerShared             = @('active', 'pbiLogViewerShared')
+        nonGuestActivePbiViewerPpuDisE5PowerBi    = @('active', 'pbiLogViewerPpu', 'disE5PowerBi')
+        nonGuestActivePbiViewerSharedDisE5PowerBi = @('active', 'pbiLogViewerShared', 'disE5PowerBi')
         # 2026-10-09, the guest review beside the Power BI activity cards. No grid seat was a licensed
         # guest with an activity log, so no sweep saw 176 book its Pro reclaim beside a booked
         # GUEST_REVIEW (Microsoft 365 E3 + Power BI Pro: 579.24 and 145.20 on a 621.24 stack). The

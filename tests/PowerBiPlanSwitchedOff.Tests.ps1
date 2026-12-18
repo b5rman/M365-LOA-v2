@@ -715,4 +715,203 @@ Describe 'Audit finding 34 -- 177 selects the Power BI remedy and its price from
         [decimal]$card[0].ComplianceCost | Should -Be $script:f34AddonAnnual
         $card[0].Metadata['RemediationIneligible'] | Should -Not -BeTrue -Because 'the cost is stated, so the control stays in its package'
     }
+
+    # Owner decision on PR #475 (2026-12-18). The reducer keeps counting a row unless the log says it failed, but a
+    # row whose IsSuccess is PRESENT and unreadable (null, blank or not a status) is activity, not affirmative
+    # compliance evidence: alone it must never establish the Premium Per User charge. A row with NO IsSuccess
+    # property is a different thing -- it is the documented shape of a view row (Learn, Admin - Get Activity Events:
+    # every ViewReport and ViewDashboard sample omits it) -- and keeps confirming. Each case below runs the real
+    # reducer, every scenario, Build-UserRow and Build-RemediationPlan, and reads the cost, the confidence, the
+    # wording and the package.
+    #   MUTANT u1: the reducer confirms every counted row            -> the null / blank / malformed cases book 102.00.
+    #   MUTANT u2: the facts helper raises PPU on IsPpu alone        -> the same cases book 102.00.
+    #   MUTANT u3: the reducer reads an absent property as uncertain -> the missing-property case books nothing.
+    Context 'IsSuccess: activity evidence is not affirmative Premium Per User evidence' {
+        BeforeAll {
+            $script:f34Unsure = 'The log does not state whether these events succeeded, so a Premium Per User requirement is not confirmed.'
+            $script:f34UnsurePart = 'The log does not state whether the events in Premium Per User content succeeded, so that content is not costed here.'
+            $script:f34ConfirmFirst = 'Consider confirming that this account opened that content before assigning a license.'
+            $script:f34NoCostYet = 'No compliance cost is booked until that is confirmed.'
+            $script:f34PpuMap = @{ $script:f34Ws = (New-F34Ws Ppu) }
+            $script:f34MixedMap = @{ $script:f34Ws = (New-F34Ws Ppu -Name 'Contoso PPU'); $script:f34Ws2 = (New-F34Ws Shared -Name 'Contoso Finance') }
+        }
+
+        It 'explicit success (<Name>) on the Premium Per User workspace books the add-on at High confidence, in its package' -ForEach @(
+            @{ Name = 'boolean true'; Value = $true }
+            @{ Name = 'the string True'; Value = 'True' }
+            @{ Name = 'the number 1'; Value = 1 }
+        ) {
+            $r = Invoke-F34 -Skus @('SPE_E5') -Off $script:f34E5Off -Rows @((New-F34Row -IsSuccess $Value)) -Workspaces $script:f34PpuMap
+            $r.Card.Count | Should -Be 1
+            [decimal]$r.Card[0].ComplianceCost | Should -Be $script:f34AddonAnnual
+            $r.RowCost | Should -Be $script:f34AddonAnnual
+            $r.Card[0].Confidence | Should -Be 'High'
+            $r.Card[0].Text | Should -Not -Match 'does not state'
+            "$($r.Row.'Remediation Ineligible Tags')" | Should -BeNullOrEmpty
+            ($r.Actions -join '|') | Should -BeExactly $script:f34Action
+            [int]$r.Seat.Tenant.PbiActivityProfile[$script:pbUpn].UncertainEventCount | Should -Be 0
+        }
+
+        It 'explicit failure (<Name>) is dropped as before: no activity, no card, no cost' -ForEach @(
+            @{ Name = 'boolean false'; Value = $false }
+            @{ Name = 'the string false'; Value = 'false' }
+        ) {
+            $r = Invoke-F34 -Skus @('SPE_E5') -Off $script:f34E5Off -Rows @((New-F34Row -IsSuccess $Value)) -Workspaces $script:f34PpuMap
+            $r.Card.Count | Should -Be 0
+            $r.RowCost | Should -Be 0
+            $entry = $r.Seat.Tenant.PbiActivityProfile[$script:pbUpn]
+            [int]$entry.FailedEventCount | Should -Be 1
+            [int]$entry.EventCount | Should -Be 0
+            [int]$entry.UncertainEventCount | Should -Be 0 -Because 'a failed row is failed, not uncertain'
+        }
+
+        It 'a MISSING IsSuccess property keeps confirming: the documented view row books the add-on' {
+            $row = New-F34Row
+            $row.PSObject.Properties['IsSuccess'] | Should -BeNullOrEmpty -Because 'non-vacuity: the row carries no such property'
+            $r = Invoke-F34 -Skus @('SPE_E5') -Off $script:f34E5Off -Rows @($row) -Workspaces $script:f34PpuMap
+            [decimal]$r.Card[0].ComplianceCost | Should -Be $script:f34AddonAnnual
+            $r.Card[0].Confidence | Should -Be 'High'
+            $r.Card[0].Text | Should -Not -Match 'does not state'
+            ($r.Actions -join '|') | Should -BeExactly $script:f34Action
+            @($r.Seat.Tenant.PbiActivityProfile[$script:pbUpn].ConfirmedWorkspaceIds) | Should -Contain $script:f34Ws
+        }
+
+        It 'a present but unreadable IsSuccess (<Name>) is still activity and never the Premium Per User charge: <Suite>' -ForEach @(
+            @{ Name = 'null'; Value = $null; Suite = 'SPE_E5' }
+            @{ Name = 'an empty string'; Value = ''; Suite = 'SPE_E5' }
+            @{ Name = 'whitespace'; Value = '   '; Suite = 'SPE_E5' }
+            @{ Name = 'the ResultStatus word Succeeded'; Value = 'Succeeded'; Suite = 'SPE_E5' }
+            @{ Name = 'the number 2'; Value = 2; Suite = 'SPE_E5' }
+            @{ Name = 'an object'; Value = @{ Status = 'ok' }; Suite = 'SPE_E5' }
+            @{ Name = 'null'; Value = $null; Suite = 'SPE_E3' }
+            @{ Name = 'an empty string'; Value = ''; Suite = 'SPE_E3' }
+            @{ Name = 'the word yes'; Value = 'yes'; Suite = 'SPE_E3' }
+        ) {
+            $off = if ($Suite -eq 'SPE_E5') { $script:f34E5Off } else { @{} }
+            $row = New-F34Row -IsSuccess $Value
+            $row.PSObject.Properties['IsSuccess'] | Should -Not -BeNullOrEmpty -Because 'non-vacuity: the property is present on the row'
+            $r = Invoke-F34 -Skus @($Suite) -Off $off -Rows @($row, (New-F34Row -IsSuccess $Value)) -Workspaces $script:f34PpuMap
+            # General activity counting is preserved.
+            $entry = $r.Seat.Tenant.PbiActivityProfile[$script:pbUpn]
+            [int]$entry.EventCount | Should -Be 2
+            [int]$entry.ViewerEventCount | Should -Be 2
+            [int]$entry.FailedEventCount | Should -Be 0
+            [int]$entry.UncertainEventCount | Should -Be 2
+            @($entry.ViewerWorkspaceIds) | Should -Contain $script:f34Ws
+            @($entry.ConfirmedWorkspaceIds).Count | Should -Be 0
+            # The card stays, as a review that books nothing and prices nothing.
+            $r.Card.Count | Should -Be 1
+            [decimal]$r.Card[0].ComplianceCost | Should -Be 0
+            [decimal]$r.Card[0].Savings | Should -Be 0
+            $r.RowCost | Should -Be 0
+            $r.Card[0].Confidence | Should -Be 'Review'
+            $text = $r.Card[0].Text
+            $text | Should -Match ([regex]::Escape('This account recorded 2 Power BI events in the last 27 days.'))
+            $text | Should -Match ([regex]::Escape($script:f34Unsure))
+            $text | Should -Match ([regex]::Escape($script:f34ConfirmFirst))
+            $text.Trim() | Should -Match ([regex]::Escape($script:f34NoCostYet) + '$')
+            $text | Should -Not -Match 'Estimated compliance cost'
+            $text | Should -Not -Match 'add-on'
+            $text | Should -Not -Match 'Consider assigning'
+            $text | Should -Not -Match 'Consider turning that service plan back on'
+            $text | Should -Not -Match 'price list'
+            # CARD ALONE: a review with no stated cost and no saving is in no package and is not Unplanned.
+            $r.Card[0].Metadata['RemediationIneligible'] | Should -BeTrue
+            "$($r.Row.'Remediation Ineligible Tags')" | Should -Match 'PBI_UNLICENSED_CONSUMER'
+            $r.Actions | Should -Not -Contain $script:f34Action
+            $r.Compliance.Count | Should -Be 0
+            @($r.Plan.Unplanned | Where-Object { "$($_.Tags)" -match 'PBI_UNLICENSED_CONSUMER' -or "$($_.Tag)" -eq 'PBI_UNLICENSED_CONSUMER' }).Count | Should -Be 0
+            [decimal]$r.Plan.Totals.ComplianceCostEUR | Should -Be 0
+        }
+
+        It 'mixed: CONFIRMED ordinary content beside UNCERTAIN Premium Per User content prices the ordinary remedy only (<Suite>, <Name>)' -ForEach @(
+            @{ Suite = 'SPE_E5'; Name = 'null'; Value = $null; Owed = 0.00; Remedy = 'Consider turning that service plan back on for this account, or removing its access to that content.' }
+            @{ Suite = 'SPE_E5'; Name = 'malformed'; Value = 'n/a'; Owed = 0.00; Remedy = 'Consider turning that service plan back on for this account, or removing its access to that content.' }
+            @{ Suite = 'SPE_E3'; Name = 'blank'; Value = ''; Owed = 145.20; Remedy = 'Consider assigning a Power BI Pro license to this account.' }
+        ) {
+            $off = if ($Suite -eq 'SPE_E5') { $script:f34E5Off } else { @{} }
+            $rows = @((New-F34Row -WorkspaceId $script:f34Ws2 -IsSuccess $true), (New-F34Row -WorkspaceId $script:f34Ws -IsSuccess $Value))
+            $r = Invoke-F34 -Skus @($Suite) -Off $off -Rows $rows -Workspaces $script:f34MixedMap
+            $r.Card.Count | Should -Be 1
+            [decimal]$r.Card[0].ComplianceCost | Should -Be ([decimal]$Owed)
+            $r.RowCost | Should -Be ([decimal]$Owed)
+            $r.Card[0].Confidence | Should -Be 'High' -Because 'the confidence rule is finding 48 and is not moved here'
+            $text = $r.Card[0].Text
+            $text | Should -Match ([regex]::Escape('That includes 2 workspaces on shared capacity'))
+            $text | Should -Match ([regex]::Escape('Viewing that content requires a Power BI Pro or Premium Per User license, and this account holds none.'))
+            $text | Should -Match ([regex]::Escape($script:f34UnsurePart))
+            $text | Should -Match ([regex]::Escape($Remedy))
+            $text | Should -Not -Match 'add-on'
+            $text | Should -Not -Match ([regex]::Escape($script:f34ConfirmFirst))
+            if ([decimal]$Owed -gt 0) { $text.Trim() | Should -Match ([regex]::Escape((Get-F34Money ([decimal]$Owed))) + '$') }
+            else { $text | Should -Not -Match 'Estimated compliance cost' }
+            # The verified ordinary remedy -- the free plan reactivation included -- keeps its package.
+            $r.Card[0].Metadata['RemediationIneligible'] | Should -Not -BeTrue
+            "$($r.Row.'Remediation Ineligible Tags')" | Should -BeNullOrEmpty
+            ($r.Actions -join '|') | Should -BeExactly $script:f34Action
+            [decimal]$r.Compliance[0].ComplianceCostEUR | Should -Be ([decimal]$Owed)
+            # CONTROL: the same rows with the Premium Per User view CONFIRMED price the Premium Per User remedy.
+            $ok = Invoke-F34 -Skus @($Suite) -Off $off -Workspaces $script:f34MixedMap -Rows @((New-F34Row -WorkspaceId $script:f34Ws2 -IsSuccess $true), (New-F34Row -WorkspaceId $script:f34Ws -IsSuccess $true))
+            [decimal]$ok.Card[0].ComplianceCost | Should -BeGreaterThan ([decimal]$Owed)
+            $ok.Card[0].Text | Should -Match 'add-on'
+        }
+
+        It 'independent CONFIRMED Premium Per User activity beside uncertain events still books the Premium Per User remedy (<Name>)' -ForEach @(
+            @{ Name = 'uncertain rows in the same workspace'; Other = 'same' }
+            @{ Name = 'uncertain rows in a second Premium Per User workspace'; Other = 'ppu2' }
+            @{ Name = 'uncertain rows in an ordinary workspace'; Other = 'shared' }
+        ) {
+            $otherWs = if ($Other -eq 'same') { $script:f34Ws } else { $script:f34Ws2 }
+            $map = @{ $script:f34Ws = (New-F34Ws Ppu -Name 'Contoso PPU') }
+            if ($Other -eq 'ppu2') { $map[$script:f34Ws2] = (New-F34Ws Ppu -Name 'Contoso PPU Two') }
+            if ($Other -eq 'shared') { $map[$script:f34Ws2] = (New-F34Ws Shared -Name 'Contoso Finance') }
+            $rows = @((New-F34Row -WorkspaceId $otherWs -IsSuccess $null), (New-F34Row -WorkspaceId $script:f34Ws), (New-F34Row -WorkspaceId $otherWs -IsSuccess 'unknown'))
+            foreach ($case in @(@{ Suite = 'SPE_E5'; Off = $script:f34E5Off; Owed = $script:f34AddonAnnual }, @{ Suite = 'SPE_E3'; Off = @{}; Owed = ($script:f34ProAnnual + $script:f34AddonAnnual) })) {
+                $r = Invoke-F34 -Skus @($case.Suite) -Off $case.Off -Rows $rows -Workspaces $map
+                $entry = $r.Seat.Tenant.PbiActivityProfile[$script:pbUpn]
+                [int]$entry.EventCount | Should -Be 3
+                [int]$entry.UncertainEventCount | Should -Be 2
+                $r.Card.Count | Should -Be 1
+                [decimal]$r.Card[0].ComplianceCost | Should -Be ([decimal]$case.Owed) -Because "$($case.Suite): one confirmed event in the Premium Per User workspace is affirmative evidence"
+                $r.RowCost | Should -Be ([decimal]$case.Owed)
+                $r.Card[0].Confidence | Should -Be 'High'
+                $r.Card[0].Text | Should -Not -Match 'does not state'
+                $r.Card[0].Text.Trim() | Should -Match ([regex]::Escape((Get-F34Money ([decimal]$case.Owed))) + '$')
+                "$($r.Row.'Remediation Ineligible Tags')" | Should -BeNullOrEmpty
+                ($r.Actions -join '|') | Should -BeExactly $script:f34Action
+            }
+        }
+
+        It 'an unlicensed account and a seat claimed for removal are reviews too when the only content is unconfirmed Premium Per User' {
+            $def = @($script:pbScenarios | Where-Object { $_.Tag -eq 'PBI_UNLICENSED_CONSUMER' })[0]
+            $log = New-F34Log -Rows @((New-F34Row -IsSuccess $null)) -Workspaces $script:f34PpuMap
+            $seat = Invoke-PbSeat -Skus @() -TenantOver $log.Tenant -Props (@{ IsLicensed = $false } + $log.Props)
+            $card = @(Get-PbTag $seat 'PBI_UNLICENSED_CONSUMER')
+            $card.Count | Should -Be 1
+            [decimal]$card[0].ComplianceCost | Should -Be 0
+            $card[0].Confidence | Should -Be 'Review'
+            $card[0].Text | Should -Match ([regex]::Escape($script:f34Unsure))
+            $card[0].Text | Should -Match ([regex]::Escape('This account holds no license at all, so no compliance cost is booked here.'))
+            $card[0].Metadata['RemediationIneligible'] | Should -BeTrue -Because 'the consumption that would justify removing access is itself unconfirmed'
+            $e5 = Invoke-PbSeat -Skus @('SPE_E5') -Off $script:f34E5Off -TenantOver $log.Tenant -Props $log.Props
+            $claim = [Recommendation]::new(); $claim.Tag = 'DORMANT'; $claim.Tier = 1; $claim.Savings = [decimal]$e5.Ctx.AnnualCost
+            $prior = [System.Collections.Generic.Dictionary[string, System.Collections.Generic.List[Recommendation]]]::new([StringComparer]::OrdinalIgnoreCase)
+            $prior['DORMANT'] = [System.Collections.Generic.List[Recommendation]]::new(); $prior['DORMANT'].Add($claim)
+            $claimed = @(& $def.Evaluate $e5.Ctx $prior $e5.Tenant | Where-Object { $null -ne $_ })
+            $claimed.Count | Should -Be 1
+            [decimal]$claimed[0].ComplianceCost | Should -Be 0
+            $claimed[0].Text | Should -Match ([regex]::Escape($script:f34Unsure))
+            $claimed[0].Metadata['RemediationIneligible'] | Should -BeTrue
+        }
+
+        It 'a licence change inside the window keeps its own rule sentence and still states the evidence gap' {
+            $log = New-F34Log -Rows @((New-F34Row -IsSuccess '')) -Workspaces $script:f34PpuMap
+            $seat = Invoke-PbSeat -Skus @('SPE_E5') -Off $script:f34E5Off -TenantOver $log.Tenant -Props (@{ LastLicenseChange = [datetime]::UtcNow.AddDays(-2).ToString('yyyy-MM-dd') } + $log.Props)
+            $card = @(Get-PbTag $seat 'PBI_UNLICENSED_CONSUMER')
+            $card.Count | Should -Be 1
+            $card[0].Text | Should -Match ([regex]::Escape('This account currently holds no Power BI Pro or Premium Per User license, and its licenses changed during the period.'))
+            $card[0].Text | Should -Match ([regex]::Escape($script:f34Unsure))
+            [decimal]$card[0].ComplianceCost | Should -Be 0
+        }
+    }
 }

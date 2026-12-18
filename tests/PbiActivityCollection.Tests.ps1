@@ -545,14 +545,15 @@ Describe 'ConvertTo-PbiUserProfile' {
             $e.ViewerOpsWithoutDataset | Should -Be 0
         }
 
-        It 'Starts every profile with exactly the sixteen documented keys (14 until PR C -> 16)' {
+        It 'Starts every profile with exactly the eighteen documented keys (14 until PR C -> 16, finding 34 -> 18)' {
             # An exact sorted-key pin: no exact-count pin existed before PR C, so a dropped or
             # renamed key could only be caught by whichever consumer happened to read it.
             $e = (ConvertTo-PbiUserProfile -Rows @([pscustomobject]@{ UserId = 'k@t.com'; Activity = 'ViewReport' }))['k@t.com']
             $expected = [string[]]@('Role', 'AuthorOps', 'ViewerOps', 'OtherOps', 'ViewedWorkspaceIds', 'ViewerWorkspaceIds',
                                     'AuthorWorkspaceIds', 'AllWorkspaceIds', 'ConsumptionMethods', 'EventCount', 'ViewerEventCount',
-                                    'AuthorEventCount', 'FailedEventCount', 'LastActivityUtc', 'ViewedDatasetIds', 'ViewerOpsWithoutDataset')
-            $expected.Count | Should -Be 16
+                                    'AuthorEventCount', 'FailedEventCount', 'LastActivityUtc', 'ViewedDatasetIds', 'ViewerOpsWithoutDataset',
+                                    'ConfirmedWorkspaceIds', 'UncertainEventCount')
+            $expected.Count | Should -Be 18
             [Array]::Sort($expected, [StringComparer]::Ordinal)
             $actual = [string[]]@($e.Keys)
             [Array]::Sort($actual, [StringComparer]::Ordinal)
@@ -2412,7 +2413,11 @@ Describe 'Get-PbiSharedConsumptionFacts' {
                 [string[]]$AuthorIds = @(),
                 [string[]]$OtherIds = @(),
                 [int]$ViewerEvents = 0,
-                [int]$AuthorEvents = 0
+                [int]$AuthorEvents = 0,
+                # Finding 34: the workspaces carrying a CONFIRMED consumption event. Omitted,
+                # every viewed and authored id is confirmed, which is what the reducer writes
+                # for a log of ordinary rows. Pass a list (or an empty one) to say otherwise.
+                [string[]]$ConfirmedIds
             )
             # Three explicit constructors, never a shared scriptblock: a scriptblock defined
             # in a Pester BeforeAll and invoked inside a script: function resolves variables
@@ -2424,7 +2429,11 @@ Describe 'Get-PbiSharedConsumptionFacts' {
             foreach ($i in $Ids)       { [void]$viewed.Add($i);   [void]$all.Add("$i".Trim()) }
             foreach ($i in $AuthorIds) { [void]$authored.Add($i); [void]$all.Add("$i".Trim()) }
             foreach ($i in $OtherIds)  { [void]$all.Add("$i".Trim()) }
+            $confirmedSet = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+            if ($PSBoundParameters.ContainsKey('ConfirmedIds')) { foreach ($i in $ConfirmedIds) { [void]$confirmedSet.Add($i) } }
+            else { foreach ($i in @($Ids) + @($AuthorIds)) { if ($null -ne $i) { [void]$confirmedSet.Add($i) } } }
             return @{
+                ConfirmedWorkspaceIds = $confirmedSet
                 ViewedWorkspaceIds = $viewed
                 ViewerWorkspaceIds = $viewed
                 AuthorWorkspaceIds = $authored
@@ -2598,10 +2607,11 @@ Describe 'Get-PbiSharedConsumptionFacts' {
         $authorOnly.HasViewerConsumption | Should -BeFalse -Because 'the viewed workspace is on qualifying capacity, which a free licence may consume'
     }
 
-    It 'Always returns all ten contract keys, on every early-exit path too' {
+    It 'Always returns all eleven contract keys, on every early-exit path too' {
         $expected = @('AuthorOnFreeCapacityCount', 'ConsumptionEventCount', 'FreeCapacityWorkspaceCount',
                       'HasAuthorConsumption', 'HasPpuConsumption', 'HasViewerConsumption',
-                      'PersonalWorkspaceCount', 'SharedWorkspaceCount', 'SharedWorkspaceNames', 'UnmappedWorkspaceCount')
+                      'PersonalWorkspaceCount', 'SharedWorkspaceCount', 'SharedWorkspaceNames', 'UnconfirmedPpuWorkspaceCount',
+                      'UnmappedWorkspaceCount')
         foreach ($f in @(
                 (Get-PbiSharedConsumptionFacts -UserProfile $null -WorkspaceMap $script:PbiFactsMap),
                 (Get-PbiSharedConsumptionFacts -UserProfile @{} -WorkspaceMap $script:PbiFactsMap),
@@ -2941,5 +2951,111 @@ Describe 'Audit finding 34 -- only a successful event in a resolved Premium Per 
         [decimal]$r.Card[0].ComplianceCost | Should -Be 0
         # CONTROL: a view there is consumption.
         [decimal](Invoke-F34Chain -Map $map -Rows @((New-F34Row 'ws-ppu'), (New-F34Row 'ws-shared'))).Card[0].ComplianceCost | Should -Be $script:f34Addon
+    }
+
+    # Owner decision on PR #475 (2026-12-18): activity evidence and affirmative compliance evidence are separate
+    # reads of the same row. Learn's Admin - Get Activity Events reference omits IsSuccess from every ViewReport and
+    # ViewDashboard sample and carries it as a boolean where it appears, so ABSENT is the documented clean shape and
+    # PRESENT-BUT-UNREADABLE is not.
+    Context 'IsSuccess: the reducer counts the row, and confirms only what the log gives no reason to doubt' {
+        BeforeAll {
+            $script:f34UMap = @{ 'ws-ppu' = (New-F34Ws 'Sales PPU' -Ppu); 'ws-shared' = (New-F34Ws 'Finance') }
+        }
+
+        It 'the status states: <Name> -> counted <Counted>, confirmed <Confirmed>, uncertain <Uncertain>, failed <Failed>' -ForEach @(
+            @{ Name = 'property absent';    Absent = $true;  Value = $null;      Counted = 1; Confirmed = $true;  Uncertain = 0; Failed = 0 }
+            @{ Name = 'boolean true';       Absent = $false; Value = $true;      Counted = 1; Confirmed = $true;  Uncertain = 0; Failed = 0 }
+            @{ Name = 'string true';        Absent = $false; Value = 'true';     Counted = 1; Confirmed = $true;  Uncertain = 0; Failed = 0 }
+            @{ Name = 'string TRUE padded'; Absent = $false; Value = ' TRUE ';   Counted = 1; Confirmed = $true;  Uncertain = 0; Failed = 0 }
+            @{ Name = 'number 1';           Absent = $false; Value = 1;          Counted = 1; Confirmed = $true;  Uncertain = 0; Failed = 0 }
+            @{ Name = 'string 1';           Absent = $false; Value = '1';        Counted = 1; Confirmed = $true;  Uncertain = 0; Failed = 0 }
+            @{ Name = 'boolean false';      Absent = $false; Value = $false;     Counted = 0; Confirmed = $false; Uncertain = 0; Failed = 1 }
+            @{ Name = 'string False';       Absent = $false; Value = 'False';    Counted = 0; Confirmed = $false; Uncertain = 0; Failed = 1 }
+            @{ Name = 'number 0';           Absent = $false; Value = 0;          Counted = 0; Confirmed = $false; Uncertain = 0; Failed = 1 }
+            @{ Name = 'null';               Absent = $false; Value = $null;      Counted = 1; Confirmed = $false; Uncertain = 1; Failed = 0 }
+            @{ Name = 'empty string';       Absent = $false; Value = '';         Counted = 1; Confirmed = $false; Uncertain = 1; Failed = 0 }
+            @{ Name = 'whitespace';         Absent = $false; Value = '  ';       Counted = 1; Confirmed = $false; Uncertain = 1; Failed = 0 }
+            @{ Name = 'word Succeeded';     Absent = $false; Value = 'Succeeded'; Counted = 1; Confirmed = $false; Uncertain = 1; Failed = 0 }
+            @{ Name = 'word Failed';        Absent = $false; Value = 'Failed';   Counted = 1; Confirmed = $false; Uncertain = 1; Failed = 0 }
+            @{ Name = 'number 2';           Absent = $false; Value = 2;          Counted = 1; Confirmed = $false; Uncertain = 1; Failed = 0 }
+            @{ Name = 'number -1';          Absent = $false; Value = -1;         Counted = 1; Confirmed = $false; Uncertain = 1; Failed = 0 }
+        ) {
+            $row = if ($Absent) { New-F34Row 'ws-ppu' } else { New-F34Row 'ws-ppu' -IsSuccess $Value }
+            ($null -eq $row.PSObject.Properties['IsSuccess']) | Should -Be $Absent -Because 'non-vacuity: absent and present-null are different rows'
+            $e = (ConvertTo-PbiUserProfile -Rows @($row))[$script:f34Upn]
+            [int]$e.EventCount | Should -Be $Counted
+            [int]$e.ViewerEventCount | Should -Be $Counted
+            [int]$e.FailedEventCount | Should -Be $Failed
+            [int]$e.UncertainEventCount | Should -Be $Uncertain
+            (@($e.ViewerWorkspaceIds) -contains 'ws-ppu') | Should -Be ($Counted -eq 1) -Because 'a counted view names its workspace whatever its status'
+            (@($e.ConfirmedWorkspaceIds) -contains 'ws-ppu') | Should -Be $Confirmed
+            $f = Get-PbiSharedConsumptionFacts -UserProfile $e -WorkspaceMap $script:f34UMap
+            $f.HasPpuConsumption | Should -Be $Confirmed
+            [int]$f.SharedWorkspaceCount | Should -Be $Counted -Because 'the shared count follows the counting rule, not the confirmation'
+            [int]$f.UnconfirmedPpuWorkspaceCount | Should -Be $Uncertain
+        }
+
+        It 'an uncertain row changes nothing the reducer reported before: same counts, sets, role and last activity as a clean row' {
+            $clean = (ConvertTo-PbiUserProfile -Rows @((New-F34Row 'ws-ppu'), (New-F34Row 'ws-shared' -Activity 'EditReport')))[$script:f34Upn]
+            $unsure = (ConvertTo-PbiUserProfile -Rows @((New-F34Row 'ws-ppu' -IsSuccess $null), (New-F34Row 'ws-shared' -Activity 'EditReport' -IsSuccess 'n/a')))[$script:f34Upn]
+            foreach ($k in @('Role', 'EventCount', 'ViewerEventCount', 'AuthorEventCount', 'FailedEventCount', 'LastActivityUtc', 'ViewerOpsWithoutDataset')) {
+                "$($unsure[$k])" | Should -BeExactly "$($clean[$k])" -Because $k
+            }
+            foreach ($k in @('ViewerWorkspaceIds', 'AuthorWorkspaceIds', 'AllWorkspaceIds', 'ViewerOps', 'AuthorOps', 'OtherOps')) {
+                ((@($unsure[$k]) | Sort-Object) -join ',') | Should -BeExactly ((@($clean[$k]) | Sort-Object) -join ',') -Because $k
+            }
+            @($clean.ConfirmedWorkspaceIds).Count | Should -Be 2
+            @($unsure.ConfirmedWorkspaceIds).Count | Should -Be 0
+            [int]$unsure.UncertainEventCount | Should -Be 2
+        }
+
+        It 'one confirmed consumption row confirms its workspace beside any number of uncertain ones; an administration row confirms nothing' {
+            $e = (ConvertTo-PbiUserProfile -Rows @(
+                    (New-F34Row 'ws-ppu' -IsSuccess $null), (New-F34Row 'WS-PPU' -Activity 'EditReport' -IsSuccess $true), (New-F34Row 'ws-ppu' -IsSuccess ''),
+                    (New-F34Row 'ws-shared' -Activity 'UpdateWorkspaceAccess' -IsSuccess $true), (New-F34Row 'ws-shared' -IsSuccess 'maybe')))[$script:f34Upn]
+            (@($e.ConfirmedWorkspaceIds) -join ',') | Should -Match '^ws-ppu$' -Because 'case-insensitive, and the clean administration row in ws-shared is not consumption'
+            [int]$e.UncertainEventCount | Should -Be 3
+            $f = Get-PbiSharedConsumptionFacts -UserProfile $e -WorkspaceMap $script:f34UMap
+            $f.HasPpuConsumption | Should -BeTrue
+            [int]$f.UnconfirmedPpuWorkspaceCount | Should -Be 0
+        }
+
+        It 'the facts helper is a POSITIVE test: a profile with no, a null or an empty confirmed set raises no Premium Per User requirement' {
+            $ids = [System.Collections.Generic.HashSet[string]]::new([string[]]@('ws-ppu', 'ws-shared'), [StringComparer]::OrdinalIgnoreCase)
+            foreach ($shape in @(
+                    @{ ViewerWorkspaceIds = $ids; ViewerEventCount = 2 },
+                    @{ ViewerWorkspaceIds = $ids; ViewerEventCount = 2; ConfirmedWorkspaceIds = $null },
+                    @{ ViewerWorkspaceIds = $ids; ViewerEventCount = 2; ConfirmedWorkspaceIds = @() },
+                    @{ ViewerWorkspaceIds = $ids; ViewerEventCount = 2; ConfirmedWorkspaceIds = @('ws-shared', ' ') })) {
+                $f = Get-PbiSharedConsumptionFacts -UserProfile $shape -WorkspaceMap $script:f34UMap
+                $f.HasPpuConsumption | Should -BeFalse
+                [int]$f.UnconfirmedPpuWorkspaceCount | Should -Be 1
+                [int]$f.SharedWorkspaceCount | Should -Be 2
+            }
+            # CONTROL: the id in the set, padded and in another casing, confirms.
+            $ok = Get-PbiSharedConsumptionFacts -UserProfile @{ ViewerWorkspaceIds = $ids; ViewerEventCount = 2; ConfirmedWorkspaceIds = @(' WS-PPU ') } -WorkspaceMap $script:f34UMap
+            $ok.HasPpuConsumption | Should -BeTrue
+            [int]$ok.UnconfirmedPpuWorkspaceCount | Should -Be 0
+            # An unresolved or free-viewable workspace is never counted as unconfirmed Premium Per User: it is not counted at all.
+            $gap = Get-PbiSharedConsumptionFacts -UserProfile @{ ViewerWorkspaceIds = @('ws-x') } -WorkspaceMap @{ 'ws-x' = (New-F34Ws 'Dedicated' -Ppu -Unresolved) }
+            [int]$gap.UnconfirmedPpuWorkspaceCount | Should -Be 0
+        }
+
+        It 'through 177: only-uncertain Premium Per User content books nothing as a review; beside confirmed ordinary content the suite toggle stands' {
+            $only = Invoke-F34Chain -Map $script:f34UMap -Rows @((New-F34Row 'ws-ppu' -IsSuccess $null))
+            $only.Card.Count | Should -Be 1
+            [decimal]$only.Card[0].ComplianceCost | Should -Be 0
+            $only.Card[0].Confidence | Should -Be 'Review'
+            $only.Card[0].Metadata['RemediationIneligible'] | Should -BeTrue
+            $only.Card[0].Text | Should -Match 'The log does not state whether these events succeeded, so a Premium Per User requirement is not confirmed\.'
+            $mixed = Invoke-F34Chain -Map $script:f34UMap -Rows @((New-F34Row 'ws-ppu' -IsSuccess ''), (New-F34Row 'ws-shared' -IsSuccess $true))
+            [decimal]$mixed.Card[0].ComplianceCost | Should -Be 0
+            $mixed.Card[0].Confidence | Should -Be 'High'
+            $mixed.Card[0].Metadata['RemediationIneligible'] | Should -Not -BeTrue
+            $mixed.Card[0].Text | Should -Match 'Consider turning that service plan back on for this account, or removing its access to that content\.'
+            $mixed.Card[0].Text | Should -Match 'so that content is not costed here\.'
+            # CONTROL: the Premium Per User row confirmed, the add-on is owed.
+            [decimal](Invoke-F34Chain -Map $script:f34UMap -Rows @((New-F34Row 'ws-ppu' -IsSuccess $true), (New-F34Row 'ws-shared' -IsSuccess $true))).Card[0].ComplianceCost | Should -Be $script:f34Addon
+        }
     }
 }

@@ -195,6 +195,23 @@
         # understates the cost. It wins over every other shape when both are present,
         # because PPU covers plain shared consumption too.
         $hasPpu177 = $facts177.HasPpuConsumption -eq $true
+        # A Premium Per User workspace reached ONLY through events whose IsSuccess is present
+        # but unreadable (null, blank or not a status). The collector still counts those as
+        # activity, so the workspace is in the shared count and is named, but it does not
+        # raise $hasPpu177: an unreadable status must never by itself stand up the Premium
+        # Per User charge. Two shapes follow, and both matter only while no PPU event is
+        # confirmed -- a confirmed one decides the remedy whatever else the log holds.
+        #   only  every counted workspace is such a PPU workspace. No remedy is established:
+        #         Pro does not open PPU content and the PPU requirement is unconfirmed.
+        #   part  ordinary shared content is counted beside it. The ordinary remedy stands on
+        #         its own evidence and the card says the PPU content is left out of the cost.
+        # Read positively, so a facts shape without the key reads as nothing unconfirmed.
+        $ppuUnconfirmed177 = 0
+        if ($facts177.ContainsKey('UnconfirmedPpuWorkspaceCount') -and $null -ne $facts177['UnconfirmedPpuWorkspaceCount']) {
+            $ppuUnconfirmed177 = [int]$facts177['UnconfirmedPpuWorkspaceCount']
+        }
+        $ppuUnconfirmedOnly177 = (-not $hasPpu177) -and ($ppuUnconfirmed177 -gt 0) -and ($ppuUnconfirmed177 -ge $sharedCount177)
+        $ppuUnconfirmedPart177 = (-not $hasPpu177) -and ($ppuUnconfirmed177 -gt 0) -and (-not $ppuUnconfirmedOnly177)
         # Author on qualifying capacity ONLY: every counted workspace was admitted by the
         # author rule alone, so the content already sits on F64+/Premium capacity and a move
         # there is not an option to offer. Compared against the shared count so a MIXED
@@ -272,6 +289,7 @@
         #   ProAddon     buy Power BI Pro + the PPU add-on             PPU content, no base
         #   EnableAddon  switch the plan back on + buy the PPU add-on  PPU content, base owned
         #   None         PPU content and no remedy the catalogue can price
+        #   Confirm      the only counted content is PPU and no event there is confirmed
         # $hasPpu177 is the HIGHEST CONFIRMED requirement: the collector raises it only for a
         # successful view or authoring event in a workspace the inventory resolved as Premium
         # Per User, so a failed attempt or an unanswered workspace never selects a PPU remedy.
@@ -284,7 +302,13 @@
         $remedy177 = 'Pro'
         $remedyAnnual177 = $proAnnual177
         $priced177 = $proMonthly177 -gt 0
-        if ($hasPpu177) {
+        if ($ppuUnconfirmedOnly177) {
+            # Nothing to price: the requirement itself is not established. Never the Pro
+            # figure (Pro does not open Premium Per User content) and never the suite toggle.
+            $remedy177 = 'Confirm'
+            $remedyAnnual177 = 0
+            $priced177 = $false
+        } elseif ($hasPpu177) {
             $fullOk177 = $ppuAnnual177 -gt 0
             $stepRemedy177 = 'ProAddon'
             $stepOk177 = ($proAnnual177 -gt 0) -and ($addonAnnual177 -gt 0)
@@ -320,11 +344,12 @@
         $targetSku177 = switch ($remedy177) {
             'Ppu'         { 'PBI_PREMIUM_PER_USER' }
             'None'        { 'PBI_PREMIUM_PER_USER' }
+            'Confirm'     { 'PBI_PREMIUM_PER_USER' }
             'ProAddon'    { 'PBI_PREMIUM_PER_USER_ADDON' }
             'EnableAddon' { 'PBI_PREMIUM_PER_USER_ADDON' }
             default       { 'POWER_BI_PRO' }
         }
-        $targetName177 = if ($hasPpu177) { 'Premium Per User' } else { 'Power BI Pro' }
+        $targetName177 = if ($hasPpu177 -or $ppuUnconfirmedOnly177) { 'Premium Per User' } else { 'Power BI Pro' }
 
         # B1, from 110-ComplianceGaps by way of 227: buying a Power BI licence for an account
         # the customer never licensed at all is not a realistic remediation, so no figure is
@@ -374,7 +399,7 @@
         # sentence, which restated the licence requirement a second time.
         if ($licChanged177) {
             $parts177.Add("This account currently holds no Power BI Pro or Premium Per User license, and its licenses changed during the period.")
-        } elseif ($hasPpu177) {
+        } elseif ($hasPpu177 -or $ppuUnconfirmedOnly177) {
             $parts177.Add("Consuming content in a Premium Per User workspace requires a Premium Per User license, and this account holds none.")
         } elseif ($authorOnCapacityOnly177) {
             $parts177.Add("Publishing or editing content requires a Power BI Pro or Premium Per User license even on F64+ or Premium capacity, and this account holds none.")
@@ -382,6 +407,15 @@
             $parts177.Add("Working in that content requires a Power BI Pro or Premium Per User license on any capacity, and this account holds none.")
         } else {
             $parts177.Add("Viewing that content requires a Power BI Pro or Premium Per User license, and this account holds none.")
+        }
+
+        # The evidence gap, stated as a fact about the log and placed straight after the rule
+        # it qualifies. One sentence per shape; neither is reachable once a PPU event is
+        # confirmed.
+        if ($ppuUnconfirmedOnly177) {
+            $parts177.Add("The log does not state whether these events succeeded, so a Premium Per User requirement is not confirmed.")
+        } elseif ($ppuUnconfirmedPart177) {
+            $parts177.Add("The log does not state whether the events in Premium Per User content succeeded, so that content is not costed here.")
         }
 
         # The one place a suite's Yes was voided, stated as the fact it is: the bundle carries
@@ -409,6 +443,9 @@
                 $parts177.Add("Consider assigning a Power BI Pro license and the Premium Per User add-on to this account.")
                 if ($ppuAnnual177 -gt 0) { $parts177.Add("Together they cost less than a full Premium Per User license.") }
             }
+            'Confirm' {
+                $parts177.Add("Consider confirming that this account opened that content before assigning a license.")
+            }
             'None' {
                 if ($baseOwned177) {
                     $parts177.Add("Consider turning that service plan back on for this account and assigning the Premium Per User add-on, or removing its access to that content.")
@@ -430,7 +467,7 @@
         # decision altogether -- moving a PPU workspace onto capacity changes who may open it
         # and what it costs the tenant, and it is not this card's call. For an author whose
         # content is already on qualifying capacity there is nothing left to move.
-        if ($hasCapacity177 -and -not $hasPpu177 -and -not $authorOnCapacityOnly177) {
+        if ($hasCapacity177 -and -not $hasPpu177 -and -not $ppuUnconfirmedOnly177 -and -not $authorOnCapacityOnly177) {
             $parts177.Add("Alternatively, moving that content to the tenant's F64+ or Premium capacity lets view-only users work on Fabric (Free).")
         }
 
@@ -445,6 +482,10 @@
         elseif ($removalClaimed177) {
             $parts177.Add("This account is also flagged for license removal elsewhere in this assessment, so no compliance cost is booked here.")
             $parts177.Add("If the license is reclaimed, removing its access to that content is more realistic than buying $targetName177.")
+        }
+        elseif ($remedy177 -eq 'Confirm') {
+            # Ordered BEFORE the price guard: the price list is not why no figure appears.
+            $parts177.Add("No compliance cost is booked until that is confirmed.")
         }
         elseif ($remedy177 -eq 'Enable') {
             # Ordered BEFORE the price guard on purpose: when the licence is already owned
@@ -492,7 +533,10 @@
         # purchase and the EUR 0 plan toggle are verified remedies and keep their package; so
         # do the two shapes whose remedy is removing access (no licence at all, and a seat
         # already claimed for removal).
-        if ($costable177 -and -not $priced177 -and $remedy177 -ne 'Enable') { $rec.Metadata['RemediationIneligible'] = $true }
+        #
+        # 'Confirm' is a review in EVERY population, the unlicensed and removal-claimed ones
+        # included: the consumption that would justify removing access is itself unconfirmed.
+        if ($remedy177 -eq 'Confirm' -or ($costable177 -and -not $priced177 -and $remedy177 -ne 'Enable')) { $rec.Metadata['RemediationIneligible'] = $true }
         # No FlaggedSkus BY DESIGN (160:209 rule): this card books no savings, so it must
         # never be able to suppress another scenario's claim on a SKU.
         return $rec
