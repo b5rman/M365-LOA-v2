@@ -26,7 +26,8 @@ function Get-AssessmentCase {
     $focus = @(
         @{ MailboxSizeMB = 6500; CaPolicies = 'Policy A; Policy B; Policy C; Policy D; Policy E; Policy F'; MatchedScopedCaPolicy = $true }
         @{ LicenseErrors = 'POWER_BI_PRO: CountViolation' }
-        @{ HasOverlap = $true; OverlappingSkus = 'Microsoft 365 F3'; LicenseGroups = 'Example group' }
+        # Audit finding 33: 281 writes its card for a PROVEN removable direct assignment, so the focus seat carries the proven subset beside the descriptive overlap.
+        @{ HasOverlap = $true; OverlappingSkus = 'Microsoft 365 F3'; LicenseGroups = 'Example group'; RemovableDirectPartNums = [System.Collections.Generic.List[string]]@('SPE_F1'); RemovableDirectSkus = 'Microsoft 365 F3'; RemovableDirectGroupsBySku = @{ SPE_F1 = [string[]]@('Example group') } }
         @{ IsLicensed = $false; MailboxSizeMB = 0; MailboxType = ''; CaPolicies = 'Policy A; Policy B; Policy C'; MatchedScopedCaPolicy = $false }
         @{ IsLicensed = $false; LastSignIn = ''; DaysSinceSignIn = $null; MailboxSizeMB = 44; ODFileCount = 2; MailboxType = ''; MailboxLocation = 'Unknown' }
         @{ IsLicensed = $false; MailboxSizeMB = 44; IsLitigationHold = $true }
