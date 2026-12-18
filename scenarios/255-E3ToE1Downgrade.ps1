@@ -9,6 +9,9 @@
         if (-not $ctx.IsAccountEnabled) { return $null }
         if ($ctx.IsSharedMailbox -or $ctx.IsRoomOrEquipment) { return $null }
         if ($ctx.IsAdmin -and -not $ctx.IsLowPrivAdmin) { return $null }
+        # Audit finding 07: a high-privilege role whose holders are not all known could apply to this account (a low-privilege admin included), so
+        # nothing shows the account may take this change. An unread low-privilege role alone does not stop it.
+        if (Test-LoaAdminStatusUnresolved -Ctx $ctx -HighPrivilegeOnly) { return $null }
 
         # Only E3 suites (not E5)
         # BF-024: the 3-literal list missed every modern spelling -- no-Teams M365/O365 E3,
@@ -636,6 +639,10 @@
         # disclosure below read the same two scope facts. Pure ctx reads, unchanged in value.
         $inCaScope  = [bool]($ctx.CaPolicies -and $ctx.CaPolicies -ne '')
         $inMdoScope = [bool]$ctx.MdoCoverageNonBuiltIn
+        # Audit finding 07: a Conditional Access policy names a role whose holders are not all known, and this account is confirmed for no policy. Whether
+        # it needs the Entra ID P1 this change takes away is unknown, so the change is not proposed. A confirmed scope is netted as before, and a P1 that
+        # another license keeps makes the question moot.
+        if ((Test-LoaCaScopeUnresolved -Ctx $ctx) -and -not $inCaScope -and $srcBundlesEntraP1 -and -not $survivesCa255) { return $null }
         # When a co-held licence is what released a netting, SAY SO (260's BF-162 rule): the card
         # states the dependency and then quotes the full delta, which reads as a contradiction to
         # anyone who knows Office 365 E1 carries neither capability. Gated on the survivor being
@@ -708,6 +715,7 @@
             # ctx.CaPolicies for EVERY user, indistinguishable from genuinely-unscoped
             # (200-EntraP2Downgrade hedges on the same flag, same reason).
             $caLoaded255 = if ($tenant -and $tenant.ContainsKey('CaDataLoaded')) { [bool]$tenant.CaDataLoaded } else { $true }
+            if (Test-LoaCaScopeUnresolved -Ctx $ctx) { $caLoaded255 = $false }   # finding 07: an unknown scope is not "no policy scope"
             $negParts = [System.Collections.Generic.List[string]]::new()
             # Keyed on the SCOPE flags, never the netting flags -- "was this account in policy
             # scope" is a statement about the tenant's policies, not about what the suite

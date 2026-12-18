@@ -981,7 +981,10 @@
                 # bare Savings=0 on this Tier-1 rec would fall back to the full AnnualCost and
                 # re-book the entire stack (the D5 trap).
                 $cpcPrereqHeld050 = @($userCpcSkus050 | Where-Object { Test-CpcRequiresSuitePrereq -Sku $_ }).Count -gt 0
-                $e1Blocked = ($ctx.IsLitigationHold -or $hasArchive -or $mailboxOverE1Quota -or $cpcPrereqHeld050)
+                # Audit finding 07: a Conditional Access policy names a role whose holders are not all known, and this account is confirmed for no policy.
+                # Whether it needs the Entra ID P1 it holds is unknown, so the move to a suite without it is a blocker, not a netting.
+                $caScopeOpen050 = ((Test-LoaCaScopeUnresolved -Ctx $ctx) -and [string]::IsNullOrWhiteSpace([string]$ctx.CaPolicies) -and $hasEntraP1)
+                $e1Blocked = ($ctx.IsLitigationHold -or $hasArchive -or $mailboxOverE1Quota -or $cpcPrereqHeld050 -or $caScopeOpen050)
 
                 # RC2 (finding #43 twin): only the IsLitigationHold disjunct above is fully
                 # EXO-blind (silently reads false on a -SkipEXO run, with no independent
@@ -1015,6 +1018,7 @@
                         $cpcPrereqNames050 = (@($userCpcSkus050 | Where-Object { Test-CpcRequiresSuitePrereq -Sku $_ }) | ForEach-Object { Resolve-SkuFriendlyName $_ }) -join '; '
                         $blockers.Add("the account holds $cpcPrereqNames050, a Windows 365 Frontline / Shared Use Cloud PC whose licensing prerequisites are Windows 10/11 Enterprise, Microsoft Intune and Entra ID P1 -- $e1TargetName includes none of them, so the swap would break the Cloud PC assignment")
                     }
+                    if ($caScopeOpen050) { $blockers.Add("the Conditional Access scope of this account could not be confirmed in this run, so the Microsoft Entra ID P1 it holds may still be required") }
                     # BF-163: the alternative-target clause names the capability the blockers
                     # actually turn on, and ONLY those. The MIXED case names the Cloud PC need too
                     # (cubic PR #189 P2: suggesting only a mailbox-capable target beside a named
@@ -1035,6 +1039,7 @@
                             if ($mailboxOverE1Quota) { 'has room for the primary mailbox' }
                         }
                         if ($cpcPrereqHeld050) { 'carries the Cloud PC prerequisites' }
+                        if ($caScopeOpen050) { 'includes Microsoft Entra ID P1' }
                     )
                     $e1AltTarget050 = if ($e1Needs050.Count -eq 1 -and $e1Needs050[0] -match '^is (\S+-capable)$') {
                         $e1Adjective050 = $Matches[1]
@@ -1196,6 +1201,7 @@
                     # the point is that the netting did not happen. Capitalised: both dashboards
                     # split prose into bullets on (?<=[.!?])\s+(?=[A-Z0-9]).
                     $caLoaded050 = if ($tenant -and $tenant.ContainsKey('CaDataLoaded')) { [bool]$tenant.CaDataLoaded } else { $true }
+                    if (Test-LoaCaScopeUnresolved -Ctx $ctx) { $caLoaded050 = $false }   # finding 07: an unknown scope is not "no policy scope"
                     if (-not $caLoaded050) {
                         $noActCompNote += " Conditional Access policies could not be collected this run, so CA dependency could not be checked."
                     }

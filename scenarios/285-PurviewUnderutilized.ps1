@@ -63,7 +63,7 @@
         $profileNote = if ($actProfile.Count -gt 0) { " Activity in report period: $($actProfile -join ', ')." } else { "" }
 
         # Low-activity flag: minimal email, no external sharing, negligible Teams chat, non-admin
-        $isLowActivity = ($ctx.EmailTotal -lt 30 -and $totalExtShared -eq 0 -and $ctx.TeamsChatMsg -lt 10 -and -not $ctx.IsAdmin)
+        $isLowActivity = ($ctx.EmailTotal -lt 30 -and $totalExtShared -eq 0 -and $ctx.TeamsChatMsg -lt 10 -and -not $ctx.IsAdmin -and -not (Test-LoaAdminStatusUnresolved -Ctx $ctx))
 
         # -- E5 workload usage detection (beyond Purview) --
         # RC6 ord 92/93: split genuine PER-USER USAGE evidence ($e5Workloads, which feeds the
@@ -625,7 +625,7 @@
                 # ONE token read, hoisted into a boolean; every arm's wording AND arm 2's
                 # list separator derive from it (BF-112's one-source-of-truth pin counts the
                 # read and the measured literal exactly once each).
-                $riskCaUnmeasured = @($ctx.MissingDataSources) -contains 'EntraCA'
+                $riskCaUnmeasured = (@($ctx.MissingDataSources) -contains 'EntraCA') -or ((Test-LoaCaScopeUnresolved -Ctx $ctx -Risk) -and [string]::IsNullOrWhiteSpace([string]$ctx.RiskPolicies))   # finding 07: an open role scope is not a measured zero
                 $riskCaClause = if ($riskCaUnmeasured) {
                     "Risk-based CA was not measured on this run"
                 } else {

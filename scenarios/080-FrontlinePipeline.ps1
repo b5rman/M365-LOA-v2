@@ -117,6 +117,9 @@
 
         # Skip admins (need full suite capabilities)
         if ($ctx.IsAdmin -and -not $ctx.IsLowPrivAdmin) { return $null }
+        # Audit finding 07: a high-privilege role whose holders are not all known could apply to this account (a low-privilege admin included), so
+        # nothing shows the account may take this change. An unread low-privilege role alone does not stop it.
+        if (Test-LoaAdminStatusUnresolved -Ctx $ctx -HighPrivilegeOnly) { return $null }
 
         # Skip if the M365 Apps usage REPORT is missing (not actionable without data).
         # FU-14: this was `if (-not $ctx.M365App)`, a PER-USER row test standing in for a
@@ -581,6 +584,9 @@
                 $rescueSurvivesCa  = Test-ComplianceTokenSurvives -SkuList $survivorPool080 -RemovedSku $userPremiumSku -Token 'AAD_PREMIUM'   -SkuData $tenant.SkuData -DisabledPlans $disabledPlans080 -LicenseOffTokens $licenseOff080
                 $rescueBundlesMdo = [bool]($rescueSrcBundlesMdo -and -not $rescueSurvivesMdo)
                 $rescueCaInScope  = [bool]($ctx.CaPolicies -and $ctx.CaPolicies -ne '' -and $rescueSrcBundlesCa -and -not $rescueSurvivesCa)
+                # Audit finding 07: a Conditional Access policy names a role whose holders are not all known, and this account is confirmed for no policy.
+                # Whether it needs the Entra ID P1 the rescue target lacks is unknown, so the move is not proposed.
+                if ((Test-LoaCaScopeUnresolved -Ctx $ctx) -and [string]::IsNullOrWhiteSpace([string]$ctx.CaPolicies) -and $rescueSrcBundlesCa -and -not $rescueSurvivesCa) { return $null }
                 $rescueMdoInScope = [bool]($rescueBundlesMdo -and ($ctx.MdoCoverageNonBuiltIn -or -not $mdoChecked080))
                 # Derived from the amount ACTUALLY netted, never from the branch alone (256's
                 # rule): an unpriced ATP_ENTERPRISE row would add nothing, and narrating a
@@ -604,6 +610,7 @@
                 # note on the entitlement would hide the fetch failure on exactly the seats
                 # whose CA dependency could not be checked. Pinned by test.
                 $caLoaded080 = if ($tenant -and $tenant.ContainsKey('CaDataLoaded')) { [bool]$tenant.CaDataLoaded } else { $true }
+                if (Test-LoaCaScopeUnresolved -Ctx $ctx) { $caLoaded080 = $false }   # finding 07: an unknown scope is not "no policy scope"
                 $caUnknownNote080 = if (($rescueSuiteIncludes -contains 'AAD_PREMIUM') -and -not $caLoaded080) {
                     " Conditional Access policies could not be collected this run, so CA dependency could not be checked."
                 } else { "" }

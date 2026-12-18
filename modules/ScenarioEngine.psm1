@@ -213,6 +213,7 @@ function Invoke-Scenarios {
                 Add-LoaTeamsPhoneRemovalNote -Rec $rec -Ctx $Context -Tenant $TenantContext -PriorResults $priorResults   # finding 32
                 Set-LoaCopilotUseHold -Rec $rec -Ctx $Context -Tenant $TenantContext   # finding 31: after the notes above, so it sees what the other questions left
                 Set-LoaCopilotPlanHold -Rec $rec -Ctx $Context -Tenant $TenantContext   # finding 31: the cards that propose a smaller plan
+                Set-LoaAdminEvidenceHold -Rec $rec -Ctx $Context -ScenarioTag $scenario.Tag   # finding 07: last, so it holds whatever the others left booked
 
                 $allResults.Add($rec)
                 $scenariosFired++

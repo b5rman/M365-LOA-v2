@@ -503,6 +503,19 @@ function Build-UserContext {
     }
     $ctx.AdminPrivilegeLevel = if ($isAdmin -and -not $ctx.IsLowPrivAdmin) { "High" } elseif ($ctx.IsLowPrivAdmin) { "Low" } else { "" }
 
+    # Audit finding 07: an admin role whose holders are not all known (an unread role group, an interrupted member list, a failed role read)
+    # could apply to this account. A known high-privilege admin has nothing left to learn; everyone else carries the token(s), and a card that
+    # needs a confirmed non-admin account stands down on them (Helpers' Test-LoaAdminStatusUnresolved). IsAdmin is NOT set: unknown is not admin.
+    if (-not ($isAdmin -and -not $ctx.IsLowPrivAdmin)) {
+        $heldRoles07 = if ($lkpAdminRoles -is [System.Collections.IDictionary] -and $lkpAdminRoles.ContainsKey($upn)) { @($lkpAdminRoles[$upn]) } else { @() }
+        $roleCertainty = Get-LoaAdminRoleCertainty -EntraData $EntraData -HeldRoles $heldRoles07 -HighPrivRoles $SkuInventoryData.HighPrivRoles
+        if ($roleCertainty.Unresolved) {
+            $ctx.MissingDataSources += (Get-LoaRoleEvidenceToken -Kind Admin)
+            if ($roleCertainty.HighPrivUnresolved) { $ctx.MissingDataSources += (Get-LoaRoleEvidenceToken -Kind HighPrivAdmin) }
+            $ctx.MissingDataSourcesStr = ($ctx.MissingDataSources -join "; ")
+        }
+    }
+
     # ── PIM ──
     $ctx.PimEligibleRoles = if ($lkpPimEligibleRoles -and $lkpPimEligibleRoles.ContainsKey($upn)) { (@($lkpPimEligibleRoles[$upn]) | Sort-Object) -join "; " } else { "" }
     $ctx.PimActiveRoles   = if ($lkpPimActiveRoles -and $lkpPimActiveRoles.ContainsKey($upn)) { (@($lkpPimActiveRoles[$upn]) | Sort-Object) -join "; " } else { "" }

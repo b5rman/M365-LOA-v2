@@ -49,7 +49,7 @@ BeforeAll {
             EmailApp = @{}; ODUsage = @{}; TeamsDevice = @{}; Activations = @{}; CopilotUsage = @{}
         }
         $thresholds = @{ ExchangeLow = 50; ExchangeHigh = 500; TeamsLow = 20; TeamsHigh = 200; OneDriveLow = 10; OneDriveHigh = 100; SharePointLow = 10; SharePointHigh = 100; InactiveSignInDays = 90 }
-        $ctx = Build-UserContext -UPN $upn -Lookups $lookups -SkuInventoryData $inv -EntraData @{ AdminRoles = @{}; PimEligibleRoles = $null; PimActiveRoles = $null; CaDataLoaded = $true } `
+        $ctx = Build-UserContext -UPN $upn -Lookups $lookups -SkuInventoryData $inv -EntraData @{ AdminRoles = @{}; AdminRolesLoaded = $true; AdminRolesComplete = $true; PimEligibleRoles = $null; PimActiveRoles = $null; CaDataLoaded = $true } `
             -ExoData @{ MdoCoverageByUpn = @{}; MdoPolicyDomains = @{}; MdoAllTenantSources = @{} } -SkuData $script:cmSkuData -Thresholds $thresholds
         if ($Seat.ContainsKey('Set')) { foreach ($key in $Seat.Set.Keys) { $ctx.$key = $Seat.Set[$key] } }
         $tenant = @{ SkuData = $script:cmSkuData; ComplianceData = @{ Loaded = $true; DlpPoliciesLoaded = $true; DlpReadState = 'Complete'; DlpPolicies = @() }; AvailableData = @('ActivityData', 'SignInData'); UserDisabledPlansMap = @{}; ExoConnected = $exo; ExoDataPopulated = $exo; Lookups = @{}; TenantFamily = @{}; ReportPeriod = 'D90' }

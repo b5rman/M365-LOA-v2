@@ -80,7 +80,7 @@ BeforeAll {
             EmailApp = @{}; ODUsage = @{}; TeamsDevice = @{}; Activations = @{}; CopilotUsage = @{}
         }
         $thresholds = @{ ExchangeLow = 5; ExchangeHigh = 50; TeamsLow = 5; TeamsHigh = 50; OneDriveLow = 3; OneDriveHigh = 30; SharePointLow = 3; SharePointHigh = 30; InactiveSignInDays = 90 }
-        $ctx = Build-UserContext -UPN $Upn -Lookups $lookups -SkuInventoryData $inv -EntraData @{ AdminRoles = @{}; PimEligibleRoles = $null; PimActiveRoles = $null; CaDataLoaded = $true } `
+        $ctx = Build-UserContext -UPN $Upn -Lookups $lookups -SkuInventoryData $inv -EntraData @{ AdminRoles = @{}; AdminRolesLoaded = $true; AdminRolesComplete = $true; PimEligibleRoles = $null; PimActiveRoles = $null; CaDataLoaded = $true } `
             -ExoData @{ MdoCoverageByUpn = @{}; MdoPolicyDomains = @{}; MdoAllTenantSources = @{} } -SkuData $script:heSkuData -Thresholds $thresholds
         foreach ($key in $Overrides.Keys) { $ctx.$key = $Overrides[$key] }
         $tenant = @{ SkuData = $script:heSkuData; AvailableData = @('ActivityData'); UserDisabledPlansMap = @{}; ExoConnected = $ExoConnected; ExoDataPopulated = $ExoConnected }
@@ -202,7 +202,7 @@ Describe 'Mailbox hold evidence -- what Exchange Online returned' {
             M365App = @{}; Email = @{}; Teams = @{}; OneDrive = @{}; SharePoint = @{}; Mailbox = @{}
             EmailApp = @{}; ODUsage = @{}; TeamsDevice = @{}; Activations = @{}; CopilotUsage = @{}
         }
-        $ctx = Build-UserContext -UPN 'user@contoso.com' -Lookups $lookups -SkuInventoryData $result.Inventory -EntraData @{ AdminRoles = @{}; PimEligibleRoles = $null; PimActiveRoles = $null; CaDataLoaded = $true } `
+        $ctx = Build-UserContext -UPN 'user@contoso.com' -Lookups $lookups -SkuInventoryData $result.Inventory -EntraData @{ AdminRoles = @{}; AdminRolesLoaded = $true; AdminRolesComplete = $true; PimEligibleRoles = $null; PimActiveRoles = $null; CaDataLoaded = $true } `
             -ExoData @{ MdoCoverageByUpn = @{}; MdoPolicyDomains = @{}; MdoAllTenantSources = @{} } -SkuData $script:heSkuData -Thresholds @{ ExchangeLow = 5; ExchangeHigh = 50; TeamsLow = 5; TeamsHigh = 50; OneDriveLow = 3; OneDriveHigh = 30; SharePointLow = 3; SharePointHigh = 30; InactiveSignInDays = 90 }
         $ctx.IsLitigationHold | Should -BeTrue
         $ctx.HoldEvidenceState | Should -BeExactly ''

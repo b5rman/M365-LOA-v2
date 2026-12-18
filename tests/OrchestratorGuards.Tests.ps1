@@ -1162,7 +1162,7 @@ Describe 'EntraCollection.psm1 admin-role member parse catch is traceable (L4, s
         # at task-start) which already logs an ERROR for the whole role's retrieval.
         $memberLoopIdx = $script:entraCollectionSource.IndexOf('foreach ($member in $members)')
         $memberLoopIdx | Should -BeGreaterThan -1
-        $window = $script:entraCollectionSource.Substring($memberLoopIdx, [Math]::Min(1800, $script:entraCollectionSource.Length - $memberLoopIdx))
+        $window = $script:entraCollectionSource.Substring($memberLoopIdx, [Math]::Min(3600, $script:entraCollectionSource.Length - $memberLoopIdx))
         $window | Should -Match 'catch\s*\{\s*(?:#[^\n]*\n\s*)*Write-Log\s+"[^"]*"\s+-Level\s+WARN\s+-ErrorRecord\s+\$_'
     }
 

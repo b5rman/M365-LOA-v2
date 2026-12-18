@@ -255,7 +255,7 @@ Describe 'Downstream -- EffectiveSkuSet no longer counts a switched-off suite Po
             }
             $thresholds = @{ ExchangeLow = 5; ExchangeHigh = 50; TeamsLow = 5; TeamsHigh = 50; OneDriveLow = 3; OneDriveHigh = 30; SharePointLow = 3; SharePointHigh = 30; InactiveSignInDays = 90 }
             return Build-UserContext -UPN $script:pbUpn -Lookups $lookups -SkuInventoryData $inv `
-                -EntraData @{ AdminRoles = @{}; PimEligibleRoles = $null; PimActiveRoles = $null; CaDataLoaded = $true } `
+                -EntraData @{ AdminRoles = @{}; AdminRolesLoaded = $true; AdminRolesComplete = $true; PimEligibleRoles = $null; PimActiveRoles = $null; CaDataLoaded = $true } `
                 -ExoData @{ MdoCoverageByUpn = @{}; MdoPolicyDomains = @{}; MdoAllTenantSources = @{} } `
                 -SkuData $script:pbSkuData -Thresholds $thresholds
         }

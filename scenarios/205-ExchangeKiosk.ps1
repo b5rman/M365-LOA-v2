@@ -19,7 +19,8 @@
         # the admin doesn't use the account for daily mail, not that Kiosk is the
         # right shape -- Kiosk's 2 GB cap and no-Outlook-desktop posture would block
         # legitimate admin operations. Suppress.
-        if ($ctx.IsAdmin) { return $null }
+        # Audit finding 07: an account whose admin status this run could not confirm is not shown to be a non-admin, so the card stands down for it too.
+        if ($ctx.IsAdmin -or (Test-LoaAdminStatusUnresolved -Ctx $ctx)) { return $null }
         # A trusted archive-size reading is direct provisioning evidence, including zero.
         # Bare Kiosk has no archive, so an archive-bearing seat can reach it only together
         # with Exchange Online Archiving. Presence flags remain independent evidence when

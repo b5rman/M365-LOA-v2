@@ -741,6 +741,8 @@ function Get-TargetLicenseBlockers {
     $disclosures = @(
         @{ Plan='INTUNE_A'; Code='INTUNE_ENTITLEMENT'; Gate=$true
            Note='the identified target does not carry the Intune device management the current base provides -- enrollment coverage is not priced into this view' }
+        @{ Plan='AAD_PREMIUM_P2'; Code='RISK_CA_P2'; Gate=(-not [bool]((Get-TlCell $UserRow 'Risk-based CA Policies').Trim())) -and (@((Get-TlCell $UserRow 'Missing Data Sources') -split '\s*;\s*') -contains 'EntraRiskCARoles')
+           Note='the risk-based Conditional Access scope of this account could not be confirmed this run and the identified target does not carry Entra ID P2 -- P2 coverage is not priced into this view' }
         @{ Plan='AAD_PREMIUM_P2'; Code='RISK_CA_P2'; Gate=[bool]((Get-TlCell $UserRow 'Risk-based CA Policies').Trim())
            Note='risk-based Conditional Access is in scope and the identified target does not carry Entra ID P2 -- P2 coverage is not priced into this view' }
     )
@@ -977,6 +979,11 @@ function Get-UserPopulation {
     if ($tagSet.Contains('DEVICE_ACCOUNT')) {
         return [PSCustomObject]@{ Population = 'Excluded'; ExclusionReason = 'Device / kiosk'; NotAssessedReason = '' }
     }
+    # Audit finding 07: the run could not confirm that this account holds no admin role (the 'AdminRoles' token Build-UserContext writes when a role
+    # group, a role's member list or the role read itself was incomplete). An admin is excluded above, so an account that may be one gets no target.
+    if (@((Get-RowField $UserRow 'Missing Data Sources') -split '\s*;\s*') -contains 'AdminRoles') {
+        return [PSCustomObject]@{ Population = 'NotAssessed'; ExclusionReason = ''; NotAssessedReason = 'insufficient data: admin role membership was not read completely' }
+    }
 
     # Insufficient data: only the two whole-row usage reports block here (see the
     # $script:TlPopulationBlockers note above for why every finer-grained source stays Assessed and
@@ -1041,7 +1048,9 @@ function Get-TargetComplianceAddon {
     $heldOthers = @($held | Where-Object { (Resolve-SkuCanonical -Held $_ -SkuData $SkuData) -ne $CurrentCanonical })
 
     $missing = @((Get-RowField $UserRow 'Missing Data Sources') -split '\s*;\s*' | Where-Object { $_ })
-    $caUnmeasured  = $missing -contains 'EntraCA'
+    # Audit finding 07: 'EntraCARoles' says a policy names a role whose holders are not all known and this account's place in its scope is unknown.
+    # Unknown is unmeasured, so the same conservative leg applies.
+    $caUnmeasured  = ($missing -contains 'EntraCA') -or ($missing -contains 'EntraCARoles')
     $dlpUnmeasured = $missing -contains 'ComplianceDLP'
 
     $caScope  = (Get-RowField $UserRow 'CA Policy Scope').Trim()

@@ -27,6 +27,9 @@
         if (Test-DisabledForRemoval $priorResults) { return $null }
         if ($ctx.IsSharedMailbox -or $ctx.IsRoomOrEquipment -or $ctx.IsPhoneResource) { return $null }
         if ($ctx.IsAdmin -and -not $ctx.IsLowPrivAdmin) { return $null }
+        # Audit finding 07: a high-privilege role whose holders are not all known could apply to this account (a low-privilege admin included), so
+        # nothing shows the account may take this change. An unread low-privilege role alone does not stop it.
+        if (Test-LoaAdminStatusUnresolved -Ctx $ctx -HighPrivilegeOnly) { return $null }
         if (-not $ctx.ActiveUser) { return $null }
 
         # Dormancy deference (full correct set -- 040 emits DORMANT_ADMIN/AUTOMATION_ACCOUNT/
@@ -726,6 +729,12 @@
         # previous bullet (the PR #107 class). Surfaced on BOTH branch texts and deliberately
         # OUTSIDE the $compAddon guard -- the whole point is that the netting did not happen.
         $caLoaded256 = if ($tenant -and $tenant.ContainsKey('CaDataLoaded')) { [bool]$tenant.CaDataLoaded } else { $true }
+        # Audit finding 07: a Conditional Access policy names a role whose holders are not all known. Confirmed for no policy, the account may still need the
+        # Entra ID plan this change takes away, so the change is not proposed; beside a confirmed scope or a surviving plan only the wording is hedged.
+        if (Test-LoaCaScopeUnresolved -Ctx $ctx) {
+            if (($bundlesEntraP1 -or $bundlesEntraP2) -and [string]::IsNullOrWhiteSpace([string]$ctx.CaPolicies) -and -not $survivesEntra256) { return $null }
+            $caLoaded256 = $false
+        }
         $caUnknownNote256 = if (($bundlesEntraP1 -or $bundlesEntraP2) -and -not $caLoaded256) {
             " Conditional Access policies could not be collected this run, so CA dependency could not be checked."
         } else { "" }

@@ -18,7 +18,8 @@
         # WEB_MOBILE_ONLY (admin licensing isn't right-sized on a "web vs desktop"
         # axis). The earlier identity-only guard only caught admins with zero paid
         # non-identity SKUs; admins on EXCHANGESTANDARD etc. slipped through.
-        if ($ctx.IsAdmin) { return $null }
+        # Audit finding 07: an account whose admin status this run could not confirm is not shown to be a non-admin, so the card stands down for it too.
+        if ($ctx.IsAdmin -or (Test-LoaAdminStatusUnresolved -Ctx $ctx)) { return $null }
         # Kiosk-shape accounts (covered by 028-DeviceAccount) have no productivity
         # workload entitlement; per-workload usage observations do not apply.
         if ($priorResults.ContainsKey('DEVICE_ACCOUNT')) { return $null }

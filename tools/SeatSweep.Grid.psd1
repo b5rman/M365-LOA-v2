@@ -36,8 +36,8 @@
 #
 # The grid started as the PR #255 review sweep (laneE-adv7, 16,168 seats), ported verbatim except
 # for two shape names (gNoMbxOd5g / gNoMbxCaOd5g, which the prototype called *BigOd* while
-# setting 5 GB), and has been extended since. CURRENT TOTAL: 618,264 seats
-# (558 shapes x 277 stacks x 2 families x 2 PstnData states) -- audit finding 28, the conversion advice (three traits with the 150-received report row and six shapes: the never signed in and the dormant
+# setting 5 GB), and has been extended since. CURRENT TOTAL: 622,696 seats
+# (562 shapes x 277 stacks x 2 families x 2 PstnData states) -- audit finding 07, partial admin-role coverage (three traits with the role-evidence stamps and four shapes: a confirmed admin whose role-based policy scope is open, an account of unresolved membership, active and dormant, and one beside an open low-privilege role; no stack; 618,264 seats before it) -- audit finding 28, the conversion advice (three traits with the 150-received report row and six shapes: the never signed in and the dormant
 # mailbox beside a measured-zero calendar and a positive in each column; no stack; 611,616 seats before it) -- audit finding 28, the calendar (four traits with the raw email report row and its two meeting
 # columns, and nineteen shapes: a measured-zero twin and a positive in each column on the never signed in, dormant, idle, external-forward (recent and dormant)
 # and standalone-mailbox seats, and a blank cell on the last; no stack; 590,564 seats before it) -- audit finding 31, the plan changes (one trait with an unreadable app date and ten
@@ -598,6 +598,14 @@
         receiveOnly = @{ EmailReceive = 30; EmailTotal = 30; HasAnyActivity = $true }
         recentNi    = @{ HasRecentNonInteractive = $true; DaysSinceNonInteractive = 2; LastNonInteractiveSignIn = '2025-08-01' }
         dirSyncRole = @{ IsAdmin = $true; AdminRoles = 'Directory Synchronization Accounts'; AdminRolesDisplay = 'Directory Synchronization Accounts' }
+        # Audit finding 07 (2026-12-18): an admin role whose holders were not all read. The stamps are the ones Build-UserContext and the orchestrator
+        # write into MissingDataSources: 'AdminRoles' (this account is not confirmed as a non-admin), 'AdminRolesHighPriv' (the open role is a
+        # high-privilege one), 'EntraCARoles' / 'EntraRiskCARoles' (a Conditional Access policy names such a role, so the account's place in its scope
+        # is unknown). A known holder keeps IsAdmin and carries only the scope stamps; an account of unresolved membership carries the others.
+        roleScopeOpen = @{ MissingDataSources = @('EntraCARoles', 'EntraRiskCARoles') }
+        roleAllOpen   = @{ MissingDataSources = @('AdminRoles', 'AdminRolesHighPriv', 'EntraCARoles', 'EntraRiskCARoles') }
+        # The open role is a low-privilege one (no 'AdminRolesHighPriv'): the cards that let a low-privilege admin through still assess this account.
+        roleLowOpen   = @{ MissingDataSources = @('AdminRoles', 'EntraCARoles', 'EntraRiskCARoles') }
         # 2026-10-01, a SERVICE PLAN switched off on a held licence, named the way Graph reports
         # it. Unlike dropP1/dropMdo, which trim scenario tokens out of EffectiveSkuSet, these go
         # through the swept tree's own SkuInventory code (the plan-name map, then the per-user
@@ -1474,6 +1482,12 @@
         nonGuestDormantAdminRecv     = @('dormant', 'admin', 'receiveOnly')
         nonGuestDormantAdminRecvNi   = @('dormant', 'admin', 'receiveOnly', 'recentNi')
         nonGuestDormantDirSyncRecv   = @('dormant', 'dirSyncRole', 'receiveOnly')
+        # Audit finding 07, partial role coverage: the known direct holder of an incompletely read role (a confirmed admin whose role-based policy
+        # scope is open), and the account whose membership is unresolved, active and dormant (the dormant one shows 040's hold).
+        nonGuestActiveAdminRoleScopeOpen = @('active', 'admin', 'roleScopeOpen')
+        nonGuestActiveRoleOpen           = @('active', 'roleAllOpen')
+        nonGuestDormantRoleOpen          = @('dormant', 'roleAllOpen')
+        nonGuestActiveLowRoleOpen        = @('active', 'roleLowOpen')
         disabledArchiveMeasured = @('disabled', 'archiveMeasured')
         neverArchiveMeasured    = @('never', 'archiveMeasured')
         dormantArchiveMeasured  = @('dormant', 'archiveMeasured')
