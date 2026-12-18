@@ -587,6 +587,18 @@ Describe 'Build-UserContext' {
             $blank.RemovableDirectGroupsBySku.Count | Should -Be 0
         }
 
+        It 'finding 33: the three proven-removable fields are in the orchestrator''s stale-class probe' {
+            # A session that still holds the old [UserContext] must stop with "restart pwsh", not fail on every user at the first assignment.
+            $source = Get-Content "$PSScriptRoot/../Invoke-M365LOA.ps1" -Raw
+            $match = [regex]::Match($source, '\$_requiredCtxProps\s*=\s*@\((?<body>[^)]*)\)')
+            $match.Success | Should -BeTrue
+            $probe = @([regex]::Matches($match.Groups['body'].Value, "'(?<n>[^']+)'") | ForEach-Object { $_.Groups['n'].Value })
+            foreach ($name in 'RemovableDirectPartNums', 'RemovableDirectSkus', 'RemovableDirectGroupsBySku') {
+                $probe | Should -Contain $name
+                ([UserContext]::new()).PSObject.Properties[$name] | Should -Not -BeNullOrEmpty
+            }
+        }
+
         It 'No overlap when different SKUs via direct and group' {
             $ski = New-MockSkuInventoryData
             $ski.SkuIdToPartNumber = @{ 'sku-1' = 'SPE_E3'; 'sku-2' = 'VISIOCLIENT' }
