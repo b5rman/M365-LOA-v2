@@ -231,6 +231,14 @@ Describe 'Finding 07 collector: a role held through a group' {
         $warning.Count | Should -Be 1
         $warning[0] | Should -Match 'were withheld'
     }
+    It 'a member that cannot be read at all leaves the role incomplete and keeps the direct holder listed after it' {
+        Mock Get-IntuneAppGroupMember -ModuleName EntraCollection { throw 'unexpected' }
+        $data = (Invoke-ArCollector).Data
+        @($data.AdminRoles.Keys | Sort-Object) | Should -Be @('both@contoso.com', 'direct@contoso.com')
+        $data.AdminRolesLoaded | Should -BeExactly $true
+        $data.AdminRolesComplete | Should -BeExactly $false
+        @($data.IncompleteRoleNames) | Should -Be @('Global Administrator')
+    }
     It 'marks only the policies that name the incomplete role, each on the side that names it' {
         $data = (Invoke-ArCollector -Pages @{ $script:arGroupUri = { throw 'refused' } }).Data
         foreach ($name in 'Admins MFA', 'Admins risk') {

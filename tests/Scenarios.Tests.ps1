@@ -8010,6 +8010,37 @@ Describe 'Scenario evaluation -- 080-FrontlinePipeline extended' {
         $rescue.Savings | Should -BeGreaterThan 0
     }
 
+    It 'Audit finding 07: no FRONTLINE_RESCUE off the only Entra ID P1 while the policy scope of the account is unknown; a surviving plan keeps it' {
+        $seat = {
+            param([string[]]$Skus, [string[]]$Missing = @(), [string]$Ca = '')
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = $Skus
+            $ctx.EffectiveSkuSet = [System.Collections.Generic.HashSet[string]]::new([string[]]@($Skus + 'AAD_PREMIUM'), [StringComparer]::OrdinalIgnoreCase)
+            $ctx.HasAnyActivity = $true
+            $ctx.UsesDesktop = $false; $ctx.UsesWeb = $true; $ctx.UsesMobile = $false
+            $ctx.TeamsUsesDesktop = $false; $ctx.TeamsUsesWeb = $true
+            $ctx.HasArchiveMailbox = $true; $ctx.ArchiveSizeMB = 100
+            $ctx.MailboxSizeMB = 5000; $ctx.ODStorageMB = 200
+            $ctx.M365App = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+            $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+            $ctx.CaPolicies = $Ca
+            if ($Missing.Count -gt 0) { $ctx.MissingDataSources = [string[]]$Missing }
+            @(Invoke-Scenarios -Scenarios @($script:scenario080ext) -Context $ctx -TenantContext $script:tenant | Where-Object { $_.Tag -eq 'FRONTLINE_RESCUE' })
+        }
+        $control = & $seat @('SPE_E3')
+        $control.Count | Should -Be 1
+        $control[0].Savings | Should -BeGreaterThan 0
+        (& $seat @('SPE_E3') @('EntraCARoles')).Count | Should -Be 0
+        # Confirmed in scope of another policy: the card nets Entra ID P1 as it always did, the open role adds nothing.
+        $scoped = & $seat @('SPE_E3') @('EntraCARoles') 'Test CA Policy'
+        $scoped.Count | Should -Be 1
+        $scoped[0].Savings | Should -Be (& $seat @('SPE_E3') @() 'Test CA Policy')[0].Savings
+        # A standalone Entra ID P1 stays after the move, so nothing the scope could need is lost.
+        $kept = & $seat @('SPE_E3', 'AAD_PREMIUM') @('EntraCARoles')
+        $kept.Count | Should -Be 1
+        $kept[0].Savings | Should -Be (& $seat @('SPE_E3', 'AAD_PREMIUM'))[0].Savings
+    }
+
     It 'Rescue text sizes the mailbox per target: E1 keeps 50 GB, Business Basic reads 100 GB (packaging 2026)' {
         $newRescueCtx = {
             $ctx = New-BaseUserContext
