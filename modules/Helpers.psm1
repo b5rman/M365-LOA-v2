@@ -370,33 +370,99 @@ function Invoke-GraphWithRetry {
 # next-link chain, and a read that hits it is reported as Partial, never as complete.
 $script:GraphListMaxPages = 1000
 
-function Get-GraphFailureErrorCode {
-    <#
-    .SYNOPSIS
-        Whether a failed Graph request carried a JSON error body, and its error.code: '' for no JSON body, the code when it is a Microsoft
-        label (letters, digits, '.', '_', '-', at most 64), '(none)' when the JSON has no code, '(not a label)' for anything else. The
-        message is read only to find the JSON and is never returned, printed or logged.
-    #>
-    param([System.Management.Automation.ErrorRecord]$ErrorRecord)
-    if ($null -eq $ErrorRecord) { return '' }
-    $body = ''
-    if ($null -ne $ErrorRecord.ErrorDetails -and -not [string]::IsNullOrEmpty($ErrorRecord.ErrorDetails.Message)) { $body = [string]$ErrorRecord.ErrorDetails.Message }
-    elseif ($null -ne $ErrorRecord.Exception -and -not [string]::IsNullOrEmpty($ErrorRecord.Exception.Message)) { $body = [string]$ErrorRecord.Exception.Message }
-    $first = $body.IndexOf('{')
-    $last = $body.LastIndexOf('}')
-    if ($first -lt 0 -or $last -le $first) { return '' }
-    try {
-        $parsed = $body.Substring($first, $last - $first + 1) | ConvertFrom-Json -AsHashtable -ErrorAction Stop
-    } catch {
-        return ''
+function Get-LoaGraphFailureInfo {
+    # Never return the body, arbitrary keys or values from a Graph error.
+    param([System.Management.Automation.ErrorRecord]$ErrorRecord, [string]$ScopePattern)
+    $info = @{
+        Status = $null; ExceptionType = ''; BodyState = 'Absent'; BodyRead = $false
+        BodySource = 'none'; BodyLength = 0; JsonStart = -1; Embedded = $false
+        Code = ''; ErrorKeys = @(); InnerKeys = @(); NamesScope = $false
+        NotAuthorized = $false; NestedJson = $false
     }
-    if ($parsed -isnot [System.Collections.IDictionary]) { return '' }
-    $errorObject = $parsed['error']
-    if ($errorObject -isnot [System.Collections.IDictionary]) { return '(none)' }
-    $code = $errorObject['code']
-    if ($code -isnot [string] -or $code.Trim() -eq '') { return '(none)' }
-    if ($code.Trim() -notmatch '^[A-Za-z0-9._-]{1,64}$') { return '(not a label)' }
-    return $code.Trim()
+    if ($null -eq $ErrorRecord) { return $info }
+    $ex = $ErrorRecord.Exception
+    $info.ExceptionType = $ex.GetType().Name
+    try {
+        if ($null -ne $ex.Response.StatusCode) { $info.Status = [int]$ex.Response.StatusCode }
+    } catch { $info.Status = $null }
+    $body = if ($ErrorRecord.ErrorDetails) { [string]$ErrorRecord.ErrorDetails.Message } else { '' }
+    if ($body) { $info.BodySource = 'error details' }
+    elseif ($ex.Message) { $body = $ex.Message; $info.BodySource = 'exception message' }
+    if (!$body) { return $info }
+    $info.BodyLength = $body.Length
+    $info.NamesScope = [bool]($ScopePattern -and $body -match $ScopePattern)
+    $info.NotAuthorized = $body -match 'not authorized'
+
+    # A Graph envelope starts on its own line after any SDK status and HTTP
+    # headers. JSON embedded in prose can describe a failure for the probes,
+    # but must never authorize the unsupported-group exception.
+    $payload = [regex]::Replace($body, '(?m)^[ \t]*(?![Rr]esponse:)[a-zA-Z0-9_-]+:[^\r\n]*', {
+        param($line)
+        ' ' * $line.Length
+    })
+    $start = $payload.IndexOf('{')
+    $info.JsonStart = $start
+    if ($start -lt 0) { return $info }
+    $info.BodyState = 'Invalid'
+    $json = $payload.Substring($start).TrimEnd()
+    $prefix = $payload.Substring(0,$start)
+    $standalone = $prefix -match '(^|\n)[ \t]*\z'
+    if (!$standalone) {
+        # Legacy diagnostic wrappers (including "Response: ...") only.
+        if ($prefix -match '[\[\]]' -or $json -notmatch '(?s)^(\{.*\})[^{}\[\]]*$') { return $info }
+        $json = $Matches[1]
+    }
+    $info.Embedded = $body.Trim() -ne $json
+    $doc = $null
+    $options = [System.Text.Json.JsonDocumentOptions]::new()
+    if ($options.PSObject.Properties['AllowDuplicateProperties']) { $options.AllowDuplicateProperties = $false }
+    try {
+        $doc = [System.Text.Json.JsonDocument]::Parse($json, $options)
+        $parsed = $json | ConvertFrom-Json -AsHashtable -ErrorAction Stop
+    } catch {
+        if ($json -match '}\s*{') { $info.BodyState = 'Ambiguous' }
+        return $info
+    } finally { if ($null -ne $doc) { $doc.Dispose() } }
+    $info.BodyRead = $true
+    $info.BodyState = if ($standalone) { 'Parsed' } else { 'Ambiguous' }
+    $info.Code = '(none)'
+    $err = $parsed['error']
+    if ($err -isnot [System.Collections.IDictionary]) { return $info }
+    $info.ErrorKeys = @('code','innerError','message','target' | Where-Object { $err.Contains($_) })
+    $inner = $err['innerError']
+    if ($inner -is [System.Collections.IDictionary]) {
+        $info.InnerKeys = @('client-request-id','date','request-id' | Where-Object { $inner.Contains($_) })
+    }
+    $info.NestedJson = $err['message'] -is [string] -and $err['message'].TrimStart().StartsWith('{')
+    $code = $err['code']
+    if ($code -is [string] -and $code.Trim()) {
+        $info.Code = if ($code.Trim() -cmatch '^[A-Za-z0-9._-]{1,64}$') { $code.Trim() } else { '(not a label)' }
+    }
+    return $info
+}
+
+function Get-GraphFailureErrorCode {
+    param([System.Management.Automation.ErrorRecord]$ErrorRecord)
+    return (Get-LoaGraphFailureInfo -ErrorRecord $ErrorRecord).Code
+}
+
+function Get-LoaPimGroupReadState {
+    # The collector and probe supply one entry per list. A skipped list stays missing.
+    param([bool]$MailSecurityGroup, [System.Collections.IDictionary]$Reads)
+    $complete = 0
+    $unsupported = 0
+    foreach ($kind in 'Eligibility','Assignment') {
+        $read = $Reads[$kind]
+        if ($null -eq $read) { continue }
+        if ($read.Complete) { $complete++; continue }
+        if ($read.Pages -eq 0 -and $read.ItemCount -eq 0 -and $read.Status -eq 400 -and
+            $read.BodyState -eq 'Parsed' -and $read.ErrorCode -ceq 'ResourceTypeNotSupported') {
+            $unsupported++
+        }
+    }
+    if ($complete -eq 2) { return 'Complete' }
+    if ($MailSecurityGroup -and $unsupported -eq 2) { return 'Unsupported' }
+    return 'Incomplete'
 }
 
 function Read-GraphListComplete {
@@ -422,12 +488,14 @@ function Read-GraphListComplete {
           FailedPage     [int]           when not Complete, the 1-based number of the first page NOT read (Pages + 1); 0 when Complete
           ErrorCode      [string]        whether the failure carried a JSON error body: '' when it carried none (or nothing failed), else
                                           the body's error.code when it is a Microsoft label, '(none)' when it has no code, '(not a label)'
-                                          otherwise. Never the message. Lane C relies on '' (probe runs 1, 1b, 2: a body-less 400).
+                                          otherwise. Never the message.
         A failure is caught and logged at WARN with its reason, page, status and exception TYPE. The exception MESSAGE is neither printed
         nor logged: a Graph error message can carry a tenant, a person or a request id. Nothing is rethrown and nothing is written to
         the console. Callers reach the SDK only through this reader and Invoke-GraphWithRetry, never through the SDK request context.
     .PARAMETER Uri
         The first address, relative ('v1.0/...') or absolute, as Invoke-GraphWithRetry takes it.
+    .PARAMETER DeferPimWarning
+        Only for the paired PIM reads. Return the body state and let the caller report one group outcome.
     .PARAMETER MaxPages
         The most pages to read before giving up as Partial. Default: the module's page cap (1000).
     #>
@@ -435,7 +503,8 @@ function Read-GraphListComplete {
     [CmdletBinding()]
     param(
         [Parameter(Mandatory)][string]$Uri,
-        [ValidateRange(1, [int]::MaxValue)][int]$MaxPages = $script:GraphListMaxPages
+        [ValidateRange(1, [int]::MaxValue)][int]$MaxPages = $script:GraphListMaxPages,
+        [switch]$DeferPimWarning
     )
     $result = @{
         Items         = [System.Collections.Generic.List[object]]::new()
@@ -446,6 +515,7 @@ function Read-GraphListComplete {
         FailedPage    = 0
         ErrorCode     = ''
     }
+    if ($DeferPimWarning) { $result.BodyState = 'Absent' }
     # Every address asked for: a next link that points back at one of them would make the list endless.
     $asked = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
     $next = $Uri
@@ -457,18 +527,11 @@ function Read-GraphListComplete {
         try {
             $page = Invoke-GraphWithRetry -Method GET -Uri $next
         } catch {
-            $exception = $_.Exception
-            $errorType = '(none)'
-            $response = $null
-            if ($null -ne $exception) {
-                $errorType = $exception.GetType().Name
-                if ($null -ne $exception.PSObject.Properties['Response']) { $response = $exception.Response }
-            }
-            # The status as Invoke-GraphWithRetry reads it ([int] of Response.StatusCode); no response, or one without a status, is no status.
-            if ($null -ne $response -and $null -ne $response.PSObject.Properties['StatusCode'] -and $null -ne $response.StatusCode) {
-                try { $result.Status = [int]$response.StatusCode } catch { $result.Status = $null }
-            }
-            $result.ErrorCode = Get-GraphFailureErrorCode -ErrorRecord $_
+            $failure = Get-LoaGraphFailureInfo -ErrorRecord $_
+            $errorType = $failure.ExceptionType
+            $result.Status = $failure.Status
+            $result.ErrorCode = $failure.Code
+            if ($DeferPimWarning) { $result.BodyState = $failure.BodyState }
             if ($result.Pages -gt 0) { $reason = 'PagingFailure' }
             elseif ($result.Status -eq 403) { $reason = 'MissingScope' }
             else { $reason = 'Error' }
@@ -497,7 +560,9 @@ function Read-GraphListComplete {
         if ($null -ne $result.Status) { $statusText = [string]$result.Status }
         $typeText = ''
         if ($errorType) { $typeText = "; $errorType" }
-        Write-Log "Graph list read not complete: $reason at page $($result.FailedPage) after $($result.Pages) page(s); status $statusText$typeText" -Level WARN
+        if (!$DeferPimWarning) {
+            Write-Log "Graph list read not complete: $reason at page $($result.FailedPage) after $($result.Pages) page(s); status $statusText$typeText" -Level WARN
+        }
     }
     return $result
 }
@@ -14226,6 +14291,8 @@ Export-ModuleMember -Function @(
     'Initialize-LogFile',
     'Invoke-GraphWithRetry',
     'Get-GraphRetryAfterDelay',
+    'Get-LoaGraphFailureInfo',
+    'Get-LoaPimGroupReadState',
     'Read-GraphListComplete',
     'Test-EvidenceEnumerationComplete',
     'Get-Intensity',
