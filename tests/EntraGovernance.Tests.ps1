@@ -456,6 +456,25 @@ Describe 'Get-EntraGovernanceEvidence -- PIM-managed-group discovery, the four f
         $run.Evidence.FeatureReasons.PimGroups | Should -Be 'GroupDiscovery'
         Should -Invoke Write-Log -ModuleName EntraCollection -Times 1 -Exactly -ParameterFilter { $Level -eq 'WARN' -and $Message -like '*PIM group*incomplete*' }
     }
+    It 'B2 collector keeps discovery incomplete for paired HTTP <_> unsupported codes' -ForEach @(403, 500) {
+        $group = New-EgGroup -Id $script:egG[1]
+        $group.mailEnabled = $true
+        Set-EgRoute $script:egGroupsUri @{ value = @($group) }
+        Set-EgRoute (Get-EgEligUri $group.id) (New-EgError -Status $_ -Body $script:egUnsupported)
+        Set-EgRoute (Get-EgAssignUri $group.id) (New-EgError -Status $_ -Body $script:egUnsupported)
+        (Invoke-EgCollector).Evidence.GroupDiscoveryComplete | Should -BeFalse
+    }
+    It 'B2 warns once across four groups when only eligibility lacks consent' {
+        $groups = foreach ($n in 1..4) { New-EgGroup -Id $script:egG[$n] }
+        Set-EgRoute $script:egGroupsUri @{ value = $groups }
+        Set-EgRoute (Get-EgEligUri $groups[0].id) (New-EgError -Status 403)
+        foreach ($group in $groups) { Set-EgRoute (Get-EgAssignUri $group.id) @{ value = @() } }
+        $ev = (Invoke-EgCollector).Evidence
+        $ev.GroupDiscoveryComplete | Should -BeFalse
+        $ev.FeatureReasons.PimGroups | Should -Be 'MissingScope'
+        foreach ($group in $groups) { $global:LoaEgCalls | Should -Contain (Get-EgAssignUri $group.id) }
+        Should -Invoke Write-Log -ModuleName EntraCollection -Times 1 -Exactly -ParameterFilter { $Level -eq 'WARN' }
+    }
     It 'B2 logs the consent failure once when both lists are skipped for subsequent groups' {
         Set-EgRoute $script:egGroupsUri @{ value = @((New-EgGroup -Id $script:egG[1]), (New-EgGroup -Id $script:egG[2])) }
         Set-EgRoute (Get-EgEligUri $script:egG[1]) (New-EgError -Status 403)
@@ -1023,6 +1042,15 @@ Describe 'tools/Invoke-GovernanceProbe.ps1 -- the owner-run probe' {
         $output = (Invoke-Gp).Lines
         (Find-GpLine $output 'eligibility instances:') | Should -Match "error code '?$expected"
         [bool](($output -join ' ') -match 'ZZCANARY') | Should -BeFalse
+    }
+    It 'B2 probe keeps discovery incomplete for paired HTTP <_> unsupported codes' -ForEach @(403, 500) {
+        $group = @{ id = $script:gpG1; securityEnabled = $true; mailEnabled = $true; groupTypes = @() }
+        Add-GpRoute '^v1\.0/groups\?' @{ value = @($group) }
+        Add-GpRoute 'eligibilityScheduleInstances' (New-GpError -Status $_ -Unsupported)
+        Add-GpRoute 'assignmentScheduleInstances' (New-GpError -Status $_ -Unsupported)
+        $run = Invoke-Gp
+        Find-GpLine $run.Lines 'candidate groups counted as not PIM-capable' | Should -Match ' 0; other PIM reads not complete 2\.$'
+        Find-GpLine $run.Lines 'cross-check' | Should -Match 'discovery NOT shown complete'
     }
     It 'B2 probe rejects <_> as proof of unsupported membership' -ForEach @('no code','empty first','empty second','later page','other type','malformed page','embedded') {
         $group = @{ id = $script:gpG1; securityEnabled = $true; mailEnabled = ($_ -ne 'other type'); groupTypes = @() }

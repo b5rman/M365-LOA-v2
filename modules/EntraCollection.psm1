@@ -1153,7 +1153,8 @@ function Get-EntraGovernanceEvidence {
             }
             $issues = [System.Collections.Generic.List[string]]::new()
             foreach ($list in 'Eligibility', 'Assignment') {
-                if (!$reads.ContainsKey($list)) { $issues.Add("$list skipped for missing consent"); continue }
+                # A skipped list was already reported when consent was refused.
+                if (!$reads.ContainsKey($list)) { continue }
                 $read = $reads[$list]
                 if (!$read.Complete) {
                     $issues.Add("$list $($read.FailureReason) page $($read.FailedPage) status $($read.Status)")
@@ -1166,7 +1167,9 @@ function Get-EntraGovernanceEvidence {
             }
             if ($state -eq 'Incomplete') {
                 $discoveryOk = $false
-                Write-Log "PIM group discovery incomplete: $($issues -join ', ')" -Level WARN
+                if ($issues.Count -gt 0) {
+                    Write-Log "PIM group discovery incomplete: $($issues -join ', ')" -Level WARN
+                }
             }
         }
         $evidence.PimGroupCount = $pimGroups.Count
