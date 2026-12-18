@@ -139,7 +139,21 @@
         # $clearlyActive (:244) deliberately keeps its own read-blind Low bars: it decides whether
         # the hygiene card is noise for a demonstrably busy user, not whether the account is used.
         $hasMailReads040 = ([int]$ctx.EmailRead -gt 0)
-        $hasInteractiveActivity = $hasInteractiveActivityExclReads -or $hasMailReads040
+        # Audit finding 28: a meeting created or interacted with in the email report is use of the mailbox that neither EmailTotal nor
+        # EmailRead holds. Like a read it joins $hasInteractiveActivity and NOT $hasInteractiveActivityExclReads, so the conversion gate
+        # below ($sharedMbxShape) stays reachable. ONLY a positive count counts: a measured zero, a blank or invalid cell and a missing
+        # column leave the account where it was. Where the calendar is the one signal that opens the branch, the STALE_SIGNIN card it
+        # produces is an advisory no remediation package may act on (Metadata.RemediationIneligible, the 01 routing contract).
+        $calendar040 = Get-LoaCalendarUseReading -Ctx $ctx
+        $calendarOnly040 = $calendar040.Used -and -not ($hasInteractiveActivityExclReads -or $hasMailReads040)
+        $hasInteractiveActivity = $hasInteractiveActivityExclReads -or $hasMailReads040 -or $calendar040.Used
+        # Stage 2: the conversion cards below KEEP their routing, tier, price and package beside a calendar (a shared mailbox keeps its calendar).
+        # They name the counts and ask for the delegates to be confirmed first. $calLead040 splices before a sentence: it ends in a space.
+        $calAdvice040 = Get-LoaCalendarConversionAdvice -Reading $calendar040
+        $calLead040 = if ($calAdvice040) { "$calAdvice040 " } else { '' }
+        # Beside the calendar sentence the Defender-scoped card opens its two paths with a colon, so the opener and Path A are one bullet
+        # and the card stays within seven. Without calendar use the text is what it was.
+        $pathsLead040 = if ($calAdvice040) { 'Two paths worth considering: Path A: ' } else { 'Two paths worth considering. Path A: ' }
         # Initialize $baseRec so the post-sub-tag fallback at the end of this scenario
         # has a defined variable in either branch (STALE_SIGNIN never assigns it).
         $baseRec = $null
@@ -350,6 +364,8 @@
             # routes an account into this branch, and they can be the only one it has, so the
             # card must be able to name them rather than assert activity it never identifies.
             if ($hasMailReads040) { [void]$activityDetails.Add("mailbox read activity ($(Get-LoaCountPhrase -Count ([int]$ctx.EmailRead) -Singular 'message' -Plural 'messages') read)") }
+            # Audit finding 28: the calendar can be the only signal that routes the account here. Said as what the report recorded.
+            if ($calendar040.Used) { [void]$activityDetails.Add("calendar activity ($(Get-LoaCalendarUsePhrase -Reading $calendar040) recorded)") }
             # Channels join on ';' -- each entry now carries its own ':' source list.
             # $rpDays / $wlSummary are hoisted above this branch (run-review item D).
             $activityStr = if ($activityDetails.Count -gt 0) { " ($($activityDetails -join '; '))" } else { "" }
@@ -378,7 +394,7 @@
             # opening reports is direct evidence the automation verdict cannot explain away,
             # and without it the fold above would route the seat here and this arm would
             # rebook it at Tier 1 under the verdict's own wording.
-            if ($ctx.NiSignatureVerdict -eq 'Automation' -and -not $hasHumanTeamsSignal -and -not $hasMailReads040 -and -not $hasLivePstn040 -and -not $hasHumanPbiSignal) {
+            if ($ctx.NiSignatureVerdict -eq 'Automation' -and -not $hasHumanTeamsSignal -and -not $hasMailReads040 -and -not $calendar040.Used -and -not $hasLivePstn040 -and -not $hasHumanPbiSignal) {
                 # NI sign-in log evidence says this "working" account is a machine, not a
                 # human riding background token refreshes -- the exact real-tenant case
                 # STALE_SIGNIN was built to describe (interactive-quiet but workload-active)
@@ -475,6 +491,7 @@
                 $rec.Confidence = 'Review'
                 $rec.Tier       = 2
                 $rec.Priority   = 45
+                if ($calendarOnly040) { $rec.Metadata['RemediationIneligible'] = $true }
                 if (-not $clearlyActive) { $results.Add($rec) }
             }
         } else {
@@ -1032,7 +1049,7 @@
                 }
                 # The Dynamics 365 sentence follows Path B: the two paths are ONE unit with two inline figures and no labelled
                 # money sentence, so the clause qualifies both and comes before the OneDrive callout. KEEP BYTE-TWINNED with 030.
-                $rec2.Text = "Distribution-shape mailbox -- 0 sent / $([int]$ctx.EmailReceive) received in ${rpDays}d, $mbDisplay retained, no sign-in for ${daysSinceSignIn}d -- currently in MDO policy scope. ${mailFlowRecency040}Two paths worth considering. Path A: converting to a shared mailbox while keeping a standalone Defender for O365 P1 add-on ($([char]0x20AC)$($mdoP1Annual.ToString('N2', [cultureinfo]::InvariantCulture))/yr) so the MDO policy remains enforceable -- $pathANet. Path B: excluding this mailbox from MDO policy scope and removing the license -- $pathBNet.$unassessedClause040$odConversionNote"
+                $rec2.Text = "Distribution-shape mailbox -- 0 sent / $([int]$ctx.EmailReceive) received in ${rpDays}d, $mbDisplay retained, no sign-in for ${daysSinceSignIn}d -- currently in MDO policy scope. ${mailFlowRecency040}${calLead040}${pathsLead040}converting to a shared mailbox while keeping a standalone Defender for O365 P1 add-on ($([char]0x20AC)$($mdoP1Annual.ToString('N2', [cultureinfo]::InvariantCulture))/yr) so the MDO policy remains enforceable -- $pathANet. Path B: excluding this mailbox from MDO policy scope and removing the license -- $pathBNet.$unassessedClause040$odConversionNote"
                 $rec2.Savings    = $netSavings
                 if ($tenant -and $tenant['IncludeAssessmentText']) { $rec2.Metadata.Presentation = @{ Alternative=$ctx.AnnualCost } }
                 $rec2.Confidence = 'High'
@@ -1054,7 +1071,7 @@
                 $moneyLineB = if ($ctx.AnnualCost -gt 0) {
                     " Potential annual savings: $([char]0x20AC)$($ctx.AnnualCost.ToString('N2', [cultureinfo]::InvariantCulture))."
                 } else { "" }
-                $rec2.Text = "Distribution-shape mailbox -- 0 sent / $([int]$ctx.EmailReceive) received in ${rpDays}d, $mbDisplay retained, no sign-in for ${daysSinceSignIn}d. ${mailFlowRecency040}May be a candidate for conversion to a shared mailbox (free under 50 GB, primary SMTP and aliases preserved).$odConversionNote$unassessedClause040$moneyLineB"
+                $rec2.Text = "Distribution-shape mailbox -- 0 sent / $([int]$ctx.EmailReceive) received in ${rpDays}d, $mbDisplay retained, no sign-in for ${daysSinceSignIn}d. ${mailFlowRecency040}${calLead040}May be a candidate for conversion to a shared mailbox (free under 50 GB, primary SMTP and aliases preserved).$odConversionNote$unassessedClause040$moneyLineB"
                 $rec2.Savings    = $ctx.AnnualCost
                 $rec2.Confidence = 'High'
                 # Tier 1: Savings == full AnnualCost here, so the override is numerically neutral.

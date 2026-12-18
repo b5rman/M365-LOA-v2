@@ -178,7 +178,11 @@
         # Confirmed Copilot use is app use beyond email (Get-HumanAppUseEvidence).
         $copilotUse135 = Get-LoaCopilotUse -Usage $ctx.CopilotUsage
         $copilotUndated135 = $copilotUse135.InUse -and -not $copilotUse135.Confirmed
-        $mailHeld135 = -not $mail135.InteractionClear -or $copilotUndated135
+        # Audit finding 28: a meeting created or interacted with in the email report is use of the mailbox that a Mail Contact cannot carry
+        # (it has no calendar), so a positive count holds the conversion like a send or a read. ONLY a positive count: a measured zero, a
+        # blank or invalid cell and a missing column change nothing. The count does not say who or what made the meeting.
+        $calendar135 = Get-LoaCalendarUseReading -Ctx $ctx
+        $mailHeld135 = -not $mail135.InteractionClear -or $copilotUndated135 -or $calendar135.Used
         $mailRowAbsent135 = $mail135.Send.State -eq 'RowAbsent'
         $mailFacts135 = [System.Collections.Generic.List[string]]::new()
         $mailActions135 = @(
@@ -187,6 +191,7 @@
         )
         if ($mailActions135.Count -gt 0) { $mailFacts135.Add("The email activity report recorded $($mailActions135 -join ' and ') during the reporting period.") }
         if ($mail135.Send.Value -gt 0) { $mailFacts135.Add('The send count does not identify who or what sent the mail.') }
+        if ($calendar135.Used) { $mailFacts135.Add("The email activity report recorded $(Get-LoaCalendarUsePhrase -Reading $calendar135) during the reporting period.") }
         $mailUnread135 = @(foreach ($name135 in 'Send', 'Read') { if ($mail135[$name135].State -in 'ColumnAbsent', 'ValueUnread') { $name135.ToLowerInvariant() } })
         if ($mailUnread135.Count -gt 0) { $mailFacts135.Add("The email activity report gives no valid $($mailUnread135 -join ' or ') count for this mailbox.") }
         # What the card says where the mail evidence is the only thing that holds the conversion. A conversion another gate holds
@@ -196,6 +201,10 @@
             $internalFwdClause
         } elseif ($held135) {
             "No savings are counted for converting this mailbox. $heldClause135"
+        } elseif ($calendar135.Used) {
+            # No legacy-protocol caveat here: it says a Mail Contact could replace the mailbox once that access is retired, the route this
+            # sentence withdraws.
+            "No savings are counted for converting this mailbox. A free Mail Contact has no calendar, so that conversion is not proposed. Review whether anyone still uses the mailbox's calendar."
         } else {
             "No savings are counted for converting this mailbox. A free Mail Contact could handle forwarding alone. Review whether anyone or any application still needs the mailbox.$(if ($legacyFired135) { " $legacyActivityCaveat135" })"
         }

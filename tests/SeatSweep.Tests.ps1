@@ -704,10 +704,10 @@ Describe 'SeatSweep.Grid.psd1 -- the default grid' {
         }
     }
     It 'covers the expanded Exchange review matrix without removing an existing axis' {
-        $script:grid.Shapes.Count | Should -Be 533 -Because '523 before the ten Copilot use shapes of the plan changes (audit finding 31); 515 before the eight Copilot use shapes of audit finding 31; 507 before the eight recorded-call shapes of the remaining telephone routes (audit finding 32); 485 before the 22 forwarding shapes of audit finding 29; 481 before the four telephone shapes of audit finding 32; 474 before the seven mailbox shapes of card 265 (2026-12-14); 465 before the nine removal and conversion DLP shapes of audit finding 37; 457 before the eight DLP twins of the remaining routes (audit finding 37); 453 before the four SharePoint-row shapes of the background-sync seat (audit finding 30); 431 before the twenty-two Exchange data loss prevention shapes of audit finding 37; 418 before the thirteen shapes of audit finding 27 (six email-only and seven web-only seats on the 1 TB boundary and the unmeasured states); 411 before the seven OneDrive storage shapes of audit finding 26; 401 before the ten hold-evidence shapes of audit finding 01 (eDiscovery, exclusion and unresolved markers); 348 before Lane B (24 Intune evidence shapes), Lane D (12 licence-state shapes) and Lane C (10 governance evidence shapes); 394 before the four room shapes and the three guest shapes (two shared-mailbox, one without Exchange) of the room provider rule and the guest netting (2026-11-22)'
+        $script:grid.Shapes.Count | Should -Be 558 -Because '552 before the six conversion shapes of audit finding 28 (the never signed in and the dormant mailbox that receives 150 messages, beside a measured-zero calendar and a positive in each column); 533 before the nineteen calendar shapes of audit finding 28 (a measured-zero twin and a positive in each column on seven seats, and a blank cell on the standalone mailbox); 523 before the ten Copilot use shapes of the plan changes (audit finding 31); 515 before the eight Copilot use shapes of audit finding 31; 507 before the eight recorded-call shapes of the remaining telephone routes (audit finding 32); 485 before the 22 forwarding shapes of audit finding 29; 481 before the four telephone shapes of audit finding 32; 474 before the seven mailbox shapes of card 265 (2026-12-14); 465 before the nine removal and conversion DLP shapes of audit finding 37; 457 before the eight DLP twins of the remaining routes (audit finding 37); 453 before the four SharePoint-row shapes of the background-sync seat (audit finding 30); 431 before the twenty-two Exchange data loss prevention shapes of audit finding 37; 418 before the thirteen shapes of audit finding 27 (six email-only and seven web-only seats on the 1 TB boundary and the unmeasured states); 411 before the seven OneDrive storage shapes of audit finding 26; 401 before the ten hold-evidence shapes of audit finding 01 (eDiscovery, exclusion and unresolved markers); 348 before Lane B (24 Intune evidence shapes), Lane D (12 licence-state shapes) and Lane C (10 governance evidence shapes); 394 before the four room shapes and the three guest shapes (two shared-mailbox, one without Exchange) of the room provider rule and the guest netting (2026-11-22)'
         $script:grid.Stacks.Count | Should -Be 277 -Because '275 before the call queue and shared phone stacks (audit finding 32, the remaining routes); 268 before the seven telephone stacks of audit finding 32; 266 before the two Exchange Online (Plan 2) stacks beside a licence that keeps the Exchange DLP right (audit finding 37); 265 before the Office 365 E1 + Office 365 F3 stack of audit finding 26; 245 before the two Teams Rooms stacks of 2026-11-21, 247 before the seven Teams Rooms follow-up stacks of 2026-11-22, 254 before the four stacks of the guest Teams Phone netting and the room provider rule, 258 before the two stacks of 085 beside a whole-account shared-mailbox route, 260 before the two stacks of 180 and 250 beside 070''s removal of the E5, 262 before the three stacks of 085''s consolidation beside 105''s Teams Phone swap (2026-11-23)'
         (@($script:grid.Families).Count * @($script:grid.PstnData).Count *
-            $script:grid.Shapes.Count * $script:grid.Stacks.Count) | Should -Be 590564
+            $script:grid.Shapes.Count * $script:grid.Stacks.Count) | Should -Be 618264
         $script:grid.Shapes.ContainsKey('exConfirmedArchiveAbsent') | Should -BeTrue
         @($script:grid.Shapes['exConfirmedArchiveAbsent']) | Should -Contain 'archiveConfirmedAbsent'
         $confirmedAbsent = $script:grid.Traits['archiveConfirmedAbsent']
@@ -6547,5 +6547,171 @@ Describe 'SeatSweep.Worker.ps1 -- the Entra governance evidence op _EntraGoverna
         @{ Name = 'a feature left out'; Plain = @{ Loaded = $true; Complete = $true; FeatureReasons = @{ PimGroups = ''; Approvers = ''; AccessReviews = '' } } }
         @{ Name = 'a field the evidence does not have'; Plain = @{ Loaded = $true; Complete = $true; FeatureReasons = @{ PimGroups = ''; Approvers = ''; AccessReviews = ''; AccessPackages = '' }; PolicyCount = 0 } }) {
         { ConvertTo-SweepEntraGovernance -Plain $Plain -Trait 'zz' } | Should -Throw "*Trait 'zz'*"
+    }
+}
+
+Describe 'Invoke-SeatSweep.ps1 -- the default grid reaches the cards a calendar stops from booking "unused", beside the measured-zero twin of each (audit finding 28)' {
+    # 275, 030, 040, 050 and 135 book the mailbox's removal, conversion or the whole account on "no email activity"; a positive meeting count in the email report
+    # row is use of the mailbox, and only a positive does that. The twin with measured zeros keeps its booking, and the grid's existing forward rows (which carry no
+    # meeting column) are the missing-header state. Swept here on the current tree twice (nothing else is compared), over three suites.
+    BeforeAll {
+        $script:cgOut = Join-Path $TestDrive 'calendar-grid'
+        $script:cgStacks = @('EXCHANGESTANDARD', 'ENTERPRISEPACK', 'SPE_E3')
+        $script:cgGrid = Import-PowerShellDataFile -Path (Join-Path $script:toolsDir 'SeatSweep.Grid.psd1') -SkipLimitCheck
+        $script:cgShapes = @($script:cgGrid.Shapes.Keys | Where-Object { $_ -match 'Cal(Zero|Created|Interacted|Blank)$' } | Sort-Object)
+        if ($script:cgShapes.Count -ne 19) { throw "expected the nineteen calendar shapes, found $($script:cgShapes.Count): an empty list would sweep the whole grid" }
+        $script:cgDiff = & (Join-Path $script:toolsDir 'Invoke-SeatSweep.ps1') -BaselinePath $script:repoRoot -CandidatePath $script:repoRoot `
+            -Families 'Enterprise' -PstnData $true -Shapes $script:cgShapes -Stacks $script:cgStacks -OutputDirectory $script:cgOut -PassThru
+        $script:cgRun = Get-Content (Join-Path $script:cgOut 'run-candidate.json') -Raw | ConvertFrom-Json
+        function script:Get-CgSeat { param([string]$Shape, [string]$Stack) @($script:cgRun.seats | Where-Object { $_.shape -eq $Shape -and $_.stack -eq $Stack })[0] }
+        function script:Get-CgRec { param($Seat, [string]$Tag) @($Seat.recs | Where-Object { $_.tag -eq $Tag }) }
+    }
+    It 'sweeps clean: nineteen shapes on three stacks, every seat present, no scenario error' {
+        $script:cgShapes.Count | Should -Be 19
+        $script:cgDiff.invariants.verdict | Should -Be 'PASS'
+        $script:cgDiff.seatsCompared | Should -Be 57
+        $script:cgDiff.seatsDiffering | Should -Be 0
+        $script:cgRun.scenarioErrors | Should -Be 0
+    }
+    It 'gives the twins their raw rows: a meeting column per positive, a blank cell, and the counters at zero' {
+        $trait = { param($shape) $last = @{}; foreach ($name in @($script:cgGrid.Shapes[$shape])) { foreach ($k in $script:cgGrid.Traits[$name].Keys) { $last[$k] = $script:cgGrid.Traits[$name][$k] } }; $last }
+        foreach ($shape in $script:cgShapes) {
+            $facts = & $trait $shape
+            ($facts.Email.'Send Count', $facts.Email.'Receive Count', $facts.Email.'Read Count') | Should -Be @(0, 0, 0) -Because $shape
+            ($facts.EmailSend, $facts.EmailReceive, $facts.EmailRead, $facts.EmailTotal) | Should -Be @(0, 0, 0, 0) -Because "$shape : the counters follow the row"
+            $created = $facts.Email.'Meeting Created Count'; $interacted = $facts.Email.'Meeting Interacted Count'
+            if ($shape -like '*CalZero') { ($created, $interacted) | Should -Be @(0, 0) -Because $shape }
+            if ($shape -like '*CalCreated') { ($created, $interacted) | Should -Be @(9, 0) -Because $shape }
+            if ($shape -like '*CalInteracted') { ($created, $interacted) | Should -Be @(0, 35) -Because $shape }
+            if ($shape -like '*CalBlank') { $created | Should -BeExactly '' -Because $shape }
+        }
+    }
+    It '275 books the standalone mailbox on measured zeros and stands down on either positive and on a blank cell' {
+        $zero = Get-CgSeat 'exTeamsWebCalZero' 'EXCHANGESTANDARD'
+        $rec = Get-CgRec $zero 'EXO_SHELFWARE'
+        $rec.Count | Should -Be 1
+        $rec[0].tier | Should -Be 1
+        (ConvertTo-StableDecimal $rec[0].savings) | Should -Be (ConvertTo-StableDecimal $zero.annual)
+        (ConvertTo-StableDecimal $zero.rowSav) | Should -Be (ConvertTo-StableDecimal $zero.annual)
+        foreach ($shape in 'exTeamsWebCalCreated', 'exTeamsWebCalInteracted', 'exTeamsWebCalBlank') {
+            $seat = Get-CgSeat $shape 'EXCHANGESTANDARD'
+            (Get-CgRec $seat 'EXO_SHELFWARE').Count | Should -Be 0 -Because $shape
+            (ConvertTo-StableDecimal $seat.rowSav) | Should -Be 0 -Because $shape
+        }
+    }
+    It '030 books the whole account on measured zeros and holds it to a Review card of EUR 0 beside either positive: <Stack>' -ForEach @(
+        @{ Stack = 'EXCHANGESTANDARD' }, @{ Stack = 'ENTERPRISEPACK' }, @{ Stack = 'SPE_E3' }
+    ) {
+        $zero = Get-CgSeat 'nonGuestNeverCalZero' $Stack
+        $rec = Get-CgRec $zero 'NEVER_SIGNED_IN'
+        $rec[0].tier | Should -Be 1
+        (ConvertTo-StableDecimal $zero.rowSav) | Should -Be (ConvertTo-StableDecimal $zero.annual)
+        foreach ($shape in 'nonGuestNeverCalCreated', 'nonGuestNeverCalInteracted') {
+            $seat = Get-CgSeat $shape $Stack
+            $card = Get-CgRec $seat 'NEVER_SIGNED_IN'
+            $card.Count | Should -Be 1 -Because $shape
+            $card[0].tier | Should -Be 2
+            $card[0].confidence | Should -Be 'Review'
+            (ConvertTo-StableDecimal $seat.rowSav) | Should -Be 0 -Because $shape
+        }
+    }
+    It '040 books the dormant account on measured zeros and routes either positive to STALE_SIGNIN at EUR 0: <Stack>' -ForEach @(
+        @{ Stack = 'EXCHANGESTANDARD' }, @{ Stack = 'ENTERPRISEPACK' }, @{ Stack = 'SPE_E3' }
+    ) {
+        $zero = Get-CgSeat 'nonGuestDormantCalZero' $Stack
+        (Get-CgRec $zero 'DORMANT')[0].tier | Should -Be 1
+        (ConvertTo-StableDecimal $zero.rowSav) | Should -Be (ConvertTo-StableDecimal $zero.annual)
+        foreach ($shape in 'nonGuestDormantCalCreated', 'nonGuestDormantCalInteracted') {
+            $seat = Get-CgSeat $shape $Stack
+            (Get-CgRec $seat 'DORMANT').Count | Should -Be 0 -Because $shape
+            $card = Get-CgRec $seat 'STALE_SIGNIN'
+            $card.Count | Should -Be 1 -Because $shape
+            $card[0].tier | Should -Be 2
+            (ConvertTo-StableDecimal $card[0].savings) | Should -Be 0
+            (ConvertTo-StableDecimal $seat.rowSav) | Should -BeLessThan (ConvertTo-StableDecimal $zero.annual) -Because $shape
+        }
+    }
+    It '050 books the idle account on measured zeros and takes the mail-read exit beside either positive: <Stack>' -ForEach @(
+        @{ Stack = 'ENTERPRISEPACK'; Booked = 226.56d }
+        @{ Stack = 'SPE_E3'; Booked = 371.64d }
+    ) {
+        $zero = Get-CgSeat 'nonGuestNoActCalZero' $Stack
+        (Get-CgRec $zero 'NO_ACTIVITY')[0].tier | Should -Be 1
+        (ConvertTo-StableDecimal $zero.rowSav) | Should -Be $Booked
+        foreach ($shape in 'nonGuestNoActCalCreated', 'nonGuestNoActCalInteracted') {
+            $seat = Get-CgSeat $shape $Stack
+            @($seat.recs | Where-Object { $_.tag -in 'NO_ACTIVITY', 'BACKGROUND_SYNC', 'COLD_STORAGE' }).Count | Should -Be 0 -Because $shape
+        }
+    }
+    It '135 books the forwarding mailbox on measured zeros and holds the conversion at Tier 2, Review, EUR 0 beside either positive, recent and dormant' {
+        $zero = Get-CgSeat 'exForwardCalZero' 'EXCHANGESTANDARD'
+        (ConvertTo-StableDecimal (Get-CgRec $zero 'FORWARDING_MAILBOX')[0].savings) | Should -Be 42
+        $dormant = Get-CgSeat 'exForwardDormantCalZero' 'EXCHANGESTANDARD'
+        (Get-CgRec $dormant 'DORMANT')[0].tier | Should -Be 1 -Because '040 books the whole plan first on the dormant arm and nets 135 to 0'
+        foreach ($shape in 'exForwardCalCreated', 'exForwardCalInteracted', 'exForwardDormantCalCreated', 'exForwardDormantCalInteracted') {
+            $seat = Get-CgSeat $shape 'EXCHANGESTANDARD'
+            $card = Get-CgRec $seat 'FORWARDING_MAILBOX'
+            $card.Count | Should -Be 1 -Because "$shape : 256 defers on the tag"
+            $card[0].tier | Should -Be 2
+            $card[0].confidence | Should -Be 'Review'
+            (ConvertTo-StableDecimal $card[0].savings) | Should -Be 0
+            (ConvertTo-StableDecimal $seat.rowSav) | Should -Be 0 -Because $shape
+        }
+    }
+}
+
+Describe 'Invoke-SeatSweep.ps1 -- the default grid reaches the shared-mailbox conversion of a mailbox with a calendar: the card, tier, figure and claims stay, the text changes (audit finding 28, stage 2)' {
+    # 030 and 040 convert a mailbox that receives mail and sends none; a positive meeting count in the email report row does not stop the conversion (a shared mailbox keeps
+    # its calendar), it adds the counts and a request to confirm the delegates to the card's text. Swept on the current tree twice (nothing else is compared), over three suites.
+    BeforeAll {
+        $script:cvOut = Join-Path $TestDrive 'calendar-conversion-grid'
+        $script:cvStacks = @('EXCHANGESTANDARD', 'ENTERPRISEPACK', 'SPE_E3')
+        $script:cvGrid = Import-PowerShellDataFile -Path (Join-Path $script:toolsDir 'SeatSweep.Grid.psd1') -SkipLimitCheck
+        $script:cvShapes = @($script:cvGrid.Shapes.Keys | Where-Object { $_ -match 'CalConv(Zero|Created|Interacted)$' } | Sort-Object)
+        if ($script:cvShapes.Count -ne 6) { throw "expected the six conversion shapes, found $($script:cvShapes.Count): an empty list would sweep the whole grid" }
+        $script:cvDiff = & (Join-Path $script:toolsDir 'Invoke-SeatSweep.ps1') -BaselinePath $script:repoRoot -CandidatePath $script:repoRoot `
+            -Families 'Enterprise' -PstnData $true -Shapes $script:cvShapes -Stacks $script:cvStacks -OutputDirectory $script:cvOut -PassThru
+        $script:cvRun = Get-Content (Join-Path $script:cvOut 'run-candidate.json') -Raw | ConvertFrom-Json
+        function script:Get-CvSeat { param([string]$Shape, [string]$Stack) @($script:cvRun.seats | Where-Object { $_.shape -eq $Shape -and $_.stack -eq $Stack })[0] }
+        function script:Get-CvRec { param($Seat, [string]$Tag) @($Seat.recs | Where-Object { $_.tag -eq $Tag }) }
+    }
+    It '(control) sweeps clean: six shapes on three stacks, every seat present, no scenario error' {
+        $script:cvShapes.Count | Should -Be 6
+        $script:cvDiff.invariants.verdict | Should -Be 'PASS'
+        $script:cvDiff.seatsCompared | Should -Be 18
+        $script:cvDiff.seatsDiffering | Should -Be 0
+        $script:cvRun.scenarioErrors | Should -Be 0
+    }
+    It '(control) gives the twins their raw rows: 150 received, no send, a meeting column per positive and the counters that follow the row' {
+        foreach ($shape in $script:cvShapes) {
+            $facts = @{}
+            foreach ($name in @($script:cvGrid.Shapes[$shape])) { foreach ($k in $script:cvGrid.Traits[$name].Keys) { $facts[$k] = $script:cvGrid.Traits[$name][$k] } }
+            ($facts.Email.'Send Count', $facts.Email.'Receive Count', $facts.Email.'Read Count') | Should -Be @(0, 150, 0) -Because $shape
+            ($facts.EmailSend, $facts.EmailReceive, $facts.EmailRead, $facts.EmailTotal) | Should -Be @(0, 150, 0, 150) -Because "$shape : the counters follow the row"
+            $created = $facts.Email.'Meeting Created Count'; $interacted = $facts.Email.'Meeting Interacted Count'
+            if ($shape -like '*CalConvZero') { ($created, $interacted) | Should -Be @(0, 0) -Because $shape }
+            if ($shape -like '*CalConvCreated') { ($created, $interacted) | Should -Be @(9, 0) -Because $shape }
+            if ($shape -like '*CalConvInteracted') { ($created, $interacted) | Should -Be @(0, 35) -Because $shape }
+        }
+    }
+    It '<Arm>, <Stack>: either positive keeps the conversion card, tier, confidence, figure, claims and row, and changes its text' -ForEach @(
+        foreach ($arm in 'Never', 'Dormant') { foreach ($stack in 'EXCHANGESTANDARD', 'ENTERPRISEPACK', 'SPE_E3') { @{ Arm = $arm; Stack = $stack } } }
+    ) {
+        $zero = Get-CvSeat "nonGuest${Arm}CalConvZero" $Stack
+        $zeroCard = Get-CvRec $zero 'SHARED_MBX_CANDIDATE'
+        $zeroCard.Count | Should -Be 1 -Because 'the measured-zero twin is the conversion candidate'
+        foreach ($shape in "nonGuest${Arm}CalConvCreated", "nonGuest${Arm}CalConvInteracted") {
+            $seat = Get-CvSeat $shape $Stack
+            $card = Get-CvRec $seat 'SHARED_MBX_CANDIDATE'
+            $card.Count | Should -Be 1 -Because $shape
+            $card[0].tier | Should -Be $zeroCard[0].tier
+            $card[0].confidence | Should -Be $zeroCard[0].confidence
+            (ConvertTo-StableDecimal $card[0].savings) | Should -Be (ConvertTo-StableDecimal $zeroCard[0].savings) -Because $shape
+            @($card[0].flaggedSkus) -join '+' | Should -Be (@($zeroCard[0].flaggedSkus) -join '+')
+            (ConvertTo-StableDecimal $seat.rowSav) | Should -Be (ConvertTo-StableDecimal $zero.rowSav) -Because $shape
+            $seat.breakdown | Should -Be $zero.breakdown
+            $seat.allTags | Should -Be $zero.allTags
+            $card[0].textHash | Should -Not -Be $zeroCard[0].textHash -Because "$shape : the card now names the calendar"
+        }
     }
 }

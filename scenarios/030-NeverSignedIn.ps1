@@ -180,6 +180,20 @@
         }
         $hasWorkloadSignal030 = ($ctx.EmailSend -gt 0 -or $ctx.EmailReceive -gt 0 -or [int]$ctx.EmailRead -gt 0 -or $ctx.TeamsTotal -gt 0 -or $ctx.ODTotal -gt 0 -or $ctx.SPTotal -gt 0 -or
                                  $ctx.UsesDesktop -or $ctx.UsesWeb -or $ctx.UsesMobile -or $hasHumanTeamsSignal -or $hasTeamsClientUse030 -or $hasLivePstn030 -or $hasHumanPbiSignal)
+        # Audit finding 28: a meeting created or interacted with in the email report is use of the mailbox that none of the counters above
+        # holds. ONLY a positive count is a signal: a measured zero, a blank or invalid cell and a missing column leave the account as it
+        # was. Where the calendar is the one signal that opens the activity branch below, its card is an advisory a remediation package may
+        # not act on (Metadata.RemediationIneligible, the 01 routing contract); beside any other signal the card keeps its routing.
+        $calendar030 = Get-LoaCalendarUseReading -Ctx $ctx
+        $calendarOnly030 = $calendar030.Used -and -not $hasWorkloadSignal030
+        $hasWorkloadSignal030 = $hasWorkloadSignal030 -or $calendar030.Used
+        # Stage 2: the conversion cards below KEEP their routing, tier, price and package beside a calendar (a shared mailbox keeps its calendar).
+        # They name the counts and ask for the delegates to be confirmed first. $calLead030 splices before a sentence: it ends in a space.
+        $calAdvice030 = Get-LoaCalendarConversionAdvice -Reading $calendar030
+        $calLead030 = if ($calAdvice030) { "$calAdvice030 " } else { '' }
+        # Beside the calendar sentence the Defender-scoped card opens its two paths with a colon, so the opener and Path A are one bullet
+        # and the card stays within seven. Without calendar use the text is what it was.
+        $pathsLead030 = if ($calAdvice030) { 'Two paths worth considering: Path A: ' } else { 'Two paths worth considering. Path A: ' }
 
         # A2 (PR-B): the watch is a NARRATIVE -- "provisioned, not touched yet, give it time"
         # -- and measured workload activity falsifies it outright. On the 20260825 reference
@@ -505,7 +519,8 @@
         # AnnualCost at Tier 1, and a measured report view is exactly the human evidence
         # the verdict cannot explain away. The seat falls through to the activity branch
         # below, which names the views and books nothing.
-        if ($ctx.NiSignatureVerdict -eq 'Automation' -and -not $hasHumanTeamsSignal -and -not $hasTeamsClientUse030 -and -not $onboardingBand030 -and -not $hasLivePstn030 -and -not $hasHumanPbiSignal) {
+        # Audit finding 28: -not $calendar030.Used, as for a mail read in 040: the verdict cannot explain away a person's meetings.
+        if ($ctx.NiSignatureVerdict -eq 'Automation' -and -not $hasHumanTeamsSignal -and -not $hasTeamsClientUse030 -and -not $onboardingBand030 -and -not $hasLivePstn030 -and -not $calendar030.Used -and -not $hasHumanPbiSignal) {
             # RC-F7 (cubic r1): mirror the file's existing $patternSignal idiom below -- a
             # role match (Directory Synchronization Accounts) is not a "naming pattern", so
             # the corroboration sentence must not claim one when the role is what matched.
@@ -652,6 +667,9 @@
                 # also sent or received, "email activity" already covers the reads.
                 [void]$activityDetails.Add("mailbox read activity")
             }
+            # Audit finding 28: the calendar can be the only signal that brought the account here, and an empty list renders a literal "()".
+            # No ',' inside the entry: the list is comma-joined, so a nested comma would read as another finding.
+            if ($calendar030.Used) { [void]$activityDetails.Add("calendar activity: $(Get-LoaCalendarUsePhrase -Reading $calendar030)") }
             if ($ctx.TeamsTotal -gt 0) { [void]$activityDetails.Add("Teams activity") }
             if ($ctx.ODTotal -gt 0) { [void]$activityDetails.Add("OneDrive activity") }
             if ($ctx.SPTotal -gt 0) { [void]$activityDetails.Add("SharePoint activity") }
@@ -882,7 +900,7 @@
                     # removes the licence and any Teams client with it.
                     # The Dynamics 365 sentence follows Path B: the two paths are ONE unit with two inline figures and no labelled
                     # money sentence, so the clause qualifies both and comes before the caveat and the OneDrive callout.
-                    $rec.Text = "Distribution-shape mailbox -- 0 sent / $([int]$ctx.EmailReceive) received in ${rpd}d, $mbDisplay retained, and no interactive sign-in on record -- currently in MDO policy scope. ${mailFlowRecency030}Two paths worth considering. Path A: converting to a shared mailbox while keeping a standalone Defender for O365 P1 add-on ($([char]0x20AC)$($mdoP1Annual.ToString('N2', [cultureinfo]::InvariantCulture))/yr) so the MDO policy remains enforceable -- $pathANet. Path B: excluding this mailbox from MDO policy scope and removing the license -- $pathBNet.$unassessedClause030$teamsClientCaveat030$odConversionNote030"
+                    $rec.Text = "Distribution-shape mailbox -- 0 sent / $([int]$ctx.EmailReceive) received in ${rpd}d, $mbDisplay retained, and no interactive sign-in on record -- currently in MDO policy scope. ${mailFlowRecency030}${calLead030}${pathsLead030}converting to a shared mailbox while keeping a standalone Defender for O365 P1 add-on ($([char]0x20AC)$($mdoP1Annual.ToString('N2', [cultureinfo]::InvariantCulture))/yr) so the MDO policy remains enforceable -- $pathANet. Path B: excluding this mailbox from MDO policy scope and removing the license -- $pathBNet.$unassessedClause030$teamsClientCaveat030$odConversionNote030"
                     $rec.Savings    = $netSavings
                     if ($tenant -and $tenant['IncludeAssessmentText']) { $rec.Metadata.Presentation = @{ Alternative=$ctx.AnnualCost } }
                     $rec.Confidence = 'High'
@@ -908,7 +926,7 @@
                     $moneyLine030 = if ($ctx.AnnualCost -gt 0) {
                         " Potential annual savings: $([char]0x20AC)$($ctx.AnnualCost.ToString('N2', [cultureinfo]::InvariantCulture))."
                     } else { "" }
-                    $rec.Text = "Distribution-shape mailbox -- 0 sent / $([int]$ctx.EmailReceive) received in ${rpd}d, $mbDisplay retained, and no interactive sign-in on record. ${mailFlowRecency030}May be a candidate for conversion to a shared mailbox (free under 50 GB, primary SMTP and aliases preserved).$teamsClientCaveat030$odConversionNote030$unassessedClause030$moneyLine030"
+                    $rec.Text = "Distribution-shape mailbox -- 0 sent / $([int]$ctx.EmailReceive) received in ${rpd}d, $mbDisplay retained, and no interactive sign-in on record. ${mailFlowRecency030}${calLead030}May be a candidate for conversion to a shared mailbox (free under 50 GB, primary SMTP and aliases preserved).$teamsClientCaveat030$odConversionNote030$unassessedClause030$moneyLine030"
                     $rec.Savings    = $ctx.AnnualCost
                     $rec.Confidence = 'High'
                     # Tier 1: Savings == full AnnualCost, so the override is numerically neutral.
@@ -959,10 +977,14 @@
                 # brings its own leading space -- so the profile is trimmed BEFORE the caveat
                 # is appended, or the two spaces meet (the first draft's own test caught it).
                 $rcvProfile030 = " The receive-only profile (0 sent, $([int]$ctx.EmailReceive) received, no other workload activity) matches a mailbox used only to receive mail. ${mailFlowRecency030}"
+                # Audit finding 28: "no other workload activity" is false beside a measured calendar use, so the profile says what the mail did and no more.
+                if ($calendar030.Used) { $rcvProfile030 = " The mail profile is receive-only (0 sent, $([int]$ctx.EmailReceive) received). ${mailFlowRecency030}" }
+                # A card held for Exchange DLP or the telephone service proposes no conversion now, so its suggestion asks for no delegates.
+                $calLeadSec030 = if ($dlpGate030.Blocked) { '' } else { $calLead030 }
                 if ($onboardingBand030) {
                     $sharedMbxNote = $rcvProfile030.TrimEnd() + $teamsClientCaveat030
                 } else {
-                $sharedMbxNote = "${rcvProfile030}Consider whether conversion to a shared mailbox (free under 50 GB, primary SMTP and aliases preserved) would keep the mail flowing and free the license (approximately $([char]0x20AC)$($ctx.AnnualCost.ToString('N2', [cultureinfo]::InvariantCulture))/yr).$teamsClientCaveat030"
+                $sharedMbxNote = "${rcvProfile030}${calLeadSec030}Consider whether conversion to a shared mailbox (free under 50 GB, primary SMTP and aliases preserved) would keep the mail flowing and free the license (approximately $([char]0x20AC)$($ctx.AnnualCost.ToString('N2', [cultureinfo]::InvariantCulture))/yr).$teamsClientCaveat030"
                 if ($ctx.MdoCoverageNonBuiltIn -and $mdoP1Annual -gt 0) {
                     $rawNet = [math]::Round($ctx.AnnualCost - $mdoP1Annual, 2)
                     $netProse = if ($rawNet -lt [decimal]0) { [decimal]0 } else { $rawNet }
@@ -1042,6 +1064,7 @@
             # falsely booked).
             # Tier 2 lets the scenario's own Savings=0 actually reach the CSV.
             $rec.Tier       = 2
+            if ($calendarOnly030) { $rec.Metadata['RemediationIneligible'] = $true }
             $results.Add($rec)
         } else {
             $rpd = if ($tenant -and $tenant.ContainsKey('ReportPeriod')) { $tenant.ReportPeriod -replace '\D','' } else { '90' }

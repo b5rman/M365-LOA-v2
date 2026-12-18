@@ -36,8 +36,11 @@
 #
 # The grid started as the PR #255 review sweep (laneE-adv7, 16,168 seats), ported verbatim except
 # for two shape names (gNoMbxOd5g / gNoMbxCaOd5g, which the prototype called *BigOd* while
-# setting 5 GB), and has been extended since. CURRENT TOTAL: 590,564 seats
-# (533 shapes x 277 stacks x 2 families x 2 PstnData states) -- audit finding 31, the plan changes (one trait with an unreadable app date and ten
+# setting 5 GB), and has been extended since. CURRENT TOTAL: 618,264 seats
+# (558 shapes x 277 stacks x 2 families x 2 PstnData states) -- audit finding 28, the conversion advice (three traits with the 150-received report row and six shapes: the never signed in and the dormant
+# mailbox beside a measured-zero calendar and a positive in each column; no stack; 611,616 seats before it) -- audit finding 28, the calendar (four traits with the raw email report row and its two meeting
+# columns, and nineteen shapes: a measured-zero twin and a positive in each column on the never signed in, dormant, idle, external-forward (recent and dormant)
+# and standalone-mailbox seats, and a blank cell on the last; no stack; 590,564 seats before it) -- audit finding 31, the plan changes (one trait with an unreadable app date and ten
 # shapes, recent Copilot use beside each card that proposes a smaller plan; no stack; 579,484 seats before it) -- audit finding 31 (recent Copilot use: three traits with the raw usage report row
 # and eight shapes; no stack; 570,620 seats before it) -- audit finding 32, the remaining routes (eight shapes with recorded calls, one per
 # removal or downgrade route, and two stacks: a call queue account with Microsoft 365 E3, a shared phone with a mailbox plan; 557,700 seats before it) -- audit finding 29 (who uses a forwarding mailbox: nine traits with the raw
@@ -566,6 +569,17 @@
         fwdAppSends    = @{ Email = @{ 'User Principal Name' = 'testuser@contoso.com'; 'Send Count' = 20; 'Receive Count' = 80; 'Read Count' = 0 }; EmailSend = 20; EmailReceive = 80; EmailRead = 0; EmailTotal = 100 }
         # A Teams web client and no Teams action: active enough that 050 leaves the seat, so 275 speaks beside a held 135.
         fwdTeamsWeb    = @{ TeamsUsesWeb = $true; TeamsPlatStr = 'Web'; HasAnyActivity = $true }
+        # Audit finding 28 (what the calendar says of a mailbox): the email report row with its two meeting columns beside the counters it leaves at zero. The
+        # other fwd* rows carry no meeting column, which is the missing-header state. Each goes LAST in its shape.
+        calZero        = @{ Email = @{ 'User Principal Name' = 'testuser@contoso.com'; 'Send Count' = 0; 'Receive Count' = 0; 'Read Count' = 0; 'Meeting Created Count' = 0; 'Meeting Interacted Count' = 0 }; EmailSend = 0; EmailReceive = 0; EmailRead = 0; EmailTotal = 0; EmailIntensity = 'Low' }
+        calCreated     = @{ Email = @{ 'User Principal Name' = 'testuser@contoso.com'; 'Send Count' = 0; 'Receive Count' = 0; 'Read Count' = 0; 'Meeting Created Count' = 9; 'Meeting Interacted Count' = 0 }; EmailSend = 0; EmailReceive = 0; EmailRead = 0; EmailTotal = 0; EmailIntensity = 'Low' }
+        calInteracted  = @{ Email = @{ 'User Principal Name' = 'testuser@contoso.com'; 'Send Count' = 0; 'Receive Count' = 0; 'Read Count' = 0; 'Meeting Created Count' = 0; 'Meeting Interacted Count' = 35 }; EmailSend = 0; EmailReceive = 0; EmailRead = 0; EmailTotal = 0; EmailIntensity = 'Low' }
+        calBlank       = @{ Email = @{ 'User Principal Name' = 'testuser@contoso.com'; 'Send Count' = 0; 'Receive Count' = 0; 'Read Count' = 0; 'Meeting Created Count' = ''; 'Meeting Interacted Count' = 0 }; EmailSend = 0; EmailReceive = 0; EmailRead = 0; EmailTotal = 0; EmailIntensity = 'Low' }
+        # Audit finding 28, stage 2 (the conversion advice): the same report row for a mailbox that receives 150 messages and sends none, which is what 030 and 040
+        # offer to convert to a shared mailbox (the 1,500 MB default mailbox is past their 100 MB bar). Each goes LAST in its shape.
+        calConvZero    = @{ Email = @{ 'User Principal Name' = 'testuser@contoso.com'; 'Send Count' = 0; 'Receive Count' = 150; 'Read Count' = 0; 'Meeting Created Count' = 0; 'Meeting Interacted Count' = 0 }; EmailSend = 0; EmailReceive = 150; EmailRead = 0; EmailTotal = 150; EmailIntensity = 'Medium'; HasAnyActivity = $true }
+        calConvCreated = @{ Email = @{ 'User Principal Name' = 'testuser@contoso.com'; 'Send Count' = 0; 'Receive Count' = 150; 'Read Count' = 0; 'Meeting Created Count' = 9; 'Meeting Interacted Count' = 0 }; EmailSend = 0; EmailReceive = 150; EmailRead = 0; EmailTotal = 150; EmailIntensity = 'Medium'; HasAnyActivity = $true }
+        calConvInteracted = @{ Email = @{ 'User Principal Name' = 'testuser@contoso.com'; 'Send Count' = 0; 'Receive Count' = 150; 'Read Count' = 0; 'Meeting Created Count' = 0; 'Meeting Interacted Count' = 35 }; EmailSend = 0; EmailReceive = 150; EmailRead = 0; EmailTotal = 150; EmailIntensity = 'Medium'; HasAnyActivity = $true }
         spRow          = @{ SharePoint = @{ 'User Principal Name' = 'testuser@contoso.com' } }
         teamsLow       = @{ Teams = @{ 'User Principal Name' = 'testuser@contoso.com' }; TeamsIntensity = 'Low'; TeamsTotal = 0 }
         # The positive twins: a SharePoint row that reads 2 files (220's "Low SharePoint activity (2 files
@@ -2015,6 +2029,36 @@
         exForwardBlankSendTeamsWeb         = @('exchangeRows', 'b2bFwd', 'fwdTeamsWeb', 'fwdBlankSend')
         exForwardNoRowTeamsWeb             = @('emailNoRow', 'b2bFwd', 'fwdTeamsWeb')
         exForwardZeroTeamsWeb              = @('exchangeRows', 'b2bFwd', 'fwdTeamsWeb', 'fwdZero')
+        # Audit finding 28: the same seat beside a measured-zero calendar, a positive in each column and (275) a blank cell. 275: a Teams web client and no
+        # forward, so 050 leaves the seat and 275 speaks; 030, 040 and 050: the never signed in, dormant and idle member; 135: the external forward, recent
+        # (a Teams web client, or 050 and 275 take it first) and dormant.
+        exTeamsWebCalZero                  = @('exchangeRows', 'fwdTeamsWeb', 'calZero')
+        exTeamsWebCalCreated               = @('exchangeRows', 'fwdTeamsWeb', 'calCreated')
+        exTeamsWebCalInteracted            = @('exchangeRows', 'fwdTeamsWeb', 'calInteracted')
+        exTeamsWebCalBlank                 = @('exchangeRows', 'fwdTeamsWeb', 'calBlank')
+        nonGuestNeverCalZero               = @('never', 'calZero')
+        nonGuestNeverCalCreated            = @('never', 'calCreated')
+        nonGuestNeverCalInteracted         = @('never', 'calInteracted')
+        nonGuestDormantCalZero             = @('dormant', 'calZero')
+        nonGuestDormantCalCreated          = @('dormant', 'calCreated')
+        nonGuestDormantCalInteracted       = @('dormant', 'calInteracted')
+        nonGuestNoActCalZero               = @('calZero')
+        nonGuestNoActCalCreated            = @('calCreated')
+        nonGuestNoActCalInteracted         = @('calInteracted')
+        exForwardCalZero                   = @('exchangeRows', 'b2bFwd', 'fwdTeamsWeb', 'calZero')
+        exForwardCalCreated                = @('exchangeRows', 'b2bFwd', 'fwdTeamsWeb', 'calCreated')
+        exForwardCalInteracted             = @('exchangeRows', 'b2bFwd', 'fwdTeamsWeb', 'calInteracted')
+        exForwardDormantCalZero            = @('exchangeRows', 'b2bFwd', 'dormant', 'calZero')
+        exForwardDormantCalCreated         = @('exchangeRows', 'b2bFwd', 'dormant', 'calCreated')
+        exForwardDormantCalInteracted      = @('exchangeRows', 'b2bFwd', 'dormant', 'calInteracted')
+        # Audit finding 28, stage 2: the shared-mailbox conversion of a mailbox that receives 150 messages, never signed in (030) and dormant (040), beside a
+        # measured-zero calendar and a positive in each column. The card, its tier, its figure and its package stay; its text names the calendar.
+        nonGuestNeverCalConvZero           = @('never', 'calConvZero')
+        nonGuestNeverCalConvCreated        = @('never', 'calConvCreated')
+        nonGuestNeverCalConvInteracted     = @('never', 'calConvInteracted')
+        nonGuestDormantCalConvZero         = @('dormant', 'calConvZero')
+        nonGuestDormantCalConvCreated      = @('dormant', 'calConvCreated')
+        nonGuestDormantCalConvInteracted   = @('dormant', 'calConvInteracted')
         # Audit finding 32, the remaining routes: the seat of each removal or downgrade card with recorded calls (the twin without the trait has none).
         nonGuestNoActCalls                 = @('pstnCalls')
         nonGuestOdSyncStaleCalls           = @('odSyncOnly', 'syncStaleSignIn', 'pstnCalls')
