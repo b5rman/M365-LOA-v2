@@ -399,13 +399,30 @@ BeforeAll {
     # The reviewed text of the default mode (PR #471), from the same runs: 'Assessment Details' is what the dashboard shows.
     Import-Module "$PSScriptRoot\..\modules\AssessmentText.psm1" -Force -DisableNameChecking
     $script:cadReviewed = @{}
-    foreach ($route in 'p030', 'm030', 'p040', 'm040', 's030') {
+    foreach ($route in 'p030', 'm030', 'p040', 'm040', 's030', 'b030', 'b040', 'held-s030-dlp', 'held-s030-phone') {
         foreach ($shape in 'zero', 'c2i7') {
             $run = $script:cadRun["$route-$shape"]
             $evidence = New-LoaPresentationEvidence -Inventory $run.Seat.Inventory -Tenant $run.Seat.Tenant
             $script:cadReviewed["$route-$shape"] = New-LoaAssessmentPresentation -Evidence $evidence -Context $run.Seat.Ctx -Recommendations $run.Recs -Row $run.Row -ReportPeriod 'D90'
         }
     }
+
+    # One count unread (blank) and one missing column: the card names the count it has, and so does the summary.
+    foreach ($shape in 'c2blank', 'miss7') {
+        $run = $script:cadRun["p030-$shape"]
+        $script:cadReviewed["p030-$shape"] = New-LoaAssessmentPresentation -Evidence (New-LoaPresentationEvidence -Inventory $run.Seat.Inventory -Tenant $run.Seat.Tenant) -Context $run.Seat.Ctx -Recommendations $run.Recs -Row $run.Row -ReportPeriod 'D90'
+    }
+    $script:cadSummarySays = 'The calendar recorded 2 meetings created and 7 meeting interactions in 90 days.'
+    # One finding of the short summary, from a card typed out here: the tags whose cards name the counts outside the conversion routes.
+    function script:Get-CadFinding {
+        param([string]$Tag, [string]$Text, [string]$Shape = 'c2i7', [hashtable]$Metadata = @{}, [string]$Period = 'D90')
+        $rec = [Recommendation]::new()
+        $rec.Tag = $Tag; $rec.Category = $Tag; $rec.Text = $Text; $rec.Tier = 2; $rec.Confidence = 'Review'; $rec.Metadata = $Metadata
+        $row = [pscustomobject]@{ 'All Tags' = $Tag; Assessment = $Text }
+        return Get-LoaFindingText -Context $script:cadRun["p030-$Shape"].Seat.Ctx -Recommendation $rec -Ordinal 0 -Row $row -ReportPeriod $Period -Evidence @{}
+    }
+    $script:cadNamed = 'Activity was recorded: calendar activity (2 meetings created and 7 meeting interactions). Review the account.'
+    $script:cadUnnamed = 'Activity was recorded. Review the account.'
 
     # The text the calendar may never put on a card whose conversion is withheld.
     $script:cadForbidden = 'delegates|The mailbox recorded|meetings? created|meeting interactions?'
@@ -969,5 +986,74 @@ Describe 'Finding 28 stage 2, review: beside the telephone note of a quiet E5 ac
     }
     It 'the automation-verdict seat beside a calendar stays within seven bullets' -Skip:(-not $script:cadHasNode) {
         @((Get-CadRendered 'auto030-c2i7' 'NEVER_SIGNED_IN').Bullets).Count | Should -BeLessOrEqual 7
+    }
+}
+
+Describe 'Finding 28, summary: the short Assessment Summary names the calendar where the card does' {
+    It '<Route>: the summary holds the sentence once, and without it equals the summary of the measured-zero twin' -ForEach $script:cadDiscloseRoutes {
+        $with = $script:cadReviewed["$Route-c2i7"].Summary
+        $zero = $script:cadReviewed["$Route-zero"].Summary
+        ([regex]::Matches($with, [regex]::Escape($script:cadSummarySays))).Count | Should -Be 1
+        $with.Replace(" $($script:cadSummarySays)", '') | Should -BeExactly $zero
+        $zero | Should -Not -BeNullOrEmpty
+        $zero | Should -Not -Match 'calendar|meeting'
+    }
+    It '<Route>: the sentence follows the mail sentence' -ForEach @(
+        @{ Route = 'p030'; After = 'The mailbox received 150 messages in 90 days.' }, @{ Route = 'm030'; After = 'The mailbox received 150 messages in 90 days.' }
+        @{ Route = 'p040'; After = 'The mailbox received 150 messages in 90 days.' }, @{ Route = 'm040'; After = 'The mailbox received 150 messages in 90 days.' }
+        @{ Route = 's030'; After = 'The audit recorded 10 messages received in 90 days. No sends or reads were recorded.' }
+    ) {
+        $script:cadReviewed["$Route-c2i7"].Summary | Should -Match ([regex]::Escape("$After $($script:cadSummarySays) The mailbox contains 200 MB."))
+    }
+    It 'a count the report did not give has no label and no zero: <Shape>' -ForEach @(
+        @{ Shape = 'c2blank'; Says = 'The calendar recorded 2 meetings created in 90 days.' }
+        @{ Shape = 'miss7';   Says = 'The calendar recorded 7 meeting interactions in 90 days.' }
+    ) {
+        $summary = $script:cadReviewed["p030-$Shape"].Summary
+        ([regex]::Matches($summary, 'The calendar recorded [^.]+\.')).Value | Should -BeExactly $Says
+    }
+    It '(control) a card that does not name the calendar gets no sentence: <Route>' -ForEach @(
+        @{ Route = 'b030' }, @{ Route = 'b040' }, @{ Route = 'held-s030-dlp' }, @{ Route = 'held-s030-phone' }
+    ) {
+        $script:cadReviewed["$Route-c2i7"].Status | Should -BeExactly 'Reviewed'
+        $script:cadReviewed["$Route-c2i7"].Summary | Should -Not -BeNullOrEmpty
+        $script:cadReviewed["$Route-c2i7"].Summary | Should -BeExactly $script:cadReviewed["$Route-zero"].Summary
+        $script:cadReviewed["$Route-c2i7"].Summary | Should -Not -Match 'The calendar recorded'
+    }
+    It 'every other card that names the counts: <Tag>' -ForEach @(
+        @{ Tag = 'DORMANT';            Next = ' Reassignment depends on ' }
+        @{ Tag = 'STALE_SIGNIN';       Next = ' (Outlook mobile activity|Mobile app activity|The sign-in date alone) ' }
+        @{ Tag = 'STORAGE_WARNING';    Next = ' The mailbox contains 200 MB\.' }
+        @{ Tag = 'NEVER_SIGNED_IN';    Next = ' The mailbox contains 200 MB\.' }
+        @{ Tag = 'DORMANT_ADMIN';      Next = '$' }
+        @{ Tag = 'AUTOMATION_ACCOUNT'; Next = '$' }
+    ) {
+        (Get-CadFinding -Tag $Tag -Text $script:cadNamed).Summary | Should -Match ([regex]::Escape($script:cadSummarySays) + $Next)
+        $named = (Get-CadFinding -Tag $Tag -Text $script:cadNamed).Summary
+        ([regex]::Matches($named, [regex]::Escape($script:cadSummarySays))).Count | Should -Be 1
+        $plain = (Get-CadFinding -Tag $Tag -Text $script:cadUnnamed).Summary
+        $plain | Should -Not -Match 'The calendar recorded'
+        $named.Replace(" $($script:cadSummarySays)", '') | Should -BeExactly $plain
+    }
+    It 'a forwarding mailbox whose conversion is held closes its summary with the sentence' {
+        $held = @{ RemediationIneligible = $true }
+        $named = (Get-CadFinding -Tag 'FORWARDING_MAILBOX' -Text $script:cadNamed -Metadata $held).Summary
+        $named | Should -Match ([regex]::Escape($script:cadSummarySays) + '$')
+        ([regex]::Matches($named, 'The calendar recorded')).Count | Should -Be 1
+        (Get-CadFinding -Tag 'FORWARDING_MAILBOX' -Text $script:cadUnnamed -Metadata $held).Summary | Should -BeExactly $named.Replace(" $($script:cadSummarySays)", '')
+    }
+    It '(control) a quiet calendar gives no sentence, whatever the card text says: <Tag>' -ForEach @(@{ Tag = 'DORMANT' }, @{ Tag = 'SHARED_MBX_CANDIDATE' }, @{ Tag = 'FORWARDING_MAILBOX' }) {
+        (Get-CadFinding -Tag $Tag -Text $script:cadNamed -Shape 'zero').Summary | Should -Not -Match 'calendar'
+        (Get-CadFinding -Tag $Tag -Text $script:cadNamed -Shape 'zero').Summary | Should -Not -BeNullOrEmpty
+        # Two measured zeros are no use: a text that happens to hold them gets no sentence either.
+        (Get-CadFinding -Tag $Tag -Text 'It shows 0 meetings created and 0 meeting interactions. Review the account.' -Shape 'zero').Summary | Should -Not -Match 'calendar'
+    }
+    It '(control) a deferred change prints its own line and no calendar sentence' {
+        $deferred = Get-CadFinding -Tag 'DORMANT' -Text $script:cadNamed -Metadata @{ ExchangeDlpBlockedSkus = @('EXCHANGEENTERPRISE') }
+        $deferred.Summary | Should -Match '^Defer '
+        $deferred.Summary | Should -Not -Match 'The calendar recorded'
+    }
+    It 'the sentence counts the days of the report period' {
+        (Get-CadFinding -Tag 'DORMANT' -Text $script:cadNamed -Period 'D30').Summary | Should -Match ([regex]::Escape('The calendar recorded 2 meetings created and 7 meeting interactions in 30 days.'))
     }
 }

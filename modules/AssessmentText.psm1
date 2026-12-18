@@ -257,6 +257,12 @@ function Get-LoaFindingText {
     elseif ($c.MailboxHasArchive -in 'False','No') { ' No active archive was reported.' }
     elseif ($c.MailboxLocation -ne 'None') { ' Archive status is unknown.' }
     $holdNote = if ($c.HoldEvidenceState -eq 'None' -and !$c.IsLitigationHold) { ' No hold marker was detected.' }
+    # Audit finding 28: a card that names the calendar counts has its summary name them too. Only a positive count is use
+    # (Get-LoaCalendarUseReading), and only the counts the card itself prints are repeated: a card that leaves the calendar
+    # out (a blocked conversion, a quiet calendar) gets no sentence here.
+    $calendarReading = Get-LoaCalendarUseReading -Ctx $c
+    $calendarCounts = if ($calendarReading.Used) { Get-LoaCalendarUsePhrase -Reading $calendarReading }
+    $calendar = if ($calendarCounts -and "$($rec.Text)".Contains($calendarCounts)) { " The calendar recorded $calendarCounts in $days days." } else { '' }
     $products = if ($meta.FlaggedSkus) { (Format-LoaLicenseList ($meta.FlaggedSkus -join '; ')) -replace '; ', ', ' }
     $detail = $rec.Text
     $otherTags = $Row.'All Tags' -split '; '
@@ -358,8 +364,8 @@ function Get-LoaFindingText {
                 $access = if ($c.EmailClientsStr -match 'Outlook Mobile' -or $c.MobileApps -contains 'Outlook') { ' Outlook mobile activity indicates continued access.' }
                           elseif ($c.MobileApps) { ' Mobile app activity indicates continued access.' }
                           else { ' The sign-in date alone cannot establish inactivity.' }
-                "$signIn$bg$history$access"
-            } else { "$signIn$bg$history$data Reassignment depends on whether seasonal or automated access is still needed.$policies" }
+                "$signIn$bg$history$calendar$access"
+            } else { "$signIn$bg$history$calendar$data Reassignment depends on whether seasonal or automated access is still needed.$policies" }
         }
         'NEVER_SIGNED_IN' {
             $created = if ("$($c.DaysSinceAccountCreated)" -ne '') { "The account was created $(Format-LoaCount $c.DaysSinceAccountCreated day) ago." }
@@ -369,7 +375,7 @@ function Get-LoaFindingText {
             if (!$c.AccountCreatedDate -and $null -ne $c.DaysSinceAccountCreated -and "$($c.DaysSinceAccountCreated)" -ne '') {
                 $created = "Reported age is $(Format-LoaCount $c.DaysSinceAccountCreated day). The creation date is unverified."
             }
-            "No interactive sign-in is on record. $created$background$traffic$mail$data Preserve required data and services if onboarding is no longer planned.$policies"
+            "No interactive sign-in is on record. $created$background$traffic$calendar$mail$data Preserve required data and services if onboarding is no longer planned.$policies"
         }
         'ONBOARDING_WATCH' {
             $received = if ($c.EmailReceive) { " It received $(Format-LoaCount $c.EmailReceive message). Incoming mail alone does not establish use." }
@@ -429,7 +435,7 @@ function Get-LoaFindingText {
             $alt = if ($facts.Alternative -gt 0) { " The alternative without Defender protection ($(Format-LoaAmount $facts.Alternative) a year) needs separate approval." }
             $traffic = if ($c.MissingDataSources -contains 'EmailActivity') { 'Email activity is unverified.' }
                        else { "The mailbox received $(Format-LoaCount $c.EmailReceive message) in $days days." }
-            $basis = "$sizeGap$traffic$mail$archiveNote$data"
+            $basis = "$sizeGap$traffic$calendar$mail$archiveNote$data"
             if ($alt) { "$basis The shared mailbox estimate assumes continued Defender coverage.$alt" }
             else { "$basis Conversion depends on continued delegate access and protection without direct sign-in." }
         }
@@ -671,7 +677,7 @@ function Get-LoaFindingText {
             $gap = if ($facts.Complete -eq $false) { ' Incomplete logs cannot establish inactivity.' }
             "No Power BI Premium Per User activity was identified$period.$gap Preserve dataset ownership, scheduled refresh and sharing before reassignment."
         }
-        'STORAGE_WARNING' { "Low activity can coexist with substantial stored data.$mail$data Preserve access to required content." }
+        'STORAGE_WARNING' { "Low activity can coexist with substantial stored data.$calendar$mail$data Preserve access to required content." }
         'FRONTLINE_BLOCKED' {
             $rank = 0
             $why = switch ($facts.BlockReason) {
@@ -805,6 +811,9 @@ function Get-LoaFindingText {
     if ($comparison -gt 0 -and $rec.Savings -eq 0) {
         $message += " The $(Format-LoaAmount $comparison) annual comparison is excluded pending verification."
     }
+    # Every other card that names the counts (a held forwarding mailbox, an automation or administrator account): the sentence closes the summary.
+    # A deferred change prints its own line, which carries no evidence sentence.
+    if ($calendar -and !$blockers.Count -and !"$message".Contains($calendar.Trim())) { $message = "$message$calendar" }
     $message = ($message -replace ' {2,}',' ').Trim()
     # Contradictory instructions cannot be left in the expanded or filtered text.
     if ($tag -in 'UNLICENSED_DATA','UNLICENSED_OD_DATA','INACTIVE_MAILBOX_FREE') {
