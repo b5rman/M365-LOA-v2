@@ -1093,11 +1093,13 @@ Describe 'Audit finding 34 -- 177 selects the Power BI remedy and its price from
             [decimal](ConvertTo-StableDecimal $r.Row.'Estimated Annual Savings (EUR)') | Should -Be 0
         }
 
+        # Decimal literals throughout: on PowerShell 7.7 a double 249.60 cast to decimal is not 249.60 (the same class as
+        # the mixed-evidence cases above).
         It 'the cheaper remedy that can be priced is booked once: <Name>' -ForEach @(
-            @{ Name = 'the add-on has no price row -> the full licence'; Prices = @{ PBI_PREMIUM_PER_USER_ADDON = $null }; Owed = 249.60 }
-            @{ Name = 'the add-on costs more than the full licence -> the full licence'; Prices = @{ PBI_PREMIUM_PER_USER_ADDON = 30.00 }; Owed = 249.60 }
-            @{ Name = 'a tie -> the full licence'; Prices = @{ PBI_PREMIUM_PER_USER_ADDON = 20.80 }; Owed = 249.60 }
-            @{ Name = 'the full licence has no price row -> the add-on'; Prices = @{ PBI_PREMIUM_PER_USER = $null }; Owed = 102.00 }
+            @{ Name = 'the add-on has no price row -> the full licence'; Prices = @{ PBI_PREMIUM_PER_USER_ADDON = $null }; Owed = 249.60d }
+            @{ Name = 'the add-on costs more than the full licence -> the full licence'; Prices = @{ PBI_PREMIUM_PER_USER_ADDON = 30.00d }; Owed = 249.60d }
+            @{ Name = 'a tie -> the full licence'; Prices = @{ PBI_PREMIUM_PER_USER_ADDON = 20.80d }; Owed = 249.60d }
+            @{ Name = 'the full licence has no price row -> the add-on'; Prices = @{ PBI_PREMIUM_PER_USER = $null }; Owed = 102.00d }
         ) {
             $r = Invoke-F34Priced -Prices $Prices -Body { Invoke-F34 -Skus @('SPE_E5') -Rows @((New-F34Row)) -Workspaces $script:fuPpuMap }
             $r.Card.Count | Should -Be 1
