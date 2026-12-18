@@ -5,8 +5,9 @@ using module ..\modules\Classes.psm1
 # keeps its calendar. What changes is the advice: ONE sentence that names the calendar counts, each by its own name, and asks for the
 # delegates to be confirmed ("The mailbox recorded 2 meetings created and 7 meeting interactions during the report period, so confirm
 # that delegates use this calendar before converting the mailbox."; a count the report did not give has no label and no zero). One
-# sentence, and on the Defender-scoped card "Two paths worth considering: Path A: ..." as one bullet beside it, so that no card passes
-# seven bullets. On 030's secondary suggestion (a below-threshold receive-only mailbox) the profile no longer says "no other workload
+# sentence, and on the Defender-scoped card "Two paths worth considering: Path A: ..." as one bullet beside it, so that the sentence takes
+# no card past seven bullets (one accepted exception and the cards that are over seven without a calendar are pinned at the end of the
+# file). On 030's secondary suggestion (a below-threshold receive-only mailbox) the profile no longer says "no other workload
 # activity" beside a measured calendar use, and still reports that mail was received and still offers the conversion.
 #
 # HOW THE CARDS ARE BUILT. A raw email report row goes through the real Build-UserContext, the whole scenario set in order and the real
@@ -45,6 +46,24 @@ BeforeDiscovery {
     }
     $script:cadRows = @($script:cadAllRows | Where-Object { $_.Disclose })
     $script:cadDiscloseRoutes = @($script:cadRoutes | Where-Object { $_.Disclose })
+    # Microsoft 365 E5 with a complete call log and no call (the telephone check adds its two-sentence note to a booked card):
+    # q = alone, qall = with a Dynamics license, no Teams device report and OneDrive content. Zero / With = the bullets of the card
+    # beside a measured-zero calendar and beside 2 created / 7 interacted. Over seven: quiet-p030-qall beside a calendar (accepted by
+    # the owner, 2026-12-18, until the telephone note is shortened) and the two Defender-scoped qall cards, with and without a calendar.
+    $script:cadQuiet = @(
+        @{ Id = 'quiet-p030-q';     Route = 'p030';  Extra = 'q';    Zero = 5; With = 6 }
+        @{ Id = 'quiet-p030-qall';  Route = 'p030';  Extra = 'qall'; Zero = 7; With = 8 }
+        @{ Id = 'quiet-m030-q';     Route = 'm030';  Extra = 'q';    Zero = 7; With = 7 }
+        @{ Id = 'quiet-m030-qall';  Route = 'm030';  Extra = 'qall'; Zero = 9; With = 9 }
+        @{ Id = 'quiet-p040-q';     Route = 'p040';  Extra = 'q';    Zero = 5; With = 6 }
+        @{ Id = 'quiet-p040-qall';  Route = 'p040';  Extra = 'qall'; Zero = 6; With = 7 }
+        @{ Id = 'quiet-m040-q';     Route = 'm040';  Extra = 'q';    Zero = 7; With = 7 }
+        @{ Id = 'quiet-m040-qall';  Route = 'm040';  Extra = 'qall'; Zero = 8; With = 8 }
+        @{ Id = 'quiet-s030-q';     Route = 's030';  Extra = 'q';    Zero = 5; With = 6 }
+        @{ Id = 'quiet-s030-qall';  Route = 's030';  Extra = 'qall'; Zero = 6; With = 7 }
+        @{ Id = 'quiet-sm030-q';    Route = 'sm030'; Extra = 'q';    Zero = 5; With = 6 }
+        @{ Id = 'quiet-sm030-qall'; Route = 'sm030'; Extra = 'qall'; Zero = 6; With = 7 }
+    ) | ForEach-Object { $_.Tag = $(if ($_.Route -like 's*') { 'NEVER_SIGNED_IN' } else { 'SHARED_MBX_CANDIDATE' }); $_ }
     # Review round 1: every optional sentence a conversion card can carry, alone and together, on each route (sm030 = the secondary
     # suggestion in Defender scope). dyn = a Dynamics license, nodev = no Teams device report, od = OneDrive content, all = the three.
     $script:cadLong = @(foreach ($route in 'p030', 'm030', 'p040', 'm040', 's030', 'sm030') {
@@ -120,7 +139,7 @@ BeforeAll {
             [AllowNull()][hashtable]$Mail,
             [ValidateSet('recent', 'dormant', 'never')][string]$Arm = 'never',
             [string]$Verdict = '',
-            [switch]$MdoScope, [switch]$Archive, [switch]$Hold, [switch]$Dlp, [switch]$NoTeamsDevice,
+            [switch]$MdoScope, [switch]$Archive, [switch]$Hold, [switch]$Dlp, [switch]$NoTeamsDevice, [switch]$PstnZero,
             [int]$MailboxMB = 200,
             [int]$AgeDays = 0,   # 0 = an account of 2020
             [string]$Upn = 'seat@contoso.com'
@@ -163,6 +182,13 @@ BeforeAll {
             TenantFamily = 'Enterprise'; ManagedDevicesLoaded = $true
             ComplianceData = @{ Loaded = $true; DlpPoliciesLoaded = $true; DlpReadState = $(if ($Dlp) { 'Partial' } else { 'Complete' }); DlpPolicies = $policies }
             AvailableData = [string[]]@('SignInData', 'ActivityData', 'ActivationsData', 'CopilotData', 'M365AppUsageData', 'EmailAppUsageData', 'TeamsDeviceData' | Where-Object { -not $NoTeamsDevice -or $_ -ne 'TeamsDeviceData' })
+        }
+        # A complete call log with no call for this account (the idiom of tests/TeamsPhoneDependency.Tests.ps1): a proven zero.
+        if ($PstnZero) {
+            $tenant.AvailableData = [string[]](@($tenant.AvailableData) + 'PstnData')
+            $tenant.PstnCallProfile = @{ $Upn = @{ Domestic = 0; International = 0; Unknown = 0; Total = 0; Conference = 0; DirectRouting = 0 } }
+            $tenant.PstnDataComplete = $true; $tenant.PstnDirectRoutingLoaded = $true; $tenant.PstnDirectRoutingComplete = $true; $tenant.PstnWindowDays = 90
+            $tenant.UserLicenseOffTokensMap = @{}
         }
         $context = Build-UserContext -UPN $Upn -Lookups $lookups -SkuInventoryData $inventory -SkuData $script:cadSku -Thresholds $thresholds -Now $script:cadNow `
             -EntraData @{ AdminRoles = @{}; PimEligibleRoles = $null; PimActiveRoles = $null; CaDataLoaded = $true } `
@@ -351,6 +377,14 @@ BeforeAll {
             }
         }
     }
+    foreach ($route in 'p030', 'm030', 'p040', 'm040', 's030', 'sm030') { foreach ($extra in 'q', 'qall') { foreach ($shape in 'zero', 'c2i7') {
+        $key = "quiet-$route-$extra-$shape"
+        $skus = @('SPE_E5') + @(if ($extra -eq 'qall') { 'DYN365_ENTERPRISE_SALES' })
+        $seat = New-CadSeat -Skus $skus -PstnZero -Arm $(if ($route -like '*040') { 'dormant' } else { 'never' }) -MdoScope:($route -like '*m0*') -NoTeamsDevice:($extra -eq 'qall') `
+            -Mail (Get-CadMail $shape $(if ($route -like 's*') { 10 } else { 150 })) -Upn "$key@contoso.com"
+        if ($extra -eq 'qall') { $seat.Ctx.ODStorageMB = 2048; $seat.Ctx.ODFileCount = 300 }
+        $script:cadRun[$key] = Invoke-CadSet $seat
+    } } }
     # The secondary suggestion on a card held for Exchange DLP (SPE_E3 under an enforced policy) and for the telephone service (SPE_E5).
     foreach ($held in @{ Id = 'dlp'; Skus = 'SPE_E3'; Dlp = $true }, @{ Id = 'phone'; Skus = 'SPE_E5'; Dlp = $false }) {
         foreach ($shape in 'zero', 'c2i7') {
@@ -827,6 +861,7 @@ Describe 'Finding 28 stage 2, review: no conversion card passes seven bullets be
             if ($Route -notlike 's*') { ($text -match 'Dynamics 365 license') | Should -Be ($Extra -in 'dyn', 'all') -Because "$Id $shape : Dynamics" }
             if ($Route -like '*030') { ($text -match 'Teams device usage report was not collected') | Should -Be ($Extra -in 'nodev', 'all') -Because "$Id $shape : Teams" }
             ($text -match 'IMPORTANT: the mailbox is preserved by conversion, but this account''s OneDrive has data') | Should -Be ($Extra -in 'od', 'all') -Because "$Id $shape : OneDrive"
+            if ($Route -like 's*') { ($text -match 'Note: the mailbox is in MDO policy scope') | Should -Be ($Route -eq 'sm030') -Because "$Id $shape : Defender scope" }
         }
     }
 }
@@ -882,6 +917,7 @@ Describe 'Finding 28 stage 2, review: the reviewed text of the default mode carr
         $index | Should -BeGreaterOrEqual 0
         ([regex]::Matches($segments[$index], [regex]::Escape((Get-CadEvidence '2 meetings created and 7 meeting interactions')))).Count | Should -Be 1
         ([regex]::Matches($copy.Details, 'delegates')).Count | Should -Be 1
+        $segments[$index] | Should -BeExactly (Get-CadCard "$Route-c2i7" $Tag)[0].Text -Because 'the dashboard renders this text, so the bullet counts of this file hold for the default mode'
         $script:cadReviewed["$Route-zero"].Status | Should -BeExactly 'Reviewed'
         $script:cadReviewed["$Route-zero"].Details | Should -Not -Match $script:cadForbidden
     }
@@ -902,5 +938,36 @@ Describe 'Finding 28 stage 2, review: in the onboarding window the card offers n
         }
         $with[0].Tag | Should -BeExactly $zero[0].Tag
         (Get-CadTags 'band-s030-c2i7') -join ',' | Should -BeExactly ((Get-CadTags 'band-s030-zero') -join ',')
+    }
+}
+
+Describe 'Finding 28 stage 2, review: beside the telephone note of a quiet E5 account (one accepted card of eight bullets)' {
+    It '<Id>: the card has <Zero> bullets without calendar use and <With> with it, the sentence is one of them, and the facts and the money are the twin''s' -Skip:(-not $script:cadHasNode) -ForEach $script:cadQuiet {
+        $plain = @((Get-CadRendered "$Id-zero" $Tag).Bullets)
+        $beside = @((Get-CadRendered "$Id-c2i7" $Tag).Bullets)
+        $plain.Count | Should -Be $Zero -Because ($plain -join ' // ')
+        $beside.Count | Should -Be $With -Because ($beside -join ' // ')
+        Test-CadOne $beside (Get-CadEvidence '2 meetings created and 7 meeting interactions') | Should -BeTrue
+        ($plain -join ' ') | Should -Not -Match $script:cadForbidden
+        $a = Get-CadFacts "$Id-zero" $Tag; $b = Get-CadFacts "$Id-c2i7" $Tag
+        foreach ($name in $a.Keys) { $b[$name] | Should -BeExactly $a[$name] -Because "$Id : $name" }
+    }
+    It 'the calendar sentence takes exactly one card past seven bullets, and every other card over seven is over seven without it' -ForEach @(@{ Rows = $script:cadQuiet }) {
+        $Rows.Count | Should -Be 12
+        @($Rows | Where-Object { $_.With -gt 7 -and $_.Zero -le 7 } | ForEach-Object { $_.Id }) | Should -Be @('quiet-p030-qall')
+        @($Rows | Where-Object { $_.Zero -gt 7 } | ForEach-Object { $_.Id }) | Should -Be @('quiet-m030-qall', 'quiet-m040-qall')
+        foreach ($row in $Rows) { $row.With - $row.Zero | Should -Be $(if ($row.Route -like 'm*') { 0 } else { 1 }) -Because $row.Id }
+    }
+    It '(control) <Id>: a booked card carries the telephone note at Review, and the secondary suggestion (EUR 0) does not' -ForEach $script:cadQuiet {
+        foreach ($shape in 'zero', 'c2i7') {
+            $card = (Get-CadCard "$Id-$shape" $Tag)[0]
+            $noted = $card.Text -match 'No PSTN or Direct Routing calls were recorded during the period checked\. Before switching, verify that no assigned telephone number or operational phone service depends on Teams\.'
+            $noted | Should -Be ($Route -notlike 's*') -Because "$Id $shape"
+            $card.Confidence | Should -BeExactly 'Review'
+            $card.Text | Should -Not -Match 'Verify the telephone service of this account first' -Because 'the account is quiet, not held'
+        }
+    }
+    It 'the automation-verdict seat beside a calendar stays within seven bullets' -Skip:(-not $script:cadHasNode) {
+        @((Get-CadRendered 'auto030-c2i7' 'NEVER_SIGNED_IN').Bullets).Count | Should -BeLessOrEqual 7
     }
 }
