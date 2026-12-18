@@ -119,11 +119,10 @@ function Get-ScenarioTagPriorityPairs {
             if (-not $m.Success) { $m = [regex]::Match($l, $topInlinePriRx) }
             if ($m.Success) { $topPri = [int]$m.Groups[1].Value; break }
         }
-        if ($topTag -and $null -ne $topPri) {
-            $pairs.Add([PSCustomObject]@{ Tag = $topTag; Priority = $topPri; File = $file.Name; Line = 0 })
-        }
-
         # -- rec-level priority overrides --
+        # $topOverrides counts the overrides that land on a rec the file itself tags with the
+        # scenario-level tag (a tagged site, never the untagged fallback).
+        $topOverrides = 0
         for ($i = 0; $i -lt $lines.Count; $i++) {
             $pm = [regex]::Match($lines[$i], $recPriorityRx)
             if (-not $pm.Success) { continue }
@@ -135,6 +134,18 @@ function Get-ScenarioTagPriorityPairs {
             if ($tag) {
                 $pairs.Add([PSCustomObject]@{ Tag = $tag; Priority = $pri; File = $file.Name; Line = $i + 1 })
             }
+            if ($near -and $topTag -and $near.Tag -eq $topTag) { $topOverrides++ }
+        }
+
+        # The scenario-level pair is the priority of every rec that leaves its own unset. It is
+        # NOT an emission when the file tags its recs with the scenario-level tag itself and
+        # every such rec sets its own Priority (174: the scenario runs at 174, its one card is
+        # emitted at the deferred 9999). One tagged rec without an override keeps the pair, and
+        # so does a file that never tags a rec with the scenario-level tag (the backfill case).
+        $topSites = @($tagSites | Where-Object { $topTag -and $_.Tag -eq $topTag })
+        $everyTopRecOverrides = ($topSites.Count -gt 0) -and ($topOverrides -ge $topSites.Count)
+        if ($topTag -and $null -ne $topPri -and -not $everyTopRecOverrides) {
+            $pairs.Add([PSCustomObject]@{ Tag = $topTag; Priority = $topPri; File = $file.Name; Line = 0 })
         }
     }
     return $pairs

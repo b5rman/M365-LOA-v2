@@ -545,15 +545,15 @@ Describe 'ConvertTo-PbiUserProfile' {
             $e.ViewerOpsWithoutDataset | Should -Be 0
         }
 
-        It 'Starts every profile with exactly the eighteen documented keys (14 until PR C -> 16, finding 34 -> 18)' {
+        It 'Starts every profile with exactly the nineteen documented keys (14 until PR C -> 16, finding 34 -> 18, its follow-up -> 19)' {
             # An exact sorted-key pin: no exact-count pin existed before PR C, so a dropped or
             # renamed key could only be caught by whichever consumer happened to read it.
             $e = (ConvertTo-PbiUserProfile -Rows @([pscustomobject]@{ UserId = 'k@t.com'; Activity = 'ViewReport' }))['k@t.com']
             $expected = [string[]]@('Role', 'AuthorOps', 'ViewerOps', 'OtherOps', 'ViewedWorkspaceIds', 'ViewerWorkspaceIds',
                                     'AuthorWorkspaceIds', 'AllWorkspaceIds', 'ConsumptionMethods', 'EventCount', 'ViewerEventCount',
                                     'AuthorEventCount', 'FailedEventCount', 'LastActivityUtc', 'ViewedDatasetIds', 'ViewerOpsWithoutDataset',
-                                    'ConfirmedWorkspaceIds', 'UncertainEventCount')
-            $expected.Count | Should -Be 18
+                                    'ConfirmedWorkspaceIds', 'UncertainEventCount', 'ConfirmedViewedDatasetIds')
+            $expected.Count | Should -Be 19
             [Array]::Sort($expected, [StringComparer]::Ordinal)
             $actual = [string[]]@($e.Keys)
             [Array]::Sort($actual, [StringComparer]::Ordinal)
@@ -723,18 +723,19 @@ Describe 'Resolve-PbiViewerEligibility' {
         $r.QualifyingWorkspaceCount | Should -Be 1
     }
 
-    It 'Always returns all seven contract keys (five until PR C -- the contract CHANGED 5 -> 7)' {
+    It 'Always returns all eight contract keys (five until PR C -> 7, the finding 34 follow-up -> 8)' {
         $r = Resolve-PbiViewerEligibility -UserProfile @{ Role='Unknown' } -WorkspaceMap $script:map
         foreach ($key in @('CanUseFree','Blocker','BlockerCode','QualifyingWorkspaceCount','BlockedWorkspaceCount',
-                           'SemanticModelConfirmed','UnresolvedDatasetCount')) {
+                           'SemanticModelConfirmed','UnresolvedDatasetCount','CoveredPpuWorkspaceCount')) {
             $r.ContainsKey($key) | Should -BeTrue -Because "$key is part of the return contract"
         }
         # Exact sorted-key pin (ordinal, not Sort-Object -- a culture sort is not stable across
-        # hosts): the ContainsKey loop above only checks presence, so an eighth key or a
-        # renamed one would pass it. The docstring says seven; this is what holds it there.
+        # hosts): the ContainsKey loop above only checks presence, so a ninth key or a
+        # renamed one would pass it. The docstring says eight; this is what holds it there.
         $keys = [string[]]@($r.Keys)
         [Array]::Sort($keys, [StringComparer]::Ordinal)
-        ($keys -join ',') | Should -BeExactly 'BlockedWorkspaceCount,Blocker,BlockerCode,CanUseFree,QualifyingWorkspaceCount,SemanticModelConfirmed,UnresolvedDatasetCount'
+        ($keys -join ',') | Should -BeExactly 'BlockedWorkspaceCount,Blocker,BlockerCode,CanUseFree,CoveredPpuWorkspaceCount,QualifyingWorkspaceCount,SemanticModelConfirmed,UnresolvedDatasetCount'
+        $r.CoveredPpuWorkspaceCount | Should -Be 0
         $r.SemanticModelConfirmed | Should -BeFalse
         $r.UnresolvedDatasetCount | Should -Be 0
         # The NotViewer state deliberately keeps the internal string: it is unreachable from

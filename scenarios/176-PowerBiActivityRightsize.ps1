@@ -319,6 +319,26 @@
             # -UserProfile, not -Profile: the collector renamed the parameter so it cannot
             # shadow PowerShell's automatic $PROFILE inside its own body.
             $e = Resolve-PbiViewerEligibility -UserProfile $pbiProfile -WorkspaceMap $wsMap -DatasetMap $dsMap
+            # Finding 34 follow-up: 174 (PBI_PPU_ACCESS_REVIEW) already tells this reader about
+            # the Premium Per User content. Where that card EXISTS (read from priorResults,
+            # never predicted) the same content is not reported a second time as a blocker:
+            # the resolver is asked again with the workspaces 174 covers. Every other blocker
+            # survives that second pass and keeps this card. When nothing else blocks, the
+            # resolver answers 'PpuCovered' with CanUseFree false, so this arm goes silent and
+            # NEVER offers Free on content the account cannot open without Premium Per User.
+            if ("$($e.BlockerCode)" -in @('Ppu', 'DatasetPpu') -and $null -ne $priorResults -and
+                $priorResults.ContainsKey('PBI_PPU_ACCESS_REVIEW') -and $null -ne $priorResults['PBI_PPU_ACCESS_REVIEW']) {
+                $covered176 = @()
+                # priorResults holds a list per tag; 174 returns at most one card.
+                $review176 = @($priorResults['PBI_PPU_ACCESS_REVIEW'])[0]
+                if ($null -ne $review176 -and $null -ne $review176.Metadata -and $review176.Metadata.ContainsKey('CoveredPpuWorkspaceIds')) {
+                    $covered176 = @($review176.Metadata['CoveredPpuWorkspaceIds'] | Where-Object { -not [string]::IsNullOrWhiteSpace("$_") })
+                }
+                if ($covered176.Count -gt 0) {
+                    $e = Resolve-PbiViewerEligibility -UserProfile $pbiProfile -WorkspaceMap $wsMap -DatasetMap $dsMap -CoveredPpuWorkspaceIds ([string[]]$covered176)
+                    if ("$($e.BlockerCode)" -eq 'PpuCovered') { return $null }
+                }
+            }
             # The raw operation names the lead used to carry -- "(ExportReport, PrintReport,
             # ViewReport)" -- are gone (Bruno, 2026-09-02): customer text never prints API
             # operation names. The evidence itself is not lost; A2/A3 put the per-user role,

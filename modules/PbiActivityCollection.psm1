@@ -334,6 +334,11 @@ function ConvertTo-PbiUserProfile {
             LastActivityUtc    the newest parseable CreationTime, or $null
             ViewedDatasetIds   HashSet of the DatasetId (the semantic model) behind every
                                SUCCESSFUL viewer operation that carries one
+            ConfirmedViewedDatasetIds
+                               HashSet of the DatasetId behind every viewer row that is
+                               also CONFIRMED (status Absent or Succeeded). Filled from the
+                               same row that carries the id, so it links the model to the
+                               confirmed event. A subset of ViewedDatasetIds.
             ViewerOpsWithoutDataset
                                int: SUCCESSFUL viewer operations that carry NO DatasetId --
                                dashboards (a ViewDashboard row names no model; a tile can pin
@@ -453,6 +458,7 @@ function ConvertTo-PbiUserProfile {
                 FailedEventCount   = 0
                 LastActivityUtc    = $null
                 ViewedDatasetIds   = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+                ConfirmedViewedDatasetIds = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
                 ViewerOpsWithoutDataset = 0
             }
         }
@@ -527,7 +533,14 @@ function ConvertTo-PbiUserProfile {
             $dsId = Get-PbiPropertyValue -Row $row -Name 'DatasetId'
             if ($null -ne $dsId) { $dsId = "$dsId".Trim() } else { $dsId = '' }
             if ([string]::IsNullOrWhiteSpace($dsId)) { $entry.ViewerOpsWithoutDataset++ }
-            else { [void]$entry.ViewedDatasetIds.Add($dsId) }
+            else {
+                [void]$entry.ViewedDatasetIds.Add($dsId)
+                # Affirmative evidence for THIS model: the same row is a viewer row, carries
+                # the model id and is confirmed. Never derived from a workspace match -- a
+                # confirmed view of one model and an unreadable view of another can share a
+                # report workspace, and only the first model was confirmed.
+                if ($rowConfirmed) { [void]$entry.ConfirmedViewedDatasetIds.Add($dsId) }
+            }
         }
 
         $method = Get-PbiPropertyValue -Row $row -Name 'ConsumptionMethod'
@@ -628,7 +641,7 @@ function Resolve-PbiViewerEligibility {
         since PR C ViewedDatasetIds + ViewerOpsWithoutDataset), a workspace map
         (workspaceId -> @{ Name; CapacityId; Sku; CapacityState; AllowsFreeViewers; IsPpu;
         IsTrial; IsUnresolvedCapacity; Type; IsShared }) and an OPTIONAL dataset map
-        (datasetId -> workspaceId, the collector's DatasetMap) and returns SEVEN keys
+        (datasetId -> workspaceId, the collector's DatasetMap) and returns EIGHT keys
         (five until PR C; the contract is documented as CHANGED 5 -> 7):
 
             CanUseFree               $true only when every viewed workspace qualifies AND no
@@ -645,6 +658,17 @@ function Resolve-PbiViewerEligibility {
             UnresolvedDatasetCount   viewed datasets that could not be traced to a
                                      qualifying-or-blocking workspace, PLUS the profile's
                                      ViewerOpsWithoutDataset
+            CoveredPpuWorkspaceCount distinct Premium Per User workspaces named in
+                                     -CoveredPpuWorkspaceIds that were the ONLY thing left
+                                     in the way (BlockerCode 'PpuCovered'); 0 otherwise
+
+        -CoveredPpuWorkspaceIds exists for one caller. When the Premium Per User access
+        review already states the Premium Per User dependency on an account, 176 must not
+        state it a second time, yet every OTHER blocker must still be reported and the free
+        licence must never be released. So a covered workspace is skipped as a blocker
+        CLASS, the next class in precedence is reported if there is one, and if none is left
+        the verdict is CanUseFree = $false with BlockerCode 'PpuCovered'. An uncovered
+        Premium Per User workspace keeps its Ppu / DatasetPpu blocker.
 
         The two workspace counts count WORKSPACES the user viewed, never models: rules 9-10
         leave them exactly as rules 1-8 computed them.
@@ -739,7 +763,15 @@ function Resolve-PbiViewerEligibility {
         # makes every viewed dataset an evidence gap, which is the direction that neither
         # confirms nor blocks.
         [AllowNull()]
-        [hashtable]$DatasetMap
+        [hashtable]$DatasetMap,
+
+        # Premium Per User workspace ids another assessment on the same account already
+        # covers (176 passes the ids the Premium Per User access review stamped, and only
+        # while that card is present). Such a workspace raises neither the Ppu nor the
+        # DatasetPpu blocker, so the next blocker in precedence is the one reported. It never
+        # QUALIFIES either: see CoveredPpuWorkspaceCount.
+        [AllowNull()]
+        [string[]]$CoveredPpuWorkspaceIds
     )
 
     $result = @{
@@ -750,7 +782,17 @@ function Resolve-PbiViewerEligibility {
         BlockedWorkspaceCount    = 0
         SemanticModelConfirmed   = $false
         UnresolvedDatasetCount   = 0
+        CoveredPpuWorkspaceCount = 0
     }
+
+    $coveredPpu = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    foreach ($rawCovered in @($CoveredPpuWorkspaceIds)) {
+        $coveredKey = "$rawCovered".Trim()
+        if (-not [string]::IsNullOrWhiteSpace($coveredKey)) { [void]$coveredPpu.Add($coveredKey) }
+    }
+    # Distinct covered Premium Per User workspaces met on either pass (a workspace can be
+    # both viewed directly and host a viewed model).
+    $coveredSeen = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
 
     $role = ''
     if ($null -ne $UserProfile -and $UserProfile.ContainsKey('Role') -and $null -ne $UserProfile['Role']) { $role = "$($UserProfile['Role'])" }
@@ -807,6 +849,7 @@ function Resolve-PbiViewerEligibility {
         }
         if ($isPpu) {
             $result.BlockedWorkspaceCount++
+            if ($coveredPpu.Contains($key)) { [void]$coveredSeen.Add($key); continue }
             if ([string]::IsNullOrEmpty($ppuBlocker)) { $ppuBlocker = "workspace $name is a Premium Per User workspace, which requires a PPU license for every viewer" }
             continue
         }
@@ -851,7 +894,9 @@ function Resolve-PbiViewerEligibility {
         }
     }
 
-    $result.CanUseFree = $true
+    # A covered Premium Per User workspace is still a workspace Free cannot open, so the
+    # free verdict stays off for the rest of the function whatever the model pass finds.
+    $result.CanUseFree = ($coveredSeen.Count -eq 0)
 
     # -- semantic-model pass (rules 9-13) -- reached ONLY once rules 1-8 said CanUseFree.
     # A workspace-level blocker above has already returned, so nothing here can change a
@@ -898,6 +943,7 @@ function Resolve-PbiViewerEligibility {
         # that names a cause must name the one the audit measured. IsTrial is read ahead of
         # the boolean so a hand-shaped entry can never confirm a model on a trial either.
         if ($dsIsPpu) {
+            if ($coveredPpu.Contains($dsWsId)) { [void]$coveredSeen.Add($dsWsId); continue }
             if ([string]::IsNullOrEmpty($dsPpuBlocker)) { $dsPpuBlocker = "the data model behind a viewed report sits in workspace $dsName, which is a Premium Per User workspace" }
             continue
         }
@@ -934,6 +980,17 @@ function Resolve-PbiViewerEligibility {
     }
 
     $result.UnresolvedDatasetCount = $dsUnresolved + $withoutDs
+    # Nothing but covered Premium Per User content stands in the way. That is NOT a free
+    # verdict: the seat stays, and the caller leaves the statement to the card that covers
+    # it. Fixed here rather than in the caller, so no caller can release the licence by
+    # forgetting to look.
+    if ($coveredSeen.Count -gt 0) {
+        $result.CanUseFree = $false
+        $result.BlockerCode = 'PpuCovered'
+        $result.Blocker = 'the viewed Premium Per User content is covered by the Premium Per User access review'
+        $result.CoveredPpuWorkspaceCount = $coveredSeen.Count
+        return $result
+    }
     # The Count -gt 0 term is the fail-closed default: zero viewed datasets is not "every
     # model confirmed" (see the docstring).
     $result.SemanticModelConfirmed = ($result.UnresolvedDatasetCount -eq 0 -and $datasetIds.Count -gt 0)
@@ -1165,6 +1222,149 @@ function Get-PbiSharedConsumptionFacts {
         $result.SharedWorkspaceNames = [string[]]@($names | Select-Object -First 3)
     }
 
+    return $result
+}
+
+function Get-PbiPpuAccessEvidence {
+    <#
+    .SYNOPSIS
+        The CONFIRMED Premium Per User content an account consumed: the one predicate behind
+        the Premium Per User access review and the 176 stand-down that goes with it.
+    .DESCRIPTION
+        Two independent routes, each needing its own confirmed event:
+
+          direct  a workspace in the profile's ConfirmedWorkspaceIds that is also in its
+                  viewer or author set, and that the inventory resolves as a shared
+                  Premium Per User workspace.
+          model   a semantic model in the profile's ConfirmedViewedDatasetIds whose host
+                  workspace (DatasetMap, then WorkspaceMap) resolves as Premium Per User.
+                  The report itself may sit anywhere, F64+ capacity included.
+
+        Every unknown stays out: a missing map, an id the inventory does not list, an
+        unresolved capacity, an ambiguous model placement (a blank DatasetMap value) and a
+        profile without the confirmed keys all establish nothing. The model route is never
+        derived from the workspace sets, from ViewedDatasetIds, from a role or from a count:
+        ViewedDatasetIds keeps every model behind a row that was not positively failed, and
+        such a row confirms nothing.
+
+        WorkspaceIds is the union of both routes, de-duplicated; a workspace reached both
+        ways is one workspace. Names are ordinal-sorted, at most three per route.
+    .OUTPUTS
+        Hashtable: HasEvidence, HasDirect, HasModel, DirectWorkspaceIds, ModelWorkspaceIds,
+        WorkspaceIds, DirectWorkspaceNames, ModelWorkspaceNames, DirectWorkspaceCount,
+        ModelWorkspaceCount.
+    #>
+    [CmdletBinding()]
+    param(
+        [AllowNull()]
+        [hashtable]$UserProfile,
+
+        [AllowNull()]
+        [hashtable]$WorkspaceMap,
+
+        [AllowNull()]
+        [hashtable]$DatasetMap
+    )
+
+    $result = @{
+        HasEvidence          = $false
+        HasDirect            = $false
+        HasModel             = $false
+        DirectWorkspaceIds   = [string[]]@()
+        ModelWorkspaceIds    = [string[]]@()
+        WorkspaceIds         = [string[]]@()
+        DirectWorkspaceNames = [string[]]@()
+        ModelWorkspaceNames  = [string[]]@()
+        DirectWorkspaceCount = 0
+        ModelWorkspaceCount  = 0
+    }
+    if ($null -eq $UserProfile -or $null -eq $WorkspaceMap) { return $result }
+
+    # Local on purpose: the three sets are read the same guarded way, and a profile shape
+    # without a key reads as an empty set.
+    $readSet = {
+        param($Name)
+        $set = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+        if ($UserProfile.ContainsKey($Name) -and $null -ne $UserProfile[$Name]) {
+            foreach ($raw in @($UserProfile[$Name])) {
+                $trimmed = "$raw".Trim()
+                if (-not [string]::IsNullOrWhiteSpace($trimmed)) { [void]$set.Add($trimmed) }
+            }
+        }
+        return ,$set
+    }
+    $confirmedWs = & $readSet 'ConfirmedWorkspaceIds'
+    $consumedWs = & $readSet 'ViewerWorkspaceIds'
+    foreach ($authorId in @(& $readSet 'AuthorWorkspaceIds')) { [void]$consumedWs.Add($authorId) }
+    $confirmedDs = & $readSet 'ConfirmedViewedDatasetIds'
+
+    # $true only for an entry the inventory positively resolves as Premium Per User.
+    $isPpuHost = {
+        param($Entry)
+        if ($null -eq $Entry) { return $false }
+        if ([bool](Get-PbiMapEntryValue -Entry $Entry -Name 'IsUnresolvedCapacity' -Default $false)) { return $false }
+        return [bool](Get-PbiMapEntryValue -Entry $Entry -Name 'IsPpu' -Default $false)
+    }
+    $nameOf = {
+        param($Entry, $Id)
+        $n = "$(Get-PbiMapEntryValue -Entry $Entry -Name 'Name' -Default '')".Trim()
+        if ([string]::IsNullOrWhiteSpace($n)) { $n = $Id }
+        return $n
+    }
+
+    $direct = [System.Collections.Generic.Dictionary[string, string]]::new([StringComparer]::OrdinalIgnoreCase)
+    foreach ($wsId in @($confirmedWs)) {
+        if (-not $consumedWs.Contains($wsId)) { continue }
+        if (-not $WorkspaceMap.ContainsKey($wsId)) { continue }
+        $wsEntry = $WorkspaceMap[$wsId]
+        if (-not (& $isPpuHost $wsEntry)) { continue }
+        # The shared-workspace term is Get-PbiSharedConsumptionFacts' own, so the direct
+        # route here and the Premium Per User flag there cannot disagree about a workspace.
+        if (-not [bool](Get-PbiMapEntryValue -Entry $wsEntry -Name 'IsShared' -Default $false)) { continue }
+        $direct[$wsId] = (& $nameOf $wsEntry $wsId)
+    }
+
+    $model = [System.Collections.Generic.Dictionary[string, string]]::new([StringComparer]::OrdinalIgnoreCase)
+    if ($null -ne $DatasetMap) {
+        foreach ($dsId in @($confirmedDs)) {
+            if (-not $DatasetMap.ContainsKey($dsId)) { continue }
+            $hostId = "$($DatasetMap[$dsId])".Trim()
+            if ([string]::IsNullOrWhiteSpace($hostId) -or -not $WorkspaceMap.ContainsKey($hostId)) { continue }
+            $hostEntry = $WorkspaceMap[$hostId]
+            if (-not (& $isPpuHost $hostEntry)) { continue }
+            $model[$hostId] = (& $nameOf $hostEntry $hostId)
+        }
+    }
+
+    $all = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    foreach ($k in @($direct.Keys)) { [void]$all.Add($k) }
+    foreach ($k in @($model.Keys)) { [void]$all.Add($k) }
+
+    $sortNames = {
+        param($Dictionary)
+        $list = [System.Collections.Generic.List[string]]::new()
+        foreach ($v in @($Dictionary.Values)) { [void]$list.Add($v) }
+        $list.Sort([StringComparer]::OrdinalIgnoreCase)
+        return ,[string[]]@($list | Select-Object -First 3)
+    }
+    $sortIds = {
+        param($Ids)
+        $list = [System.Collections.Generic.List[string]]::new()
+        foreach ($v in @($Ids)) { [void]$list.Add($v) }
+        $list.Sort([StringComparer]::OrdinalIgnoreCase)
+        return ,[string[]]@($list)
+    }
+
+    $result.DirectWorkspaceIds = & $sortIds $direct.Keys
+    $result.ModelWorkspaceIds = & $sortIds $model.Keys
+    $result.WorkspaceIds = & $sortIds $all
+    $result.DirectWorkspaceNames = & $sortNames $direct
+    $result.ModelWorkspaceNames = & $sortNames $model
+    $result.DirectWorkspaceCount = $direct.Count
+    $result.ModelWorkspaceCount = $model.Count
+    $result.HasDirect = $direct.Count -gt 0
+    $result.HasModel = $model.Count -gt 0
+    $result.HasEvidence = $result.HasDirect -or $result.HasModel
     return $result
 }
 
@@ -2038,4 +2238,4 @@ function Get-PbiData {
 # reads IsPpu / IsUnresolvedCapacity / IsShared / AllowsFreeViewers off the same entries the two
 # resolvers above do. A private re-inlined copy in the scenario is the drift this repo has
 # been bitten by before (the 210/BF-008 class) -- there must be one reader of a map entry.
-Export-ModuleMember -Function Get-PbiActivityWindow, Get-PbiAuthorOperations, Get-PbiViewerOperations, Test-PbiCapacityAllowsFreeViewers, ConvertTo-PbiUserProfile, Resolve-PbiViewerEligibility, Get-PbiSharedConsumptionFacts, Get-PbiMapEntryValue, Get-PbiData
+Export-ModuleMember -Function Get-PbiActivityWindow, Get-PbiAuthorOperations, Get-PbiViewerOperations, Test-PbiCapacityAllowsFreeViewers, ConvertTo-PbiUserProfile, Resolve-PbiViewerEligibility, Get-PbiSharedConsumptionFacts, Get-PbiPpuAccessEvidence, Get-PbiMapEntryValue, Get-PbiData

@@ -417,6 +417,13 @@
         } elseif ($ppuUnconfirmedPart177) {
             $parts177.Add("The log does not state whether the events in Premium Per User content succeeded, so that content is not costed here.")
         }
+        # Finding 34 follow-up: the same two clocks 174 names. The workspace mode is read
+        # today and the events are from the window, and the service offers a trial when
+        # Premium Per User content is opened without the licence. One sentence, on confirmed
+        # Premium Per User content only; it changes no figure, confidence or remedy.
+        if ($hasPpu177) {
+            $parts177.Add("The workspace requirement is the current one, and a trial during the period may explain the activity.")
+        }
 
         # The one place a suite's Yes was voided, stated as the fact it is: the bundle carries
         # the plan, the plan is off. It sits between the rule and the remedy because it

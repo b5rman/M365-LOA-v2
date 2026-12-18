@@ -2,7 +2,7 @@
 
 A consultant-led assessment of Microsoft 365 licence use. A read-only run collects usage, sign-in,
 licence, mailbox, security and compliance data from a customer's tenant, assesses every licensed
-account against 168 checks, and produces the per-user assessments, the executive summary and the
+account against 169 checks, and produces the per-user assessments, the executive summary and the
 Word and HTML deliverables a consultant reviews with the customer. Every assessment is advisory: it
 names the option and the evidence, and the decision stays with the customer.
 
@@ -78,7 +78,7 @@ licence (`Microsoft First-Party Agent Interactions` is filled for every account)
 
 ### Optimization Checks
 
-168 checks across 71 scenario files (including two tenant-level findings), plus compliance cost tracking -- the full catalogue, check by check, is in [SCENARIOS.md](SCENARIOS.md).
+169 checks across 72 scenario files (including two tenant-level findings), plus compliance cost tracking -- the full catalogue, check by check, is in [SCENARIOS.md](SCENARIOS.md).
 
 | Area | Checks |
 |---|---|
@@ -509,7 +509,7 @@ modules/
   RemediationEngine.psm1                 # Phased remediation plan (pure CSV transform, no Graph)
   TargetLicense.psm1                     # Base-licence right-sizing model (pure CSV transform, no Graph)
   DocxFinalize.psm1                      # Word refresh of the two Word deliverables (Table of Contents, document properties)
-scenarios/                               # 71 scenario files, each returns a hashtable
+scenarios/                               # 72 scenario files, each returns a hashtable
                                           # definition (Tag, Category, Tier, Confidence, Priority, Evaluate)
 postprocess/
   M365-Heatmap.ps1                       # Interactive HTML dashboard
@@ -550,7 +550,7 @@ tests/                                   # Pester test suite
 assets/                                  # Word artwork (header-allpages.jpg, header-frontpage.jpg, footer-frontpage.jpg); not tracked in git
 PSScriptAnalyzerSettings.psd1            # Script analysis settings
 README.md                                # This file: overview, setup, usage, outputs, current version
-SCENARIOS.md                             # Full catalogue of the 168 checks
+SCENARIOS.md                             # Full catalogue of the 169 checks
 CHANGELOG.md                             # Full version history (newest first)
 LICENSE                                  # Licence terms
 ```

@@ -235,6 +235,10 @@ function Invoke-Scenarios {
         }
     }
 
+    # Audit finding 34 follow-up: the one assessment whose wording depends on what LATER scenarios propose.
+    # Wording of that tag only; no figure, tier or other card is touched.
+    Complete-LoaPbiPpuAccessReview -Results $allResults
+
     # Summary log for this user
     if ($allResults.Count -gt 0) {
         $tags = ($allResults | ForEach-Object { $_.Tag }) -join ', '

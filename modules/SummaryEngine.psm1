@@ -1650,6 +1650,9 @@ function Build-ExecutiveSummary {
     & $addRow "Product" "Power BI Pro Unused (no activity recorded in the collected log)" (& $tagCount @('PBI_SHELFWARE')) "" ""
     & $addRow "Product" "Power BI Viewer on F64+/P capacity (Free if semantic model confirmed)" (& $tagCount @('PBI_VIEWER_FREE')) "" ""
     & $addRow "Product" "Power BI Viewer not Free-eligible (content not confirmed on F64+/P capacity)" (& $tagCount @('PBI_VIEWER_BLOCKED')) "" ""
+    # 174: count-only and in this section, NOT under Licensing Compliance. The card is a review of
+    # evidence that books nothing, so its accounts never join the compliance-gap total or union.
+    & $addRow "Product" "Power BI Pro holders with confirmed use of Premium Per User content (access review)" (& $tagCount @('PBI_PPU_ACCESS_REVIEW')) "" ""
     # B1: count-only, like every row in this section (decision D7 above).
     & $addRow "Product" "Power BI PPU Unused (no activity recorded in the collected log)" (& $tagCount @('PBI_PPU_SHELFWARE')) "" ""
     & $addRow "Product" "Power BI PPU to Pro (no Premium Per User workspace used)" (& $tagCount @('PBI_PPU_TO_PRO')) "" ""
@@ -2176,6 +2179,7 @@ function Export-OptimizationSummaryText {
     $pbiActivityUnused   = & $tagCount @('PBI_SHELFWARE')
     $pbiViewerFree       = & $tagCount @('PBI_VIEWER_FREE')
     $pbiViewerBlocked    = & $tagCount @('PBI_VIEWER_BLOCKED')
+    $pbiPpuAccessReview  = & $tagCount @('PBI_PPU_ACCESS_REVIEW')
     # B1 (178-PowerBiPpuActivityReview): the three Premium Per User verdicts, kept separate
     # from the Pro ones above -- a different licence, a different price, and 176 exits on a
     # PPU co-hold so the two populations never overlap.
@@ -2838,6 +2842,7 @@ function Export-OptimizationSummaryText {
     [void]$sb.AppendLine("  Power BI Pro unused (activity log) : $pbiActivityUnused <- no activity recorded in the collected log (up to 27 days)")
     [void]$sb.AppendLine("  Power BI viewer on capacity (Free) : $pbiViewerFree <- view-only, all viewed workspaces on qualifying F64+/P capacity, Free if the semantic model is confirmed")
     [void]$sb.AppendLine("  Power BI viewer not Free-eligible  : $pbiViewerBlocked <- view-only, content not confirmed on F64+/P capacity")
+    [void]$sb.AppendLine("  Power BI PPU access review         : $pbiPpuAccessReview <- Power BI Pro holder with confirmed use of Premium Per User content; review only, nothing booked")
     [void]$sb.AppendLine("  Power BI PPU unused (activity log) : $pbiPpuUnused <- Premium Per User assigned, no activity recorded in the collected log")
     [void]$sb.AppendLine("  Power BI PPU to Pro                : $pbiPpuToPro <- activity recorded, but none of it in a Premium Per User workspace")
     [void]$sb.AppendLine("  Power BI PPU unclassified          : $pbiPpuUnresolved <- a workspace it used could not be read from the inventory, so the license question stays open")

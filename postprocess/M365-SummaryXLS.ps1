@@ -355,6 +355,8 @@ $catCellColors = @{
     'Duplicate Review'         = [System.Drawing.Color]::FromArgb(214, 224, 247)
     'Power Apps Review'        = [System.Drawing.Color]::FromArgb(214, 224, 247)
     'Guest Room Classification Review' = [System.Drawing.Color]::FromArgb(214, 224, 247)
+    # 174: a review that books nothing, the same review fill.
+    'Power BI PPU Access Review' = [System.Drawing.Color]::FromArgb(214, 224, 247)
     'Workload Data Risk' = [System.Drawing.Color]::FromArgb(255, 228, 214)
     'Copilot Watchlist'        = [System.Drawing.Color]::FromArgb(214, 224, 247)
     'AI Overlap Review'        = [System.Drawing.Color]::FromArgb(214, 224, 247)

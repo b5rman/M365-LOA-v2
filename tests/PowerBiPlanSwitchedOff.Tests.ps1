@@ -662,21 +662,29 @@ Describe 'Audit finding 34 -- 177 selects the Power BI remedy and its price from
         $r.RowCost | Should -Be 0
         $r.Actions | Should -Not -Contain $script:f34Action
     }
-    It 'an active standalone Power BI Pro is outside 177: 176 keeps its own blocked-viewer review at EUR 0, in the review-only action' {
+    It 'an active standalone Power BI Pro is outside 177: the Premium Per User access review (174) takes the seat at EUR 0 and 176 stands down' {
+        # Until the finding 34 follow-up this seat carried 176's blocked-viewer review alone. 174 now reports the
+        # Premium Per User content, and 176 does not report the same content a second time.
         $r = Invoke-F34 -Skus @('SPE_E3', 'POWER_BI_PRO') -Rows @((New-F34Row), (New-F34Row)) -Workspaces @{ $script:f34Ws = (New-F34Ws Ppu) }
         $r.Card.Count | Should -Be 0 -Because 'by design: 177 is the account with no live Power BI licence'
-        $blocked = @(Get-PbTag $r.Seat 'PBI_VIEWER_BLOCKED')
-        $blocked.Count | Should -Be 1
-        $blocked[0].Confidence | Should -Be 'Review'
-        [decimal]$blocked[0].Savings | Should -Be 0
-        [decimal]$blocked[0].ComplianceCost | Should -Be 0
+        @(Get-PbTag $r.Seat 'PBI_VIEWER_BLOCKED').Count | Should -Be 0
+        @(Get-PbTag $r.Seat 'PBI_VIEWER_FREE').Count | Should -Be 0
+        $review = @(Get-PbTag $r.Seat 'PBI_PPU_ACCESS_REVIEW')
+        $review.Count | Should -Be 1
+        $review[0].Confidence | Should -Be 'Review'
+        [decimal]$review[0].Savings | Should -Be 0
+        [decimal]$review[0].ComplianceCost | Should -Be 0
         $r.RowCost | Should -Be 0
         [decimal](ConvertTo-StableDecimal $r.Row.'Estimated Annual Savings (EUR)') | Should -Be 0
-        # CARD ALONE: the only package the seat joins is 176's named review-only (Hygiene) action.
-        ($r.Actions -join '|') | Should -BeExactly 'Not Free-eligible until content is on F64+/P'
-        $script:f34Actions.Actions['PBI_VIEWER_BLOCKED'].Hygiene | Should -BeTrue
+        # CARD ALONE: a review of evidence joins no package at all.
+        $r.Actions.Count | Should -Be 0 -Because "the seat joins no package; it joined: $($r.Actions -join ' | ')"
         @($r.Plan.ComplianceLane).Count | Should -Be 0
         [decimal]$r.Plan.Totals.SavingsEUR | Should -Be 0
+        # CONTROL: with 174 left out, 176 keeps its own blocked-viewer review, in the review-only action.
+        $log = New-F34Log -Rows @((New-F34Row), (New-F34Row)) -Workspaces @{ $script:f34Ws = (New-F34Ws Ppu) }
+        $without = Invoke-PbSeat -Skus @('SPE_E3', 'POWER_BI_PRO') -TenantOver $log.Tenant -Props $log.Props -Without @('PBI_PPU_ACCESS_REVIEW')
+        @(Get-PbTag $without 'PBI_VIEWER_BLOCKED').Count | Should -Be 1
+        $script:f34Actions.Actions['PBI_VIEWER_BLOCKED'].Hygiene | Should -BeTrue
     }
     It 'whole-seat removal and an unlicensed account keep booking nothing on a Premium Per User workspace' {
         $def = @($script:pbScenarios | Where-Object { $_.Tag -eq 'PBI_UNLICENSED_CONSUMER' })[0]
@@ -912,6 +920,583 @@ Describe 'Audit finding 34 -- 177 selects the Power BI remedy and its price from
             $card[0].Text | Should -Match ([regex]::Escape('This account currently holds no Power BI Pro or Premium Per User license, and its licenses changed during the period.'))
             $card[0].Text | Should -Match ([regex]::Escape($script:f34Unsure))
             [decimal]$card[0].ComplianceCost | Should -Be 0
+        }
+    }
+}
+
+Describe 'Finding 34 follow-up -- 174 reviews a Power BI Pro holder with confirmed use of Premium Per User content' {
+    BeforeAll {
+        $script:arActions = Import-RemediationActions -Path (Join-Path $PSScriptRoot '..' 'remediation' 'RemediationActions.json')
+        $script:arTag = 'PBI_PPU_ACCESS_REVIEW'
+        $script:arWsPpu = '00000000-0000-4000-8000-0000000000a1'
+        $script:arWsOrd = '00000000-0000-4000-8000-0000000000a2'
+        $script:arWsF64 = '00000000-0000-4000-8000-0000000000a3'
+        $script:arDsA = '00000000-0000-4000-8000-0000000000d1'
+        $script:arDsB = '00000000-0000-4000-8000-0000000000d2'
+        $script:arAddonAnnual = [math]::Round([decimal](Get-SkuMonthlyPrice 'PBI_PREMIUM_PER_USER_ADDON') * 12, 2)
+        $script:arDef = @($script:pbScenarios | Where-Object { $_.Tag -eq $script:arTag })[0]
+
+        # A workspace entry as the collector writes it (the three kinds differ by capacity alone).
+        function script:New-ArWs {
+            param([ValidateSet('Ppu', 'Shared', 'F64', 'Unresolved')][string]$Kind, [string]$Name = 'Contoso Sales')
+            $e = @{ Name = $Name; CapacityId = ''; Sku = ''; CapacityState = ''; AllowsFreeViewers = $false; IsPpu = $false; IsTrial = $false
+                    IsUnresolvedCapacity = $false; Type = 'Workspace'; IsShared = $true }
+            if ($Kind -eq 'Ppu') { $e.CapacityId = '00000000-0000-4000-8000-0000000000c2'; $e.Sku = 'PPU'; $e.CapacityState = 'Active'; $e.IsPpu = $true }
+            if ($Kind -eq 'F64') { $e.CapacityId = '00000000-0000-4000-8000-0000000000c1'; $e.Sku = 'F64'; $e.CapacityState = 'Active'; $e.AllowsFreeViewers = $true }
+            if ($Kind -eq 'Unresolved') { $e.CapacityId = '00000000-0000-4000-8000-0000000000c9'; $e.IsUnresolvedCapacity = $true }
+            return $e
+        }
+        # One raw activity-log row. IsSuccess is stamped only when given; a blank DatasetId names no model.
+        function script:New-ArRow {
+            param([string]$WorkspaceId = $script:arWsPpu, [string]$DatasetId = '', [string]$Activity = 'ViewReport', [object]$IsSuccess)
+            $row = [PSCustomObject]@{ UserId = $script:pbUpn; Activity = $Activity; WorkspaceId = $WorkspaceId; DatasetId = $DatasetId; CreationTime = '2026-12-01T10:00:00Z' }
+            if ($PSBoundParameters.ContainsKey('IsSuccess')) { $row | Add-Member -NotePropertyName 'IsSuccess' -NotePropertyValue $IsSuccess -Force }
+            return $row
+        }
+        # A seat with that log through every scenario (or all but -Without, plus -Later appended after the last
+        # one), then the row and the plan from its Power BI cards alone, the row passed through CSV.
+        function script:Invoke-Ar {
+            param([string[]]$Skus, [hashtable]$Off = @{}, [object[]]$Rows, [hashtable]$Workspaces, [hashtable]$Datasets = @{},
+                  [hashtable]$Props = @{}, [hashtable]$TenantOver = @{}, [string[]]$Without = @(), [hashtable[]]$Later = @())
+            $log = ConvertTo-PbiUserProfile -Rows $Rows
+            $p = @{ PbiRole = 'None'; PbiEventCount = 0 }
+            if ($log.ContainsKey($script:pbUpn)) { $p = @{ PbiRole = [string]$log[$script:pbUpn].Role; PbiEventCount = [int]$log[$script:pbUpn].EventCount; PbiClients = 'Power BI Web' } }
+            foreach ($k in $Props.Keys) { $p[$k] = $Props[$k] }
+            $t = @{ _TenantData = @('PbiActivityData'); PbiActivityLoaded = $true; PbiActivityComplete = $true; PbiActivityWindowDays = 27; PbiActivityDaysRead = 28
+                    PbiActivityProfile = $log; PbiWorkspaceMap = $Workspaces; PbiDatasetMap = $Datasets; PbiWorkspaceMapComplete = $true
+                    HasQualifyingPbiCapacity = (@($Workspaces.Values | Where-Object { $_.AllowsFreeViewers }).Count -gt 0) }
+            foreach ($k in $TenantOver.Keys) { $t[$k] = $TenantOver[$k] }
+            $saved = $script:pbScenarios
+            try {
+                if ($Later.Count -gt 0) { $script:pbScenarios = @($saved) + @($Later) }
+                $seat = Invoke-PbSeat -Skus $Skus -Off $Off -TenantOver $t -Props $p -Without $Without
+            } finally { $script:pbScenarios = $saved }
+            $recs = [Recommendation[]]@($seat.Recs | Where-Object { $_.Tag -like 'PBI_*' })
+            $row = Build-UserRow -Context $seat.Ctx -Recommendations $recs -PrimaryCategory (Get-PrimaryCategory -Results $recs)
+            $plan = Build-RemediationPlan -UserRows @(@($row) | ConvertTo-Csv | ConvertFrom-Csv) -ActionData $script:arActions -Config @{ HourlyRateEUR = [decimal]125 } -SkuData $script:pbSkuData
+            $packages = @(@($plan.Phases | ForEach-Object { $_.Packages }) + @($plan.ComplianceLane) | Where-Object { $_ })
+            return @{
+                Seat = $seat; Row = $row; Plan = $plan
+                Review = @(Get-PbTag $seat $script:arTag)
+                Blocked = @(Get-PbTag $seat 'PBI_VIEWER_BLOCKED'); Free = @(Get-PbTag $seat 'PBI_VIEWER_FREE'); Gap = @(Get-PbTag $seat 'PBI_UNLICENSED_CONSUMER')
+                Actions = [string[]]@($packages | Where-Object { @($_.Users | ForEach-Object { $_.UPN }) -contains $script:pbUpn } | ForEach-Object { $_.Action })
+            }
+        }
+        function script:Invoke-ArPriced {
+            param([hashtable]$Prices, [scriptblock]$Body)
+            $saved = @{}
+            foreach ($k in $Prices.Keys) { $saved[$k] = $script:pbSkuData.MonthlyPrices[$k] }
+            try {
+                foreach ($k in $Prices.Keys) { if ($null -eq $Prices[$k]) { $script:pbSkuData.MonthlyPrices.Remove($k) } else { $script:pbSkuData.MonthlyPrices[$k] = [decimal]$Prices[$k] } }
+                return (& $Body)
+            } finally { foreach ($k in $saved.Keys) { $script:pbSkuData.MonthlyPrices[$k] = $saved[$k] } }
+        }
+        function script:Get-ArEstimate { param([decimal]$Amount) return "the Premium Per User add-on would cost about $($script:pbEur)$($Amount.ToString('N2', [cultureinfo]::InvariantCulture)) per year at the configured price." }
+        # A scenario that runs after every real one and books a removal of the named licences.
+        function script:New-ArLaterClaim {
+            param([string[]]$Flagged, [decimal]$Savings = 145.20d)
+            $f = $Flagged; $s = $Savings
+            return @{ Tag = 'ZZ_LATER_CLAIM'; Category = 'Test'; Tier = 2; Confidence = 'High'; Priority = 999; DependsOn = @()
+                      Evaluate = { param($ctx, $prior, $tenant)
+                          $r = [Recommendation]::new(); $r.Tag = 'ZZ_LATER_CLAIM'; $r.Category = 'Test'; $r.Text = 'A later claim.'; $r.Savings = $s
+                          $r.Confidence = 'High'; $r.Tier = 2; $r.Priority = 999; $r.Metadata['FlaggedSkus'] = [string[]]$f; return $r }.GetNewClosure() }
+        }
+        $script:arNoFigure = "No add-on estimate is shown, because another assessment may change this account's Power BI Pro license."
+        $script:arPpuMap = @{ $script:arWsPpu = (New-ArWs Ppu) }
+        $script:arDirect = Invoke-Ar -Skus @('SPE_E3', 'POWER_BI_PRO') -Rows @((New-ArRow), (New-ArRow)) -Workspaces $script:arPpuMap
+    }
+
+    It 'premise: the add-on is priced in the catalogue, and 174 runs before 176 and 177' {
+        $script:arAddonAnnual | Should -BeGreaterThan 0
+        [int]$script:arDef.Priority | Should -Be 174
+        $order = @($script:pbScenarios | ForEach-Object { $_.Tag })
+        [array]::IndexOf($order, $script:arTag) | Should -BeLessThan ([array]::IndexOf($order, 'PBI_SHELFWARE'))
+        [array]::IndexOf($order, $script:arTag) | Should -BeLessThan ([array]::IndexOf($order, 'PBI_UNLICENSED_CONSUMER'))
+    }
+
+    It 'a live Power BI Pro with a confirmed view of a Premium Per User workspace gets one review that books nothing: <Name>' -ForEach @(
+        @{ Name = 'standalone Power BI Pro beside Microsoft 365 E3'; Skus = @('SPE_E3', 'POWER_BI_PRO') }
+        @{ Name = 'Power BI Pro bundled in Microsoft 365 E5'; Skus = @('SPE_E5') }
+        @{ Name = 'Power BI Pro bundled in Office 365 E5'; Skus = @('ENTERPRISEPREMIUM') }
+    ) {
+        $r = Invoke-Ar -Skus $Skus -Rows @((New-ArRow), (New-ArRow)) -Workspaces $script:arPpuMap
+        $r.Review.Count | Should -Be 1
+        $c = $r.Review[0]
+        [decimal]$c.Savings | Should -Be 0
+        [decimal]$c.ComplianceCost | Should -Be 0
+        $c.Confidence | Should -Be 'Review'
+        $c.Tier | Should -Be 2
+        $c.Category | Should -Be 'Power BI PPU Access Review'
+        $c.Metadata['RemediationIneligible'] | Should -BeTrue
+        $c.Metadata.ContainsKey('FlaggedSkus') | Should -BeFalse
+        $c.Text | Should -Match ([regex]::Escape('This account recorded 2 Power BI events in the last 27 days.'))
+        $c.Text | Should -Match ([regex]::Escape('That includes confirmed use of content in 1 workspace that currently requires Premium Per User: Contoso Sales.'))
+        $c.Text | Should -Match ([regex]::Escape('This account has Power BI Pro and no Premium Per User license.'))
+        $c.Text | Should -Match ([regex]::Escape('Consider checking whether continued access is needed and which entitlement covers it.'))
+        $c.Text | Should -Not -Match '(?i)unlicensed|breach|owed|must|ViewReport|[0-9a-f]{8}-[0-9a-f]{4}-'
+        $r.Gap.Count | Should -Be 0 -Because '177 is the account with no live Power BI Pro'
+        $r.Blocked.Count | Should -Be 0 -Because '176 does not report the same content a second time'
+        $r.Free.Count | Should -Be 0 -Because 'Free never opens Premium Per User content'
+    }
+
+    It 'the row carries no money, names the tag as ineligible, and the seat joins no package and no compliance lane' {
+        $r = $script:arDirect
+        [decimal](ConvertTo-StableDecimal $r.Row.'Estimated Compliance Cost (EUR)') | Should -Be 0
+        [decimal](ConvertTo-StableDecimal $r.Row.'Estimated Annual Savings (EUR)') | Should -Be 0
+        "$($r.Row.'All Tags')" | Should -Match $script:arTag -Because 'non-vacuity: the card is on the row'
+        @("$($r.Row.'Remediation Ineligible Tags')" -split ';' | ForEach-Object { $_.Trim() } | Where-Object { $_ }) | Should -Contain $script:arTag
+        $r.Actions.Count | Should -Be 0 -Because "the seat joins no package; it joined: $($r.Actions -join ' | ')"
+        @($r.Plan.ComplianceLane).Count | Should -Be 0
+        @($r.Plan.Unplanned | Where-Object { "$($_.Tag)" -match $script:arTag }).Count | Should -Be 0
+        [decimal]$r.Plan.Totals.ComplianceCostEUR | Should -Be 0
+        [decimal]$r.Plan.Totals.SavingsEUR | Should -Be 0
+        $script:arActions.Actions[$script:arTag].Hygiene | Should -BeTrue
+    }
+
+    Context 'the add-on estimate: prose, conditional, from the catalogue' {
+        It 'shows the catalogue figure once where the Power BI Pro base survives, never in the chip form' {
+            $t = $script:arDirect.Review[0].Text
+            $t | Should -Match ([regex]::Escape("If a step-up is needed and Power BI Pro is retained, $(Get-ArEstimate $script:arAddonAnnual)"))
+            $t | Should -Match ([regex]::Escape('This estimate is not included in compliance costs.'))
+            $t | Should -Not -Match ([regex]::Escape($script:arNoFigure))
+            ([regex]::Matches($t, [regex]::Escape([string]$script:pbEur))).Count | Should -Be 1
+            $t | Should -Not -Match '(?i)(savings|cost|waste):\s*\S' -Because 'the dashboards lift that form into an amount chip'
+            $t | Should -Not -Match '/yr|/mo'
+            $script:arDirect.Review[0].Metadata.ContainsKey('PpuReviewPricedText') | Should -BeFalse
+            $script:arDirect.Review[0].Metadata.ContainsKey('PpuReviewBaseSkus') | Should -BeFalse
+        }
+        It 'follows the price list: a different add-on price prints that price, and still books nothing' {
+            $r = Invoke-ArPriced -Prices @{ PBI_PREMIUM_PER_USER_ADDON = 9.25d } -Body { Invoke-Ar -Skus @('SPE_E5') -Rows @((New-ArRow)) -Workspaces $script:arPpuMap }
+            $r.Review[0].Text | Should -Match ([regex]::Escape((Get-ArEstimate 111.00d)))
+            $r.Review[0].Text | Should -Not -Match ([regex]::Escape((Get-ArEstimate $script:arAddonAnnual)))
+            [decimal]$r.Review[0].ComplianceCost | Should -Be 0
+            [decimal](ConvertTo-StableDecimal $r.Row.'Estimated Compliance Cost (EUR)') | Should -Be 0
+        }
+        It 'no add-on price: the card says the price list has none, prints no amount, and stays ineligible' {
+            $r = Invoke-ArPriced -Prices @{ PBI_PREMIUM_PER_USER_ADDON = $null } -Body { Invoke-Ar -Skus @('SPE_E3', 'POWER_BI_PRO') -Rows @((New-ArRow)) -Workspaces $script:arPpuMap }
+            $r.Review.Count | Should -Be 1
+            $r.Review[0].Text | Should -Match ([regex]::Escape('The current price list does not provide a price for the Premium Per User add-on.'))
+            $r.Review[0].Text | Should -Not -Match ([regex]::Escape([string]$script:pbEur))
+            $r.Review[0].Metadata['RemediationIneligible'] | Should -BeTrue
+            $r.Actions.Count | Should -Be 0
+        }
+        It 'a card the post-pass never visits prints no figure: the scenario alone withholds it and hands the priced wording over' {
+            $seat = $script:arDirect.Seat
+            $prior = [System.Collections.Generic.Dictionary[string, System.Collections.Generic.List[Recommendation]]]::new([StringComparer]::OrdinalIgnoreCase)
+            $born = @(& $script:arDef.Evaluate $seat.Ctx $prior $seat.Tenant | Where-Object { $null -ne $_ })
+            $born.Count | Should -Be 1
+            $born[0].Text | Should -Not -Match ([regex]::Escape([string]$script:pbEur))
+            $born[0].Text | Should -Match ([regex]::Escape($script:arNoFigure))
+            "$($born[0].Metadata['PpuReviewPricedText'])" | Should -Match ([regex]::Escape((Get-ArEstimate $script:arAddonAnnual)))
+            ($born[0].Metadata['PpuReviewBaseSkus'] -join ';') | Should -BeExactly 'POWER_BI_PRO'
+        }
+    }
+
+    Context 'the post-pass keeps the figure only where a Power BI Pro base survives every assessment' {
+        BeforeAll {
+            function script:New-ArCard {
+                param([string]$Tag, [decimal]$Savings = 0, [int]$Tier = 2, [hashtable]$Meta = @{})
+                $r = [Recommendation]::new(); $r.Tag = $Tag; $r.Category = 'Test'; $r.Text = "text of $Tag"; $r.Savings = $Savings; $r.Tier = $Tier; $r.Confidence = 'High'
+                foreach ($k in $Meta.Keys) { $r.Metadata[$k] = $Meta[$k] }
+                return $r
+            }
+            function script:New-ArReviewCard {
+                param([string[]]$Base = @('POWER_BI_PRO'))
+                return (New-ArCard -Tag $script:arTag -Meta @{ RemediationIneligible = $true; PpuReviewPricedText = 'PRICED'; PpuReviewBaseSkus = [string[]]$Base })
+            }
+        }
+        It '<Name> -> <Expect>' -ForEach @(
+            @{ Name = 'no other assessment'; Base = @('POWER_BI_PRO'); Other = $null; First = $false; Expect = 'PRICED' }
+            @{ Name = 'an EARLIER booked removal of the only base'; Base = @('POWER_BI_PRO'); Other = @{ Tag = 'DUPLICATE'; Savings = 145.20d; Meta = @{ FlaggedSkus = @('POWER_BI_PRO') } }; First = $true; Expect = 'PLAIN' }
+            @{ Name = 'a LATER booked removal of the only base'; Base = @('POWER_BI_PRO'); Other = @{ Tag = 'PBI_PRO_WASTE'; Savings = 145.20d; Meta = @{ FlaggedSkus = @('POWER_BI_PRO') } }; First = $false; Expect = 'PLAIN' }
+            @{ Name = 'a booked removal of one base while another Power BI Pro entitlement stays'; Base = @('POWER_BI_PRO', 'SPE_E5'); Other = @{ Tag = 'DUPLICATE'; Savings = 145.20d; Meta = @{ FlaggedSkus = @('POWER_BI_PRO') } }; First = $true; Expect = 'PRICED' }
+            @{ Name = 'a booked removal of the suite while the standalone stays'; Base = @('POWER_BI_PRO', 'SPE_E5'); Other = @{ Tag = 'E5_DOWNGRADE'; Savings = 300d; Meta = @{ FlaggedSkus = @('SPE_E5') } }; First = $false; Expect = 'PRICED' }
+            @{ Name = 'booked removals of every base'; Base = @('POWER_BI_PRO', 'SPE_E5'); Other = @{ Tag = 'E5_DOWNGRADE'; Savings = 300d; Meta = @{ FlaggedSkus = @('SPE_E5', 'POWER_BI_PRO') } }; First = $false; Expect = 'PLAIN' }
+            @{ Name = 'a HELD removal of the only base (EUR 0)'; Base = @('POWER_BI_PRO'); Other = @{ Tag = 'DUPLICATE'; Savings = 0d; Meta = @{ FlaggedSkus = @('POWER_BI_PRO'); HoldBlocked = $true } }; First = $false; Expect = 'PRICED' }
+            @{ Name = 'a whole-stack removal that names the base'; Base = @('SPE_E5'); Other = @{ Tag = 'SOME_STACK'; Savings = 500d; Meta = @{ WholeStackRemovedSkus = @('SPE_E5') } }; First = $false; Expect = 'PLAIN' }
+            @{ Name = 'a booked whole-account assessment that names no licence'; Base = @('POWER_BI_PRO'); Other = @{ Tag = 'SOME_TIER1'; Savings = 500d; Tier = 1; Meta = @{} }; First = $false; Expect = 'PLAIN' }
+            @{ Name = 'a booked move to another licence that names none it gives up'; Base = @('SPE_E5'); Other = @{ Tag = 'SOME_SWAP'; Savings = 200d; Meta = @{ RightSizeTargetSku = 'SPE_E3' } }; First = $false; Expect = 'PLAIN' }
+            @{ Name = 'a booked full removal of the account that names other licences'; Base = @('POWER_BI_PRO'); Other = @{ Tag = 'NO_ACTIVITY'; Savings = 500d; Meta = @{ FlaggedSkus = @('VISIOCLIENT') } }; First = $true; Expect = 'PLAIN' }
+            @{ Name = 'a booked removal of an unrelated licence'; Base = @('POWER_BI_PRO'); Other = @{ Tag = 'VISIO_SEEDED'; Savings = 150d; Meta = @{ FlaggedSkus = @('VISIOCLIENT') } }; First = $false; Expect = 'PRICED' }
+            @{ Name = 'a booked Tier 2 note that names no licence and no target'; Base = @('POWER_BI_PRO'); Other = @{ Tag = 'SOME_NOTE'; Savings = 10d; Meta = @{} }; First = $false; Expect = 'PRICED' }
+        ) {
+            $review = New-ArReviewCard -Base $Base
+            $cards = [System.Collections.Generic.List[Recommendation]]::new()
+            # NOT named $other: PowerShell variables are case-insensitive, and that would overwrite the case data.
+            $claim = $null
+            if ($null -ne $Other) {
+                $tier = if ($Other.ContainsKey('Tier')) { [int]$Other.Tier } else { 2 }
+                $claim = New-ArCard -Tag $Other.Tag -Savings $Other.Savings -Tier $tier -Meta $Other.Meta
+            }
+            if ($claim -and $First) { $cards.Add($claim) }
+            $cards.Add($review)
+            if ($claim -and -not $First) { $cards.Add($claim) }
+            $cards.Count | Should -Be $(if ($null -ne $Other) { 2 } else { 1 }) -Because 'non-vacuity: the other assessment is in the list'
+            Complete-LoaPbiPpuAccessReview -Results $cards
+            $want = if ($Expect -eq 'PRICED') { 'PRICED' } else { "text of $($script:arTag)" }
+            $review.Text | Should -BeExactly $want
+            $review.Metadata.ContainsKey('PpuReviewPricedText') | Should -BeFalse
+            $review.Metadata.ContainsKey('PpuReviewBaseSkus') | Should -BeFalse
+            # Narrow: nothing but the wording of that one card moves.
+            [decimal]$review.Savings | Should -Be 0
+            [decimal]$review.ComplianceCost | Should -Be 0
+            $review.Metadata['RemediationIneligible'] | Should -BeTrue
+            if ($claim) {
+                $claim.Text | Should -BeExactly "text of $($Other.Tag)"
+                [decimal]$claim.Savings | Should -Be $Other.Savings
+                $claim.Metadata.Count | Should -Be $Other.Meta.Count
+            }
+        }
+        It 'leaves every card alone when the account has no review, and tolerates nothing at all' {
+            $a = New-ArCard -Tag 'DUPLICATE' -Savings 145.20d -Meta @{ FlaggedSkus = @('POWER_BI_PRO') }
+            { Complete-LoaPbiPpuAccessReview -Results ([System.Collections.Generic.List[Recommendation]]@($a)) } | Should -Not -Throw
+            $a.Text | Should -BeExactly 'text of DUPLICATE'
+            { Complete-LoaPbiPpuAccessReview -Results $null } | Should -Not -Throw
+            { Complete-LoaPbiPpuAccessReview -Results ([System.Collections.Generic.List[Recommendation]]::new()) } | Should -Not -Throw
+        }
+        It 'through the engine -- an EARLIER claim on the standalone leaves the suite Power BI Pro, so the figure stays' {
+            $r = Invoke-Ar -Skus @('SPE_E5', 'POWER_BI_PRO') -Rows @((New-ArRow)) -Workspaces $script:arPpuMap
+            $dup = @($r.Seat.Recs | Where-Object { $_.Savings -gt 0 -and @($_.Metadata['FlaggedSkus']) -contains 'POWER_BI_PRO' })
+            $dup.Count | Should -BeGreaterThan 0 -Because 'non-vacuity: an assessment books the removal of the standalone'
+            [int]$dup[0].Priority | Should -BeLessThan 174
+            $r.Review.Count | Should -Be 1
+            $r.Review[0].Text | Should -Match ([regex]::Escape((Get-ArEstimate $script:arAddonAnnual)))
+        }
+        It 'through the engine -- a LATER claim on the only base withdraws the figure and keeps the review' {
+            $r = Invoke-Ar -Skus @('SPE_E3', 'POWER_BI_PRO') -Rows @((New-ArRow)) -Workspaces $script:arPpuMap -Later @((New-ArLaterClaim -Flagged @('POWER_BI_PRO')))
+            @(Get-PbTag $r.Seat 'ZZ_LATER_CLAIM').Count | Should -Be 1 -Because 'non-vacuity: the later claim ran'
+            $r.Review.Count | Should -Be 1
+            $r.Review[0].Text | Should -Not -Match ([regex]::Escape([string]$script:pbEur))
+            $r.Review[0].Text | Should -Match ([regex]::Escape($script:arNoFigure))
+            $r.Review[0].Text | Should -Match ([regex]::Escape('Consider checking whether continued access is needed and which entitlement covers it.'))
+            $r.Review[0].Metadata.ContainsKey('PpuReviewPricedText') | Should -BeFalse
+        }
+        It 'through the engine -- a LATER claim on the standalone leaves the suite Power BI Pro, and a later HELD claim leaves everything' {
+            $r = Invoke-Ar -Skus @('SPE_E5', 'POWER_BI_PRO') -Rows @((New-ArRow)) -Workspaces $script:arPpuMap -Without @('DUPLICATE', 'PBI_PRO_WASTE') -Later @((New-ArLaterClaim -Flagged @('POWER_BI_PRO')))
+            $r.Review[0].Text | Should -Match ([regex]::Escape((Get-ArEstimate $script:arAddonAnnual)))
+            $held = Invoke-Ar -Skus @('SPE_E3', 'POWER_BI_PRO') -Rows @((New-ArRow)) -Workspaces $script:arPpuMap -Later @((New-ArLaterClaim -Flagged @('POWER_BI_PRO') -Savings 0d))
+            $held.Review[0].Text | Should -Match ([regex]::Escape((Get-ArEstimate $script:arAddonAnnual)))
+        }
+    }
+
+    Context 'event certainty: only a confirmed event is evidence' {
+        It 'an unreadable IsSuccess (<Name>) raises no review and 176 keeps its Premium Per User blocker' -ForEach @(
+            @{ Name = 'null'; Value = $null }
+            @{ Name = 'an empty string'; Value = '' }
+            @{ Name = 'whitespace'; Value = '   ' }
+            @{ Name = 'the ResultStatus word Succeeded'; Value = 'Succeeded' }
+            @{ Name = 'the number 2'; Value = 2 }
+            @{ Name = 'an object'; Value = @{ Status = 'ok' } }
+            @{ Name = 'the word yes'; Value = 'yes' }
+        ) {
+            $r = Invoke-Ar -Skus @('SPE_E3', 'POWER_BI_PRO') -Rows @((New-ArRow -IsSuccess $Value), (New-ArRow -IsSuccess $Value)) -Workspaces $script:arPpuMap
+            [int]$r.Seat.Tenant.PbiActivityProfile[$script:pbUpn].UncertainEventCount | Should -Be 2 -Because 'non-vacuity: the events are counted'
+            $r.Review.Count | Should -Be 0
+            $r.Blocked.Count | Should -Be 1
+            "$($r.Blocked[0].Metadata['PbiBlockerCode'])" | Should -Be 'Ppu'
+            $r.Free.Count | Should -Be 0
+        }
+        It 'explicit success (<Name>) and an absent IsSuccess both confirm' -ForEach @(
+            @{ Name = 'boolean true'; Value = $true }
+            @{ Name = 'the string True'; Value = 'True' }
+            @{ Name = 'the number 1'; Value = 1 }
+        ) {
+            (Invoke-Ar -Skus @('SPE_E5') -Rows @((New-ArRow -IsSuccess $Value)) -Workspaces $script:arPpuMap).Review.Count | Should -Be 1
+            (Invoke-Ar -Skus @('SPE_E5') -Rows @((New-ArRow)) -Workspaces $script:arPpuMap).Review.Count | Should -Be 1
+        }
+        It 'a failed view is no evidence, and one confirmed view beside unreadable ones is' {
+            (Invoke-Ar -Skus @('SPE_E5') -Rows @((New-ArRow -IsSuccess $false)) -Workspaces $script:arPpuMap).Review.Count | Should -Be 0
+            (Invoke-Ar -Skus @('SPE_E5') -Rows @((New-ArRow -IsSuccess ''), (New-ArRow -IsSuccess $true)) -Workspaces $script:arPpuMap).Review.Count | Should -Be 1
+        }
+        It 'a workspace that is ordinary, on F64, unresolved or missing from the inventory is no evidence: <Name>' -ForEach @(
+            @{ Name = 'ordinary'; Kind = 'Shared' }
+            @{ Name = 'F64'; Kind = 'F64' }
+            @{ Name = 'unresolved capacity'; Kind = 'Unresolved' }
+            @{ Name = 'not in the inventory'; Kind = '' }
+        ) {
+            $map = if ($Kind) { @{ $script:arWsPpu = (New-ArWs $Kind) } } else { @{} }
+            (Invoke-Ar -Skus @('SPE_E3', 'POWER_BI_PRO') -Rows @((New-ArRow)) -Workspaces $map).Review.Count | Should -Be 0
+        }
+        It 'a confirmed author event in a Premium Per User workspace is direct evidence too' {
+            $r = Invoke-Ar -Skus @('SPE_E5') -Rows @((New-ArRow -Activity 'CreateReport')) -Workspaces $script:arPpuMap
+            "$($r.Seat.Tenant.PbiActivityProfile[$script:pbUpn].Role)" | Should -Be 'Author' -Because 'non-vacuity'
+            $r.Review.Count | Should -Be 1
+        }
+    }
+
+    Context 'the data model behind a report (the A/B fixture)' {
+        BeforeAll {
+            # Report workspace W on F64. Model A in an ordinary workspace, model B in a Premium Per User workspace.
+            $script:arAbWs = @{ $script:arWsF64 = (New-ArWs F64 -Name 'Contoso Reports'); $script:arWsOrd = (New-ArWs Shared -Name 'Contoso Finance'); $script:arWsPpu = (New-ArWs Ppu -Name 'Contoso Models') }
+            $script:arAbDs = @{ $script:arDsA = $script:arWsOrd; $script:arDsB = $script:arWsPpu }
+            function script:Invoke-ArAb {
+                param([object]$StatusB, [switch]$Reverse, [hashtable]$Datasets = $script:arAbDs, [hashtable]$Workspaces = $script:arAbWs, [string]$ModelB = $script:arDsB)
+                $a = New-ArRow -WorkspaceId $script:arWsF64 -DatasetId $script:arDsA -IsSuccess $true
+                $b = New-ArRow -WorkspaceId $script:arWsF64 -DatasetId $ModelB -IsSuccess $StatusB
+                $rows = if ($Reverse) { @($b, $a) } else { @($a, $b) }
+                return (Invoke-Ar -Skus @('SPE_E3', 'POWER_BI_PRO') -Rows $rows -Workspaces $Workspaces -Datasets $Datasets)
+            }
+        }
+        It 'event B unreadable: no review, and 176 keeps Power BI Pro behind its model blocker (order <Order>)' -ForEach @(
+            @{ Order = 'A then B'; Reverse = $false }
+            @{ Order = 'B then A'; Reverse = $true }
+        ) {
+            $r = Invoke-ArAb -StatusB '' -Reverse:$Reverse
+            $entry = $r.Seat.Tenant.PbiActivityProfile[$script:pbUpn]
+            @($entry.ViewedDatasetIds) | Should -Contain $script:arDsB -Because 'non-vacuity: the model is on the profile'
+            @($entry.ConfirmedViewedDatasetIds) | Should -Not -Contain $script:arDsB
+            @($entry.ConfirmedViewedDatasetIds) | Should -Contain $script:arDsA
+            @($entry.ConfirmedWorkspaceIds) | Should -Contain $script:arWsF64 -Because 'the trap: event A confirms the report workspace'
+            $r.Review.Count | Should -Be 0
+            $r.Free.Count | Should -Be 0
+            $r.Blocked.Count | Should -Be 1 -Because '176 keeps its retention safeguard'
+        }
+        It 'event B confirmed: exactly one review, worded for the data model, and 176 keeps its other model blocker (order <Order>)' -ForEach @(
+            @{ Order = 'A then B'; Reverse = $false }
+            @{ Order = 'B then A'; Reverse = $true }
+        ) {
+            $r = Invoke-ArAb -StatusB $true -Reverse:$Reverse
+            $r.Review.Count | Should -Be 1
+            $r.Review[0].Text | Should -Match ([regex]::Escape('That includes a confirmed report view whose data model currently sits in a Premium Per User workspace: Contoso Models.'))
+            $r.Review[0].Text | Should -Not -Match 'confirmed use of content in'
+            $r.Free.Count | Should -Be 0
+            # Model A sits outside qualifying capacity: that blocker is not the review's, so 176 still reports it.
+            $r.Blocked.Count | Should -Be 1
+            "$($r.Blocked[0].Metadata['PbiBlockerCode'])" | Should -Not -BeIn @('Ppu', 'DatasetPpu', 'PpuCovered')
+        }
+        It 'nothing else in the way: the review stands alone, and 176 offers neither Free nor a second Premium Per User notice' {
+            $r = Invoke-Ar -Skus @('SPE_E3', 'POWER_BI_PRO') -Rows @((New-ArRow -WorkspaceId $script:arWsF64 -DatasetId $script:arDsB -IsSuccess $true)) -Workspaces $script:arAbWs -Datasets $script:arAbDs
+            $r.Review.Count | Should -Be 1
+            $r.Blocked.Count | Should -Be 0
+            $r.Free.Count | Should -Be 0 -Because 'Fabric (Free) does not open a Premium Per User data model'
+            # CONTROL: without the review, 176 reports the model itself.
+            $w = Invoke-Ar -Skus @('SPE_E3', 'POWER_BI_PRO') -Rows @((New-ArRow -WorkspaceId $script:arWsF64 -DatasetId $script:arDsB -IsSuccess $true)) -Workspaces $script:arAbWs -Datasets $script:arAbDs -Without @($script:arTag)
+            $w.Blocked.Count | Should -Be 1
+            "$($w.Blocked[0].Metadata['PbiBlockerCode'])" | Should -Be 'DatasetPpu'
+        }
+        It 'no model evidence without a positive resolution: <Name>' -ForEach @(
+            @{ Name = 'the row names no model'; ModelB = ''; Datasets = $null; Kind = 'Ppu' }
+            @{ Name = 'the model is not in the map'; ModelB = '00000000-0000-4000-8000-0000000000d2'; Datasets = @{}; Kind = 'Ppu' }
+            @{ Name = 'the map names no workspace for it'; ModelB = '00000000-0000-4000-8000-0000000000d2'; Datasets = @{ '00000000-0000-4000-8000-0000000000d2' = '' }; Kind = 'Ppu' }
+            @{ Name = 'the host workspace is unresolved'; ModelB = '00000000-0000-4000-8000-0000000000d2'; Datasets = $null; Kind = 'Unresolved' }
+            @{ Name = 'the host workspace is ordinary'; ModelB = '00000000-0000-4000-8000-0000000000d2'; Datasets = $null; Kind = 'Shared' }
+        ) {
+            $ws = @{ $script:arWsF64 = (New-ArWs F64 -Name 'Contoso Reports'); $script:arWsOrd = (New-ArWs Shared -Name 'Contoso Finance'); $script:arWsPpu = (New-ArWs $Kind -Name 'Contoso Models') }
+            $ds = if ($null -eq $Datasets) { $script:arAbDs } else { $Datasets }
+            (Invoke-ArAb -StatusB $true -ModelB $ModelB -Datasets $ds -Workspaces $ws).Review.Count | Should -Be 0
+        }
+        It 'an older profile without the confirmed-model key gives no model evidence, and repeated views give one review' {
+            $entry = @{ Role = 'Viewer'; ViewerWorkspaceIds = @($script:arWsF64); AuthorWorkspaceIds = @(); ConfirmedWorkspaceIds = @($script:arWsF64); ViewedDatasetIds = @($script:arDsB) }
+            (Get-PbiPpuAccessEvidence -UserProfile $entry -WorkspaceMap $script:arAbWs -DatasetMap $script:arAbDs).HasEvidence | Should -BeFalse
+            $entry['ConfirmedViewedDatasetIds'] = @($script:arDsB)
+            (Get-PbiPpuAccessEvidence -UserProfile $entry -WorkspaceMap $script:arAbWs -DatasetMap $script:arAbDs).HasModel | Should -BeTrue -Because 'CONTROL: the key is what carries it'
+            $rows = @(1..4 | ForEach-Object { New-ArRow -WorkspaceId $script:arWsF64 -DatasetId $script:arDsB -IsSuccess $true })
+            (Invoke-Ar -Skus @('SPE_E5') -Rows $rows -Workspaces $script:arAbWs -Datasets $script:arAbDs).Review.Count | Should -Be 1
+        }
+        It 'direct and model evidence together still give one review, naming both' {
+            $rows = @((New-ArRow -WorkspaceId $script:arWsPpu -DatasetId $script:arDsB -IsSuccess $true), (New-ArRow -WorkspaceId $script:arWsF64 -DatasetId $script:arDsB -IsSuccess $true))
+            $r = Invoke-Ar -Skus @('SPE_E5') -Rows $rows -Workspaces $script:arAbWs -Datasets $script:arAbDs
+            $r.Review.Count | Should -Be 1
+            $r.Review[0].Text | Should -Match ([regex]::Escape('That includes confirmed use of content in 1 workspace that currently requires Premium Per User: Contoso Models.'))
+            $r.Review[0].Text | Should -Match ([regex]::Escape('It also includes a confirmed report view whose data model currently sits in a Premium Per User workspace: Contoso Models.'))
+            ($r.Review[0].Metadata['CoveredPpuWorkspaceIds'] -join ';') | Should -BeExactly $script:arWsPpu
+        }
+    }
+
+    Context 'the entitlement decides who is reviewed' {
+        It 'no review for <Name>' -ForEach @(
+            @{ Name = 'no Power BI Pro at all (177 has the seat)'; Skus = @('SPE_E3'); Off = @{}; Gap = 1 }
+            @{ Name = 'the only bundled Power BI Pro switched off (177 has the seat)'; Skus = @('SPE_E5'); Off = @{ SPE_E5 = @('BI_AZURE_P2') }; Gap = 1 }
+            @{ Name = 'a full Premium Per User licence'; Skus = @('SPE_E3', 'PBI_PREMIUM_PER_USER'); Off = @{}; Gap = 0 }
+            @{ Name = 'the other Premium Per User spelling'; Skus = @('SPE_E3', 'POWER_BI_PREMIUM_PER_USER'); Off = @{}; Gap = 0 }
+            @{ Name = 'the add-on on a Power BI Pro base'; Skus = @('SPE_E5', 'PBI_PREMIUM_PER_USER_ADDON'); Off = @{}; Gap = 0 }
+            @{ Name = 'the add-on with no base'; Skus = @('SPE_E3', 'PBI_PREMIUM_PER_USER_ADDON'); Off = @{}; Gap = 0 }
+            @{ Name = 'the trial partnumber beside Power BI Pro'; Skus = @('SPE_E3', 'POWER_BI_PRO', 'POWER_BI_INDIVIDUAL_USER'); Off = @{}; Gap = 0 }
+            @{ Name = 'two Power BI Pro bundles with a plan switched off'; Skus = @('SPE_E5', 'ENTERPRISEPREMIUM'); Off = @{ SPE_E5 = @('BI_AZURE_P2') }; Gap = 0 }
+        ) {
+            $r = Invoke-Ar -Skus $Skus -Off $Off -Rows @((New-ArRow)) -Workspaces $script:arPpuMap
+            $r.Review.Count | Should -Be 0
+            $r.Gap.Count | Should -Be $Gap
+        }
+        It 'the base state reads <Skus> as <State>' -ForEach @(
+            @{ Skus = @('SPE_E3', 'POWER_BI_PRO'); Plans = @(); State = 'LivePro'; Base = 'POWER_BI_PRO' }
+            @{ Skus = @('SPE_E5', 'POWER_BI_PRO'); Plans = @(); State = 'LivePro'; Base = 'POWER_BI_PRO;SPE_E5' }
+            @{ Skus = @('SPE_E5'); Plans = @('BI_AZURE_P2'); State = 'PlanOff'; Base = '' }
+            @{ Skus = @('SPE_E5', 'POWER_BI_PRO'); Plans = @('POWER_BI_PRO'); State = 'Ambiguous'; Base = '' }
+            @{ Skus = @('SPE_E3'); Plans = @(); State = 'None'; Base = '' }
+            @{ Skus = @('SPE_E3', 'CONTOSO_UNLISTED_PAID_SKU'); Plans = @(); State = 'Unknown'; Base = '' }
+            @{ Skus = @('POWER_BI_PRO', 'PBI_PREMIUM_PER_USER_ADDON'); Plans = @(); State = 'Ppu'; Base = '' }
+            @{ Skus = @('PBI_PREMIUM_PER_USER_ADDON'); Plans = @(); State = 'Unknown'; Base = '' }
+            @{ Skus = @('POWER_BI_PRO', 'POWER_BI_INDIVIDUAL_USER'); Plans = @(); State = 'Trial'; Base = '' }
+        ) {
+            $set = [System.Collections.Generic.HashSet[string]]::new([string[]]@($Plans), [StringComparer]::OrdinalIgnoreCase)
+            $s = Get-LoaPbiProBaseState -SkuList $Skus -SkuData $script:pbSkuData -DisabledPlans $set
+            $s.State | Should -BeExactly $State
+            ($s.BaseSkus -join ';') | Should -BeExactly $Base
+        }
+        It 'no review for an account that is <Name>' -ForEach @(
+            @{ Name = 'a guest'; Props = @{ IsGuest = $true } }
+            @{ Name = 'disabled'; Props = @{ IsAccountEnabled = $false } }
+            @{ Name = 'a room or equipment mailbox'; Props = @{ IsRoomOrEquipment = $true } }
+            @{ Name = 'a phone resource'; Props = @{ IsPhoneResource = $true } }
+            @{ Name = 'a shared mailbox'; Props = @{ IsSharedMailbox = $true } }
+        ) {
+            $seat = $script:arDirect.Seat
+            $prior = [System.Collections.Generic.Dictionary[string, System.Collections.Generic.List[Recommendation]]]::new([StringComparer]::OrdinalIgnoreCase)
+            @(& $script:arDef.Evaluate $seat.Ctx $prior $seat.Tenant | Where-Object { $null -ne $_ }).Count | Should -Be 1 -Because 'CONTROL: the seat as it is gets the review'
+            $saved = @{}
+            foreach ($k in $Props.Keys) { $saved[$k] = $seat.Ctx.$k; $seat.Ctx.$k = $Props[$k] }
+            try { @(& $script:arDef.Evaluate $seat.Ctx $prior $seat.Tenant | Where-Object { $null -ne $_ }).Count | Should -Be 0 }
+            finally { foreach ($k in $saved.Keys) { $seat.Ctx.$k = $saved[$k] } }
+        }
+        It 'no review where a whole-account removal is already booked, and one where that removal is held at EUR 0' {
+            $seat = $script:arDirect.Seat
+            foreach ($case in @(@{ Savings = [decimal]$seat.Ctx.AnnualCost; Want = 0 }, @{ Savings = 0d; Want = 1 })) {
+                $claim = [Recommendation]::new(); $claim.Tag = 'DORMANT'; $claim.Tier = 1; $claim.Savings = $case.Savings
+                $prior = [System.Collections.Generic.Dictionary[string, System.Collections.Generic.List[Recommendation]]]::new([StringComparer]::OrdinalIgnoreCase)
+                $prior['DORMANT'] = [System.Collections.Generic.List[Recommendation]]::new(); $prior['DORMANT'].Add($claim)
+                @(& $script:arDef.Evaluate $seat.Ctx $prior $seat.Tenant | Where-Object { $null -ne $_ }).Count | Should -Be $case.Want
+            }
+        }
+    }
+
+    Context 'timing, completeness and capacity are stated, never assumed' {
+        It 'a licence change inside the window separates the current assignment from the event date' {
+            $r = Invoke-Ar -Skus @('SPE_E5') -Rows @((New-ArRow)) -Workspaces $script:arPpuMap -Props @{ LastLicenseChange = [datetime]::UtcNow.AddDays(-2).ToString('yyyy-MM-dd') }
+            $r.Review[0].Text | Should -Match ([regex]::Escape('This account currently has Power BI Pro and no Premium Per User license, and its licenses changed during the period.'))
+            $r.Review[0].Text | Should -Not -Match ([regex]::Escape('This account has Power BI Pro and no Premium Per User license.'))
+            $old = Invoke-Ar -Skus @('SPE_E5') -Rows @((New-ArRow)) -Workspaces $script:arPpuMap -Props @{ LastLicenseChange = [datetime]::UtcNow.AddDays(-90).ToString('yyyy-MM-dd') }
+            $old.Review[0].Text | Should -Match ([regex]::Escape('This account has Power BI Pro and no Premium Per User license.'))
+        }
+        It 'a partly read log is disclosed and changes nothing else' {
+            $partial = 'The activity log was only partly read; the events above are real, the count may be low.'
+            $r = Invoke-Ar -Skus @('SPE_E5') -Rows @((New-ArRow)) -Workspaces $script:arPpuMap -TenantOver @{ PbiActivityComplete = $false }
+            $r.Review.Count | Should -Be 1
+            $r.Review[0].Text | Should -Match ([regex]::Escape($partial))
+            $r.Review[0].Confidence | Should -Be 'Review'
+            $script:arDirect.Review[0].Text | Should -Not -Match ([regex]::Escape($partial))
+        }
+        It 'qualifying capacity elsewhere in the tenant keeps the review and names the move only as a conditional alternative' {
+            $alt = 'Alternatively, moving that content together with its data model to F64+ or Premium capacity removes the per-user requirement; such a move has its own cost and refresh steps.'
+            $ws = @{ $script:arWsPpu = (New-ArWs Ppu); $script:arWsF64 = (New-ArWs F64 -Name 'Contoso Reports') }
+            $r = Invoke-Ar -Skus @('SPE_E5') -Rows @((New-ArRow)) -Workspaces $ws
+            $r.Seat.Tenant.HasQualifyingPbiCapacity | Should -BeTrue -Because 'non-vacuity'
+            $r.Review.Count | Should -Be 1
+            $r.Review[0].Text | Should -Match ([regex]::Escape($alt))
+            $script:arDirect.Review[0].Text | Should -Not -Match 'Alternatively'
+        }
+        It 'names at most three workspaces and counts the rest' {
+            $ws = @{}; $rows = @()
+            foreach ($i in 1..5) { $id = "00000000-0000-4000-8000-00000000009$i"; $ws[$id] = (New-ArWs Ppu -Name "Contoso W$i"); $rows += (New-ArRow -WorkspaceId $id) }
+            $r = Invoke-Ar -Skus @('SPE_E5') -Rows $rows -Workspaces $ws
+            $r.Review[0].Text | Should -Match ([regex]::Escape('content in 5 workspaces that currently require Premium Per User: Contoso W1, Contoso W2, Contoso W3 and 2 more.'))
+        }
+    }
+
+    Context '176 stands down only on the content the review covers' {
+        It 'another blocker beside the Premium Per User workspace keeps 176 on that blocker' {
+            $ws = @{ $script:arWsPpu = (New-ArWs Ppu); $script:arWsOrd = (New-ArWs Shared -Name 'Contoso Finance') }
+            $rows = @((New-ArRow), (New-ArRow -WorkspaceId $script:arWsOrd))
+            $r = Invoke-Ar -Skus @('SPE_E3', 'POWER_BI_PRO') -Rows $rows -Workspaces $ws
+            $r.Review.Count | Should -Be 1
+            $r.Blocked.Count | Should -Be 1
+            "$($r.Blocked[0].Metadata['PbiBlockerCode'])" | Should -Not -BeIn @('Ppu', 'DatasetPpu', 'PpuCovered')
+            $r.Blocked[0].Text | Should -Not -Match 'Premium Per User workspace'
+            $r.Free.Count | Should -Be 0
+        }
+        It 'a second Premium Per User workspace reached only through unreadable events stays 176 business' {
+            $other = '00000000-0000-4000-8000-0000000000a9'
+            $ws = @{ $script:arWsPpu = (New-ArWs Ppu); $other = (New-ArWs Ppu -Name 'Contoso Lab') }
+            $rows = @((New-ArRow -IsSuccess $true), (New-ArRow -WorkspaceId $other -IsSuccess ''))
+            $r = Invoke-Ar -Skus @('SPE_E3', 'POWER_BI_PRO') -Rows $rows -Workspaces $ws
+            $r.Review.Count | Should -Be 1
+            ($r.Review[0].Metadata['CoveredPpuWorkspaceIds'] -join ';') | Should -BeExactly $script:arWsPpu
+            $r.Blocked.Count | Should -Be 1
+            "$($r.Blocked[0].Metadata['PbiBlockerCode'])" | Should -Be 'Ppu'
+            $r.Blocked[0].Text | Should -Match 'Contoso Lab'
+        }
+        It 'the resolver: covered workspaces never qualify, never count as unblocked, and an empty list changes nothing' {
+            $entry = $script:arDirect.Seat.Tenant.PbiActivityProfile[$script:pbUpn]
+            $plain = Resolve-PbiViewerEligibility -UserProfile $entry -WorkspaceMap $script:arPpuMap -DatasetMap @{}
+            $plain.BlockerCode | Should -Be 'Ppu'
+            $cov = Resolve-PbiViewerEligibility -UserProfile $entry -WorkspaceMap $script:arPpuMap -DatasetMap @{} -CoveredPpuWorkspaceIds @($script:arWsPpu)
+            $cov.BlockerCode | Should -Be 'PpuCovered'
+            $cov.CanUseFree | Should -BeFalse
+            $cov.SemanticModelConfirmed | Should -BeFalse
+            $cov.CoveredPpuWorkspaceCount | Should -Be 1
+            $cov.BlockedWorkspaceCount | Should -Be $plain.BlockedWorkspaceCount
+            $cov.QualifyingWorkspaceCount | Should -Be 0
+            foreach ($none in @($null, @(), @(''), @('00000000-0000-4000-8000-0000000000ff'))) {
+                $same = Resolve-PbiViewerEligibility -UserProfile $entry -WorkspaceMap $script:arPpuMap -DatasetMap @{} -CoveredPpuWorkspaceIds $none
+                $same.BlockerCode | Should -Be 'Ppu'
+                $same.Blocker | Should -BeExactly $plain.Blocker
+                $same.CoveredPpuWorkspaceCount | Should -Be 0
+            }
+        }
+    }
+
+    Context 'the other Power BI cards in the real order' {
+        It '177 keeps its figures and gains one caveat sentence on confirmed Premium Per User content only' {
+            $caveat = 'The workspace requirement is the current one, and a trial during the period may explain the activity.'
+            $ppu = Invoke-Ar -Skus @('SPE_E5') -Off @{ SPE_E5 = @('BI_AZURE_P2') } -Rows @((New-ArRow)) -Workspaces $script:arPpuMap
+            $ppu.Gap.Count | Should -Be 1
+            [decimal]$ppu.Gap[0].ComplianceCost | Should -Be $script:arAddonAnnual
+            $ppu.Gap[0].Confidence | Should -Be 'High'
+            $ppu.Gap[0].Text | Should -Match ([regex]::Escape($caveat))
+            $e3 = Invoke-Ar -Skus @('SPE_E3') -Rows @((New-ArRow)) -Workspaces $script:arPpuMap
+            [decimal]$e3.Gap[0].ComplianceCost | Should -Be ([math]::Round(([decimal](Get-SkuMonthlyPrice 'POWER_BI_PRO') + [decimal](Get-SkuMonthlyPrice 'PBI_PREMIUM_PER_USER_ADDON')) * 12, 2))
+            $e3.Gap[0].Text | Should -Match ([regex]::Escape($caveat))
+            $ord = Invoke-Ar -Skus @('SPE_E3') -Rows @((New-ArRow)) -Workspaces @{ $script:arWsPpu = (New-ArWs Shared) }
+            [decimal]$ord.Gap[0].ComplianceCost | Should -Be $script:pbProAnnual
+            $ord.Gap[0].Text | Should -Not -Match ([regex]::Escape($caveat))
+            $unsure = Invoke-Ar -Skus @('SPE_E3') -Rows @((New-ArRow -IsSuccess '')) -Workspaces $script:arPpuMap
+            $unsure.Gap[0].Text | Should -Not -Match ([regex]::Escape($caveat)) -Because 'that card already says the requirement is not confirmed'
+        }
+        It 'the seat with the review carries no other Power BI activity card, and a Premium Per User holder is untouched' {
+            @($script:arDirect.Seat.Recs | Where-Object { $_.Tag -like 'PBI_*' } | ForEach-Object { $_.Tag }) -join ';' | Should -BeExactly $script:arTag
+            $holder = Invoke-Ar -Skus @('SPE_E3', 'PBI_PREMIUM_PER_USER') -Rows @((New-ArRow)) -Workspaces $script:arPpuMap
+            @($holder.Seat.Recs | Where-Object { $_.Tag -in @($script:arTag, 'PBI_UNLICENSED_CONSUMER', 'PBI_VIEWER_BLOCKED') }).Count | Should -Be 0
+        }
+        It 'the card sits in the deferred priority group: it never takes the primary category from a co-fired finding, and keeps it alone' {
+            $r = Invoke-Ar -Skus @('SPE_E5') -Rows @((New-ArRow)) -Workspaces $script:arPpuMap
+            [int]$r.Review[0].Priority | Should -Be 9999
+            [int]$script:arDef.Priority | Should -Be 174 -Because 'the scenario still runs ahead of 176'
+            Get-PrimaryCategory -Results ([Recommendation[]]@($r.Review[0])) | Should -Be 'Power BI PPU Access Review'
+            $all = [Recommendation[]]@($r.Seat.Recs)
+            $peers = [Recommendation[]]@($all | Where-Object { $_.Tag -ne $script:arTag })
+            @($peers | Where-Object { $_.Priority -gt 174 -and $_.Priority -lt 9999 }).Count | Should -BeGreaterThan 0 -Because 'non-vacuity: a peer the card would outrank at 174 is on the seat'
+            Get-PrimaryCategory -Results $all | Should -Be (Get-PrimaryCategory -Results $peers)
+            Get-PrimaryCategory -Results $all | Should -Not -Be 'Power BI PPU Access Review'
+        }
+        It 'an account with no Power BI events, or with no activity data, gets no review' {
+            (Invoke-Ar -Skus @('SPE_E5') -Rows @() -Workspaces $script:arPpuMap).Review.Count | Should -Be 0
+            $seat = Invoke-PbSeat -Skus @('SPE_E5')
+            @(Get-PbTag $seat $script:arTag).Count | Should -Be 0
+        }
+    }
+
+    Context 'surfaces' {
+        It 'the tag has a label, a colour, a route and its category, and stays out of the compliance tags' {
+            $td = Get-Content -Raw (Join-Path $PSScriptRoot '..' 'modules' 'TagDisplay.psm1')
+            $td | Should -Match "'PBI_PPU_ACCESS_REVIEW' = 'Power BI PPU Access Review'"
+            $td | Should -Match "'PBI_PPU_ACCESS_REVIEW'='gold'"
+            $td | Should -Match "'PBI_PPU_ACCESS_REVIEW'='info'"
+            $td | Should -Not -Match "'PBI_PPU_ACCESS_REVIEW'\s*=\s*'compliance'"
+            $td | Should -Match "'PBI_PPU_ACCESS_REVIEW'\s+= @\('Power BI PPU Access Review'\)"
+        }
+        It 'the summary counts it on a row of its own and in no compliance total' {
+            $lines = @(Get-Content (Join-Path $PSScriptRoot '..' 'modules' 'SummaryEngine.psm1') | Where-Object { $_ -match 'PBI_PPU_ACCESS_REVIEW' })
+            @($lines | Where-Object { $_ -match 'addRow "Product" "Power BI Pro holders with confirmed use of Premium Per User content \(access review\)"' }).Count | Should -Be 1
+            @($lines | Where-Object { $_ -match '\$pbiPpuAccessReview\s+= & \$tagCount @\(''PBI_PPU_ACCESS_REVIEW''\)' }).Count | Should -Be 1
+            @($lines | Where-Object { $_ -match 'COMPLIANCE|Licensing Compliance|licensingCheck' }).Count | Should -Be 0
+            $lines.Count | Should -Be 2
+        }
+        It 'the assessment text carries no amount and no instruction' {
+            $text = Get-Content -Raw (Join-Path $PSScriptRoot '..' 'modules' 'AssessmentText.psm1')
+            $m = [regex]::Match($text, "(?s)'PBI_PPU_ACCESS_REVIEW' \{(.*?)\n        \}")
+            $m.Success | Should -BeTrue
+            $m.Groups[1].Value | Should -Match 'Consider checking whether continued access is needed'
+            $m.Groups[1].Value | Should -Not -Match 'Format-LoaAmount|\u20AC|EUR'
         }
     }
 }

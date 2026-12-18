@@ -537,6 +537,11 @@ function Get-LoaFindingText {
                 "$($partial)The audit recorded $events$window. Confirm the workspace requirements and whether Pro or Premium Per User coverage is needed."
             }
         }
+        'PBI_PPU_ACCESS_REVIEW' {
+            # 174. No amount on this surface: the add-on estimate is conditional and lives on the card.
+            $partial = if ($facts.Complete -eq $false) { 'The activity log is incomplete. ' }
+            "$($partial)Power BI use was recorded in content that currently requires Premium Per User. This account has Power BI Pro. A trial or a later change may explain the activity. Consider checking whether continued access is needed and which entitlement covers it."
+        }
         'PBI_OVERLAP' { 'Check whether Premium Per User includes Pro or is an add-on that depends on Pro. Review the assignment source before releasing either license.' }
         'OVERLAPPING' {
             # Audit finding 33: only the licences whose direct assignment is proven removable. OverlappingSkus is the descriptive list and can name one that is not.

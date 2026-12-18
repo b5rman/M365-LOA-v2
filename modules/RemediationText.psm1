@@ -267,6 +267,12 @@ $script:templates = @{
         Action = 'Consider Fabric (Free) only after confirming the viewed workspaces and data models are on qualifying F64+ or Premium P capacity.'
         Verify = 'Test viewer access before releasing the paid license.'
     }
+    PBI_PPU_ACCESS_REVIEW = @{
+        Title = 'Review Premium Per User access'
+        Lead = 'These accounts have Power BI Pro and recorded use of content that currently requires Premium Per User.'
+        Action = 'Consider checking whether continued access is needed and which entitlement covers it. A trial or a later change may explain the activity.'
+        Verify = 'Test access to each required report.'
+    }
     PBI_UNLICENSED_CONSUMER = @{
         Title = 'Review Power BI access'
         Lead = 'Check the workspaces and required license listed for each account.'
