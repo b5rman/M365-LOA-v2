@@ -4891,6 +4891,25 @@ Describe 'Scenario evaluation -- 281-OverlappingLicense' {
         $rec.Text | Should -Match 'via group \(LIC-E3-A; LIC-E3-B\)'
     }
 
+    It 'finding 33: where two groups keep the plans jointly, the card says the assignments TOGETHER enabled every plan' {
+        # Each group of this seat switches off a plan the direct assignment enables, so the single-group sentence would be false of both.
+        $rec = (Get-Or281 'TwoComplementary')[0]
+        $rec.Text.Contains(' At audit time the group assignments named were active, without errors, and together enabled every service plan the direct assignment enables. ') | Should -BeTrue
+        $rec.Text | Should -Not -Match 'the group assignment was active'
+    }
+
+    It 'finding 33: one group that keeps every plan keeps the single-group sentence (<Name>)' -ForEach @(
+        @{ Name = 'GroupActive' }
+        @{ Name = 'EqualDisabledSets' }
+        @{ Name = 'SafePlusUnsafe' }
+    ) {
+        $results = Get-Or281 $Name
+        $rec = $results | Where-Object Tag -eq 'OVERLAPPING'
+        @($rec).Count | Should -Be 1
+        $rec.Text.Contains(' At audit time the group assignment was active, without errors, and enabled every service plan the direct assignment enables. ') | Should -BeTrue
+        $rec.Text | Should -Not -Match 'together enabled'
+    }
+
     It 'finding 33: one safe and one unsafe licence on the same row -- the overlap card names the safe one only, the error card names the other' {
         $results = Get-Or281 'SafePlusUnsafe'
         @($results | ForEach-Object Tag) -join ',' | Should -Be 'OVERLAPPING,LICENSE_ERROR'
