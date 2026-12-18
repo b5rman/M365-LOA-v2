@@ -733,11 +733,8 @@
         # Entra ID plan this change takes away, so the change is not proposed; beside a confirmed scope or a surviving plan only the wording is hedged.
         if (Test-LoaCaScopeUnresolved -Ctx $ctx) {
             if (($bundlesEntraP1 -or $bundlesEntraP2) -and [string]::IsNullOrWhiteSpace([string]$ctx.CaPolicies) -and -not $survivesEntra256) { return $null }
-            $caLoaded256 = $false
         }
-        $caUnknownNote256 = if (($bundlesEntraP1 -or $bundlesEntraP2) -and -not $caLoaded256) {
-            " Conditional Access policies could not be collected this run, so CA dependency could not be checked."
-        } else { "" }
+        $caUnknownNote256 = if ($bundlesEntraP1 -or $bundlesEntraP2) { Get-LoaCaUncheckedSentence -Ctx $ctx -CaLoaded $caLoaded256 } else { "" }
 
         # BF-022b: ctx.MdoCoverageNonBuiltIn is EXO-sourced -- on a -SkipEXO or failed-EXO
         # run it is $false for EVERY user, indistinguishable from genuinely-not-covered

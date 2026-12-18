@@ -715,15 +715,15 @@
             # ctx.CaPolicies for EVERY user, indistinguishable from genuinely-unscoped
             # (200-EntraP2Downgrade hedges on the same flag, same reason).
             $caLoaded255 = if ($tenant -and $tenant.ContainsKey('CaDataLoaded')) { [bool]$tenant.CaDataLoaded } else { $true }
-            if (Test-LoaCaScopeUnresolved -Ctx $ctx) { $caLoaded255 = $false }   # finding 07: an unknown scope is not "no policy scope"
+            # Audit finding 07: a scope that is unknown for this account is not "no policy scope", and has its own sentence.
+            $caUnknownNote = Get-LoaCaUncheckedSentence -Ctx $ctx -CaLoaded $caLoaded255
             $negParts = [System.Collections.Generic.List[string]]::new()
             # Keyed on the SCOPE flags, never the netting flags -- "was this account in policy
             # scope" is a statement about the tenant's policies, not about what the suite
             # bundles. Byte-identical for every priced spelling today (all bundle both), and
             # correct rather than contradictory for one that does not.
-            if (-not $inCaScope -and $caLoaded255) { [void]$negParts.Add('no Conditional Access policy scope') }
+            if (-not $inCaScope -and -not $caUnknownNote) { [void]$negParts.Add('no Conditional Access policy scope') }
             if (-not $inMdoScope) { [void]$negParts.Add('no Defender for Office 365 policy scope') }
-            $caUnknownNote = if (-not $caLoaded255) { " Conditional Access policies could not be collected this run, so CA dependency could not be checked." } else { "" }
             $negVerb = if ($negParts.Count -gt 1) { 'were' } else { 'was' }
             # Capitalise the leading word. Both dashboards split assessment prose into bullets
             # on (?<=[.!?])\s+(?=[A-Z0-9]) -- a sentence beginning lowercase ("no Conditional

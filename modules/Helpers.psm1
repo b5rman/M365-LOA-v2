@@ -2621,6 +2621,23 @@ function Test-LoaAdminStatusUnresolved {
     return [bool](@($Ctx.MissingDataSources) -contains $script:LoaRoleEvidenceTokens[$kind])
 }
 
+function Get-LoaCaUncheckedSentence {
+    <#
+    .SYNOPSIS
+        The sentence a card prints when it could not check whether the account depends on Conditional Access, or '' when it could.
+    .DESCRIPTION
+        Two different gaps, two sentences (audit finding 07): the policies were not collected at all, or they were collected and one names an admin role whose
+        holders are not all known while this account is confirmed for no policy. An account confirmed for a policy has an answer, so it gets no sentence.
+        Both start with a space and a capital: the dashboards split a body on a stop followed by a capital.
+    #>
+    [OutputType([string])]
+    param([Parameter(Mandatory)] $Ctx, [bool]$CaLoaded = $true)
+    if (-not $CaLoaded) { return " Conditional Access policies could not be collected this run, so CA dependency could not be checked." }
+    if ((Test-LoaCaScopeUnresolved -Ctx $Ctx) -and [string]::IsNullOrWhiteSpace([string]$Ctx.CaPolicies)) {
+        return " A Conditional Access policy is scoped to an admin role whose membership was not read completely, so the CA dependency of this account could not be checked."
+    }
+    return ''
+}
 function Test-LoaCaScopeUnresolved {
     <#
     .SYNOPSIS
@@ -6237,7 +6254,7 @@ function Set-LoaAdminEvidenceHold {
     $Rec.Metadata['AdminEvidenceHeld'] = $true
     # The license stays, so cards that keep it may speak: Test-SharedMbxConversionClaimed reads a conversion without this marker as still proposed.
     if ($Rec.Tag -eq 'SHARED_MBX_CANDIDATE') { $Rec.Metadata['ConversionBlocked'] = $true }
-    $Rec.Text = 'No license change is proposed while this is open. This run could not confirm whether the account holds an administrator role, because the admin role membership was not read completely. Verify the role assignments of this account first.'
+    $Rec.Text = 'This change is not proposed while the following is open. This run could not confirm whether the account holds an administrator role, because the admin role membership was not read completely. Verify the role assignments of this account first.'
 }
 
 function Get-LoaRemovalGate {
@@ -14322,7 +14339,7 @@ function Resolve-LoaRunCompanion {
 #endregion
 
 Export-ModuleMember -Function @(
-    'Get-LoaRoleEvidenceToken', 'Get-LoaAdminRoleCertainty', 'Test-LoaAdminStatusUnresolved', 'Test-LoaCaScopeUnresolved', 'Set-LoaAdminEvidenceHold',
+    'Get-LoaRoleEvidenceToken', 'Get-LoaAdminRoleCertainty', 'Test-LoaAdminStatusUnresolved', 'Test-LoaCaScopeUnresolved', 'Get-LoaCaUncheckedSentence', 'Set-LoaAdminEvidenceHold',
     'Get-LoaRunStamp',
     'Resolve-LoaRunCompanion',
     'ConvertTo-CsvLine',

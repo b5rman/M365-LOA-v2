@@ -1201,10 +1201,8 @@
                     # the point is that the netting did not happen. Capitalised: both dashboards
                     # split prose into bullets on (?<=[.!?])\s+(?=[A-Z0-9]).
                     $caLoaded050 = if ($tenant -and $tenant.ContainsKey('CaDataLoaded')) { [bool]$tenant.CaDataLoaded } else { $true }
-                    if (Test-LoaCaScopeUnresolved -Ctx $ctx) { $caLoaded050 = $false }   # finding 07: an unknown scope is not "no policy scope"
-                    if (-not $caLoaded050) {
-                        $noActCompNote += " Conditional Access policies could not be collected this run, so CA dependency could not be checked."
-                    }
+                    # Audit finding 07: a scope that is unknown for this account has its own sentence (Get-LoaCaUncheckedSentence).
+                    $noActCompNote += (Get-LoaCaUncheckedSentence -Ctx $ctx -CaLoaded $caLoaded050)
                     # Price guard (R9): an unpriced target computes the delta against 0 and
                     # books the whole stack. Zeroing it routes to the no-figure "may warrant
                     # further review" arm below rather than quoting a fabricated saving.

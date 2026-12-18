@@ -610,10 +610,8 @@
                 # note on the entitlement would hide the fetch failure on exactly the seats
                 # whose CA dependency could not be checked. Pinned by test.
                 $caLoaded080 = if ($tenant -and $tenant.ContainsKey('CaDataLoaded')) { [bool]$tenant.CaDataLoaded } else { $true }
-                if (Test-LoaCaScopeUnresolved -Ctx $ctx) { $caLoaded080 = $false }   # finding 07: an unknown scope is not "no policy scope"
-                $caUnknownNote080 = if (($rescueSuiteIncludes -contains 'AAD_PREMIUM') -and -not $caLoaded080) {
-                    " Conditional Access policies could not be collected this run, so CA dependency could not be checked."
-                } else { "" }
+                # Audit finding 07: a scope that is unknown for this account has its own sentence (Get-LoaCaUncheckedSentence).
+                $caUnknownNote080 = if ($rescueSuiteIncludes -contains 'AAD_PREMIUM') { Get-LoaCaUncheckedSentence -Ctx $ctx -CaLoaded $caLoaded080 } else { "" }
                 $mdoBasisNote080 = if ($mdoPrecaution080) {
                     " Defender for Office 365 policy coverage could not be evaluated this run, so the target price includes MDO P1 as a precaution rather than on confirmed coverage."
                 } else { "" }

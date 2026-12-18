@@ -471,11 +471,12 @@
         # Only the MONEY claim ($complianceNote above, gated on the netted amount) follows the
         # netting variables.
         $caLoaded260 = if ($tenant -and $tenant.ContainsKey('CaDataLoaded')) { [bool]$tenant.CaDataLoaded } else { $true }
-        if (Test-LoaCaScopeUnresolved -Ctx $ctx) { $caLoaded260 = $false }   # finding 07: an unknown scope is not "no policy scope"
+        # Audit finding 07: a scope that is unknown for this account is not "no policy scope", and has its own sentence.
+        $caUnchecked260 = Get-LoaCaUncheckedSentence -Ctx $ctx -CaLoaded $caLoaded260
         $caStatusNote = if ($inCaScope) {
             " A tenant-wide Conditional Access policy applies to this user, though none is individually scoped."
-        } elseif (-not $caLoaded260) {
-            " Conditional Access policies could not be collected this run, so CA dependency could not be checked."
+        } elseif ($caUnchecked260) {
+            $caUnchecked260
         } else {
             " No Conditional Access policy scoped to this user was detected."
         }

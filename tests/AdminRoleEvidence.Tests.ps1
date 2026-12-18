@@ -474,6 +474,8 @@ Describe 'Finding 07 holds: 030 and 040 keep their card at EUR 0 while the admin
         foreach ($key in 'FlaggedSkus', 'SwapTargetSku', 'WholeStackRemovedSkus', 'ExchangeTargetSkus', 'RightSizeTargetSku', 'ClaimsUnassessedCost') { $card[0].Metadata.ContainsKey($key) | Should -BeFalse -Because $key }
         $card[0].Metadata['RemediationIneligible'] | Should -BeTrue
         $card[0].Text | Should -Match 'could not confirm whether the account holds an administrator role'
+        $card[0].Text | Should -MatchExactly '^This change is not proposed while the following is open\. '
+        $card[0].Text | Should -Not -Match 'No license change' -Because 'another card on the row may still propose one'
         $card[0].Text | Should -Not -Match 'Potential savings|would save|/yr|/mo|EUR'
         (Get-ArTags $run) | Should -Not -Contain 'ADMIN_REVIEW'
         (Get-ArTags $run) | Should -Not -Contain 'DORMANT_ADMIN'
@@ -528,6 +530,7 @@ Describe 'Finding 07 holds: 030 and 040 keep their card at EUR 0 while the admin
         $copy = New-LoaAssessmentPresentation -Context $run.Seat.Ctx -Recommendations ([Recommendation[]]$run.Recs) -Row $run.Row -ReportPeriod 'D90' -Evidence $evidence
         $copy.Status | Should -Not -Be 'Legacy' -Because 'the reviewed text was built, not skipped'
         $copy.Summary | Should -Match 'could not confirm whether the account holds an administrator role'
+        "$($copy.Summary) $($copy.Details)" | Should -Not -Match 'before any license change' -Because 'another card on the row may still propose one'
         "$($copy.Summary) $($copy.Details)" | Should -Not -Match 'reassign|Remove the|reclaim'
         $whole = New-ArHoldRun $script:arHolds[0] $script:arWhole
         $control = New-LoaAssessmentPresentation -Context $whole.Seat.Ctx -Recommendations ([Recommendation[]]$whole.Recs) -Row $whole.Row -ReportPeriod 'D90' -Evidence $evidence
@@ -584,5 +587,22 @@ Describe 'Finding 07 readers: an unknown policy scope is no cost and no saving' 
         $card = Get-ArCard (New-ArScopeRun -Skus 'ENTERPRISEPACK', 'AAD_PREMIUM_P2') 'ENTRA_P2_DOWNGRADE'
         $card.Count | Should -Be 1
         $card[0].Savings | Should -BeGreaterThan 0
+    }
+}
+
+Describe 'Finding 07 wording: a card says which Conditional Access check it could not make' {
+    It 'writes one sentence for policies that were not collected, another for an open role scope, and none where the account has an answer' {
+        $plain = [pscustomobject]@{ MissingDataSources = [string[]]@(); CaPolicies = '' }
+        $open = [pscustomobject]@{ MissingDataSources = [string[]]@('EntraCARoles'); CaPolicies = '' }
+        $confirmed = [pscustomobject]@{ MissingDataSources = [string[]]@('EntraCARoles'); CaPolicies = 'Admins MFA' }
+        $riskOnly = [pscustomobject]@{ MissingDataSources = [string[]]@('EntraRiskCARoles'); CaPolicies = '' }
+        $collected = ' Conditional Access policies could not be collected this run, so CA dependency could not be checked.'
+        $scope = ' A Conditional Access policy is scoped to an admin role whose membership was not read completely, so the CA dependency of this account could not be checked.'
+        (Get-LoaCaUncheckedSentence -Ctx $plain) | Should -BeExactly ''
+        (Get-LoaCaUncheckedSentence -Ctx $plain -CaLoaded $false) | Should -BeExactly $collected
+        (Get-LoaCaUncheckedSentence -Ctx $open) | Should -BeExactly $scope
+        (Get-LoaCaUncheckedSentence -Ctx $open -CaLoaded $false) | Should -BeExactly $collected
+        (Get-LoaCaUncheckedSentence -Ctx $confirmed) | Should -BeExactly ''
+        (Get-LoaCaUncheckedSentence -Ctx $riskOnly) | Should -BeExactly ''
     }
 }

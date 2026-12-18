@@ -8039,6 +8039,11 @@ Describe 'Scenario evaluation -- 080-FrontlinePipeline extended' {
         $kept = & $seat @('SPE_E3', 'AAD_PREMIUM') @('EntraCARoles')
         $kept.Count | Should -Be 1
         $kept[0].Savings | Should -Be (& $seat @('SPE_E3', 'AAD_PREMIUM'))[0].Savings
+        # The policies were collected: the card says what is open, and says nothing where the account is confirmed for a policy.
+        $kept[0].Text | Should -Match 'scoped to an admin role whose membership was not read completely, so the CA dependency of this account could not be checked\.'
+        $kept[0].Text | Should -Not -Match 'could not be collected this run'
+        $scoped[0].Text | Should -Not -Match 'could not be collected this run|membership was not read completely'
+        $control[0].Text | Should -Not -Match 'could not be collected this run|membership was not read completely'
     }
 
     It 'Rescue text sizes the mailbox per target: E1 keeps 50 GB, Business Basic reads 100 GB (packaging 2026)' {
@@ -32014,11 +32019,14 @@ Describe '255-E3ToE1Downgrade -- dependency findings replace the reader-side ask
         # guarantee is unchanged and slightly stronger: the claim must come from the scope
         # flag, and the negative-parts block must never reference the netted amount.
         $src = Get-Content -LiteralPath "$PSScriptRoot\..\scenarios\255-E3ToE1Downgrade.ps1" -Raw
-        $src | Should -Match 'if \(-not \$inCaScope -and \$caLoaded255\)'
+        # 2026-12-18 (audit finding 07): the claim is now gated on the unchecked-sentence helper, which is given the CaDataLoaded flag and
+        # also answers for a role-based scope that is unknown for the account; the sentence itself lives in Helpers.
+        $src | Should -Match 'if \(-not \$inCaScope -and -not \$caUnknownNote\)'
+        $src | Should -Match '\$caUnknownNote = Get-LoaCaUncheckedSentence -Ctx \$ctx -CaLoaded \$caLoaded255'
         $src | Should -Match 'if \(-not \$inMdoScope\)'
         $src | Should -Not -Match 'if \(-not \$compAddon' -Because 'the original guarantee: never key the negative finding off the money'
         $src | Should -Match 'CaDataLoaded'
-        $src | Should -Match 'Conditional Access policies could not be collected this run'
+        (Get-Content -LiteralPath "$PSScriptRoot\..\modules\Helpers.psm1" -Raw) | Should -Match 'Conditional Access policies could not be collected this run'
     }
 
     It 'Leaves AIP as the only reader-side ask, and says why it cannot be determined' {
@@ -83273,6 +83281,17 @@ Describe '025-NonHumanPremium -- compliance netting' {
         $rec.Text | Should -Match ([regex]::Escape($script:mnMeasuredNeedle))
         $rec.Text | Should -Not -Match 'precaution'
         $rec.Confidence | Should -Be 'High' -Because 'both scopes were observed for this user, so the measured legs decide'
+    }
+
+    It 'PRECAUTION (audit finding 07) -- a policy scope that is unknown for the account is netted the same way, and the sentence names the scope, not the collection' {
+        $t = New-TestTenantContext
+        $ctx = New-MnCtx025 -InMdoScope $true
+        $ctx.MissingDataSources = [string[]]@('EntraCARoles')
+        $rec = Invoke-Mn025 -Ctx $ctx -Tenant $t
+        $rec.Savings | Should -Be $script:mnNetBoth
+        $rec.Text | Should -Match ([regex]::Escape('The Conditional Access scope of this account could not be evaluated this run'))
+        $rec.Text | Should -Not -Match ([regex]::Escape('Conditional Access policies could not be evaluated this run')) -Because 'the policies were collected'
+        $rec.Confidence | Should -Be 'Review'
     }
 
     It 'PRECAUTION -- one leg measured, the other precautionary: two sentences, two bases, Review' {
