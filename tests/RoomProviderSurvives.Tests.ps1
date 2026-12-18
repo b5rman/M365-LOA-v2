@@ -285,7 +285,7 @@ BeforeAll {
     }
     # The sentence an E5 removal carries when two complete call logs show no call (audit finding 32, the owner's wording of 2026-12-14).
     function script:Get-RpsQuietNote {
-        return ' No PSTN or Direct Routing calls were recorded during the period checked. Before switching, verify that no assigned telephone number or operational phone service depends on Teams.'
+        return ' No PSTN or Direct Routing calls were recorded during the period checked, so before switching verify that no assigned telephone number or operational phone service depends on Teams.'
     }
     # Kind (c), first half: the two removals are alternatives (the provider's name, the standalone licences it was said to cover).
     function script:Get-RpsNoteAlt {

@@ -6111,7 +6111,7 @@ function Get-LoaTeamsPhoneGate {
     }
     $answer.State = 'Quiet'
     # The owner's sentence of 2026-12-14, word for word.
-    $answer.Note = ' No PSTN or Direct Routing calls were recorded during the period checked. Before switching, verify that no assigned telephone number or operational phone service depends on Teams.'
+    $answer.Note = ' No PSTN or Direct Routing calls were recorded during the period checked, so before switching verify that no assigned telephone number or operational phone service depends on Teams.'
     return $answer
 }
 
@@ -6185,7 +6185,7 @@ function Set-LoaRemovalHold {
 }
 
 function Add-LoaTeamsPhoneVerifyNote {
-    # A booked card on a quiet E5-class suite: Review, with the owner's sentence. The sentence goes in front of the first callout
+    # A booked card on a quiet E5-class suite: Review, with the owner's sentence (one sentence, so one bullet of the card's seven). It goes in front of the first callout
     # or closing money sentence, because the dashboards lift the one out of the bullets and read the amount from the other.
     param([Parameter(Mandatory)] $Rec, [Parameter(Mandatory)] $Gate)
     if ($Gate.State -ne 'Quiet' -or $Rec.Savings -le 0 -or $Rec.Text.Contains($Gate.Note.Trim())) { return }
