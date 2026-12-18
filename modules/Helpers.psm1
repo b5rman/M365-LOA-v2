@@ -13403,6 +13403,167 @@ function Get-LoaLicenseStateEvidence {
     return $evidence
 }
 
+function Get-LoaRemovableDirectLicense {
+    <#
+        .SYNOPSIS
+        The licences whose DIRECT assignment can be removed without taking a service plan from the account,
+        each with the group(s) that keep it.
+
+        .DESCRIPTION
+        A licence held both directly and through a group is not, by that fact alone, safe to tidy up. The
+        direct assignment is the only working one when the group leg is in error or disabled, and it is the
+        only source of a service plan the group assignment switches off. Audit finding 33: scenario 281
+        offered "remove the direct assignment" for every part number in both sets, whatever the state.
+
+        This reads the same licenseAssignmentStates rows as Build-UserContext's assignment loop and answers
+        only where the rows PROVE the removal loses nothing. A part number is in the result when all of
+        the following hold:
+          1. It has at least one direct row (no assignedByGroup), and EVERY direct row states its disabled
+             plans. The plans the direct assignment enables are then known: every plan of the licence
+             except the ones all its direct rows switch off.
+          2. It has at least one HEALTHY group row that states its disabled plans. Healthy is: state
+             explicitly 'Active', no error ('None' or blank), and a group the run could name (a
+             GroupNameCache entry that is not blank and not the id itself). 'Error', 'ActiveWithError',
+             'Disabled', a missing or unknown state, an error-bearing row and an unnamed group are not
+             providers.
+          3. The healthy group rows together keep every plan the direct assignment enables: the plans
+             disabled in ALL of them (the intersection of their disabled sets) are all disabled on the
+             direct side too. One group whose disabled set is contained in the direct one suffices; two
+             groups that each switch off a different plan cover it jointly.
+
+        AN EMPTY LIST IS EVIDENCE, A MISSING PROPERTY IS NOT. `disabledPlans = @()` says "nothing is
+        switched off". A row without the property, or with $null, says nothing: an old export, a synthetic
+        row or a trimmed response. A row like that proves nothing on either side, so a direct row without
+        it withholds the part number and a group row without it is no provider.
+
+        The state of the DIRECT row is not a condition. A direct assignment in error grants nothing today,
+        and its configured intent (the plans it would enable) is what a healthy covering group must keep;
+        where it does, removing the failed direct assignment is safe. The error itself is not consumed
+        here: Build-UserContext keeps it in ctx.LicenseErrors and scenario 281 reports it on its own card.
+
+        The key is the part number resolved as Get-LoaLicenseStateEvidence resolves it (the map entry, or
+        the raw skuId when the map has none or a blank one). The result is a PowerShell @{}, which keys
+        case-insensitively. Nothing here throws on odd input: $null, a non-dictionary row and a row with a
+        blank skuId are skipped.
+
+        .PARAMETER AssignmentStates
+        The account's licenseAssignmentStates rows (skuId, assignedByGroup, state, error, disabledPlans).
+
+        .PARAMETER SkuIdToPartNumber
+        The tenant's skuId -> part number map. Anything that is not a dictionary reads as an empty map.
+
+        .PARAMETER GroupNameCache
+        Group id -> display name (SkuInventoryData.GroupNameCache). A failed lookup stores the id as the
+        name; such a group, and one with no entry, cannot be named and is no provider.
+
+        .OUTPUTS
+        hashtable. Part number -> [string[]] the display names of the healthy groups that keep it, sorted.
+        Empty (never $null) when nothing is proven.
+    #>
+    [CmdletBinding()]
+    [OutputType([hashtable])]
+    param(
+        [AllowNull()]
+        $AssignmentStates,
+
+        [AllowNull()]
+        $SkuIdToPartNumber,
+
+        [AllowNull()]
+        $GroupNameCache
+    )
+
+    # One row's disabled plans as a set, or $null when the row does not state them.
+    $readDisabledPlans = {
+        param($Row)
+        $raw = $Row['disabledPlans']
+        if ($null -eq $raw) { return $null }
+        $set = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+        if ($raw -is [string]) {
+            # A one-element list that PowerShell unrolled on the way here. A blank string states nothing.
+            if ([string]::IsNullOrWhiteSpace($raw)) { return $null }
+            [void]$set.Add($raw.Trim())
+            return , $set
+        }
+        if ($raw -isnot [System.Collections.IEnumerable]) { return $null }
+        foreach ($plan in $raw) {
+            if (-not [string]::IsNullOrWhiteSpace([string]$plan)) { [void]$set.Add(([string]$plan).Trim()) }
+        }
+        return , $set
+    }
+
+    # Per part number: the direct rows' disabled sets (a $null entry = a direct row without evidence) and
+    # the healthy group rows (name + disabled set).
+    $legs = @{}
+    foreach ($row in @($AssignmentStates)) {
+        if ($row -isnot [System.Collections.IDictionary]) { continue }
+        $skuId = $row['skuId']
+        if ([string]::IsNullOrWhiteSpace([string]$skuId)) { continue }
+        $part = $skuId
+        if ($SkuIdToPartNumber -is [System.Collections.IDictionary]) {
+            $mapped = $SkuIdToPartNumber[$skuId]
+            if (-not [string]::IsNullOrWhiteSpace([string]$mapped)) { $part = $mapped }
+        }
+        $key = [string]$part
+        if (-not $legs.ContainsKey($key)) {
+            $legs[$key] = @{ Direct = [System.Collections.Generic.List[object]]::new(); Providers = [System.Collections.Generic.List[object]]::new() }
+        }
+
+        $groupId = [string]$row['assignedByGroup']
+        $disabled = & $readDisabledPlans $row
+        if ([string]::IsNullOrWhiteSpace($groupId)) {
+            $legs[$key].Direct.Add($disabled)
+            continue
+        }
+
+        # A provider must be explicitly Active, free of errors, nameable and state its disabled plans.
+        if (([string]$row['state']).Trim() -ne 'Active') { continue }
+        $errorCode = ([string]$row['error']).Trim()
+        if ($errorCode -and $errorCode -ne 'None') { continue }
+        if ($null -eq $disabled) { continue }
+        $groupName = ''
+        if ($GroupNameCache -is [System.Collections.IDictionary]) { $groupName = ([string]$GroupNameCache[$groupId]).Trim() }
+        if (-not $groupName -or $groupName -eq $groupId.Trim()) { continue }
+        $legs[$key].Providers.Add(@{ Name = $groupName; Disabled = $disabled })
+    }
+
+    $removable = @{}
+    foreach ($key in $legs.Keys) {
+        $leg = $legs[$key]
+        if ($leg.Direct.Count -eq 0 -or $leg.Providers.Count -eq 0) { continue }
+
+        # Disabled on the direct side = switched off in EVERY direct row. A direct row without evidence
+        # leaves the enabled plans unknown.
+        $directDisabled = $null
+        $directKnown = $true
+        foreach ($set in $leg.Direct) {
+            if ($null -eq $set) { $directKnown = $false; break }
+            if ($null -eq $directDisabled) {
+                $directDisabled = [System.Collections.Generic.HashSet[string]]::new([string[]]@($set), [StringComparer]::OrdinalIgnoreCase)
+            } else {
+                $directDisabled.IntersectWith([string[]]@($set))
+            }
+        }
+        if (-not $directKnown) { continue }
+
+        # Lost after the removal = switched off in EVERY healthy group row, yet enabled directly.
+        $lost = $null
+        foreach ($provider in $leg.Providers) {
+            if ($null -eq $lost) {
+                $lost = [System.Collections.Generic.HashSet[string]]::new([string[]]@($provider.Disabled), [StringComparer]::OrdinalIgnoreCase)
+            } else {
+                $lost.IntersectWith([string[]]@($provider.Disabled))
+            }
+        }
+        $lost.ExceptWith([string[]]@($directDisabled))
+        if ($lost.Count -gt 0) { continue }
+
+        $removable[$key] = [string[]]@($leg.Providers | ForEach-Object { $_.Name } | Sort-Object -Unique)
+    }
+
+    return $removable
+}
+
 function Get-LicenseGraceDecision {
     <#
         .SYNOPSIS
@@ -14243,6 +14404,7 @@ Export-ModuleMember -Function @(
     'Get-LoaAnalysisGapLine',
     'Get-LicenseGroupNote',
     'Get-LoaLicenseStateEvidence',
+    'Get-LoaRemovableDirectLicense',
     'Get-LicenseGraceDecision',
     'Get-LicenseGraceForSku',
     'Get-LicenseGraceDeferralText',

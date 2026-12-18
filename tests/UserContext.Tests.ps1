@@ -105,6 +105,10 @@ BeforeAll {
             InactiveSignInDays = 90
         }
     }
+
+    # Audit finding 33: the shared kit of direct + group seats (New-OrRow, New-OrContext, New-OrCaseContext), on this file's own catalogue.
+    $script:orSkuData = $script:minimalSkuData
+    . "$PSScriptRoot\OverlapRemovalFixtures.ps1"
 }
 
 Describe 'Build-UserContext -- UnknownSkus means the catalogue holds no DATA, not no name' {
@@ -470,6 +474,129 @@ Describe 'Build-UserContext' {
             $ctx.HasOverlap | Should -BeTrue
             $ctx.LicenseAssignmentPath | Should -Be 'Both'
             $ctx.LicenseGroups | Should -Match 'LicenseGroup-E3'
+        }
+
+        # ---- Audit finding 33: which direct assignments can be REMOVED is proven, separately from the descriptive overlap ----
+        It 'finding 33, <Name>: removable = [<Removable>], kept by [<Groups>], errors = [<Errors>]; the descriptive overlap is unchanged' -ForEach @(
+            @{ Name = 'GroupError';            Removable = '';       Groups = '';                  Errors = 'SPE_E3: DependencyViolation' }
+            @{ Name = 'GroupActive';           Removable = 'SPE_E3'; Groups = 'LIC-E3-A';          Errors = '' }
+            @{ Name = 'DirectErrorCovered';    Removable = 'SPE_E3'; Groups = 'LIC-E3-A';          Errors = 'SPE_E3: CountViolation' }
+            @{ Name = 'DirectErrorNoEvidence'; Removable = '';       Groups = '';                  Errors = 'SPE_E3: CountViolation' }
+            @{ Name = 'GroupActiveWithError';  Removable = '';       Groups = '';                  Errors = 'SPE_E3: MutuallyExclusiveViolation' }
+            @{ Name = 'GroupDisablesExtra';    Removable = '';       Groups = '';                  Errors = '' }
+            @{ Name = 'EqualDisabledSets';     Removable = 'SPE_E3'; Groups = 'LIC-E3-A';          Errors = '' }
+            @{ Name = 'TwoComplementary';      Removable = 'SPE_E3'; Groups = 'LIC-E3-A; LIC-E3-B'; Errors = '' }
+            @{ Name = 'NoEvidence';            Removable = '';       Groups = '';                  Errors = '' }
+        ) {
+            $ctx = New-OrCaseContext $Name
+            # The raw path and overlap diagnostics say what they said before, whatever the state of either leg.
+            $ctx.HasOverlap | Should -BeTrue
+            $ctx.LicenseAssignmentPath | Should -Be 'Both'
+            ($ctx.OverlappingPartNums -join '; ') | Should -Be 'SPE_E3'
+            $ctx.OverlappingSkus | Should -Be 'Microsoft 365 E3'
+            $ctx.LicenseGroupsBySku.ContainsKey('SPE_E3') | Should -BeTrue
+            $ctx.LicenseErrors | Should -Be $Errors
+            # The proven subset.
+            ($ctx.RemovableDirectPartNums -join '; ') | Should -Be $Removable
+            $ctx.RemovableDirectSkus | Should -Be $(if ($Removable) { 'Microsoft 365 E3' } else { '' })
+            $ctx.RemovableDirectGroupsBySku.Count | Should -Be $(if ($Removable) { 1 } else { 0 })
+            if ($Removable) { ($ctx.RemovableDirectGroupsBySku['SPE_E3'] -join '; ') | Should -Be $Groups }
+        }
+
+        It 'finding 33: changing ONLY the group leg from Error to Active is what makes the direct assignment removable' {
+            $errorRows = Get-OrCaseRows 'GroupError'
+            $activeRows = Get-OrCaseRows 'GroupActive'
+            # The two seats differ in the group row's state and error, and in nothing else.
+            $errorRows[0].Keys | ForEach-Object { $activeRows[0][$_] | Should -Be $errorRows[0][$_] }
+            $activeRows[1].skuId | Should -Be $errorRows[1].skuId
+            $activeRows[1].assignedByGroup | Should -Be $errorRows[1].assignedByGroup
+            (New-OrContext -Rows $errorRows).RemovableDirectPartNums.Count | Should -Be 0
+            (New-OrContext -Rows $activeRows).RemovableDirectPartNums.Count | Should -Be 1
+        }
+
+        It 'finding 33: one safe and one unsafe licence on the same account -- only the safe one is removable, both stay in the overlap' {
+            $ctx = New-OrCaseContext 'SafePlusUnsafe'
+            ($ctx.OverlappingPartNums | Sort-Object) -join '; ' | Should -Be 'SPE_E3; VISIOCLIENT'
+            ($ctx.RemovableDirectPartNums -join '; ') | Should -Be 'SPE_E3'
+            $ctx.RemovableDirectSkus | Should -Be 'Microsoft 365 E3'
+            $ctx.RemovableDirectGroupsBySku.ContainsKey('VISIOCLIENT') | Should -BeFalse
+            $ctx.LicenseErrors | Should -Be 'VISIOCLIENT: DependencyViolation'
+        }
+
+        It 'finding 33: a group leg is a provider only when <Why>' -ForEach @(
+            @{ Why = 'its state is not Disabled';                  Row = @{ State = 'Disabled' } }
+            @{ Why = 'its state is not Error (error cleared)';     Row = @{ State = 'Error' } }
+            @{ Why = 'its state is not ActiveWithError';           Row = @{ State = 'ActiveWithError' } }
+            @{ Why = 'its state is a known one';                   Row = @{ State = 'Pending' } }
+            @{ Why = 'it states a state at all';                   Row = @{ NoState = $true } }
+            @{ Why = 'an Active row carries no error code';        Row = @{ ErrorCode = 'CountViolation' } }
+            @{ Why = 'it states its disabled plans';               Row = @{ NoPlans = $true } }
+            @{ Why = 'the run could name the group';               Row = @{ Group = 'grp-unnamed' } }
+        ) {
+            $groupArgs = @{ Sku = 'sku-e3'; Group = 'grp-a' }
+            foreach ($key in $Row.Keys) { $groupArgs[$key] = $Row[$key] }
+            $ctx = New-OrContext -Rows @((New-OrRow 'sku-e3'), (New-OrRow @groupArgs))
+            $ctx.HasOverlap | Should -BeTrue
+            $ctx.RemovableDirectPartNums.Count | Should -Be 0
+            # CONTROL: the same direct row beside a plain healthy group row is removable.
+            (New-OrCaseContext 'GroupActive').RemovableDirectPartNums.Count | Should -Be 1
+        }
+
+        It 'finding 33: an explicit empty disabled-plan list is evidence, a missing or $null property is not' {
+            $missing = New-OrContext -Rows @((New-OrRow 'sku-e3' -NoPlans), (New-OrRow 'sku-e3' -Group 'grp-a'))
+            $missing.RemovableDirectPartNums.Count | Should -Be 0
+            $nullRow = New-OrRow 'sku-e3'; $nullRow.disabledPlans = $null
+            (New-OrContext -Rows @($nullRow, (New-OrRow 'sku-e3' -Group 'grp-a'))).RemovableDirectPartNums.Count | Should -Be 0
+            $empty = New-OrContext -Rows @((New-OrRow 'sku-e3' -Disabled @()), (New-OrRow 'sku-e3' -Group 'grp-a' -Disabled @()))
+            ($empty.RemovableDirectPartNums -join '; ') | Should -Be 'SPE_E3'
+        }
+
+        It 'finding 33: plan coverage -- <Why>' -ForEach @(
+            @{ Why = 'a group that switches off FEWER plans than the direct assignment covers it'; Direct = @('plan-1', 'plan-2'); A = @('plan-1'); B = $null; Expect = 1 }
+            @{ Why = 'plan ids compare without regard to case';                                  Direct = @('PLAN-1');           A = @('plan-1'); B = $null; Expect = 1 }
+            @{ Why = 'two groups that switch off the SAME extra plan do not cover it';           Direct = @();                   A = @('plan-1'); B = @('plan-1'); Expect = 0 }
+            @{ Why = 'two groups cover jointly only what the direct assignment enables';         Direct = @('plan-2');           A = @('plan-1', 'plan-2'); B = @('plan-2'); Expect = 1 }
+        ) {
+            $rows = [System.Collections.Generic.List[object]]::new()
+            $rows.Add((New-OrRow 'sku-e3' -Disabled $Direct))
+            $rows.Add((New-OrRow 'sku-e3' -Group 'grp-a' -Disabled $A))
+            if ($null -ne $B) { $rows.Add((New-OrRow 'sku-e3' -Group 'grp-b' -Disabled $B)) }
+            (New-OrContext -Rows $rows.ToArray()).RemovableDirectPartNums.Count | Should -Be $Expect
+        }
+
+        It 'finding 33: an errored group beside a healthy covering one -- removable, and only the healthy group is named' {
+            $ctx = New-OrContext -Rows @((New-OrRow 'sku-e3'), (New-OrRow 'sku-e3' -Group 'grp-a' -State 'Error' -ErrorCode 'CountViolation'), (New-OrRow 'sku-e3' -Group 'grp-b'))
+            ($ctx.RemovableDirectPartNums -join '; ') | Should -Be 'SPE_E3'
+            ($ctx.RemovableDirectGroupsBySku['SPE_E3'] -join '; ') | Should -Be 'LIC-E3-B'
+            # The stack-wide and per-licence group lists still name both.
+            ($ctx.LicenseGroupsBySku['SPE_E3'] -join '; ') | Should -Be 'LIC-E3-A; LIC-E3-B'
+            $ctx.LicenseErrors | Should -Be 'SPE_E3: CountViolation'
+        }
+
+        It 'finding 33: a group-only or direct-only licence is never removable, and an account with no rows has empty collections' {
+            (New-OrContext -Rows @((New-OrRow 'sku-e3' -Group 'grp-a'))).RemovableDirectPartNums.Count | Should -Be 0
+            (New-OrContext -Rows @((New-OrRow 'sku-e3'))).RemovableDirectPartNums.Count | Should -Be 0
+            $none = New-OrContext -Rows $null
+            $none.RemovableDirectPartNums.Count | Should -Be 0
+            ($none.RemovableDirectGroupsBySku -is [hashtable]) | Should -BeTrue
+            $none.RemovableDirectGroupsBySku.Count | Should -Be 0
+            $none.RemovableDirectSkus | Should -Be ''
+            $blank = [UserContext]::new()
+            ($null -ne $blank.RemovableDirectPartNums) | Should -BeTrue
+            $blank.RemovableDirectPartNums.Count | Should -Be 0
+            $blank.RemovableDirectGroupsBySku.Count | Should -Be 0
+        }
+
+        It 'finding 33: the three proven-removable fields are in the orchestrator''s stale-class probe' {
+            # A session that still holds the old [UserContext] must stop with "restart pwsh", not fail on every user at the first assignment.
+            $source = Get-Content "$PSScriptRoot/../Invoke-M365LOA.ps1" -Raw
+            $match = [regex]::Match($source, '\$_requiredCtxProps\s*=\s*@\((?<body>[^)]*)\)')
+            $match.Success | Should -BeTrue
+            $probe = @([regex]::Matches($match.Groups['body'].Value, "'(?<n>[^']+)'") | ForEach-Object { $_.Groups['n'].Value })
+            foreach ($name in 'RemovableDirectPartNums', 'RemovableDirectSkus', 'RemovableDirectGroupsBySku') {
+                $probe | Should -Contain $name
+                ([UserContext]::new()).PSObject.Properties[$name] | Should -Not -BeNullOrEmpty
+            }
         }
 
         It 'No overlap when different SKUs via direct and group' {

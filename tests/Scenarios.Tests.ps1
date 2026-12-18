@@ -4810,28 +4810,95 @@ Describe 'Scenario evaluation -- 281-OverlappingLicense' {
     BeforeAll {
         $script:scenario281 = $script:allScenarios | Where-Object { $_.Tag -eq 'OVERLAPPING' }
         $script:tenant = New-TestTenantContext
+        # Audit finding 33: seats built by the real Build-UserContext from raw licenseAssignmentStates rows. The kit is handed THIS file's catalogue:
+        # a second Initialize-SkuData would detach $script:minimalSkuData from the module, and every price-guard test below edits a price through it.
+        $script:orSkuData = $script:minimalSkuData
+        . "$PSScriptRoot\OverlapRemovalFixtures.ps1"
+        function script:Get-Or281 {
+            param([Parameter(Mandatory)][string]$Name)
+            return , @(Invoke-Scenarios -Scenarios @($script:scenario281) -Context (New-OrCaseContext $Name) -TenantContext $script:tenant)
+        }
     }
 
     It 'Fires OVERLAPPING when direct+group overlap detected' {
-        $ctx = New-BaseUserContext
-        $ctx.HasOverlap = $true
-        $ctx.OverlappingSkus = 'Microsoft 365 E3'
-        $ctx.LicenseGroups = 'All Users Group'
-        $results = Invoke-Scenarios -Scenarios @($script:scenario281) -Context $ctx -TenantContext $script:tenant
-        $results.Count | Should -BeGreaterThan 0
+        # Audit finding 33: the overlap must be PROVEN removable -- a healthy group that keeps every plan of the direct assignment.
+        $results = Get-Or281 'GroupActive'
+        $results.Count | Should -Be 1
         $results[0].Tag | Should -Be 'OVERLAPPING'
         $results[0].Savings | Should -Be 0
     }
 
     It 'Batch 4b: OVERLAPPING rec.Text contains the caveat about service plans the group assignment disables' {
+        $results = Get-Or281 'GroupActive'
+        $rec = $results | Where-Object { $_.Tag -eq 'OVERLAPPING' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -Match "doesn't enable service plans the group assignment disables"
+    }
+
+    It 'finding 33: a descriptive overlap alone (HasOverlap set, nothing proven removable) writes no card' {
+        # The shape every test used before the finding, and what an old or incomplete input still gives.
         $ctx = New-BaseUserContext
         $ctx.HasOverlap = $true
         $ctx.OverlappingSkus = 'Microsoft 365 E3'
         $ctx.LicenseGroups = 'All Users Group'
         $results = Invoke-Scenarios -Scenarios @($script:scenario281) -Context $ctx -TenantContext $script:tenant
-        $rec = $results | Where-Object { $_.Tag -eq 'OVERLAPPING' }
-        $rec | Should -Not -BeNullOrEmpty
-        $rec.Text | Should -Match "doesn't enable service plans the group assignment disables"
+        $results.Count | Should -Be 0
+        (Get-Or281 'NoEvidence').Count | Should -Be 0
+    }
+
+    It 'finding 33: direct Active E3 beside a group leg in Error/DependencyViolation -- ONLY the error card, at EUR 0' {
+        $results = Get-Or281 'GroupError'
+        $results.Count | Should -Be 1
+        $results[0].Tag | Should -Be 'LICENSE_ERROR'
+        $results[0].Savings | Should -Be 0
+        $results[0].ComplianceCost | Should -Be 0
+        $results[0].Text | Should -Match 'DependencyViolation'
+        $results[0].Text | Should -Not -Match 'Removing the direct assignment'
+    }
+
+    It 'finding 33: the same seat with only the group leg Active -- one valid overlap at EUR 0, naming the licence and the group that keeps it' {
+        $results = Get-Or281 'GroupActive'
+        $results.Count | Should -Be 1
+        $results[0].Tag | Should -Be 'OVERLAPPING'
+        $results[0].Savings | Should -Be 0
+        $results[0].ComplianceCost | Should -Be 0
+        $results[0].Text | Should -Match '^Microsoft 365 E3 assigned both directly and via group \(LIC-E3-A\)\.'
+    }
+
+    It 'finding 33: a failed direct assignment a healthy group fully covers -- the safe overlap AND the original error code' {
+        $results = Get-Or281 'DirectErrorCovered'
+        @($results | ForEach-Object Tag) -join ',' | Should -Be 'OVERLAPPING,LICENSE_ERROR'
+        @($results | Where-Object { $_.Savings -ne 0 -or $_.ComplianceCost -ne 0 }).Count | Should -Be 0
+        ($results | Where-Object Tag -eq 'LICENSE_ERROR').Text | Should -Match 'CountViolation'
+        ($results | Where-Object Tag -eq 'LICENSE_ERROR').Text | Should -Match 'purchase additional licenses'
+    }
+
+    It 'finding 33, <Name>: <Tags>' -ForEach @(
+        @{ Name = 'DirectErrorNoEvidence'; Tags = 'LICENSE_ERROR'; ErrorCode = 'CountViolation' }
+        @{ Name = 'GroupActiveWithError';  Tags = 'LICENSE_ERROR'; ErrorCode = 'MutuallyExclusiveViolation' }
+        @{ Name = 'GroupDisablesExtra';    Tags = '';              ErrorCode = '' }
+        @{ Name = 'EqualDisabledSets';     Tags = 'OVERLAPPING';   ErrorCode = '' }
+        @{ Name = 'TwoComplementary';      Tags = 'OVERLAPPING';   ErrorCode = '' }
+    ) {
+        $results = Get-Or281 $Name
+        @($results | ForEach-Object Tag) -join ',' | Should -Be $Tags
+        @($results | Where-Object { $_.Savings -ne 0 -or $_.ComplianceCost -ne 0 }).Count | Should -Be 0
+        if ($ErrorCode) { $results[0].Text | Should -Match $ErrorCode }
+    }
+
+    It 'finding 33: two groups that keep the plans jointly are both named' {
+        $rec = (Get-Or281 'TwoComplementary')[0]
+        $rec.Text | Should -Match 'via group \(LIC-E3-A; LIC-E3-B\)'
+    }
+
+    It 'finding 33: one safe and one unsafe licence on the same row -- the overlap card names the safe one only, the error card names the other' {
+        $results = Get-Or281 'SafePlusUnsafe'
+        @($results | ForEach-Object Tag) -join ',' | Should -Be 'OVERLAPPING,LICENSE_ERROR'
+        $overlap = $results | Where-Object Tag -eq 'OVERLAPPING'
+        $overlap.Text | Should -Match '^Microsoft 365 E3 assigned both directly and via group \(LIC-E3-A\)\.'
+        $overlap.Text | Should -Not -Match 'Visio'
+        $overlap.Text | Should -Not -Match 'LIC-Visio'
+        ($results | Where-Object Tag -eq 'LICENSE_ERROR').Text | Should -Match 'Visio Plan 2: DependencyViolation'
     }
 
     It 'Does not fire when no overlap' {
@@ -15422,12 +15489,20 @@ Describe 'Sprint 4 T4 -- M7 disabled-account guard on right-sizers (license-remo
         $ctx.IsAccountEnabled = $false   # 010 -> DISABLED_ACCOUNT (license removal)
         $ctx.HasOverlap = $true
         $ctx.OverlappingSkus = 'SPE_E3'
+        # Audit finding 33: 281 writes the note for a PROVEN removable direct assignment only, so the seat carries one.
+        $ctx.RemovableDirectPartNums.Add('SPE_E3')
+        $ctx.RemovableDirectSkus = 'Microsoft 365 E3'
+        $ctx.RemovableDirectGroupsBySku = @{ SPE_E3 = [string[]]@('LicGroup-E3') }
         $ctx.LicenseGroups = 'LicGroup-E3'
         $ctx.LicenseErrors = 'MutuallyExclusiveViolation'
         $s281 = $script:allScenarios | Where-Object { $_.Tag -eq 'OVERLAPPING' }
         $results = Invoke-Scenarios -Scenarios @($script:s010, $s281) -Context $ctx -TenantContext $script:t4Tenant
         @($results | Where-Object { $_.Tag -eq 'OVERLAPPING' }).Count | Should -Be 0
         @($results | Where-Object { $_.Tag -eq 'LICENSE_ERROR' }).Count | Should -Be 1
+        # CONTROL (non-vacuity): the same seat, enabled, does get the note -- it is 010's claim that removes it above.
+        $ctx.IsAccountEnabled = $true
+        $enabled = Invoke-Scenarios -Scenarios @($script:s010, $s281) -Context $ctx -TenantContext $script:t4Tenant
+        @($enabled | Where-Object { $_.Tag -eq 'OVERLAPPING' }).Count | Should -Be 1
     }
 
     It '085 defers once 010 has claimed the disabled E3 + add-on account for removal (behavioral M7)' {

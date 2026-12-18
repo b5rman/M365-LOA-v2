@@ -25,9 +25,27 @@
         # data-quality finding (010's savings figure may not be realizable). A
         # SHARED_MAILBOX_HOLD account (kept licensed for a hold) is not removal, so its
         # overlap hygiene note still shows.
-        if ($ctx.HasOverlap -and -not (Test-DisabledForRemoval $priorResults)) {
+        #
+        # Audit finding 33: the card is written ONLY for the part numbers whose direct assignment is
+        # PROVEN removable (ctx.RemovableDirectPartNums, Get-LoaRemovableDirectLicense): a healthy, named
+        # group assignment keeps every service plan the direct one enables. ctx.HasOverlap is descriptive
+        # and no longer decides anything here -- it is true as well where the group leg is in error or
+        # disabled, or switches off a plan the direct assignment enables, and there removing the direct
+        # licence takes service from the user. OVERLAPPING joins an executable EUR 0 hygiene package
+        # ("Remove group-shadowed assignments"), so an unproven overlap writes no card at all: the path
+        # stays in the CSV's 'License Assignment' / 'Overlapping Licenses' columns as description. A row
+        # with one safe and one unsafe part number names the safe one only, with the group(s) that keep it.
+        $removableParts = @($ctx.RemovableDirectPartNums | Where-Object { $_ })
+        if ($removableParts.Count -gt 0 -and -not (Test-DisabledForRemoval $priorResults)) {
+            $removableGroups = [System.Collections.Generic.List[string]]::new()
+            foreach ($part in $removableParts) {
+                $names = if ($ctx.RemovableDirectGroupsBySku -and $ctx.RemovableDirectGroupsBySku.ContainsKey($part)) { @($ctx.RemovableDirectGroupsBySku[$part]) } else { @() }
+                foreach ($name in $names) { if ($name -and -not $removableGroups.Contains($name)) { $removableGroups.Add($name) } }
+            }
+            $removableNames = if ($ctx.RemovableDirectSkus) { $ctx.RemovableDirectSkus } else { $removableParts -join '; ' }
+            $groupNote = if ($removableGroups.Count -gt 0) { " ($(($removableGroups | Sort-Object) -join '; '))" } else { '' }
             $rec = [Recommendation]::new()
-            $rec.Text = "$($ctx.OverlappingSkus) assigned both directly and via group ($($ctx.LicenseGroups)). No cost impact (Microsoft deduplicates). Removing the direct assignment would simplify administration -- verify the direct assignment doesn't enable service plans the group assignment disables before removing it."
+            $rec.Text = "$removableNames assigned both directly and via group$groupNote. No cost impact (Microsoft deduplicates). At audit time the group assignment was active, without errors, and enabled every service plan the direct assignment enables. Removing the direct assignment would simplify administration -- verify the direct assignment doesn't enable service plans the group assignment disables before removing it."
             $rec.Savings = 0; $rec.Confidence = 'High'; $rec.Tier = 2
             $results.Add($rec)
         }

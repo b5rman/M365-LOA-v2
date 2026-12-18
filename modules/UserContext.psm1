@@ -687,6 +687,24 @@ function Build-UserContext {
         $ctx.OverlappingSkus = if ($overlapPartNums.Count -gt 0) {
             ($overlapPartNums | ForEach-Object { Resolve-SkuFriendlyName $_ }) -join "; "
         } else { "" }
+        # Audit finding 33: the overlap above is descriptive. Which of those direct assignments can be
+        # REMOVED is proven separately, from the same rows, by Get-LoaRemovableDirectLicense: a healthy,
+        # named group must keep every plan the direct assignment enables. Walked in the overlap's own
+        # order and spelling, so the removable list is always a subset of OverlappingPartNums.
+        $removableByPart = Get-LoaRemovableDirectLicense -AssignmentStates $licAssignment -SkuIdToPartNumber $SkuInventoryData['SkuIdToPartNumber'] -GroupNameCache $SkuInventoryData['GroupNameCache']
+        $removablePartNums = [System.Collections.Generic.List[string]]::new()
+        $removableGroups = @{}
+        foreach ($sku in $overlapPartNums) {
+            if ($sku -and $removableByPart.ContainsKey($sku)) {
+                $removablePartNums.Add($sku)
+                $removableGroups[$sku] = [string[]]@($removableByPart[$sku])
+            }
+        }
+        $ctx.RemovableDirectPartNums = $removablePartNums
+        $ctx.RemovableDirectGroupsBySku = $removableGroups
+        $ctx.RemovableDirectSkus = if ($removablePartNums.Count -gt 0) {
+            ($removablePartNums | ForEach-Object { Resolve-SkuFriendlyName $_ }) -join "; "
+        } else { "" }
         $ctx.LicenseGroups = ($groupNames | Sort-Object) -join "; "
         # Sort-Object, deliberately the same sort as LicenseGroups above: the two must not
         # disagree about the order of the same names on the same card.
@@ -702,6 +720,9 @@ function Build-UserContext {
         $ctx.HasOverlap = $false
         $ctx.OverlappingPartNums = [System.Collections.Generic.List[string]]::new()
         $ctx.OverlappingSkus = ""
+        $ctx.RemovableDirectPartNums = [System.Collections.Generic.List[string]]::new()
+        $ctx.RemovableDirectGroupsBySku = @{}
+        $ctx.RemovableDirectSkus = ""
         $ctx.LicenseGroups = ""
         $ctx.LicenseGroupsBySku = @{}
         $ctx.LicenseErrors = ""
