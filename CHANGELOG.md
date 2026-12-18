@@ -27,11 +27,13 @@ Pester test count the change was gated on. The current release is summarised in
 
 - Now: each service plan the direct assignment enables must stay enabled through the healthy group assignments. A license that does not pass gets no overlap card, and nothing is written about it as a proposal.
 
-- Now: two or more healthy groups can cover together, so a plan that one group switches off counts as kept when another healthy group enables it. An account with one license that passes and one that does not gets a card that names only the license that passes.
+- Now: two or more healthy groups can cover together, so a plan that one group switches off counts as kept when another healthy group enables it. An account with one license that passes and one that does not gets a card that names only the license that passes, and the account's short assessment summary does the same.
 
 - Now: a direct assignment that is itself in error can still be offered for removal when a healthy group covers it. Its error stays on the license-error card, which is unchanged. Where the data does not state an assignment's switched-off plans, this is not read as nothing switched off, and that assignment proves nothing.
 
-- Now: the card names the group or groups in parentheses and adds the sentence "At audit time the group assignment was active, without errors, and enabled every service plan the direct assignment enables." The step of the remediation package "Remove group-shadowed assignments" reads "Remove the direct assignment of each license the assessment names, and no other; the group assignment it names remains authoritative".
+- Now: the card names in parentheses only the healthy group or groups that keep the named licenses (before: every group the account receives licenses from), and adds the sentence "At audit time the group assignment was active, without errors, and enabled every service plan the direct assignment enables." The step of the remediation package "Remove group-shadowed assignments" reads "Remove the direct assignment of each license the assessment names, and no other; the group assignment it names remains authoritative". The action shown in the dashboard and the remediation proposal reads "Remove only the direct assignments named in each assessment, and only if the group keeps every required service enabled."
+
+- Now: the executive summary's overlapping-assignments count counts only the accounts that get a card, so it can be lower than the number of accounts with a license held both ways.
 
 - Unchanged: an account that the disabled-account card (010) already flags for license removal gets no overlap card. The license-error card still shows there.
 
