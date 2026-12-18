@@ -3,7 +3,7 @@ $script:templates = @{
     OVERLAPPING = @{
         Title = 'Check direct license assignments'
         Lead = 'Compare the services enabled by the direct and group assignments.'
-        Action = 'Remove the direct assignment only if the group keeps every required service enabled. This simplifies administration without reducing license spend.'
+        Action = 'Remove only the direct assignments named in each assessment, and only if the group keeps every required service enabled. This simplifies administration without reducing license spend.'
         Verify = 'Verify access through the group.'
         Question = 'Does any service depend on the direct assignment?'
     }

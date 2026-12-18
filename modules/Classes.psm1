@@ -70,6 +70,17 @@ class UserContext {
     [bool]$HasOverlap                         # Direct+Group overlap detected
     [string]$OverlappingSkus                  # Friendly names of overlapping SKUs
     [System.Collections.Generic.List[string]]$OverlappingPartNums
+    # Audit finding 33. The three fields above are DESCRIPTIVE: the same part number sits in the direct and
+    # the group set, whatever the state of either leg. The three below are the PROVEN subset: the part
+    # numbers whose direct assignment can go without the account losing a service plan, because a healthy,
+    # named group assignment keeps every plan the direct one enables (Get-LoaRemovableDirectLicense).
+    # Scenario 281 offers the removal for these only. RemovableDirectGroupsBySku maps each of them to the
+    # group name(s) that keep it, sorted. All three are empty, never $null, where nothing is proven: an
+    # errored or disabled group leg, a plan only the direct assignment enables, or rows that do not state
+    # their disabled plans (an old or synthetic input).
+    [System.Collections.Generic.List[string]]$RemovableDirectPartNums = [System.Collections.Generic.List[string]]::new()
+    [string]$RemovableDirectSkus = ''         # Friendly names of the removable part numbers
+    [hashtable]$RemovableDirectGroupsBySku = @{}
     [string]$LicenseGroups                    # Group names
     # Partnumber -> the group name(s) assigning THAT licence, sorted, an unresolved group id
     # kept verbatim when GroupNameCache could not name it. LicenseGroups above is the

@@ -2078,7 +2078,11 @@ Describe 'Spec Lane B -- RemediationActions.json EX-07(a)/EX-14 text sweep' {
         # enabled if it is disabled, in the same change (205 books the whole Plan 1 there). Its Action, Prerequisites
         # and VerificationQuestion are untouched, so only Steps is excused, and the companion non-vacuity It below
         # pins the new wording whole.
-        $stackMateSteps = @('ONBOARDING_WATCH', 'EXO_KIOSK')
+        #
+        # A fourth, same shape (audit finding 33): OVERLAPPING's Steps now scope the removal to the licence each assessment names, because a row
+        # can hold one direct assignment that is proven removable beside one that is not. Its Action, Prerequisites and effort are untouched, so
+        # only Steps is excused, and the companion non-vacuity It below pins the new wording whole.
+        $stackMateSteps = @('ONBOARDING_WATCH', 'EXO_KIOSK', 'OVERLAPPING')
         # ADDITIONS ARE INVISIBLE TO THE LOOP BELOW, which walks MASTER's keys: a brand-new
         # entry in the live JSON is never visited, so it slips past a gate whose name promises
         # "every other Actions entry". Compare the key sets first.
@@ -2193,6 +2197,19 @@ Describe 'Spec Lane B -- RemediationActions.json EX-07(a)/EX-14 text sweep' {
         (@($kiosk.Prerequisites) -join '|') | Should -Be (@($baseKiosk.Prerequisites) -join '|') -Because 'the exclusion is scoped to Steps ONLY; Prerequisites drift on this entry must still be caught'
         foreach ($field in @('Action', 'Phase', 'EffortBaseMin', 'EffortPerUserMin', 'RiskClass', 'VerificationQuestion')) {
             [string]$kiosk.$field | Should -BeExactly ([string]$baseKiosk.$field) -Because "EXO_KIOSK $field is untouched by the Kiosk-already-held change"
+        }
+    }
+
+    It 'GATE NON-VACUITY: the OVERLAPPING Steps exclusion is load-bearing, correctly scoped, and the new wording is pinned whole' {
+        # Audit finding 33: the exclusion is only defensible if the baseline carries the old wording, the live file the new one, and nothing else moved.
+        $overlap = $script:sweepRaw.Actions.OVERLAPPING
+        $baseOverlap = $script:sweepMasterRaw.Actions.OVERLAPPING
+        $overlap | Should -Not -BeNullOrEmpty -Because 'the excluded entry must still exist'
+        $baseOverlap.Steps | Should -Be 'Remove direct assignment; group assignment remains authoritative' -Because 'non-vacuity: the immutable baseline carries the wording this change replaces'
+        $overlap.Steps | Should -BeExactly 'Remove the direct assignment of each license the assessment names, and no other; the group assignment it names remains authoritative'
+        (@($overlap.Prerequisites) -join '|') | Should -Be (@($baseOverlap.Prerequisites) -join '|') -Because 'the exclusion is scoped to Steps ONLY; Prerequisites drift on this entry must still be caught'
+        foreach ($field in @('Hygiene', 'Action', 'Phase', 'EffortBaseMin', 'EffortPerUserMin', 'RiskClass')) {
+            [string]$overlap.$field | Should -BeExactly ([string]$baseOverlap.$field) -Because "OVERLAPPING $field is untouched by audit finding 33"
         }
     }
 
@@ -2680,5 +2697,134 @@ Describe 'Build-RemediationPlan -- a held-back card is no member of a package th
             $hedgeRun.Plan.Totals.UserCount | Should -Be $run.Plan.Totals.UserCount
             $hedgeRun.Plan.Totals.SavingsEUR | Should -Be $run.Plan.Totals.SavingsEUR
         }
+    }
+}
+
+# =====================================================================================================================
+# Build-RemediationPlan -- the hygiene package of 281 holds proven removable direct assignments only (audit finding 33)
+#
+# OVERLAPPING joins an executable EUR 0 hygiene package, "Remove group-shadowed assignments". Before the finding 281 wrote the card for every part
+# number held both directly and through a group, so the package directed the removal of a direct licence whose group leg was in error or switched a
+# plan off. The seats below go through the whole chain the product runs: raw licenseAssignmentStates rows -> the REAL Build-UserContext -> the REAL
+# Evaluate of 281 -> the real Build-UserRow -> Export-LicenseOptimizationCsv -> Import-Csv -> Build-RemediationPlan (tests/OverlapRemovalFixtures.ps1).
+# Each plan here is ONE seat: the card alone, so membership and the package's own Action cannot lean on a neighbour.
+# =====================================================================================================================
+Describe 'Build-RemediationPlan -- 281''s hygiene package directs the removal of a proven removable direct assignment only (audit finding 33)' {
+    BeforeAll {
+        if (-not (Get-Command Initialize-SkuData -ErrorAction SilentlyContinue)) { Import-Module "$PSScriptRoot\..\modules\Helpers.psm1" -DisableNameChecking }
+        Import-Module "$PSScriptRoot\..\modules\ScenarioEngine.psm1" -Force -DisableNameChecking
+        Import-Module "$PSScriptRoot\..\modules\OutputWriter.psm1" -Force -DisableNameChecking
+        Import-Module "$PSScriptRoot\..\modules\RemediationText.psm1" -Force -DisableNameChecking
+        . "$PSScriptRoot\OverlapRemovalFixtures.ps1"
+        $script:orRoot = (Resolve-Path "$PSScriptRoot\..").Path
+        $script:orDef281 = @(Import-Scenarios -Path (Join-Path $script:orRoot 'scenarios') | Where-Object { $_._SourceFile -like '*281-OverlappingLicense.ps1' })
+        if ($script:orDef281.Count -ne 1) { throw "expected scenario 281, found $($script:orDef281.Count)" }
+        $script:orActions = Import-RemediationActions -Path $script:actionsPath
+        $script:orHygieneAction = 'Remove group-shadowed assignments'
+        $script:orPlanCount = 0
+
+        # One named seat, alone, through the whole chain.
+        function script:New-OrPlan {
+            param([Parameter(Mandatory)][string]$Name)
+            $ctx = New-OrCaseContext $Name
+            $recs = @(Invoke-Scenarios -Scenarios $script:orDef281 -Context $ctx -TenantContext @{ SkuData = $script:orSkuData; AvailableData = [string[]]@() })
+            $row = Build-UserRow -Context $ctx -Recommendations $recs -PrimaryCategory (Get-PrimaryCategory -Results $recs) -SkuInventoryData @{}
+            $script:orPlanCount++
+            $folder = Join-Path $TestDrive "or-$($script:orPlanCount)"
+            New-Item -ItemType Directory -Force -Path $folder | Out-Null
+            $csv = Export-LicenseOptimizationCsv -Rows @($row) -OutputFolder $folder -Timestamp '20261218_120000'
+            $rows = @(Import-Csv -Path $csv -Encoding UTF8)
+            $plan = Build-RemediationPlan -UserRows $rows -SkuRows @() -ActionData $script:orActions -Config @{ HourlyRateEUR = [decimal]125 }
+            $packages = @($plan.Phases | ForEach-Object { $_.Packages })
+            return [PSCustomObject]@{ Ctx = $ctx; Recs = $recs; Row = $rows[0]; Plan = $plan; Packages = $packages
+                Hygiene = @($packages | Where-Object { $_.Action -ceq $script:orHygieneAction }) }
+        }
+        # Every package the seat is a member of.
+        function script:Get-OrMemberships {
+            param($Run)
+            return , @($Run.Packages | Where-Object { @($_.Users | ForEach-Object { "$($_.UPN)" }) -contains $script:orUpn })
+        }
+        # The overlap segment of the instruction the package shows for the seat: Rec is the row's Assessment, one ' | ' segment per tag.
+        function script:Get-OrOverlapInstruction {
+            param($Package)
+            $user = @($Package.Users | Where-Object { "$($_.UPN)" -eq $script:orUpn })[0]
+            $tags = @("$($user.AllTags)" -split '\s*;\s*' | Where-Object { $_ })
+            $segments = @("$($user.Rec)" -split ' \| ')
+            return $segments[[array]::IndexOf($tags, 'OVERLAPPING')]
+        }
+    }
+
+    It 'POSITIVE CONTROL -- a proven safe overlap is still the executable EUR 0 hygiene action: one package, its Action, one member, nothing booked' {
+        $run = New-OrPlan 'GroupActive'
+        $run.Row.'All Tags' | Should -Be 'OVERLAPPING'
+        $run.Row.'Remediation Ineligible Tags' | Should -Be ''
+        $run.Hygiene.Count | Should -Be 1
+        $package = $run.Hygiene[0]
+        $package.Action | Should -BeExactly 'Remove group-shadowed assignments'
+        @($package.Tags) | Should -Contain 'OVERLAPPING'
+        @($package.Users | ForEach-Object { "$($_.UPN)" }) | Should -Be @($script:orUpn)
+        [decimal]$package.SavingsEUR | Should -Be 0
+        (Get-OrMemberships $run).Count | Should -Be 1
+        [decimal]$run.Plan.Totals.SavingsEUR | Should -Be 0
+        (Get-OrOverlapInstruction $package) | Should -Match '^Microsoft 365 E3 assigned both directly and via group \(LIC-E3-A\)\.'
+    }
+
+    It 'the package instruction is scoped to the licence each assessment names (catalogue step and rendered action)' {
+        $package = (New-OrPlan 'GroupActive').Hygiene[0]
+        "$($package.Steps)" | Should -Match 'each license the assessment names, and no other'
+        $package | Add-Member -NotePropertyName DisplayEvidence -NotePropertyValue ([pscustomobject]@{ ExchangeVerified = $true; Counts = $null }) -Force
+        $text = Get-LoaRemediationText -Package $package -Track Savings
+        $text.Status | Should -Not -Be 'Fallback'
+        ($text.Actions -join ' ') | Should -Match 'Remove only the direct assignments named in each assessment'
+    }
+
+    It 'CARD ALONE, <Name> -- the seat enters NO package and no Unplanned line; the row carries [<Tags>] at EUR 0' -ForEach @(
+        @{ Name = 'GroupError';            Tags = 'LICENSE_ERROR' }
+        @{ Name = 'GroupActiveWithError';  Tags = 'LICENSE_ERROR' }
+        @{ Name = 'DirectErrorNoEvidence'; Tags = 'LICENSE_ERROR' }
+        @{ Name = 'GroupDisablesExtra';    Tags = '' }
+        @{ Name = 'NoEvidence';            Tags = '' }
+    ) {
+        $run = New-OrPlan $Name
+        # Non-vacuity: the seat IS a direct + group overlap, and the CSV still says so.
+        $run.Ctx.HasOverlap | Should -BeTrue
+        $run.Row.'License Assignment' | Should -Be 'Both'
+        $run.Row.'Overlapping Licenses' | Should -Be 'Microsoft 365 E3'
+        $run.Row.'All Tags' | Should -Be $Tags
+        [decimal]::Parse($run.Row.'Estimated Annual Savings (EUR)', [System.Globalization.CultureInfo]::InvariantCulture) | Should -Be 0
+        $run.Hygiene.Count | Should -Be 0 -Because 'no package may direct the removal of a direct assignment that is not proven removable'
+        (Get-OrMemberships $run).Count | Should -Be 0
+        $run.Packages.Count | Should -Be 0
+        @($run.Plan.Unplanned).Count | Should -Be 0
+        $run.Row.Assessment | Should -Not -Match 'Removing the direct assignment'
+    }
+
+    It 'the only difference between "no package" and "the hygiene package" is the group leg: Error -> Active' {
+        (New-OrPlan 'GroupError').Hygiene.Count | Should -Be 0
+        (New-OrPlan 'GroupActive').Hygiene.Count | Should -Be 1
+    }
+
+    It 'a failed direct assignment a healthy group covers joins the hygiene package, and the row keeps the original error code' {
+        $run = New-OrPlan 'DirectErrorCovered'
+        $run.Row.'All Tags' | Should -Be 'OVERLAPPING; LICENSE_ERROR'
+        $run.Row.'License Errors' | Should -Be 'SPE_E3: CountViolation'
+        $run.Hygiene.Count | Should -Be 1
+        (Get-OrMemberships $run).Count | Should -Be 1
+        $run.Row.Assessment | Should -Match 'CountViolation'
+    }
+
+    It 'one safe and one unsafe licence on the same row -- the package''s instruction for the seat names the safe licence and its group, never the unsafe one' {
+        $run = New-OrPlan 'SafePlusUnsafe'
+        $run.Row.'Overlapping Licenses' | Should -Be 'Microsoft 365 E3; Visio Plan 2' -Because 'the descriptive column still names both'
+        $run.Hygiene.Count | Should -Be 1
+        (Get-OrMemberships $run).Count | Should -Be 1
+        $instruction = Get-OrOverlapInstruction $run.Hygiene[0]
+        $instruction | Should -Match '^Microsoft 365 E3 assigned both directly and via group \(LIC-E3-A\)\.'
+        $instruction | Should -Not -Match 'Visio'
+        $instruction | Should -Not -Match 'VISIOCLIENT'
+        $instruction | Should -Not -Match 'LIC-Visio'
+        # The unsafe licence is on the row as an assignment error, not as a removal.
+        $run.Row.'License Errors' | Should -Be 'VISIOCLIENT: DependencyViolation'
+        "$($run.Hygiene[0].Steps)" | Should -Match 'and no other'
     }
 }
