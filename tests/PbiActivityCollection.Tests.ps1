@@ -4,6 +4,7 @@
 #
 # Every suppression/negative test below is paired with the positive control that proves the
 # mechanism can fire -- a guard that cannot fail is not a guard.
+using module ..\modules\Classes.psm1
 
 BeforeAll {
     # Helpers first: the Task 2 network layer calls Write-Log, which lives there.
@@ -2806,5 +2807,139 @@ Describe 'Get-PbiData -- service-principal rows are dropped and reported' {
         $r.PbiActivityLoaded | Should -BeTrue
         $r.PbiActivityProfile.Count | Should -Be 0
         $r.ActivityRowCount | Should -Be 2 -Because 'the rows were read; only the profiling drops them'
+    }
+}
+
+# Audit finding 34 (2026-12-18). 177 reads HasPpuConsumption off Get-PbiSharedConsumptionFacts and prices the remedy from
+# it, so the evidence chain is pinned here end to end: raw activity rows -> ConvertTo-PbiUserProfile (the reducer) ->
+# Get-PbiSharedConsumptionFacts -> 177's Evaluate block. No profile below is hand-shaped. The account holds Microsoft
+# 365 E5 with the Power BI Pro service plan switched off, the shape on which the card used to offer the plan toggle
+# alone, at 0.00, whatever the workspace was.
+Describe 'Audit finding 34 -- only a successful event in a resolved Premium Per User workspace selects the Premium Per User remedy' {
+    BeforeAll {
+        $script:f34Root = Join-Path $PSScriptRoot '..'
+        $script:f34Sku = Initialize-SkuData -ScriptRoot $script:f34Root
+        # The engine loads the scenario the way the audit does (its Evaluate block is typed on [UserContext]).
+        Import-Module (Join-Path $script:f34Root 'modules' 'ScenarioEngine.psm1') -Force -DisableNameChecking
+        $script:f34Def = @(Import-Scenarios -Path (Join-Path $script:f34Root 'scenarios') | Where-Object { $_.Tag -eq 'PBI_UNLICENSED_CONSUMER' })[0]
+        $script:f34Upn = 'viewer@contoso.com'
+        $script:f34Addon = [math]::Round([decimal](Get-SkuMonthlyPrice 'PBI_PREMIUM_PER_USER_ADDON') * 12, 2)
+
+        function script:New-F34Row {
+            param([string]$WorkspaceId, [string]$Activity = 'ViewReport', [object]$IsSuccess)
+            $row = [pscustomobject]@{ UserId = $script:f34Upn; Activity = $Activity; WorkspaceId = $WorkspaceId; CreationTime = '2026-12-01T10:00:00Z' }
+            if ($PSBoundParameters.ContainsKey('IsSuccess')) { $row | Add-Member -NotePropertyName 'IsSuccess' -NotePropertyValue $IsSuccess -Force }
+            return $row
+        }
+        # Entries with the keys Get-PbiData writes: Premium Per User is dedicated with the SKU 'PPU'; shared capacity
+        # has no capacity, SKU or state.
+        function script:New-F34Ws {
+            param([string]$Name, [switch]$Ppu, [switch]$Unresolved)
+            return @{ Name = $Name; CapacityId = $(if ($Ppu) { 'cap-ppu' } else { '' }); Sku = $(if ($Ppu -and -not $Unresolved) { 'PPU' } else { '' })
+                      CapacityState = $(if ($Ppu -and -not $Unresolved) { 'Active' } else { '' }); AllowsFreeViewers = $false
+                      IsPpu = [bool]($Ppu -and -not $Unresolved); IsTrial = $false; IsUnresolvedCapacity = [bool]$Unresolved; Type = 'Workspace'; IsShared = $true }
+        }
+        # The reducer, the facts helper and 177 over the same rows. Returns the profile entry, the facts and the card.
+        function script:Invoke-F34Chain {
+            param([object[]]$Rows, [hashtable]$Map, [string[]]$Skus = @('SPE_E5'), [switch]$PlanOn)
+            $reduced = ConvertTo-PbiUserProfile -Rows $Rows
+            $entry = if ($reduced.ContainsKey($script:f34Upn)) { $reduced[$script:f34Upn] } else { $null }
+            $ctx = [UserContext]::new()
+            $ctx.UPN = $script:f34Upn; $ctx.IsAccountEnabled = $true; $ctx.IsLicensed = $true; $ctx.SkuList = [string[]]$Skus
+            $off = [System.Collections.Generic.HashSet[string]]::new([string[]]@('BI_AZURE_P2', 'POWER_BI_PRO'), [StringComparer]::OrdinalIgnoreCase)
+            $tenant = @{ SkuData = $script:f34Sku; PbiActivityProfile = $reduced; PbiWorkspaceMap = $Map; PbiActivityWindowDays = 27
+                         PbiActivityLoaded = $true; PbiActivityComplete = $true; HasQualifyingPbiCapacity = $false
+                         UserDisabledPlansMap = $(if ($PlanOn) { @{} } else { @{ $script:f34Upn = $off } }) }
+            $prior = [System.Collections.Generic.Dictionary[string, System.Collections.Generic.List[Recommendation]]]::new([StringComparer]::OrdinalIgnoreCase)
+            $card = @(& $script:f34Def.Evaluate $ctx $prior $tenant | Where-Object { $null -ne $_ })
+            return @{ Entry = $entry; Facts = (Get-PbiSharedConsumptionFacts -UserProfile $entry -WorkspaceMap $Map); Card = $card }
+        }
+    }
+
+    It 'premise: the scenario loaded, the add-on is priced and the suite carries Power BI Pro' {
+        $script:f34Def.Tag | Should -Be 'PBI_UNLICENSED_CONSUMER'
+        $script:f34Addon | Should -Be 102.00
+        (Test-SkuGrantsPowerBiPro -Sku 'SPE_E5' -SkuData $script:f34Sku -SkuList @('SPE_E5')) | Should -Be 'Yes'
+        # With the plan ON the account is licensed and the card is silent: the switched-off plan is what the cases read.
+        (Invoke-F34Chain -PlanOn -Rows @((New-F34Row 'ws-ppu')) -Map @{ 'ws-ppu' = (New-F34Ws 'Sales PPU' -Ppu) }).Card.Count | Should -Be 0
+    }
+
+    It 'a successful view of a Premium Per User workspace owes the add-on; the same view of an ordinary shared workspace owes nothing' {
+        # The pair differs by the workspace entry alone. MUTANT: zero the purchase whenever the bundled plan is off ->
+        # both read 0 and the pair no longer differs.
+        $rows = @((New-F34Row 'ws-1'), (New-F34Row 'ws-1' -IsSuccess $true))
+        $ppu = Invoke-F34Chain -Rows $rows -Map @{ 'ws-1' = (New-F34Ws 'Sales' -Ppu) }
+        $shared = Invoke-F34Chain -Rows $rows -Map @{ 'ws-1' = (New-F34Ws 'Sales') }
+        $ppu.Facts.HasPpuConsumption | Should -BeTrue
+        $shared.Facts.HasPpuConsumption | Should -BeFalse
+        $ppu.Card.Count | Should -Be 1; $shared.Card.Count | Should -Be 1
+        [decimal]$ppu.Card[0].ComplianceCost | Should -Be $script:f34Addon
+        [decimal]$shared.Card[0].ComplianceCost | Should -Be 0
+        [decimal]$ppu.Card[0].Savings | Should -Be 0; [decimal]$shared.Card[0].Savings | Should -Be 0
+        $ppu.Card[0].Text | Should -Match 'assigning the Premium Per User add-on'
+        $shared.Card[0].Text | Should -Not -Match 'add-on'
+    }
+
+    It 'a FAILED view is dropped by the reducer and never becomes Premium Per User evidence (<Name>)' -ForEach @(
+        @{ Name = 'boolean false'; Value = $false }
+        @{ Name = 'the string false'; Value = 'false' }
+        @{ Name = 'the number 0'; Value = 0 }
+    ) {
+        $map = @{ 'ws-ppu' = (New-F34Ws 'Sales PPU' -Ppu); 'ws-shared' = (New-F34Ws 'Finance') }
+        $failed = Invoke-F34Chain -Map $map -Rows @((New-F34Row 'ws-ppu' -IsSuccess $Value), (New-F34Row 'ws-shared'))
+        [int]$failed.Entry.FailedEventCount | Should -Be 1
+        @($failed.Entry.ViewerWorkspaceIds) | Should -Not -Contain 'ws-ppu'
+        $failed.Facts.HasPpuConsumption | Should -BeFalse
+        $failed.Facts.SharedWorkspaceCount | Should -Be 1
+        $failed.Card.Count | Should -Be 1
+        [decimal]$failed.Card[0].ComplianceCost | Should -Be 0 -Because 'the ordinary workspace is all the account consumed, and the suite plan covers it'
+        $failed.Card[0].Text | Should -Not -Match 'Sales PPU'
+        # CONTROL (the half that fails before the fix): the same row SUCCEEDING is evidence, and it is priced.
+        $ok = Invoke-F34Chain -Map $map -Rows @((New-F34Row 'ws-ppu' -IsSuccess $true), (New-F34Row 'ws-shared'))
+        $ok.Facts.HasPpuConsumption | Should -BeTrue
+        [decimal]$ok.Card[0].ComplianceCost | Should -Be $script:f34Addon
+        # And when the refused view is all there is, there is no profile entry and no card.
+        $only = Invoke-F34Chain -Map $map -Rows @((New-F34Row 'ws-ppu' -IsSuccess $Value))
+        [int]$only.Entry.EventCount | Should -Be 0
+        $only.Card.Count | Should -Be 0
+    }
+
+    It 'a workspace the inventory could not answer for is never Premium Per User evidence' {
+        $rows = @((New-F34Row 'ws-x'), (New-F34Row 'ws-shared'))
+        $unresolved = Invoke-F34Chain -Rows $rows -Map @{ 'ws-x' = (New-F34Ws 'Dedicated' -Ppu -Unresolved); 'ws-shared' = (New-F34Ws 'Finance') }
+        $unresolved.Facts.HasPpuConsumption | Should -BeFalse
+        $unresolved.Facts.UnmappedWorkspaceCount | Should -Be 1
+        [decimal]$unresolved.Card[0].ComplianceCost | Should -Be 0
+        $unlisted = Invoke-F34Chain -Rows $rows -Map @{ 'ws-shared' = (New-F34Ws 'Finance') }
+        $unlisted.Facts.HasPpuConsumption | Should -BeFalse
+        [decimal]$unlisted.Card[0].ComplianceCost | Should -Be 0
+        # CONTROL: resolved as Premium Per User, the same rows owe the add-on.
+        $resolved = Invoke-F34Chain -Rows $rows -Map @{ 'ws-x' = (New-F34Ws 'Dedicated' -Ppu); 'ws-shared' = (New-F34Ws 'Finance') }
+        [decimal]$resolved.Card[0].ComplianceCost | Should -Be $script:f34Addon
+    }
+
+    It 'mixed ordinary and Premium Per User successes: the higher requirement is priced, once (<Activity>)' -ForEach @(
+        @{ Activity = 'ViewReport' }
+        @{ Activity = 'EditReport' }
+    ) {
+        $map = @{ 'ws-ppu' = (New-F34Ws 'Sales PPU' -Ppu); 'ws-shared' = (New-F34Ws 'Finance') }
+        $r = Invoke-F34Chain -Map $map -Rows @((New-F34Row 'ws-shared'), (New-F34Row 'ws-ppu' -Activity $Activity), (New-F34Row 'ws-shared'))
+        $r.Facts.SharedWorkspaceCount | Should -Be 2
+        $r.Facts.HasPpuConsumption | Should -BeTrue
+        $r.Card.Count | Should -Be 1
+        [decimal]$r.Card[0].ComplianceCost | Should -Be $script:f34Addon
+        @([regex]::Matches($r.Card[0].Text, 'Estimated compliance cost')).Count | Should -Be 1
+        $r.Card[0].Text | Should -Match '2 workspaces on shared capacity'
+    }
+
+    It 'a workspace-administration event in the Premium Per User workspace is not consumption and selects nothing' {
+        # The facts helper reads the viewer and author sets only, so an admin operation there cannot raise the flag.
+        $map = @{ 'ws-ppu' = (New-F34Ws 'Sales PPU' -Ppu); 'ws-shared' = (New-F34Ws 'Finance') }
+        $r = Invoke-F34Chain -Map $map -Rows @((New-F34Row 'ws-ppu' -Activity 'UpdateWorkspaceAccess'), (New-F34Row 'ws-shared'))
+        @($r.Entry.AllWorkspaceIds) | Should -Contain 'ws-ppu' -Because 'non-vacuity: the reducer saw the row'
+        $r.Facts.HasPpuConsumption | Should -BeFalse
+        [decimal]$r.Card[0].ComplianceCost | Should -Be 0
+        # CONTROL: a view there is consumption.
+        [decimal](Invoke-F34Chain -Map $map -Rows @((New-F34Row 'ws-ppu'), (New-F34Row 'ws-shared'))).Card[0].ComplianceCost | Should -Be $script:f34Addon
     }
 }

@@ -270,7 +270,7 @@ $script:templates = @{
     PBI_UNLICENSED_CONSUMER = @{
         Title = 'Review Power BI access'
         Lead = 'Check the workspaces and required license listed for each account.'
-        Action = 'For required access, review Pro or Premium Per User as indicated. For viewers, consider moving content and models to eligible F64+ or Premium P capacity for Fabric (Free). Remove access only when unnecessary.'
+        Action = 'For required access, review Pro, Premium Per User or the Premium Per User add-on as indicated. Where the card reports a switched-off Power BI Pro service plan, turn it back on first. For viewers, consider moving content and models to eligible F64+ or Premium P capacity for Fabric (Free). Remove access only when unnecessary.'
         Verify = 'Test access to each required report.'
     }
     CA_COMPLIANCE = @{
