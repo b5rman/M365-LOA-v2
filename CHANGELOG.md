@@ -15,6 +15,26 @@ Pester test count the change was gated on. The current release is summarised in
 - Added shared wording for the remediation dashboard and Word proposal. The reports present checks before actions, distinguish alternatives from included savings and keep existing progress keys.
 - Added synthetic regression comparisons for ordered findings, original export columns, target licences and remediation plans. Run `tools/Measure-AssessmentSummaries.ps1` on a reviewed CSV to check readability without printing account text.
 
+### Unreleased -- The bundle consolidation card says a Teams Rooms license stays with its meeting-room device
+
+- No new permission is needed, no new data is collected, and no CSV column is added or removed. The checks used synthetic data. No booked amount moves; only card text changes.
+
+- Before: the bundle consolidation card (185) treated a priced Teams Rooms license like any other license held beside the three it consolidates. For example, beside Office 365 E5, Enterprise Mobility + Security E5 and Windows E5 with a Microsoft 365 E5 target, the card said "Additionally, the bundle would cover the co-held Microsoft Teams Rooms Pro -- consolidating would supersede it as well". Under other targets, for example a Microsoft 365 E3 bundle, the card named it among the co-held licenses that remain a separate cost, with no reason given.
+
+- Now: the card recognizes a priced Teams Rooms license before it compares anything with the bundle, in both the E3 and the E5 family. The license gets a sentence of its own: "The co-held Microsoft Teams Rooms Pro belongs to a meeting-room device, so it is retained for its device as a separate cost and the bundle does not replace it." With two such licenses the sentence is plural and names both.
+
+- Now: the Teams Rooms license no longer appears in the "would supersede" sentence or in the general sentence about licenses that remain a separate cost.
+
+- Now: where an earlier card on the same account already books a saving on the Teams Rooms license itself, the bundle card does not name the license. The exception is a removal that waits on a litigation hold: there the bundle card says the license is retained, because it stays while the hold stands.
+
+- Unchanged: other co-held licenses are treated as before. For example, Power BI Pro beside the E5 licenses is still listed as covered by the Microsoft 365 E5 bundle.
+
+- Unchanged: a Teams Rooms license with a price of zero, such as Teams Rooms Basic, is not named on the card.
+
+- Not changed: for example, Office 365 E5, Enterprise Mobility + Security E5 and Windows E5 beside Teams Rooms Pro still book one bundle card at EUR 148.56 per year (retail, excluding VAT), funded only by those three licenses. Tier, confidence, card number and remediation package membership are unchanged.
+
+- Measured: the seat sweep compared 618,264 synthetic seats with the previous version and no booked figure differed. None of those seats reaches the new sentence, so the unit tests cover it, not the sweep.
+
 ### Unreleased -- The overlapping-license card offers a direct removal only where the group covers it
 
 - No new permission is needed and no new data is collected. The checks used synthetic data only. The card books EUR 0.
