@@ -220,6 +220,7 @@ BeforeAll {
             MdoCoverageChecked        = $true
             BusinessFamilyProvisioned = 0
             UserDisabledPlansMap      = @{ $script:ksUpn = @() }
+            UserLicenseOffTokensMap   = @{}
             Lookups                   = @{ Activations = @{} }
             ExoConnected              = $true
             ExoDataPopulated          = $true
@@ -292,6 +293,8 @@ BeforeAll {
     # -MailReads puts reads on the mailbox: the BF-063 fallback to F3, the idiom D2 reuses.
     function script:New-KsF1Seat {
         param([string[]]$Skus = @('SPE_E3'), [int]$MailReads = 0)
+        # A Windows VDA license (no list price) keeps the Azure Virtual Desktop rights, so card 265's other guards stay the subject here (finding 17).
+        if (@($Skus | Where-Object { $_ -in 'SPE_F1', 'Microsoft_365_F3_EEA_(no_Teams)' }).Count -gt 0) { $Skus = @($Skus) + 'E3_VDA_only' }
         $seat = New-KsNaSeat -Arm rightsize -Skus $Skus -MailboxMB 1
         $seat.UsesWeb = $true
         $seat.M365App = [pscustomobject]@{ 'User Principal Name' = $script:ksUpn }
@@ -3173,7 +3176,7 @@ Describe 'Task 6 -- 265 books nothing on a confirmed Power Apps launch or flow a
     }
 
     It 'the Cloud PC blocker card is reached before the clause and does not change: a confirmed launch leaves it byte for byte' {
-        $cloudPcSeat = { $cloudPc = New-KsF1Seat -Skus $script:ksF3Held; $cloudPc.HasCpcEnterprise = $true; $cloudPc }
+        $cloudPcSeat = { $cloudPc = New-KsF1Seat -Skus $script:ksF3Held; $cloudPc.SkuList = $script:ksF3Held; $cloudPc.HasCpcEnterprise = $true; $cloudPc }
         $master = Get-KsNaRun (& $cloudPcSeat) (New-KsF1Tenant -NoAudit) -Scenarios $script:ksF1Only265
         $masterCard = Get-KsF1Card $master 'F3_TO_F1'
         $masterCard.Savings | Should -Be 0 -Because 'non-vacuity: the blocker card books nothing'

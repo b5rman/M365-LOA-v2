@@ -248,7 +248,7 @@ BeforeAll {
         if ($CopilotUnavailable) { $available = @($available | Where-Object { $_ -ne 'CopilotData' }) }
         $tenant = @{
             SkuData = $script:idfSkuData; AvailableData = $available; ReportPeriod = 'D90'; InactiveSignInDays = 30; MdoCoverageChecked = $true; BusinessFamilyProvisioned = 0
-            UserDisabledPlansMap = @{ $script:idfUpn = @() }; Lookups = @{ Activations = @{} }; ExoConnected = (-not $ExoUnverified)
+            UserDisabledPlansMap = @{ $script:idfUpn = @() }; UserLicenseOffTokensMap = @{}; Lookups = @{ Activations = @{} }; ExoConnected = (-not $ExoUnverified)
             # A completed DLP read with no policy: unread, a suite or Plan 2 downgrade is held (Get-LoaExchangeDlpGate).
             ComplianceData = @{ Loaded = $true; DlpPoliciesLoaded = $true; DlpReadState = 'Complete'; DlpPolicies = @(); DlpPolicyCount = 0; DlpUserScope = @{}; DlpSenderGroups = @{}; SensitivityLabelsLoaded = $false; RetentionPoliciesLoaded = $false }
         }
@@ -311,6 +311,8 @@ BeforeAll {
     }
     function script:New-IdfF1Seat {
         param([string[]]$Skus = @('SPE_E3'), [hashtable]$Set = @{})
+        # A Windows VDA license (no list price) keeps the Azure Virtual Desktop rights, so card 265's other guards stay the subject here (finding 17).
+        if ($Skus -contains 'SPE_F1') { $Skus = @($Skus) + 'E3_VDA_only' }
         $seat = New-IdfScenarioSeat -Skus $Skus -SignInDays 15 -MailboxMB 1
         $seat.UsesWeb = $true
         $seat.M365App = [pscustomobject]@{ 'User Principal Name' = $script:idfUpn }

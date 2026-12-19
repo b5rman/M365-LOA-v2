@@ -719,6 +719,18 @@ function Get-TargetLicenseBlockers {
         [void]$notes.Add('a Windows 365 Cloud PC license is held, which requires Intune, Entra ID P1 and Windows Enterprise -- the lowest rungs carry none of them')
     }
 
+    # -- Audit finding 17: Microsoft 365 F3 gives access rights to Windows Enterprise on Azure Virtual Desktop, F1 does not, and the audit has
+    # no record of that use. F1 is withheld where no other held license keeps the rights, and where card 265 asks the question itself (it also
+    # reads the licenses other cards take and the switched-off plans, which this row does not carry per license).
+    if ($CandidateTier -eq 'F1' -and (Resolve-SkuCanonicalBase -Sku $CurrentBaseSku -SkuData $SkuData) -eq 'SPE_F1') {
+        $avdKeeper = Get-LoaAvdSurvivor -Ctx @{ SkuList = [string[]]$held } -Tenant @{ SkuData = $SkuData; UserLicenseOffTokensMap = @{} } -PriorResults @{} -RemovedSku $CurrentBaseSku
+        if (-not $avdKeeper -or (Get-TlCell $UserRow 'Assessment') -match 'The audit cannot see Azure Virtual Desktop use') {
+            $blocked = $true
+            [void]$codes.Add('AVD_RIGHTS')
+            [void]$notes.Add('Microsoft 365 F1 does not include the Azure Virtual Desktop access rights of Microsoft 365 F3, and no other license is shown to keep them -- target base kept as current')
+        }
+    }
+
     # -- A6 (evidence half ONLY; the "floor at E1" rule is rejected -- F1 and F3 both include the
     # Teams desktop client). 'Uses Desktop Apps' covers the five OFFICE apps only, so a frontline
     # target must never be described as web-only/mobile-only while the Teams device report shows a
