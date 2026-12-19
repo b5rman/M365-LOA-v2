@@ -1019,8 +1019,9 @@
             # Get-AutomationOverrideNote (the Teams wording byte for byte) so 040-Dormant's
             # STALE_SIGNIN card carries the same note for the Power BI signal.
             $automationOverrideNote = Get-AutomationOverrideNote -Ctx $ctx -Tenant $tenant -HasHumanTeamsSignal $hasHumanTeamsSignal -HasHumanPbiSignal $hasHumanPbiSignal
-            # A held automation reading gets no conversion offer above, so the card says why.
-            if ($heldAutomation030 -and $automationOverrideNote -eq '') {
+            # A held automation reading gets no conversion offer above, so a card that would otherwise have one says why. Only the
+            # receive-only shape is ever a candidate, and it carries no Teams, Teams client or Power BI use beside the reading.
+            if ($heldAutomation030 -and $isReceiveOnlyShape) {
                 $automationOverrideNote = "$($ctx.NiEvidence) No shared-mailbox conversion is proposed while automation may still sign in to this account."
             }
             $rec = [Recommendation]::new()

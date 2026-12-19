@@ -506,6 +506,19 @@ Describe 'Finding 28 card 030: the account with no sign-in on record and a calen
         $card[0].Text | Should -Not -Match 'Consider whether conversion'
         Assert-CalMoney (Get-CalRowMoney $run) 0 'the row'
     }
+    It 'a held seat that was never a conversion candidate says nothing about one: <Name>' -ForEach @(
+        @{ Name = 'no mail';      Seat = @{ Mail = @{ Send = 0;  Receive = 0;   Read = 0; Created = 9; Interacted = 0 } } }
+        @{ Name = 'sent mail';    Seat = @{ Mail = @{ Send = 20; Receive = 150; Read = 0; Created = 9; Interacted = 0 }; MailboxMB = 200 } }
+        @{ Name = 'Teams client'; Seat = @{ Mail = @{ Send = 0;  Receive = 150; Read = 0; Created = 9; Interacted = 0 }; MailboxMB = 200; TeamsWeb = $true } }
+    ) {
+        $splat = $Seat
+        $held = New-CalSeat -Skus 'ENTERPRISEPACK' -Arm never -Upn 'svc_scan@contoso.com' -Verdict 'Automation' @splat
+        $held.Ctx.NiEvidence = ' This pattern is consistent with unattended automation.'
+        $card = Get-CalCard (Invoke-CalSet $held) 'NEVER_SIGNED_IN'
+        $card.Count | Should -Be 1
+        $card[0].Metadata['RemediationIneligible'] | Should -BeTrue
+        $card[0].Text | Should -Not -Match 'shared-mailbox conversion|unattended automation'
+    }
     It '(control) the same automation reading without a service name keeps the conversion: <MailboxMB> MB' -ForEach @(
         @{ MailboxMB = 200 }
         @{ MailboxMB = 52000 }
