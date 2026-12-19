@@ -154,9 +154,6 @@
         # They name the counts and ask for the delegates to be confirmed first. $calLead040 splices before a sentence: it ends in a space.
         $calAdvice040 = Get-LoaCalendarConversionAdvice -Reading $calendar040
         $calLead040 = if ($calAdvice040) { "$calAdvice040 " } else { '' }
-        # Beside the calendar sentence the Defender-scoped card opens its two paths with a colon, so the opener and Path A are one bullet
-        # and the card stays within seven. Without calendar use the text is what it was.
-        $pathsLead040 = if ($calAdvice040) { 'Two paths worth considering: Path A: ' } else { 'Two paths worth considering. Path A: ' }
         # Initialize $baseRec so the post-sub-tag fallback at the end of this scenario
         # has a defined variable in either branch (STALE_SIGNIN never assigns it).
         $baseRec = $null
@@ -1050,9 +1047,11 @@
                 } else {
                     "current pricing data does not show an annual cost to quote"
                 }
+                # The opener and both paths are ONE sentence (a colon, then a semicolon between the paths), so the dashboard shows them as one
+                # bullet and the card stays within seven (owner, 2026-12-19).
                 # The Dynamics 365 sentence follows Path B: the two paths are ONE unit with two inline figures and no labelled
                 # money sentence, so the clause qualifies both and comes before the OneDrive callout. KEEP BYTE-TWINNED with 030.
-                $rec2.Text = "Distribution-shape mailbox -- 0 sent / $([int]$ctx.EmailReceive) received in ${rpDays}d, $mbDisplay retained, no sign-in for ${daysSinceSignIn}d -- currently in MDO policy scope. ${mailFlowRecency040}${calLead040}${pathsLead040}converting to a shared mailbox while keeping a standalone Defender for O365 P1 add-on ($([char]0x20AC)$($mdoP1Annual.ToString('N2', [cultureinfo]::InvariantCulture))/yr) so the MDO policy remains enforceable -- $pathANet. Path B: excluding this mailbox from MDO policy scope and removing the license -- $pathBNet.$unassessedClause040$odConversionNote"
+                $rec2.Text = "Distribution-shape mailbox -- 0 sent / $([int]$ctx.EmailReceive) received in ${rpDays}d, $mbDisplay retained, no sign-in for ${daysSinceSignIn}d -- currently in MDO policy scope. ${mailFlowRecency040}${calLead040}Two paths worth considering: Path A: converting to a shared mailbox while keeping a standalone Defender for O365 P1 add-on ($([char]0x20AC)$($mdoP1Annual.ToString('N2', [cultureinfo]::InvariantCulture))/yr) so the MDO policy remains enforceable -- $pathANet; Path B: excluding this mailbox from MDO policy scope and removing the license -- $pathBNet.$unassessedClause040$odConversionNote"
                 $rec2.Savings    = $netSavings
                 if ($tenant -and $tenant['IncludeAssessmentText']) { $rec2.Metadata.Presentation = @{ Alternative=$ctx.AnnualCost } }
                 $rec2.Confidence = 'High'

@@ -3369,6 +3369,59 @@ function Get-TeamsContinuityForSwap {
     return $false
 }
 
+function Get-LoaRetainedTeamsState {
+    <#
+    .SYNOPSIS
+        Does the account keep Teams on a paid license once the named licenses are removed (audit finding 45)?
+    .DESCRIPTION
+        Asked by 165 before it calls a Teams trial safe to remove. A license stays when it is held, is not in RemovedSkus and no
+        earlier card that books a saving claims it (090 and 091 stamp the license they take). State:
+        - Kept:    a license that stays carries Teams, and both switched-off-plan maps were read and show its Teams plan on.
+        - Unknown: no license is shown to keep Teams, but one might: the maps were not read, or a paid license that stays has no
+                   plan list in the catalogue (Teams Essentials), or a list that contradicts its edition (the E5 developer suite).
+        - None:    no paid license that stays carries Teams with its plan on.
+        Never read Unknown as None: a card may not say that the account has no other license with Teams.
+        The trial is never its own replacement, because the caller names it in RemovedSkus. Another free license neither keeps Teams
+        nor makes the answer Unknown. A Teams Rooms license is a device license: it counts on a room or equipment account only.
+        The other members are part numbers for the card's wording: PlanOff (Teams plan switched off), Claimed (carries Teams, taken by an
+        earlier card), Unread (carries Teams, plan state not read), Undescribed (no usable plan list), RoomDevice.
+    #>
+    param(
+        [Parameter(Mandatory)] $Ctx,
+        [Parameter(Mandatory)][hashtable]$Tenant,
+        [AllowNull()] $PriorResults,
+        [AllowEmptyCollection()][AllowNull()][string[]]$RemovedSkus = @()
+    )
+    $clean = { param($Names) @($Names | ForEach-Object { ("$_" -replace '[\u200B\uFEFF]', '').Trim() } | Where-Object { $_ } | Select-Object -Unique) }
+    $removed = & $clean $RemovedSkus
+    # Assigned before use: the helper returns the set behind a unary comma.
+    $claimedRaw = Get-PriorClaimedSkus -PriorResults $(if ($null -eq $PriorResults) { @{} } else { $PriorResults })
+    $claimed = & $clean $claimedRaw
+    $skuData = Get-LoaDlpValue -Source $Tenant -Name 'SkuData'
+    $rows = Get-LoaDlpValue -Source $skuData -Name 'SuiteIncludes'
+    $mapsRead = (Get-LoaDlpValue -Source $Tenant -Name 'UserDisabledPlansMap') -is [System.Collections.IDictionary] -and
+                (Get-LoaDlpValue -Source $Tenant -Name 'UserLicenseOffTokensMap') -is [System.Collections.IDictionary]
+    $off = if ($mapsRead) { Get-LoaUserLicenseOffEntry -Ctx $Ctx -Tenant $Tenant } else { $null }
+    $room = [bool]$Ctx.IsRoomOrEquipment
+
+    $found = @{ Kept = @(); PlanOff = @(); Claimed = @(); Unread = @(); Undescribed = @(); RoomDevice = @() }
+    foreach ($sku in @(& $clean $Ctx.SkuList | Where-Object { $_ -notin $removed })) {
+        $carries = Test-LoaLicenseSupplies -Sku $sku -Token 'TEAMS1' -SkuData $skuData -RoomDevice:$room
+        if ($sku -in $claimed) { if ($carries) { $found.Claimed += $sku } }
+        elseif ($carries) {
+            if (-not $mapsRead) { $found.Unread += $sku }
+            elseif ($off -and $off.Contains($sku) -and @($off[$sku]) -contains 'TEAMS1') { $found.PlanOff += $sku }
+            else { $found.Kept += $sku }
+        }
+        elseif (Test-SkuIsTeamsRoomsLicense -Sku $sku) { $found.RoomDevice += $sku }
+        elseif ((Test-SkuRecognisedFree -Sku $sku -SkuData $skuData) -or (Test-SkuIsNoTeams -Sku $sku -SkuData $skuData)) { continue }
+        elseif (-not ($rows -and $rows.ContainsKey($sku)) -or
+            (Test-LoaLicenseSupplies -Sku (Resolve-SkuCanonicalBase -Sku $sku -SkuData $skuData) -Token 'TEAMS1' -SkuData $skuData)) { $found.Undescribed += $sku }
+    }
+    $found['State'] = if ($found.Kept.Count -gt 0) { 'Kept' } elseif ($found.Unread.Count -gt 0 -or $found.Undescribed.Count -gt 0) { 'Unknown' } else { 'None' }
+    return $found
+}
+
 function Get-AppsForBusinessScaNote {
     <#
     .SYNOPSIS
@@ -14696,6 +14749,7 @@ Export-ModuleMember -Function @(
     'Test-SkuListHasTeamsBase',
     'Get-TeamsDependentAddonNote',
     'Get-TeamsContinuityForSwap',
+    'Get-LoaRetainedTeamsState',
     'Get-AppsForBusinessScaNote',
     'Test-HasHumanTeamsSignal',
     'Test-HasHumanPbiSignal',
