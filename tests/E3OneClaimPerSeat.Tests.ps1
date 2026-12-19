@@ -288,12 +288,19 @@ Describe 'E6 -- the row, the exported row and the remediation plan agree on one 
     }
 }
 
-Describe '271 -- the never-activated card names no Office 365 E1 beside a booked consolidation of the same license' {
+Describe '271 -- beside a booked consolidation of the license it matched, the never-activated card names no smaller plan' {
     BeforeAll {
         # Teams on the desktop keeps 080 away (its EUR 0 card would withdraw 271); no Teams Phone, so the telephone question does not answer first.
         $script:ocNaSpec = @{ Skus = @('ENTERPRISEPACK', 'POWER_BI_PRO', 'THREAT_INTELLIGENCE', 'MCOMEETADV'); TeamsDesktop = $true }
+        $script:ocNaOwn = 'A consolidation of this suite and its add-ons into one E5 license is assessed separately'
+        function script:Get-OcNa {
+            param($Seat, [object[]]$Prior)
+            $na = @(Invoke-OcScenario -File '271-NeverActivated.ps1' -Seat $Seat -Prior $Prior | Where-Object Tag -eq 'NEVER_ACTIVATED')
+            $na.Count | Should -Be 1
+            return $na[0]
+        }
     }
-    It 'full chain: the consolidation books EUR 33.60 alone and 271 points to the assessed target' {
+    It 'full chain: the consolidation books EUR 33.60 alone; 271 says so, names no plan and stays out of the packages' {
         $run = Get-OcRun -Key 'na' -Spec $script:ocNaSpec
         @(Get-OcCards $run 'SUITE_INVERSION')[0].Savings | Should -Be (33.6d)
         @(Get-OcCards $run 'E3_TO_E1').Count | Should -Be 0
@@ -301,16 +308,38 @@ Describe '271 -- the never-activated card names no Office 365 E1 beside a booked
         $na = @(Get-OcCards $run 'NEVER_ACTIVATED')
         $na.Count | Should -Be 1
         $na[0].Savings | Should -Be 0
-        $na[0].Text | Should -BeLike "*A specific right-size target for this user is assessed separately on this user's card*"
+        $na[0].Text | Should -BeLike "*$script:ocNaOwn on this user's card, so no smaller plan is named here. The no-activation evidence above is a separate observation -- consider it when reviewing that consolidation.*"
+        $na[0].Text | Should -Not -Match 'supports that assessment'
         $na[0].Text | Should -Not -Match 'Right-size candidates'
-        $na[0].Text | Should -Not -Match 'Office 365 E1'
+        $na[0].Text | Should -Not -Match 'Office 365 E1|Business Basic'
+        $na[0].Metadata['RemediationIneligible'] | Should -BeTrue
     }
-    It 'a consolidation that books nothing keeps the candidate list (control)' {
+    It 'no claim on the matched license keeps the candidate list: <Name> (control)' -ForEach @(
+        @{ Name = 'a consolidation that books nothing'; Priors = @(@{ Tag = 'SUITE_INVERSION'; Savings = 0; Flagged = @('ENTERPRISEPACK') }) }
+        @{ Name = 'E5_CONSOLIDATION'; Priors = @(@{ Tag = 'E5_CONSOLIDATION'; Savings = 0; Flagged = @() }) }
+        @{ Name = 'a booked consolidation naming only an add-on'; Priors = @(@{ Tag = 'SUITE_INVERSION'; Savings = 33.6; Flagged = @('POWER_BI_PRO') }) }
+        @{ Name = 'a booked consolidation of another suite'; Priors = @(@{ Tag = 'SUITE_INVERSION'; Savings = 33.6; Flagged = @('SPE_E3', 'POWER_BI_PRO') }) }
+        @{ Name = 'booked on one card, named on another at EUR 0'; Priors = @(@{ Tag = 'SUITE_INVERSION'; Savings = 33.6; Flagged = @('POWER_BI_PRO') }, @{ Tag = 'SUITE_INVERSION'; Savings = 0; Flagged = @('ENTERPRISEPACK') }) }
+    ) {
         $seat = (Get-OcRun -Key 'na' -Spec $script:ocNaSpec).Seat
-        foreach ($prior in @((New-OcPrior -Tag 'SUITE_INVERSION' -Savings 0 -Flagged @('ENTERPRISEPACK')), (New-OcPrior -Tag 'E5_CONSOLIDATION' -Savings 0))) {
-            $na = @(Invoke-OcScenario -File '271-NeverActivated.ps1' -Seat $seat -Prior @($prior) | Where-Object Tag -eq 'NEVER_ACTIVATED')
-            $na.Count | Should -Be 1
-            $na[0].Text | Should -Match 'Right-size candidates, if desktop apps are not needed: Office 365 E1'
-        }
+        $prior = @($Priors | ForEach-Object { New-OcPrior -Tag $_.Tag -Savings $_.Savings -Flagged $_.Flagged })
+        $na = Get-OcNa -Seat $seat -Prior $prior
+        $na.Text | Should -Match 'Right-size candidates, if desktop apps are not needed: Office 365 E1'
+        $na.Text | Should -Not -BeLike "*$script:ocNaOwn*"
+        $na.Metadata.ContainsKey('RemediationIneligible') | Should -BeFalse
+    }
+    It 'a Business Basic already held: no removal of the same license is put beside the consolidation' {
+        $seat = (Get-OcRun -Key 'naBasic' -Spec @{ Skus = @('ENTERPRISEPACK', 'POWER_BI_PRO', 'THREAT_INTELLIGENCE', 'MCOMEETADV', 'O365_BUSINESS_ESSENTIALS'); TeamsDesktop = $true }).Seat
+        # Control, no earlier card: the candidate list ends with the removal of the desktop-bearing seat.
+        (Get-OcNa -Seat $seat -Prior @()).Text | Should -Match 'removing this desktop-bearing seat'
+        $beside = Get-OcNa -Seat $seat -Prior @(New-OcPrior -Tag 'SUITE_INVERSION' -Savings 33.6 -Flagged @('POWER_BI_PRO', 'THREAT_INTELLIGENCE', 'MCOMEETADV', 'ENTERPRISEPACK'))
+        $beside.Text | Should -BeLike "*$script:ocNaOwn*"
+        $beside.Text | Should -Not -Match 'removing this desktop-bearing seat|would free|Right-size candidates'
+    }
+    It 'another card that booked a smaller plan keeps its own closing, and the card stays eligible' {
+        $seat = (Get-OcRun -Key 'na' -Spec $script:ocNaSpec).Seat
+        $na = Get-OcNa -Seat $seat -Prior @((New-OcPrior -Tag 'SUITE_INVERSION' -Savings 33.6 -Flagged @('ENTERPRISEPACK')), (New-OcPrior -Tag 'EXO_ONLY_DOWNGRADE' -Savings 100 -Flagged @('ENTERPRISEPACK')))
+        $na.Text | Should -BeLike "*A specific right-size target for this user is assessed separately on this user's card*"
+        $na.Metadata.ContainsKey('RemediationIneligible') | Should -BeFalse
     }
 }
