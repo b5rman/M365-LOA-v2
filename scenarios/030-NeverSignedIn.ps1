@@ -589,15 +589,13 @@
 
         # A2 (PR-B): same reason as the verdict branch above -- Tier 1, full annual cost, and
         # the band suppressed it today. See $onboardingBand030's own comment at the top.
-        # BF-PSTN: -not $hasLivePstn030 is LOAD-BEARING here too, and this is the likeliest
-        # real-world hit of the three: the pattern regex matches room_ and conf_ (as well as
-        # fax@, printer@, scanner@), which is exactly how a conference-room or reception
-        # phone account is named. Such an account placing real calls was being booked at
-        # full AnnualCost, Tier 1, on the strength of its UPN spelling.
         # A name does not explain measured activity away: this arm books only an account that shows
         # none, like 040's pattern arm. $hasWorkloadSignal030 holds positives alone (mail, calendar,
-        # Teams, files, apps, Power BI), so a blank cell or a missing report withholds nothing.
-        $nameArm030 = $isServiceAccountByPattern -and $ctx.NiSignatureVerdict -ne 'UserDevice' -and -not $onboardingBand030 -and -not $hasLivePstn030
+        # Teams, files, apps, Power BI, recorded calls), so a blank cell or a missing report withholds
+        # nothing. BF-PSTN: recorded calls are the likeliest real-world hit, because the pattern matches
+        # room_ and conf_ (as well as fax@, printer@, scanner@), which is how a conference-room or
+        # reception phone account is named.
+        $nameArm030 = $isServiceAccountByPattern -and $ctx.NiSignatureVerdict -ne 'UserDevice' -and -not $onboardingBand030
         # Where activity withholds the arm, no package acts on the review card, and a profiled
         # automation reading still keeps the conversion exits closed (owner ruling 2026-07-18).
         $nameArmHeld030 = $nameArm030 -and $hasWorkloadSignal030
@@ -1021,8 +1019,8 @@
             # STALE_SIGNIN card carries the same note for the Power BI signal.
             $automationOverrideNote = Get-AutomationOverrideNote -Ctx $ctx -Tenant $tenant -HasHumanTeamsSignal $hasHumanTeamsSignal -HasHumanPbiSignal $hasHumanPbiSignal
             # A held automation reading gets no conversion offer above. The card quotes the reading as the sign-in log gave it and claims
-            # nothing about a conversion. Not beside Teams client use, which the reading cannot explain.
-            if ($heldAutomation030 -and -not $hasTeamsClientUse030 -and $automationOverrideNote -eq '') {
+            # nothing about a conversion. Not beside Teams client use or recorded calls, which the reading cannot explain.
+            if ($heldAutomation030 -and -not $hasTeamsClientUse030 -and -not $hasLivePstn030 -and $automationOverrideNote -eq '') {
                 $automationOverrideNote = $ctx.NiEvidence
             }
             $rec = [Recommendation]::new()

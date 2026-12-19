@@ -575,6 +575,10 @@ Describe 'Finding 28 card 030: the account with no sign-in on record and a calen
     ) {
         $seat = New-CalSeat -Skus 'ENTERPRISEPACK' -Arm never -Upn 'svc_scan@contoso.com'
         & $Set $seat.Ctx
+        # As Build-UserContext sums it: a read, an organized meeting and a Power BI view are not in it.
+        $c = $seat.Ctx
+        $c.HasAnyActivity = ($c.EmailTotal -gt 0 -or $c.TeamsTotal -gt 0 -or $c.ODTotal -gt 0 -or $c.SPTotal -gt 0 -or $c.UsesDesktop -or $c.UsesWeb -or $c.UsesMobile -or
+            $c.TeamsUsesDesktop -or $c.TeamsUsesWeb -or $c.TeamsUsesMobile)
         $run = Invoke-CalSet $seat
         (Get-CalTags $run) | Should -Not -Contain 'AUTOMATION_ACCOUNT'
         $card = Get-CalCard $run 'NEVER_SIGNED_IN'
@@ -595,6 +599,36 @@ Describe 'Finding 28 card 030: the account with no sign-in on record and a calen
         $seat.Ctx.EmailSend = 20; $seat.Ctx.EmailTotal = 20; $seat.Ctx.HasAnyActivity = $true
         $run = Invoke-CalSet $seat
         (Get-CalTags $run) | Should -Not -Contain 'AUTOMATION_ACCOUNT'
+        Assert-CalMoney (Get-CalRowMoney $run) 0 'the row'
+    }
+    It 'the summary text gives a synchronization account with sent mail no advice meant for a person: <Role>' -ForEach @(
+        @{ Role = 'Directory Synchronization Accounts'; Person = $false }
+        @{ Role = 'Global Administrator';               Person = $true }
+    ) {
+        Import-Module "$PSScriptRoot\..\modules\AssessmentText.psm1" -Force -DisableNameChecking
+        $seat = New-CalSeat -Skus 'ENTERPRISEPACK' -Arm never -Mail @{ Send = 20; Receive = 0; Read = 0; Created = 0; Interacted = 0 }
+        $seat.Ctx.IsAdmin = $true; $seat.Ctx.AdminRoles = $Role; $seat.Ctx.AdminRolesDisplay = $Role
+        $run = Invoke-CalSet $seat
+        (Get-CalTags $run) | Should -Contain 'ADMIN_REVIEW'
+        $shown = New-LoaAssessmentPresentation -Context $seat.Ctx -Recommendations $run.Recs -Row $run.Row -Evidence @{}
+        $shown.Status | Should -Not -Be 'Legacy' -Because 'the fallback renders no details'
+        $shown.Details.Contains('separate non-admin account') | Should -Be $Person
+        $shown.Details.Contains('Verify which services depend on this administrator account.') | Should -Be (-not $Person)
+    }
+    It 'a service-named room with recorded calls is reviewed and stays out of every package, reading <Verdict>' -ForEach @(@{ Verdict = '' }, @{ Verdict = 'Automation' }) {
+        $seat = New-CalSeat -Skus 'ENTERPRISEPACK' -Arm never -Upn 'conf_lobby@contoso.com' -Verdict $Verdict
+        if ($Verdict) { $seat.Ctx.NiEvidence = ' This pattern is consistent with unattended automation.' }
+        $seat.Tenant.AvailableData += 'PstnData'; $seat.Tenant.PstnDataComplete = $true; $seat.Tenant.PstnWindowDays = 90
+        $seat.Tenant.PstnDirectRoutingLoaded = $true; $seat.Tenant.PstnDirectRoutingComplete = $true
+        $seat.Tenant.PstnCallProfile = @{ 'conf_lobby@contoso.com' = @{ Domestic = 12; International = 0; Unknown = 0; Conference = 0; DirectRouting = 0; Total = 12 } }
+        $run = Invoke-CalSet $seat
+        (Get-CalTags $run) | Should -Not -Contain 'AUTOMATION_ACCOUNT'
+        $card = Get-CalCard $run 'NEVER_SIGNED_IN'
+        $card.Count | Should -Be 1
+        $card[0].Text | Should -Match '12 calls recorded'
+        $card[0].Text | Should -Not -Match 'unattended automation' -Because 'the reading does not explain the calls'
+        $card[0].Metadata['RemediationIneligible'] | Should -BeTrue
+        (Get-CalPackages $run).Keys | Should -Not -Contain 'Reclaim never-used licenses'
         Assert-CalMoney (Get-CalRowMoney $run) 0 'the row'
     }
     It 'a received-only service-pattern mailbox takes the shared-mailbox conversion at the same figure' {

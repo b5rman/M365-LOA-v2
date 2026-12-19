@@ -38,7 +38,7 @@
 # for two shape names (gNoMbxOd5g / gNoMbxCaOd5g, which the prototype called *BigOd* while
 # setting 5 GB), and has been extended since. CURRENT TOTAL: 647,520 seats
 # (570 shapes x 284 stacks x 2 families x 2 PstnData states) -- the service-name arm of 030 (one trait with a service account's sign-in name and six shapes on the
-# never signed in seat: measured zeros, a blank send cell, sent mail, one read, a Teams web client and a mailbox that receives 150 messages; no stack; 640,704 seats before it) -- audit finding 17, Azure Virtual Desktop rights before F3 to F1 (four stacks: Microsoft 365 F3 and its no-Teams
+# never signed in seat: measured zeros, a blank send cell, one message sent, one read beside seven received, a Teams web client and a mailbox that receives 150 messages; no stack; 640,704 seats before it) -- audit finding 17, Azure Virtual Desktop rights before F3 to F1 (four stacks: Microsoft 365 F3 and its no-Teams
 # edition beside a Windows license that keeps them, Microsoft 365 F3 beside the Windows license card 215 can take, and Microsoft 365 F3 beside a Microsoft 365 E3 that card 255 may take; no shape; 631,680 seats before it)
 # -- audit finding 10, IMAP access on Frontline moves (one trait that dates IMAP use beside Outlook on the
 # web, two shapes -- that use on the web-only measured mailbox, and the same with a standalone Exchange Online Plan 2 switched off -- and three stacks: Office 365 E1 and Microsoft 365 E3
@@ -2126,7 +2126,7 @@
         # The service-name arm of 030: it books the never signed in seat on measured zeros and on a blank cell, and stands down on each measured activity.
         nonGuestNeverSvcZero               = @('never', 'calZero', 'svcName')
         nonGuestNeverSvcBlank              = @('never', 'fwdBlankSend', 'svcName')
-        nonGuestNeverSvcSent               = @('never', 'fwdAppSends', 'svcName')
+        nonGuestNeverSvcSent               = @('never', 'fwdOneSend', 'svcName')
         nonGuestNeverSvcRead               = @('never', 'fwdOneRead', 'svcName')
         nonGuestNeverSvcTeamsWeb           = @('never', 'fwdTeamsWeb', 'svcName')
         nonGuestNeverSvcReceives           = @('never', 'calConvZero', 'svcName')
