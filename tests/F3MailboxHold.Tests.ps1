@@ -22,14 +22,16 @@ BeforeAll {
 
     # An idle F3 member whose mailbox is measured and unused: zero mail, 1 MB stored, nothing forwarded, no archive.
     # Teams use keeps 050's no-activity removal off the account.
+    # A Windows VDA license (no list price) keeps the Azure Virtual Desktop rights, so card 265's other guards stay the subject here (finding 17).
     function script:New-F3Ctx([string[]]$Skus = @('SPE_F1'), [hashtable]$Off = @{}) {
+        if ($Skus -contains 'SPE_F1' -or $Skus -contains 'Microsoft_365_F3_EEA_(no_Teams)') { $Skus = @($Skus) + 'E3_VDA_only' }
         $c = [UserContext]::new()
         $c.UPN = $script:upn; $c.IsLicensed = $true; $c.IsAccountEnabled = $true
         $c.CaPolicies = ''; $c.RiskPolicies = ''; $c.MdoPolicyCoverage = ''
         $c.MailboxType = 'UserMailbox'; $c.MailboxLocation = 'Cloud'; $c.ForwardingTarget = ''
         $c.HasArchiveMailbox = $false; $c.AutoExpandingArchive = $false; $c.HasCrossPremisesArchive = $false; $c.ArchiveStatus = 'None'
         $c.SignInDataLoaded = $true; $c.LastSignIn = '2025-03-01'; $c.DaysSinceSignIn = 10
-        $c.SkuList = $Skus
+        $c.SkuList = $Skus; $c.AssignedSkus = $Skus -join '; '
         $c.EffectiveSkuSet = Get-LoaEffectiveSkuSet -SkuList $Skus -SuiteIncludes $script:sku.SuiteIncludes -LicenseOffTokens $Off
         [decimal]$monthly = 0; foreach ($s in $Skus) { $monthly += (ConvertTo-StableDecimal (Get-SkuMonthlyPrice $s)) }
         $c.MonthlyCost = $monthly; $c.AnnualCost = [math]::Round($monthly * 12, 2)
@@ -240,7 +242,7 @@ Describe 'Card 265 holds the downgrade of a mailbox that may still be needed' {
     }
 
     It 'names the Cloud PC beside the hold, and keeps the manual check on the Cloud PC card' {
-        $c = script:New-F3Ctx; $c.HasCpcEnterprise = $true
+        $c = script:New-F3Ctx; $c.SkuList = @('SPE_F1'); $c.HasCpcEnterprise = $true
         $plain = script:Invoke-265 $c
         $plain.Text | Should -Match 'would break the Cloud PC assignment'
         $plain.Text | Should -BeLikeExactly "*$($script:manual)*"
@@ -289,7 +291,7 @@ Describe 'Card 265 keeps the mailbox on a standalone Exchange Online plan' {
     }
 
     It 'names the kept plan on the Cloud PC card too, and leaves the manual check off it' {
-        $c = script:New-F3Ctx @('SPE_F1', 'EXCHANGESTANDARD'); $c.HasCpcEnterprise = $true; $c.ForwardingTarget = 'colleague@test.invalid'
+        $c = script:New-F3Ctx @('SPE_F1', 'EXCHANGESTANDARD'); $c.SkuList = @('SPE_F1', 'EXCHANGESTANDARD'); $c.HasCpcEnterprise = $true; $c.ForwardingTarget = 'colleague@test.invalid'
         $rec = script:Invoke-265 $c
         $rec.Text | Should -Match 'would break the Cloud PC assignment'
         @($rec.Metadata['ReliedUponSkus']) | Should -Be @('EXCHANGESTANDARD')
@@ -430,11 +432,11 @@ Describe 'Card 265 keeps the mailbox on a standalone Exchange Online plan' {
 
     It 'says the archive stays on the Plan 2 on the Cloud PC card and on a booked guest card whose Plan 2 carries the right' {
         $c = script:New-F3Ctx @('SPE_F1', 'EXCHANGEENTERPRISE'); $c.HasArchiveMailbox = $true; $c.ArchiveStatus = 'Active'; $c.AutoExpandingArchive = $true
-        $c.HasCpcEnterprise = $true
+        $c.SkuList = @($c.SkuList | Where-Object { $_ -ne 'E3_VDA_only' }); $c.HasCpcEnterprise = $true
         $cpc = script:Invoke-265 $c
         $cpc.Text | Should -Match 'would break the Cloud PC assignment'
         $cpc.Text | Should -BeLikeExactly '*Email stays on *(Plan 2): keep that license. The archive is auto-expanding, so its size was not read, and it stays on *(Plan 2).'
-        $c.HasCpcEnterprise = $false
+        $c.SkuList = @($c.SkuList) + 'E3_VDA_only'; $c.HasCpcEnterprise = $false
         $guest = [Recommendation]::new(); $guest.Tag = 'GUEST_REVIEW'; $guest.Savings = 0
         $guest.Metadata['ExchangeDlpBlockedSkus'] = [string[]]@('SPE_F1')
         $rec = script:Invoke-265 -Ctx $c -Prior @{ GUEST_REVIEW = @($guest) }

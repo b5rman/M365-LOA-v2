@@ -127,6 +127,8 @@ BeforeAll {
             AvailableData        = @('SignInData', 'ActivityData', 'ActivationsData', 'CopilotData', 'M365AppUsageData', 'EmailAppUsageData', 'TeamsDeviceData')
             ReportPeriod         = 'D90'
             InactiveSignInDays   = 30
+            # The orchestrator sets both switched-off-plan maps on every run; an empty one means no account has a plan switched off.
+            UserLicenseOffTokensMap = @{}
             MdoCoverageChecked   = $true
             # PR #233: 190/278 now BLOCK on an unmeasured provisioned-seat figure (unknown
             # must not be what lets a saving through). The orchestrator sets this key
@@ -35869,7 +35871,8 @@ Describe 'BF-028 / BF-024 -- alias-resolved triggers and variant-aware targets' 
             function script:New-F3Ctx {
                 param([string]$Sku)
                 $c = New-BaseUserContext
-                $c.SkuList = @($Sku)
+                # A Windows VDA license keeps the Azure Virtual Desktop rights (finding 17), so this test stays about its own guard.
+                $c.SkuList = @($Sku, 'E3_VDA_only')
                 $c.EmailTotal = 0; $c.ODTotal = 0; $c.SPTotal = 0
                 $c.TeamsTotal = 10; $c.TeamsChatMsg = 10
                 $c.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $c.UPN }
@@ -38433,7 +38436,8 @@ Describe 'BF-020 -- E3 and F3 downgrades never quote a saving that breaks a Clou
         function script:New-B20F3Ctx {
             param([string]$Sku, [bool]$Cpc)
             $c = New-BaseUserContext
-            $c.SkuList = @($Sku)
+            # A Windows VDA license keeps the Azure Virtual Desktop rights (finding 17), so this test stays about its own guard.
+            $c.SkuList = @(if ($Cpc) { $Sku } else { $Sku, 'E3_VDA_only' })
             $c.EmailTotal = 0; $c.EmailRead = 0; $c.ODTotal = 0; $c.SPTotal = 0
             $c.TeamsTotal = 10; $c.TeamsChatMsg = 10
             $c.HasCpcEnterprise = $Cpc
@@ -43228,7 +43232,9 @@ Describe 'Batch C1 -- BF-092: 255 and 265 name the target they actually priced' 
 
     Context '265 -- the main rec follows the resolved F1 target SKU' {
         It 'A no-Teams F3 holder is offered Microsoft 365 F1 EEA (no Teams) by name' {
-            $res = Invoke-Scenarios -Scenarios @($script:c1s265) -Context (New-C1F3Ctx 'Microsoft_365_F3_EEA_(no_Teams)') -TenantContext $script:c1Tenant265
+            # A Windows VDA license keeps the Azure Virtual Desktop rights (finding 17), so this test stays about its own guard.
+            $c = New-C1F3Ctx 'Microsoft_365_F3_EEA_(no_Teams)'; $c.SkuList = @($c.SkuList) + 'E3_VDA_only'
+            $res = Invoke-Scenarios -Scenarios @($script:c1s265) -Context $c -TenantContext $script:c1Tenant265
             $rec = @($res | Where-Object { $_.Tag -eq 'F3_TO_F1' })[0]
             $rec | Should -Not -BeNullOrEmpty
             $rec.Text | Should -Match 'Microsoft 365 F1 EEA \(no Teams\) provides calendar-only Exchange access'
@@ -53669,7 +53675,7 @@ Describe 'BF-163 -- a Frontline / Shared Use Cloud PC blocks the same swaps an E
         }
 
         It 'REGRESSION pair: the identical fixture without the Frontline SKU still books the full delta' {
-            $rec = @(@(Invoke-Scenarios -Scenarios @($script:b163s265) -Context (New-B163F3Ctx @('SPE_F1')) -TenantContext $script:b163Tenant265) |
+            $rec = @(@(Invoke-Scenarios -Scenarios @($script:b163s265) -Context (New-B163F3Ctx @('SPE_F1', 'E3_VDA_only')) -TenantContext $script:b163Tenant265) |
                 Where-Object { $_.Tag -eq 'F3_TO_F1' })[0]
             $rec.Savings | Should -BeGreaterThan 0
             $rec.Text | Should -Not -Match 'Cloud PC'
@@ -64093,7 +64099,8 @@ Describe 'Signal-sweep Batch 2 -- money-safety same-figure guards (SIG-03/04/10/
     Context 'SIG-11 -- 265-F3ToF1Downgrade: the mailbox-removal target discloses hold/archive/content' {
         BeforeEach {
             $script:sb2f3 = New-BaseUserContext
-            $script:sb2f3.SkuList = @('SPE_F1')
+            # A Windows VDA license keeps the Azure Virtual Desktop rights (finding 17), so this test stays about its own guard.
+            $script:sb2f3.SkuList = @('SPE_F1', 'E3_VDA_only')
             $script:sb2f3.EmailTotal = 0; $script:sb2f3.EmailRead = 0; $script:sb2f3.ODTotal = 0
             Set-IdleMailboxFacts $script:sb2f3
         }
@@ -74662,7 +74669,7 @@ Describe 'Same-seat sweep 2026-09-03 -- 125-GuestReview owns the licensed guest,
         @{ Name = '210 redundant archive add-on';    Def = 'ARCHIVE_WASTE';        Rec = 'REDUNDANT_ARCHIVE';    Skus = @('SPE_E3', 'EXCHANGEARCHIVE_ADDON'); Biz = $false; Active = $false }
         @{ Name = '255 E3 to E1';                    Def = 'E3_TO_E1';             Rec = 'E3_TO_E1';             Skus = @('SPE_E3'); Biz = $false; Active = $false }
         @{ Name = '260 Business Premium downgrade';  Def = 'BIZ_PREMIUM_WASTE';    Rec = 'BIZ_PREMIUM_WASTE';    Skus = @('SPB'); Biz = $false; Active = $false }
-        @{ Name = '265 F3 to F1';                    Def = 'F3_TO_F1';             Rec = 'F3_TO_F1';             Skus = @('SPE_F1'); Biz = $false; Active = $false }
+        @{ Name = '265 F3 to F1';                    Def = 'F3_TO_F1';             Rec = 'F3_TO_F1';             Skus = @('SPE_F1', 'WIN10_VDA_E3'); Biz = $false; Active = $false }
         @{ Name = '180 E5 voice swap';               Def = 'E5_VOICE';             Rec = 'E5_VOICE';             Skus = @('SPE_E5'); Biz = $false; Active = $false }
         @{ Name = '250 audio-conferencing swap';     Def = 'AUDIO_CONF_SHELFWARE'; Rec = 'AUDIO_CONF_SHELFWARE'; Skus = @('SPE_E5'); Biz = $false; Active = $false }
         @{ Name = '278 bundle opportunity';          Def = 'BUNDLE_OPPORTUNITY';   Rec = 'BUNDLE_OPPORTUNITY';   Skus = @('OFFICESUBSCRIPTION', 'EXCHANGESTANDARD'); Biz = $true; Active = $false }
@@ -76044,6 +76051,8 @@ Describe 'Same-seat sweep 2026-09-03 -- THE MATRIX GUARD: no removal claim co-fi
     It 'ZERO unexplained pairs across the reduced matrix' {
         $stacks = @(
             @('SPE_E3'), @('SPE_E5'), @('SPB'), @('STANDARDPACK'), @('ENTERPRISEPACK'), @('SPE_F1'),
+            # Finding 17: F3 books its move to F1 only beside a license that keeps the Azure Virtual Desktop rights.
+            @('SPE_F1', 'WIN10_VDA_E3'), @('SPE_F1', 'WIN10_PRO_ENT_SUB'),
             @('SPE_E3', 'AAD_PREMIUM_P2'), @('SPE_E3', 'VISIOCLIENT'), @('SPE_E3', 'EXCHANGESTANDARD'),
             @('SPE_E5', 'MDATP_XPLAT'), @('SPE_E3', 'MCOEV', 'MCOPSTN2'),
             @('ENTERPRISEPACK', 'EMS', 'WIN10_VDA_E3'), @('OFFICESUBSCRIPTION', 'EXCHANGESTANDARD'),
@@ -85348,6 +85357,7 @@ Describe 'Lane B B2 -- 260, 255 and 225 read the Intune app-protection evidence,
         It 'reads the flat switched-off set when the inventory has no per-licence map: a co-held EMS whose Intune plan is off for this account keeps nothing (the zero card)' {
             $seat = New-LbSeat260 -Skus @('SPB', 'EMS') -Evidence 'Covered'
             $seat.Tenant.UserDisabledPlansMap = @{ 'testuser@contoso.com' = [System.Collections.Generic.HashSet[string]]::new([string[]]@('INTUNE_A')) }
+            $seat.Tenant.Remove('UserLicenseOffTokensMap')
             $seat.Tenant.ContainsKey('UserLicenseOffTokensMap') | Should -BeFalse -Because 'non-vacuity: only the flat set is in play'
             $card = @(Get-Lb260Card $seat)
             $card.Count | Should -Be 1
@@ -85581,6 +85591,7 @@ Describe 'Lane B B2 -- 260, 255 and 225 read the Intune app-protection evidence,
         It 'reads the flat switched-off set when the inventory has no per-licence map: a co-held EMS whose Intune plan is off for this account keeps nothing (the net is booked)' {
             $seat = New-LbSeat255 -Skus @('SPE_E3', 'EMS') -Evidence 'Covered'
             $seat.Tenant.UserDisabledPlansMap = @{ 'testuser@contoso.com' = [System.Collections.Generic.HashSet[string]]::new([string[]]@('INTUNE_A')) }
+            $seat.Tenant.Remove('UserLicenseOffTokensMap')
             $seat.Tenant.ContainsKey('UserLicenseOffTokensMap') | Should -BeFalse -Because 'non-vacuity: only the flat set is in play'
             $card = @(Get-Lb255Card $seat)
             $card.Count | Should -Be 1
@@ -86739,6 +86750,7 @@ Describe 'Lane B round 2 -- 256 follows the app-protection rule, the add-on note
             $net = $pinned.Savings - 12 * (ConvertTo-StableDecimal (Get-SkuMonthlyPrice 'INTUNE_A'))
             $seat = New-R2Seat256 -Skus @('SPE_E3', 'EMS') -Mdo -Evidence 'Covered'
             $seat.Tenant.UserDisabledPlansMap = @{ 'testuser@contoso.com' = [System.Collections.Generic.HashSet[string]]::new([string[]]@('INTUNE_A')) }
+            $seat.Tenant.Remove('UserLicenseOffTokensMap')
             $seat.Tenant.ContainsKey('UserLicenseOffTokensMap') | Should -BeFalse -Because 'non-vacuity: only the flat set is in play'
             $card = @(Invoke-R2One 'EXO_ONLY_DOWNGRADE' $seat)
             $card.Count | Should -Be 1
