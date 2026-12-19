@@ -36,9 +36,11 @@
 #
 # The grid started as the PR #255 review sweep (laneE-adv7, 16,168 seats), ported verbatim except
 # for two shape names (gNoMbxOd5g / gNoMbxCaOd5g, which the prototype called *BigOd* while
-# setting 5 GB), and has been extended since. CURRENT TOTAL: 647,520 seats
-# (570 shapes x 284 stacks x 2 families x 2 PstnData states) -- the service-name arm of 030 (one trait with a service account's sign-in name and six shapes on the
-# never signed in seat: measured zeros, a blank send cell, one message sent and one read, each beside seven received, a Teams web client and a mailbox that receives 150 messages; no stack; 640,704 seats before it) -- audit finding 17, Azure Virtual Desktop rights before F3 to F1 (four stacks: Microsoft 365 F3 and its no-Teams
+# setting 5 GB), and has been extended since. CURRENT TOTAL: 652,080 seats
+# (570 shapes x 286 stacks x 2 families x 2 PstnData states) -- the service-name arm of 030 (one trait with a service account's sign-in name and six shapes on the
+# never signed in seat: measured zeros, a blank send cell, one message sent and one read, each beside seven received, a Teams web client and a mailbox that receives 150 messages; no stack; 645,216 seats before it)
+# -- audit finding 45 (two stacks, no shape and no trait: a Teams trial beside Microsoft 365 E3 with
+# and without Teams; 640,704 seats before it) -- audit finding 17, Azure Virtual Desktop rights before F3 to F1 (four stacks: Microsoft 365 F3 and its no-Teams
 # edition beside a Windows license that keeps them, Microsoft 365 F3 beside the Windows license card 215 can take, and Microsoft 365 F3 beside a Microsoft 365 E3 that card 255 may take; no shape; 631,680 seats before it)
 # -- audit finding 10, IMAP access on Frontline moves (one trait that dates IMAP use beside Outlook on the
 # web, two shapes -- that use on the web-only measured mailbox, and the same with a standalone Exchange Online Plan 2 switched off -- and three stacks: Office 365 E1 and Microsoft 365 E3
@@ -2790,7 +2792,10 @@
         @('SPE_E5', 'Operator_Connect_Mobile'),
         # The license of a call queue or auto attendant beside a suite, and a shared phone beside a mailbox plan.
         @('SPE_E3', 'PHONESYSTEM_VIRTUALUSER'),
-        @('MCOCAP', 'EXCHANGESTANDARD')
+        @('MCOCAP', 'EXCHANGESTANDARD'),
+        # Audit finding 45: a Teams trial where no paid license has Teams (165's transition review) and where the suite has it (165's cleanup).
+        @('Microsoft_365_E3_(no_Teams)', 'TEAMS_EXPLORATORY'),
+        @('SPE_E3', 'TEAMS_EXPLORATORY')
     )
 
     # -- the service plans each licence carries, for the _DisabledPlans traits (2026-10-01) --

@@ -545,6 +545,7 @@ function Get-LoaFindingText {
         }
         'LICENSE_ERROR' { Get-LoaAssignmentText $c.LicenseErrors $Evidence.Seats }
         'VIRAL_CLEANUP' { 'A trial or self-service license could cause a provisioning conflict with the paid suite. Confirm whether it is still needed and who assigned it.' }
+        'TEAMS_TRIAL_TRANSITION' { 'Verify or assign a license with Teams before considering removal of the Teams trial. Check which license provides OneDrive and SharePoint.' }
         { $_ -in 'DUPLICATE','DUPLICATE_REVIEW' } {
             $extra = if ($tag -eq 'DUPLICATE_REVIEW') { ' Some license coverage could not be verified.' }
             $product = if ($products) { $products } else { 'the separate license' }
@@ -802,7 +803,7 @@ function Get-LoaFindingText {
                        elseif (!$c.ForwardingIsExternal) { 'The forwarding destination is internal. A mail contact cannot replace this mailbox.' }
                        else { 'Forwarding alone does not establish that the mailbox is unused. Keep the mailbox until its use is clear.' }
                    }
-                   elseif ($tag -in 'WORKLOAD_DATA_RISK','FRONTLINE_BLOCKED','DISABLED_ACCOUNT_REVIEW') { $message }
+                   elseif ($tag -in 'WORKLOAD_DATA_RISK','TEAMS_TRIAL_TRANSITION','FRONTLINE_BLOCKED','DISABLED_ACCOUNT_REVIEW') { $message }
                    else { "Check the conditions in the $($rec.Category) finding before considering any change." }
         $rank = 0
     } elseif ($meta.GraceDeferred) {
