@@ -1788,7 +1788,11 @@ BeforeAll {
             if (($KnownPronounLed -notcontains $b) -and ($KnownIrregular -notcontains $b)) {
                 $b | Should -Not -Match '^(It|Its|They|Their|This|That|These|Those)\b' -Because "$Name : a pronoun subject must not become its own bullet: $b"
             }
-            @($b -split '\s+' | Where-Object { $_ }).Count | Should -BeLessOrEqual 40 -Because "$Name : rendered bullet over 40 words: $b"
+            # The one allowed exception to the 40-word budget (owner, 2026-12-19): the Defender-scoped conversion card of 030 and 040 states its two
+            # paths as ONE bullet, so that the card stays within seven (the dashboard shows the semicolon between the paths as a comma). 47 words on a priced card; 66 is the longest the sentence can get (Path A
+            # frees nothing AND the license has no price to quote), counted from the strings in the two scenario files.
+            $wordLimit = if ($b -clike 'Two paths worth considering: Path A: *, Path B: *') { 66 } else { 40 }
+            @($b -split '\s+' | Where-Object { $_ }).Count | Should -BeLessOrEqual $wordLimit -Because "$Name : rendered bullet over $wordLimit words: $b"
         }
     }
 
