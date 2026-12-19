@@ -412,8 +412,8 @@ Describe 'LOA report snapshots and archived evidence' {
     It 'publishes the set when Windows holds a report, the finished folder and the workspace for a moment' -Skip:(-not (Get-Module -ListAvailable ImportExcel)) {
         $dir=New-SampleArchive "$TestDrive/brief" $opts.Stamp
         $dest=Join-Path $TestDrive 'brief-out'
-        # Global: the mocks run inside the regeneration script and inside the module, where this file's variables are out of reach.
-        $global:LoaHoldTest=@{Holds=[Collections.Generic.Queue[IO.FileStream]]::new();Held=[Collections.Generic.List[string]]::new()
+        # Global: the pause is mocked inside the module, where this file's variables are out of reach.
+        $global:LoaHoldTest=@{Holds=[Collections.Generic.Queue[IO.FileStream]]::new();Held=[Collections.Generic.List[string]]::new();Released=0
             HashFile=Get-Command Microsoft.PowerShell.Utility\Get-FileHash}
         Mock Get-FileHash {
             & $global:LoaHoldTest.HashFile -LiteralPath $LiteralPath
@@ -430,13 +430,16 @@ Describe 'LOA report snapshots and archived evidence' {
                 $global:LoaHoldTest.Held.Add($target)
             }
         }
-        # Each pause is where one hold ends.
-        Mock Start-Sleep { if ($global:LoaHoldTest.Holds.Count) { $global:LoaHoldTest.Holds.Dequeue().Dispose() } } -ModuleName ReportSnapshot
+        # Each pause ends one of these holds. With none left, Windows itself holds a file: then the pause is a real one.
+        Mock Start-Sleep {
+            if ($global:LoaHoldTest.Holds.Count) { $global:LoaHoldTest.Holds.Dequeue().Dispose(); $global:LoaHoldTest.Released++ }
+            else { [Threading.Thread]::Sleep($Milliseconds) }
+        } -ModuleName ReportSnapshot
         try {
             & "$root/Invoke-LOAReportRegeneration.ps1" -RunStamp $opts.Stamp -SourceFolder $dir -Destination $dest -Mode Reassess -OutputProfile Secure *> $null
         } finally { while ($global:LoaHoldTest.Holds.Count) { $global:LoaHoldTest.Holds.Dequeue().Dispose() } }
         $global:LoaHoldTest.Held.Count | Should -Be 3
-        Should -Invoke Start-Sleep -ModuleName ReportSnapshot -Times 3 -Exactly
+        $global:LoaHoldTest.Released | Should -Be 3
         @(Get-ChildItem -LiteralPath $dest -Force).Name | Should -Be 'Reassessed'
         @(Get-ChildItem -LiteralPath "$dest/Reassessed" -File).Count | Should -Be 3
     }
@@ -451,7 +454,7 @@ Describe 'LOA report snapshots and archived evidence' {
                 $global:LoaHoldTest.Hold=[IO.File]::Open("$LiteralPath",'Open','Read','Read')
             }
         }
-        Mock Start-Sleep {} -ModuleName ReportSnapshot
+        Mock Start-Sleep { [Threading.Thread]::Sleep($Milliseconds) } -ModuleName ReportSnapshot
         $attemptLimit=& (Get-Module ReportSnapshot) { $script:FileRetryAttempts }
         $failure=$null
         $warnings=@()
@@ -461,8 +464,8 @@ Describe 'LOA report snapshots and archived evidence' {
         $global:LoaHoldTest.Hold | Should -Not -BeNullOrEmpty
         $failure.Exception.Message | Should -BeLike '*"Move"*denied*'
         @($warnings | Where-Object { "$_" -like 'Could not delete the working folder*' }).Count | Should -Be 1
-        # Every attempt of the move, then every attempt of the cleanup.
-        Should -Invoke Start-Sleep -ModuleName ReportSnapshot -Times (2*($attemptLimit-1)) -Exactly
+        # Every attempt of the move, then every attempt of the cleanup; more when Windows itself held another file for a moment.
+        Should -Invoke Start-Sleep -ModuleName ReportSnapshot -Times (2*($attemptLimit-1))
         @(Get-ChildItem -LiteralPath $dest -Directory -Force).Name | Should -BeLike '.working-*'
     }
 
@@ -478,7 +481,6 @@ Describe 'LOA report snapshots and archived evidence' {
                 $global:LoaHoldTest.Hold=[IO.File]::Open($spare,'Open','Read','Read')
             }
         }
-        Mock Start-Sleep {} -ModuleName ReportSnapshot
         $failure=$null
         try {
             & "$root/Invoke-LOAReportRegeneration.ps1" -RunStamp $opts.Stamp -SourceFolder $dir -Destination $dest -Mode Reassess -OutputProfile Secure *> $null
@@ -513,7 +515,8 @@ Describe 'A file Windows holds for a moment during report regeneration' {
         Should -Invoke Start-Sleep -ModuleName ReportSnapshot -Times 2 -Exactly -ParameterFilter { $Milliseconds -eq $retryDelay }
     }
     It 'stops after the last attempt and reports its error' {
-        $script:attemptLimit | Should -BeGreaterThan 1
+        $script:attemptLimit | Should -Be 5
+        $script:retryDelay | Should -Be 100
         { Invoke-LoaFileRetry { $script:tries++; throw [IO.IOException]::new("simulated: attempt $($script:tries)") } } |
             Should -Throw "simulated: attempt $attemptLimit"
         $script:tries | Should -Be $attemptLimit
