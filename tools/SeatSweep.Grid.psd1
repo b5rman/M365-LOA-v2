@@ -36,8 +36,9 @@
 #
 # The grid started as the PR #255 review sweep (laneE-adv7, 16,168 seats), ported verbatim except
 # for two shape names (gNoMbxOd5g / gNoMbxCaOd5g, which the prototype called *BigOd* while
-# setting 5 GB), and has been extended since. CURRENT TOTAL: 622,696 seats
-# (562 shapes x 277 stacks x 2 families x 2 PstnData states) -- audit finding 34, the Power BI remedy (two traits, a view-only log in a Premium Per User workspace
+# setting 5 GB), and has been extended since. CURRENT TOTAL: 627,192 seats
+# (562 shapes x 279 stacks x 2 families x 2 PstnData states) -- audit finding 45 (two stacks, no shape and no trait: a Teams trial beside Microsoft 365 E3 with
+# and without Teams; 622,696 seats before it) -- audit finding 34, the Power BI remedy (two traits, a view-only log in a Premium Per User workspace
 # and its ordinary shared-capacity control, and four shapes: each on the active member, and again with the Microsoft 365 E5 Power BI Pro plan off; no stack;
 # 618,264 seats before it) -- audit finding 28, the conversion advice (three traits with the 150-received report row and six shapes: the never signed in and the dormant
 # mailbox beside a measured-zero calendar and a positive in each column; no stack; 611,616 seats before it) -- audit finding 28, the calendar (four traits with the raw email report row and its two meeting
@@ -2765,7 +2766,10 @@
         @('SPE_E5', 'Operator_Connect_Mobile'),
         # The license of a call queue or auto attendant beside a suite, and a shared phone beside a mailbox plan.
         @('SPE_E3', 'PHONESYSTEM_VIRTUALUSER'),
-        @('MCOCAP', 'EXCHANGESTANDARD')
+        @('MCOCAP', 'EXCHANGESTANDARD'),
+        # Audit finding 45: a Teams trial where no paid license has Teams (165's transition review) and where the suite has it (165's cleanup).
+        @('Microsoft_365_E3_(no_Teams)', 'TEAMS_EXPLORATORY'),
+        @('SPE_E3', 'TEAMS_EXPLORATORY')
     )
 
     # -- the service plans each licence carries, for the _DisabledPlans traits (2026-10-01) --

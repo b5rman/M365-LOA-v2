@@ -76,7 +76,7 @@ $script:templates = @{
     VIRAL_CLEANUP = @{
         Title = 'Review trial and self-service licenses'
         Lead = 'Compare each trial or self-service license with the paid suite.'
-        Action = 'Remove only redundant assignments to reduce provisioning conflicts.'
+        Action = 'Remove only the licenses named in each viral/exploratory assessment. Keep a Teams trial that a Teams Trial Transition review names.'
         Verify = 'Check provisioning and access through the suite.'
         Question = 'Which services would remain enabled?'
     }

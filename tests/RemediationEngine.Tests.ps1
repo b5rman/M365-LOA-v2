@@ -2082,7 +2082,8 @@ Describe 'Spec Lane B -- RemediationActions.json EX-07(a)/EX-14 text sweep' {
         # A fourth, same shape (audit finding 33): OVERLAPPING's Steps now scope the removal to the licence each assessment names, because a row
         # can hold one direct assignment that is proven removable beside one that is not. Its Action, Prerequisites and effort are untouched, so
         # only Steps is excused, and the companion non-vacuity It below pins the new wording whole.
-        $stackMateSteps = @('ONBOARDING_WATCH', 'EXO_KIOSK', 'OVERLAPPING')
+        # A fifth, same shape (audit finding 45): VIRAL_CLEANUP, because a row can hold a Power Apps trial that can go beside a Teams trial that may not.
+        $stackMateSteps = @('ONBOARDING_WATCH', 'EXO_KIOSK', 'OVERLAPPING', 'VIRAL_CLEANUP')
         # ADDITIONS ARE INVISIBLE TO THE LOOP BELOW, which walks MASTER's keys: a brand-new
         # entry in the live JSON is never visited, so it slips past a gate whose name promises
         # "every other Actions entry". Compare the key sets first.
@@ -2210,6 +2211,18 @@ Describe 'Spec Lane B -- RemediationActions.json EX-07(a)/EX-14 text sweep' {
         (@($overlap.Prerequisites) -join '|') | Should -Be (@($baseOverlap.Prerequisites) -join '|') -Because 'the exclusion is scoped to Steps ONLY; Prerequisites drift on this entry must still be caught'
         foreach ($field in @('Hygiene', 'Action', 'Phase', 'EffortBaseMin', 'EffortPerUserMin', 'RiskClass')) {
             [string]$overlap.$field | Should -BeExactly ([string]$baseOverlap.$field) -Because "OVERLAPPING $field is untouched by audit finding 33"
+        }
+    }
+
+    It 'GATE NON-VACUITY: the VIRAL_CLEANUP Steps exclusion is load-bearing, correctly scoped, and the new wording is pinned whole' {
+        $viral = $script:sweepRaw.Actions.VIRAL_CLEANUP
+        $baseViral = $script:sweepMasterRaw.Actions.VIRAL_CLEANUP
+        $viral | Should -Not -BeNullOrEmpty -Because 'the excluded entry must still exist'
+        $baseViral.Steps | Should -Be 'Remove viral SKUs that overlap the paid suite; prevents provisioning conflicts' -Because 'non-vacuity: the immutable baseline carries the wording this change replaces'
+        $viral.Steps | Should -BeExactly 'Remove each license the viral/exploratory assessment names, and no other; keep a Teams trial that a Teams Trial Transition review names; prevents provisioning conflicts'
+        (@($viral.Prerequisites) -join '|') | Should -Be (@($baseViral.Prerequisites) -join '|') -Because 'the exclusion is scoped to Steps ONLY; Prerequisites drift on this entry must still be caught'
+        foreach ($field in @('Hygiene', 'Action', 'Phase', 'EffortBaseMin', 'EffortPerUserMin', 'RiskClass')) {
+            [string]$viral.$field | Should -BeExactly ([string]$baseViral.$field) -Because "VIRAL_CLEANUP $field is untouched by audit finding 45"
         }
     }
 

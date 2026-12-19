@@ -6187,6 +6187,8 @@ Describe 'Scenario evaluation -- 165-ViralCleanup' {
     BeforeAll {
         $script:scenario165 = $script:allScenarios | Where-Object { $_.Tag -eq 'VIRAL_CLEANUP' }
         $script:tenant = New-TestTenantContext
+        # Audit finding 45: 165 reads both switched-off-plan maps, as the orchestrator always passes them.
+        $script:tenant.UserLicenseOffTokensMap = @{}
     }
 
     It 'Fires for viral SKU alongside paid suite' {
@@ -63025,6 +63027,8 @@ Describe 'Signal sweep batch 1 -- determinations replace answered asks' {
         $script:sw1s040 = $script:allScenarios | Where-Object { $_.Tag -eq 'DORMANT' }
         $script:sw1s271 = $script:allScenarios | Where-Object { $_.Tag -eq 'NEVER_ACTIVATED' }
         $script:sw1s165 = $script:allScenarios | Where-Object { $_.Tag -eq 'VIRAL_CLEANUP' }
+        $script:sw1Tenant165 = New-TestTenantContext
+        $script:sw1Tenant165.UserLicenseOffTokensMap = @{}   # audit finding 45: both switched-off-plan maps, as a real run has them
         $script:sw1s105 = $script:allScenarios | Where-Object { $_.Tag -eq 'TEAMS_PHONE' }
         $script:sw1s025 = $script:allScenarios | Where-Object { $_.Tag -eq 'NON_HUMAN_PREMIUM' }
         $script:sw1s085 = $script:allScenarios | Where-Object { $_.Tag -eq 'SUITE_INVERSION' }
@@ -63261,7 +63265,7 @@ Describe 'Signal sweep batch 1 -- determinations replace answered asks' {
             $ctx = New-BaseUserContext
             $ctx.SkuList = @('SPE_E3', 'TEAMS_EXPLORATORY')
             $ctx.LicenseErrors = 'TEAMS_EXPLORATORY: MutuallyExclusiveViolation'
-            $results = Invoke-Scenarios -Scenarios @($script:sw1s165) -Context $ctx -TenantContext (New-TestTenantContext)
+            $results = Invoke-Scenarios -Scenarios @($script:sw1s165) -Context $ctx -TenantContext $script:sw1Tenant165
             $r = $results | Select-Object -First 1
             $r | Should -Not -BeNullOrEmpty
             $r.Text | Should -Match 'Microsoft Teams Exploratory: MutuallyExclusiveViolation'
@@ -63272,7 +63276,7 @@ Describe 'Signal sweep batch 1 -- determinations replace answered asks' {
             $ctx = New-BaseUserContext
             $ctx.SkuList = @('SPE_E3', 'POWERAPPS_VIRAL')
             $ctx.LicenseErrors = 'POWER_BI_PRO: CountViolation'
-            $results = Invoke-Scenarios -Scenarios @($script:sw1s165) -Context $ctx -TenantContext (New-TestTenantContext)
+            $results = Invoke-Scenarios -Scenarios @($script:sw1s165) -Context $ctx -TenantContext $script:sw1Tenant165
             $r = $results | Select-Object -First 1
             $r.Text | Should -Match 'These can cause provisioning conflicts in Entra ID'
             $r.Text | Should -Not -Match 'being observed now'
@@ -63280,7 +63284,7 @@ Describe 'Signal sweep batch 1 -- determinations replace answered asks' {
         It 'No error: keeps the hypothesis and NEVER claims a measured clean read (empty LicenseErrors is ambiguous)' {
             $ctx = New-BaseUserContext
             $ctx.SkuList = @('SPE_E3', 'TEAMS_FREE')
-            $results = Invoke-Scenarios -Scenarios @($script:sw1s165) -Context $ctx -TenantContext (New-TestTenantContext)
+            $results = Invoke-Scenarios -Scenarios @($script:sw1s165) -Context $ctx -TenantContext $script:sw1Tenant165
             $r = $results | Select-Object -First 1
             $r.Text | Should -Match 'These can cause provisioning conflicts in Entra ID'
             $r.Text | Should -Not -Match 'no assignment error'
@@ -63289,7 +63293,7 @@ Describe 'Signal sweep batch 1 -- determinations replace answered asks' {
             $ctx = New-BaseUserContext
             $ctx.SkuList = @('SPE_E3', 'TEAMS_FREE')
             $ctx.LicenseAssignmentPath = 'Group'; $ctx.LicenseGroups = 'LIC-Grp-1'
-            $results = Invoke-Scenarios -Scenarios @($script:sw1s165) -Context $ctx -TenantContext (New-TestTenantContext)
+            $results = Invoke-Scenarios -Scenarios @($script:sw1s165) -Context $ctx -TenantContext $script:sw1Tenant165
             $r = $results | Select-Object -First 1
             $r.Text | Should -Match 'on the assigning group, not on this user'
             # PR #221 finding 3: the group arm must lead with the house advisory
@@ -63302,7 +63306,7 @@ Describe 'Signal sweep batch 1 -- determinations replace answered asks' {
             $ctx = New-BaseUserContext
             $ctx.SkuList = @('SPE_E3', 'TEAMS_FREE')
             $ctx.LicenseAssignmentPath = 'Direct'
-            $results = Invoke-Scenarios -Scenarios @($script:sw1s165) -Context $ctx -TenantContext (New-TestTenantContext)
+            $results = Invoke-Scenarios -Scenarios @($script:sw1s165) -Context $ctx -TenantContext $script:sw1Tenant165
             $r = $results | Select-Object -First 1
             $r.Text | Should -Match 'Removing the viral assignment\(s\) is worth considering\.$'
         }
