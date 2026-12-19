@@ -655,6 +655,11 @@ function Get-TargetLicenseBlockers {
     $hold = Test-TlFlag (Get-TlCell $UserRow 'Litigation Hold')
     $archive = (Test-TlFlag (Get-TlCell $UserRow 'Has Archive Mailbox')) -or
                ((Get-TlCell $UserRow 'Archive Status') -match '(?i)^\s*active\s*$')
+    # Audit finding 11: for an Office 365 E1 or Business Basic base a measured archive size (0 MB included) or an auto-expanding archive
+    # withholds a Frontline plan too, also where card 081 is silent. Other bases keep the two fields above.
+    if (-not $archive -and $CurrentTier -in @('E1', 'BusinessBasic') -and ($script:TlKioskTiers -contains $CandidateTier)) {
+        $archive = (Get-TlCell $UserRow 'Archive Size (MB)').Trim() -ne '' -or (Test-TlFlag (Get-TlCell $UserRow 'Auto-Expanding Archive'))
+    }
     if (($hold -or $archive) -and ($script:TlHoldBlockedTiers -contains $CandidateTier)) {
         $blocked = $true
         $holdCodes = @(
@@ -742,7 +747,7 @@ function Get-TargetLicenseBlockers {
     }
 
     # -- Audit finding 11: card 081 holds the move to a Frontline plan for this account (an archive, an archive state the run could not read, or
-    # IMAP use) and the row says no package may act on it, so this view does not offer the same move. The other cards' holds are not read here.
+    # IMAP use) and the row says no package may act on it, so this view does not offer the same move. Only that card's hold is read here.
     $ineligible = @((Get-TlCell $UserRow 'Remediation Ineligible Tags') -split '\s*;\s*')
     if (($script:TlKioskTiers -contains $CandidateTier) -and ($ineligible -contains 'FRONTLINE_DOWNGRADE')) {
         $blocked = $true

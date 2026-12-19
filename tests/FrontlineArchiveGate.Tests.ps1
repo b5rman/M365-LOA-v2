@@ -220,6 +220,22 @@ Describe 'Finding 11: 081 does not offer a Frontline plan over an archive' {
         (Get-FagCard $run).Text | Should -BeLike '*-- but this account has an active archive mailbox, and Frontline plans*'
         @(Get-FagPackages $run).Count | Should -Be 0
     }
+    It 'does not claim web and mobile use only where app use was not measured (<Name>)' -ForEach ($script:fagProvisioned + $script:fagKnown) {
+        $card = Get-FagCard (Invoke-FagSet (New-FagSeat -Evidence $Evidence -Without 'M365AppUsageData') -Only 'FRONTLINE_DOWNGRADE')
+        Assert-FagBlocked $card
+        $card.Text | Should -Match 'shows web/mobile use, which may suit a Frontline \(F3/F1\) plan \(desktop app use was not measured this run\) -- but this account has'
+        $card.Text | Should -Not -Match 'apps only'
+    }
+    It 'stays silent on a measured archive where the seat would not suit a Frontline plan anyway' {
+        $archive = @{ SizeMB = [decimal]3072 }
+        foreach ($set in @{ MailboxSizeMB = 30000 }, @{ ODStorageMB = 5000 }) {
+            Get-FagCard (Invoke-FagSet (New-FagSeat -Evidence $archive -Set $set) -Only 'FRONTLINE_DOWNGRADE') | Should -BeNullOrEmpty
+        }
+        $noTeams = 'Office_365_E1_(no_Teams)'
+        Get-FagDelta $noTeams 'Office_365_F3_EEA_(no_Teams)' | Should -BeLessOrEqual 0 -Because 'the F3 edition must cost more for this case to mean anything'
+        Get-FagCard (Invoke-FagSet (New-FagSeat -Skus $noTeams -Evidence $archive) -Only 'FRONTLINE_DOWNGRADE') | Should -BeNullOrEmpty
+        Assert-FagBlocked (Get-FagCard (Invoke-FagSet (New-FagSeat -Skus $noTeams -NoMail -Evidence $archive) -Only 'FRONTLINE_DOWNGRADE')) $noTeams
+    }
     It 'blocks the F1 target the same way on a measured 0 MB' {
         $clean = Get-FagCard (Invoke-FagSet (New-FagSeat -NoMail) -Only 'FRONTLINE_DOWNGRADE')
         $clean.Metadata['PlanTargetSku'] | Should -BeExactly 'M365_F1' -Because 'the seat must be one the F1 route takes'
@@ -231,7 +247,7 @@ Describe 'Finding 11: 081 does not offer a Frontline plan over an archive' {
         $both = Get-FagCard (Invoke-FagSet (New-FagSeat -Set $hold -Evidence @{ SizeMB = [decimal]0 }) -Only 'FRONTLINE_DOWNGRADE')
         $alone.Text | Should -Match 'this account has a litigation hold, and Frontline plans'
         $both.Text | Should -BeExactly $alone.Text
-        $alone.Metadata.ContainsKey('RemediationIneligible') | Should -BeFalse
+        foreach ($card in $alone, $both) { $card.Metadata.ContainsKey('RemediationIneligible') | Should -BeFalse }
     }
     It 'names the archive in the reviewed text' {
         $seat = New-FagSeat -Evidence @{ SizeMB = [decimal]0 }
@@ -250,8 +266,8 @@ Describe 'Finding 11: an archive state the run could not read books nothing' {
         Get-FagMoney $run | Should -Be 0
         @(Get-FagPackages $run).Count | Should -Be 0
     }
-    It 'withholds it for a size that cannot be read as a number' {
-        # ArchiveSizeMB is typed on the context, so a negative reading is the malformed one a context can hold.
+    It 'withholds it for a negative size' {
+        # The context builder keeps such a reading out today; the card must not rely on that.
         $run = Invoke-FagSet (New-FagSeat -Set @{ ArchiveSizeMB = [decimal]-1 }) -Only 'FRONTLINE_DOWNGRADE'
         Assert-FagOpen (Get-FagCard $run)
     }
@@ -302,6 +318,13 @@ Describe 'Finding 11: the other cards beside 081' {
         Get-FagMoney $run | Should -Be $basic.Savings
         $run.Csv.'Savings Breakdown' | Should -Not -Match 'Frontline'
         @(Get-FagPackages $run) | Should -Be @($script:fagActions.actions.E1_TO_BASIC.Action)
+
+        # The target view keeps that booked move and adds nothing of the withheld one, as it does for an archive the status fields show.
+        $model = Build-TargetLicenseModel -UserRow $run.Csv -SkuData $script:fagSku
+        $known = Build-TargetLicenseModel -UserRow (Invoke-FagSet (New-FagSeat -TenantSet $eligible -Evidence @{ Status = 'Active' })).Csv -SkuData $script:fagSku
+        $model.TargetBaseSku | Should -BeExactly $known.TargetBaseSku
+        $model.TargetBaseSku | Should -Not -BeIn @('DESKLESSPACK', 'M365_F1')
+        @($model.Slices | Where-Object { $_ -and $_.Bucket -eq 'Additional' }).Count | Should -Be 0
     }
     It 'does not let the target view of the plan offer <Source> with <Name> the same move' -ForEach $script:fagSourceProvisioned {
         $clean = Build-TargetLicenseModel -UserRow (Invoke-FagSet (New-FagSeat -Skus $Skus)).Csv -SkuData $script:fagSku
@@ -314,13 +337,50 @@ Describe 'Finding 11: the other cards beside 081' {
     It 'holds the target view where the archive state is open, and leaves the view of a Microsoft 365 E3 seat alone' {
         $open = Build-TargetLicenseModel -UserRow (Invoke-FagSet (New-FagSeat -Evidence @{ RecipientStatus = '' })).Csv -SkuData $script:fagSku
         $open.TargetBaseSku | Should -BeExactly 'STANDARDPACK'
+        @($open.BlockCodes) | Should -Be @('FRONTLINE_HELD')
         $e3 = Build-TargetLicenseModel -UserRow (Invoke-FagSet (New-FagSeat -Skus 'SPE_E3' -Evidence @{ SizeMB = [decimal]0 })).Csv -SkuData $script:fagSku
         @($e3.BlockCodes) | Should -Not -Contain 'FRONTLINE_HELD'
     }
-    It 'gives 080 and 205 the answer they gave before on <Name> (control)' -ForEach ($script:fagProvisioned + $script:fagKnown) {
-        $rescue = Invoke-FagSet (New-FagSeat -Skus 'SPE_E3' -Evidence $Evidence) -Only 'FRONTLINE'
-        (Get-FagCard $rescue 'FRONTLINE') | Should -BeNullOrEmpty
-        (Get-FagCard $rescue 'FRONTLINE_RESCUE').Savings | Should -BeGreaterThan 0
+    It 'holds the target view over <Name> also where 081 has no card' -ForEach @(
+        @{ Name = 'a measured 0 MB';          Evidence = @{ SizeMB = [decimal]0 } }
+        @{ Name = 'a measured 3,072 MB';      Evidence = @{ SizeMB = [decimal]3072 } }
+        @{ Name = 'an auto-expanding archive'; Evidence = @{ AutoExpanding = $true } }
+    ) {
+        # Teams on the desktop: 081 says nothing about such an account, and the view offers it a Frontline plan.
+        foreach ($sku in 'STANDARDPACK', 'O365_BUSINESS_ESSENTIALS') {
+            $desktop = @{ TeamsUsesDesktop = $true; TeamsPlatStr = 'Windows' }
+            $clean = Build-TargetLicenseModel -UserRow (Invoke-FagSet (New-FagSeat -Skus $sku -Set $desktop)).Csv -SkuData $script:fagSku
+            $clean.TargetBaseSku | Should -BeExactly 'DESKLESSPACK' -Because 'control: without the archive the view offers the move'
+            $run = Invoke-FagSet (New-FagSeat -Skus $sku -Set $desktop -Evidence $Evidence)
+            Get-FagCard $run | Should -BeNullOrEmpty
+            $model = Build-TargetLicenseModel -UserRow $run.Csv -SkuData $script:fagSku
+            $model.TargetBaseSku | Should -BeExactly $sku
+            @($model.BlockCodes) | Should -Contain 'ARCHIVE_PRESENT'
+        }
+    }
+    It 'holds the target view beside the IMAP hold of finding 10 too' {
+        $seat = New-FagSeat
+        $seat.Ctx.EmailApp.'IMAP4 App' = '2026-12-10'
+        $run = Invoke-FagSet $seat
+        @((Get-FagCard $run).Metadata['MailProtocolBlockedSkus']) | Should -Be @('STANDARDPACK')
+        $model = Build-TargetLicenseModel -UserRow $run.Csv -SkuData $script:fagSku
+        $model.TargetBaseSku | Should -BeExactly 'STANDARDPACK'
+        @($model.BlockCodes) | Should -Be @('FRONTLINE_HELD')
+    }
+    It 'gives 080 the rescue it gave before on <Name> (control)' -ForEach @(
+        @{ Name = 'a measured 3,072 MB';       Evidence = @{ SizeMB = [decimal]3072 };     Addon = $false; Says = 'measured at 3072 MB' }
+        @{ Name = 'a measured 0 MB';           Evidence = @{ SizeMB = [decimal]0 };        Addon = $false; Says = 'measured at 0 MB' }
+        @{ Name = 'a cross-premises archive';  Evidence = @{ CrossPremises = $true };      Addon = $true;  Says = 'active archive size could not be measured' }
+        @{ Name = 'an auto-expanding archive'; Evidence = @{ AutoExpanding = $true };      Addon = $true;  Says = 'active archive size could not be measured' }
+        @{ Name = 'the archive status';        Evidence = @{ Status = 'Active' };          Addon = $true;  Says = 'active archive size could not be measured' }
+        @{ Name = 'an open archive state';     Evidence = @{ RecipientStatus = '' };       Addon = $true;  Says = 'archive presence and size could not be measured' }
+    ) {
+        $card = Get-FagCard (Invoke-FagSet (New-FagSeat -Skus 'SPE_E3' -Evidence $Evidence) -Only 'FRONTLINE') 'FRONTLINE_RESCUE'
+        $target = (Get-SkuMonthlyPrice 'STANDARDPACK') + $(if ($Addon) { Get-SkuMonthlyPrice 'EXCHANGEARCHIVE_ADDON' } else { 0 })
+        $card.Savings | Should -Be ([math]::Round(((Get-SkuMonthlyPrice 'SPE_E3') - $target) * 12, 2))
+        $card.Text | Should -Match $Says
+    }
+    It 'gives 205 the answer it gave before on <Name> (control)' -ForEach ($script:fagProvisioned + $script:fagKnown) {
         $kiosk = Get-FagCard (Invoke-FagSet (New-FagSeat -Skus 'EXCHANGESTANDARD' -Evidence $Evidence) -Only 'EXO_KIOSK') 'EXO_KIOSK'
         $kiosk.Savings | Should -Be 0
         $kiosk.Text | Should -Match 'Exchange Online Archiving'

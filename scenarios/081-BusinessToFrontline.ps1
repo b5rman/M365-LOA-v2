@@ -97,27 +97,31 @@
         # only when ArchiveStatus was never collected in the first place).
         # Audit finding 11: a measured size (0 MB included), a cross-premises archive and an auto-expanding archive are
         # evidence of the same kind, read through the predicate 080 uses. The card keeps the current plan at EUR 0 and
-        # names no target: no Frontline plan this file prices includes an archive.
+        # names no target: no Frontline plan this file prices includes an archive. Where only that evidence shows the
+        # archive, the card waits for the storage gate and the price guard below, which stay silent as they did: a seat
+        # over the 2 GB ceiling, or one where the move saves nothing, would not "otherwise suit" a Frontline plan.
         $archive081 = Get-LoaArchiveProvisioning -Ctx $ctx
-        if ($archive081.Provisioned -or $ctx.IsLitigationHold) {
+        # Without the Microsoft 365 Apps usage report desktop use is not measured, so the lead does not claim it.
+        $appsRead081 = $tenant -and $tenant.ContainsKey('AvailableData') -and (@($tenant.AvailableData) -contains 'M365AppUsageData')
+        $lead081 = if ($appsRead081) { 'uses web/mobile apps only, which would otherwise suit a Frontline (F3/F1) plan' } else { 'shows web/mobile use, which may suit a Frontline (F3/F1) plan (desktop app use was not measured this run)' }
+        $archiveCard081 = {
+            param([string]$What)
+            $card = [Recommendation]::new()
+            $card.Text = "Holds $sourceName ($([char]0x20AC)$($sourcePrice.ToString('N2', [cultureinfo]::InvariantCulture))/mo) and $lead081 -- but this account has $What, and Frontline plans provide only a 2 GB kiosk mailbox with no archive or hold rights. A Frontline downgrade is not a safe target here; review whether the hold or archive is still required before considering any change."
+            $card.Savings = [decimal]0; $card.Confidence = 'Review'; $card.Tier = 2
+            # No package may move this seat to a Frontline plan.
+            $card.Metadata = @{ FlaggedSkus = [string[]]@($sourceSku); RemediationIneligible = $true; ArchiveBlockedSkus = [string[]]@($sourceSku) }
+            return $card
+        }
+        $archiveFlagged081 = $ctx.HasArchiveMailbox -or $ctx.ArchiveStatus -eq 'Active'
+        if ($archiveFlagged081 -and -not $ctx.IsLitigationHold) { return (& $archiveCard081 'an active archive mailbox') }
+        if ($ctx.IsLitigationHold) {
             $hold081 = Get-LoaHoldWording -Ctx $ctx
-            $blocker = if ($hold081) {
-                $hold081.AHold
-            } elseif ($ctx.HasArchiveMailbox -or $ctx.ArchiveStatus -eq 'Active') {
-                'an active archive mailbox'
-            } elseif ($archive081.Reading.Measured) {
-                $archiveMb081 = [decimal]$archive081.Reading.Mb
-                $archiveSize081 = if ($archiveMb081 -gt 0 -and $archiveMb081 -lt 0.01d) { 'less than 0.01' } else { $archiveMb081.ToString('0.##', [cultureinfo]::InvariantCulture) }
-                "an archive mailbox, measured at $archiveSize081 MB"
-            } elseif ($ctx.HasCrossPremisesArchive) {
-                'a cloud archive'
-            } else {
-                'an auto-expanding archive'
-            }
+            $blocker = $hold081.AHold
             # The marker wording is longer, so it takes sentences of its own (each stays within a rendered bullet),
             # and it asks about an archive only where one is provisioned.
-            $block081 = if ($hold081 -and -not $hold081.Confirmed) {
-                $archiveAsk081 = if ($ctx.HasArchiveMailbox -or $ctx.ArchiveStatus -eq 'Active') { ', and whether the archive is still required,' } else { '' }
+            $block081 = if (-not $hold081.Confirmed) {
+                $archiveAsk081 = if ($archiveFlagged081) { ', and whether the archive is still required,' } else { '' }
                 ". This account has $blocker. Frontline plans provide only a 2 GB kiosk mailbox with no archive or hold rights. A Frontline downgrade is not a safe target here; confirm which holds apply$archiveAsk081 before considering any change."
             } else {
                 " -- but this account has $blocker, and Frontline plans provide only a 2 GB kiosk mailbox with no archive or hold rights. A Frontline downgrade is not a safe target here; review whether the hold or archive is still required before considering any change."
@@ -126,16 +130,11 @@
             $rec.Text = "Holds $sourceName ($([char]0x20AC)$($sourcePrice.ToString('N2', [cultureinfo]::InvariantCulture))/mo) and uses web/mobile apps only, which would otherwise suit a Frontline (F3/F1) plan$block081"
             $rec.Savings = [decimal]0; $rec.Confidence = 'Review'; $rec.Tier = 2
             $rec.Metadata = @{ FlaggedSkus = [string[]]@($sourceSku) }
-            if (-not $hold081) {
-                # No package may move this seat to a Frontline plan. The hold card keeps its own routing.
-                $rec.Metadata['RemediationIneligible'] = $true
-                $rec.Metadata['ArchiveBlockedSkus'] = [string[]]@($sourceSku)
-            }
             return $rec
         }
 
         # Audit finding 11: where Exchange Online data for this account was read but not every source agreed that there is
-        # no archive, the move is not booked. Every card below says so and no package may act on it. An account with no
+        # no archive, the move is not booked. Every card below that quotes an amount says so and no package may act on it. An account with no
         # Exchange Online mailbox has no archive question (a cloud archive was answered above) unless its size is malformed, and an account Exchange
         # Online returned no data for has the hold-and-archive wording further down.
         $holdAnswered081 = Test-HoldQuestionAnswered -Ctx $ctx
@@ -238,16 +237,27 @@
             return $null
         }
 
+        # Audit finding 11: the archive only a measured size, a cross-premises archive or an auto-expanding archive shows.
+        if ($archive081.Provisioned) {
+            $archiveWhat081 = if ($archive081.Reading.Measured) {
+                $archiveMb081 = [decimal]$archive081.Reading.Mb
+                $archiveSize081 = if ($archiveMb081 -gt 0 -and $archiveMb081 -lt 0.01d) { 'less than 0.01' } else { $archiveMb081.ToString('0.##', [cultureinfo]::InvariantCulture) }
+                "an archive mailbox, measured at $archiveSize081 MB"
+            } elseif ($ctx.HasCrossPremisesArchive) {
+                'a cloud archive'
+            } else {
+                'an auto-expanding archive'
+            }
+            return (& $archiveCard081 $archiveWhat081)
+        }
+
         # Audit finding 10: a Frontline kiosk mailbox has no IMAP access and F1 has no mailbox. Where the email app usage
         # report shows that access in use and no other license keeps an Exchange Online Plan 1 or 2 mailbox, the card
         # stays at Review, books nothing and names no target. An unread report keeps the decision below and says so.
         $imapGate081 = Get-LoaMailProtocolMoveGate -Ctx $ctx -Tenant $tenant -PriorResults $priorResults -RemovedSkus @($sourceSku) -TargetSkus @($targetSku)
         if ($imapGate081.Blocked) {
-            # Without the Microsoft 365 Apps usage report desktop use is not measured, so the lead does not claim it.
-            $imapAppsRead081 = $tenant -and $tenant.ContainsKey('AvailableData') -and (@($tenant.AvailableData) -contains 'M365AppUsageData')
-            $imapLead081 = if ($imapAppsRead081) { 'uses web/mobile apps only, which would otherwise suit a Frontline (F3/F1) plan' } else { 'shows web/mobile use, which may suit a Frontline (F3/F1) plan (desktop app use was not measured this run)' }
             $rec = [Recommendation]::new()
-            $rec.Text = "Holds $sourceName ($([char]0x20AC)$($sourcePrice.ToString('N2', [cultureinfo]::InvariantCulture))/mo) and $imapLead081.$($imapGate081.Note) A move to a Frontline plan is not proposed while that access is in use."
+            $rec.Text = "Holds $sourceName ($([char]0x20AC)$($sourcePrice.ToString('N2', [cultureinfo]::InvariantCulture))/mo) and $lead081.$($imapGate081.Note) A move to a Frontline plan is not proposed while that access is in use."
             $rec.Savings = [decimal]0; $rec.Confidence = 'Review'; $rec.Tier = 2
             $rec.Metadata = @{ RemediationIneligible = $true; MailProtocolBlockedSkus = [string[]]@($sourceSku) }
             return $rec
@@ -383,7 +393,7 @@
         #    mailbox such an account does not have, so the size question is answered-inapplicable
         #    (same reasoning under which 255 drops its 50 GB ask when determined) and this hedge
         #    must not intercept the determined leg below. Cross-premises-archive holders
-        #    never reach this hedge: the archive card above answers them (finding 11). --
+        #    never reach this hedge: the archive card above answers them, unless the price guard already stopped (finding 11). --
         #    BF-087: the SAME hole exists on the OneDrive half of that storage gate, and 080
         #    already closed it ($odUnmeasured080, 080:183 -> its combined hedge). Both legs of
         #    081's gate are `$null -ne`-guarded, so a null ODStorageMB passes as "under 2 GB"
@@ -453,10 +463,9 @@
             }
             $rec.Savings = $delta; $rec.Confidence = 'Medium'; $rec.Tier = 2
         } else {
-            # $holdAnswered081 is false whenever this branch runs on unread Exchange data (the outer
-            # condition above already routes a determined-inapplicable account to the confident leg), so
-            # the unverified wording is a fixed literal rather than a live ternary -- mirrors
-            # 255-E3ToE1Downgrade's hardcoded else branch. Only a genuinely unmeasured account
+            # Two states reach this branch: an open archive (finding 11), which has its own sentence, and
+            # an account Exchange Online returned no data for. A determined-inapplicable account reaches it
+            # only with a malformed archive size, which is the first state. Only a genuinely unmeasured account
             # keeps this ask, including the "If clear, ..." conditional lead-in (the determined
             # branch above starts its follow-on sentence directly with the target plan, so it
             # never dangles a "clear of what?" off a sentence that already closed the question).
