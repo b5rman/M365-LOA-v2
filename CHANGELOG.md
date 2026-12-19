@@ -1,12 +1,14 @@
 # Changelog
 
-Current: **v0.9.241**
+Current: **v0.9.242**
 
 Newest first. Every entry records what changed for the assessments a customer sees and the
 Pester test count the change was gated on. The current release is summarised in
 [README.md](README.md#version); everything else lives here.
 
-## Unreleased
+### v0.9.242 -- Calendar use, admin roles held through a group, telephone service, recent Copilot use and IMAP now hold back or change savings that were booked before; Teams trials, Azure Virtual Desktop rights and service-named accounts with activity are checked first; Power BI Premium Per User is priced for the license it needs; reviewed assessment wording is the default
+
+- Amounts are EUR per year, retail excluding VAT, on synthetic data. No new permission is needed, and an existing app registration needs no change. New audits default to the reviewed assessment text mode, which adds the `Assessment Summary` and `Assessment Details` columns to the reviewed CSV files.
 
 - Account summaries retain conditions, missing evidence and deferrals alongside the estimate. The customer workbook wraps the full summary beside each amount. Remediation checks include both Conditional Access options and confirmation of zero Teams use before a switch.
 - Billing follow-up shows unassigned seat counts for otherwise eligible products with a confirmed positive price and unverified billing. Historical reproductions identify amounts already counted and disclose missing price and seat evidence. Customer workbook reconciliation checks tenant savings against the plan, including runs without heatmap tiles.
@@ -15,7 +17,7 @@ Pester test count the change was gated on. The current release is summarised in
 - Added shared wording for the remediation dashboard and Word proposal. The reports present checks before actions, distinguish alternatives from included savings and keep existing progress keys.
 - Added synthetic regression comparisons for ordered findings, original export columns, target licences and remediation plans. Run `tools/Measure-AssessmentSummaries.ps1` on a reviewed CSV to check readability without printing account text.
 
-### Unreleased -- An admin role held through a group counts, and role membership that could not be read completely withholds the assessments that need it
+#### An admin role held through a group counts, and role membership that could not be read completely withholds the assessments that need it
 
 - No new permission is needed and no CSV column is added or removed. The checks used synthetic data. Where the admin roles were read completely, the only change is that the members of a role-assignable group now count as holders of its role; nothing is withheld.
 
@@ -47,7 +49,7 @@ Pester test count the change was gated on. The current release is summarised in
 
 - Measured: CI suite 22,788 passed, 0 failed, 3 skipped of 22,791. Seat sweep: 656,656 synthetic seats, verdict PASS; 1,416 rows lower by EUR 352,062.48 in total and 12 rows higher by EUR 228.48 in total, all on the synthetic accounts whose role or policy-scope evidence is open. The 12 higher rows: a downgrade or Kiosk move is withheld, and a bundle or consolidation assessment that stood down beside it books instead.
 
-### Unreleased -- The never-signed-in card (030) no longer books an account with measured activity as automation
+#### The never-signed-in card (030) no longer books an account with measured activity as automation
 
 - No new permission, data or CSV column is needed. Amounts are EUR per year, retail, excluding VAT. The checks used synthetic data.
 
@@ -71,7 +73,7 @@ Pester test count the change was gated on. The current release is summarised in
 
 - Measured: CI suite 22,675 passed, 0 failed, 3 skipped of 22,678 across 137 containers. Seat sweep: 652,080 synthetic seats; 2,712 rows lower by EUR 757,344.24 in total, 82 rows higher by EUR 17,813.76 in total.
 
-### Unreleased -- The report regeneration script tries again when Windows briefly holds a file
+#### The report regeneration script tries again when Windows briefly holds a file
 
 - Only the report regeneration script (`Invoke-LOAReportRegeneration.ps1`) behaves differently. A normal audit run is unchanged. No report content, figure or card changes.
 
@@ -83,7 +85,7 @@ Pester test count the change was gated on. The current release is summarised in
 
 - Measured: test suite (CI) on this change: 22,581 passed, 0 failed, 3 skipped of 22,584 across 136 containers. Analyzer check passed. The tests hold files for a moment, and for good, while the script runs.
 
-### Unreleased -- A Teams trial is called safe to remove only where a paid license that stays includes Teams
+#### A Teams trial is called safe to remove only where a paid license that stays includes Teams
 
 - No new permission is needed, no new data is collected, and no CSV column is added or removed. The checks used synthetic data. No amount changes: the old card booked EUR 0 too.
 
@@ -103,7 +105,7 @@ Pester test count the change was gated on. The current release is summarised in
 
 - Measured: CI suite 22,605 passed, 0 failed, 3 skipped of 22,608. Seat sweep: 645,216 synthetic seats; no row amount changed. On 3,156 seats the review card replaces the cleanup card, and on 682 of those the main category changes from Viral Cleanup to that of another card.
 
-### Unreleased -- Defender-scoped conversion cards show their two paths in one dashboard bullet
+#### Defender-scoped conversion cards show their two paths in one dashboard bullet
 
 - No new permission is needed, no new data is collected, and no CSV column is added or removed. The checks used synthetic data. No booked amount, tier, confidence, tag or category changes.
 
@@ -119,7 +121,7 @@ Pester test count the change was gated on. The current release is summarised in
 
 - Measured: test suite (CI) on this change: 22,560 passed, 0 failed, 3 skipped of 22,563 across 136 containers. Analyzer check passed. Seat sweep: 640,704 synthetic seats compared with the previous version; 0 seats differed, and no booked figure or card changed. The sweep builds no seat in scope of a Defender for Office 365 policy, so it does not reach the changed sentence. The tests cover it: the card text and the rendered dashboard bullet, on both cards, with and without calendar use.
 
-### Unreleased -- A Microsoft 365 F3 to F1 move is booked only where another license is shown to keep the Azure Virtual Desktop rights
+#### A Microsoft 365 F3 to F1 move is booked only where another license is shown to keep the Azure Virtual Desktop rights
 
 - No new permission is needed, no new data is collected, and no CSV column is added or removed. The checks used synthetic data. Office 365 F3 to F1 is unchanged.
 
@@ -139,7 +141,7 @@ Pester test count the change was gated on. The current release is summarised in
 
 - Measured: CI suite 22,555 passed, 0 failed, 3 skipped of 22,558. Seat sweep: 640,704 synthetic seats; 1,084 rows lower by EUR 82,437.12 in total, none higher; only card 265 changed.
 
-### Unreleased -- The telephone note is one sentence when both call logs are complete and hold no call
+#### The telephone note is one sentence when both call logs are complete and hold no call
 
 - No new permission is needed, no new data is collected, and no CSV column is added or removed. The checks used synthetic data. No booked amount, tier, confidence, tag or category changes, and the wording of the right-sizing view is not changed.
 
@@ -155,7 +157,7 @@ Pester test count the change was gated on. The current release is summarised in
 
 - Measured: CI suite on this change, 22,353 passed, 0 failed, 3 skipped of 22,356 across 134 containers. Analyzer check passed. Seat sweep: 622,696 synthetic seats compared with the previous version; no booked figure differed (row savings, compliance cost and license cost totals identical; tier, category, savings breakdown and tags changed on 0 seats). 21,582 cards on 16,760 seats changed, in text only.
 
-### Unreleased -- The Frontline move cards (080 and 081) are held for review where the move would cost IMAP access
+#### The Frontline move cards (080 and 081) are held for review where the move would cost IMAP access
 
 - No new permission is needed, no CSV column is added or removed, and the email app usage report was already collected. Amounts are EUR per year, retail, excluding VAT. The checks used synthetic data.
 
@@ -177,7 +179,7 @@ Pester test count the change was gated on. The current release is summarised in
 
 - Measured: CI suite 22,444 passed, 0 failed, 3 skipped of 22,447 across 135 containers. Seat sweep: 631,680 synthetic seats; 710 rows lower by EUR 77,959.20 in total, 608 rows higher by EUR 4,640.64 in total.
 
-### Unreleased -- The short Assessment Summary names a mailbox's calendar counts
+#### The short Assessment Summary names a mailbox's calendar counts
 
 - No new permission is needed, no new data is collected, and no CSV column is added or removed. The checks used synthetic data. Card text, `Assessment Details`, amounts, tiers and tags are not changed, and legacy text mode is not changed.
 
@@ -197,7 +199,7 @@ Pester test count the change was gated on. The current release is summarised in
 
 - Measured: CI suite on this change, 22,276 passed, 0 failed, 3 skipped of 22,279 across 134 containers. Analyzer check passed. Seat sweep: not applicable; the sweep does not exercise the summary text, and the tests cover it.
 
-### Unreleased -- The shared-mailbox conversion card names calendar use and asks the customer to confirm delegates
+#### The shared-mailbox conversion card names calendar use and asks the customer to confirm delegates
 
 - No new permission is needed, no new data is collected, and no CSV column is added or removed. The checks used synthetic data. Which mailboxes are offered the conversion, tier, confidence, license claims, booked amount and remediation package are not changed.
 
@@ -219,7 +221,7 @@ Pester test count the change was gated on. The current release is summarised in
 
 - Measured: CI suite on this change, 22,194 passed, 0 failed, 3 skipped of 22,197 across 134 containers. Analyzer check passed. Seat sweep: 618,264 synthetic seats compared with the previous version; no booked figure differed. 3,840 cards changed, in text only, all of them the shared-mailbox conversion card. The sweep reaches only the plain conversion card; the tests cover the Defender-scoped card and the secondary suggestion.
 
-### Unreleased -- Calendar use counts as activity, so a mailbox used through its calendar is no longer booked as unused
+#### Calendar use counts as activity, so a mailbox used through its calendar is no longer booked as unused
 
 - No new permission is needed, no new data is collected, and no CSV column is added or removed. The checks used synthetic data. This change moves booked amounts: an account's total can fall, and it can also rise. Amounts are EUR per year, retail, excluding VAT.
 
@@ -249,7 +251,7 @@ Pester test count the change was gated on. The current release is summarised in
 
 - Measured: CI suite on this change, 21,516 passed, 0 failed, 3 skipped of 21,519 across 133 containers (the run before it: 21,384 across 132). Analyzer check passed. Seat sweep against the previous version over 611,616 synthetic seats: passed. 13,452 seats differ; 8,064 rows lower (-2,256,907.92 EUR across the synthetic seats) and 888 rows higher (+97,105.44 EUR). In the sweep, each row that moved is on a seat whose email report row has the meeting columns. Compliance cost and license cost totals unchanged. No new over-claim. Also in the sweep, 2,408 standalone Exchange Online cards (275) on seats whose report row has no meeting columns changed in text only (the "could not be checked" sentence), with no amount, tier or tag change on them.
 
-### Unreleased -- A mail-enabled security group whose PIM lists fail counts as not supported by PIM only when both lists are explicitly refused
+#### A mail-enabled security group whose PIM lists fail counts as not supported by PIM only when both lists are explicitly refused
 
 - No new permission is needed, no new data is collected, and no CSV column is added or removed. The checks used synthetic data. Card wording, prices and how both cards compute their figures are unchanged; only which groups settle the check changes, as below.
 
@@ -269,7 +271,7 @@ Pester test count the change was gated on. The current release is summarised in
 
 - Measured: the seat sweep compared 611,616 synthetic seats with the previous version and no booked figure differed. The sweep does not exercise this rule; the tests cover it.
 
-### Unreleased -- The Power BI Premium Per User card now prices the license that Premium Per User content needs, rather than only turning on Power BI Pro
+#### The Power BI Premium Per User card now prices the license that Premium Per User content needs, rather than only turning on Power BI Pro
 
 - No new permission is needed, and no CSV column is added or removed. Amounts are EUR per year, retail, excluding VAT. The checks used synthetic data.
 
@@ -285,7 +287,7 @@ Pester test count the change was gated on. The current release is summarised in
 
 - Measured: CI suite 22,353 passed, 0 failed, 3 skipped of 22,356 across 134 containers. Seat sweep: 622,696 synthetic seats; no booked row figure moved; the card changed on 600 seats (32: compliance cost 0 to EUR 102.00; 568: EUR 249.60 to EUR 247.20).
 
-### Unreleased -- The bundle consolidation card says a Teams Rooms license stays with its meeting-room device
+#### The bundle consolidation card says a Teams Rooms license stays with its meeting-room device
 
 - No new permission is needed, no new data is collected, and no CSV column is added or removed. The checks used synthetic data. No booked amount moves; only card text changes.
 
@@ -305,7 +307,7 @@ Pester test count the change was gated on. The current release is summarised in
 
 - Measured: the seat sweep compared 618,264 synthetic seats with the previous version and no booked figure differed. None of those seats reaches the new sentence, so the unit tests cover it, not the sweep.
 
-### Unreleased -- The overlapping-license card offers a direct removal only where the group covers it
+#### The overlapping-license card offers a direct removal only where the group covers it
 
 - No new permission is needed and no new data is collected. The checks used synthetic data only. The card books EUR 0.
 
@@ -331,7 +333,7 @@ Pester test count the change was gated on. The current release is summarised in
 
 - Not changed: no booked saving moves, because the card booked EUR 0 before and books EUR 0 now. Card number, tier, confidence, priority and package membership are unchanged. On a new run, the number of overlapping-license cards and of accounts in the package can only stay the same or drop.
 
-### Unreleased -- A smaller plan is proposed to a recent Copilot user only where it keeps what the use needs
+#### A smaller plan is proposed to a recent Copilot user only where it keeps what the use needs
 
 - Amounts are in EUR per year, retail excluding VAT. The checks used synthetic data. No new permission is needed and no new data is collected.
 
@@ -367,7 +369,7 @@ Pester test count the change was gated on. The current release is summarised in
 
 - **Verified.** Tests: the test suite in CI on this change, 20,969 passed, 0 failed, 2 skipped of 20,971 across 117 containers (master before it: 20,808 of 20,810 across 117). The analyzer check passed. The seat sweep against a27e7d9 over 590,564 synthetic cases passed: 3,472 rows are lower and 328 higher, and every one of them is an account with Copilot use. Known issue, older than this change: on Office 365 E3 with Teams Phone and Power BI Pro, the move to a larger suite (085) and the move to E1 (190) can both book although they are alternatives. That now also happens on 4 synthetic accounts with Copilot use (285.24 together). Not tried against a live tenant.
 
-### Unreleased -- The Intune card appears for every standalone Intune license
+#### The Intune card appears for every standalone Intune license
 
 - No new permission is needed and no new data is collected. The checks used synthetic data. The card books EUR 0.
 
@@ -381,7 +383,7 @@ Pester test count the change was gated on. The current release is summarised in
 
 - Now: the part of the card about enrolled devices with web-only use can appear for those seven licenses too, except for the government per-device license. It needs both the Microsoft 365 Apps report and the Teams device report, as for the other licenses.
 
-### Unreleased -- Six assessments say what they could not check instead of reading it as a zero
+#### Six assessments say what they could not check instead of reading it as a zero
 
 - All six assessments book EUR 0, before and after. No saving changes. No new permission is needed and no new data is collected.
 
@@ -401,7 +403,7 @@ Pester test count the change was gated on. The current release is summarised in
 
 - **Verified.** Tests: the test suite in CI on this change, 20,808 passed, 0 failed, 2 skipped of 20,810 across 117 containers (the run before it: 20,773 across 116). The analyzer check passed. The seat sweep against 9520439 over 579,484 synthetic cases passed: 1,430 differ, all in the wording of the never-activated assessment, no row higher or lower. It does not reach the new wording of the other five; the tests do.
 
-### Unreleased -- Recent Copilot use keeps a person's licenses
+#### Recent Copilot use keeps a person's licenses
 
 - Amounts are in EUR per year, retail excluding VAT. The checks used synthetic data. No new permission is needed and no new data is collected.
 
@@ -431,7 +433,7 @@ Pester test count the change was gated on. The current release is summarised in
 
 - **Verified.** Tests: the test suite in CI on this change, 20,771 passed, 0 failed, 2 skipped of 20,773 across 116 containers (the run before it: 20,647 across 115). The analyzer check passed. The seat sweep against f15a785 over 579,484 synthetic cases passed: 6,908 differ, 3,424 rows lower (-1,139,587.68 EUR across the synthetic cases), 304 rows higher (+33,675.84 EUR, the licenses named above as duplicates and bundles), no new license over-claim.
 
-### Unreleased -- A forwarding mailbox's license saving is held unless the email activity report shows zero sends and zero reads
+#### A forwarding mailbox's license saving is held unless the email activity report shows zero sends and zero reads
 
 - The amounts below are EUR per year, retail excluding VAT, on synthetic data. No new permission and no new data is collected.
 
@@ -457,7 +459,7 @@ Pester test count the change was gated on. The current release is summarised in
 
 - **Verified.** Tests: the test suite in CI on this change, 20,315 passed, 0 failed, 2 skipped of 20,317 across 115 containers (the run before it: 20,227 across 114). The analyzer check passed. The seat sweep against 05c07b1 over 557,700 synthetic cases passed: 24,524 differ, 18,400 rows lower (-3,827,650.08 EUR across the synthetic cases), none higher, no new license over-claim.
 
-### Unreleased -- Changes that would end a user's telephone service are held back for review
+#### Changes that would end a user's telephone service are held back for review
 
 - The amounts below are EUR per year, retail excluding VAT, on synthetic data. No new permission and no new data is collected.
 
@@ -510,6 +512,8 @@ Pester test count the change was gated on. The current release is summarised in
 - **Verified, the first assessments.** Tests: the test suite in CI on this change, 20,225 passed, 0 failed, 2 skipped of 20,227 across 114 containers (the run before it: 20,004 across 113). The analyzer check passed. The seat sweep against 8a1dde3 over 533,500 synthetic cases passed: 41,910 differ, 7,518 rows lower (-2,962,535.28 EUR across the synthetic cases) and 672 rows higher (+204,445.44 EUR). All 672 hold Office 365 E3 or Microsoft 365 E3 with Teams Phone: the Teams swap is held there and the move to Office 365 E1, which includes Teams, is booked instead. The sweep does not run the remediation plan, so tests/TeamsPhoneDependency.Tests.ps1 (222 tests) covers that. Not tried against a live tenant.
 
 - **Verified, the remaining assessments.** Tests: the test suite in CI on this part, before the forwarding change (the entry above) was merged in, 20,537 passed, 0 failed, 2 skipped of 20,539 across 114 containers (the run before it: 20,227 across 114). The analyzer check passed. The seat sweep against 05c07b1 over 546,244 synthetic cases passed: 56,944 differ; 25,124 rows lower (-13,085,003.52 EUR across the synthetic cases) and 328 rows higher (+19,899.36 EUR). On each of the 328, a card is held or withdrawn over the telephone service, and a later card then counts a change that leaves the account a license with Phone System. 144 are shared mailboxes with Microsoft 365 E5 with calling minutes and a duplicate license or add-on. 116 are Microsoft 365 E3 (no Teams) with Teams Phone, where the move to Office 365 E1 (no Teams) is counted instead of a frontline license. 64 are guests with Teams Shared Devices and Exchange Online Plan 1. 4 are accounts with recorded calls and an unused add-on or duplicate. The sweep does not run the remediation plan; tests/TeamsPhoneDependency.Tests.ps1 (549 tests) covers that. Not tried against a live tenant.
+
+- **Verified at release scale.** Tests: 22,788 passed, 0 failed, 3 skipped of 22,791 across 140 containers, run in CI on the release code; the analyzer reports 130 files, 0 errors. The seat sweep over 656,656 synthetic cases, run against the previous release (v0.9.241), gave PASS with 0 scenario errors; 174,122 cases differ. 78,964 totals are lower (EUR 28,971,306.00 in all) and 2,938 are higher (EUR 308,654.40 in all), each summed across the synthetic cases. The compliance cost total goes from EUR 2,476,791.36 to EUR 2,479,692.24, the licence cost total is unchanged, and no total is above the account's licence cost. 225 pairs of removal-claim cards appear that were not on v0.9.241 (10 kinds of pair). 102 of them are on never-signed-in, receive-only accounts with a service-style name, which v0.9.241 treated as automation: the Shared Mailbox conversion now stands beside a Kiosk move or a licence-change assessment, as it does for the same account with an ordinary name. On 102 such accounts the parts of the savings breakdown also add up to more than the licence cost; the total itself does not. The licence ledger finds 1,064 cases in which two assessments together book more than the licences they name cost (1,134 on v0.9.241). 6 are new: a duplicate licence and a Frontline move on the same Microsoft 365 E5, on service-named accounts with Teams web use, an overlap that v0.9.241 already has on other accounts. No card names a licence the account does not hold. The sweep builds its accounts directly: it does not run the account builder, the summaries, the remediation plan or the reports, so those are covered by the direct tests, not by the sweep. Known: inbox rules that forward mail are not read, so an account that looks dead but has such a rule can still be booked; and where archive auto-expansion is switched on for the whole organisation, the F3 to F1 downgrade stays held at EUR 0 for a mailbox with an active archive, because the collector then records neither the mailbox's own flag nor an archive size.
 
 ### v0.9.241 -- The Office E3 to E1 downgrade is booked only when stored OneDrive data is shown to fit; a licensed account without the license right to keep its mailbox or OneDrive data gets a warning; changes that would take away an account's only Exchange data loss prevention right are held back for review; the background-sync card counts SharePoint shares and page visits as activity, and two cards stand down beside a duplicate-license removal; the two premium DLP reviews say when a policy runs in simulation mode; the F3 to F1 downgrade is held where the mailbox may still be needed
 
