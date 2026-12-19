@@ -1,5 +1,26 @@
 # Reporting only. Never feed an illustration back into an engine or into a pool amount.
 # Helpers and RemediationEngine are loaded by the caller so all readers see the same catalogue.
+$script:FileRetryAttempts = 5
+$script:FileRetryDelayMilliseconds = 100
+
+function Invoke-LoaFileRetry {
+    # Tries a file operation again, a few times, while Windows refuses it because another process holds the file for a moment.
+    # A missing file or folder is permanent and is not tried again; neither is any other kind of error.
+    # Same rules as Invoke-WithFileRetry in tools/Update-SkuFriendlyNames.ps1, a standalone tool that loads no modules.
+    param([Parameter(Mandatory)][scriptblock]$Operation,[Parameter(ValueFromRemainingArguments)][object[]]$ArgumentList=@())
+    for ($attempt = 1; ; $attempt++) {
+        try {
+            & $Operation @ArgumentList
+            return
+        } catch [IO.FileNotFoundException],[IO.DirectoryNotFoundException] {
+            throw
+        } catch [IO.IOException],[UnauthorizedAccessException] {
+            if ($attempt -ge $script:FileRetryAttempts) { throw }
+            Start-Sleep -Milliseconds $script:FileRetryDelayMilliseconds
+        }
+    }
+}
+
 function ConvertTo-LoaReportMoney {
     param($Value)
     if ($null -eq $Value -or "$Value".Trim() -eq '') { return $null }
