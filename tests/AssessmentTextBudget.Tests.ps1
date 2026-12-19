@@ -392,7 +392,14 @@ Describe 'Assessment-text budget ratchet (PR S6)' {
 
     Context 'Leg (b) -- static literal sentence length, shrink-only' {
         BeforeAll {
-            $script:staticHits = & $script:ScanStaticLiterals $script:scenarioDir2 40
+            # THE ONE OWNER-ALLOWED SENTENCE (owner, 2026-12-19): the Defender-scoped conversion card of 030 and 040 states its two paths as ONE
+            # sentence, so that the card stays within seven bullets; that sentence may pass the 40-word budget. It is taken out of the scan by its
+            # own wording, one literal per file, and held to its own ceiling below. This is not an allowlist entry: the allowlist, its seeded
+            # table and the retired keys are untouched, and every other literal of 030 and 040 keeps the budget of 40.
+            $script:staticOwnerSentence = '*Two paths worth considering: Path A: *, Path B: *'
+            $staticAll = @(& $script:ScanStaticLiterals $script:scenarioDir2 40)
+            $script:staticOwnerHits = @($staticAll | Where-Object { $_.Text -clike $script:staticOwnerSentence })
+            $script:staticHits = @($staticAll | Where-Object { $_.Text -cnotlike $script:staticOwnerSentence })
             $script:staticByFile = @{}
             foreach ($h in $script:staticHits) {
                 if (-not $script:staticByFile.ContainsKey($h.File)) { $script:staticByFile[$h.File] = 0 }
@@ -416,6 +423,14 @@ Describe 'Assessment-text budget ratchet (PR S6)' {
                 }
             }
             $over -join ' | ' | Should -BeNullOrEmpty -Because 'a scenario string literal grew a sentence past 40 tokens; split it, or -- only with a measured reason -- raise nothing and lower something'
+        }
+
+        It 'GATE: the owner-allowed sentence is the two-paths sentence of 030 and 040, once in each, and within its own ceiling' {
+            # Non-vacuity and bound of the exception above: it takes exactly two literals out of the scan, one per file, and a third literal, another
+            # file or a longer sentence fails here. CEILING is the static count of the sentence as written; the rendered bullet has its own ceiling
+            # in tests/CardWordingRender.Tests.ps1.
+            @($script:staticOwnerHits | ForEach-Object { $_.File } | Sort-Object) | Should -Be @('030-NeverSignedIn.ps1', '040-Dormant.ps1')
+            foreach ($h in $script:staticOwnerHits) { $h.Words | Should -BeLessOrEqual 42 -Because "$($h.File) line $($h.Line): $($h.Words) static tokens: $($h.Text)" }
         }
 
         It 'GATE: the allowlist may only SHRINK -- every entry still names a real residual' {

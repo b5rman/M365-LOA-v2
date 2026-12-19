@@ -63153,7 +63153,10 @@ Describe 'Task L -- distribution-shape cards state mail-flow recency' {
                 $body = (& $script:atxAmount $r.Text).Body
                 foreach ($s in @($body -csplit '(?<=[.!?])\s+(?=[A-Z0-9])')) {
                     if ($s -match $script:atxCalloutLead) { continue }
-                    (& $script:atxWordCount $s) | Should -BeLessOrEqual 40 -Because "$arm / $state renders an over-budget bullet: '$s'"
+                    # The one allowed exception to the 40-word budget (owner, 2026-12-19): the Defender-scoped conversion card of 030 and 040 states
+                    # its two paths as ONE bullet. Same ceiling as Assert-CwWholeBullets in CardWordingRender.Tests.ps1 (66, the longest form).
+                    $tlLimit = if ($s -clike 'Two paths worth considering: Path A: *[;,] Path B: *') { 66 } else { 40 }
+                    (& $script:atxWordCount $s) | Should -BeLessOrEqual $tlLimit -Because "$arm / $state renders an over-budget bullet ($tlLimit words): '$s'"
                 }
                 $r.Text | Should -Not -CMatch '[.!?]\s+[a-z]' -Because "$arm / $state must not glue a lowercase follow-on onto the previous bullet"
                 $r.Text | Should -Not -Match '\s\s' -Because "$arm / $state must not double-space at the splice point"
