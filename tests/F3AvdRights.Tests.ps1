@@ -141,6 +141,9 @@ Describe 'Card 265 holds F3 to F1 where no other license keeps the Azure Virtual
         $card = [Recommendation]::new(); $card.Tag = $Tag; $card.Savings = 10
         $rec = script:Invoke-265 (script:New-AvdCtx @('SPE_F1', 'SPB')) (script:New-AvdTenant) @{ $Tag = @($card) }
         if ($Held) { script:Assert-AvdHeld $rec } else { $rec.Savings | Should -Be 76.32d }
+        # A card without any metadata names no license either.
+        $card.Metadata = $null
+        (script:Invoke-265 (script:New-AvdCtx @('SPE_F1', 'SPB')) (script:New-AvdTenant) @{ $Tag = @($card) }).Savings | Should -Be $(if ($Held) { 0d } else { 76.32d })
         # The same card at EUR 0 takes nothing.
         $card.Savings = 0
         (script:Invoke-265 (script:New-AvdCtx @('SPE_F1', 'SPB')) (script:New-AvdTenant) @{ $Tag = @($card) }).Savings | Should -Be 76.32d
@@ -313,8 +316,13 @@ Describe 'The right-sizing view offers no F1 where the Azure Virtual Desktop rig
         "$($run.Row.'Savings Breakdown')" | Should -Match 'WINDOWS_WASTE=83\.16' -Because 'non-vacuity: 215 books'
         $run.Card[0].Text | Should -Match 'The mailbox may still be needed' -Because 'non-vacuity: 265 does not ask the question here'
         script:Assert-NoF1Move $run
+        $model = Build-TargetLicenseModel -UserRow @(@($run.Row) | ConvertTo-Csv | ConvertFrom-Csv)[0] -SkuData $script:sku
+        @($model.BlockCodes) | Should -Contain 'AVD_RIGHTS'
+        # A license does keep the rights on this row, so the reason may not say that none does.
+        $model.Evidence | Should -Match 'cannot confirm that another license keeps them'
+        $model.Evidence | Should -Not -Match 'no other license'
     }
-    It 'reads the switched-off plan in the words the export writes' {
+    It 'reads a switched-off Windows plan back from the exported cell' {
         $c = script:New-AvdCtx @('SPE_F1', 'WIN10_VDA_E3'); $c.ForwardingTarget = 'colleague@test.invalid'
         $recs = @(Invoke-Scenarios $script:all $c (script:New-AvdTenant @{ WIN10_VDA_E3 = @($script:vdaPlan) }))
         $off = [System.Collections.Generic.HashSet[string]]::new([string[]]@($script:vdaPlan, 'UNIVERSAL_PRINT_01'), [StringComparer]::OrdinalIgnoreCase)
