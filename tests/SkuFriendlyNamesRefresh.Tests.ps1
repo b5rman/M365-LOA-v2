@@ -1906,9 +1906,11 @@ Describe 'Update-SkuFriendlyNames -- the written file is read back, and undone f
 
     It 'puts the original bytes back when the read-back check returns problems: the backup is MOVED over the catalogue, nothing is left behind' {
         Mock Test-CatalogueEdit { $script:onDiskDuringCheck = [IO.File]::ReadAllBytes($script:target); return @('simulated problem') }
+        # The mock records the move and leaves the moving to the real function, which tries again when Windows holds a file for a moment.
+        $realMove = Get-Command Move-FileOverwriting -CommandType Function
         Mock Move-FileOverwriting {
             $script:moves.Add([pscustomobject]@{ Source = $Source; Destination = $Destination })
-            [IO.File]::Move($Source, $Destination, $true)
+            & $realMove @PesterBoundParameters
         }
 
         { & $script:write } | Should -Throw -ExpectedMessage '*Self-check failed after writing, the original bytes were restored*simulated problem*'
@@ -1983,12 +1985,13 @@ Describe 'Update-SkuFriendlyNames -- the written file is read back, and undone f
 
     It 'a move that LANDS and then reports a failure (the retry finds the temporary file already moved) keeps the backup: the catalogue may hold an unchecked edit and the error names the backup (J)' {
         $script:moveAttempts = 0
-        Mock Start-Sleep {}
+        # The real function makes the move, so a real hold by Windows is waited out inside one attempt and does not change the count.
+        $realMove = Get-Command Move-FileOverwriting -CommandType Function
         Mock Move-FileOverwriting {
             Invoke-WithFileRetry -Operation {
                 param($from, $to)
                 $script:moveAttempts++
-                [IO.File]::Move($from, $to, $true)
+                & $realMove -Source $from -Destination $to
                 throw [IO.IOException]::new('simulated: the network name is no longer available')
             } -ArgumentList $Source, $Destination
         } -ParameterFilter { $Source -notlike '*.bak.tmp' }
@@ -2001,8 +2004,9 @@ Describe 'Update-SkuFriendlyNames -- the written file is read back, and undone f
     }
 
     It 'the same when the replace throws an IOException straight after the move landed' {
+        $realMove = Get-Command Move-FileOverwriting -CommandType Function
         Mock Move-FileOverwriting {
-            [IO.File]::Move($Source, $Destination, $true)
+            & $realMove @PesterBoundParameters
             throw [IO.IOException]::new('simulated: the share dropped the reply')
         } -ParameterFilter { $Source -notlike '*.bak.tmp' }
 

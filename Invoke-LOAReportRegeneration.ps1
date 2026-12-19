@@ -218,6 +218,7 @@ $txt=Get-StageFile OptimizationSummary txt
 $book=Get-StageFile LicenseOptimization xlsx
 $previousProfile=$env:LOA_OUTPUT_PROFILE
 $env:LOA_OUTPUT_PROFILE=$OutputProfile
+$failed=$false
 try {
 $accountRows | Export-Csv -LiteralPath $csv -Encoding utf8BOM
 $reportRows | Export-Csv -LiteralPath $exec -Encoding utf8BOM
@@ -291,14 +292,14 @@ $receipts=@{}
 foreach ($key in $files.Keys) {
     $source=$files[$key]
     $target=Join-Path $publish ("M365_$($key)_$RunStamp"+[IO.Path]::GetExtension($source))
-    [IO.File]::Move($source,$target)
+    Invoke-LoaFileRetry { param($from,$to) [IO.File]::Move($from,$to) } $source $target
     $receipts[[IO.Path]::GetFileName($target)]=(Get-FileHash -LiteralPath $target).Hash
 }
 if (!$secure) {
     $support=(New-Item -ItemType Directory -Path (Join-Path $publish 'Supporting')).FullName
     foreach ($path in $txt,$exec,$book) {
         $leaf=[IO.Path]::GetFileName($path)
-        [IO.File]::Move($path,(Join-Path $support $leaf))
+        Invoke-LoaFileRetry { param($from,$to) [IO.File]::Move($from,$to) } $path (Join-Path $support $leaf)
         $receipts["Supporting/$leaf"]=(Get-FileHash -LiteralPath (Join-Path $support $leaf)).Hash
     }
     $checks=(New-Item -ItemType Directory -Path (Join-Path $publish 'Validation')).FullName
@@ -322,14 +323,23 @@ $($snapshot.Html)<p>Exact amounts and file checksums are recorded in Reconciliat
 $label=if ($Mode -eq 'Reproduce') {'Reproduced'} else {'Reassessed'}
 $final=Join-Path $root $label
 if (Test-Path -LiteralPath $final) { $final+="-"+$attempt }
-[IO.Directory]::Move($publish,$final)
+Invoke-LoaFileRetry { param($from,$to) [IO.Directory]::Move($from,$to) } $publish $final
 Write-Host "Validated $Mode reports in $final"
 
+} catch {
+    $failed=$true
+    throw
 } finally {
     $env:LOA_OUTPUT_PROFILE=$previousProfile
     # Only the private, newly-created workspace of this attempt can be cleared.
     if ([IO.Path]::GetFullPath($stage) -eq [IO.Path]::Combine($root,".working-$attempt") -and
         $null -eq (Get-Item -LiteralPath $stage).LinkType) {
-        Remove-Item -LiteralPath $stage -Recurse -Force -ErrorAction Stop
+        try {
+            Invoke-LoaFileRetry { param($folder) Remove-Item -LiteralPath $folder -Recurse -Force -ErrorAction Stop } $stage
+        } catch {
+            # The error that stopped the run is the one to report; a second error here would replace it.
+            if (!$failed) { throw }
+            Write-Warning "Could not delete the working folder '$stage' ($($_.Exception.Message)); delete it by hand."
+        }
     }
 }
