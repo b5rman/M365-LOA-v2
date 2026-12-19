@@ -73,6 +73,36 @@ Pester test count the change was gated on. The current release is summarised in
 
 - Measured: CI suite on this change, 22,194 passed, 0 failed, 3 skipped of 22,197 across 134 containers. Analyzer check passed. Seat sweep: 618,264 synthetic seats compared with the previous version; no booked figure differed. 3,840 cards changed, in text only, all of them the shared-mailbox conversion card. The sweep reaches only the plain conversion card; the tests cover the Defender-scoped card and the secondary suggestion.
 
+### Unreleased -- Calendar use counts as activity, so a mailbox used through its calendar is no longer booked as unused
+
+- No new permission is needed, no new data is collected, and no CSV column is added or removed. The checks used synthetic data. This change moves booked amounts: an account's total can fall, and it can also rise. Amounts are EUR per year, retail, excluding VAT.
+
+- Before: the Exchange email activity report row carries two calendar counts, "Meeting Created Count" and "Meeting Interacted Count", but the cards that book an unused account did not use them. A person who works in a calendar and sends and reads no mail read as "no Exchange activity", and cards booked a saving for an unused account.
+
+- Now: calendar use counts as activity when either count is above 0 over the report period (90 days by default). There is no minimum count and no recency filter: the report gives no date for calendar use. The two counts are not added together, because the same meeting can be in both.
+
+- For the never-signed-in card (030), the dormant card (040), the no-activity card (050), the forwarding mailbox card (135) and the storage warnings card (170), only a count above 0 changes the card. A measured zero, a blank or unreadable cell and a missing column leave them as they were. Not changed: the mail counts, the activity thresholds and the Teams meeting counters.
+
+- With calendar use, the never-signed-in card (030) no longer books its plain removal, or the removal that rests on sign-ins read as automation: the account gets the activity review at Tier 2, Review, EUR 0. An account named like a service account is assessed as before.
+
+- With calendar use, the dormant card (040) no longer books the dormant-account removal. It writes the stale sign-in review at Tier 2, Review, EUR 0, or no card where the account sent and received 50 or more messages together. On both cards, a mailbox offered for conversion to a shared mailbox keeps its conversion card.
+
+- With calendar use, the no-activity card (050) is not written, because calendar use is treated like a mail read. The storage warnings card (170) reads calendar use the same way: for example, on a large mailbox with calendar use and otherwise low activity it writes its EUR 0 storage warning and names the meeting counts, where the same mailbox with zero counts gets the cold-storage card.
+
+- With calendar use, the forwarding mailbox card (135) holds the Mail Contact conversion at Tier 2, Review, EUR 0, because a Mail Contact has no calendar. The card adds, for example: "The email activity report recorded 9 meetings created and 35 meeting interactions during the reporting period."
+
+- The removal card for a standalone Exchange Online license (275) is not written with calendar use. If a meeting cell is blank or unreadable, in a meeting column the report has, that card is withheld for the mailbox. If the report lacks a meeting column and no calendar use was read, the card keeps its figure and adds: "Calendar use of this mailbox could not be checked: the email activity report lacks a meeting count column."
+
+- Measured example 1: an Office 365 E3 account, last sign-in 100 days ago, no mail, 9 meetings created and 35 meeting interactions. Before: a dormant-account removal, Tier 1, EUR 330.96. Now: the stale sign-in review at EUR 0, and the account's total is EUR 93.48, booked by the Teams unbundling card (090). That card stands down beside a dormant-account removal, but not beside a stale sign-in review.
+
+- Another example: a standalone Exchange Online account (Plan 1), with a recent sign-in, no mail and calendar use. Before: the no-activity card (050), Tier 2, EUR 0. Now: the usage observation (280), Tier 2, EUR 0. The amount stays at EUR 0, but the card changes.
+
+- An account's total can also rise. Where a held or booked unused-account card kept other cards off the account, those cards now book their own measured cases. In the seat sweep, the largest group is the rows that now book the E3 to E1 downgrade (255): 104 seats, +36,208.32 EUR.
+
+- Known limits: a card names a measured zero beside a positive, for example "0 meetings created and 35 meeting interactions". The report does not say who used the calendar. For the standalone Exchange Online card (275), a missing report row has no sentence of its own.
+
+- Measured: CI suite on this change, 21,516 passed, 0 failed, 3 skipped of 21,519 across 133 containers (the run before it: 21,384 across 132). Analyzer check passed. Seat sweep against the previous version over 611,616 synthetic seats: passed. 13,452 seats differ; 8,064 rows lower (-2,256,907.92 EUR across the synthetic seats) and 888 rows higher (+97,105.44 EUR). In the sweep, each row that moved is on a seat whose email report row has the meeting columns. Compliance cost and license cost totals unchanged. No new over-claim. Also in the sweep, 2,408 standalone Exchange Online cards (275) on seats whose report row has no meeting columns changed in text only (the "could not be checked" sentence), with no amount, tier or tag change on them.
+
 ### Unreleased -- A mail-enabled security group whose PIM lists fail counts as not supported by PIM only when both lists are explicitly refused
 
 - No new permission is needed, no new data is collected, and no CSV column is added or removed. The checks used synthetic data. Card wording, prices and how both cards compute their figures are unchanged; only which groups settle the check changes, as below.
