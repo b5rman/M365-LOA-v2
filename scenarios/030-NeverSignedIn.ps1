@@ -1021,7 +1021,7 @@
             $automationOverrideNote = Get-AutomationOverrideNote -Ctx $ctx -Tenant $tenant -HasHumanTeamsSignal $hasHumanTeamsSignal -HasHumanPbiSignal $hasHumanPbiSignal
             # A held automation reading gets no conversion offer above, so the card says why.
             if ($heldAutomation030 -and $automationOverrideNote -eq '') {
-                $automationOverrideNote = " The non-interactive sign-in log also shows active unattended use.$($ctx.NiEvidence) No shared-mailbox conversion is proposed while automation may still sign in to this account."
+                $automationOverrideNote = "$($ctx.NiEvidence) No shared-mailbox conversion is proposed while automation may still sign in to this account."
             }
             $rec = [Recommendation]::new()
             # RC7 ordinal 17: signInActivity does NOT age out on any retention clock (per

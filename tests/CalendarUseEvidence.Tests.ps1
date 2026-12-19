@@ -489,13 +489,18 @@ Describe 'Finding 28 card 030: the account with no sign-in on record and a calen
         @{ MailboxMB = 200 }
         @{ MailboxMB = 52000 }
     ) {
-        $run = Invoke-CalSet (New-CalSeat -Skus 'ENTERPRISEPACK' -Arm never -Upn 'svc_scan@contoso.com' -Verdict 'Automation' -MailboxMB $MailboxMB -Mail @{ Send = 0; Receive = 150; Read = 0; Created = 9; Interacted = 0 })
+        $seat = New-CalSeat -Skus 'ENTERPRISEPACK' -Arm never -Upn 'svc_scan@contoso.com' -Verdict 'Automation' -MailboxMB $MailboxMB -Mail @{ Send = 0; Receive = 150; Read = 0; Created = 9; Interacted = 0 }
+        # Two sentences after a leading space, the shape SignInLogCollection builds for an Automation reading.
+        $seat.Ctx.NiEvidence = ' Non-interactive sign-in log (last 7 days): 40 events across 1 app. This pattern is consistent with unattended automation.'
+        $run = Invoke-CalSet $seat
         (Get-CalTags $run) | Should -Not -Contain 'SHARED_MBX_CANDIDATE'
         $card = Get-CalCard $run 'NEVER_SIGNED_IN'
         $card.Count | Should -Be 1
         $card[0].Tier | Should -Be 2
         $card[0].Metadata['RemediationIneligible'] | Should -BeTrue
-        $card[0].Text | Should -Match 'also shows active unattended use'
+        $card[0].Text | Should -Match 'consistent with unattended automation'
+        # Seven bullets is a card's maximum (owner).
+        @($card[0].Text -split '(?<=\.)\s+(?=[A-Z])').Count | Should -BeLessOrEqual 7
         $card[0].Text | Should -Match 'No shared-mailbox conversion is proposed'
         $card[0].Text | Should -Match 'calendar activity: 9 meetings created'
         $card[0].Text | Should -Not -Match 'Consider whether conversion'
