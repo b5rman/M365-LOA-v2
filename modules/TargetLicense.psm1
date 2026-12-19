@@ -721,9 +721,9 @@ function Get-TargetLicenseBlockers {
 
     # -- Audit finding 17: Microsoft 365 F3 gives access rights to Windows Enterprise on Azure Virtual Desktop, F1 does not, and the audit has
     # no record of that use. Where card 265 booked the move it has answered the question. Otherwise F1 is withheld unless another held license
-    # keeps the rights: not where the card asks the question itself, and not where a booked card may take that license. The row names the
-    # switched-off plans without their license, so a Windows plan switched off anywhere counts against every license; a row without that
-    # column verifies nothing.
+    # keeps the rights, and also where the card asks the question itself or any other card books: the row does not say which license that card
+    # takes. The row names the switched-off plans without their license, so a Windows plan switched off anywhere counts against every license.
+    # An export without that column verifies nothing; an empty cell is a measured "nothing off" (the inventory builds it with the license list).
     $breakdown = Get-TlCell $UserRow 'Savings Breakdown'
     if ($CandidateTier -eq 'F1' -and $breakdown -notmatch '(^|;)\s*F3_TO_F1=' -and (Resolve-SkuCanonicalBase -Sku $CurrentBaseSku -SkuData $SkuData) -eq 'SPE_F1') {
         $avdTenant = @{ SkuData = $SkuData }
@@ -733,7 +733,7 @@ function Get-TargetLicenseBlockers {
             $avdTenant.UserLicenseOffTokensMap = @{ row = $offByLicense }
         }
         $avdKeeper = Get-LoaAvdSurvivor -Ctx @{ UPN = 'row'; SkuList = [string[]]$held } -Tenant $avdTenant -PriorResults @{} -RemovedSku $CurrentBaseSku
-        if (-not $avdKeeper -or $breakdown -match '(^|;)\s*(WINDOWS_WASTE|LEGACY_SERVICE)=' -or
+        if (-not $avdKeeper -or -not [string]::IsNullOrWhiteSpace($breakdown) -or
             (Get-TlCell $UserRow 'Assessment') -match 'The audit cannot see Azure Virtual Desktop use') {
             $blocked = $true
             [void]$codes.Add('AVD_RIGHTS')

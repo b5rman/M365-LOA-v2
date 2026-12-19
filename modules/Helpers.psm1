@@ -9431,7 +9431,7 @@ function Get-LoaAvdSurvivor {
         foreach ($tag in @($PriorResults.Keys)) {
             if ($script:LoaAvdNeutralTags -contains $tag) { continue }
             foreach ($rec in @($PriorResults[$tag])) {
-                if ($null -ne $rec -and $rec.Savings -gt 0 -and @($rec.Metadata['FlaggedSkus'] | Where-Object { $_ }).Count -eq 0) { return $null }
+                if ($null -ne $rec -and $rec.Savings -gt 0 -and @(if ($rec.Metadata) { $rec.Metadata['FlaggedSkus'] | Where-Object { $_ } }).Count -eq 0) { return $null }
             }
         }
     }

@@ -286,7 +286,7 @@ Describe 'The right-sizing view offers no F1 where the Azure Virtual Desktop rig
         @{ Name = 'the plan is off and the mailbox is forwarded'; Off = $true; Set = { param($c) $c.ForwardingTarget = 'colleague@test.invalid' } }
         @{ Name = 'the plan is off and mail is read, so there is no card'; Off = $true; Set = { param($c) $c.EmailRead = 3; $c.Email.'Read Count' = '3' } }
         @{ Name = 'the row has no switched-off plans column'; Drop = 'Disabled Plans'; Set = { param($c) $c.ForwardingTarget = 'colleague@test.invalid' } }
-        @{ Name = 'card 215 books the Windows license'; Booked = 'WINDOWS_WASTE=83.16'; Set = { param($c) $c.ForwardingTarget = 'colleague@test.invalid' } }
+        @{ Name = 'another card books'; Booked = 'ANY_OTHER_CARD=10.00'; Set = { param($c) $c.ForwardingTarget = 'colleague@test.invalid' } }
     ) {
         function script:Get-ViewRow([bool]$PlanOff) {
             $c = script:New-AvdCtx @('SPE_F1', 'WIN10_VDA_E3'); & $Set $c
@@ -302,6 +302,26 @@ Describe 'The right-sizing view offers no F1 where the Azure Virtual Desktop rig
         $model = Build-TargetLicenseModel -UserRow $row -SkuData $script:sku
         $model.TargetBaseSku | Should -Be 'SPE_F1'
         @($model.BlockCodes) | Should -Contain 'AVD_RIGHTS'
+    }
+    It 'withholds it where card 215 books the Windows license and card 265 holds the move for the mailbox' {
+        $c = script:New-AvdCtx @('SPE_F1', 'WIN10_PRO_ENT_SUB'); $c.ForwardingTarget = 'colleague@test.invalid'
+        $control = @(@((script:Get-Run $c).Row) | ConvertTo-Csv | ConvertFrom-Csv)[0]
+        (Build-TargetLicenseModel -UserRow $control -SkuData $script:sku).TargetBaseSku | Should -Be 'M365_F1' -Because 'control: without the card the view offers the move'
+        $t = script:New-AvdTenant
+        $t.Lookups.Activations = @{ $script:upn = @([pscustomobject]@{ 'User Principal Name' = $script:upn; 'Product Type' = 'Microsoft 365 Apps'; Windows = '0'; Mac = '1'; 'Windows 10 Mobile' = '0'; iOS = '1'; Android = '0' }) }
+        $run = script:Get-Run $c $t
+        "$($run.Row.'Savings Breakdown')" | Should -Match 'WINDOWS_WASTE=83\.16' -Because 'non-vacuity: 215 books'
+        $run.Card[0].Text | Should -Match 'The mailbox may still be needed' -Because 'non-vacuity: 265 does not ask the question here'
+        script:Assert-NoF1Move $run
+    }
+    It 'reads the switched-off plan in the words the export writes' {
+        $c = script:New-AvdCtx @('SPE_F1', 'WIN10_VDA_E3'); $c.ForwardingTarget = 'colleague@test.invalid'
+        $recs = @(Invoke-Scenarios $script:all $c (script:New-AvdTenant @{ WIN10_VDA_E3 = @($script:vdaPlan) }))
+        $off = [System.Collections.Generic.HashSet[string]]::new([string[]]@($script:vdaPlan, 'UNIVERSAL_PRINT_01'), [StringComparer]::OrdinalIgnoreCase)
+        $row = Build-UserRow -Context $c -Recommendations $recs -PrimaryCategory (Get-PrimaryCategory $recs) -SkuInventoryData @{ UserDisabledPlansMap = @{ $script:upn = $off } }
+        $csv = @(@($row) | ConvertTo-Csv | ConvertFrom-Csv)[0]
+        "$($csv.'Disabled Plans')" | Should -Match 'Virtualization Rights'
+        @((Build-TargetLicenseModel -UserRow $csv -SkuData $script:sku).BlockCodes) | Should -Contain 'AVD_RIGHTS'
     }
     It 'follows card 265 where it booked the move, also with the Windows plan of another license off' {
         $run = script:Get-Run (script:New-AvdCtx @('SPE_F1', 'WIN10_VDA_E3'))
