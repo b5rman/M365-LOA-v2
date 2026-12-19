@@ -13522,7 +13522,9 @@ function Get-LoaRemovableDirectLicense {
         name; such a group, and one with no entry, cannot be named and is no provider.
 
         .OUTPUTS
-        hashtable. Part number -> [string[]] the display names of the healthy groups that keep it, sorted.
+        hashtable. Part number -> [string[]] the display names of the healthy groups that keep it, sorted:
+        ONE ENTRY PER GROUP, so two groups that share a display name give that name twice. More than one
+        entry means the licence may be kept by the groups together and by none of them alone.
         Empty (never $null) when nothing is proven.
     #>
     [CmdletBinding()]
@@ -13623,7 +13625,7 @@ function Get-LoaRemovableDirectLicense {
         $lost.ExceptWith([string[]]@($directDisabled))
         if ($lost.Count -gt 0) { continue }
 
-        $removable[$key] = [string[]]@($leg.Providers | ForEach-Object { $_.Name } | Sort-Object -Unique)
+        $removable[$key] = [string[]]@($leg.Providers | ForEach-Object { $_.Name } | Sort-Object)
     }
 
     return $removable
