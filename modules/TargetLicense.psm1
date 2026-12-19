@@ -737,7 +737,7 @@ function Get-TargetLicenseBlockers {
             (Get-TlCell $UserRow 'Assessment') -match 'The audit cannot see Azure Virtual Desktop use') {
             $blocked = $true
             [void]$codes.Add('AVD_RIGHTS')
-            [void]$notes.Add('Microsoft 365 F1 does not include the Azure Virtual Desktop access rights of Microsoft 365 F3, and this view cannot confirm that another license keeps them after the other changes proposed for this account -- target base kept as current')
+            [void]$notes.Add('Microsoft 365 F1 does not include the Azure Virtual Desktop access rights of Microsoft 365 F3, and this view cannot confirm that another license keeps them -- target base kept as current')
         }
     }
 

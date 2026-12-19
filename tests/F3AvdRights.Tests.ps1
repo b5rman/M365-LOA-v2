@@ -142,8 +142,8 @@ Describe 'Card 265 holds F3 to F1 where no other license keeps the Azure Virtual
         $rec = script:Invoke-265 (script:New-AvdCtx @('SPE_F1', 'SPB')) (script:New-AvdTenant) @{ $Tag = @($card) }
         if ($Held) { script:Assert-AvdHeld $rec } else { $rec.Savings | Should -Be 76.32d }
         # A card without any metadata names no license either.
-        $card.Metadata = $null
-        (script:Invoke-265 (script:New-AvdCtx @('SPE_F1', 'SPB')) (script:New-AvdTenant) @{ $Tag = @($card) }).Savings | Should -Be $(if ($Held) { 0d } else { 76.32d })
+        $bare = [Recommendation]::new(); $bare.Tag = $Tag; $bare.Savings = 10; $bare.Metadata = $null
+        (script:Invoke-265 (script:New-AvdCtx @('SPE_F1', 'SPB')) (script:New-AvdTenant) @{ $Tag = @($bare) }).Savings | Should -Be $(if ($Held) { 0d } else { 76.32d })
         # The same card at EUR 0 takes nothing.
         $card.Savings = 0
         (script:Invoke-265 (script:New-AvdCtx @('SPE_F1', 'SPB')) (script:New-AvdTenant) @{ $Tag = @($card) }).Savings | Should -Be 76.32d
@@ -277,6 +277,7 @@ Describe 'The right-sizing view offers no F1 where the Azure Virtual Desktop rig
         foreach ($model in (script:Get-Model $Sku), (script:Get-Model $Sku -NoCard)) {
             $model.TargetBaseSku | Should -Be $Sku
             @($model.BlockCodes) | Should -Contain 'AVD_RIGHTS'
+            $model.Evidence | Should -Match 'cannot confirm that another license keeps them -- target base kept as current'
         }
     }
     It 'offers it beside a Windows license, unless card 265 asks the question' {
