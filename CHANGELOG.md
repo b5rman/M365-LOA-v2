@@ -15,6 +15,134 @@ Pester test count the change was gated on. The current release is summarised in
 - Added shared wording for the remediation dashboard and Word proposal. The reports present checks before actions, distinguish alternatives from included savings and keep existing progress keys.
 - Added synthetic regression comparisons for ordered findings, original export columns, target licences and remediation plans. Run `tools/Measure-AssessmentSummaries.ps1` on a reviewed CSV to check readability without printing account text.
 
+### Unreleased -- The telephone note is one sentence when both call logs are complete and hold no call
+
+- No new permission is needed, no new data is collected, and no CSV column is added or removed. The checks used synthetic data. No booked amount, tier, confidence, tag or category changes, and the wording of the right-sizing view is not changed.
+
+- Before (two sentences): "No PSTN or Direct Routing calls were recorded during the period checked. Before switching, verify that no assigned telephone number or operational phone service depends on Teams."
+
+- Now (one sentence): "No PSTN or Direct Routing calls were recorded during the period checked, so before switching verify that no assigned telephone number or operational phone service depends on Teams."
+
+- Why: the dashboard shows each sentence of a card as its own bullet, so the note now takes one bullet instead of two. What it asks for and when it appears are unchanged.
+
+- Measured on synthetic accounts (Microsoft 365 E5, complete call logs with no call, a mailbox offered for conversion to a shared mailbox, every optional sentence present): the plain never-signed-in conversion card (030) goes from 8 bullets to 7 with calendar use (7 to 6 without); the Defender-scoped dormant conversion card (040) goes from 8 to 7; the Defender-scoped never-signed-in conversion card (030) goes from 9 to 8.
+
+- Known limit: with every optional sentence present, the Defender-scoped never-signed-in conversion card (030) still shows 8 bullets, one more than the dashboard's intended maximum of seven.
+
+- Measured: CI suite on this change, 22,353 passed, 0 failed, 3 skipped of 22,356 across 134 containers. Analyzer check passed. Seat sweep: 622,696 synthetic seats compared with the previous version; no booked figure differed (row savings, compliance cost and license cost totals identical; tier, category, savings breakdown and tags changed on 0 seats). 21,582 cards on 16,760 seats changed, in text only.
+
+### Unreleased -- The short Assessment Summary names a mailbox's calendar counts
+
+- No new permission is needed, no new data is collected, and no CSV column is added or removed. The checks used synthetic data. Card text, `Assessment Details`, amounts, tiers and tags are not changed, and legacy text mode is not changed.
+
+- Before: where a card named a mailbox's calendar counts, only `Assessment Details` carried them. The short summary did not.
+
+- Now: in the reviewed text mode (the default for new audits), the short summary in the `Assessment Summary` column adds one sentence; on the shared-mailbox conversion cards it follows the mail sentence. For example: "The calendar recorded 2 meetings created and 7 meeting interactions in 90 days."
+
+- The sentence needs both of these: the email activity report shows a calendar count above 0 for the mailbox, and the card's own text prints those counts. No sentence is added for a calendar with no recorded use, for a card whose text does not print the counts, or for a blocked or held conversion.
+
+- A count the report did not give has no label and no zero. For example: "The calendar recorded 2 meetings created in 90 days." The number of days is the report period: 90 by default, and a 30-day period was tested.
+
+- An account with several cards that print the counts gets the sentence once.
+
+- Unchanged: a deferred change keeps its one-line "Defer ..." summary, which carries no evidence sentence and did not carry the mail counts either.
+
+- Tested on the never-signed-in card (030), the dormant card (040), their shared-mailbox conversion cards, the stale sign-in card, the storage warning card and the held forwarding-mailbox card.
+
+- Measured: CI suite on this change, 22,276 passed, 0 failed, 3 skipped of 22,279 across 134 containers. Analyzer check passed. Seat sweep: not applicable; the sweep does not exercise the summary text, and the tests cover it.
+
+### Unreleased -- The shared-mailbox conversion card names calendar use and asks the customer to confirm delegates
+
+- No new permission is needed, no new data is collected, and no CSV column is added or removed. The checks used synthetic data. Which mailboxes are offered the conversion, tier, confidence, license claims, booked amount and remediation package are not changed.
+
+- Now: where the never-signed-in card (030) or the dormant card (040) offers to convert a mailbox to a shared mailbox, and the email activity report shows calendar use (a meetings-created or meeting-interactions count above 0 over the report period), the card adds one sentence. For example: "The mailbox recorded 2 meetings created and 7 meeting interactions during the report period, so confirm that delegates use this calendar before converting the mailbox."
+
+- A count the report did not give has no label and no zero. For example: "The mailbox recorded 2 meetings created during the report period, so confirm that delegates use this calendar before converting the mailbox."
+
+- Why: a shared mailbox keeps its calendar, so calendar use does not withdraw the conversion. The report does not say who used the calendar, so the card names the counts and asks.
+
+- Where the sentence is: the shared-mailbox conversion cards (030 and 040), in the plain form and in the form for a mailbox in scope of a Defender for Office 365 policy; and the secondary conversion suggestion on the never-signed-in card (030) for a receive-only mailbox below the conversion card's thresholds (more than 100 messages received and more than 100 MB). In the reviewed text mode, `Assessment Details` carries the new sentences.
+
+- Beside calendar use, the words "no other workload activity" on the secondary suggestion are replaced, because they would be false beside a calendar. For example, it now reads: "The mail profile is receive-only (0 sent, 10 received)."
+
+- Beside calendar use only, the opening "Two paths worth considering. Path A: ..." on the Defender-scoped card becomes "Two paths worth considering: Path A: ...", so that it is one bullet on the dashboard. Without calendar use, that card's text is what it was.
+
+- No calendar sentence for a conversion blocked by the archive or by mailbox size over 50 GB, for a conversion card or a secondary suggestion held for Exchange data loss prevention or for the telephone service, or for a card in the onboarding window, which offers no conversion.
+
+- Unchanged: a measured zero, a blank cell, a missing column and a missing report row leave every card exactly as it was.
+
+- Measured: CI suite on this change, 22,194 passed, 0 failed, 3 skipped of 22,197 across 134 containers. Analyzer check passed. Seat sweep: 618,264 synthetic seats compared with the previous version; no booked figure differed. 3,840 cards changed, in text only, all of them the shared-mailbox conversion card. The sweep reaches only the plain conversion card; the tests cover the Defender-scoped card and the secondary suggestion.
+
+### Unreleased -- Calendar use counts as activity, so a mailbox used through its calendar is no longer booked as unused
+
+- No new permission is needed, no new data is collected, and no CSV column is added or removed. The checks used synthetic data. This change moves booked amounts: an account's total can fall, and it can also rise. Amounts are EUR per year, retail, excluding VAT.
+
+- Before: the Exchange email activity report row carries two calendar counts, "Meeting Created Count" and "Meeting Interacted Count", but the cards that book an unused account did not use them. A person who works in a calendar and sends and reads no mail read as "no Exchange activity", and cards booked a saving for an unused account.
+
+- Now: calendar use counts as activity when either count is above 0 over the report period (90 days by default). There is no minimum count and no recency filter: the report gives no date for calendar use. The two counts are not added together, because the same meeting can be in both.
+
+- For the never-signed-in card (030), the dormant card (040), the no-activity card (050), the forwarding mailbox card (135) and the storage warnings card (170), only a count above 0 changes the card. A measured zero, a blank or unreadable cell and a missing column leave them as they were. Not changed: the mail counts, the activity thresholds and the Teams meeting counters.
+
+- With calendar use, the never-signed-in card (030) no longer books its plain removal, or the removal that rests on sign-ins read as automation: the account gets the activity review at Tier 2, Review, EUR 0. An account named like a service account is assessed as before.
+
+- With calendar use, the dormant card (040) no longer books the dormant-account removal. It writes the stale sign-in review at Tier 2, Review, EUR 0, or no card where the account sent and received 50 or more messages together. On both cards, a mailbox offered for conversion to a shared mailbox keeps its conversion card.
+
+- With calendar use, the no-activity card (050) is not written, because calendar use is treated like a mail read. The storage warnings card (170) reads calendar use the same way: for example, on a large mailbox with calendar use and otherwise low activity it writes its EUR 0 storage warning and names the meeting counts, where the same mailbox with zero counts gets the cold-storage card.
+
+- With calendar use, the forwarding mailbox card (135) holds the Mail Contact conversion at Tier 2, Review, EUR 0, because a Mail Contact has no calendar. The card adds, for example: "The email activity report recorded 9 meetings created and 35 meeting interactions during the reporting period."
+
+- The removal card for a standalone Exchange Online license (275) is not written with calendar use. If a meeting cell is blank or unreadable, in a meeting column the report has, that card is withheld for the mailbox. If the report lacks a meeting column and no calendar use was read, the card keeps its figure and adds: "Calendar use of this mailbox could not be checked: the email activity report lacks a meeting count column."
+
+- Measured example 1: an Office 365 E3 account, last sign-in 100 days ago, no mail, 9 meetings created and 35 meeting interactions. Before: a dormant-account removal, Tier 1, EUR 330.96. Now: the stale sign-in review at EUR 0, and the account's total is EUR 93.48, booked by the Teams unbundling card (090). That card stands down beside a dormant-account removal, but not beside a stale sign-in review.
+
+- Another example: a standalone Exchange Online account (Plan 1), with a recent sign-in, no mail and calendar use. Before: the no-activity card (050), Tier 2, EUR 0. Now: the usage observation (280), Tier 2, EUR 0. The amount stays at EUR 0, but the card changes.
+
+- An account's total can also rise. Where a held or booked unused-account card kept other cards off the account, those cards now book their own measured cases. In the seat sweep, the largest group is the rows that now book the E3 to E1 downgrade (255): 104 seats, +36,208.32 EUR.
+
+- Known limits: a card names a measured zero beside a positive, for example "0 meetings created and 35 meeting interactions". The report does not say who used the calendar. For the standalone Exchange Online card (275), a missing report row has no sentence of its own.
+
+- Measured: CI suite on this change, 21,516 passed, 0 failed, 3 skipped of 21,519 across 133 containers (the run before it: 21,384 across 132). Analyzer check passed. Seat sweep against the previous version over 611,616 synthetic seats: passed. 13,452 seats differ; 8,064 rows lower (-2,256,907.92 EUR across the synthetic seats) and 888 rows higher (+97,105.44 EUR). In the sweep, each row that moved is on a seat whose email report row has the meeting columns. Compliance cost and license cost totals unchanged. No new over-claim. Also in the sweep, 2,408 standalone Exchange Online cards (275) on seats whose report row has no meeting columns changed in text only (the "could not be checked" sentence), with no amount, tier or tag change on them.
+
+### Unreleased -- A mail-enabled security group whose PIM lists fail counts as not supported by PIM only when both lists are explicitly refused
+
+- No new permission is needed, no new data is collected, and no CSV column is added or removed. The checks used synthetic data. Card wording, prices and how both cards compute their figures are unchanged; only which groups settle the check changes, as below.
+
+- Unchanged: before a move from Microsoft Entra ID P2 to Microsoft Entra ID P1 is proposed, the audit reads Entra governance use, including eligible or time-bound membership or ownership of groups managed in Privileged Identity Management (PIM for Groups). Microsoft Graph has no list of PIM-managed groups, so the audit reads two lists for each group that can be PIM-managed: the eligibility list and the assignment list. If the groups cannot all be settled, the check stays open: the Entra ID P2 downgrade card (200) books no saving and sits at Review, and where that card is withheld for this reason, the Microsoft Entra Suite consolidation card (232) books no saving for that account either and also sits at Review.
+
+- Before: a mail-enabled security group (not a Microsoft 365 group) was treated as not supported by PIM when one of its PIM lists failed on its first page with HTTP 400 and no readable JSON error body, nothing was read from the group, and its other list either failed the same way or answered with an empty list. An unreadable answer could therefore be taken as proof that the group does not support PIM.
+
+- Now: such a group is treated as not supported by PIM only when both lists are refused, each refusal is HTTP 400 on the first page with no items, and each carries Microsoft Graph's explicit error code `ResourceTypeNotSupported`.
+
+- Measured: in tests with synthetic data, on an account holding Microsoft 365 E3, Entra ID P2 and Entra ID Governance where the only group is a mail-enabled security group. Both lists refused with HTTP 400 and the explicit code settle the check, and the Entra ID P2 downgrade card keeps its figure; before this change that case left the check open. Both lists refused with HTTP 400 and no error details leave the check open, and the Entra ID P2 downgrade card and the Microsoft Entra Suite consolidation card each book EUR 0 at Review; before this change that case settled the check.
+
+- Now: these other answers also leave the check open for such a group, each one tested: the code `ResourceTypeNotSupported` on both lists with HTTP 403 or HTTP 500; a different error code on one list; one list refused while the other answers with an empty list; an error body that cannot be read unambiguously.
+
+- Unchanged: a group whose eligibility list returns items is still counted as PIM-managed, and the accounts eligible through it still count, also when its other list fails. An HTTP 400 from a group that is not a mail-enabled security group still leaves the check open.
+
+- Now: for a group whose PIM reads leave the check open, the run log has one summary line that names each failed list with its reason, page and HTTP status, in place of one line per failed list. Retry lines on HTTP 429 and 5xx are unchanged. As before, the log does not contain the text of a Microsoft Graph error message.
+
+- Measured: the seat sweep compared 611,616 synthetic seats with the previous version and no booked figure differed. The sweep does not exercise this rule; the tests cover it.
+
+### Unreleased -- The bundle consolidation card says a Teams Rooms license stays with its meeting-room device
+
+- No new permission is needed, no new data is collected, and no CSV column is added or removed. The checks used synthetic data. No booked amount moves; only card text changes.
+
+- Before: the bundle consolidation card (185) treated a priced Teams Rooms license like any other license held beside the three it consolidates. For example, beside Office 365 E5, Enterprise Mobility + Security E5 and Windows E5 with a Microsoft 365 E5 target, the card said "Additionally, the bundle would cover the co-held Microsoft Teams Rooms Pro -- consolidating would supersede it as well". Under other targets, for example a Microsoft 365 E3 bundle, the card named it among the co-held licenses that remain a separate cost, with no reason given.
+
+- Now: the card recognizes a priced Teams Rooms license before it compares anything with the bundle, in both the E3 and the E5 family. The license gets a sentence of its own: "The co-held Microsoft Teams Rooms Pro belongs to a meeting-room device, so it is retained for its device as a separate cost and the bundle does not replace it." With two such licenses the sentence is plural and names both.
+
+- Now: the Teams Rooms license no longer appears in the "would supersede" sentence or in the general sentence about licenses that remain a separate cost.
+
+- Now: where an earlier card on the same account already books a saving on the Teams Rooms license itself, the bundle card does not name the license. The exception is a removal that waits on a litigation hold: there the bundle card says the license is retained, because it stays while the hold stands.
+
+- Unchanged: other co-held licenses are treated as before. For example, Power BI Pro beside the E5 licenses is still listed as covered by the Microsoft 365 E5 bundle.
+
+- Unchanged: a Teams Rooms license with a price of zero, such as Teams Rooms Basic, is not named on the card.
+
+- Not changed: for example, Office 365 E5, Enterprise Mobility + Security E5 and Windows E5 beside Teams Rooms Pro still book one bundle card at EUR 148.56 per year (retail, excluding VAT), funded only by those three licenses. Tier, confidence, card number and remediation package membership are unchanged.
+
+- Measured: the seat sweep compared 618,264 synthetic seats with the previous version and no booked figure differed. None of those seats reaches the new sentence, so the unit tests cover it, not the sweep.
+
 ### Unreleased -- The overlapping-license card offers a direct removal only where the group covers it
 
 - No new permission is needed and no new data is collected. The checks used synthetic data only. The card books EUR 0.
@@ -31,7 +159,7 @@ Pester test count the change was gated on. The current release is summarised in
 
 - Now: a direct assignment that is itself in error can still be offered for removal when a healthy group covers it. Its error stays on the license-error card, which is unchanged. Where the data does not state an assignment's switched-off plans, this is not read as nothing switched off, and that assignment proves nothing.
 
-- Now: the card names in parentheses only the healthy group or groups that keep the named licenses (before: every group the account receives licenses from), and adds the sentence "At audit time the group assignment was active, without errors, and enabled every service plan the direct assignment enables." The step of the remediation package "Remove group-shadowed assignments" reads "Remove the direct assignment of each license the assessment names, and no other; the group assignment it names remains authoritative". The action shown in the dashboard and the remediation proposal reads "Remove only the direct assignments named in each assessment, and only if the group keeps every required service enabled."
+- Now: the card names in parentheses only the healthy group or groups that keep the named licenses (before: every group the account receives licenses from), and adds the sentence "At audit time the group assignment was active, without errors, and enabled every service plan the direct assignment enables." Where a named license is kept by more than one healthy group, the card instead reads "At audit time the group assignments named were active, without errors, and together enabled every service plan the direct assignment enables." Two groups that share a display name count as two groups, and the card prints that name once; with one group per license, the earlier sentence is unchanged. The step of the remediation package "Remove group-shadowed assignments" reads "Remove the direct assignment of each license the assessment names, and no other; the group assignment it names remains authoritative". The action shown in the dashboard and the remediation proposal reads "Remove only the direct assignments named in each assessment, and only if the group keeps every required service enabled."
 
 - Now: the executive summary's overlapping-assignments count counts only the accounts that get a card, so it can be lower than the number of accounts with a license held both ways.
 

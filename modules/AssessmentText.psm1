@@ -609,7 +609,7 @@ function Get-LoaFindingText {
             "$size Check whether $plan and the required add-ons preserve the archive, security coverage and app access.$cost"
         }
         'F3_TO_F1' {
-            'Before considering F1, verify mailbox and OneDrive needs, delegated access, forwarding and shared mailboxes. Preserve any required mailbox license.'
+            'Before considering F1, verify mailbox and OneDrive needs, delegated access, forwarding and shared mailboxes. Preserve any required mailbox or Azure Virtual Desktop license.'
         }
         'EXO_ONLY_DOWNGRADE' {
             $rank = 1

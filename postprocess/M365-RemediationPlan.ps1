@@ -1781,6 +1781,7 @@ function rsBlockCodeProse(c) {
     'TEAMS_ADDON_DEPENDENCY': 'a held Teams-dependent add-on requires the Teams entitlement the current base supplies',
     'TELEPHONE_SERVICE': 'the licenses held include Teams Phone, a calling plan or calling minutes beside Phone System, or Phone System with calls recorded or not ruled out, and the target is not shown to keep both Teams and Phone System',
     'VDI_OR_CLOUD_PC': 'a held Windows 365 Cloud PC license requires Intune, Entra ID P1 and Windows Enterprise, which the lowest rungs do not carry',
+    'AVD_RIGHTS': 'the current base includes Azure Virtual Desktop access rights that the lower base does not, and this view cannot confirm that another license keeps them',
     'TEAMS_DESKTOP_CLIENT': 'the Teams desktop client is in use, so this is not a web-only or mobile-only profile',
     'INTUNE_ENTITLEMENT': 'the lower base does not carry the Intune device management the current one provides',
     'RISK_CA_P2': 'risk-based Conditional Access is in scope and the lower base does not carry Entra ID P2'

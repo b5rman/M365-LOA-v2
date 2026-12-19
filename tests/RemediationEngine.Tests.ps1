@@ -2131,7 +2131,7 @@ Describe 'Spec Lane B -- RemediationActions.json EX-07(a)/EX-14 text sweep' {
             , @('verify no litigation hold;', 'verify that no hold or retention policy applies;')
             , @('verify no litigation hold or active archive;', 'verify that no hold or retention policy applies and there is no active archive;')
             , @('Verify hold status in EXO; remove license where no hold applies', 'Verify hold and retention status; remove license where no hold or retention policy applies')
-            , @('Confirm zero usage pattern; reassign F1', 'Check delegates, forwarding and shared mailbox access; keep any mailbox license the assessment names; reassign F1')
+            , @('Confirm zero usage pattern; reassign F1', 'Check delegates, forwarding and shared mailbox access; keep any mailbox or Azure Virtual Desktop license the assessment names; reassign F1')
         )
         $drift = [System.Collections.Generic.List[string]]::new()
         foreach ($p in $script:sweepMasterRaw.Actions.PSObject.Properties) {

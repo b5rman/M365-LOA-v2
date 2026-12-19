@@ -415,7 +415,7 @@ $script:templates = @{
     F3_TO_F1 = @{
         Title = 'Compare F3 and F1'
         Lead = 'Check delegates, forwarding and shared access.'
-        Action = 'Consider F1 only if it meets requirements. Retain any separate mailbox license named in the assessment.'
+        Action = 'Consider F1 only if it meets requirements. Retain any separate mailbox or Azure Virtual Desktop license named in the assessment.'
         Verify = 'Test access and mail routing.'
     }
     ENTRA_P2_DOWNGRADE = @{
