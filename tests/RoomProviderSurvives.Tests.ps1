@@ -283,9 +283,9 @@ BeforeAll {
         $it = if ($Claimed.Count -eq 1) { 'it' } else { 'them' }
         return " The standalone $(Join-RpsNames $Claimed) $isAre also put forward by the duplicate-coverage assessment as included in $(Get-RpsName $Provider). Removing $it here rests on this assessment's finding that a resource account needs none of these licenses, not on that license staying."
     }
-    # The sentence an E5 removal carries when two complete call logs show no call (audit finding 32, the owner's wording of 2026-12-14).
+    # The sentence an E5 removal carries when two complete call logs show no call (audit finding 32, the owner's wording of 2026-12-14, one sentence since 2026-12-18).
     function script:Get-RpsQuietNote {
-        return ' No PSTN or Direct Routing calls were recorded during the period checked. Before switching, verify that no assigned telephone number or operational phone service depends on Teams.'
+        return ' No PSTN or Direct Routing calls were recorded during the period checked, so before switching verify that no assigned telephone number or operational phone service depends on Teams.'
     }
     # Kind (c), first half: the two removals are alternatives (the provider's name, the standalone licences it was said to cover).
     function script:Get-RpsNoteAlt {

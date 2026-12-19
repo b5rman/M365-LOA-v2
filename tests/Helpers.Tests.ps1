@@ -12520,6 +12520,29 @@ Describe 'Read-GraphListComplete -- a Graph list read that says whether it read 
         $r.FailedPage | Should -Be 1
         $global:LoaGlcCalls.Count | Should -Be 1 -Because 'nothing is retried or rethrown here'
     }
+    It 'B1 isolates the response body and redacts diagnostics for <_>' -ForEach @('BadRequest','Request_UnsupportedQuery','ResourceTypeNotSupported') {
+        $expected = $_
+        $nl = if ($expected -eq 'BadRequest') { "`n" } else { "`r`n" }
+        $sample = @('X-Diagnostic: {"trace":"ZZCANARYheader"}','X-Other: {"error":{"code":"Wrong"}}','',
+            ('{"error":{"code":"' + $expected + '","message":"échec { } ZZCANARYbody","ZZCANARYkey":1,"innerError":{"ZZCANARYinner":1}}}')) -join $nl
+        $record = New-GlcError -Status 400
+        $record.ErrorDetails = [System.Management.Automation.ErrorDetails]::new($sample)
+        $global:LoaGlcRoutes['v1.0/x/items'] = $record
+        $ran = Invoke-Glc
+        $ran.Result.ErrorCode | Should -BeExactly $expected
+        $output = @($ran.Console) + @($global:LoaGlcLog | ForEach-Object { $_.Message })
+        [bool](($output -join ' ') -match 'ZZCANARY') | Should -BeFalse
+    }
+    It 'B1 rejects ambiguous, malformed, header-only and untrusted labels' {
+        $json = '{"error":{"code":"ResourceTypeNotSupported"}}'
+        foreach ($sample in @("X-Info: $json", "$json`n$json", "$json`n{", $json.Substring(1), 'text', '{"error":{}}',
+            '{"error":{"code":"unsafe label"}}','{"error":{"code":"BadRequest","code":"ResourceTypeNotSupported"}}',
+            '{"error":{"innerError":{"code":"ResourceTypeNotSupported"}}}')) {
+            $record = New-GlcError -Status 400
+            $record.ErrorDetails = [System.Management.Automation.ErrorDetails]::new($sample)
+            (Get-LoaGraphFailureInfo -ErrorRecord $record).Code | Should -Not -Be 'ResourceTypeNotSupported'
+        }
+    }
     It 'ErrorCode says whether the failure carried a JSON error body, and only its code, never the message (Lane C)' {
         # No JSON at all (the form probe runs 1, 1b and 2 saw on a 400): ''.
         $global:LoaGlcRoutes['v1.0/x/items'] = New-GlcError -Status 400

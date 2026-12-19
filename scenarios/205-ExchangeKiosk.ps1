@@ -104,7 +104,8 @@
         # Exchange Online Kiosk supports POP but explicitly does not support IMAP (EXO
         # service description feature table footnote). A user actively using IMAP4 would
         # lose that access on conversion.
-        if ($ctx.EmailApp -and $ctx.EmailApp.'IMAP4 App') { return $null }
+        # Audit finding 10: the one reading 080 and 081 use. A cell holding False, 0 or No is not use.
+        if ((Get-LoaMailProtocolReading -Ctx $ctx -Tenant $tenant -Protocol IMAP4) -eq 'Used') { return $null }
         # Kiosk's 2 GB cap: gate at 1843 MB (90%) to match 170-StorageWarnings.ps1's own
         # Kiosk storage-warning threshold -- recommending a user INTO a plan where they'd
         # already trip that warning on the very next run is not a sound downgrade target.

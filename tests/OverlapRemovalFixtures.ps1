@@ -16,7 +16,7 @@ if (-not (Get-Command Build-UserContext -ErrorAction SilentlyContinue)) { Import
 # dot-sourcing this kit, and only a file with none gets a fresh one.
 if ($null -eq $script:orSkuData) { $script:orSkuData = Initialize-SkuData -ScriptRoot (Resolve-Path "$PSScriptRoot\..").Path -WarningAction SilentlyContinue }
 $script:orUpn = 'user@contoso.com'
-$script:orGroupNames = @{ 'grp-a' = 'LIC-E3-A'; 'grp-b' = 'LIC-E3-B'; 'grp-v' = 'LIC-Visio' }
+$script:orGroupNames = @{ 'grp-a' = 'LIC-E3-A'; 'grp-b' = 'LIC-E3-B'; 'grp-v' = 'LIC-Visio'; 'grp-a-twin' = 'LIC-E3-A' }
 
 # One licenseAssignmentStates row. -Disabled is the row's disabledPlans list (an explicit empty list by default: "nothing is switched off").
 # -NoPlans leaves the property out altogether: the row states nothing about its plans.
@@ -85,6 +85,10 @@ function script:Get-OrCaseRows {
         'EqualDisabledSets'     { return @((New-OrRow 'sku-e3' -Disabled 'plan-1'), (New-OrRow 'sku-e3' -Group 'grp-a' -Disabled 'plan-1')) }
         # Each group switches off a different plan: together they keep both.
         'TwoComplementary'      { return @((New-OrRow 'sku-e3'), (New-OrRow 'sku-e3' -Group 'grp-a' -Disabled 'plan-1'), (New-OrRow 'sku-e3' -Group 'grp-b' -Disabled 'plan-2')) }
+        # The same joint cover by two groups that share one display name.
+        'TwoSameName'           { return @((New-OrRow 'sku-e3'), (New-OrRow 'sku-e3' -Group 'grp-a' -Disabled 'plan-1'), (New-OrRow 'sku-e3' -Group 'grp-a-twin' -Disabled 'plan-2')) }
+        # Two removable licences, each kept by one group alone.
+        'TwoSingleGroups'       { return @((New-OrRow 'sku-e3'), (New-OrRow 'sku-e3' -Group 'grp-a'), (New-OrRow 'sku-visio'), (New-OrRow 'sku-visio' -Group 'grp-v')) }
         # E3 is safe (healthy covering group); Visio is not (its group leg is in Error).
         'SafePlusUnsafe'        { return @((New-OrRow 'sku-e3'), (New-OrRow 'sku-e3' -Group 'grp-a'), (New-OrRow 'sku-visio'), (New-OrRow 'sku-visio' -Group 'grp-v' -State 'Error' -ErrorCode 'DependencyViolation')) }
         # Rows as tests wrote them before the finding: no disabledPlans property anywhere.
@@ -95,7 +99,7 @@ function script:Get-OrCaseRows {
 
 function script:Get-OrCaseSkus {
     param([Parameter(Mandatory)][string]$Name)
-    if ($Name -eq 'SafePlusUnsafe') { return 'SPE_E3; VISIOCLIENT' }
+    if ($Name -in @('SafePlusUnsafe', 'TwoSingleGroups')) { return 'SPE_E3; VISIOCLIENT' }
     return 'SPE_E3'
 }
 

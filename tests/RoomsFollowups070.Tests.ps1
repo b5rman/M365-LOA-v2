@@ -988,3 +988,53 @@ Describe 'Scenario 070 -- the transition note on the dashboard: the Duplicate Re
         (Get-LoaPrimaryTag -AllTags 'DUPLICATE_NOTE' -Category 'Duplicate Review') | Should -BeExactly 'DUPLICATE_NOTE'
     }
 }
+
+# AUDIT FINDING 35 (2026-12-18) -- SCENARIO 185 BESIDE A TEAMS ROOMS LICENCE, IN PRODUCTION ORDER. The consolidation card (185) compares the plans of every co-held licence with the target
+# bundle. The row of Teams Rooms Pro lies wholly inside Microsoft 365 E5's, so 185 listed the device licence as one the bundle would supersede. 070 runs first and claims the standalone
+# Power BI Pro through Office 365 E5; 185 then keeps its own figure, names the Rooms licence as retained for its device and names no licence 070 already claimed. The seat is a PERSON: on a room
+# mailbox scenario 160 speaks for the stack first (where it books the stack, 185 has no priced card; where it hedges at EUR 0, 185 keeps its priced card). Text and money are pinned in separate tests: the money did not move, so only the sentence test is red on master 7f627bd.
+Describe 'Scenario 185 after 070 -- a Teams Rooms licence beside the E5 stack is retained for its device, and Power BI Pro is counted once -- audit finding 35' {
+    BeforeAll {
+        $script:f35Stack = @('ENTERPRISEPREMIUM', 'EMSPREMIUM', 'WIN10_VDA_E5')
+        $script:f35Retained = " The co-held $(Resolve-SkuFriendlyName 'Microsoft_Teams_Rooms_Pro') belongs to a meeting-room device, so it is retained for its device as a separate cost and the bundle does not replace it."
+    }
+    It 'SENTENCE (<Order>): the one BUNDLE card ends on the retained sentence, names the Rooms licence once and names neither Power BI Pro nor a superseded licence' -ForEach @(
+        @{ Order = 'the Rooms licence assigned last'; Skus = @('ENTERPRISEPREMIUM', 'EMSPREMIUM', 'WIN10_VDA_E5', 'POWER_BI_PRO', 'Microsoft_Teams_Rooms_Pro') }
+        @{ Order = 'the Rooms licence assigned first'; Skus = @('Microsoft_Teams_Rooms_Pro', 'POWER_BI_PRO', 'ENTERPRISEPREMIUM', 'EMSPREMIUM', 'WIN10_VDA_E5') }
+    ) {
+        $run = Invoke-Rf70Set (New-Rf70Seat -Skus $Skus -Mailbox 'UserMailbox')
+        $twin = Invoke-Rf70Set (New-Rf70Seat -Skus @($Skus | Where-Object { $_ -ne 'Microsoft_Teams_Rooms_Pro' }) -Mailbox 'UserMailbox')
+        $bundle = Get-Rf70Cards -Recs $run.Recs -Tags @('BUNDLE')
+        $twinBundle = Get-Rf70Cards -Recs $twin.Recs -Tags @('BUNDLE')
+        $bundle.Count | Should -Be 1 -Because "one BUNDLE card: $(Get-Rf70Texts $run.Recs)"
+        $twinBundle.Count | Should -Be 1 -Because 'the twin without the Rooms licence has its card too (non-vacuity)'
+        $bundle[0].Text | Should -BeExactly "$($twinBundle[0].Text)$($script:f35Retained)" -Because 'the Rooms licence adds its own sentence to the twin''s card and changes nothing else'
+        $roomsName = Resolve-SkuFriendlyName 'Microsoft_Teams_Rooms_Pro'
+        ([regex]::Matches($bundle[0].Text, [regex]::Escape($roomsName))).Count | Should -Be 1
+        $bundle[0].Text | Should -Not -Match 'would supersede' -Because 'the only covered standalone is on 070''s card, and a device licence is never superseded by a user bundle'
+        $bundle[0].Text | Should -Not -Match ([regex]::Escape((Resolve-SkuFriendlyName 'POWER_BI_PRO')))
+        @($run.Recs | Where-Object { $_.Tag -ne 'BUNDLE' -and "$($_.Text)" -match [regex]::Escape($roomsName) }).Count | Should -Be 0 -Because "no other card speaks about the Rooms licence: $(Get-Rf70Texts $run.Recs)"
+    }
+    It 'MONEY (<Order>): 185 books 148.56 funded by the three stack members, 070 books Power BI Pro once (145.20), nothing claims the Rooms licence and the row is 293.76, as for the twin without it' -ForEach @(
+        @{ Order = 'the Rooms licence assigned last'; Skus = @('ENTERPRISEPREMIUM', 'EMSPREMIUM', 'WIN10_VDA_E5', 'POWER_BI_PRO', 'Microsoft_Teams_Rooms_Pro') }
+        @{ Order = 'the Rooms licence assigned first'; Skus = @('Microsoft_Teams_Rooms_Pro', 'POWER_BI_PRO', 'ENTERPRISEPREMIUM', 'EMSPREMIUM', 'WIN10_VDA_E5') }
+    ) {
+        $run = Invoke-Rf70Set (New-Rf70Seat -Skus $Skus -Mailbox 'UserMailbox')
+        $twin = Invoke-Rf70Set (New-Rf70Seat -Skus @($Skus | Where-Object { $_ -ne 'Microsoft_Teams_Rooms_Pro' }) -Mailbox 'UserMailbox')
+        $bundle = Get-Rf70Cards -Recs $run.Recs -Tags @('BUNDLE')
+        $bundle.Count | Should -Be 1
+        $bundle[0].Savings | Should -BeOfType ([decimal])
+        $bundle[0].Savings | Should -Be (148.56d)
+        $bundle[0].Confidence | Should -BeExactly 'High'
+        (@(@($bundle[0].Metadata['FlaggedSkus']) | Sort-Object) -join ',') | Should -BeExactly (@($script:f35Stack | Sort-Object) -join ',') -Because 'only the stack funds the figure'
+        $powerBi = @($run.Recs | Where-Object { $_.Savings -gt 0 -and (Get-Rf70Flagged $_) -split ',' -contains 'POWER_BI_PRO' })
+        $powerBi.Count | Should -Be 1 -Because "Power BI Pro is claimed once: $(Get-Rf70Texts $run.Recs)"
+        $powerBi[0].Tag | Should -BeExactly 'DUPLICATE'
+        $powerBi[0].Savings | Should -Be (Get-Rf70Annual 'POWER_BI_PRO')
+        (Get-Rf70Annual 'POWER_BI_PRO') | Should -Be (145.20d)
+        @($run.Recs | Where-Object { @((Get-Rf70Flagged $_) -split ',' | Where-Object { $_ -and (Test-SkuIsTeamsRoomsLicense -Sku $_) }).Count -gt 0 }).Count | Should -Be 0 -Because 'no card stamps the Rooms licence'
+        Assert-Rf70Row -Row $run.Row -Amount (293.76d) -Where 'the seat with the Rooms licence'
+        Assert-Rf70Row -Row $twin.Row -Amount (293.76d) -Where 'the twin without the Rooms licence'
+        "$($run.Row.'Savings Breakdown')" | Should -BeExactly "$($twin.Row.'Savings Breakdown')"
+    }
+}
