@@ -36,9 +36,28 @@
             # covers it), so collect it separately here and fold it into the superseded
             # sentence below instead of discarding it.
             $coveredStandalones185 = [System.Collections.Generic.List[string]]::new()
+            # Audit finding 35: a Teams Rooms licence (Helpers' Test-SkuIsTeamsRoomsLicense, the one set) is a DEVICE
+            # licence. Its catalogue row names plans a Microsoft 365 E5 carries too (Teams Phone, Audio Conferencing,
+            # Intune, Entra ID P1), so the component test below read a priced Teams Rooms Pro beside the E5 stack as
+            # replaced by the bundle. A per-user suite is not authorized on a room device, so the licence is classified
+            # HERE, above the family anchor, the alias hop and both component tests: no later test can call it covered,
+            # whichever target was picked. It also leaves the generic survivor sentence for a sentence of its own, which
+            # says why it stays. Below the price skip on purpose: a zero-priced Teams Rooms Basic stays unnamed, as before.
+            $roomsRetained185 = [System.Collections.Generic.List[string]]::new()
+            # ASSIGN, NEVER PIPE (see Get-BundleStackNetting below). An earlier card that books a saving on the Rooms
+            # licence itself is that card's story, and the licence is then left out of the sentence. ONE EXCEPTION,
+            # owner ruling 2026-12-18: -HoldSafe, as on every other lookup in this file. A removal that waits on a
+            # litigation hold (030/040 on a held seat, Metadata.HoldBlocked) is not a claim here, so on that seat the
+            # removal card names the Rooms licence in its figure AND this card says the licence is retained: it does
+            # stay while the hold stands (2026-10-09 hold ruling).
+            $priorClaimed185 = Get-PriorClaimedSkus -PriorResults $PriorResults -HoldSafe
             foreach ($heldSku in $SkuList) {
                 if ($heldSku -in $StackMembers) { continue }
                 if ((Get-SkuMonthlyPrice $heldSku) -le 0) { continue }
+                if (Test-SkuIsTeamsRoomsLicense -Sku $heldSku) {
+                    if (($priorClaimed185 -notcontains $heldSku) -and ($roomsRetained185 -notcontains $heldSku)) { [void]$roomsRetained185.Add($heldSku) }
+                    continue
+                }
                 $heldAnchor185 = if ($pcAliases185.ContainsKey($heldSku)) { $pcAliases185[$heldSku] } else { $heldSku }
                 if ($heldAnchor185 -eq $bundleAnchor185) { continue }
                 $canonical = if ($aliases185.ContainsKey($heldSku)) { $aliases185[$heldSku] } else { $null }
@@ -79,7 +98,14 @@
                 $supersededPronoun185 = if ($allSuperseded185.Count -gt 1) { 'them' } else { 'it' }
                 " Additionally, the bundle would cover the co-held $($allSuperseded185 -join ' and ') -- consolidating would supersede $supersededPronoun185 as well (noted for completeness; no savings figure is claimed for $supersededPronoun185 here)."
             } else { "" }
-            return @{ ScopeNote = $scopeNote; SupersededNote = $supersededNote185 }
+            # Audit finding 35: one self-contained sentence (no leading pronoun: the dashboard gives each sentence its own
+            # bullet), carried in ScopeNote so every priced text shows it without a change at the four call sites.
+            $roomsNote185 = if ($roomsRetained185.Count -gt 1) {
+                " The co-held $(Format-LicenseNameList -Skus $roomsRetained185.ToArray()) belong to meeting-room devices, so they are retained for their devices as a separate cost and the bundle does not replace them."
+            } elseif ($roomsRetained185.Count -eq 1) {
+                " The co-held $(Resolve-SkuFriendlyName $roomsRetained185[0]) belongs to a meeting-room device, so it is retained for its device as a separate cost and the bundle does not replace it."
+            } else { "" }
+            return @{ ScopeNote = "$scopeNote$roomsNote185"; SupersededNote = $supersededNote185 }
         }
 
         # BF-116: Get-BundleScopeNotes above nets 070-DuplicateDetection's claims out of the
