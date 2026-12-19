@@ -38,14 +38,24 @@
         $removableParts = @($ctx.RemovableDirectPartNums | Where-Object { $_ })
         if ($removableParts.Count -gt 0 -and -not (Test-DisabledForRemoval $priorResults)) {
             $removableGroups = [System.Collections.Generic.List[string]]::new()
+            # A licence kept by several healthy groups is covered by them TOGETHER (a plan one switches off counts as kept
+            # when another enables it), so no single group need enable every plan: the sentence then says so.
+            # The list holds one entry per group; two groups that share a display name are two entries and print once.
+            $jointCover281 = $false
             foreach ($part in $removableParts) {
                 $names = if ($ctx.RemovableDirectGroupsBySku -and $ctx.RemovableDirectGroupsBySku.ContainsKey($part)) { @($ctx.RemovableDirectGroupsBySku[$part]) } else { @() }
+                if (@($names | Where-Object { $_ }).Count -gt 1) { $jointCover281 = $true }
                 foreach ($name in $names) { if ($name -and -not $removableGroups.Contains($name)) { $removableGroups.Add($name) } }
             }
             $removableNames = if ($ctx.RemovableDirectSkus) { $ctx.RemovableDirectSkus } else { $removableParts -join '; ' }
             $groupNote = if ($removableGroups.Count -gt 0) { " ($(($removableGroups | Sort-Object) -join '; '))" } else { '' }
+            $coverNote281 = if ($jointCover281) {
+                'At audit time the group assignments named were active, without errors, and together enabled every service plan the direct assignment enables.'
+            } else {
+                'At audit time the group assignment was active, without errors, and enabled every service plan the direct assignment enables.'
+            }
             $rec = [Recommendation]::new()
-            $rec.Text = "$removableNames assigned both directly and via group$groupNote. No cost impact (Microsoft deduplicates). At audit time the group assignment was active, without errors, and enabled every service plan the direct assignment enables. Removing the direct assignment would simplify administration -- verify the direct assignment doesn't enable service plans the group assignment disables before removing it."
+            $rec.Text = "$removableNames assigned both directly and via group$groupNote. No cost impact (Microsoft deduplicates). $coverNote281 Removing the direct assignment would simplify administration -- verify the direct assignment doesn't enable service plans the group assignment disables before removing it."
             $rec.Savings = 0; $rec.Confidence = 'High'; $rec.Tier = 2
             $results.Add($rec)
         }
