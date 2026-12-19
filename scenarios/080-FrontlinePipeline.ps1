@@ -695,7 +695,10 @@
                 $f3Fits080 = [bool]($null -ne $ctx.MailboxSizeMB -and $null -ne $ctx.ODStorageMB -and
                     [decimal]$ctx.MailboxSizeMB -le 2048 -and [decimal]$ctx.ODStorageMB -le 2048 -and
                     $activationsVerifiable -and $winActTotal -eq 0 -and $f3SuiteKnown080)
-                if ($f3Fits080) {
+                # Audit finding 10: F3 has no IMAP access. Where the report shows IMAP use and no other license keeps a Plan 1
+                # or Plan 2 mailbox, F3 does not compete; the other candidate keeps Exchange Online Plan 1.
+                $f3ImapGate080 = Get-LoaMailProtocolMoveGate -Ctx $ctx -Tenant $tenant -PriorResults $priorResults -RemovedSkus @($userPremiumSku) -TargetSkus @($f3TargetSku)
+                if ($f3Fits080 -and -not $f3ImapGate080.Blocked) {
                     $f3Required080 = [System.Collections.Generic.List[string]]::new()
                     if (-not $hasRetainedModernEoa080) { [void]$f3Required080.Add($eoaSku080) }
                     foreach ($sku080 in $f3ComplianceSkus080) { [void]$f3Required080.Add($sku080) }
@@ -757,10 +760,12 @@
                     } else {
                         "The complete target costs $([char]0x20AC)$($targetPrice080.ToString('N2', [cultureinfo]::InvariantCulture))/mo."
                     }
+                    $f3ImapNote080 = if ($selected080.BaseSku -eq $f3TargetSku) { $f3ImapGate080.Disclosure } else { '' }
                     $rec = [Recommendation]::new()
                     $rec.Tag = 'FRONTLINE_RESCUE'; $rec.Category = 'Frontline Right-Sizing'
+                    if ($f3ImapNote080) { $rec.Metadata['MailProtocolUnchecked'] = $f3ImapGate080.Reading }
                     $rec.Metadata['PlanTargetSku'] = [string]$selected080.BaseSku   # the plan itself: F3 can win over E1 or Business Basic
-                    $rec.Text = "Has $currentSuiteName ($([char]0x20AC)$($currentPrice.ToString('N2', [cultureinfo]::InvariantCulture))/mo) but only uses web/mobile apps. $capacityText080. $targetCostSentence080$retainedEoaCostDisclosure080$complianceText080$($dlpGate080.Note) A downgrade may be worth considering."
+                    $rec.Text = "Has $currentSuiteName ($([char]0x20AC)$($currentPrice.ToString('N2', [cultureinfo]::InvariantCulture))/mo) but only uses web/mobile apps. $capacityText080. $targetCostSentence080$retainedEoaCostDisclosure080$complianceText080$($dlpGate080.Note)$f3ImapNote080 A downgrade may be worth considering."
                     if ($winActTotal -gt 1) {
                         $rec.Text += " Office is activated on $winActTotal Windows/Mac devices; confirm this account's desktop Office needs before changing licences."
                     }
@@ -1011,7 +1016,10 @@
         # today's entitlement, not about the licence a past event used. It is asked ONCE, with the HELD source spelling ($userPremiumSku). D1b is filed, not decided: whether a co-held
         # Microsoft 365 Copilot or standalone Copilot Studio licence should release the block. Agent and Copilot CHAT never block (owner decision 2026-10-23).
         $authoringBlocks080 = Test-AuditLogAgentAuthoringBlocksF1 -Ctx $ctx -Tenant $tenant -SourceSku $userPremiumSku
-        if ($ctx.EmailTotal -eq 0 -and [int]$ctx.EmailRead -eq 0 -and $ctx.ODTotal -eq 0 -and $ctx.SPTotal -eq 0 -and $null -ne $ctx.MailboxSizeMB -and $ctx.MailboxSizeMB -lt 5 -and $ctx.Email -and $ctx.OneDrive -and $cpcPrereqSkus080.Count -eq 0 -and $ppUse080.State -ne 'Positive' -and -not $authoringBlocks080) {
+        # Audit finding 10: F1 has no mailbox, and the F3 kiosk mailbox keeps POP access. A full mailbox that stays keeps it too.
+        $popUsed080 = (Get-LoaMailProtocolReading -Ctx $ctx -Tenant $tenant -Protocol POP3) -eq 'Used' -and
+            -not (Test-LoaFullExchangeRemains -Ctx $ctx -Tenant $tenant -PriorResults $priorResults -RemovedSkus @($userPremiumSku))
+        if ($ctx.EmailTotal -eq 0 -and [int]$ctx.EmailRead -eq 0 -and $ctx.ODTotal -eq 0 -and $ctx.SPTotal -eq 0 -and $null -ne $ctx.MailboxSizeMB -and $ctx.MailboxSizeMB -lt 5 -and $ctx.Email -and $ctx.OneDrive -and $cpcPrereqSkus080.Count -eq 0 -and -not $popUsed080 -and $ppUse080.State -ne 'Positive' -and -not $authoringBlocks080) {
             $targetSku = $f1TargetSku
             $targetPrice = Get-SkuMonthlyPrice $targetSku
             $isF1Target = $true
@@ -1327,6 +1335,20 @@
         $dlpGate080 = Get-LoaExchangeDlpMoveGate -Ctx $ctx -Tenant $tenant -PriorResults $priorResults -RemovedSkus @($userPremiumSku) -TargetSkus @($targetSku)
         if ($dlpGate080.Blocked) { return (& $finish080 (& $newDlpHeld080 $dlpGate080)) }
 
+        # Audit finding 10: a Frontline kiosk mailbox has no IMAP access and F1 has no mailbox. Where the email app usage
+        # report shows that access in use and no other license keeps an Exchange Online Plan 1 or 2 mailbox, the card keeps
+        # the suite, books nothing and names no target. The archive rescue above asks the same gate before F3 may compete.
+        $imapGate080 = Get-LoaMailProtocolMoveGate -Ctx $ctx -Tenant $tenant -PriorResults $priorResults -RemovedSkus @($userPremiumSku) -TargetSkus @($targetSku)
+        if ($imapGate080.Blocked) {
+            $imapRec080 = [Recommendation]::new()
+            $imapRec080.Tag = 'FRONTLINE_BLOCKED'; $imapRec080.Category = 'Frontline Right-Sizing'
+            $imapRec080.Text = "Has $currentSuiteName and only uses web/mobile apps, which would otherwise suit a Frontline plan.$($imapGate080.Note) A move to a Frontline plan is not proposed while that access is in use."
+            $imapRec080.Savings = 0; $imapRec080.Confidence = 'Review'; $imapRec080.Tier = 2
+            $imapRec080.Metadata['RemediationIneligible'] = $true
+            $imapRec080.Metadata['MailProtocolBlockedSkus'] = [string[]]@($userPremiumSku)
+            return (& $finish080 $imapRec080)
+        }
+
         $rec = [Recommendation]::new()
         $rec.Tag = 'FRONTLINE'; $rec.Category = 'Frontline Right-Sizing'
         # Code-review follow-up (cubic, PR #142): see FRONTLINE_RESCUE's identical note above.
@@ -1353,7 +1375,8 @@
         }
         # BF-135: appended once, after either text branch, so the stated basis travels with the
         # figure it changed. Empty string when the precaution moved no money.
-        $rec.Text += "$mdoPrecautionNote080$stdSurvivorNote080$($dlpGate080.Note)"
+        $rec.Text += "$mdoPrecautionNote080$stdSurvivorNote080$($dlpGate080.Note)$($imapGate080.Disclosure)"
+        if ($imapGate080.Disclosure) { $rec.Metadata['MailProtocolUnchecked'] = $imapGate080.Reading }
         $rec.Confidence = $confidence; $rec.Tier = 2
         if ($rec.Savings -gt 0 -and -not ($exoDataVerified080 -or $holdAnswered080)) {
             $rec.Text += " Hold status could not be verified this run (Exchange Online mailbox data is not available for this account) -- confirm no hold or retention policy applies before downgrading."

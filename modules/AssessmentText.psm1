@@ -598,7 +598,8 @@ function Get-LoaFindingText {
                 $plan = if ($target) { $target } else { 'The proposed plan' }
                 $storage = if ($od) { " OneDrive uses $od." } else { ' OneDrive storage is unknown.' }
                 $access = if ($plan -match '\bF1\b') { ' F1 provides no mailbox rights.' } else { ' Preserve required desktop access.' }
-                "$plan depends on eligibility, storage limits and continued protection.$mail$storage$access"
+                $imap = if ($meta.MailProtocolUnchecked) { ' IMAP use could not be checked, and the plan does not include IMAP access.' }
+                "$plan depends on eligibility, storage limits and continued protection.$mail$storage$access$imap"
             }
         }
         'FRONTLINE_RESCUE' {
@@ -788,6 +789,7 @@ function Get-LoaFindingText {
         if ($meta.CopilotUseHeld -or $facts.CopilotBlocked) { 'Review Copilot use and preserve the access it requires before changing licenses.' }
         if ($meta.ExchangeDlpBlockedSkus -or $facts.DlpBlocked) { 'Preserve Exchange data loss prevention coverage.' }
         if ($meta.OneDriveFitBlockedSku) { 'OneDrive storage exceeds the proposed limit.' }
+        if ($meta.MailProtocolBlockedSkus) { 'The mailbox is used over IMAP, which a Frontline plan does not include.' }
     )
     if ($blockers.Count) {
         $label = if ($action) { $action } elseif ($rec.Category) { "the $($rec.Category) option" } else { 'this license change' }

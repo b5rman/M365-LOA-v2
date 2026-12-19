@@ -36,11 +36,12 @@
 #
 # The grid started as the PR #255 review sweep (laneE-adv7, 16,168 seats), ported verbatim except
 # for two shape names (gNoMbxOd5g / gNoMbxCaOd5g, which the prototype called *BigOd* while
-# setting 5 GB), and has been extended since. CURRENT TOTAL: 627,192 seats
-# (562 shapes x 279 stacks x 2 families x 2 PstnData states) -- audit finding 45 (two stacks, no shape and no trait: a Teams trial beside Microsoft 365 E3 with
-# and without Teams; 622,696 seats before it) -- audit finding 34, the Power BI remedy (two traits, a view-only log in a Premium Per User workspace
-# and its ordinary shared-capacity control, and four shapes: each on the active member, and again with the Microsoft 365 E5 Power BI Pro plan off; no stack;
-# 618,264 seats before it) -- audit finding 28, the conversion advice (three traits with the 150-received report row and six shapes: the never signed in and the dormant
+# setting 5 GB), and has been extended since. CURRENT TOTAL: 636,192 seats
+# (564 shapes x 282 stacks x 2 families x 2 PstnData states) -- audit finding 45 (two stacks, no shape and no trait: a Teams trial beside Microsoft 365 E3 with
+# and without Teams; 631,680 seats before it) -- audit finding 10, IMAP access on Frontline moves (one trait that dates IMAP use beside Outlook on the
+# web, two shapes -- that use on the web-only measured mailbox, and the same with a standalone Exchange Online Plan 2 switched off -- and three stacks: Office 365 E1 and Microsoft 365 E3
+# beside a standalone Plan 1 that the duplicate card takes, and Office 365 E1 beside a Plan 2 that stays; 622,696 seats before it) -- audit finding 34, the Power BI remedy (two traits, a view-only log in a Premium Per User workspace
+# and its ordinary shared-capacity control, and four shapes: each on the active member, and again with the Microsoft 365 E5 Power BI Pro plan off; no stack; 618,264 seats before it) -- audit finding 28, the conversion advice (three traits with the 150-received report row and six shapes: the never signed in and the dormant
 # mailbox beside a measured-zero calendar and a positive in each column; no stack; 611,616 seats before it) -- audit finding 28, the calendar (four traits with the raw email report row and its two meeting
 # columns, and nineteen shapes: a measured-zero twin and a positive in each column on the never signed in, dormant, idle, external-forward (recent and dormant)
 # and standalone-mailbox seats, and a blank cell on the last; no stack; 590,564 seats before it) -- audit finding 31, the plan changes (one trait with an unreadable app date and ten
@@ -444,6 +445,8 @@
     # -- traits: the prototype's scriptblocks as property bags --
     Traits = @{
         legacyPop = @{ EmailApp = @{ 'POP3 App' = 'True' }; EmailClientsStr = 'POP3' }
+        # Audit finding 10: the email app usage report dates IMAP use beside Outlook on the web. A kiosk mailbox has no IMAP access.
+        imapDated = @{ EmailApp = @{ 'IMAP4 App' = '2026-11-20'; 'Outlook For Web' = '2026-11-20' }; EmailClientsStr = 'IMAP4; OWA' }
         exchangeRows = @{ Mailbox = @{ 'User Principal Name' = 'testuser@contoso.com' }; Email = @{ 'User Principal Name' = 'testuser@contoso.com' }; EmailIntensity = 'Low' }
         otherActivity = @{ HasAnyActivity = $true; TeamsTotal = 80; TeamsChatMsg = 40; SPTotal = 10; UsesWeb = $true }
         outlookClient = @{ UsesOutlookDesktop = $true }
@@ -1307,6 +1310,8 @@
     #    order). The g* shapes are licensed guests on every axis 125-GuestReview prices; the
     #    nonGuest* shapes keep the non-guest scenarios in the sweep. --
     Shapes = @{
+        exWebImap                          = @('exchangeRows', 'webOnly', 'imapDated')
+        exWebImapPlan2Off                  = @('exchangeRows', 'webOnly', 'imapDated', 'disStandaloneP2')
         exLegacyHold = @('exchangeRows','emailOnly','legacyPop','hold')
         exLegacyAutoExp = @('exchangeRows','emailOnly','legacyPop','autoExp')
         exLegacyLarge = @('exchangeRows','emailOnly','legacyPop','bigMbx')
@@ -2151,6 +2156,9 @@
 
     # -- stacks: held partnumbers per seat, in the prototype's order --
     Stacks = @(
+        @('STANDARDPACK', 'EXCHANGESTANDARD'),
+        @('SPE_E3', 'EXCHANGESTANDARD'),
+        @('STANDARDPACK', 'EXCHANGEENTERPRISE'),
         @('EXCHANGEENTERPRISE', 'EXCHANGEARCHIVE_ADDON'),
         @('EXCHANGESTANDARD', 'EXCHANGEARCHIVE_ADDON'),
         @('STANDARDPACK', 'EXCHANGEARCHIVE_ADDON'),
