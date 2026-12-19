@@ -629,7 +629,7 @@ LICENSE                                  # Licence terms
 
 ## Version
 
-Current: **v0.9.241**. Every release, newest first, is described in [CHANGELOG.md](CHANGELOG.md).
+Current: **v0.9.242**. Every release, newest first, is described in [CHANGELOG.md](CHANGELOG.md).
 
 ## License
 
