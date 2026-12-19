@@ -75876,7 +75876,7 @@ Describe 'Same-seat sweep 2026-09-03 -- THE MATRIX GUARD: no removal claim co-fi
         $stacks = @(
             @('SPE_E3'), @('SPE_E5'), @('SPB'), @('STANDARDPACK'), @('ENTERPRISEPACK'), @('SPE_F1'),
             # Finding 17: F3 books its move to F1 only beside a license that keeps the Azure Virtual Desktop rights.
-            @('SPE_F1', 'WIN10_VDA_E3'),
+            @('SPE_F1', 'WIN10_VDA_E3'), @('SPE_F1', 'WIN10_PRO_ENT_SUB'),
             @('SPE_E3', 'AAD_PREMIUM_P2'), @('SPE_E3', 'VISIOCLIENT'), @('SPE_E3', 'EXCHANGESTANDARD'),
             @('SPE_E5', 'MDATP_XPLAT'), @('SPE_E3', 'MCOEV', 'MCOPSTN2'),
             @('ENTERPRISEPACK', 'EMS', 'WIN10_VDA_E3'), @('OFFICESUBSCRIPTION', 'EXCHANGESTANDARD'),

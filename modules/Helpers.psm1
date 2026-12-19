@@ -9396,6 +9396,8 @@ function Get-CpcPrereqSurvivors {
 $script:LoaAvdWindowsPlans = @('WIN10_PRO_ENT_SUB', 'Virtualization Rights for Windows 10 (E3/E5+VDA)', 'WIN10_ENT_LOC_F1', 'WINBIZ')
 # The catalogue reads these as Microsoft 365 E5; the same reference lists no Windows plan on them.
 $script:LoaAvdNoWindowsSkus = @('DEVELOPERPACK_E5', 'M365_E5_SUITE_COMPONENTS')
+# Cards that can book without naming the license in FlaggedSkus, and that only ever take a Visio, Power BI, Cloud PC or Intune license.
+$script:LoaAvdNeutralTags = @('VISIO_SEEDED', 'PBI_PRO_WASTE', 'CPC_DORMANT', 'CPC_NEVER_SIGNED_IN', 'CPC_LOW_USAGE', 'INTUNE_DEVICE_STALE', 'INTUNE_DEVICE_NEVER_SYNCED')
 
 function Get-LoaAvdSurvivor {
     <#
@@ -9406,9 +9408,11 @@ function Get-LoaAvdSurvivor {
         Audit finding 17. Microsoft's eligible licenses (learn.microsoft.com/azure/virtual-desktop/licensing, read 2026-12-19): Microsoft 365
         E3, E5, F3, A3, A5, Business Premium and Student Use Benefit; Windows Enterprise E3 and E5; Windows Education A3 and A5; Windows VDA
         per user. Each license is asked of Get-CpcPrereqSurvivors' Windows leg, which reads the same list (Windows Education is not in it and
-        answers no) and skips a Teams Rooms license. Not counted on top of that: a license an earlier booked card takes, an unattended
-        license (it is no person's), an E5 spelling without a Windows plan, and a license whose own Windows plan is switched off. Without
-        the per-license switched-off map nothing is verified. A survivor lets a saving through, so every doubt answers $null.
+        answers no) and skips a Teams Rooms license. Not counted on top of that: a license that an earlier booked card names (FlaggedSkus), an
+        unattended license (it is no person's), an E5 spelling without a Windows plan, and a license with one of the Windows plans above
+        switched off. Nothing is verified where the tenant carries no per-license switched-off map, or where an earlier card books without
+        naming its license (215's ordinary arm, 130 and 260 among them) and is not on the neutral list. A caller that passes a map it built
+        itself answers for what is in it.
     .OUTPUTS
         System.String (the held spelling) or $null.
     #>
@@ -9423,6 +9427,14 @@ function Get-LoaAvdSurvivor {
     $off = Get-LoaUserLicenseOffEntry -Ctx $Ctx -Tenant $Tenant
     # Assigned before use: the helper returns the set behind a unary comma.
     $claimed = Get-PriorClaimedSkus -PriorResults $PriorResults
+    if ($null -ne $PriorResults) {
+        foreach ($tag in @($PriorResults.Keys)) {
+            if ($script:LoaAvdNeutralTags -contains $tag) { continue }
+            foreach ($rec in @($PriorResults[$tag])) {
+                if ($null -ne $rec -and $rec.Savings -gt 0 -and @($rec.Metadata['FlaggedSkus'] | Where-Object { $_ }).Count -eq 0) { return $null }
+            }
+        }
+    }
     $dropped = $false
     foreach ($sku in @($Ctx.SkuList)) {
         if (-not $dropped -and $sku -eq $RemovedSku) { $dropped = $true; continue }

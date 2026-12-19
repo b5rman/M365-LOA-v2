@@ -3356,7 +3356,9 @@ Describe '265 and 275 keep a mailbox for a guest whose review is held over the D
             }
         }
         It 'leaves the clear twins on the guest review alone' {
-            foreach ($seat in (script:Get-Seats @('gMbxDlpClear') 'SPE_F1+E3_VDA_only+PURVIEW_SUITE_FLW+EXCHANGEARCHIVE_ADDON')) {
+            $clear = script:Get-Seats @('gMbxDlpClear') 'SPE_F1+E3_VDA_only+PURVIEW_SUITE_FLW+EXCHANGEARCHIVE_ADDON'
+            @($clear).Count | Should -Be 4
+            foreach ($seat in $clear) {
                 (script:Get-SeatRec $seat 'F3_TO_F1').Count | Should -Be 0 -Because $seat.seat
                 $seat.rowSav | Should -Be 98.28 -Because $seat.seat
             }

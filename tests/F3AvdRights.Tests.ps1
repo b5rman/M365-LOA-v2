@@ -119,6 +119,33 @@ Describe 'Card 265 holds F3 to F1 where no other license keeps the Azure Virtual
         (script:Invoke-265 $c).Savings | Should -Be 76.32d
     }
 
+    It 'does not count a Windows license that card 215 proposes to remove, which that card books without naming it' {
+        $c = script:New-AvdCtx @('SPE_F1', 'WIN10_PRO_ENT_SUB')
+        $t = script:New-AvdTenant
+        $t.Lookups.Activations = @{ $script:upn = @([pscustomobject]@{ 'User Principal Name' = $script:upn; 'Product Type' = 'Microsoft 365 Apps'; Windows = '0'; Mac = '1'; 'Windows 10 Mobile' = '0'; iOS = '1'; Android = '0' }) }
+        $run = script:Get-Run $c $t
+        $waste = @($run.Recs | Where-Object Tag -eq 'WINDOWS_WASTE')
+        $waste.Count | Should -Be 1
+        $waste[0].Savings | Should -Be 83.16d -Because 'non-vacuity: 215 books the removal of the Windows license'
+        $waste[0].Metadata.ContainsKey('FlaggedSkus') | Should -BeFalse -Because 'non-vacuity: and does not name it'
+        script:Assert-AvdHeld $run.Card[0]
+        ConvertTo-StableDecimal $run.Row.'Estimated Annual Savings (EUR)' | Should -Be 83.16d
+        script:Assert-NoF1Move $run
+    }
+
+    It 'verifies no license beside a booked <Tag> card that names none: <Held>' -ForEach @(
+        @{ Tag = 'BIZ_PREMIUM_WASTE'; Held = $true }, @{ Tag = 'LEGACY_SERVICE'; Held = $true }, @{ Tag = 'A_FUTURE_TAG'; Held = $true }
+        @{ Tag = 'VISIO_SEEDED'; Held = $false }, @{ Tag = 'PBI_PRO_WASTE'; Held = $false }, @{ Tag = 'CPC_DORMANT'; Held = $false }, @{ Tag = 'CPC_NEVER_SIGNED_IN'; Held = $false }
+        @{ Tag = 'CPC_LOW_USAGE'; Held = $false }, @{ Tag = 'INTUNE_DEVICE_STALE'; Held = $false }, @{ Tag = 'INTUNE_DEVICE_NEVER_SYNCED'; Held = $false }
+    ) {
+        $card = [Recommendation]::new(); $card.Tag = $Tag; $card.Savings = 10
+        $rec = script:Invoke-265 (script:New-AvdCtx @('SPE_F1', 'SPB')) (script:New-AvdTenant) @{ $Tag = @($card) }
+        if ($Held) { script:Assert-AvdHeld $rec } else { $rec.Savings | Should -Be 76.32d }
+        # The same card at EUR 0 takes nothing.
+        $card.Savings = 0
+        (script:Invoke-265 (script:New-AvdCtx @('SPE_F1', 'SPB')) (script:New-AvdTenant) @{ $Tag = @($card) }).Savings | Should -Be 76.32d
+    }
+
     It 'counts a license named by a card that books nothing' {
         $zero = [Recommendation]::new(); $zero.Tag = 'E3_TO_E1'; $zero.Savings = 0; $zero.Metadata['FlaggedSkus'] = [string[]]@('SPE_E3')
         (script:Invoke-265 (script:New-AvdCtx @('SPE_F1', 'SPE_E3')) (script:New-AvdTenant) @{ E3_TO_E1 = @($zero) }).Savings | Should -Be 76.32d
@@ -239,7 +266,7 @@ Describe 'The right-sizing view offers no F1 where the Azure Virtual Desktop rig
         function script:Get-Model([string]$Licenses, [hashtable]$OffPlans = @{}, [switch]$NoCard) {
             $run = script:Get-Run (script:New-AvdCtx ($Licenses -split '; ')) (script:New-AvdTenant $OffPlans)
             $row = @(@($run.Row) | ConvertTo-Csv -NoTypeInformation | ConvertFrom-Csv)[0]
-            if ($NoCard) { $row.Assessment = ''; $row.'All Tags' = ''; $row.'Remediation Ineligible Tags' = '' }
+            if ($NoCard) { $row.Assessment = ''; $row.'All Tags' = ''; $row.'Remediation Ineligible Tags' = ''; $row.'Savings Breakdown' = '' }
             Build-TargetLicenseModel -UserRow $row -SkuData $script:sku
         }
     }
@@ -255,7 +282,36 @@ Describe 'The right-sizing view offers no F1 where the Azure Virtual Desktop rig
         $held.TargetBaseSku | Should -Be 'SPE_F1'
         @($held.BlockCodes) | Should -Contain 'AVD_RIGHTS'
     }
+    It 'withholds it beside a Windows license where another card-265 path leaves the question unasked: <Name>' -ForEach @(
+        @{ Name = 'the plan is off and the mailbox is forwarded'; Off = $true; Set = { param($c) $c.ForwardingTarget = 'colleague@test.invalid' } }
+        @{ Name = 'the plan is off and mail is read, so there is no card'; Off = $true; Set = { param($c) $c.EmailRead = 3; $c.Email.'Read Count' = '3' } }
+        @{ Name = 'the row has no switched-off plans column'; Drop = 'Disabled Plans'; Set = { param($c) $c.ForwardingTarget = 'colleague@test.invalid' } }
+        @{ Name = 'card 215 books the Windows license'; Booked = 'WINDOWS_WASTE=83.16'; Set = { param($c) $c.ForwardingTarget = 'colleague@test.invalid' } }
+    ) {
+        function script:Get-ViewRow([bool]$PlanOff) {
+            $c = script:New-AvdCtx @('SPE_F1', 'WIN10_VDA_E3'); & $Set $c
+            $run = script:Get-Run $c (script:New-AvdTenant $(if ($PlanOff) { @{ WIN10_VDA_E3 = @($script:vdaPlan) } } else { @{} }))
+            $row = @(@($run.Row) | ConvertTo-Csv | ConvertFrom-Csv)[0]
+            $row.'Disabled Plans' = if ($PlanOff) { $script:vdaPlan } else { '' }
+            $row
+        }
+        (Build-TargetLicenseModel -UserRow (script:Get-ViewRow $false) -SkuData $script:sku).TargetBaseSku | Should -Be 'M365_F1' -Because 'control: with the plan on the view offers the move'
+        $row = script:Get-ViewRow ([bool]$Off)
+        if ($Drop) { $row.PSObject.Properties.Remove($Drop) }
+        if ($Booked) { $row.'Savings Breakdown' = $Booked }
+        $model = Build-TargetLicenseModel -UserRow $row -SkuData $script:sku
+        $model.TargetBaseSku | Should -Be 'SPE_F1'
+        @($model.BlockCodes) | Should -Contain 'AVD_RIGHTS'
+    }
+    It 'follows card 265 where it booked the move, also with the Windows plan of another license off' {
+        $run = script:Get-Run (script:New-AvdCtx @('SPE_F1', 'WIN10_VDA_E3'))
+        $row = @(@($run.Row) | ConvertTo-Csv | ConvertFrom-Csv)[0]
+        "$($row.'Savings Breakdown')" | Should -Match 'F3_TO_F1=76\.32'
+        $row.'Disabled Plans' = 'WIN10_ENT_LOC_F1'
+        (Build-TargetLicenseModel -UserRow $row -SkuData $script:sku).TargetBaseSku | Should -Be 'M365_F1'
+    }
     It 'leaves Office 365 F3 as it was' {
         (script:Get-Model 'DESKLESSPACK').TargetBaseSku | Should -Be 'M365_F1'
+        (script:Get-Model 'DESKLESSPACK' -NoCard).TargetBaseSku | Should -Be 'M365_F1'
     }
 }

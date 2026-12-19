@@ -36,9 +36,9 @@
 #
 # The grid started as the PR #255 review sweep (laneE-adv7, 16,168 seats), ported verbatim except
 # for two shape names (gNoMbxOd5g / gNoMbxCaOd5g, which the prototype called *BigOd* while
-# setting 5 GB), and has been extended since. CURRENT TOTAL: 629,440 seats
-# (562 shapes x 280 stacks x 2 families x 2 PstnData states) -- audit finding 17, Azure Virtual Desktop rights before F3 to F1 (three stacks: Microsoft 365 F3 and its no-Teams
-# edition beside a Windows license that keeps them, and Microsoft 365 F3 beside a Microsoft 365 E3 that card 255 may take; no shape; 622,696 seats before it) -- audit finding 34, the Power BI remedy (two traits, a view-only log in a Premium Per User workspace
+# setting 5 GB), and has been extended since. CURRENT TOTAL: 631,688 seats
+# (562 shapes x 281 stacks x 2 families x 2 PstnData states) -- audit finding 17, Azure Virtual Desktop rights before F3 to F1 (four stacks: Microsoft 365 F3 and its no-Teams
+# edition beside a Windows license that keeps them, Microsoft 365 F3 beside the Windows license card 215 can take, and Microsoft 365 F3 beside a Microsoft 365 E3 that card 255 may take; no shape; 622,696 seats before it) -- audit finding 34, the Power BI remedy (two traits, a view-only log in a Premium Per User workspace
 # and its ordinary shared-capacity control, and four shapes: each on the active member, and again with the Microsoft 365 E5 Power BI Pro plan off; no stack;
 # 618,264 seats before it) -- audit finding 28, the conversion advice (three traits with the 150-received report row and six shapes: the never signed in and the dormant
 # mailbox beside a measured-zero calendar and a positive in each column; no stack; 611,616 seats before it) -- audit finding 28, the calendar (four traits with the raw email report row and its two meeting
@@ -2219,6 +2219,7 @@
         # Audit finding 17: the Windows license keeps the Azure Virtual Desktop rights of F3; the E3 does so only where no earlier card takes it.
         @('SPE_F1', 'WIN10_VDA_E3'),
         @('Microsoft_365_F3_EEA_(no_Teams)', 'WIN10_VDA_E3'),
+        @('SPE_F1', 'WIN10_PRO_ENT_SUB'),
         @('SPE_F1', 'SPE_E3'),
         @('Microsoft_365_E3_EEA_(no_Teams)', 'WIN10_PRO_ENT_SUB'),
         @('Office_365_E3_(no_Teams)', 'WIN10_PRO_ENT_SUB'),
