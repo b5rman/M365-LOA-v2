@@ -433,7 +433,9 @@
             " Right-size candidates, if desktop apps are not needed: $naE1Label or $naBasicLabel -- the two differ in price and family, so compare both against current cost.$naUncheckedNote$verifyClause$naCoHeldNote"
         }
         # A proven zero keeps the candidates, with the same request to check the numbers first as on the cards that book. Also where
-        # another card names the target: not every one of those reads the telephone evidence (080 does not).
+        # another card names the target: not every one of those reads the telephone evidence (080 does not). The note follows
+        # whichever closing was taken unless the telephone or the Exchange DLP gate blocked, so the Copilot and the consolidation
+        # closings carry it too.
         $naPhoneQuiet = $naPhoneGate.State -eq 'Quiet' -and -not $naDlpGate.Blocked
         if ($naPhoneQuiet) { $closingText += $naPhoneGate.Note }
 

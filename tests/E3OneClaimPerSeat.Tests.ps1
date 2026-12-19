@@ -42,7 +42,9 @@ BeforeAll {
             [int]$MailboxMb = 10,
             [switch]$Hold,
             [switch]$TeamsDesktop,
-            [ValidateSet('Enterprise', 'Business')][string]$Family = 'Enterprise'
+            [ValidateSet('Enterprise', 'Business')][string]$Family = 'Enterprise',
+            # The account's row of the Copilot usage report; none by default (the loaded report has no row for it).
+            $Copilot
         )
         $upn = 'seat@contoso.com'
         $thresholds = @{ ExchangeLow = 5; ExchangeHigh = 50; TeamsLow = 5; TeamsHigh = 50; OneDriveLow = 3; OneDriveHigh = 30; SharePointLow = 3; SharePointHigh = 30; InactiveSignInDays = 90 }
@@ -70,6 +72,7 @@ BeforeAll {
         $lookups.M365App[$upn] = [pscustomobject]@{ 'Word (Web)' = 'Yes'; 'Excel (Web)' = 'Yes'; 'Outlook (Web)' = 'Yes' }
         $lookups.Mailbox[$upn] = [pscustomobject]@{ 'Storage Used (Byte)' = ([int64]$MailboxMb * 1MB); 'Item Count' = 10; 'Has Archive' = 'False' }
         if ($TeamsDesktop) { $lookups.TeamsDevice[$upn] = [pscustomobject]@{ 'Used Windows' = 'Yes' } }
+        if ($Copilot) { $lookups.CopilotUsage[$upn] = $Copilot }
         $available = [System.Collections.Generic.List[string]]::new()
         foreach ($token in @('SignInData', 'ActivityData', 'ActivationsData', 'CopilotData', 'M365AppUsageData', 'EmailAppUsageData', 'TeamsDeviceData', 'PstnData')) { $available.Add($token) }
         $tenant = @{
@@ -313,6 +316,43 @@ Describe '271 -- beside a booked consolidation of the license it matched, the ne
         $na[0].Text | Should -Not -Match 'Right-size candidates'
         $na[0].Text | Should -Not -Match 'Office 365 E1|Business Basic'
         $na[0].Metadata['RemediationIneligible'] | Should -BeTrue
+        # The plan files an account under one action, the one that earns: here the consolidation. (So no never-activated package
+        # can stand beside it with or without the flag; the flag is what keeps the card out where nothing else earns.)
+        $packages = @(Get-OcPackages @($run.Row))
+        $packages.Count | Should -Be 1
+        $packages[0].Action | Should -BeExactly $script:ocActions.Actions['SUITE_INVERSION'].Action
+    }
+    It 'a measured assignment age: the consolidation closing stays at Medium, as the candidate list does' {
+        $seat = New-OcSeat @script:ocNaSpec
+        $seat.Ctx.LastLicenseChange = $script:ocNow.AddDays(-200).ToString('yyyy-MM-ddTHH:mm:ssZ')
+        (Get-OcNa -Seat $seat -Prior @()).Confidence | Should -BeExactly 'Medium'
+        $beside = Get-OcNa -Seat $seat -Prior @(New-OcPrior -Tag 'SUITE_INVERSION' -Savings 33.6 -Flagged @('ENTERPRISEPACK'))
+        $beside.Text | Should -BeLike "*$script:ocNaOwn*"
+        $beside.Confidence | Should -BeExactly 'Medium'
+    }
+    It 'the <Name> hold answers first, also beside the consolidation (control)' -ForEach @(
+        @{ Name = 'Exchange DLP'; Says = 'is named: neither carries the Exchange data loss prevention right' }
+        @{ Name = 'Copilot-use'; Says = 'is named until that use is reviewed: neither has desktop apps' }
+    ) {
+        $seat = if ($Name -eq 'Exchange DLP') {
+            $unread = New-OcSeat @script:ocNaSpec
+            # The Exchange DLP policies were not read on this run: the move is held until they are.
+            $unread.Tenant.ComplianceData = @{ Loaded = $true; DlpPoliciesLoaded = $false; DlpReadState = 'Failed'; DlpPolicies = @() }
+            $unread
+        } else {
+            # PowerPoint with Copilot a week before the report date, and no PowerPoint use on the web or a phone.
+            $row = [pscustomobject]@{
+                'Report Refresh Date' = '2026-11-20'; 'User Principal Name' = 'seat@contoso.com'; 'Report Period' = '90'
+                'Last Activity Date' = '2026-11-13'; 'PowerPoint Copilot Last Activity Date' = '2026-11-13'
+            }
+            New-OcSeat @script:ocNaSpec -Copilot $row
+        }
+        foreach ($prior in @(, @()), @(, @(New-OcPrior -Tag 'SUITE_INVERSION' -Savings 33.6 -Flagged @('ENTERPRISEPACK')))) {
+            $na = Get-OcNa -Seat $seat -Prior $prior[0]
+            $na.Text | Should -Match $Says
+            $na.Text | Should -Not -BeLike "*$script:ocNaOwn*"
+            $na.Metadata['RemediationIneligible'] | Should -BeTrue
+        }
     }
     It 'no claim on the matched license keeps the candidate list: <Name> (control)' -ForEach @(
         @{ Name = 'a consolidation that books nothing'; Priors = @(@{ Tag = 'SUITE_INVERSION'; Savings = 0; Flagged = @('ENTERPRISEPACK') }) }
@@ -340,6 +380,7 @@ Describe '271 -- beside a booked consolidation of the license it matched, the ne
         $beside = Get-OcNa -Seat $seat -Prior @($claim)
         $beside.Text | Should -BeLike "*$script:ocNaOwn*"
         $beside.Text | Should -Not -Match 'removing this desktop-bearing seat|would free|Right-size candidates'
+        $beside.Metadata['RemediationIneligible'] | Should -BeTrue
         # Another card's booked smaller plan beside the claim does not bring the removal note back.
         $both = Get-OcNa -Seat $seat -Prior @($claim, (New-OcPrior -Tag 'EXO_ONLY_DOWNGRADE' -Savings 100 -Flagged @('O365_BUSINESS_ESSENTIALS')))
         $both.Text | Should -BeLike "*$script:ocNaOwn*"
