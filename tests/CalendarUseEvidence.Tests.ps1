@@ -614,6 +614,8 @@ Describe 'Finding 28 card 030: the account with no sign-in on record and a calen
         $shown.Status | Should -Not -Be 'Legacy' -Because 'the fallback renders no details'
         $shown.Details.Contains('separate non-admin account') | Should -Be $Person
         $shown.Details.Contains('Verify which services depend on this administrator account.') | Should -Be (-not $Person)
+        $shown.Summary | Should -Match 'Preserve administrator access and any mailbox used for alerts\.'
+        $shown.Summary | Should -Not -Match 'separate account'
     }
     It 'a service-named room with recorded calls is reviewed and stays out of every package, reading <Verdict>' -ForEach @(@{ Verdict = '' }, @{ Verdict = 'Automation' }) {
         $seat = New-CalSeat -Skus 'ENTERPRISEPACK' -Arm never -Upn 'conf_lobby@contoso.com' -Verdict $Verdict
@@ -628,7 +630,7 @@ Describe 'Finding 28 card 030: the account with no sign-in on record and a calen
         $card[0].Text | Should -Match '12 calls recorded'
         $card[0].Text | Should -Not -Match 'unattended automation' -Because 'the reading does not explain the calls'
         $card[0].Metadata['RemediationIneligible'] | Should -BeTrue
-        (Get-CalPackages $run).Keys | Should -Not -Contain 'Reclaim never-used licenses'
+        (Get-CalPackages $run).Count | Should -Be 0
         Assert-CalMoney (Get-CalRowMoney $run) 0 'the row'
     }
     It 'a received-only service-pattern mailbox takes the shared-mailbox conversion at the same figure' {

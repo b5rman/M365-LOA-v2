@@ -67,16 +67,16 @@
         # each call site readable as 'the axis 030 could not see'.
         $hasTeamsClientUse030 = ($ctx.TeamsUsesDesktop -or $ctx.TeamsUsesWeb -or $ctx.TeamsUsesMobile -or
                                  ($ctx.TeamsPlatStr -and $ctx.TeamsPlatStr -ne ''))
-        # THE activity signal, computed ONCE and read by exactly two gates: the onboarding
-        # band immediately below, and the "activity detected despite no sign-in" elseif far
-        # further down. They were two hand-maintained copies for one PR and immediately
+        # THE activity signal, computed ONCE and read by three gates: the onboarding band
+        # immediately below, the service-name arm, and the "activity detected despite no
+        # sign-in" elseif behind that arm. The first and the last were two hand-maintained copies for one PR and immediately
         # drifted -- the band mirrored only the six numeric counters and silently dropped the
         # continuation line's five (UsesDesktop/UsesWeb/UsesMobile + the two Teams flags), so
         # an in-band account whose only evidence was desktop-app or Teams-client usage was
         # still told "onboarding lag" while the tool held evidence it was in use. Three
         # reviewers read the two gates as equal because the first line of each matched.
         #
-        # One variable, two readers: the equality is now STRUCTURAL, not a claim a reader has
+        # One variable, three readers: the equality is now STRUCTURAL, not a claim a reader has
         # to verify by eye. The two flags above are hoisted here for it -- both are pure reads
         # of ctx (Test-HasHumanTeamsSignal is a single boolean expression over three ints),
         # nothing between here and their old position consumed them, and no other ordering
