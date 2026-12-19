@@ -92,6 +92,7 @@ function Get-LoaTagDisplay {
         'UNLICENSED_OD_DATA'   = 'Unlicensed With Data'
         'ROOM_EQUIPMENT'       = 'Room/Equipment Review'
         'VIRAL_CLEANUP'        = 'Free License Overlap'
+        'TEAMS_TRIAL_TRANSITION' = 'Teams Trial Transition'
         'MAILBOX_STORAGE'      = 'Mailbox Storage Warning'
         'ARCHIVE_STORAGE'      = 'Archive Storage Warning'
         'ONEDRIVE_STORAGE'     = 'OneDrive Storage Warning'
@@ -239,6 +240,7 @@ function Get-LoaTagDisplay {
         # 125's guest-typed room classification card: Savings 0, a review, the same colour.
         'GUEST_ROOM_REVIEW'='gold'
         'WORKLOAD_DATA_RISK'='gold'
+        'TEAMS_TRIAL_TRANSITION'='gold'
         'USAGE_OBSERVATION'='gold'; 'NO_APP_CLIENT'='gold'; 'WEB_MOBILE_ONLY'='gold'
         'LOW_EXCHANGE'='gold'; 'LOW_TEAMS'='gold'; 'EXTERNAL_SHARING'='gold'
         'DUPLICATE_PERSON'='gold'
@@ -443,6 +445,8 @@ function Get-LoaTagDisplay {
         'UNLICENSED_OD_DATA'='info'
         'USAGE_OBSERVATION'='info'
         'VIRAL_CLEANUP'='info'
+        # 165: always Savings 0 and no removal (audit finding 45), so no RemediationActions.json entry.
+        'TEAMS_TRIAL_TRANSITION'='info'
         'WEB_MOBILE_ONLY'='info'
     }
 
@@ -599,6 +603,7 @@ function Get-LoaTagDisplay {
         'UNLICENSED_OD_DATA'           = @('Unlicensed Data Risk')
         'USAGE_OBSERVATION'            = @('Usage Observation')
         'VIRAL_CLEANUP'                = @('Viral Cleanup')
+        'TEAMS_TRIAL_TRANSITION'       = @('Teams Trial Transition')
         'VISIO_SEEDED'                 = @('Visio Overlap')
         'WEB_MOBILE_ONLY'              = @('Usage Observation')
         'WINDOWS_WASTE'                = @('Windows License Waste')
@@ -639,10 +644,11 @@ function Get-LoaNeverPrimaryWithPeersTags {
         tests/TagDisplay.Tests.ps1 re-derives the group straight from scenarios\*.ps1
         and fails if it drifts from this declared list.
 
-        The group has three members. 030-NeverSignedIn.ps1 emits ONBOARDING_WATCH at
+        The group has four members. 030-NeverSignedIn.ps1 emits ONBOARDING_WATCH at
         Priority 9999 while sitting at FILE position 030; 170-StorageWarnings emits
         ARCHIVE_STORAGE at the same deferred priority, and 155-UnlicensedData emits
-        WORKLOAD_DATA_RISK there too (audit finding 24). Their Savings=0 informational
+        WORKLOAD_DATA_RISK there too (audit finding 24), as 165-ViralCleanup does its
+        TEAMS_TRIAL_TRANSITION (audit finding 45). Their Savings=0 informational
         cards cannot outrank a co-fired money finding, but remain the primary category
         when either fires alone. Every other rec-level Priority override in the catalogue
         was checked and is safe:
@@ -656,7 +662,7 @@ function Get-LoaNeverPrimaryWithPeersTags {
     #>
     [CmdletBinding()]
     param()
-    return @('ONBOARDING_WATCH','ARCHIVE_STORAGE','WORKLOAD_DATA_RISK')
+    return @('ONBOARDING_WATCH','ARCHIVE_STORAGE','WORKLOAD_DATA_RISK','TEAMS_TRIAL_TRANSITION')
 }
 
 function Get-LoaPrimaryTag {

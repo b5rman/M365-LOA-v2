@@ -603,6 +603,7 @@ $tileDefs = @(
     [PSCustomObject]@{ Label='Unlicensed With Data';   Desc='No license but has mailbox data';  CatKey='^unlicensed.data.risk$|^inactive.mailbox$'; TagKey=@('UNLICENSED_DATA','UNLICENSED_OD_DATA','INACTIVE_MAILBOX_FREE'); Color='#ff9f80'; Tier=3 }
     [PSCustomObject]@{ Label='Workload Data Risk';     Desc='Licensed, data right absent or not established'; CatKey='^workload.data.risk$'; TagKey=@('WORKLOAD_DATA_RISK'); Color='#ffb899'; Tier=3 }
     [PSCustomObject]@{ Label='Free License Overlap';    Desc='Self-service trial or free license'; CatKey='^viral.cleanup$';                 TagKey=@('VIRAL_CLEANUP');          Color='#ff9f80'; Tier=3 }
+    [PSCustomObject]@{ Label='Teams Trial Transition'; Desc='Teams trial, paid Teams absent or not established'; CatKey='^teams.trial.transition$'; TagKey=@('TEAMS_TRIAL_TRANSITION'); Color='#ffb899'; Tier=3 }
     [PSCustomObject]@{ Label='Windows License Review';  Desc='Windows E3/E5 with no activation';    CatKey='^windows.license.waste$';      TagKey=@('WINDOWS_WASTE');          Color='#ff9f80'; Tier=3 }
 )
 
@@ -657,6 +658,7 @@ $_autoTileDesc = @{
     'Never Activated'                  = 'Zero app activations'
     'Overlapping License'              = 'Redundant or duplicate SKU'
     'Viral Cleanup'                    = 'Viral or trial SKU beside a paid suite'
+    'Teams Trial Transition'           = 'Teams trial, paid Teams absent or not established'
     'Shared Mailbox Gap'               = 'Unlicensed mailbox in policy scope'
     'Stale Sign-In'                    = 'No sign-in but has M365 activity'
     'No Desktop'                       = 'Web-only Office usage detected'
@@ -4532,6 +4534,8 @@ const CAT_COLORS = {
   'unlicensed with data': '#ef6ea7',       // pink
   // 155's advisory on a licensed account (Savings 0): the tile's own colour. No earlier key is a substring of it.
   'workload data risk':   '#ffb899',       // soft peach
+  // 165's review card for a Teams trial (Savings 0). No earlier key is a substring of it.
+  'teams trial transition': '#ffb899',     // soft peach
   // EX-10 (274): 'Unattended License Review' matches no other key and would fall through
   // to the muted default; 'Unattended License Compliance' rides the 'compliance' key below.
   'unattended license review': '#5b89b6',  // navy (review family)
@@ -4976,6 +4980,7 @@ function showTileGuide() {
     'SharePoint Underutilization':'E3/E5 user with no SharePoint activity in the reporting period. Verify whether the SharePoint entitlement is actually required for this user.',
     'Stale App Activation':'Office apps were activated long ago but no current usage was detected. Review whether the desktop entitlement is still needed, or whether the user has moved off the device.',
     'Unlicensed Data Risk':'Account is unlicensed but still has a mailbox and/or OneDrive with data. Microsoft purges unlicensed mailboxes after 30 days. Either re-license, convert to an Inactive Mailbox (requires Litigation Hold + qualifying license at the time of conversion), or accept the data loss timeline.',
+    'Teams Trial Transition':'Teams Exploratory or Teams (Free) is assigned, and no paid license that stays is shown to provide Teams, or the audit could not establish that. If Teams is still needed, consider verifying or assigning a license with Teams before the trial is removed, and check which license provides OneDrive and SharePoint. No saving is counted.',
     'Workload Data Risk':'Account holds a license, but none of its licenses includes an enabled plan for a mailbox or a OneDrive that holds data, or the audit could not establish that. Verify the current state in the Microsoft 365 admin center, then assign a license that covers the store or move the data. No saving is counted.',
     'Usage Observation':'Per-workload observation on a user with standalone (non-suite) licensing. Examples: low Exchange or Teams volume, web/mobile-only, no app client detected. Informational -- no automated savings, but worth a manual sanity check.',
     'Teams Standalone Shelfware':'Standalone Microsoft Teams SKU with zero Teams activity in the reporting period. The SKU also bundles an Exchange Online Kiosk mailbox, Office for the Web, and OneDrive -- verify those are unused too before reclaiming; if any is active, only a partial (Review) finding applies.',
