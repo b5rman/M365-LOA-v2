@@ -10473,6 +10473,30 @@ function Get-ArchiveSizeReading {
     }
 }
 
+function Get-LoaArchiveProvisioning {
+    <#
+    .SYNOPSIS
+        Whether an archive is provisioned for this account, and whether the run could tell:
+        @{ Provisioned; Unresolved; Reading }.
+    .DESCRIPTION
+        Audit finding 11. The one answer for 080 and 081, whose Frontline targets include no archive.
+          Provisioned -- any one source says so: the Graph archive flag, the Exchange archive status, a cross-premises
+                         or auto-expanding archive, or a measured size. A measured 0 MB is an archive that exists.
+          Unresolved  -- the size is malformed, or it is absent and the run stamped ArchiveSize as missing, so not
+                         every source agreed that there is no archive. It can be true beside Provisioned.
+          Both false  -- the run established that there is no archive.
+        Reading is Get-ArchiveSizeReading's. An absent size is never read as auto-expansion (owner, 2026-12-15).
+        This says nothing about archive rights: Get-RetainedArchiveEntitlement answers those.
+    #>
+    param([Parameter(Mandatory)] $Ctx)
+    $reading = Get-ArchiveSizeReading -Ctx $Ctx
+    return @{
+        Provisioned = [bool]((Test-LoaArchiveInUse -Ctx $Ctx) -or $reading.Measured)
+        Unresolved  = [bool]($reading.Malformed -or ($reading.Unmeasured -and @($Ctx.MissingDataSources) -contains 'ArchiveSize'))
+        Reading     = $reading
+    }
+}
+
 function Test-ActivityReportRowAbsent {
     <#
     .SYNOPSIS
@@ -14828,6 +14852,7 @@ Export-ModuleMember -Function @(
     'Get-MailboxReplacementPlan',
     'Get-MailboxSizeReading',
     'Get-ArchiveSizeReading',
+    'Get-LoaArchiveProvisioning',
     'Test-ActivityReportRowAbsent',
     'Get-LoaSharePointCountReading',
     'Get-LoaMailCountReading',

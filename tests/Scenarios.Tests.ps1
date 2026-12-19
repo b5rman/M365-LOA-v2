@@ -32495,10 +32495,10 @@ Describe '081-BusinessToFrontline: no-cloud-mailbox determination on both legs' 
         $rec[0].Confidence | Should -Be 'Medium'
     }
 
-    It 'Keeps hedging on a cross-premises archive' {
+    It 'Blocks on a cross-premises archive (audit finding 11: it hedged before)' {
         $rec = Get-F3Rec -Ctx (New-F3Ctx -Location 'OnPremises' -Archive $true)
-        $rec[0].Text | Should -BeLike '*could not be verified*'
-        $rec[0].Text | Should -BeLike '*If clear*' -Because 'the hedge branch is byte-identical and keeps the conditional framing'
+        $rec[0].Text | Should -BeLike '*but this account has a cloud archive, and Frontline plans provide only a 2 GB kiosk mailbox with no archive or hold rights*'
+        $rec[0].Text | Should -Not -BeLike '*If clear*' -Because 'the archive is known, so no amount is put forward'
         # Negative control: a genuinely unmeasured account must stay withheld, not fall through
         # to the confident leg by accident.
         $rec[0].Savings    | Should -Be 0
@@ -32540,13 +32540,13 @@ Describe '081-BusinessToFrontline: no-cloud-mailbox determination on both legs' 
         $rec[0].Confidence | Should -Be 'Review'
     }
 
-    It 'Keeps the size hedge when a cross-premises archive keeps the question live (real shape)' {
+    It 'Blocks on a cross-premises archive in the real shape too, before the size hedge (audit finding 11)' {
         $ctx = New-F3Ctx -Location 'OnPremises' -Archive $true
         $ctx.MailboxSizeMB      = $null
         $ctx.MissingDataSources = @('EmailActivity', 'MailboxUsage', 'EmailAppUsage')
         $rec = Get-F3Rec -Ctx $ctx
         $rec.Count | Should -BeGreaterThan 0
-        $rec[0].Text       | Should -BeLike '*could not be measured*'
+        $rec[0].Text       | Should -BeLike '*but this account has a cloud archive, and Frontline plans*'
         $rec[0].Savings    | Should -Be 0
         $rec[0].Confidence | Should -Be 'Review'
     }

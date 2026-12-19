@@ -741,6 +741,15 @@ function Get-TargetLicenseBlockers {
         }
     }
 
+    # -- Audit finding 11: card 081 holds the move to a Frontline plan for this account (an archive, an archive state the run could not read, or
+    # IMAP use) and the row says no package may act on it, so this view does not offer the same move. The other cards' holds are not read here.
+    $ineligible = @((Get-TlCell $UserRow 'Remediation Ineligible Tags') -split '\s*;\s*')
+    if (($script:TlKioskTiers -contains $CandidateTier) -and ($ineligible -contains 'FRONTLINE_DOWNGRADE')) {
+        $blocked = $true
+        [void]$codes.Add('FRONTLINE_HELD')
+        [void]$notes.Add('the Frontline finding for this account is held for review, so a Frontline plan is not offered -- target base kept as current')
+    }
+
     # -- A6 (evidence half ONLY; the "floor at E1" rule is rejected -- F1 and F3 both include the
     # Teams desktop client). 'Uses Desktop Apps' covers the five OFFICE apps only, so a frontline
     # target must never be described as web-only/mobile-only while the Teams device report shows a

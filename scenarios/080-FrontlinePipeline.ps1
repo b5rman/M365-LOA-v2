@@ -257,12 +257,10 @@
         $activationsVerifiable = ($tenant.ContainsKey('AvailableData') -and @($tenant.AvailableData) -contains 'ActivationsData')
         $winActTotal = Get-DesktopActivationCount -Lookups $tenant.Lookups -Upn $ctx.UPN
 
-        $archiveReading080 = Get-ArchiveSizeReading -Ctx $ctx
-        $archiveProvisioned080 = ($ctx.HasArchiveMailbox -or $ctx.ArchiveStatus -eq 'Active' -or
-            $ctx.HasCrossPremisesArchive -or $ctx.AutoExpandingArchive -or $archiveReading080.Measured)
-        $archiveMissingSources080 = @($ctx.PSObject.Properties['MissingDataSources'].Value)
-        $archiveStateUnresolved080 = ($archiveReading080.Malformed -or
-            ($archiveReading080.Unmeasured -and $archiveMissingSources080 -contains 'ArchiveSize'))
+        $archiveState080 = Get-LoaArchiveProvisioning -Ctx $ctx
+        $archiveReading080 = $archiveState080.Reading
+        $archiveProvisioned080 = $archiveState080.Provisioned
+        $archiveStateUnresolved080 = $archiveState080.Unresolved
         $archivePresent080 = ($archiveProvisioned080 -or $archiveStateUnresolved080)
         $archiveSizeSentence080 = if ($archiveReading080.Measured) {
             [decimal]$archiveMb080 = $archiveReading080.Mb
