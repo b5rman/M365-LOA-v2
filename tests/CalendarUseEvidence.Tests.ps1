@@ -501,23 +501,28 @@ Describe 'Finding 28 card 030: the account with no sign-in on record and a calen
         $card[0].Text | Should -Match 'consistent with unattended automation'
         # Seven bullets is a card's maximum (owner).
         @($card[0].Text -split '(?<=\.)\s+(?=[A-Z])').Count | Should -BeLessOrEqual 7
-        $card[0].Text | Should -Match 'No shared-mailbox conversion is proposed'
         $card[0].Text | Should -Match 'calendar activity: 9 meetings created'
-        $card[0].Text | Should -Not -Match 'Consider whether conversion'
+        $card[0].Text | Should -Not -Match 'shared-mailbox conversion|conversion to a shared mailbox'
         Assert-CalMoney (Get-CalRowMoney $run) 0 'the row'
     }
-    It 'a held seat that was never a conversion candidate says nothing about one: <Name>' -ForEach @(
-        @{ Name = 'no mail';      Seat = @{ Mail = @{ Send = 0;  Receive = 0;   Read = 0; Created = 9; Interacted = 0 } } }
-        @{ Name = 'sent mail';    Seat = @{ Mail = @{ Send = 20; Receive = 150; Read = 0; Created = 9; Interacted = 0 }; MailboxMB = 200 } }
-        @{ Name = 'Teams client'; Seat = @{ Mail = @{ Send = 0;  Receive = 150; Read = 0; Created = 9; Interacted = 0 }; MailboxMB = 200; TeamsWeb = $true } }
+    It 'a held seat quotes the sign-in reading and says nothing about a conversion: <Name>' -ForEach @(
+        @{ Name = 'no mail';               Seat = @{ Mail = @{ Send = 0;  Receive = 0;   Read = 0; Created = 9; Interacted = 0 } };                    Quoted = $true }
+        @{ Name = 'sent mail';             Seat = @{ Mail = @{ Send = 20; Receive = 150; Read = 0; Created = 9; Interacted = 0 }; MailboxMB = 200 };   Quoted = $true }
+        @{ Name = 'oversize, little mail'; Seat = @{ Mail = @{ Send = 0;  Receive = 30;  Read = 0; Created = 9; Interacted = 0 }; MailboxMB = 52000 }; Quoted = $true }
+        @{ Name = 'Teams client';          Seat = @{ Mail = @{ Send = 0;  Receive = 150; Read = 0; Created = 9; Interacted = 0 }; MailboxMB = 200; TeamsWeb = $true }; Quoted = $false }
     ) {
         $splat = $Seat
         $held = New-CalSeat -Skus 'ENTERPRISEPACK' -Arm never -Upn 'svc_scan@contoso.com' -Verdict 'Automation' @splat
         $held.Ctx.NiEvidence = ' This pattern is consistent with unattended automation.'
-        $card = Get-CalCard (Invoke-CalSet $held) 'NEVER_SIGNED_IN'
+        $run = Invoke-CalSet $held
+        (Get-CalTags $run) | Should -Not -Contain 'AUTOMATION_ACCOUNT'
+        (Get-CalTags $run) | Should -Not -Contain 'SHARED_MBX_CANDIDATE'
+        $card = Get-CalCard $run 'NEVER_SIGNED_IN'
         $card.Count | Should -Be 1
         $card[0].Metadata['RemediationIneligible'] | Should -BeTrue
-        $card[0].Text | Should -Not -Match 'shared-mailbox conversion|unattended automation'
+        $card[0].Text.Contains('consistent with unattended automation') | Should -Be $Quoted
+        $card[0].Text | Should -Not -Match 'shared-mailbox conversion|conversion to a shared mailbox'
+        Assert-CalMoney (Get-CalRowMoney $run) 0 'the row'
     }
     It '(control) the same automation reading without a service name keeps the conversion: <MailboxMB> MB' -ForEach @(
         @{ MailboxMB = 200 }
