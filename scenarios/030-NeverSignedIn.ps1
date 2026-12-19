@@ -595,7 +595,12 @@
         # full AnnualCost, Tier 1, on the strength of its UPN spelling.
         # Finding 28: a name does not explain calendar use away either, as on the verdict arm
         # above and on 040's pattern arm. Sent or received mail alone does not withhold this arm.
-        if ($isServiceAccountByPattern -and $ctx.NiSignatureVerdict -ne 'UserDevice' -and -not $onboardingBand030 -and -not $hasLivePstn030 -and -not $calendar030.Used) {
+        $nameArm030 = $isServiceAccountByPattern -and $ctx.NiSignatureVerdict -ne 'UserDevice' -and -not $onboardingBand030 -and -not $hasLivePstn030
+        # Where the calendar is what withholds the arm, no package acts on the review card, and a
+        # profiled automation reading still keeps the conversion exits closed (owner ruling 2026-07-18).
+        $nameArmHeld030 = $nameArm030 -and $calendar030.Used
+        $heldAutomation030 = $nameArmHeld030 -and $ctx.NiSignatureVerdict -eq 'Automation'
+        if ($nameArm030 -and -not $calendar030.Used) {
             $patternSignal = if ($ctx.AdminRoles -match 'Directory Synchronization Accounts') { "Directory Synchronization Accounts role" } else { "service account UPN pattern" }
             # Hold-safety disclosure (adversarial review item 3, 2026-07-19): mirrors the
             # verdict branch above -- migrated onto the shared Get-HoldDisclosure helper
@@ -751,7 +756,7 @@
             # suppressed them today; the generic activity rec at the foot of this branch still
             # names the conversion option in prose whenever the shape is clean.
             if ($isReceiveOnlyShape -and [int]$ctx.EmailReceive -gt 100 -and [decimal]$ctx.MailboxSizeMB -gt 100 -and
-                ($rcvArchiveBlocked -or $rcvOversize) -and -not $onboardingBand030) {
+                ($rcvArchiveBlocked -or $rcvOversize) -and -not $onboardingBand030 -and -not $heldAutomation030) {
                 # Blocked variant (twin of 040's): the conversion opportunity exists but the
                 # free path does not -- name the blocker, keep money in prose (RC1).
                 # cubic P2 x2 (2026-07-16, twins of 040's fix): the retained license is
@@ -862,7 +867,7 @@
             }
 
             # A2 (PR-B): the money-bearing twin of the blocked exit above -- see its comment.
-            if ($isReceiveOnlyShape -and [int]$ctx.EmailReceive -gt 100 -and [decimal]$ctx.MailboxSizeMB -gt 100 -and -not $onboardingBand030) {
+            if ($isReceiveOnlyShape -and [int]$ctx.EmailReceive -gt 100 -and [decimal]$ctx.MailboxSizeMB -gt 100 -and -not $onboardingBand030 -and -not $heldAutomation030) {
                 # Full conversion thresholds met (mirrors 040-Dormant's SHARED_MBX_CANDIDATE
                 # gates: meaningful inbound flow + retained content) -- emit the specific
                 # conversion rec INSTEAD of the generic activity rec, exactly as 040's
@@ -1066,7 +1071,7 @@
             # falsely booked).
             # Tier 2 lets the scenario's own Savings=0 actually reach the CSV.
             $rec.Tier       = 2
-            if ($calendarOnly030) { $rec.Metadata['RemediationIneligible'] = $true }
+            if ($calendarOnly030 -or $nameArmHeld030) { $rec.Metadata['RemediationIneligible'] = $true }
             $results.Add($rec)
         } else {
             $rpd = if ($tenant -and $tenant.ContainsKey('ReportPeriod')) { $tenant.ReportPeriod -replace '\D','' } else { '90' }
