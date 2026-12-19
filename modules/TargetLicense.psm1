@@ -674,6 +674,11 @@ function Get-TargetLicenseBlockers {
     # -- A1: never certify a rung-relevant signal whose source was not measured this run.
     $needed = if ($script:TlRungSources.ContainsKey($CandidateTier)) { @($script:TlRungSources[$CandidateTier]) } else { @('ActiveUserDetail') }
     if ($script:TlHoldBlockedTiers -contains $CandidateTier) { $needed = @($needed) + 'EXOConfig' }
+    # Audit finding 11: the row marks ArchiveSize as missing where the run did not establish that there is no archive, a cross-premises archive of
+    # unread size included. That withholds a Frontline plan for an Office 365 E1 or Business Basic base, unless card 081 booked the move: it has
+    # then answered the question (an account without an Exchange Online mailbox always carries the mark).
+    if ($CurrentTier -in @('E1', 'BusinessBasic') -and ($script:TlKioskTiers -contains $CandidateTier) -and
+        (Get-TlCell $UserRow 'Savings Breakdown') -notmatch '(^|;)\s*FRONTLINE_DOWNGRADE=') { $needed = @($needed) + 'ArchiveSize' }
     $unmeasured = @($needed | Where-Object { $missing -contains $_ })
     if ($unmeasured.Count -gt 0) {
         $blocked = $true

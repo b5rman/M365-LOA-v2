@@ -99,7 +99,7 @@
         # evidence of the same kind, read through the predicate 080 uses. The card keeps the current plan at EUR 0 and
         # names no target: no Frontline plan this file prices includes an archive. Where only that evidence shows the
         # archive, the card waits for the storage gate and the price guard below, which stay silent as they did: a seat
-        # over the 2 GB ceiling, or one where the move saves nothing, would not "otherwise suit" a Frontline plan.
+        # over the 2 GB ceiling, or one where the move saves nothing, would not "otherwise suit" a Frontline plan. An archive the flag or the status shows keeps its earlier card there.
         $archive081 = Get-LoaArchiveProvisioning -Ctx $ctx
         # Without the Microsoft 365 Apps usage report desktop use is not measured, so the lead does not claim it.
         $appsRead081 = $tenant -and $tenant.ContainsKey('AvailableData') -and (@($tenant.AvailableData) -contains 'M365AppUsageData')
@@ -119,7 +119,7 @@
             $hold081 = Get-LoaHoldWording -Ctx $ctx
             $blocker = $hold081.AHold
             # The marker wording is longer, so it takes sentences of its own (each stays within a rendered bullet),
-            # and it asks about an archive only where one is provisioned.
+            # and it asks about an archive only where the Graph flag or the archive status shows one.
             $block081 = if (-not $hold081.Confirmed) {
                 $archiveAsk081 = if ($archiveFlagged081) { ', and whether the archive is still required,' } else { '' }
                 ". This account has $blocker. Frontline plans provide only a 2 GB kiosk mailbox with no archive or hold rights. A Frontline downgrade is not a safe target here; confirm which holds apply$archiveAsk081 before considering any change."
@@ -135,7 +135,7 @@
 
         # Audit finding 11: where Exchange Online data for this account was read but not every source agreed that there is
         # no archive, the move is not booked. Every card below that quotes an amount says so and no package may act on it. An account with no
-        # Exchange Online mailbox has no archive question (a cloud archive was answered above) unless its size is malformed, and an account Exchange
+        # Exchange Online mailbox has no open archive state unless its size is malformed (a cloud archive is provisioned, and the card below the price guard answers it), and an account Exchange
         # Online returned no data for has the hold-and-archive wording further down.
         $holdAnswered081 = Test-HoldQuestionAnswered -Ctx $ctx
         $archiveOpen081 = $archive081.Unresolved -and ($holdAnswered081 -or (Test-ExoDataVerified -Tenant $tenant -Ctx $ctx)) -and
@@ -393,7 +393,7 @@
         #    mailbox such an account does not have, so the size question is answered-inapplicable
         #    (same reasoning under which 255 drops its 50 GB ask when determined) and this hedge
         #    must not intercept the determined leg below. Cross-premises-archive holders
-        #    never reach this hedge: the archive card above answers them, unless the price guard already stopped (finding 11). --
+        #    never reach this hedge: the archive card above answers them, unless the storage gate or the price guard already stopped (finding 11). --
         #    BF-087: the SAME hole exists on the OneDrive half of that storage gate, and 080
         #    already closed it ($odUnmeasured080, 080:183 -> its combined hedge). Both legs of
         #    081's gate are `$null -ne`-guarded, so a null ODStorageMB passes as "under 2 GB"
@@ -448,7 +448,7 @@
         # execution reaches here, EXO-unverified is the only thing left withholding Savings besides an open archive (finding 11),
         # exactly the same gap the five siblings already closed, so a determined account takes
         # the same confident leg an EXO-verified account would, not a text-only treatment.
-        # ($holdAnswered081 is computed once, below the archive and hold card.)
+        # ($holdAnswered081 is computed once, below the hold card.)
 
         $rec = [Recommendation]::new()
         if (($exoDataVerified -or $holdAnswered081) -and -not $archiveOpen081) {

@@ -236,6 +236,11 @@ Describe 'Finding 11: 081 does not offer a Frontline plan over an archive' {
         Get-FagCard (Invoke-FagSet (New-FagSeat -Skus $noTeams -Evidence $archive) -Only 'FRONTLINE_DOWNGRADE') | Should -BeNullOrEmpty
         Assert-FagBlocked (Get-FagCard (Invoke-FagSet (New-FagSeat -Skus $noTeams -NoMail -Evidence $archive) -Only 'FRONTLINE_DOWNGRADE')) $noTeams
     }
+    It 'puts the archive before the SharePoint review and the IMAP hold' {
+        $seat = New-FagSeat -Evidence @{ SizeMB = [decimal]0 } -SharePointFiles 8
+        $seat.Ctx.EmailApp.'IMAP4 App' = '2026-12-10'
+        Assert-FagBlocked (Get-FagCard (Invoke-FagSet $seat -Only 'FRONTLINE_DOWNGRADE'))
+    }
     It 'blocks the F1 target the same way on a measured 0 MB' {
         $clean = Get-FagCard (Invoke-FagSet (New-FagSeat -NoMail) -Only 'FRONTLINE_DOWNGRADE')
         $clean.Metadata['PlanTargetSku'] | Should -BeExactly 'M365_F1' -Because 'the seat must be one the F1 route takes'
@@ -337,14 +342,16 @@ Describe 'Finding 11: the other cards beside 081' {
     It 'holds the target view where the archive state is open, and leaves the view of a Microsoft 365 E3 seat alone' {
         $open = Build-TargetLicenseModel -UserRow (Invoke-FagSet (New-FagSeat -Evidence @{ RecipientStatus = '' })).Csv -SkuData $script:fagSku
         $open.TargetBaseSku | Should -BeExactly 'STANDARDPACK'
-        @($open.BlockCodes) | Should -Be @('FRONTLINE_HELD')
+        @($open.BlockCodes) | Should -Contain 'FRONTLINE_HELD'
         $e3 = Build-TargetLicenseModel -UserRow (Invoke-FagSet (New-FagSeat -Skus 'SPE_E3' -Evidence @{ SizeMB = [decimal]0 })).Csv -SkuData $script:fagSku
         @($e3.BlockCodes) | Should -Not -Contain 'FRONTLINE_HELD'
     }
     It 'holds the target view over <Name> also where 081 has no card' -ForEach @(
-        @{ Name = 'a measured 0 MB';          Evidence = @{ SizeMB = [decimal]0 } }
-        @{ Name = 'a measured 3,072 MB';      Evidence = @{ SizeMB = [decimal]3072 } }
-        @{ Name = 'an auto-expanding archive'; Evidence = @{ AutoExpanding = $true } }
+        @{ Name = 'a measured 0 MB';           Evidence = @{ SizeMB = [decimal]0 };    Code = 'ARCHIVE_PRESENT' }
+        @{ Name = 'a measured 3,072 MB';       Evidence = @{ SizeMB = [decimal]3072 }; Code = 'ARCHIVE_PRESENT' }
+        @{ Name = 'an auto-expanding archive'; Evidence = @{ AutoExpanding = $true };  Code = 'ARCHIVE_PRESENT' }
+        @{ Name = 'a cross-premises archive';  Evidence = @{ CrossPremises = $true };  Code = 'UNMEASURED_SOURCE' }
+        @{ Name = 'an open archive state';     Evidence = @{ RecipientStatus = '' };   Code = 'UNMEASURED_SOURCE' }
     ) {
         # Teams on the desktop: 081 says nothing about such an account, and the view offers it a Frontline plan.
         foreach ($sku in 'STANDARDPACK', 'O365_BUSINESS_ESSENTIALS') {
@@ -355,8 +362,16 @@ Describe 'Finding 11: the other cards beside 081' {
             Get-FagCard $run | Should -BeNullOrEmpty
             $model = Build-TargetLicenseModel -UserRow $run.Csv -SkuData $script:fagSku
             $model.TargetBaseSku | Should -BeExactly $sku
-            @($model.BlockCodes) | Should -Contain 'ARCHIVE_PRESENT'
+            @($model.BlockCodes) | Should -Contain $Code
         }
+    }
+    It 'follows 081 where it booked an account without an Exchange Online mailbox' {
+        $run = Invoke-FagSet (New-FagSeat -Type 'MailUser' -NoMailboxRow -NoMail)
+        (Get-FagCard $run).Savings | Should -BeGreaterThan 0
+        @($run.Csv.'Missing Data Sources' -split ';\s*') | Should -Contain 'ArchiveSize'
+        $model = Build-TargetLicenseModel -UserRow $run.Csv -SkuData $script:fagSku
+        $model.Evidence | Should -Match 'was not measured this run \(MailboxUsage' -Because 'such an account has no mailbox usage row, which holds the view on its own'
+        $model.Evidence | Should -Not -Match 'ArchiveSize'
     }
     It 'holds the target view beside the IMAP hold of finding 10 too' {
         $seat = New-FagSeat
