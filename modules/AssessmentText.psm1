@@ -829,7 +829,8 @@ function Get-LoaFindingText {
         $detail = $detail.Replace('but uses only web/mobile apps (no desktop)', 'but app usage is unverified')
     } elseif ($tag -eq 'GUEST_REVIEW') {
         $detail = $detail.Replace('UserMailbox mailbox','mailbox') -replace '\b1 Conditional Access policy/policies','1 Conditional Access policy' -replace 'policy/policies','policies'
-    } elseif ($tag -eq 'ADMIN_REVIEW' -and $Row.'All Tags' -match '(^|; )AUTOMATION_ACCOUNT(;|$)') {
+    } elseif ($tag -eq 'ADMIN_REVIEW' -and ($Row.'All Tags' -match '(^|; )AUTOMATION_ACCOUNT(;|$)' -or $c.AdminRoles -match 'Directory Synchronization Accounts')) {
+        # The role marks a synchronization account, not a person, also where its activity keeps it off the automation card.
         $detail = $detail.Replace("A common pattern is to fold low-priv roles into the user's primary account rather than maintain a separate licensed admin identity.", 'Verify privileged roles and service dependencies before any change.').Replace('Consider whether daily productivity work should run from a separate non-admin account.', 'Verify which services depend on this administrator account.')
     }
     if ($tag -eq 'LICENSE_ERROR' -and $c.LicenseErrors) {
