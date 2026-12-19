@@ -15,6 +15,26 @@ Pester test count the change was gated on. The current release is summarised in
 - Added shared wording for the remediation dashboard and Word proposal. The reports present checks before actions, distinguish alternatives from included savings and keep existing progress keys.
 - Added synthetic regression comparisons for ordered findings, original export columns, target licences and remediation plans. Run `tools/Measure-AssessmentSummaries.ps1` on a reviewed CSV to check readability without printing account text.
 
+### Unreleased -- A mail-enabled security group whose PIM lists fail counts as not supported by PIM only when both lists are explicitly refused
+
+- No new permission is needed, no new data is collected, and no CSV column is added or removed. The checks used synthetic data. Card wording, prices and how both cards compute their figures are unchanged; only which groups settle the check changes, as below.
+
+- Unchanged: before a move from Microsoft Entra ID P2 to Microsoft Entra ID P1 is proposed, the audit reads Entra governance use, including eligible or time-bound membership or ownership of groups managed in Privileged Identity Management (PIM for Groups). Microsoft Graph has no list of PIM-managed groups, so the audit reads two lists for each group that can be PIM-managed: the eligibility list and the assignment list. If the groups cannot all be settled, the check stays open: the Entra ID P2 downgrade card (200) books no saving and sits at Review, and where that card is withheld for this reason, the Microsoft Entra Suite consolidation card (232) books no saving for that account either and also sits at Review.
+
+- Before: a mail-enabled security group (not a Microsoft 365 group) was treated as not supported by PIM when one of its PIM lists failed on its first page with HTTP 400 and no readable JSON error body, nothing was read from the group, and its other list either failed the same way or answered with an empty list. An unreadable answer could therefore be taken as proof that the group does not support PIM.
+
+- Now: such a group is treated as not supported by PIM only when both lists are refused, each refusal is HTTP 400 on the first page with no items, and each carries Microsoft Graph's explicit error code `ResourceTypeNotSupported`.
+
+- Measured: in tests with synthetic data, on an account holding Microsoft 365 E3, Entra ID P2 and Entra ID Governance where the only group is a mail-enabled security group. Both lists refused with HTTP 400 and the explicit code settle the check, and the Entra ID P2 downgrade card keeps its figure; before this change that case left the check open. Both lists refused with HTTP 400 and no error details leave the check open, and the Entra ID P2 downgrade card and the Microsoft Entra Suite consolidation card each book EUR 0 at Review; before this change that case settled the check.
+
+- Now: these other answers also leave the check open for such a group, each one tested: the code `ResourceTypeNotSupported` on both lists with HTTP 403 or HTTP 500; a different error code on one list; one list refused while the other answers with an empty list; an error body that cannot be read unambiguously.
+
+- Unchanged: a group whose eligibility list returns items is still counted as PIM-managed, and the accounts eligible through it still count, also when its other list fails. An HTTP 400 from a group that is not a mail-enabled security group still leaves the check open.
+
+- Now: for a group whose PIM reads leave the check open, the run log has one summary line that names each failed list with its reason, page and HTTP status, in place of one line per failed list. Retry lines on HTTP 429 and 5xx are unchanged. As before, the log does not contain the text of a Microsoft Graph error message.
+
+- Measured: the seat sweep compared 611,616 synthetic seats with the previous version and no booked figure differed. The sweep does not exercise this rule; the tests cover it.
+
 ### Unreleased -- The bundle consolidation card says a Teams Rooms license stays with its meeting-room device
 
 - No new permission is needed, no new data is collected, and no CSV column is added or removed. The checks used synthetic data. No booked amount moves; only card text changes.
