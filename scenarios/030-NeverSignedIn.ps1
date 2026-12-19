@@ -593,7 +593,9 @@
         # fax@, printer@, scanner@), which is exactly how a conference-room or reception
         # phone account is named. Such an account placing real calls was being booked at
         # full AnnualCost, Tier 1, on the strength of its UPN spelling.
-        if ($isServiceAccountByPattern -and $ctx.NiSignatureVerdict -ne 'UserDevice' -and -not $onboardingBand030 -and -not $hasLivePstn030) {
+        # Finding 28: a name does not explain calendar use away either, as on the verdict arm
+        # above and on 040's pattern arm. Sent or received mail alone does not withhold this arm.
+        if ($isServiceAccountByPattern -and $ctx.NiSignatureVerdict -ne 'UserDevice' -and -not $onboardingBand030 -and -not $hasLivePstn030 -and -not $calendar030.Used) {
             $patternSignal = if ($ctx.AdminRoles -match 'Directory Synchronization Accounts') { "Directory Synchronization Accounts role" } else { "service account UPN pattern" }
             # Hold-safety disclosure (adversarial review item 3, 2026-07-19): mirrors the
             # verdict branch above -- migrated onto the shared Get-HoldDisclosure helper

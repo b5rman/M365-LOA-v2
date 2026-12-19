@@ -83,7 +83,7 @@ Pester test count the change was gated on. The current release is summarised in
 
 - For the never-signed-in card (030), the dormant card (040), the no-activity card (050), the forwarding mailbox card (135) and the storage warnings card (170), only a count above 0 changes the card. A measured zero, a blank or unreadable cell and a missing column leave them as they were. Not changed: the mail counts, the activity thresholds and the Teams meeting counters.
 
-- With calendar use, the never-signed-in card (030) no longer books its plain removal, or the removal that rests on sign-ins read as automation: the account gets the activity review at Tier 2, Review, EUR 0. An account named like a service account is assessed as before.
+- With calendar use, the never-signed-in card (030) no longer books its plain removal, or the removal that rests on sign-ins read as automation: the account gets the activity review at Tier 2, Review, EUR 0. With calendar use, an account named like a service account is no longer booked as an automation account either: it gets the activity review, or the shared-mailbox conversion card where its mailbox qualifies. Without calendar use it is assessed as before.
 
 - With calendar use, the dormant card (040) no longer books the dormant-account removal. It writes the stale sign-in review at Tier 2, Review, EUR 0, or no card where the account sent and received 50 or more messages together. On both cards, a mailbox offered for conversion to a shared mailbox keeps its conversion card.
 
