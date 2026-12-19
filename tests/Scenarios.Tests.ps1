@@ -19550,7 +19550,7 @@ Describe 'RC6 -- 090-TeamsUnbundling PSTN evidence on Teams-Phone-bearing suites
         $results = Invoke-Scenarios -Scenarios @($script:rc6s090) -Context $ctx -TenantContext $tenant
         $results.Count | Should -Be 1
         $results[0].Savings | Should -BeGreaterThan 0
-        $results[0].Text | Should -Match 'No PSTN or Direct Routing calls were recorded during the period checked\.'
+        $results[0].Text | Should -Match 'No PSTN or Direct Routing calls were recorded during the period checked, so before switching verify that no assigned telephone number or operational phone service depends on Teams\.'
         $results[0].Text | Should -Not -Match 'were not available to verify'
     }
 
