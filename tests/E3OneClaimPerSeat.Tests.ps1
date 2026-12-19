@@ -8,7 +8,7 @@ using module ..\modules\Classes.psm1
 #
 # THE RULE. The booked consolidation keeps the license, also where the downgrade would save more. 190's arm stands down only where ONE earlier SUITE_INVERSION card both
 # books money and names this ENTERPRISEPACK. 271-NeverActivated, which would name Office 365 E1 once no downgrade card books, has its own closing beside a booked
-# consolidation of a license it matched: no smaller plan, no removal note, no remediation package.
+# consolidation of a license it matched, unless its telephone, Exchange DLP or Copilot hold answers first: no smaller plan, no removal note, no remediation package.
 #
 # CONTROLS vs REGRESSIONS. A test marked (control) passes on master e97a935, before this change; every other test fails there. Every seat goes through the real
 # Build-UserContext on synthetic contoso data; the chain tests run the whole scenario set in its real order and the real Build-UserRow.
@@ -329,7 +329,7 @@ Describe '271 -- beside a booked consolidation of the license it matched, the ne
         $na.Metadata.ContainsKey('RemediationIneligible') | Should -BeFalse
     }
     It 'a Business Basic already held: no removal of the same license is put beside the consolidation' {
-        $seat = (Get-OcRun -Key 'naBasic' -Spec @{ Skus = @('ENTERPRISEPACK', 'POWER_BI_PRO', 'THREAT_INTELLIGENCE', 'MCOMEETADV', 'O365_BUSINESS_ESSENTIALS'); TeamsDesktop = $true }).Seat
+        $seat = New-OcSeat -Skus @('ENTERPRISEPACK', 'POWER_BI_PRO', 'THREAT_INTELLIGENCE', 'MCOMEETADV', 'O365_BUSINESS_ESSENTIALS') -TeamsDesktop
         # An assignment old enough to measure, or the removal figure is withheld on every path and the check below proves nothing.
         $seat.Ctx.LastLicenseChange = $script:ocNow.AddDays(-200).ToString('yyyy-MM-ddTHH:mm:ssZ')
         # Control, no earlier card: the candidate list ends with the removal of the desktop-bearing seat and its figure.
