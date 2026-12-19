@@ -15,6 +15,130 @@ Pester test count the change was gated on. The current release is summarised in
 - Added shared wording for the remediation dashboard and Word proposal. The reports present checks before actions, distinguish alternatives from included savings and keep existing progress keys.
 - Added synthetic regression comparisons for ordered findings, original export columns, target licences and remediation plans. Run `tools/Measure-AssessmentSummaries.ps1` on a reviewed CSV to check readability without printing account text.
 
+### Unreleased -- An admin role held through a group counts, and role membership that could not be read completely withholds the assessments that need it
+
+- No new permission is needed and no CSV column is added or removed. The checks used synthetic data. Where the admin roles were read completely, the only change is that the members of a role-assignable group now count as holders of its role; nothing is withheld.
+
+- Before: a role assigned to a group (a role-assignable group) made none of its members an admin, and left them outside every Conditional Access policy scoped to that role. A downgrade meant for an ordinary user could be priced for such an admin.
+
+- Now: the members of such a group count as holders of the role, for admin status and for Conditional Access policies that include or exclude the role. An account gets one entry per role, however many paths lead to it. A group that was read completely and has no members adds nobody.
+
+- Now, where the members of a role or of its group could not be read completely: the holders that were read stay admins. Every other account has an unknown admin status for that run. Such an account is never shown as an admin and gets no admin card.
+
+- The run warns with the number of accounts affected, on the console, in the log and in the run's warning list. The warning reads: "Admin role evidence incomplete - N account(s) could not be confirmed as non-admin or as in or out of a role-based Conditional Access scope; the assessments that need that were withheld, so this run understates the optimization potential". The `Missing Data Sources` column of an affected account shows `AdminRoles`, plus `AdminRolesHighPriv` where a high-privilege role is among them.
+
+- For an account of unknown admin status these assessments are not shown:
+  - legacy service account, compliance coverage review, Exchange Online Kiosk move, usage observations, Entra ID P2 to P1 downgrade: always;
+  - frontline move (enterprise and business), Business downgrade, the license arbitrage moves, Office E3 to E1, Exchange-only move: only while a high-privilege role is among the unread ones.
+
+- For such an account, the dormant-account assessment and the shared-mailbox conversion of a never-signed-in account stay visible as a hold: Review, EUR 0, no license claim, no remediation package. The card says: "This change is not proposed while the following is open. This run could not confirm whether the account holds an administrator role, because the admin role membership was not read completely. Verify the role assignments of this account first." Other assessments on the same account that remove no right in question (for example a duplicate license or an unused add-on) keep their amount.
+
+- Where a Conditional Access policy is scoped to a role that was not read completely, and the account is confirmed for no other policy:
+  - no Entra ID P1 or P2 compliance cost is booked on that uncertain scope;
+  - the Entra ID P2 to P1 downgrade is not shown where the open scope is a risk-based policy;
+  - Office E3 to E1, the Exchange-only move, the Business Premium review, the no-activity assessment and the frontline move's archive rescue into Office 365 E1 or Business Basic do not propose a change that removes the account's only Entra ID plan; they still book where another Entra ID plan stays on the account;
+  - the cards say: "A Conditional Access policy is scoped to an admin role whose membership was not read completely, so the CA dependency of this account could not be checked." They no longer say that no policy applies.
+
+- The right-sizing view does not assess an account of unknown admin status.
+
+- Changed from before: when the admin-role read failed completely, the Entra ID P2 to P1 downgrade used to be booked at Review with the note that admin role assignments could not be verified. It is now not shown, the same as on a partial read. A failed PIM or Conditional Access read is treated as before.
+
+- Known limit: when a role could not be read completely, every account of the tenant that is not a known holder is treated as unknown. The run makes no extra call per account to settle it.
+
+- Measured: CI suite 22,788 passed, 0 failed, 3 skipped of 22,791. Seat sweep: 656,656 synthetic seats, verdict PASS; 1,416 rows lower by EUR 352,062.48 in total and 12 rows higher by EUR 228.48 in total, all on the synthetic accounts whose role or policy-scope evidence is open. The 12 higher rows: a downgrade or Kiosk move is withheld, and a bundle or consolidation assessment that stood down beside it books instead.
+
+### Unreleased -- The never-signed-in card (030) no longer books an account with measured activity as automation
+
+- No new permission, data or CSV column is needed. Amounts are EUR per year, retail, excluding VAT. The checks used synthetic data.
+
+- Before (v0.9.241): a never-signed-in account named like a service account (for example svc_, scanner@, room_ or conf_), or holding the Directory Synchronization role, was booked as an automation account, Tier 1, at the full license cost, even where it sent mail or used Teams.
+
+- Now: any measured activity stops that booking: mail sent, received or read, calendar, Teams, OneDrive, SharePoint, Office apps, Power BI and recorded calls. The account gets the card an ordinary name gets: the activity review (Tier 2, Review, EUR 0), which for a service-named account enters no remediation package, or the shared-mailbox conversion where it qualifies.
+
+- A measured zero, a blank cell, a missing column and a missing report row are booked as before.
+
+- For example, an Office 365 E3 account with 20 messages sent: before EUR 330.96, now EUR 0.
+
+- For example, a receive-only mailbox that meets the conversion criteria, with calendar use and no automation reading from sign-ins, gets the shared-mailbox conversion at High confidence (EUR 330.96), asking to confirm the delegates who use the calendar.
+
+- An account's total can rise: in the sweep, 82 rows where a smaller saving now books (for example the E3 to E1 downgrade, a kiosk plan or an unused calling plan), at most EUR 392.40 per account.
+
+- A review card for a service-named account with recorded calls stays out of every remediation package.
+
+- In the reviewed Assessment Details, the administrator card of a Directory Synchronization account no longer advises a separate non-admin account. Where that card is the account's only card, its short summary still mentions a separate account.
+
+- Known limits: where the sign-in log itself reads as automation, mail use still does not stop the booking; and such an account with calendar use can still be offered the shared-mailbox conversion on some routes (the never-signed-in and dormant cards).
+
+- Measured: CI suite 22,675 passed, 0 failed, 3 skipped of 22,678 across 137 containers. Seat sweep: 652,080 synthetic seats; 2,712 rows lower by EUR 757,344.24 in total, 82 rows higher by EUR 17,813.76 in total.
+
+### Unreleased -- The report regeneration script tries again when Windows briefly holds a file
+
+- Only the report regeneration script (`Invoke-LOAReportRegeneration.ps1`) behaves differently. A normal audit run is unchanged. No report content, figure or card changes.
+
+- Before: the script moved each finished report and the finished folder once. If another program held one at that moment, the run stopped with an access error.
+
+- Now: it tries each of those moves, and the deletion of its working folder, up to five times, 100 ms apart. A missing file is not tried again. If a move still fails, the run stops with that error and publishes no finished folder. If the working folder then cannot be deleted either, a warning names the folder to delete by hand. Before, the deletion error hid the error of the move.
+
+- Why: two of our own automated test runs stopped once with "Access to the path is denied" and passed when started again. A virus scanner or the Windows indexer holding a new file is the likely cause; this is not proven.
+
+- Measured: test suite (CI) on this change: 22,581 passed, 0 failed, 3 skipped of 22,584 across 136 containers. Analyzer check passed. The tests hold files for a moment, and for good, while the script runs.
+
+### Unreleased -- A Teams trial is called safe to remove only where a paid license that stays includes Teams
+
+- No new permission is needed, no new data is collected, and no CSV column is added or removed. The checks used synthetic data. No amount changes: the old card booked EUR 0 too.
+
+- Before: beside a paid suite, the viral/exploratory cleanup card called removing a Teams Exploratory or Teams (Free) license worth considering, at High confidence, and its remediation step included that removal. It did not ask whether a license that stays includes Teams. For example, a user with Microsoft 365 E3 (no Teams) and Teams Exploratory could lose Teams.
+
+- Now, where a paid license that stays is shown to include Teams with its Teams plan on: the cleanup card is unchanged, word for word.
+
+- Now, where no paid license that stays is shown to include Teams, or the audit could not establish it: a separate card, "Teams Trial Transition", replaces the cleanup for the Teams trial. It is Review, books EUR 0 and enters no remediation package. It does not name the account's main category where a card that books an amount applies. The category has its own dashboard tile and appears in the summary workbook and the executive summary.
+
+- The card says: "If the account still needs Teams, consider verifying or assigning a license with Teams first, and removing the trial only after that." and "Check also which license gives the account its OneDrive and SharePoint rights, because these can end with the trial."
+
+- A license does not count as keeping Teams when, for example, its Teams plan is switched off, an earlier assessment that books a saving takes it, or it is a Teams Rooms license on a person's account. The card does not read Teams activity, because an account without a meeting can still need Teams.
+
+- Power Apps and Power Automate trials keep their cleanup. On an account with both kinds, each card names only its own licenses. The cleanup's remediation step now says to remove only the licenses named, and to keep a Teams trial that a Teams Trial Transition review names.
+
+- Known limits: a Teams Essentials license is not recognized as including Teams, so that account gets the review. Other Teams trial licenses (Microsoft Teams Commercial Cloud and Microsoft Teams Exploratory Dept) are still not read by this check. An assessment evaluated after the cleanup card can still propose a change to the license that keeps Teams.
+
+- Measured: CI suite 22,605 passed, 0 failed, 3 skipped of 22,608. Seat sweep: 645,216 synthetic seats; no row amount changed. On 3,156 seats the review card replaces the cleanup card, and on 682 of those the main category changes from Viral Cleanup to that of another card.
+
+### Unreleased -- Defender-scoped conversion cards show their two paths in one dashboard bullet
+
+- No new permission is needed, no new data is collected, and no CSV column is added or removed. The checks used synthetic data. No booked amount, tier, confidence, tag or category changes.
+
+- Before: without calendar use, the card stated the two paths in three sentences: "Two paths worth considering. Path A: ... . Path B: ... ." On the dashboard, each sentence of the card became its own bullet, so that was three bullets. With calendar use (since the earlier calendar change), the opening was already joined to Path A with a colon: "Two paths worth considering: Path A: ... . Path B: ... ." That was two bullets.
+
+- Now: on both Defender-scoped conversion cards (030 and 040), with and without calendar use, the card is one sentence: "Two paths worth considering: Path A: ...; Path B: ... ." It is one bullet on the dashboard. The Defender-scoped conversion card is the shared-mailbox card in the form used for a mailbox in scope of a Defender for Office 365 policy. The plain conversion card (mailbox not in such a scope) is not changed. The words of each path, its amount and its conditions are unchanged. Only the punctuation between the opening, Path A and Path B changed: a colon after the opening and a semicolon between the paths. In the card text and the CSV, the two paths are separated by a semicolon. The dashboard shows that semicolon as a comma.
+
+- Why: the dashboard's intended maximum is seven bullets per card. With every optional sentence present, the Defender-scoped never-signed-in conversion card (030) showed 8 bullets. The earlier entry about the one-sentence telephone note recorded this as a known limit.
+
+- Bullet counts: measured on synthetic accounts (Microsoft 365 E5, complete call logs with no call, mailbox offered for conversion, every optional sentence present). The Defender-scoped never-signed-in conversion card (030) now shows 7 bullets with calendar use and 6 without. The Defender-scoped dormant conversion card (040) shows 6 with calendar use and 5 without. Before this change, the 030 card showed 8 bullets with and without calendar use. Among the synthetic quiet Microsoft 365 E5 accounts tested, no conversion card shows more than seven bullets. This removes the known limit stated in the telephone-note entry.
+
+- Known limits: the joined bullet is longer than the 40 words the LOA otherwise allows for one dashboard bullet. This one bullet is exempt from that limit. On a card where both paths carry an amount, the bullet is 47 words (measured on the dashboard). Two longer forms exist, counted from the card text and not rendered in a test. One is 58 words, where Path A frees nothing because the add-on costs at least as much as the license. The other is 66 words, where in addition the license has no price. The earlier calendar entry says that without calendar use the Defender-scoped card's text "is what it was". That no longer holds: the one-sentence form now applies with and without calendar use.
+
+- Measured: test suite (CI) on this change: 22,560 passed, 0 failed, 3 skipped of 22,563 across 136 containers. Analyzer check passed. Seat sweep: 640,704 synthetic seats compared with the previous version; 0 seats differed, and no booked figure or card changed. The sweep builds no seat in scope of a Defender for Office 365 policy, so it does not reach the changed sentence. The tests cover it: the card text and the rendered dashboard bullet, on both cards, with and without calendar use.
+
+### Unreleased -- A Microsoft 365 F3 to F1 move is booked only where another license is shown to keep the Azure Virtual Desktop rights
+
+- No new permission is needed, no new data is collected, and no CSV column is added or removed. The checks used synthetic data. Office 365 F3 to F1 is unchanged.
+
+- Before: the card booked the move to Microsoft 365 F1 without mentioning Azure Virtual Desktop. Microsoft 365 F3 includes access rights to Windows 10/11 Enterprise there, Microsoft 365 F1 does not, and the audit has no record of that use. For example, Microsoft 365 F3 alone booked EUR 76.32 per year (retail, excluding VAT).
+
+- Now, where no other license on the account is shown to keep the rights: the card is Review, books EUR 0 and enters no remediation package. It shows the amount for comparison only. The card says: "The audit cannot see Azure Virtual Desktop use, so confirm that the user does not use it or holds another eligible license before any change."
+
+- Now, where another license is shown to keep the rights: the amount and confidence are as before, and the card names the license to keep, for example Windows Enterprise E3.
+
+- A license does not count as keeping the rights when, for example, its own Windows plan is switched off, an earlier booked card takes it, or an earlier booked card may take it without naming it.
+
+- The right-sizing view no longer offers F1 for a Microsoft 365 F3 account in the same situation, or where another card books an amount on that account, and says why. The F3 to F1 summary, remediation step and dashboard description now mention the Azure Virtual Desktop license.
+
+- The Cloud PC version of card 265 already booked EUR 0; it now also stays out of the remediation packages.
+
+- Known limit: Windows Education A3/A5 is eligible at Microsoft but is not recognized here, so an account with no other license that keeps the rights goes to Review.
+
+- Measured: CI suite 22,555 passed, 0 failed, 3 skipped of 22,558. Seat sweep: 640,704 synthetic seats; 1,084 rows lower by EUR 82,437.12 in total, none higher; only card 265 changed.
+
 ### Unreleased -- The telephone note is one sentence when both call logs are complete and hold no call
 
 - No new permission is needed, no new data is collected, and no CSV column is added or removed. The checks used synthetic data. No booked amount, tier, confidence, tag or category changes, and the wording of the right-sizing view is not changed.
@@ -30,6 +154,28 @@ Pester test count the change was gated on. The current release is summarised in
 - Known limit: with every optional sentence present, the Defender-scoped never-signed-in conversion card (030) still shows 8 bullets, one more than the dashboard's intended maximum of seven.
 
 - Measured: CI suite on this change, 22,353 passed, 0 failed, 3 skipped of 22,356 across 134 containers. Analyzer check passed. Seat sweep: 622,696 synthetic seats compared with the previous version; no booked figure differed (row savings, compliance cost and license cost totals identical; tier, category, savings breakdown and tags changed on 0 seats). 21,582 cards on 16,760 seats changed, in text only.
+
+### Unreleased -- The Frontline move cards (080 and 081) are held for review where the move would cost IMAP access
+
+- No new permission is needed, no CSV column is added or removed, and the email app usage report was already collected. Amounts are EUR per year, retail, excluding VAT. The checks used synthetic data.
+
+- Before: these two cards did not read the report. For example, a web or mobile user with a small mailbox who used IMAP in the report period was booked the move to a Frontline plan, and would lose IMAP access.
+
+- Now: where the report shows IMAP use and no other license on the account keeps an Exchange Online Plan 1 or Plan 2 mailbox after the change, the card is Tier 2, Review, EUR 0, names no target, claims no license, is in no remediation package, and says: "A move to a Frontline plan is not proposed while that access is in use."
+
+- For POP only, the move to F3 stays, because its mailbox keeps POP. An F1 target becomes F3 where no other license keeps a full mailbox, because F1 has no mailbox.
+
+- If the report is not collected, is not matched to accounts or has no IMAP column, the amount stays and the card says IMAP use could not be checked this run. An account with no row in a matched report, or with an empty IMAP cell, is handled as before.
+
+- Unchanged: the rescue of an archive into Office 365 E1 or Business Basic, which keep IMAP.
+
+- On the Exchange Kiosk card, a report cell reading False, 0, No or blank spaces was read as IMAP use. It now reads as not used. Microsoft documents the cell as a date or blank, so a real run is not expected to change.
+
+- With the Frontline move held, another card can book on the account. For example, Office 365 E3 goes from EUR 221.88 to EUR 226.56 (the E3 to E1 downgrade, which keeps IMAP). Examples of row totals: Microsoft 365 E5 EUR 623.40 to EUR 77.28; Office 365 E1 EUR 60.24 to EUR 0; Business Premium EUR 120.12 to EUR 76.32.
+
+- Known limits: the meaning of the report's IMAP cell rests on Microsoft's documentation and was not checked on a live tenant, and the cell's date is not compared with the report period. On Office 365 E3 with Teams Phone and Power BI Pro, the E3 to E1 downgrade (EUR 226.56) and the suite consolidation (EUR 58.68) can both book. The same already happens on other account shapes.
+
+- Measured: CI suite 22,444 passed, 0 failed, 3 skipped of 22,447 across 135 containers. Seat sweep: 631,680 synthetic seats; 710 rows lower by EUR 77,959.20 in total, 608 rows higher by EUR 4,640.64 in total.
 
 ### Unreleased -- The short Assessment Summary names a mailbox's calendar counts
 
@@ -122,6 +268,22 @@ Pester test count the change was gated on. The current release is summarised in
 - Now: for a group whose PIM reads leave the check open, the run log has one summary line that names each failed list with its reason, page and HTTP status, in place of one line per failed list. Retry lines on HTTP 429 and 5xx are unchanged. As before, the log does not contain the text of a Microsoft Graph error message.
 
 - Measured: the seat sweep compared 611,616 synthetic seats with the previous version and no booked figure differed. The sweep does not exercise this rule; the tests cover it.
+
+### Unreleased -- The Power BI Premium Per User card now prices the license that Premium Per User content needs, rather than only turning on Power BI Pro
+
+- No new permission is needed, and no CSV column is added or removed. Amounts are EUR per year, retail, excluding VAT. The checks used synthetic data.
+
+- Before: where the suite carried Power BI Pro with its service plan switched off and the account used a Premium Per User workspace, the card only offered to turn the plan on, and showed compliance cost 0. Turning it on does not license Premium Per User. With no Power BI Pro base, the card quoted the full Premium Per User license at EUR 249.60.
+
+- Now: with the plan switched off and Premium Per User content, the remedy is to turn the plan back on and assign the Premium Per User add-on, at compliance cost EUR 102.00. With no Power BI Pro base, the card prices the cheaper of the full license (EUR 249.60) and Power BI Pro plus the add-on (EUR 247.20), so EUR 247.20. Ordinary shared workspaces are unchanged: with the plan off, the card still says to turn it on, at cost 0; with no base, it still quotes Power BI Pro at EUR 145.20.
+
+- A Premium Per User requirement counts only when the audit log reports the event as successful or has no success field at all. A success field that is present but blank or unreadable does not confirm it. Where the only content is unconfirmed, the card is Review, costs 0, is in no remediation package, and says: "The log does not state whether these events succeeded, so a Premium Per User requirement is not confirmed." Beside ordinary shared content, the ordinary remedy stands and the card says that the unconfirmed content is not costed.
+
+- A missing price is never read as free: with no priced remedy, the card is Review without a cost and in no remediation package.
+
+- Known limit: an account whose Power BI Pro is active and that uses Premium Per User content without a Premium Per User license gets no card.
+
+- Measured: CI suite 22,353 passed, 0 failed, 3 skipped of 22,356 across 134 containers. Seat sweep: 622,696 synthetic seats; no booked row figure moved; the card changed on 600 seats (32: compliance cost 0 to EUR 102.00; 568: EUR 249.60 to EUR 247.20).
 
 ### Unreleased -- The bundle consolidation card says a Teams Rooms license stays with its meeting-room device
 

@@ -2,7 +2,7 @@
 
 A consultant-led assessment of Microsoft 365 licence use. A read-only run collects usage, sign-in,
 licence, mailbox, security and compliance data from a customer's tenant, assesses every licensed
-account against 168 checks, and produces the per-user assessments, the executive summary and the
+account against 171 checks, and produces the per-user assessments, the executive summary and the
 Word and HTML deliverables a consultant reviews with the customer. Every assessment is advisory: it
 names the option and the evidence, and the decision stays with the customer.
 
@@ -78,12 +78,12 @@ licence (`Microsoft First-Party Agent Interactions` is filled for every account)
 
 ### Optimization Checks
 
-168 checks across 71 scenario files (including two tenant-level findings), plus compliance cost tracking -- the full catalogue, check by check, is in [SCENARIOS.md](SCENARIOS.md).
+171 checks across 71 scenario files (including two tenant-level findings), plus compliance cost tracking -- the full catalogue, check by check, is in [SCENARIOS.md](SCENARIOS.md).
 
 | Area | Checks |
 |---|---|
-| Tier 0 — Unlicensed & Non-Human Accounts | 10 |
-| Tier 1 — Quick Wins | 22 |
+| Tier 0 — Unlicensed & Non-Human Accounts | 12 |
+| Tier 1 — Quick Wins | 23 |
 | Tier 2 — Right-Sizing Opportunities | 45 |
 | Activity & Behavioral Analysis | 35 |
 | Security & Compliance Coverage | 13 |
@@ -93,7 +93,7 @@ licence (`Microsoft First-Party Agent Interactions` is filled for every account)
 | Operational Review | 11 |
 | Cloud PC Optimization | 4 |
 | Tenant-Level Optimization | 2 |
-| **Total** | **168** |
+| **Total** | **171** |
 
 ## Requirements
 
@@ -487,6 +487,7 @@ savings the assessment reports, so the script warns about every addition that ha
 ```
 Invoke-M365LOA.ps1                       # The orchestrator: imports modules, runs the per-user
                                           # scenario engine, runs the post-processors
+Invoke-LOAReportRegeneration.ps1         # Rebuilds the reports of an archived run without connecting to a tenant
 modules/
   Classes.psm1                           # Core types: UserContext, Recommendation
   ScenarioEngine.psm1                    # Scenario loader and runner (Import-Scenarios, Invoke-Scenarios)
@@ -509,6 +510,10 @@ modules/
   RemediationEngine.psm1                 # Phased remediation plan (pure CSV transform, no Graph)
   TargetLicense.psm1                     # Base-licence right-sizing model (pure CSV transform, no Graph)
   DocxFinalize.psm1                      # Word refresh of the two Word deliverables (Table of Contents, document properties)
+  AssessmentText.psm1                    # Wording of the reviewed Assessment Summary and Assessment Details
+  RemediationText.psm1                   # Aggregate wording of the remediation dashboard and proposal
+  ReportSnapshot.psm1                    # Reporting-only figures and checks shared by the report builders
+  SecureReports.psm1                     # Customer output policy of the Secure runtime (not used by a standard run)
 scenarios/                               # 71 scenario files, each returns a hashtable
                                           # definition (Tag, Category, Tier, Confidence, Priority, Evaluate)
 postprocess/
@@ -531,7 +536,7 @@ remediation/
 App registration/
   LOA-App-Registration-Setup.ps1         # App registration and certificate setup
 tools/
-  Invoke-SeatSweep.ps1                   # Differential seat sweep: the full check set over 400,304 synthetic seats on two trees, every difference classified -- the gate for any change to a figure
+  Invoke-SeatSweep.ps1                   # Differential seat sweep: the full check set over 656,656 synthetic seats on two trees, every difference classified -- the gate for any change to a figure
   SeatSweep.Worker.ps1                   # Its per-tree worker (runs in a child pwsh, one per tree)
   SeatSweep.Compare.psm1                 # Its comparator and markdown summary
   SeatSweep.Grid.psd1                    # Its seat grid as data: licence stacks, account shapes, traits, tenant axes
@@ -544,13 +549,22 @@ tools/
   Invoke-AuditLogProbe.ps1               # First-run probe of the audit-log collector: one small collection against a tenant; prints counts and the operation and host labels Microsoft returns
   Get-CiChangeScope.ps1                  # CI: a Markdown-only push skips the tests after a passing run, on a base that gained no code
   Watch-PrComments.ps1                   # Development: reports new pull request comments
+  Invoke-SeatSweepGate.ps1               # Fails or warns on a seat sweep's result
+  SeatSweep.Ci.ps1, SeatSweep.Store.psm1 # The sweep as CI runs it: on request, reusing a stored verdict
+  Compare-AssessmentOutputs.ps1          # Compares synthetic audit outputs of a commit and the working tree
+  Export-AssessmentSnapshot.ps1          # Its capture worker
+  AssessmentParity.ps1                   # Its comparison rules
+  Measure-AssessmentSummaries.ps1        # Screens reviewed summaries for wording issues, printing no account text
+  Export-LoaRuntime.ps1                  # Exports the runtime files for packaging
+  Invoke-GovernanceProbe.ps1             # First-run probe of the Entra governance reads
+  Invoke-MamPolicyProbe.ps1              # First-run probe of the Intune app protection reads
 tests/                                   # Pester test suite
-  js/                                    # Node test suite for the two Word builders, 207 tests
-.github/                                 # CI workflows (Pester suite, script analysis) and review guidelines
+  js/                                    # Node test suite for the two Word builders, 211 tests
+.github/                                 # CI workflows (Pester suite, script analysis, on-demand seat sweep) and review guidelines
 assets/                                  # Word artwork (header-allpages.jpg, header-frontpage.jpg, footer-frontpage.jpg); not tracked in git
 PSScriptAnalyzerSettings.psd1            # Script analysis settings
 README.md                                # This file: overview, setup, usage, outputs, current version
-SCENARIOS.md                             # Full catalogue of the 168 checks
+SCENARIOS.md                             # Full catalogue of the 171 checks
 CHANGELOG.md                             # Full version history (newest first)
 LICENSE                                  # Licence terms
 ```
