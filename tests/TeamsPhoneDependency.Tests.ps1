@@ -17,7 +17,7 @@ BeforeAll {
     if ($script:tpScenarios.Count -lt 60) { throw "expected the whole scenario set, found $($script:tpScenarios.Count)" }
     $script:tpUpn = 'seat@contoso.com'
     $script:tpMoney = 'Estimated Annual Savings (EUR)'
-    $script:tpSentence = 'No PSTN or Direct Routing calls were recorded during the period checked. Before switching, verify that no assigned telephone number or operational phone service depends on Teams.'
+    $script:tpSentence = 'No PSTN or Direct Routing calls were recorded during the period checked, so before switching verify that no assigned telephone number or operational phone service depends on Teams.'
     $script:tpEea = 'Microsoft_Teams_EEA_New'
     $script:tpE5Nt = 'Microsoft_365_E5_(no_Teams)'
 

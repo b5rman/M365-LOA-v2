@@ -6,7 +6,7 @@ using module ..\modules\Classes.psm1
 # delegates to be confirmed ("The mailbox recorded 2 meetings created and 7 meeting interactions during the report period, so confirm
 # that delegates use this calendar before converting the mailbox."; a count the report did not give has no label and no zero). One
 # sentence, and on the Defender-scoped card "Two paths worth considering: Path A: ..." as one bullet beside it, so that the sentence takes
-# no card past seven bullets (one accepted exception and the cards that are over seven without a calendar are pinned at the end of the
+# no card past seven bullets (the one card that is over seven without a calendar is pinned near the end of the
 # file). On 030's secondary suggestion (a below-threshold receive-only mailbox) the profile no longer says "no other workload
 # activity" beside a measured calendar use, and still reports that mail was received and still offers the conversion.
 #
@@ -46,19 +46,19 @@ BeforeDiscovery {
     }
     $script:cadRows = @($script:cadAllRows | Where-Object { $_.Disclose })
     $script:cadDiscloseRoutes = @($script:cadRoutes | Where-Object { $_.Disclose })
-    # Microsoft 365 E5 with a complete call log and no call (the telephone check adds its two-sentence note to a booked card):
+    # Microsoft 365 E5 with a complete call log and no call (the telephone check adds its one-sentence note to a booked card):
     # q = alone, qall = with a Dynamics license, no Teams device report and OneDrive content. Zero / With = the bullets of the card
-    # beside a measured-zero calendar and beside 2 created / 7 interacted. Over seven: quiet-p030-qall beside a calendar (accepted by
-    # the owner, 2026-12-18, until the telephone note is shortened) and the two Defender-scoped qall cards, with and without a calendar.
+    # beside a measured-zero calendar and beside 2 created / 7 interacted. Over seven since the note became one sentence (2026-12-18):
+    # only the Defender-scoped 030 card with every optional sentence (quiet-m030-qall), at eight with and without a calendar.
     $script:cadQuiet = @(
-        @{ Id = 'quiet-p030-q';     Route = 'p030';  Extra = 'q';    Zero = 5; With = 6 }
-        @{ Id = 'quiet-p030-qall';  Route = 'p030';  Extra = 'qall'; Zero = 7; With = 8 }
-        @{ Id = 'quiet-m030-q';     Route = 'm030';  Extra = 'q';    Zero = 7; With = 7 }
-        @{ Id = 'quiet-m030-qall';  Route = 'm030';  Extra = 'qall'; Zero = 9; With = 9 }
-        @{ Id = 'quiet-p040-q';     Route = 'p040';  Extra = 'q';    Zero = 5; With = 6 }
-        @{ Id = 'quiet-p040-qall';  Route = 'p040';  Extra = 'qall'; Zero = 6; With = 7 }
-        @{ Id = 'quiet-m040-q';     Route = 'm040';  Extra = 'q';    Zero = 7; With = 7 }
-        @{ Id = 'quiet-m040-qall';  Route = 'm040';  Extra = 'qall'; Zero = 8; With = 8 }
+        @{ Id = 'quiet-p030-q';     Route = 'p030';  Extra = 'q';    Zero = 4; With = 5 }
+        @{ Id = 'quiet-p030-qall';  Route = 'p030';  Extra = 'qall'; Zero = 6; With = 7 }
+        @{ Id = 'quiet-m030-q';     Route = 'm030';  Extra = 'q';    Zero = 6; With = 6 }
+        @{ Id = 'quiet-m030-qall';  Route = 'm030';  Extra = 'qall'; Zero = 8; With = 8 }
+        @{ Id = 'quiet-p040-q';     Route = 'p040';  Extra = 'q';    Zero = 4; With = 5 }
+        @{ Id = 'quiet-p040-qall';  Route = 'p040';  Extra = 'qall'; Zero = 5; With = 6 }
+        @{ Id = 'quiet-m040-q';     Route = 'm040';  Extra = 'q';    Zero = 6; With = 6 }
+        @{ Id = 'quiet-m040-qall';  Route = 'm040';  Extra = 'qall'; Zero = 7; With = 7 }
         @{ Id = 'quiet-s030-q';     Route = 's030';  Extra = 'q';    Zero = 5; With = 6 }
         @{ Id = 'quiet-s030-qall';  Route = 's030';  Extra = 'qall'; Zero = 6; With = 7 }
         @{ Id = 'quiet-sm030-q';    Route = 'sm030'; Extra = 'q';    Zero = 5; With = 6 }
@@ -958,7 +958,7 @@ Describe 'Finding 28 stage 2, review: in the onboarding window the card offers n
     }
 }
 
-Describe 'Finding 28 stage 2, review: beside the telephone note of a quiet E5 account (one accepted card of eight bullets)' {
+Describe 'Finding 28 stage 2, review: beside the telephone note of a quiet E5 account (one sentence, one bullet)' {
     It '<Id>: the card has <Zero> bullets without calendar use and <With> with it, the sentence is one of them, and the facts and the money are the twin''s' -Skip:(-not $script:cadHasNode) -ForEach $script:cadQuiet {
         $plain = @((Get-CadRendered "$Id-zero" $Tag).Bullets)
         $beside = @((Get-CadRendered "$Id-c2i7" $Tag).Bullets)
@@ -969,17 +969,18 @@ Describe 'Finding 28 stage 2, review: beside the telephone note of a quiet E5 ac
         $a = Get-CadFacts "$Id-zero" $Tag; $b = Get-CadFacts "$Id-c2i7" $Tag
         foreach ($name in $a.Keys) { $b[$name] | Should -BeExactly $a[$name] -Because "$Id : $name" }
     }
-    It 'the calendar sentence takes exactly one card past seven bullets, and every other card over seven is over seven without it' -ForEach @(@{ Rows = $script:cadQuiet }) {
+    It 'the calendar sentence takes no card past seven bullets, and the one card over seven is over seven without it' -ForEach @(@{ Rows = $script:cadQuiet }) {
         $Rows.Count | Should -Be 12
-        @($Rows | Where-Object { $_.With -gt 7 -and $_.Zero -le 7 } | ForEach-Object { $_.Id }) | Should -Be @('quiet-p030-qall')
-        @($Rows | Where-Object { $_.Zero -gt 7 } | ForEach-Object { $_.Id }) | Should -Be @('quiet-m030-qall', 'quiet-m040-qall')
+        @($Rows | Where-Object { $_.With -gt 7 -and $_.Zero -le 7 }).Count | Should -Be 0
+        @($Rows | Where-Object { $_.Zero -gt 7 } | ForEach-Object { $_.Id }) | Should -Be @('quiet-m030-qall')
         foreach ($row in $Rows) { $row.With - $row.Zero | Should -Be $(if ($row.Route -like 'm*') { 0 } else { 1 }) -Because $row.Id }
     }
     It '(control) <Id>: a booked card carries the telephone note at Review, and the secondary suggestion (EUR 0) does not' -ForEach $script:cadQuiet {
         foreach ($shape in 'zero', 'c2i7') {
             $card = (Get-CadCard "$Id-$shape" $Tag)[0]
-            $noted = $card.Text -match 'No PSTN or Direct Routing calls were recorded during the period checked\. Before switching, verify that no assigned telephone number or operational phone service depends on Teams\.'
-            $noted | Should -Be ($Route -notlike 's*') -Because "$Id $shape"
+            $note = 'No PSTN or Direct Routing calls were recorded during the period checked, so before switching verify that no assigned telephone number or operational phone service depends on Teams.'
+            $card.Text.Contains($note) | Should -Be ($Route -notlike 's*') -Because "$Id $shape"
+            if ($script:cadHasNodeNow -and $Route -notlike 's*') { Test-CadOne @((Get-CadRendered "$Id-$shape" $Tag).Bullets) $note | Should -BeTrue -Because 'the telephone note is one bullet' }
             $card.Confidence | Should -BeExactly 'Review'
             $card.Text | Should -Not -Match 'Verify the telephone service of this account first' -Because 'the account is quiet, not held'
         }

@@ -370,33 +370,99 @@ function Invoke-GraphWithRetry {
 # next-link chain, and a read that hits it is reported as Partial, never as complete.
 $script:GraphListMaxPages = 1000
 
-function Get-GraphFailureErrorCode {
-    <#
-    .SYNOPSIS
-        Whether a failed Graph request carried a JSON error body, and its error.code: '' for no JSON body, the code when it is a Microsoft
-        label (letters, digits, '.', '_', '-', at most 64), '(none)' when the JSON has no code, '(not a label)' for anything else. The
-        message is read only to find the JSON and is never returned, printed or logged.
-    #>
-    param([System.Management.Automation.ErrorRecord]$ErrorRecord)
-    if ($null -eq $ErrorRecord) { return '' }
-    $body = ''
-    if ($null -ne $ErrorRecord.ErrorDetails -and -not [string]::IsNullOrEmpty($ErrorRecord.ErrorDetails.Message)) { $body = [string]$ErrorRecord.ErrorDetails.Message }
-    elseif ($null -ne $ErrorRecord.Exception -and -not [string]::IsNullOrEmpty($ErrorRecord.Exception.Message)) { $body = [string]$ErrorRecord.Exception.Message }
-    $first = $body.IndexOf('{')
-    $last = $body.LastIndexOf('}')
-    if ($first -lt 0 -or $last -le $first) { return '' }
-    try {
-        $parsed = $body.Substring($first, $last - $first + 1) | ConvertFrom-Json -AsHashtable -ErrorAction Stop
-    } catch {
-        return ''
+function Get-LoaGraphFailureInfo {
+    # Never return the body, arbitrary keys or values from a Graph error.
+    param([System.Management.Automation.ErrorRecord]$ErrorRecord, [string]$ScopePattern)
+    $info = @{
+        Status = $null; ExceptionType = ''; BodyState = 'Absent'; BodyRead = $false
+        BodySource = 'none'; BodyLength = 0; JsonStart = -1; Embedded = $false
+        Code = ''; ErrorKeys = @(); InnerKeys = @(); NamesScope = $false
+        NotAuthorized = $false; NestedJson = $false
     }
-    if ($parsed -isnot [System.Collections.IDictionary]) { return '' }
-    $errorObject = $parsed['error']
-    if ($errorObject -isnot [System.Collections.IDictionary]) { return '(none)' }
-    $code = $errorObject['code']
-    if ($code -isnot [string] -or $code.Trim() -eq '') { return '(none)' }
-    if ($code.Trim() -notmatch '^[A-Za-z0-9._-]{1,64}$') { return '(not a label)' }
-    return $code.Trim()
+    if ($null -eq $ErrorRecord) { return $info }
+    $ex = $ErrorRecord.Exception
+    $info.ExceptionType = $ex.GetType().Name
+    try {
+        if ($null -ne $ex.Response.StatusCode) { $info.Status = [int]$ex.Response.StatusCode }
+    } catch { $info.Status = $null }
+    $body = if ($ErrorRecord.ErrorDetails) { [string]$ErrorRecord.ErrorDetails.Message } else { '' }
+    if ($body) { $info.BodySource = 'error details' }
+    elseif ($ex.Message) { $body = $ex.Message; $info.BodySource = 'exception message' }
+    if (!$body) { return $info }
+    $info.BodyLength = $body.Length
+    $info.NamesScope = [bool]($ScopePattern -and $body -match $ScopePattern)
+    $info.NotAuthorized = $body -match 'not authorized'
+
+    # A Graph envelope starts on its own line after any SDK status and HTTP
+    # headers. JSON embedded in prose can describe a failure for the probes,
+    # but must never authorize the unsupported-group exception.
+    $payload = [regex]::Replace($body, '(?m)^[ \t]*(?![Rr]esponse:)[a-zA-Z0-9_-]+:[^\r\n]*', {
+        param($line)
+        ' ' * $line.Length
+    })
+    $start = $payload.IndexOf('{')
+    $info.JsonStart = $start
+    if ($start -lt 0) { return $info }
+    $info.BodyState = 'Invalid'
+    $json = $payload.Substring($start).TrimEnd()
+    $prefix = $payload.Substring(0,$start)
+    $standalone = $prefix -match '(^|\n)[ \t]*\z'
+    if (!$standalone) {
+        # Legacy diagnostic wrappers (including "Response: ...") only.
+        if ($prefix -match '[\[\]]' -or $json -notmatch '(?s)^(\{.*\})[^{}\[\]]*$') { return $info }
+        $json = $Matches[1]
+    }
+    $info.Embedded = $body.Trim() -ne $json
+    $doc = $null
+    $options = [System.Text.Json.JsonDocumentOptions]::new()
+    if ($options.PSObject.Properties['AllowDuplicateProperties']) { $options.AllowDuplicateProperties = $false }
+    try {
+        $doc = [System.Text.Json.JsonDocument]::Parse($json, $options)
+        $parsed = $json | ConvertFrom-Json -AsHashtable -ErrorAction Stop
+    } catch {
+        if ($json -match '}\s*{') { $info.BodyState = 'Ambiguous' }
+        return $info
+    } finally { if ($null -ne $doc) { $doc.Dispose() } }
+    $info.BodyRead = $true
+    $info.BodyState = if ($standalone) { 'Parsed' } else { 'Ambiguous' }
+    $info.Code = '(none)'
+    $err = $parsed['error']
+    if ($err -isnot [System.Collections.IDictionary]) { return $info }
+    $info.ErrorKeys = @('code','innerError','message','target' | Where-Object { $err.Contains($_) })
+    $inner = $err['innerError']
+    if ($inner -is [System.Collections.IDictionary]) {
+        $info.InnerKeys = @('client-request-id','date','request-id' | Where-Object { $inner.Contains($_) })
+    }
+    $info.NestedJson = $err['message'] -is [string] -and $err['message'].TrimStart().StartsWith('{')
+    $code = $err['code']
+    if ($code -is [string] -and $code.Trim()) {
+        $info.Code = if ($code.Trim() -cmatch '^[A-Za-z0-9._-]{1,64}$') { $code.Trim() } else { '(not a label)' }
+    }
+    return $info
+}
+
+function Get-GraphFailureErrorCode {
+    param([System.Management.Automation.ErrorRecord]$ErrorRecord)
+    return (Get-LoaGraphFailureInfo -ErrorRecord $ErrorRecord).Code
+}
+
+function Get-LoaPimGroupReadState {
+    # The collector and probe supply one entry per list. A skipped list stays missing.
+    param([bool]$MailSecurityGroup, [System.Collections.IDictionary]$Reads)
+    $complete = 0
+    $unsupported = 0
+    foreach ($kind in 'Eligibility','Assignment') {
+        $read = $Reads[$kind]
+        if ($null -eq $read) { continue }
+        if ($read.Complete) { $complete++; continue }
+        if ($read.Pages -eq 0 -and $read.ItemCount -eq 0 -and $read.Status -eq 400 -and
+            $read.BodyState -eq 'Parsed' -and $read.ErrorCode -ceq 'ResourceTypeNotSupported') {
+            $unsupported++
+        }
+    }
+    if ($complete -eq 2) { return 'Complete' }
+    if ($MailSecurityGroup -and $unsupported -eq 2) { return 'Unsupported' }
+    return 'Incomplete'
 }
 
 function Read-GraphListComplete {
@@ -422,12 +488,14 @@ function Read-GraphListComplete {
           FailedPage     [int]           when not Complete, the 1-based number of the first page NOT read (Pages + 1); 0 when Complete
           ErrorCode      [string]        whether the failure carried a JSON error body: '' when it carried none (or nothing failed), else
                                           the body's error.code when it is a Microsoft label, '(none)' when it has no code, '(not a label)'
-                                          otherwise. Never the message. Lane C relies on '' (probe runs 1, 1b, 2: a body-less 400).
+                                          otherwise. Never the message.
         A failure is caught and logged at WARN with its reason, page, status and exception TYPE. The exception MESSAGE is neither printed
         nor logged: a Graph error message can carry a tenant, a person or a request id. Nothing is rethrown and nothing is written to
         the console. Callers reach the SDK only through this reader and Invoke-GraphWithRetry, never through the SDK request context.
     .PARAMETER Uri
         The first address, relative ('v1.0/...') or absolute, as Invoke-GraphWithRetry takes it.
+    .PARAMETER DeferPimWarning
+        Only for the paired PIM reads. Return the body state and let the caller report one group outcome.
     .PARAMETER MaxPages
         The most pages to read before giving up as Partial. Default: the module's page cap (1000).
     #>
@@ -435,7 +503,8 @@ function Read-GraphListComplete {
     [CmdletBinding()]
     param(
         [Parameter(Mandatory)][string]$Uri,
-        [ValidateRange(1, [int]::MaxValue)][int]$MaxPages = $script:GraphListMaxPages
+        [ValidateRange(1, [int]::MaxValue)][int]$MaxPages = $script:GraphListMaxPages,
+        [switch]$DeferPimWarning
     )
     $result = @{
         Items         = [System.Collections.Generic.List[object]]::new()
@@ -446,6 +515,7 @@ function Read-GraphListComplete {
         FailedPage    = 0
         ErrorCode     = ''
     }
+    if ($DeferPimWarning) { $result.BodyState = 'Absent' }
     # Every address asked for: a next link that points back at one of them would make the list endless.
     $asked = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
     $next = $Uri
@@ -457,18 +527,11 @@ function Read-GraphListComplete {
         try {
             $page = Invoke-GraphWithRetry -Method GET -Uri $next
         } catch {
-            $exception = $_.Exception
-            $errorType = '(none)'
-            $response = $null
-            if ($null -ne $exception) {
-                $errorType = $exception.GetType().Name
-                if ($null -ne $exception.PSObject.Properties['Response']) { $response = $exception.Response }
-            }
-            # The status as Invoke-GraphWithRetry reads it ([int] of Response.StatusCode); no response, or one without a status, is no status.
-            if ($null -ne $response -and $null -ne $response.PSObject.Properties['StatusCode'] -and $null -ne $response.StatusCode) {
-                try { $result.Status = [int]$response.StatusCode } catch { $result.Status = $null }
-            }
-            $result.ErrorCode = Get-GraphFailureErrorCode -ErrorRecord $_
+            $failure = Get-LoaGraphFailureInfo -ErrorRecord $_
+            $errorType = $failure.ExceptionType
+            $result.Status = $failure.Status
+            $result.ErrorCode = $failure.Code
+            if ($DeferPimWarning) { $result.BodyState = $failure.BodyState }
             if ($result.Pages -gt 0) { $reason = 'PagingFailure' }
             elseif ($result.Status -eq 403) { $reason = 'MissingScope' }
             else { $reason = 'Error' }
@@ -497,7 +560,9 @@ function Read-GraphListComplete {
         if ($null -ne $result.Status) { $statusText = [string]$result.Status }
         $typeText = ''
         if ($errorType) { $typeText = "; $errorType" }
-        Write-Log "Graph list read not complete: $reason at page $($result.FailedPage) after $($result.Pages) page(s); status $statusText$typeText" -Level WARN
+        if (!$DeferPimWarning) {
+            Write-Log "Graph list read not complete: $reason at page $($result.FailedPage) after $($result.Pages) page(s); status $statusText$typeText" -Level WARN
+        }
     }
     return $result
 }
@@ -6110,8 +6175,8 @@ function Get-LoaTeamsPhoneGate {
         return $answer
     }
     $answer.State = 'Quiet'
-    # The owner's sentence of 2026-12-14, word for word.
-    $answer.Note = ' No PSTN or Direct Routing calls were recorded during the period checked. Before switching, verify that no assigned telephone number or operational phone service depends on Teams.'
+    # The owner's sentence, word for word: the two sentences of 2026-12-14 joined into one on 2026-12-18, so that the note is one bullet.
+    $answer.Note = ' No PSTN or Direct Routing calls were recorded during the period checked, so before switching verify that no assigned telephone number or operational phone service depends on Teams.'
     return $answer
 }
 
@@ -6185,7 +6250,7 @@ function Set-LoaRemovalHold {
 }
 
 function Add-LoaTeamsPhoneVerifyNote {
-    # A booked card on a quiet E5-class suite: Review, with the owner's sentence. The sentence goes in front of the first callout
+    # A booked card on a quiet E5-class suite: Review, with the owner's sentence (one sentence, so one bullet). It goes in front of the first callout
     # or closing money sentence, because the dashboards lift the one out of the bullets and read the amount from the other.
     param([Parameter(Mandatory)] $Rec, [Parameter(Mandatory)] $Gate)
     if ($Gate.State -ne 'Quiet' -or $Rec.Savings -le 0 -or $Rec.Text.Contains($Gate.Note.Trim())) { return }
@@ -12693,6 +12758,196 @@ function Get-LoaStoredMailByteCount {
     return (ConvertTo-LoaWholeNumber $Ctx.Mailbox.'Storage Used (Byte)')
 }
 
+# Audit finding 10. What a protocol cell of the email app usage report holds where the protocol was not used. The
+# report writes the date of the last use, or leaves the cell blank; the other three values come from older exports.
+$script:LoaMailProtocolUnusedValues = @('', 'False', '0', 'No')
+$script:LoaMailProtocolColumns = @{ IMAP4 = 'IMAP4 App'; POP3 = 'POP3 App'; SMTP = 'SMTP App' }
+$script:LoaFullExchangePlanTokens = @('EXCHANGESTANDARD', 'EXCHANGEENTERPRISE')
+$script:LoaEmailAppFeedOpaque = @{ Lookup = $null; Value = $false }
+
+function Test-LoaMailProtocolValueUsed {
+    <#
+    .SYNOPSIS
+        THE reading of one protocol cell: anything but blank, False, 0 or No says the protocol was used.
+    #>
+    param([AllowNull()] $Value)
+    return ("$Value".Trim() -notin $script:LoaMailProtocolUnusedValues)
+}
+
+function Test-LoaEmailAppFeedOpaque {
+    # $true where the email app usage report has rows and none is keyed by an address (concealed names): no account
+    # can be matched to its row. An empty report is not opaque. Asked once per lookup table.
+    param([AllowNull()] $Tenant)
+    $lookups = if ($Tenant -is [System.Collections.IDictionary] -and $Tenant.Contains('Lookups')) { $Tenant['Lookups'] } else { $null }
+    $feed = if ($lookups -is [System.Collections.IDictionary] -and $lookups.Contains('EmailApp')) { $lookups['EmailApp'] } else { $null }
+    if (-not ($feed -is [System.Collections.IDictionary]) -or $feed.Count -eq 0) { return $false }
+    if ([object]::ReferenceEquals($script:LoaEmailAppFeedOpaque.Lookup, $feed)) { return $script:LoaEmailAppFeedOpaque.Value }
+    $opaque = $true
+    foreach ($key in $feed.Keys) { if ("$key".Contains('@')) { $opaque = $false; break } }
+    $script:LoaEmailAppFeedOpaque = @{ Lookup = $feed; Value = $opaque }
+    return $opaque
+}
+
+function Get-LoaMailProtocolReading {
+    <#
+    .SYNOPSIS
+        What the email app usage report says about one protocol (IMAP4, POP3 or SMTP) for this account:
+        'Used', 'NotUsed', 'NoRow', 'NoColumn', 'Unread' or 'Opaque'.
+    .DESCRIPTION
+        Audit finding 10. The one reading for 080, 081 and 205.
+          Used     -- the account's row holds a date or another affirmative value. Kept whatever the report token
+                      says: a positive is a lower bound.
+          Unread   -- the report was not collected this run.
+          Opaque   -- the report was collected but its rows are not keyed by an address, so no row can be matched.
+          NoRow    -- the report was collected and joined, and holds no row for this account.
+          NoColumn -- the account's row has no column for the protocol.
+          NotUsed  -- the row's cell is blank, False, 0 or No.
+        Only 'Used' may hold a booking back. 'Unread', 'Opaque' and 'NoColumn' keep the booking with a disclosure,
+        'NoRow' keeps it as it is.
+    #>
+    param(
+        [Parameter(Mandatory)] [AllowNull()] $Ctx,
+        [AllowNull()] $Tenant,
+        [Parameter(Mandatory)] [ValidateSet('IMAP4', 'POP3', 'SMTP')] [string]$Protocol
+    )
+    $column = $script:LoaMailProtocolColumns[$Protocol]
+    $row = if ($null -ne $Ctx) { $Ctx.EmailApp } else { $null }
+    $hasColumn = $false
+    if ($row -is [System.Collections.IDictionary]) { $hasColumn = $row.Contains($column) }
+    elseif ($null -ne $row) { $hasColumn = $null -ne $row.PSObject.Properties[$column] }
+    if ($hasColumn -and (Test-LoaMailProtocolValueUsed $row.$column)) { return 'Used' }
+    $collected = ($Tenant -is [System.Collections.IDictionary]) -and $Tenant.Contains('AvailableData') -and
+                 (@($Tenant['AvailableData']) -contains 'EmailAppUsageData')
+    if (-not $collected) { return 'Unread' }
+    if ($null -eq $row) {
+        if (Test-LoaEmailAppFeedOpaque -Tenant $Tenant) { return 'Opaque' }
+        return 'NoRow'
+    }
+    if (-not $hasColumn) { return 'NoColumn' }
+    return 'NotUsed'
+}
+
+function Test-LoaSkuCarriesFullExchange {
+    <#
+    .SYNOPSIS
+        Whether a license's own catalogue row carries Exchange Online Plan 1 or Plan 2 (a mailbox with IMAP and POP
+        access). A kiosk mailbox does not count. Unknown reads $false.
+    #>
+    param([AllowNull()][AllowEmptyString()][string]$Sku, [AllowNull()] $SkuData)
+    if ([string]::IsNullOrWhiteSpace($Sku) -or -not ($SkuData -is [System.Collections.IDictionary])) { return $false }
+    $rows = if ($SkuData.Contains('SuiteIncludes')) { $SkuData['SuiteIncludes'] } else { $null }
+    $clean = ($Sku -replace '[\u200B\uFEFF]', '').Trim()
+    $names = [System.Collections.Generic.List[string]]::new()
+    $names.Add($clean)
+    $hasRow = ($rows -is [System.Collections.IDictionary]) -and $rows.Contains($clean)
+    if (-not $hasRow -and $clean -notin $script:LoaFullExchangePlanTokens) {
+        $canonical = Resolve-SkuCanonicalBase -Sku $clean -SkuData $SkuData
+        if ($canonical -and $canonical -ne $clean) { $names.Add([string]$canonical) }
+    }
+    foreach ($name in $names) {
+        $slice = Get-LoaEffectiveSkuSet -SkuList @($name) -SuiteIncludes $rows
+        if ($null -ne $slice -and @($script:LoaFullExchangePlanTokens | Where-Object { $slice.Contains($_) }).Count -gt 0) { return $true }
+    }
+    return $false
+}
+
+function Test-LoaFullExchangeRemains {
+    <#
+    .SYNOPSIS
+        Whether a license that stays on the account after a change still gives it Exchange Online Plan 1 or Plan 2.
+    .DESCRIPTION
+        Audit finding 10. Read per license, the way Get-LoaExchangeMailboxRight does. Not counted: a removed
+        license, a license an earlier booked card already takes, a license whose own Exchange plan is switched
+        off, and a Teams Rooms license on an account that is not a room. A survivor RELEASES a booking, so
+        anything unknown reads $false: no catalogue, or a mailbox plan switched off without the entry that says
+        on which license.
+    #>
+    param(
+        [Parameter(Mandatory)] [AllowNull()] $Ctx,
+        [AllowNull()] $Tenant,
+        [AllowNull()] $PriorResults,
+        [AllowEmptyCollection()][string[]]$RemovedSkus = @()
+    )
+    if ($null -eq $Ctx -or -not ($Tenant -is [System.Collections.IDictionary])) { return $false }
+    $skuData = if ($Tenant.Contains('SkuData')) { $Tenant['SkuData'] } else { $null }
+    if (-not ($skuData -is [System.Collections.IDictionary])) { return $false }
+    $rows = if ($skuData.Contains('SuiteIncludes')) { $skuData['SuiteIncludes'] } else { $null }
+    $fullPlanPattern = '^EXCHANGE_S_(STANDARD|ENTERPRISE)'
+    $isFullPlan = { param($name) ($script:LoaFullExchangePlanTokens -contains "$name") -or ("$name" -match $fullPlanPattern) }
+    $entry = Get-LoaUserLicenseOffEntry -Ctx $Ctx -Tenant $Tenant
+    if ($null -eq $entry) {
+        $upn = ([string]$Ctx.UPN).Trim()
+        $flatOff = if ($upn -and $Tenant.Contains('UserDisabledPlansMap') -and
+                       ($Tenant['UserDisabledPlansMap'] -is [System.Collections.IDictionary]) -and
+                       $Tenant['UserDisabledPlansMap'].Contains($upn)) { @($Tenant['UserDisabledPlansMap'][$upn]) } else { @() }
+        if (@($flatOff | Where-Object { & $isFullPlan $_ }).Count -gt 0) { return $false }
+    }
+    # Assigned before use: the helper returns the set behind a unary comma.
+    $claimed = if ($null -ne $PriorResults) { Get-PriorClaimedSkus -PriorResults $PriorResults } else { @() }
+    $removed = @($RemovedSkus | ForEach-Object { ("$_" -replace '[\u200B\uFEFF]', '').Trim() })
+    foreach ($held in @($Ctx.SkuList)) {
+        if ([string]::IsNullOrWhiteSpace([string]$held)) { continue }
+        $sku = ("$held" -replace '[\u200B\uFEFF]', '').Trim()
+        if ($removed -contains $sku -or @($claimed) -contains $sku) { continue }
+        if ($Ctx.IsRoomOrEquipment -ne $true -and (Test-SkuIsTeamsRoomsLicense -Sku $sku)) { continue }
+        $own = @{}
+        if ($null -ne $entry -and $entry.Contains($sku)) { $own[$sku] = $entry[$sku] }
+        if ($own.Count -gt 0 -and @($own[$sku] | Where-Object { & $isFullPlan $_ }).Count -gt 0) { continue }
+        $slice = Get-LoaEffectiveSkuSet -SkuList @($sku) -SuiteIncludes $rows -LicenseOffTokens $own
+        if ($null -ne $slice -and @($script:LoaFullExchangePlanTokens | Where-Object { $slice.Contains($_) }).Count -gt 0) { return $true }
+    }
+    return $false
+}
+
+function Get-LoaMailProtocolMoveGate {
+    <#
+    .SYNOPSIS
+        Whether a move to a smaller plan would take away IMAP (or, on a plan without a mailbox, POP) access the
+        email app usage report shows in use: @{ Blocked; Reading; Protocols; Note; Disclosure }.
+    .DESCRIPTION
+        Audit finding 10, asked by 080 and 081 for the target they selected.
+          - A target that itself carries Exchange Online Plan 1 or 2 loses nothing: not blocked, no disclosure.
+          - Blocked only on a 'Used' reading with no full Exchange plan left on the account
+            (Test-LoaFullExchangeRemains). IMAP is asked for every target; POP only for a target that gives no
+            mailbox at all (a kiosk mailbox keeps POP).
+          - IMAP 'Unread', 'Opaque' or 'NoColumn' with no full Exchange plan left: not blocked, and Disclosure
+            holds the one sentence the card adds. 'NoRow' and 'NotUsed' change nothing.
+        Note and Disclosure start with a space and end with a full stop.
+    #>
+    param(
+        [Parameter(Mandatory)] [AllowNull()] $Ctx,
+        [AllowNull()] $Tenant,
+        [AllowNull()] $PriorResults,
+        [AllowEmptyCollection()][string[]]$RemovedSkus = @(),
+        [AllowEmptyCollection()][string[]]$TargetSkus = @()
+    )
+    $gate = @{ Blocked = $false; Reading = 'NotUsed'; Protocols = [string[]]@(); Note = ''; Disclosure = '' }
+    $skuData = if ($Tenant -is [System.Collections.IDictionary] -and $Tenant.Contains('SkuData')) { $Tenant['SkuData'] } else { $null }
+    $targets = @($TargetSkus | Where-Object { -not [string]::IsNullOrWhiteSpace([string]$_) })
+    if (@($targets | Where-Object { Test-LoaSkuCarriesFullExchange -Sku $_ -SkuData $skuData }).Count -gt 0) { return $gate }
+    $gate.Reading = Get-LoaMailProtocolReading -Ctx $Ctx -Tenant $Tenant -Protocol IMAP4
+    $used = [System.Collections.Generic.List[string]]::new()
+    if ($gate.Reading -eq 'Used') { $used.Add('IMAP') }
+    $targetHasMailbox = @($targets | Where-Object { (Get-SkuMailboxGrant -Sku $_ -SkuData $skuData) -eq 'Yes' }).Count -gt 0
+    if (-not $targetHasMailbox -and (Get-LoaMailProtocolReading -Ctx $Ctx -Tenant $Tenant -Protocol POP3) -eq 'Used') { $used.Add('POP') }
+    $unread = $gate.Reading -in @('Unread', 'Opaque', 'NoColumn')
+    if ($used.Count -eq 0 -and -not $unread) { return $gate }
+    if (Test-LoaFullExchangeRemains -Ctx $Ctx -Tenant $Tenant -PriorResults $PriorResults -RemovedSkus $RemovedSkus) { return $gate }
+    if ($used.Count -gt 0) {
+        $gate.Blocked = $true
+        $gate.Protocols = [string[]]$used.ToArray()
+        $gate.Note = " The email app usage report shows $($used -join ' and ') access to this mailbox, which the smaller plan does not include, and no license that would remain on the account keeps an Exchange Online Plan 1 or Plan 2 mailbox."
+        return $gate
+    }
+    $why = switch ($gate.Reading) {
+        'Opaque'   { 'the email app usage report could not be matched to accounts' }
+        'NoColumn' { 'the email app usage report has no IMAP column' }
+        default    { 'the email app usage report was not collected' }
+    }
+    $gate.Disclosure = " IMAP use could not be checked this run ($why). The smaller plan does not include IMAP access, so confirm no IMAP client is in use before any change."
+    return $gate
+}
+
 function Get-LoaMailboxNeed {
     <#
     .SYNOPSIS
@@ -12732,7 +12987,7 @@ function Get-LoaMailboxNeed {
     elseif ($bytes -gt $script:LoaIdleMailboxMaxBytes) { $reasons.Add('StoredMail') }
     # The report leaves an unused protocol blank. An account absent from a downloaded report does not hold on it.
     if ('EmailAppUsageData' -notin @($Tenant.AvailableData)) { $reasons.Add('ProtocolsUnread') }
-    elseif ($Ctx.EmailApp -and @('POP3 App', 'IMAP4 App', 'SMTP App' | Where-Object { "$($Ctx.EmailApp.$_)".Trim() -notin '', 'False', '0', 'No' }).Count -gt 0) {
+    elseif ($Ctx.EmailApp -and @('POP3 App', 'IMAP4 App', 'SMTP App' | Where-Object { Test-LoaMailProtocolValueUsed $Ctx.EmailApp.$_ }).Count -gt 0) {
         $reasons.Add('BasicProtocols')
     }
     if (Test-LoaServiceAccount -Ctx $Ctx -IgnoreAdminNames) { $reasons.Add('ServiceAccount') }
@@ -13619,7 +13874,9 @@ function Get-LoaRemovableDirectLicense {
         name; such a group, and one with no entry, cannot be named and is no provider.
 
         .OUTPUTS
-        hashtable. Part number -> [string[]] the display names of the healthy groups that keep it, sorted.
+        hashtable. Part number -> [string[]] the display names of the healthy groups that keep it, sorted:
+        ONE ENTRY PER GROUP, so two groups that share a display name give that name twice. More than one
+        entry means the licence may be kept by the groups together and by none of them alone.
         Empty (never $null) when nothing is proven.
     #>
     [CmdletBinding()]
@@ -13720,7 +13977,7 @@ function Get-LoaRemovableDirectLicense {
         $lost.ExceptWith([string[]]@($directDisabled))
         if ($lost.Count -gt 0) { continue }
 
-        $removable[$key] = [string[]]@($leg.Providers | ForEach-Object { $_.Name } | Sort-Object -Unique)
+        $removable[$key] = [string[]]@($leg.Providers | ForEach-Object { $_.Name } | Sort-Object)
     }
 
     return $removable
@@ -14388,6 +14645,8 @@ Export-ModuleMember -Function @(
     'Initialize-LogFile',
     'Invoke-GraphWithRetry',
     'Get-GraphRetryAfterDelay',
+    'Get-LoaGraphFailureInfo',
+    'Get-LoaPimGroupReadState',
     'Read-GraphListComplete',
     'Test-EvidenceEnumerationComplete',
     'Get-Intensity',
@@ -14555,6 +14814,8 @@ Export-ModuleMember -Function @(
     'Get-LoaWorkloadOneDriveEvidence',
     'Get-LoaExchangeMailboxRight',
     'Get-LoaMailboxNeed', 'Test-LoaPlanHoldsMailbox',
+    'Test-LoaMailProtocolValueUsed', 'Get-LoaMailProtocolReading', 'Test-LoaSkuCarriesFullExchange',
+    'Test-LoaFullExchangeRemains', 'Get-LoaMailProtocolMoveGate',
     'Clear-LoaWorkloadDataDiagnostic',
     'Add-LoaWorkloadDataDiagnostic',
     'Get-LoaWorkloadDataDiagnostic',

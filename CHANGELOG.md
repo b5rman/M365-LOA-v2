@@ -15,6 +15,32 @@ Pester test count the change was gated on. The current release is summarised in
 - Added shared wording for the remediation dashboard and Word proposal. The reports present checks before actions, distinguish alternatives from included savings and keep existing progress keys.
 - Added synthetic regression comparisons for ordered findings, original export columns, target licences and remediation plans. Run `tools/Measure-AssessmentSummaries.ps1` on a reviewed CSV to check readability without printing account text.
 
+### Unreleased -- The overlapping-license card offers a direct removal only where the group covers it
+
+- No new permission is needed and no new data is collected. The checks used synthetic data only. The card books EUR 0.
+
+- Before: the overlapping-license card (281) counted a license held both directly and through a group as an overlap, whatever the state of either assignment. The card proposed removing the direct assignment for each such license, even when the group assignment was in error, disabled, or switched off a service plan the direct assignment enables. Removing it there takes service away from the user.
+
+- Now: the card offers a direct assignment for removal only where the audit data proves the group side covers it. For each license, the data must state which service plans the direct assignment has switched off, and at least one healthy group assignment must exist.
+
+- Now: a healthy group assignment is active, has no error, has its switched-off service plans stated, and has a group name the audit could read. A group whose name cannot be read does not count, because the card must be able to name the group that keeps the license.
+
+- Now: each service plan the direct assignment enables must stay enabled through the healthy group assignments. A license that does not pass gets no overlap card, and nothing is written about it as a proposal.
+
+- Now: two or more healthy groups can cover together, so a plan that one group switches off counts as kept when another healthy group enables it. An account with one license that passes and one that does not gets a card that names only the license that passes, and the account's short assessment summary does the same.
+
+- Now: a direct assignment that is itself in error can still be offered for removal when a healthy group covers it. Its error stays on the license-error card, which is unchanged. Where the data does not state an assignment's switched-off plans, this is not read as nothing switched off, and that assignment proves nothing.
+
+- Now: the card names in parentheses only the healthy group or groups that keep the named licenses (before: every group the account receives licenses from), and adds the sentence "At audit time the group assignment was active, without errors, and enabled every service plan the direct assignment enables." The step of the remediation package "Remove group-shadowed assignments" reads "Remove the direct assignment of each license the assessment names, and no other; the group assignment it names remains authoritative". The action shown in the dashboard and the remediation proposal reads "Remove only the direct assignments named in each assessment, and only if the group keeps every required service enabled."
+
+- Now: the executive summary's overlapping-assignments count counts only the accounts that get a card, so it can be lower than the number of accounts with a license held both ways.
+
+- Unchanged: an account that the disabled-account card (010) already flags for license removal gets no overlap card. The license-error card still shows there.
+
+- Unchanged: the CSV columns 'License Assignment' and 'Overlapping Licenses' keep their names and still describe each overlap, including those that no longer get a card. No CSV column is added or removed.
+
+- Not changed: no booked saving moves, because the card booked EUR 0 before and books EUR 0 now. Card number, tier, confidence, priority and package membership are unchanged. On a new run, the number of overlapping-license cards and of accounts in the package can only stay the same or drop.
+
 ### Unreleased -- A smaller plan is proposed to a recent Copilot user only where it keeps what the use needs
 
 - Amounts are in EUR per year, retail excluding VAT. The checks used synthetic data. No new permission is needed and no new data is collected.

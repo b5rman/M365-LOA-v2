@@ -4893,6 +4893,33 @@ Describe 'Scenario evaluation -- 281-OverlappingLicense' {
         $rec.Text | Should -Match 'via group \(LIC-E3-A; LIC-E3-B\)'
     }
 
+    It 'finding 33: where two groups keep the plans jointly, the card says the assignments TOGETHER enabled every plan' {
+        # Each group of this seat switches off a plan the direct assignment enables, so the single-group sentence would be false of both.
+        $rec = (Get-Or281 'TwoComplementary')[0]
+        $rec.Text.Contains(' At audit time the group assignments named were active, without errors, and together enabled every service plan the direct assignment enables. ') | Should -BeTrue
+        $rec.Text | Should -Not -Match 'the group assignment was active'
+    }
+
+    It 'finding 33: two covering groups that share one display name still get the TOGETHER sentence, and the name prints once' {
+        $rec = (Get-Or281 'TwoSameName')[0]
+        $rec.Text | Should -Match '^Microsoft 365 E3 assigned both directly and via group \(LIC-E3-A\)\.'
+        $rec.Text.Contains(' At audit time the group assignments named were active, without errors, and together enabled every service plan the direct assignment enables. ') | Should -BeTrue
+        $rec.Text | Should -Not -Match 'the group assignment was active'
+    }
+
+    It 'finding 33: one group that keeps every plan keeps the single-group sentence (<Name>)' -ForEach @(
+        @{ Name = 'GroupActive' }
+        @{ Name = 'EqualDisabledSets' }
+        @{ Name = 'SafePlusUnsafe' }
+        @{ Name = 'TwoSingleGroups' }
+    ) {
+        $results = Get-Or281 $Name
+        $rec = $results | Where-Object Tag -eq 'OVERLAPPING'
+        @($rec).Count | Should -Be 1
+        $rec.Text.Contains(' At audit time the group assignment was active, without errors, and enabled every service plan the direct assignment enables. ') | Should -BeTrue
+        $rec.Text | Should -Not -Match 'together enabled'
+    }
+
     It 'finding 33: one safe and one unsafe licence on the same row -- the overlap card names the safe one only, the error card names the other' {
         $results = Get-Or281 'SafePlusUnsafe'
         @($results | ForEach-Object Tag) -join ',' | Should -Be 'OVERLAPPING,LICENSE_ERROR'
@@ -18890,6 +18917,155 @@ Describe 'Batch 2 -- 185-BundleConsolidation E5_CONSOLIDATION suppression + EEA 
             $bundle.Text | Should -Not -Match 'covers only the three named licenses'
         }
     }
+
+    Context 'Audit finding 35 -- a co-held Teams Rooms licence is retained for its device, never replaced by the bundle' {
+        # A Teams Rooms licence is a DEVICE licence. Its catalogue row (Teams Phone, Audio Conferencing, Intune, Entra ID P1) lies
+        # wholly inside Microsoft 365 E5's, so 185's component test listed a priced Teams Rooms Pro beside the E5 stack as replaced
+        # by the bundle. Every seat below also holds a standalone the bundle really covers (Power BI Pro under E5, Exchange Online
+        # Plan 2 under E3), so the retained name and the superseded name cannot be swapped without a test failing.
+        # TEXT and MONEY are pinned in separate tests: the money never moved, so only the sentence tests are red on master 7f627bd.
+        BeforeAll {
+            $script:f35Rooms = {
+                param([string[]]$Skus)
+                if ($Skus.Count -eq 1) {
+                    return " The co-held $(Resolve-SkuFriendlyName $Skus[0]) belongs to a meeting-room device, so it is retained for its device as a separate cost and the bundle does not replace it."
+                }
+                return " The co-held $(Format-LicenseNameList -Skus $Skus) belong to meeting-room devices, so they are retained for their devices as a separate cost and the bundle does not replace them."
+            }
+            $script:f35Superseded = {
+                param([string]$Sku)
+                return " Additionally, the bundle would cover the co-held $(Resolve-SkuFriendlyName $Sku) -- consolidating would supersede it as well (noted for completeness; no savings figure is claimed for it here)."
+            }
+            $script:f35Run = {
+                param([string[]]$Skus, [object[]]$Scenarios = @($script:b2s185))
+                $ctx = New-BaseUserContext
+                $ctx.SkuList = $Skus
+                Reset-ScenarioErrorTotal
+                $results = @(Invoke-Scenarios -Scenarios $Scenarios -Context $ctx -TenantContext $script:b2Tenant)
+                if ((Get-ScenarioErrorTotal) -gt 0) { throw 'a scenario threw on this seat, which would read as no card' }
+                return , $results
+            }
+            $script:f35E5 = @('ENTERPRISEPREMIUM', 'EMSPREMIUM', 'WIN10_VDA_E5')
+        }
+
+        It 'SENTENCE: Office 365 E5 + EMS E5 + Windows VDA E5 beside Teams Rooms Pro and Power BI Pro -- the card says the Rooms licence is retained for its device and lists Power BI Pro alone as superseded' {
+            $results = & $script:f35Run -Skus ($script:f35E5 + @('Microsoft_Teams_Rooms_Pro', 'POWER_BI_PRO'))
+            $results.Count | Should -Be 1
+            $results[0].Tag | Should -BeExactly 'BUNDLE'
+            $roomsName = Resolve-SkuFriendlyName 'Microsoft_Teams_Rooms_Pro'
+            $roomsName | Should -BeExactly 'Microsoft Teams Rooms Pro' -Because 'the fixture names a catalogued Rooms licence, so its name in a sentence is unmistakable'
+            $tail = "$(& $script:f35Rooms @('Microsoft_Teams_Rooms_Pro'))$(& $script:f35Superseded 'POWER_BI_PRO')"
+            $results[0].Text | Should -BeLike "*/yr).$tail" -Because 'the card ends on the retained sentence and then the superseded sentence, each naming its own licence'
+            $results[0].Text.EndsWith($tail, [StringComparison]::Ordinal) | Should -BeTrue -Because "the two closing sentences are exact: $($results[0].Text)"
+            ([regex]::Matches($results[0].Text, [regex]::Escape($roomsName))).Count | Should -Be 1 -Because 'the Rooms licence is named once, in the retained sentence, and nowhere in the superseded list'
+            $results[0].Text | Should -Not -Match 'remains? separate cost on top of the bundle' -Because 'the Rooms licence has a sentence of its own and Power BI Pro is covered: there is no generic survivor'
+        }
+
+        It 'MONEY: the same seat books ONE BUNDLE at EUR 148.56, High, Tier 2, and only the three stack members fund it' {
+            $results = & $script:f35Run -Skus ($script:f35E5 + @('Microsoft_Teams_Rooms_Pro', 'POWER_BI_PRO'))
+            @($results | Where-Object { $_.Tag -eq 'BUNDLE' }).Count | Should -Be 1
+            $results.Count | Should -Be 1
+            $results[0].Savings | Should -BeOfType ([decimal])
+            $results[0].Savings | Should -Be (148.56d)
+            $results[0].Confidence | Should -BeExactly 'High'
+            $results[0].Tier | Should -Be 2
+            (@($results[0].Metadata.FlaggedSkus) -join ',') | Should -BeExactly 'ENTERPRISEPREMIUM,EMSPREMIUM,WIN10_VDA_E5' -Because 'neither the Rooms licence nor Power BI Pro funds the figure'
+            $results[0].Text | Should -Match ([regex]::Escape("= $([char]0x20AC)73.42/mo. M365 E5 is $([char]0x20AC)61.04/mo")) -Because 'the equation is the three stack members against the bundle'
+            $results[0].Text | Should -Match ([regex]::Escape("Potential savings: $([char]0x20AC)12.38/mo ($([char]0x20AC)148.56/yr)."))
+        }
+
+        It 'SENTENCE, both bundle families and the without-audio variants: <Name>' -ForEach @(
+            @{ Name = 'E5 stack, Teams Rooms Pro without Audio Conferencing'; Stack = @('ENTERPRISEPREMIUM', 'EMSPREMIUM', 'WIN10_VDA_E5'); Rooms = 'Microsoft_Teams_Rooms_Pro_without_Audio_Conferencing'; Covered = 'POWER_BI_PRO'; Annual = 148.56d }
+            @{ Name = 'E5 stack without Audio Conferencing, Teams Rooms Pro'; Stack = @('ENTERPRISEPREMIUM_NOPSTNCONF', 'EMSPREMIUM', 'WIN10_VDA_E5'); Rooms = 'Microsoft_Teams_Rooms_Pro'; Covered = 'POWER_BI_PRO'; Annual = $null }
+            @{ Name = 'E5 stack without Audio Conferencing, Teams Rooms Pro without Audio Conferencing'; Stack = @('ENTERPRISEPREMIUM_NOPSTNCONF', 'EMSPREMIUM', 'WIN10_VDA_E5'); Rooms = 'Microsoft_Teams_Rooms_Pro_without_Audio_Conferencing'; Covered = 'POWER_BI_PRO'; Annual = $null }
+            @{ Name = 'E3 stack, Teams Rooms Pro'; Stack = @('ENTERPRISEPACK', 'EMS', 'WIN10_PRO_ENT_SUB'); Rooms = 'Microsoft_Teams_Rooms_Pro'; Covered = 'EXCHANGEENTERPRISE'; Annual = $null }
+            @{ Name = 'E3 stack without Teams, Teams Rooms Pro'; Stack = @('Office_365_E3_(no_Teams)', 'EMS', 'WIN10_PRO_ENT_SUB'); Rooms = 'Microsoft_Teams_Rooms_Pro'; Covered = 'EXCHANGEENTERPRISE'; Annual = $null }
+        ) {
+            (Get-SkuMonthlyPrice $Rooms) | Should -BeGreaterThan 0 -Because 'the fixture is a PRICED Rooms licence (a zero-priced one is skipped before any classification)'
+            $control = & $script:f35Run -Skus ($Stack + @($Covered))
+            $results = & $script:f35Run -Skus ($Stack + @($Rooms, $Covered))
+            $control.Count | Should -Be 1
+            $results.Count | Should -Be 1
+            $control[0].Text | Should -BeLike "*$(& $script:f35Superseded $Covered)" -Because 'the control names the covered standalone as superseded (non-vacuity)'
+            $results[0].Text | Should -BeExactly ($control[0].Text.Replace((& $script:f35Superseded $Covered), "$(& $script:f35Rooms @($Rooms))$(& $script:f35Superseded $Covered)")) -Because 'the Rooms licence adds its own sentence and changes nothing else on the card'
+            $results[0].Savings | Should -Be $control[0].Savings -Because 'the Rooms licence moves no money'
+            $results[0].Savings | Should -BeGreaterThan 0
+            if ($null -ne $Annual) { $results[0].Savings | Should -Be ([decimal]$Annual) }
+            (@($results[0].Metadata.FlaggedSkus) -join ',') | Should -BeExactly ($Stack -join ',')
+        }
+
+        It 'SENTENCE: the Rooms licence stays out of the generic survivor sentence, which still names a real survivor (Visio) beside it' {
+            $results = & $script:f35Run -Skus ($script:f35E5 + @('Microsoft_Teams_Rooms_Pro', 'VISIOCLIENT', 'POWER_BI_PRO'))
+            $results.Count | Should -Be 1
+            $survivor = " The consolidation covers only the three named licenses; co-held $(Resolve-SkuFriendlyName 'VISIOCLIENT') remains separate cost on top of the bundle."
+            $tail = "$survivor$(& $script:f35Rooms @('Microsoft_Teams_Rooms_Pro'))$(& $script:f35Superseded 'POWER_BI_PRO')"
+            $results[0].Text.EndsWith($tail, [StringComparison]::Ordinal) | Should -BeTrue -Because "survivor, retained and superseded, each naming its own licence: $($results[0].Text)"
+            $results[0].Savings | Should -Be (148.56d)
+        }
+
+        It 'SENTENCE: two priced Rooms licences are named in one plural sentence, once each' {
+            $results = & $script:f35Run -Skus ($script:f35E5 + @('Microsoft_Teams_Rooms_Pro', 'MEETING_ROOM', 'Microsoft_Teams_Rooms_Pro', 'POWER_BI_PRO'))
+            (Get-SkuMonthlyPrice 'MEETING_ROOM') | Should -BeGreaterThan 0
+            $results.Count | Should -Be 1
+            $tail = "$(& $script:f35Rooms @('Microsoft_Teams_Rooms_Pro', 'MEETING_ROOM'))$(& $script:f35Superseded 'POWER_BI_PRO')"
+            $results[0].Text.EndsWith($tail, [StringComparison]::Ordinal) | Should -BeTrue -Because "one plural sentence: $($results[0].Text)"
+        }
+
+        It 'ORDERED (070 then 185): Power BI Pro is claimed by 070 and counted once -- 185 keeps its 148.56, names the Rooms licence as retained and does not name Power BI Pro' {
+            $scenario070 = $script:allScenarios | Where-Object { $_.Tag -eq 'DUPLICATE' }
+            $results = & $script:f35Run -Skus ($script:f35E5 + @('Microsoft_Teams_Rooms_Pro', 'POWER_BI_PRO')) -Scenarios @($scenario070, $script:b2s185)
+            $powerBiAnnual = [math]::Round([decimal](Get-SkuMonthlyPrice 'POWER_BI_PRO') * 12, 2)
+            $powerBiAnnual | Should -BeGreaterThan 0
+            $claims = @($results | Where-Object { $_.Savings -gt 0 -and $_.Metadata -and $_.Metadata.ContainsKey('FlaggedSkus') -and (@($_.Metadata.FlaggedSkus) -contains 'POWER_BI_PRO') })
+            $claims.Count | Should -Be 1 -Because 'exactly one card claims Power BI Pro'
+            $claims[0].Tag | Should -BeExactly 'DUPLICATE'
+            @($results | Where-Object { $_.Metadata -and $_.Metadata.ContainsKey('FlaggedSkus') -and (@($_.Metadata.FlaggedSkus) | Where-Object { Test-SkuIsTeamsRoomsLicense -Sku $_ }) }).Count | Should -Be 0 -Because 'no card claims the Rooms licence'
+            $bundle = @($results | Where-Object { $_.Tag -eq 'BUNDLE' })
+            $bundle.Count | Should -Be 1
+            $bundle[0].Savings | Should -Be (148.56d)
+            (@($bundle[0].Metadata.FlaggedSkus) -join ',') | Should -BeExactly 'ENTERPRISEPREMIUM,EMSPREMIUM,WIN10_VDA_E5'
+            $bundle[0].Text | Should -Not -Match ([regex]::Escape((Resolve-SkuFriendlyName 'POWER_BI_PRO'))) -Because 'its euros are already on the duplicate card'
+            $bundle[0].Text | Should -Not -Match 'the bundle would cover the co-held'
+            $bundle[0].Text.EndsWith("/yr).$(& $script:f35Rooms @('Microsoft_Teams_Rooms_Pro'))", [StringComparison]::Ordinal) | Should -BeTrue -Because "the card ends on the retained sentence: $($bundle[0].Text)"
+            $total = [decimal]0
+            foreach ($rec in $results) { $total += [decimal]$rec.Savings }
+            $total | Should -Be (148.56d + $powerBiAnnual) -Because 'the stack consolidation plus Power BI Pro once'
+        }
+
+        It 'a zero-priced Teams Rooms Basic stays unnamed: the card reads exactly like the seat without it (control)' {
+            (Get-SkuMonthlyPrice 'Microsoft_Teams_Rooms_Basic') | Should -Be 0
+            $control = & $script:f35Run -Skus ($script:f35E5 + @('POWER_BI_PRO'))
+            $results = & $script:f35Run -Skus ($script:f35E5 + @('Microsoft_Teams_Rooms_Basic', 'POWER_BI_PRO'))
+            $results.Count | Should -Be 1
+            $results[0].Text | Should -BeExactly $control[0].Text
+            $results[0].Savings | Should -Be $control[0].Savings
+        }
+
+        It 'a Rooms licence an earlier card already books a saving on is not called retained (hand-built prior), while a Savings-0 card or a removal that waits on a hold changes nothing' {
+            $skus = $script:f35E5 + @('Microsoft_Teams_Rooms_Pro', 'POWER_BI_PRO')
+            $stub = {
+                param([decimal]$Savings, [bool]$HoldBlocked = $false)
+                return @{
+                    Tag = 'F35_STUB'; Category = 'Stub'; Tier = 2; Confidence = 'High'; Priority = 71; DependsOn = @()
+                    Evaluate = { param($ctx, $pr, $tenant) $r = [Recommendation]::new(); $r.Tag = 'F35_STUB'; $r.Savings = $Savings; $r.Tier = 2; $r.Confidence = 'High'; $r.Metadata.FlaggedSkus = [string[]]@('Microsoft_Teams_Rooms_Pro'); if ($HoldBlocked) { $r.Metadata.HoldBlocked = $true }; return $r }.GetNewClosure()
+                }
+            }
+            $claimed = & $script:f35Run -Skus $skus -Scenarios @((& $stub 416.40d), $script:b2s185)
+            $bundle = @($claimed | Where-Object { $_.Tag -eq 'BUNDLE' })
+            $bundle.Count | Should -Be 1
+            $bundle[0].Text | Should -Not -Match ([regex]::Escape((Resolve-SkuFriendlyName 'Microsoft_Teams_Rooms_Pro'))) -Because 'the earlier card tells that licence''s story'
+            $bundle[0].Savings | Should -Be (148.56d)
+            $hedged = & $script:f35Run -Skus $skus -Scenarios @((& $stub 0), $script:b2s185)
+            $bundle = @($hedged | Where-Object { $_.Tag -eq 'BUNDLE' })
+            $bundle[0].Text.EndsWith("$(& $script:f35Rooms @('Microsoft_Teams_Rooms_Pro'))$(& $script:f35Superseded 'POWER_BI_PRO')", [StringComparison]::Ordinal) | Should -BeTrue -Because "a card that books nothing is no claim: $($bundle[0].Text)"
+            # Owner ruling 2026-12-18: a removal that waits on a litigation hold is not a claim here (-HoldSafe), so the licence is still called retained.
+            $held = & $script:f35Run -Skus $skus -Scenarios @((& $stub 416.40d $true), $script:b2s185)
+            $bundle = @($held | Where-Object { $_.Tag -eq 'BUNDLE' })
+            $bundle.Count | Should -Be 1
+            $bundle[0].Text.EndsWith("$(& $script:f35Rooms @('Microsoft_Teams_Rooms_Pro'))$(& $script:f35Superseded 'POWER_BI_PRO')", [StringComparison]::Ordinal) | Should -BeTrue -Because "a removal that waits on a hold keeps the licence on the seat: $($bundle[0].Text)"
+            $bundle[0].Savings | Should -Be 148.56d
+        }
+    }
 }
 
 Describe 'Batch 2 -- 235/245 EffectiveSkuSet-token gating (SHAREPOINTDESKLESS / SHAREPOINTENTERPRISE)' {
@@ -19376,7 +19552,7 @@ Describe 'RC6 -- 090-TeamsUnbundling PSTN evidence on Teams-Phone-bearing suites
         $results = Invoke-Scenarios -Scenarios @($script:rc6s090) -Context $ctx -TenantContext $tenant
         $results.Count | Should -Be 1
         $results[0].Savings | Should -BeGreaterThan 0
-        $results[0].Text | Should -Match 'No PSTN or Direct Routing calls were recorded during the period checked\.'
+        $results[0].Text | Should -Match 'No PSTN or Direct Routing calls were recorded during the period checked, so before switching verify that no assigned telephone number or operational phone service depends on Teams\.'
         $results[0].Text | Should -Not -Match 'were not available to verify'
     }
 
