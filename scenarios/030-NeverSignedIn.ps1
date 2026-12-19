@@ -183,7 +183,8 @@
         # Audit finding 28: a meeting created or interacted with in the email report is use of the mailbox that none of the counters above
         # holds. ONLY a positive count is a signal: a measured zero, a blank or invalid cell and a missing column leave the account as it
         # was. Where the calendar is the one signal that opens the activity branch below, its card is an advisory a remediation package may
-        # not act on (Metadata.RemediationIneligible, the 01 routing contract); beside any other signal the card keeps its routing.
+        # not act on (Metadata.RemediationIneligible, the 01 routing contract); beside any other signal the card keeps its routing,
+        # except where the calendar withholds the service-name arm below.
         $calendar030 = Get-LoaCalendarUseReading -Ctx $ctx
         $calendarOnly030 = $calendar030.Used -and -not $hasWorkloadSignal030
         $hasWorkloadSignal030 = $hasWorkloadSignal030 -or $calendar030.Used
@@ -957,7 +958,7 @@
             # conversion option in prose -- figures stay OUT of the savings column
             # (RC1 house pattern: an unconfirmed premise is prose money, not booked money).
             $sharedMbxNote = ""
-            if ($isReceiveOnlyShape -and -not $rcvArchiveBlocked -and -not $rcvOversize -and $ctx.AnnualCost -gt 0) {
+            if ($isReceiveOnlyShape -and -not $rcvArchiveBlocked -and -not $rcvOversize -and $ctx.AnnualCost -gt 0 -and -not $heldAutomation030) {
                 # BF-110 (cubic r1): "no other workload activity" is the exact claim the
                 # unmeasured Teams-client axis cannot support, so the prose conversion option
                 # carries the caveat too.
@@ -1018,6 +1019,10 @@
             # Get-AutomationOverrideNote (the Teams wording byte for byte) so 040-Dormant's
             # STALE_SIGNIN card carries the same note for the Power BI signal.
             $automationOverrideNote = Get-AutomationOverrideNote -Ctx $ctx -Tenant $tenant -HasHumanTeamsSignal $hasHumanTeamsSignal -HasHumanPbiSignal $hasHumanPbiSignal
+            # A held automation reading gets no conversion offer above, so the card says why.
+            if ($heldAutomation030 -and $automationOverrideNote -eq '') {
+                $automationOverrideNote = " The non-interactive sign-in log also shows active unattended use.$($ctx.NiEvidence) No shared-mailbox conversion is proposed while automation may still sign in to this account."
+            }
             $rec = [Recommendation]::new()
             # RC7 ordinal 17: signInActivity does NOT age out on any retention clock (per
             # Microsoft Learn, and per this same file's own corrected comment on the flat

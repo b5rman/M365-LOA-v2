@@ -495,6 +495,10 @@ Describe 'Finding 28 card 030: the account with no sign-in on record and a calen
         $card.Count | Should -Be 1
         $card[0].Tier | Should -Be 2
         $card[0].Metadata['RemediationIneligible'] | Should -BeTrue
+        $card[0].Text | Should -Match 'also shows active unattended use'
+        $card[0].Text | Should -Match 'No shared-mailbox conversion is proposed'
+        $card[0].Text | Should -Match 'calendar activity: 9 meetings created'
+        $card[0].Text | Should -Not -Match 'Consider whether conversion'
         Assert-CalMoney (Get-CalRowMoney $run) 0 'the row'
     }
     It '(control) the same automation reading without a service name keeps the conversion: <MailboxMB> MB' -ForEach @(
