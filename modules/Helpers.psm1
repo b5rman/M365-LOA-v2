@@ -12596,6 +12596,196 @@ function Get-LoaStoredMailByteCount {
     return (ConvertTo-LoaWholeNumber $Ctx.Mailbox.'Storage Used (Byte)')
 }
 
+# Audit finding 10. What a protocol cell of the email app usage report holds where the protocol was not used. The
+# report writes the date of the last use, or leaves the cell blank; the other three values come from older exports.
+$script:LoaMailProtocolUnusedValues = @('', 'False', '0', 'No')
+$script:LoaMailProtocolColumns = @{ IMAP4 = 'IMAP4 App'; POP3 = 'POP3 App'; SMTP = 'SMTP App' }
+$script:LoaFullExchangePlanTokens = @('EXCHANGESTANDARD', 'EXCHANGEENTERPRISE')
+$script:LoaEmailAppFeedOpaque = @{ Lookup = $null; Value = $false }
+
+function Test-LoaMailProtocolValueUsed {
+    <#
+    .SYNOPSIS
+        THE reading of one protocol cell: anything but blank, False, 0 or No says the protocol was used.
+    #>
+    param([AllowNull()] $Value)
+    return ("$Value".Trim() -notin $script:LoaMailProtocolUnusedValues)
+}
+
+function Test-LoaEmailAppFeedOpaque {
+    # $true where the email app usage report has rows and none is keyed by an address (concealed names): no account
+    # can be matched to its row. An empty report is not opaque. Asked once per lookup table.
+    param([AllowNull()] $Tenant)
+    $lookups = if ($Tenant -is [System.Collections.IDictionary] -and $Tenant.Contains('Lookups')) { $Tenant['Lookups'] } else { $null }
+    $feed = if ($lookups -is [System.Collections.IDictionary] -and $lookups.Contains('EmailApp')) { $lookups['EmailApp'] } else { $null }
+    if (-not ($feed -is [System.Collections.IDictionary]) -or $feed.Count -eq 0) { return $false }
+    if ([object]::ReferenceEquals($script:LoaEmailAppFeedOpaque.Lookup, $feed)) { return $script:LoaEmailAppFeedOpaque.Value }
+    $opaque = $true
+    foreach ($key in $feed.Keys) { if ("$key".Contains('@')) { $opaque = $false; break } }
+    $script:LoaEmailAppFeedOpaque = @{ Lookup = $feed; Value = $opaque }
+    return $opaque
+}
+
+function Get-LoaMailProtocolReading {
+    <#
+    .SYNOPSIS
+        What the email app usage report says about one protocol (IMAP4, POP3 or SMTP) for this account:
+        'Used', 'NotUsed', 'NoRow', 'NoColumn', 'Unread' or 'Opaque'.
+    .DESCRIPTION
+        Audit finding 10. The one reading for 080, 081 and 205.
+          Used     -- the account's row holds a date or another affirmative value. Kept whatever the report token
+                      says: a positive is a lower bound.
+          Unread   -- the report was not collected this run.
+          Opaque   -- the report was collected but its rows are not keyed by an address, so no row can be matched.
+          NoRow    -- the report was collected and joined, and holds no row for this account.
+          NoColumn -- the account's row has no column for the protocol.
+          NotUsed  -- the row's cell is blank, False, 0 or No.
+        Only 'Used' may hold a booking back. 'Unread', 'Opaque' and 'NoColumn' keep the booking with a disclosure,
+        'NoRow' keeps it as it is.
+    #>
+    param(
+        [Parameter(Mandatory)] [AllowNull()] $Ctx,
+        [AllowNull()] $Tenant,
+        [Parameter(Mandatory)] [ValidateSet('IMAP4', 'POP3', 'SMTP')] [string]$Protocol
+    )
+    $column = $script:LoaMailProtocolColumns[$Protocol]
+    $row = if ($null -ne $Ctx) { $Ctx.EmailApp } else { $null }
+    $hasColumn = $false
+    if ($row -is [System.Collections.IDictionary]) { $hasColumn = $row.Contains($column) }
+    elseif ($null -ne $row) { $hasColumn = $null -ne $row.PSObject.Properties[$column] }
+    if ($hasColumn -and (Test-LoaMailProtocolValueUsed $row.$column)) { return 'Used' }
+    $collected = ($Tenant -is [System.Collections.IDictionary]) -and $Tenant.Contains('AvailableData') -and
+                 (@($Tenant['AvailableData']) -contains 'EmailAppUsageData')
+    if (-not $collected) { return 'Unread' }
+    if ($null -eq $row) {
+        if (Test-LoaEmailAppFeedOpaque -Tenant $Tenant) { return 'Opaque' }
+        return 'NoRow'
+    }
+    if (-not $hasColumn) { return 'NoColumn' }
+    return 'NotUsed'
+}
+
+function Test-LoaSkuCarriesFullExchange {
+    <#
+    .SYNOPSIS
+        Whether a license's own catalogue row carries Exchange Online Plan 1 or Plan 2 (a mailbox with IMAP and POP
+        access). A kiosk mailbox does not count. Unknown reads $false.
+    #>
+    param([AllowNull()][AllowEmptyString()][string]$Sku, [AllowNull()] $SkuData)
+    if ([string]::IsNullOrWhiteSpace($Sku) -or -not ($SkuData -is [System.Collections.IDictionary])) { return $false }
+    $rows = if ($SkuData.Contains('SuiteIncludes')) { $SkuData['SuiteIncludes'] } else { $null }
+    $clean = ($Sku -replace '[\u200B\uFEFF]', '').Trim()
+    $names = [System.Collections.Generic.List[string]]::new()
+    $names.Add($clean)
+    $hasRow = ($rows -is [System.Collections.IDictionary]) -and $rows.Contains($clean)
+    if (-not $hasRow -and $clean -notin $script:LoaFullExchangePlanTokens) {
+        $canonical = Resolve-SkuCanonicalBase -Sku $clean -SkuData $SkuData
+        if ($canonical -and $canonical -ne $clean) { $names.Add([string]$canonical) }
+    }
+    foreach ($name in $names) {
+        $slice = Get-LoaEffectiveSkuSet -SkuList @($name) -SuiteIncludes $rows
+        if ($null -ne $slice -and @($script:LoaFullExchangePlanTokens | Where-Object { $slice.Contains($_) }).Count -gt 0) { return $true }
+    }
+    return $false
+}
+
+function Test-LoaFullExchangeRemains {
+    <#
+    .SYNOPSIS
+        Whether a license that stays on the account after a change still gives it Exchange Online Plan 1 or Plan 2.
+    .DESCRIPTION
+        Audit finding 10. Read per license, the way Get-LoaExchangeMailboxRight does. Not counted: a removed
+        license, a license an earlier booked card already takes, a license whose own Exchange plan is switched
+        off, and a Teams Rooms license on an account that is not a room. A survivor RELEASES a booking, so
+        anything unknown reads $false: no catalogue, or a mailbox plan switched off without the entry that says
+        on which license.
+    #>
+    param(
+        [Parameter(Mandatory)] [AllowNull()] $Ctx,
+        [AllowNull()] $Tenant,
+        [AllowNull()] $PriorResults,
+        [AllowEmptyCollection()][string[]]$RemovedSkus = @()
+    )
+    if ($null -eq $Ctx -or -not ($Tenant -is [System.Collections.IDictionary])) { return $false }
+    $skuData = if ($Tenant.Contains('SkuData')) { $Tenant['SkuData'] } else { $null }
+    if (-not ($skuData -is [System.Collections.IDictionary])) { return $false }
+    $rows = if ($skuData.Contains('SuiteIncludes')) { $skuData['SuiteIncludes'] } else { $null }
+    $fullPlanPattern = '^EXCHANGE_S_(STANDARD|ENTERPRISE)'
+    $isFullPlan = { param($name) ($script:LoaFullExchangePlanTokens -contains "$name") -or ("$name" -match $fullPlanPattern) }
+    $entry = Get-LoaUserLicenseOffEntry -Ctx $Ctx -Tenant $Tenant
+    if ($null -eq $entry) {
+        $upn = ([string]$Ctx.UPN).Trim()
+        $flatOff = if ($upn -and $Tenant.Contains('UserDisabledPlansMap') -and
+                       ($Tenant['UserDisabledPlansMap'] -is [System.Collections.IDictionary]) -and
+                       $Tenant['UserDisabledPlansMap'].Contains($upn)) { @($Tenant['UserDisabledPlansMap'][$upn]) } else { @() }
+        if (@($flatOff | Where-Object { & $isFullPlan $_ }).Count -gt 0) { return $false }
+    }
+    # Assigned before use: the helper returns the set behind a unary comma.
+    $claimed = if ($null -ne $PriorResults) { Get-PriorClaimedSkus -PriorResults $PriorResults } else { @() }
+    $removed = @($RemovedSkus | ForEach-Object { ("$_" -replace '[\u200B\uFEFF]', '').Trim() })
+    foreach ($held in @($Ctx.SkuList)) {
+        if ([string]::IsNullOrWhiteSpace([string]$held)) { continue }
+        $sku = ("$held" -replace '[\u200B\uFEFF]', '').Trim()
+        if ($removed -contains $sku -or @($claimed) -contains $sku) { continue }
+        if ($Ctx.IsRoomOrEquipment -ne $true -and (Test-SkuIsTeamsRoomsLicense -Sku $sku)) { continue }
+        $own = @{}
+        if ($null -ne $entry -and $entry.Contains($sku)) { $own[$sku] = $entry[$sku] }
+        if ($own.Count -gt 0 -and @($own[$sku] | Where-Object { & $isFullPlan $_ }).Count -gt 0) { continue }
+        $slice = Get-LoaEffectiveSkuSet -SkuList @($sku) -SuiteIncludes $rows -LicenseOffTokens $own
+        if ($null -ne $slice -and @($script:LoaFullExchangePlanTokens | Where-Object { $slice.Contains($_) }).Count -gt 0) { return $true }
+    }
+    return $false
+}
+
+function Get-LoaMailProtocolMoveGate {
+    <#
+    .SYNOPSIS
+        Whether a move to a smaller plan would take away IMAP (or, on a plan without a mailbox, POP) access the
+        email app usage report shows in use: @{ Blocked; Reading; Protocols; Note; Disclosure }.
+    .DESCRIPTION
+        Audit finding 10, asked by 080 and 081 for the target they selected.
+          - A target that itself carries Exchange Online Plan 1 or 2 loses nothing: not blocked, no disclosure.
+          - Blocked only on a 'Used' reading with no full Exchange plan left on the account
+            (Test-LoaFullExchangeRemains). IMAP is asked for every target; POP only for a target that gives no
+            mailbox at all (a kiosk mailbox keeps POP).
+          - IMAP 'Unread', 'Opaque' or 'NoColumn' with no full Exchange plan left: not blocked, and Disclosure
+            holds the one sentence the card adds. 'NoRow' and 'NotUsed' change nothing.
+        Note and Disclosure start with a space and end with a full stop.
+    #>
+    param(
+        [Parameter(Mandatory)] [AllowNull()] $Ctx,
+        [AllowNull()] $Tenant,
+        [AllowNull()] $PriorResults,
+        [AllowEmptyCollection()][string[]]$RemovedSkus = @(),
+        [AllowEmptyCollection()][string[]]$TargetSkus = @()
+    )
+    $gate = @{ Blocked = $false; Reading = 'NotUsed'; Protocols = [string[]]@(); Note = ''; Disclosure = '' }
+    $skuData = if ($Tenant -is [System.Collections.IDictionary] -and $Tenant.Contains('SkuData')) { $Tenant['SkuData'] } else { $null }
+    $targets = @($TargetSkus | Where-Object { -not [string]::IsNullOrWhiteSpace([string]$_) })
+    if (@($targets | Where-Object { Test-LoaSkuCarriesFullExchange -Sku $_ -SkuData $skuData }).Count -gt 0) { return $gate }
+    $gate.Reading = Get-LoaMailProtocolReading -Ctx $Ctx -Tenant $Tenant -Protocol IMAP4
+    $used = [System.Collections.Generic.List[string]]::new()
+    if ($gate.Reading -eq 'Used') { $used.Add('IMAP') }
+    $targetHasMailbox = @($targets | Where-Object { (Get-SkuMailboxGrant -Sku $_ -SkuData $skuData) -eq 'Yes' }).Count -gt 0
+    if (-not $targetHasMailbox -and (Get-LoaMailProtocolReading -Ctx $Ctx -Tenant $Tenant -Protocol POP3) -eq 'Used') { $used.Add('POP') }
+    $unread = $gate.Reading -in @('Unread', 'Opaque', 'NoColumn')
+    if ($used.Count -eq 0 -and -not $unread) { return $gate }
+    if (Test-LoaFullExchangeRemains -Ctx $Ctx -Tenant $Tenant -PriorResults $PriorResults -RemovedSkus $RemovedSkus) { return $gate }
+    if ($used.Count -gt 0) {
+        $gate.Blocked = $true
+        $gate.Protocols = [string[]]$used.ToArray()
+        $gate.Note = " The email app usage report shows $($used -join ' and ') access to this mailbox, which the smaller plan does not include, and no license that would remain on the account keeps an Exchange Online Plan 1 or Plan 2 mailbox."
+        return $gate
+    }
+    $why = switch ($gate.Reading) {
+        'Opaque'   { 'the email app usage report could not be matched to accounts' }
+        'NoColumn' { 'the email app usage report has no IMAP column' }
+        default    { 'the email app usage report was not collected' }
+    }
+    $gate.Disclosure = " IMAP use could not be checked this run ($why). The smaller plan does not include IMAP access, so confirm no IMAP client is in use before any change."
+    return $gate
+}
+
 function Get-LoaMailboxNeed {
     <#
     .SYNOPSIS
@@ -12635,7 +12825,7 @@ function Get-LoaMailboxNeed {
     elseif ($bytes -gt $script:LoaIdleMailboxMaxBytes) { $reasons.Add('StoredMail') }
     # The report leaves an unused protocol blank. An account absent from a downloaded report does not hold on it.
     if ('EmailAppUsageData' -notin @($Tenant.AvailableData)) { $reasons.Add('ProtocolsUnread') }
-    elseif ($Ctx.EmailApp -and @('POP3 App', 'IMAP4 App', 'SMTP App' | Where-Object { "$($Ctx.EmailApp.$_)".Trim() -notin '', 'False', '0', 'No' }).Count -gt 0) {
+    elseif ($Ctx.EmailApp -and @('POP3 App', 'IMAP4 App', 'SMTP App' | Where-Object { Test-LoaMailProtocolValueUsed $Ctx.EmailApp.$_ }).Count -gt 0) {
         $reasons.Add('BasicProtocols')
     }
     if (Test-LoaServiceAccount -Ctx $Ctx -IgnoreAdminNames) { $reasons.Add('ServiceAccount') }
@@ -14460,6 +14650,8 @@ Export-ModuleMember -Function @(
     'Get-LoaWorkloadOneDriveEvidence',
     'Get-LoaExchangeMailboxRight',
     'Get-LoaMailboxNeed', 'Test-LoaPlanHoldsMailbox',
+    'Test-LoaMailProtocolValueUsed', 'Get-LoaMailProtocolReading', 'Test-LoaSkuCarriesFullExchange',
+    'Test-LoaFullExchangeRemains', 'Get-LoaMailProtocolMoveGate',
     'Clear-LoaWorkloadDataDiagnostic',
     'Add-LoaWorkloadDataDiagnostic',
     'Get-LoaWorkloadDataDiagnostic',
