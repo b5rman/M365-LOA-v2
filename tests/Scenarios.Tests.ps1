@@ -60386,9 +60386,21 @@ Describe 'PR-B -- coherence-logic fixes (B5 / B1 / A2 / A3)' {
                 $r[0].Text | Should -Not -Match 'Possible automation account'
             }
 
-            It 'CONTROL: the same service-account UPN at 90 days DOES take it, at full cost' {
+            It 'the same service-account UPN with the same activity at 90 days is reviewed too, and no package acts on it' {
                 $ctx = New-PrbLiveBandCtx -Days 90
                 $ctx.UPN = 'svc_backup@contoso.com'
+                $r = @(Invoke-Scenarios -Scenarios @($script:prb030) -Context $ctx -TenantContext (New-TestTenantContext))
+                $r.Count | Should -Be 1
+                $r[0].Tag | Should -Be 'NEVER_SIGNED_IN'
+                $r[0].Savings | Should -Be 0
+                $r[0].Tier | Should -Be 2
+                $r[0].Metadata['RemediationIneligible'] | Should -BeTrue
+            }
+
+            It 'CONTROL: the same service-account UPN at 90 days WITHOUT activity does take it, at full cost' {
+                $ctx = New-PrbLiveBandCtx -Days 90
+                $ctx.UPN = 'svc_backup@contoso.com'
+                $ctx.EmailSend = 0; $ctx.EmailReceive = 0; $ctx.EmailRead = 0; $ctx.EmailTotal = 0; $ctx.HasAnyActivity = $false
                 $r = @(Invoke-Scenarios -Scenarios @($script:prb030) -Context $ctx -TenantContext (New-TestTenantContext))
                 $r[0].Text | Should -Match 'Possible automation account'
                 $r[0].Savings | Should -BeGreaterThan 0

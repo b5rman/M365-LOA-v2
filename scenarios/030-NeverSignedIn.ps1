@@ -184,7 +184,7 @@
         # holds. ONLY a positive count is a signal: a measured zero, a blank or invalid cell and a missing column leave the account as it
         # was. Where the calendar is the one signal that opens the activity branch below, its card is an advisory a remediation package may
         # not act on (Metadata.RemediationIneligible, the 01 routing contract); beside any other signal the card keeps its routing,
-        # except where the calendar withholds the service-name arm below.
+        # except where measured activity withholds the service-name arm below.
         $calendar030 = Get-LoaCalendarUseReading -Ctx $ctx
         $calendarOnly030 = $calendar030.Used -and -not $hasWorkloadSignal030
         $hasWorkloadSignal030 = $hasWorkloadSignal030 -or $calendar030.Used
@@ -594,14 +594,15 @@
         # fax@, printer@, scanner@), which is exactly how a conference-room or reception
         # phone account is named. Such an account placing real calls was being booked at
         # full AnnualCost, Tier 1, on the strength of its UPN spelling.
-        # Finding 28: a name does not explain calendar use away either, as on the verdict arm
-        # above and on 040's pattern arm. Sent or received mail alone does not withhold this arm.
+        # A name does not explain measured activity away: this arm books only an account that shows
+        # none, like 040's pattern arm. $hasWorkloadSignal030 holds positives alone (mail, calendar,
+        # Teams, files, apps, Power BI), so a blank cell or a missing report withholds nothing.
         $nameArm030 = $isServiceAccountByPattern -and $ctx.NiSignatureVerdict -ne 'UserDevice' -and -not $onboardingBand030 -and -not $hasLivePstn030
-        # Where the calendar is what withholds the arm, no package acts on the review card, and a
-        # profiled automation reading still keeps the conversion exits closed (owner ruling 2026-07-18).
-        $nameArmHeld030 = $nameArm030 -and $calendar030.Used
+        # Where activity withholds the arm, no package acts on the review card, and a profiled
+        # automation reading still keeps the conversion exits closed (owner ruling 2026-07-18).
+        $nameArmHeld030 = $nameArm030 -and $hasWorkloadSignal030
         $heldAutomation030 = $nameArmHeld030 -and $ctx.NiSignatureVerdict -eq 'Automation'
-        if ($nameArm030 -and -not $calendar030.Used) {
+        if ($nameArm030 -and -not $nameArmHeld030) {
             $patternSignal = if ($ctx.AdminRoles -match 'Directory Synchronization Accounts') { "Directory Synchronization Accounts role" } else { "service account UPN pattern" }
             # Hold-safety disclosure (adversarial review item 3, 2026-07-19): mirrors the
             # verdict branch above -- migrated onto the shared Get-HoldDisclosure helper
