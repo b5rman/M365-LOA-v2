@@ -361,7 +361,7 @@ BeforeAll {
             SkuData = $script:cwSku
             AvailableData = @('SignInData', 'ActivityData', 'ActivationsData', 'CopilotData', 'M365AppUsageData', 'EmailAppUsageData', 'TeamsDeviceData')
             ReportPeriod = 'D90'; InactiveSignInDays = 30; MdoCoverageChecked = (-not $MdoUnchecked); BusinessFamilyProvisioned = 0
-            UserDisabledPlansMap = @{ $script:cwUpn = @() }; Lookups = @{ Activations = @{} }
+            UserDisabledPlansMap = @{ $script:cwUpn = @() }; UserLicenseOffTokensMap = @{}; Lookups = @{ Activations = @{} }
             # A completed DLP read with no policy: unread, a suite or Plan 2 downgrade is held (Get-LoaExchangeDlpGate).
             ComplianceData = @{ Loaded = $true; DlpPoliciesLoaded = $true; DlpReadState = 'Complete'; DlpPolicies = @(); DlpPolicyCount = 0; DlpUserScope = @{}; DlpSenderGroups = @{}; SensitivityLabelsLoaded = $false; RetentionPoliciesLoaded = $false }
             ExoConnected = (-not $ExoUnverified)
@@ -887,7 +887,8 @@ BeforeAll {
     #    so -none-agent renders what -none-obs renders (the same seat on the same tenant with a quiet entry); -none-copilot / -none-copilot-unc are the same pair on a Copilot interaction, the path -none-agent covered before.
     function script:New-CwF3Seat {
         param([int]$Sharepoint = 0, [int]$Chat = 0, [switch]$Hold, [switch]$NoActivity)
-        $c = New-CwF1Seat @('SPE_F1')
+        # A Windows VDA license (no list price) keeps the Azure Virtual Desktop rights, so card 265's other guards stay the subject here (finding 17).
+        $c = New-CwF1Seat @('SPE_F1', 'E3_VDA_only')
         if ($Sharepoint -gt 0) { $c.SPTotal = $Sharepoint }
         if ($Chat -gt 0) { $c.TeamsChatMsg = $Chat }
         if ($Hold) { $c.IsLitigationHold = $true }
@@ -2515,12 +2516,15 @@ Describe 'The wording batch through the real dashboard chain (node, the emitted 
         It '<Case>: the note stays ONE sentence and a callout (narrowed on a measured zero, never dropped), and the absence is not inside it' -Skip:(-not $script:cwHasNode) -ForEach $cwF3NoteCases {
             $lead = 'Note: F1''s Office web and mobile apps are view-only (not full edit like F3), and Power Apps/Power Automate for Microsoft 365, Forms, and To Do are not included in F1, confirm the user does not rely on'
             $confirm = if ($State -eq 'meas') { 'editing in the Office web and mobile apps, on Forms or To Do, or on flow runs or model-driven apps, before downgrading.' } else { 'these before downgrading.' }
-            $callouts = @(Get-CwCallouts $script:cwCards[$Case])
-            $callouts.Count | Should -Be 1 -Because "$Case : the F1 caution is the card's one callout"
+            # The seat holds a Windows VDA license, and the card names it in a callout of its own (finding 17).
+            $all = @(Get-CwCallouts $script:cwCards[$Case])
+            @($all | Where-Object { $_ -like 'NOTE: keep *Azure Virtual Desktop access rights*' }).Count | Should -Be 1
+            $callouts = @($all | Where-Object { $_ -notlike 'NOTE: keep *' })
+            $callouts.Count | Should -Be 1 -Because "$Case : the F1 caution is the card's one other callout"
             $callouts[0] | Should -BeExactly "$lead $confirm"
             $callouts[0] | Should -Not -BeLike '*audit log*' -Because "$Case : the absence is a bullet of its own, not part of the callout"
             @($callouts[0] -split '(?<=[.!?])\s+(?=[A-Z0-9])').Count | Should -Be 1 -Because "$Case : the callout is one sentence for the splitter"
-            $twinCallouts = @(Get-CwCallouts $script:cwCards[$Twin])
+            $twinCallouts = @(Get-CwCallouts $script:cwCards[$Twin] | Where-Object { $_ -notlike 'NOTE: keep *' })
             $twinCallouts.Count | Should -Be 1
             $twinCallouts[0] | Should -BeExactly "$lead these before downgrading." -Because "$Twin : non-vacuity, today's callout"
         }

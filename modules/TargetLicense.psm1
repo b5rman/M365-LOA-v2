@@ -719,6 +719,28 @@ function Get-TargetLicenseBlockers {
         [void]$notes.Add('a Windows 365 Cloud PC license is held, which requires Intune, Entra ID P1 and Windows Enterprise -- the lowest rungs carry none of them')
     }
 
+    # -- Audit finding 17: Microsoft 365 F3 gives access rights to Windows Enterprise on Azure Virtual Desktop, F1 does not, and the audit has
+    # no record of that use. Where card 265 booked the move it has answered the question. Otherwise F1 is withheld unless another held license
+    # keeps the rights, and also where the card asks the question itself or any other card books: the row does not say which license that card
+    # takes. The row names the switched-off plans without their license, so a Windows plan switched off anywhere counts against every license.
+    # An export without that column verifies nothing; an empty cell is a measured "nothing off" (the inventory builds it with the license list).
+    $breakdown = Get-TlCell $UserRow 'Savings Breakdown'
+    if ($CandidateTier -eq 'F1' -and $breakdown -notmatch '(^|;)\s*F3_TO_F1=' -and (Resolve-SkuCanonicalBase -Sku $CurrentBaseSku -SkuData $SkuData) -eq 'SPE_F1') {
+        $avdTenant = @{ SkuData = $SkuData }
+        if ($UserRow.PSObject.Properties['Disabled Plans']) {
+            $offPlans = @("$($UserRow.'Disabled Plans')" -split '\s*;\s*' | Where-Object { $_ })
+            $offByLicense = @{}; foreach ($license in $held) { $offByLicense[$license] = $offPlans }
+            $avdTenant.UserLicenseOffTokensMap = @{ row = $offByLicense }
+        }
+        $avdKeeper = Get-LoaAvdSurvivor -Ctx @{ UPN = 'row'; SkuList = [string[]]$held } -Tenant $avdTenant -PriorResults @{} -RemovedSku $CurrentBaseSku
+        if (-not $avdKeeper -or -not [string]::IsNullOrWhiteSpace($breakdown) -or
+            (Get-TlCell $UserRow 'Assessment') -match 'The audit cannot see Azure Virtual Desktop use') {
+            $blocked = $true
+            [void]$codes.Add('AVD_RIGHTS')
+            [void]$notes.Add('Microsoft 365 F1 does not include the Azure Virtual Desktop access rights of Microsoft 365 F3, and this view cannot confirm that another license keeps them -- target base kept as current')
+        }
+    }
+
     # -- A6 (evidence half ONLY; the "floor at E1" rule is rejected -- F1 and F3 both include the
     # Teams desktop client). 'Uses Desktop Apps' covers the five OFFICE apps only, so a frontline
     # target must never be described as web-only/mobile-only while the Teams device report shows a

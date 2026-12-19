@@ -36,8 +36,10 @@
 #
 # The grid started as the PR #255 review sweep (laneE-adv7, 16,168 seats), ported verbatim except
 # for two shape names (gNoMbxOd5g / gNoMbxCaOd5g, which the prototype called *BigOd* while
-# setting 5 GB), and has been extended since. CURRENT TOTAL: 636,160 seats
-# (568 shapes x 280 stacks x 2 families x 2 PstnData states) -- audit finding 07, partial admin-role coverage (three traits with the role-evidence stamps and four shapes: a confirmed admin whose role-based policy scope is open, an account of unresolved membership, active and dormant, and one beside an open low-privilege role; no stack; 631,680 seats before it) -- audit finding 10, IMAP access on Frontline moves (one trait that dates IMAP use beside Outlook on the
+# setting 5 GB), and has been extended since. CURRENT TOTAL: 645,248 seats
+# (568 shapes x 284 stacks x 2 families x 2 PstnData states) -- audit finding 07, partial admin-role coverage (three traits with the role-evidence stamps and four shapes: a confirmed admin whose role-based policy scope is open, an account of unresolved membership, active and dormant, and one beside an open low-privilege role; no stack; 640,704 seats before it) -- audit finding 17, Azure Virtual Desktop rights before F3 to F1 (four stacks: Microsoft 365 F3 and its no-Teams
+# edition beside a Windows license that keeps them, Microsoft 365 F3 beside the Windows license card 215 can take, and Microsoft 365 F3 beside a Microsoft 365 E3 that card 255 may take; no shape; 631,680 seats before it)
+# -- audit finding 10, IMAP access on Frontline moves (one trait that dates IMAP use beside Outlook on the
 # web, two shapes -- that use on the web-only measured mailbox, and the same with a standalone Exchange Online Plan 2 switched off -- and three stacks: Office 365 E1 and Microsoft 365 E3
 # beside a standalone Plan 1 that the duplicate card takes, and Office 365 E1 beside a Plan 2 that stays; 622,696 seats before it) -- audit finding 34, the Power BI remedy (two traits, a view-only log in a Premium Per User workspace
 # and its ordinary shared-capacity control, and four shapes: each on the active member, and again with the Microsoft 365 E5 Power BI Pro plan off; no stack; 618,264 seats before it) -- audit finding 28, the conversion advice (three traits with the 150-received report row and six shapes: the never signed in and the dormant
@@ -2237,6 +2239,11 @@
         @('ENTERPRISEPACK', 'EMS', 'WIN10_PRO_ENT_SUB', 'EXCHANGEARCHIVE_ADDON'),
         @('DESKLESSPACK'),
         @('SPE_F1'),
+        # Audit finding 17: the Windows license keeps the Azure Virtual Desktop rights of F3; the E3 does so only where no earlier card takes it.
+        @('SPE_F1', 'WIN10_VDA_E3'),
+        @('Microsoft_365_F3_EEA_(no_Teams)', 'WIN10_VDA_E3'),
+        @('SPE_F1', 'WIN10_PRO_ENT_SUB'),
+        @('SPE_F1', 'SPE_E3'),
         @('Microsoft_365_E3_EEA_(no_Teams)', 'WIN10_PRO_ENT_SUB'),
         @('Office_365_E3_(no_Teams)', 'WIN10_PRO_ENT_SUB'),
         @('Microsoft_365_E5_EEA_(no_Teams)', 'WIN10_VDA_E5'),

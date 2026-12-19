@@ -250,7 +250,7 @@ BeforeAll {
             'cloudPcE3' { @{ Skus = @('SPE_E5', 'CPC_E_2C_8GB_128GB');      Set = @{ HasCpcEnterprise = $true } } }
             '081'       { @{ Skus = @('STANDARDPACK');                      Set = @{} } }
             '081f1'     { @{ Skus = @('STANDARDPACK');                      Set = $noMail } }
-            '265'       { @{ Skus = @('SPE_F1', 'EXCHANGESTANDARD');        Set = $noMail } }
+            '265'       { @{ Skus = @('SPE_F1', 'EXCHANGESTANDARD', 'E3_VDA_only'); Set = $noMail } }
             '275'       { @{ Skus = @('EXCHANGESTANDARD', 'O365_BUSINESS'); Set = $noMail } }
             '275alone'  { @{ Skus = @('EXCHANGESTANDARD');                  Set = $noMail } }
             '260'       { @{ Skus = @('SPB');                               Set = @{ MailboxSizeMB = 3000 }; Business = $true } }
