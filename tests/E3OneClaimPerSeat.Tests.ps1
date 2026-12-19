@@ -7,8 +7,8 @@ using module ..\modules\Classes.psm1
 # 255-E3ToE1Downgrade (the 45 to 50 GB band) already stood down beside the booked consolidation.
 #
 # THE RULE. The booked consolidation keeps the license, also where the downgrade would save more. 190's arm stands down only where ONE earlier SUITE_INVERSION card both
-# books money and names this ENTERPRISEPACK. 271-NeverActivated, which named Office 365 E1 where no downgrade card had booked, counts the booked consolidation as the
-# target already assessed.
+# books money and names this ENTERPRISEPACK. 271-NeverActivated, which would name Office 365 E1 once no downgrade card books, has its own closing beside a booked
+# consolidation of a license it matched: no smaller plan, no removal note, no remediation package.
 #
 # CONTROLS vs REGRESSIONS. A test marked (control) passes on master e97a935, before this change; every other test fails there. Every seat goes through the real
 # Build-UserContext on synthetic contoso data; the chain tests run the whole scenario set in its real order and the real Build-UserRow.
@@ -330,16 +330,34 @@ Describe '271 -- beside a booked consolidation of the license it matched, the ne
     }
     It 'a Business Basic already held: no removal of the same license is put beside the consolidation' {
         $seat = (Get-OcRun -Key 'naBasic' -Spec @{ Skus = @('ENTERPRISEPACK', 'POWER_BI_PRO', 'THREAT_INTELLIGENCE', 'MCOMEETADV', 'O365_BUSINESS_ESSENTIALS'); TeamsDesktop = $true }).Seat
-        # Control, no earlier card: the candidate list ends with the removal of the desktop-bearing seat.
-        (Get-OcNa -Seat $seat -Prior @()).Text | Should -Match 'removing this desktop-bearing seat'
-        $beside = Get-OcNa -Seat $seat -Prior @(New-OcPrior -Tag 'SUITE_INVERSION' -Savings 33.6 -Flagged @('POWER_BI_PRO', 'THREAT_INTELLIGENCE', 'MCOMEETADV', 'ENTERPRISEPACK'))
+        # An assignment old enough to measure, or the removal figure is withheld on every path and the check below proves nothing.
+        $seat.Ctx.LastLicenseChange = $script:ocNow.AddDays(-200).ToString('yyyy-MM-ddTHH:mm:ssZ')
+        # Control, no earlier card: the candidate list ends with the removal of the desktop-bearing seat and its figure.
+        $alone = Get-OcNa -Seat $seat -Prior @()
+        $alone.Text | Should -Match 'removing this desktop-bearing seat'
+        $alone.Text | Should -Match 'would free'
+        $claim = New-OcPrior -Tag 'SUITE_INVERSION' -Savings 33.6 -Flagged @('POWER_BI_PRO', 'THREAT_INTELLIGENCE', 'MCOMEETADV', 'ENTERPRISEPACK')
+        $beside = Get-OcNa -Seat $seat -Prior @($claim)
         $beside.Text | Should -BeLike "*$script:ocNaOwn*"
         $beside.Text | Should -Not -Match 'removing this desktop-bearing seat|would free|Right-size candidates'
+        # Another card's booked smaller plan beside the claim does not bring the removal note back.
+        $both = Get-OcNa -Seat $seat -Prior @($claim, (New-OcPrior -Tag 'EXO_ONLY_DOWNGRADE' -Savings 100 -Flagged @('O365_BUSINESS_ESSENTIALS')))
+        $both.Text | Should -BeLike "*$script:ocNaOwn*"
+        $both.Text | Should -Not -Match 'removing this desktop-bearing seat|would free|supports that assessment'
+        $both.Metadata['RemediationIneligible'] | Should -BeTrue
     }
-    It 'another card that booked a smaller plan keeps its own closing, and the card stays eligible' {
+    It 'another card that booked a smaller plan, no consolidation: the prior-target closing and an eligible card (control)' {
         $seat = (Get-OcRun -Key 'na' -Spec $script:ocNaSpec).Seat
-        $na = Get-OcNa -Seat $seat -Prior @((New-OcPrior -Tag 'SUITE_INVERSION' -Savings 33.6 -Flagged @('ENTERPRISEPACK')), (New-OcPrior -Tag 'EXO_ONLY_DOWNGRADE' -Savings 100 -Flagged @('ENTERPRISEPACK')))
+        $na = Get-OcNa -Seat $seat -Prior @(New-OcPrior -Tag 'EXO_ONLY_DOWNGRADE' -Savings 100 -Flagged @('ENTERPRISEPACK'))
         $na.Text | Should -BeLike "*A specific right-size target for this user is assessed separately on this user's card*"
         $na.Metadata.ContainsKey('RemediationIneligible') | Should -BeFalse
+    }
+    It 'the telephone question answers first: Teams Phone held, the consolidation closing is not used (control)' {
+        $run = Get-OcRun -Key 'collisionDesk' -Spec @{ Skus = $script:ocStack; TeamsDesktop = $true }
+        $na = @(Get-OcCards $run 'NEVER_ACTIVATED')
+        $na.Count | Should -Be 1
+        $na[0].Text | Should -Match 'is named while the telephone service is open'
+        $na[0].Text | Should -Not -BeLike "*$script:ocNaOwn*"
+        $na[0].Metadata['RemediationIneligible'] | Should -BeTrue
     }
 }
