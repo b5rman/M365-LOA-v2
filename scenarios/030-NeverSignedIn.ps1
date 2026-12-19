@@ -183,7 +183,8 @@
         # Audit finding 28: a meeting created or interacted with in the email report is use of the mailbox that none of the counters above
         # holds. ONLY a positive count is a signal: a measured zero, a blank or invalid cell and a missing column leave the account as it
         # was. Where the calendar is the one signal that opens the activity branch below, its card is an advisory a remediation package may
-        # not act on (Metadata.RemediationIneligible, the 01 routing contract); beside any other signal the card keeps its routing.
+        # not act on (Metadata.RemediationIneligible, the 01 routing contract); beside any other signal the card keeps its routing,
+        # except where the calendar withholds the service-name arm below.
         $calendar030 = Get-LoaCalendarUseReading -Ctx $ctx
         $calendarOnly030 = $calendar030.Used -and -not $hasWorkloadSignal030
         $hasWorkloadSignal030 = $hasWorkloadSignal030 -or $calendar030.Used
@@ -593,7 +594,14 @@
         # fax@, printer@, scanner@), which is exactly how a conference-room or reception
         # phone account is named. Such an account placing real calls was being booked at
         # full AnnualCost, Tier 1, on the strength of its UPN spelling.
-        if ($isServiceAccountByPattern -and $ctx.NiSignatureVerdict -ne 'UserDevice' -and -not $onboardingBand030 -and -not $hasLivePstn030) {
+        # Finding 28: a name does not explain calendar use away either, as on the verdict arm
+        # above and on 040's pattern arm. Sent or received mail alone does not withhold this arm.
+        $nameArm030 = $isServiceAccountByPattern -and $ctx.NiSignatureVerdict -ne 'UserDevice' -and -not $onboardingBand030 -and -not $hasLivePstn030
+        # Where the calendar is what withholds the arm, no package acts on the review card, and a
+        # profiled automation reading still keeps the conversion exits closed (owner ruling 2026-07-18).
+        $nameArmHeld030 = $nameArm030 -and $calendar030.Used
+        $heldAutomation030 = $nameArmHeld030 -and $ctx.NiSignatureVerdict -eq 'Automation'
+        if ($nameArm030 -and -not $calendar030.Used) {
             $patternSignal = if ($ctx.AdminRoles -match 'Directory Synchronization Accounts') { "Directory Synchronization Accounts role" } else { "service account UPN pattern" }
             # Hold-safety disclosure (adversarial review item 3, 2026-07-19): mirrors the
             # verdict branch above -- migrated onto the shared Get-HoldDisclosure helper
@@ -749,7 +757,7 @@
             # suppressed them today; the generic activity rec at the foot of this branch still
             # names the conversion option in prose whenever the shape is clean.
             if ($isReceiveOnlyShape -and [int]$ctx.EmailReceive -gt 100 -and [decimal]$ctx.MailboxSizeMB -gt 100 -and
-                ($rcvArchiveBlocked -or $rcvOversize) -and -not $onboardingBand030) {
+                ($rcvArchiveBlocked -or $rcvOversize) -and -not $onboardingBand030 -and -not $heldAutomation030) {
                 # Blocked variant (twin of 040's): the conversion opportunity exists but the
                 # free path does not -- name the blocker, keep money in prose (RC1).
                 # cubic P2 x2 (2026-07-16, twins of 040's fix): the retained license is
@@ -860,7 +868,7 @@
             }
 
             # A2 (PR-B): the money-bearing twin of the blocked exit above -- see its comment.
-            if ($isReceiveOnlyShape -and [int]$ctx.EmailReceive -gt 100 -and [decimal]$ctx.MailboxSizeMB -gt 100 -and -not $onboardingBand030) {
+            if ($isReceiveOnlyShape -and [int]$ctx.EmailReceive -gt 100 -and [decimal]$ctx.MailboxSizeMB -gt 100 -and -not $onboardingBand030 -and -not $heldAutomation030) {
                 # Full conversion thresholds met (mirrors 040-Dormant's SHARED_MBX_CANDIDATE
                 # gates: meaningful inbound flow + retained content) -- emit the specific
                 # conversion rec INSTEAD of the generic activity rec, exactly as 040's
@@ -950,7 +958,7 @@
             # conversion option in prose -- figures stay OUT of the savings column
             # (RC1 house pattern: an unconfirmed premise is prose money, not booked money).
             $sharedMbxNote = ""
-            if ($isReceiveOnlyShape -and -not $rcvArchiveBlocked -and -not $rcvOversize -and $ctx.AnnualCost -gt 0) {
+            if ($isReceiveOnlyShape -and -not $rcvArchiveBlocked -and -not $rcvOversize -and $ctx.AnnualCost -gt 0 -and -not $heldAutomation030) {
                 # BF-110 (cubic r1): "no other workload activity" is the exact claim the
                 # unmeasured Teams-client axis cannot support, so the prose conversion option
                 # carries the caveat too.
@@ -1011,6 +1019,11 @@
             # Get-AutomationOverrideNote (the Teams wording byte for byte) so 040-Dormant's
             # STALE_SIGNIN card carries the same note for the Power BI signal.
             $automationOverrideNote = Get-AutomationOverrideNote -Ctx $ctx -Tenant $tenant -HasHumanTeamsSignal $hasHumanTeamsSignal -HasHumanPbiSignal $hasHumanPbiSignal
+            # A held automation reading gets no conversion offer above. The card quotes the reading as the sign-in log gave it and claims
+            # nothing about a conversion. Not beside Teams client use, which the reading cannot explain.
+            if ($heldAutomation030 -and -not $hasTeamsClientUse030 -and $automationOverrideNote -eq '') {
+                $automationOverrideNote = $ctx.NiEvidence
+            }
             $rec = [Recommendation]::new()
             # RC7 ordinal 17: signInActivity does NOT age out on any retention clock (per
             # Microsoft Learn, and per this same file's own corrected comment on the flat
@@ -1064,7 +1077,7 @@
             # falsely booked).
             # Tier 2 lets the scenario's own Savings=0 actually reach the CSV.
             $rec.Tier       = 2
-            if ($calendarOnly030) { $rec.Metadata['RemediationIneligible'] = $true }
+            if ($calendarOnly030 -or $nameArmHeld030) { $rec.Metadata['RemediationIneligible'] = $true }
             $results.Add($rec)
         } else {
             $rpd = if ($tenant -and $tenant.ContainsKey('ReportPeriod')) { $tenant.ReportPeriod -replace '\D','' } else { '90' }
