@@ -114,7 +114,7 @@ BeforeAll {
     $script:tsRecs = @{}
     $script:tsRows = [System.Collections.Generic.List[object]]::new()
     foreach ($upn in $script:tsAccounts.Keys) {
-        $ctx = Build-UserContext -UPN $upn -Lookups $lookups -SkuInventoryData $inv -EntraData @{ AdminRoles = @{}; PimEligibleRoles = $null; PimActiveRoles = $null; CaDataLoaded = $true } `
+        $ctx = Build-UserContext -UPN $upn -Lookups $lookups -SkuInventoryData $inv -EntraData @{ AdminRoles = @{}; AdminRolesLoaded = $true; AdminRolesComplete = $true; PimEligibleRoles = $null; PimActiveRoles = $null; CaDataLoaded = $true } `
             -ExoData @{ MdoCoverageByUpn = @{}; MdoPolicyDomains = @{}; MdoAllTenantSources = @{} } -SkuData $script:tsSkuData -Thresholds $thresholds
         $recs = @(Invoke-Scenarios -Scenarios $script:tsScenarios -Context $ctx -TenantContext $tenant)
         $row = Build-UserRow -Context $ctx -Recommendations $recs -PrimaryCategory (Get-PrimaryCategory -Results $recs) -SkuInventoryData $inv

@@ -9,6 +9,9 @@
         if (-not $ctx.IsAccountEnabled) { return $null }
         if ($ctx.IsSharedMailbox -or $ctx.IsRoomOrEquipment) { return $null }
         if ($ctx.IsAdmin -and -not $ctx.IsLowPrivAdmin) { return $null }
+        # Audit finding 07: a high-privilege role whose holders are not all known could apply to this account (a low-privilege admin included), so
+        # nothing shows the account may take this change. An unread low-privilege role alone does not stop it.
+        if (Test-LoaAdminStatusUnresolved -Ctx $ctx -HighPrivilegeOnly) { return $null }
 
         # Only E3 suites (not E5)
         # BF-024: the 3-literal list missed every modern spelling -- no-Teams M365/O365 E3,
@@ -636,6 +639,10 @@
         # disclosure below read the same two scope facts. Pure ctx reads, unchanged in value.
         $inCaScope  = [bool]($ctx.CaPolicies -and $ctx.CaPolicies -ne '')
         $inMdoScope = [bool]$ctx.MdoCoverageNonBuiltIn
+        # Audit finding 07: a Conditional Access policy names a role whose holders are not all known, and this account is confirmed for no policy. Whether
+        # it needs the Entra ID P1 this change takes away is unknown, so the change is not proposed. A confirmed scope is netted as before, and a P1 that
+        # another license keeps makes the question moot.
+        if ((Test-LoaCaScopeUnresolved -Ctx $ctx) -and -not $inCaScope -and $srcBundlesEntraP1 -and -not $survivesCa255) { return $null }
         # When a co-held licence is what released a netting, SAY SO (260's BF-162 rule): the card
         # states the dependency and then quotes the full delta, which reads as a contradiction to
         # anyone who knows Office 365 E1 carries neither capability. Gated on the survivor being
@@ -708,14 +715,15 @@
             # ctx.CaPolicies for EVERY user, indistinguishable from genuinely-unscoped
             # (200-EntraP2Downgrade hedges on the same flag, same reason).
             $caLoaded255 = if ($tenant -and $tenant.ContainsKey('CaDataLoaded')) { [bool]$tenant.CaDataLoaded } else { $true }
+            # Audit finding 07: a scope that is unknown for this account is not "no policy scope", and has its own sentence.
+            $caUnknownNote = Get-LoaCaUncheckedSentence -Ctx $ctx -CaLoaded $caLoaded255
             $negParts = [System.Collections.Generic.List[string]]::new()
             # Keyed on the SCOPE flags, never the netting flags -- "was this account in policy
             # scope" is a statement about the tenant's policies, not about what the suite
             # bundles. Byte-identical for every priced spelling today (all bundle both), and
             # correct rather than contradictory for one that does not.
-            if (-not $inCaScope -and $caLoaded255) { [void]$negParts.Add('no Conditional Access policy scope') }
+            if (-not $inCaScope -and -not $caUnknownNote) { [void]$negParts.Add('no Conditional Access policy scope') }
             if (-not $inMdoScope) { [void]$negParts.Add('no Defender for Office 365 policy scope') }
-            $caUnknownNote = if (-not $caLoaded255) { " Conditional Access policies could not be collected this run, so CA dependency could not be checked." } else { "" }
             $negVerb = if ($negParts.Count -gt 1) { 'were' } else { 'was' }
             # Capitalise the leading word. Both dashboards split assessment prose into bullets
             # on (?<=[.!?])\s+(?=[A-Z0-9]) -- a sentence beginning lowercase ("no Conditional

@@ -1202,14 +1202,11 @@ BeforeAll {
         return $t
     }
     New-CwCase 'la-200-normal' '200-EntraP2Downgrade.ps1' (New-CwCtx @('AAD_PREMIUM_P2')) (New-La200Tenant)
+    # Audit finding 07 (2026-12-18): a failed admin-role read withholds the card, so the four combinations with it render nothing and are not cases.
     foreach ($laFetch in @(
             @{ K = 'P';   Pim = $false; Admin = $true;  Ca = $true }
-            @{ K = 'A';   Pim = $true;  Admin = $false; Ca = $true }
             @{ K = 'C';   Pim = $true;  Admin = $true;  Ca = $false }
-            @{ K = 'PA';  Pim = $false; Admin = $false; Ca = $true }
-            @{ K = 'PC';  Pim = $false; Admin = $true;  Ca = $false }
-            @{ K = 'AC';  Pim = $true;  Admin = $false; Ca = $false }
-            @{ K = 'PAC'; Pim = $false; Admin = $false; Ca = $false })) {
+            @{ K = 'PC';  Pim = $false; Admin = $true;  Ca = $false })) {
         New-CwCase "la-200-ff-$($laFetch.K)" '200-EntraP2Downgrade.ps1' (New-CwCtx @('AAD_PREMIUM_P2')) (New-La200Tenant -Pim $laFetch.Pim -Admin $laFetch.Admin -Ca $laFetch.Ca)
     }
     # The arm with no Entra ID P1 price: its gate is the loaded price map, so the tenant carries a copy of the catalogue without that one row.
@@ -1245,7 +1242,8 @@ BeforeAll {
     New-CwCase 'lc-200-unknown' '200-EntraP2Downgrade.ps1' (New-CwCtx @('AAD_PREMIUM_P2')) (New-LcTenant (New-LcGovEvidence -Reasons @{ PimGroups = 'GroupDiscovery'; AccessReviews = 'MissingScope' }))
     New-CwCase 'lc-200-unknown-all' '200-EntraP2Downgrade.ps1' (New-CwCtx @('AAD_PREMIUM_P2')) (New-LcTenant (New-LcGovEvidence -Reasons @{ PimGroups = 'MissingScope'; Approvers = 'UnresolvedApprover'; AccessReviews = 'PagingFailure'; AccessPackages = 'Unidentified' }))
     $lcFfTenant = New-LcTenant (New-LcGovEvidence -Reasons @{ AccessPackages = 'PagingFailure' })
-    $lcFfTenant.PimDataLoaded = $false; $lcFfTenant.AdminRolesLoaded = $false; $lcFfTenant.CaDataLoaded = $false
+    # Audit finding 07 (2026-12-18): a failed admin-role read withholds the card, so this case fails the two reads that still demote it.
+    $lcFfTenant.PimDataLoaded = $false; $lcFfTenant.CaDataLoaded = $false
     New-CwCase 'lc-200-unknown-ff' '200-EntraP2Downgrade.ps1' (New-CwCtx @('AAD_PREMIUM_P2')) $lcFfTenant
     # A booked dormancy removal ahead of 200 (the stub is a prior card, not part of the row): the governance risk stays as a caveat.
     $lcRoute = @{ Tag = 'DORMANT'; Category = 'Stub'; Tier = 1; Confidence = 'High'; Priority = 1; DependsOn = @(); Evaluate = { param($ctx, $pr, $tenant) $r = [Recommendation]::new(); $r.Tag = 'DORMANT'; $r.Text = 'prior stub'; $r.Savings = 100; $r.Tier = 1; $r.Confidence = 'High'; return $r } }
@@ -3453,12 +3451,8 @@ $la200Verify = ' could not be verified this run (Graph fetch failed), confirm be
 $la200Rows = @(
     @{ Case = 'la-200-normal'; Confidence = 'Medium'; PronounLed = 0; Bullets = @('Has standalone Entra ID P2 ({E}{P2}/mo) but is not an admin (no directory-role PIM eligibility) and not in scope for Risk-Based CA.', 'A downgrade to Entra ID P1 ({E}{P1}/mo) may be worth considering.') }
     @{ Case = 'la-200-ff-P';   Confidence = 'Review'; PronounLed = 1; Bullets = @($la200Lead, 'This account is not an admin and is not in scope for Risk-Based CA.', ('PIM role eligibility' + $la200Verify), $la200Tail) }
-    @{ Case = 'la-200-ff-A';   Confidence = 'Review'; PronounLed = 1; Bullets = @($la200Lead, 'This account has no directory-role PIM eligibility and is not in scope for Risk-Based CA.', ('Admin role assignments' + $la200Verify), $la200Tail) }
     @{ Case = 'la-200-ff-C';   Confidence = 'Review'; PronounLed = 1; Bullets = @($la200Lead, 'This account has no directory-role PIM eligibility and is not an admin.', ('Risk-Based Conditional Access scope' + $la200Verify), $la200Tail) }
-    @{ Case = 'la-200-ff-PA';  Confidence = 'Review'; PronounLed = 1; Bullets = @($la200Lead, 'This account is not in scope for Risk-Based CA.', ('PIM role eligibility and admin role assignments' + $la200Verify), $la200Tail) }
     @{ Case = 'la-200-ff-PC';  Confidence = 'Review'; PronounLed = 1; Bullets = @($la200Lead, 'This account is not an admin.', ('PIM role eligibility and Risk-Based Conditional Access scope' + $la200Verify), $la200Tail) }
-    @{ Case = 'la-200-ff-AC';  Confidence = 'Review'; PronounLed = 1; Bullets = @($la200Lead, 'This account has no directory-role PIM eligibility.', ('Admin role assignments and Risk-Based Conditional Access scope' + $la200Verify), $la200Tail) }
-    @{ Case = 'la-200-ff-PAC'; Confidence = 'Review'; PronounLed = 0; Bullets = @($la200Lead, ('PIM role eligibility and admin role assignments and Risk-Based Conditional Access scope' + $la200Verify), $la200Tail) }
 )
 
 # 255: the zero-device card against its 3-device twin on three shapes; the bullet counts are the ones master renders (plain 7, scoped 8, Conditional Access unread 9).
@@ -3507,7 +3501,7 @@ Describe 'Lane A (2026-11-02) -- three assessment texts say only what the audit 
     It 'the data of this Describe is all there and its checks can FAIL: a 45-word bullet and a pronoun-led bullet are both refused, and the over-bar exception holds only for the exact text at the exact length' -Skip:(-not $script:cwHasNode) -ForEach @(@{ OverBar = $la225SuiteE5; Rows225 = @($la225Rows).Count; Rows200 = @($la200Rows).Count; Rows255 = @($la255Rows).Count }) {
         # The rows are read at DISCOVERY: a renamed or emptied row list would generate no test at all, silently. 225: the five cards whose text changes; 200: the normal arm and the seven fetch-failed combinations; 255: the three shapes.
         $Rows225 | Should -Be 5
-        $Rows200 | Should -Be 8
+        $Rows200 | Should -Be 4 -Because 'eight before audit finding 07 withheld the four combinations with a failed admin-role read'
         $Rows255 | Should -Be 3
         { Assert-LaWholeBullets 'syn-long-bullet' } | Should -Throw -Because 'a first bullet of 45 words is over the bar'
         { Assert-LaWholeBullets 'syn-pronoun' } | Should -Throw -Because 'a bullet opening on "It" is a sentence cut loose from its subject'

@@ -1507,7 +1507,7 @@ Describe 'Get-EntraData -- returns the Intune app protection evidence beside eve
     BeforeAll {
         # Get-EntraData's other blocks read through Invoke-GraphWithRetry in this module; the evidence collector's list reads go through
         # Read-GraphListComplete in Helpers. Both are answered offline here, and the mocks' fixtures are GLOBAL variables (module scope).
-        $script:mamEntraKeysBefore = @('AdminRoles', 'AdminRolesLoaded', 'CaDataLoaded', 'CaPoliciesIncludeAll', 'CaPoliciesScoped', 'ManagedDeviceCount', 'ManagedDevices', 'ManagedDevicesLoaded', 'PimActiveRoles', 'PimDataLoaded', 'PimEligibleRoles', 'RiskPoliciesIncludeAll', 'RiskPoliciesScoped', 'RoleDefName', 'RoleTemplateMembers')
+        $script:mamEntraKeysBefore = @('AdminRoles', 'AdminRolesComplete', 'AdminRolesLoaded', 'CaDataLoaded', 'CaPoliciesIncludeAll', 'CaPoliciesScoped', 'IncompleteRoleNames', 'IncompleteRoleTemplates', 'ManagedDeviceCount', 'ManagedDevices', 'ManagedDevicesLoaded', 'PimActiveRoles', 'PimDataLoaded', 'PimEligibleRoles', 'RiskPoliciesIncludeAll', 'RiskPoliciesScoped', 'RoleDefName', 'RoleTemplateMembers')
     }
     BeforeEach {
         $global:LoaMamEntraArgs = $null

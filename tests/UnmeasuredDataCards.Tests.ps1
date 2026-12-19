@@ -75,7 +75,7 @@ BeforeAll {
         foreach ($report in 'emailActivity', 'teamsActivity', 'oneDriveActivity', 'sharePointActivity', 'activations', 'copilotUsage', 'emailAppUsage') { $status[$report] = $true }
         $status.m365AppDetail = 'AppUsage' -notin $Failed
         $status.teamsDeviceUsage = 'TeamsDevice' -notin $Failed
-        $entra = @{ AdminRoles = @{}; PimEligibleRoles = $null; PimActiveRoles = $null; CaDataLoaded = ('Ca' -notin $Failed); ManagedDeviceCount = @{}; ManagedDevices = @{} }
+        $entra = @{ AdminRoles = @{}; AdminRolesLoaded = $true; AdminRolesComplete = $true; PimEligibleRoles = $null; PimActiveRoles = $null; CaDataLoaded = ('Ca' -notin $Failed); ManagedDeviceCount = @{}; ManagedDevices = @{} }
         if ($Devices -and 'Devices' -notin $Failed) {
             $entra.ManagedDeviceCount[$upn] = $Devices
             $entra.ManagedDevices[$upn] = @{ OldestSync = $script:udcNow.AddDays(-2); NewestSync = $script:udcNow.AddDays(-2); StaleCount = 0; NeverSyncedCount = 0 }

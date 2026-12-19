@@ -2621,6 +2621,101 @@ function Test-LoaServiceAccount {
     return [bool]($Ctx.UPN -match "($names)" -or $Ctx.AdminRoles -match 'Directory Synchronization Accounts')
 }
 
+# Audit finding 07 -- role evidence that is not complete, carried per account in MissingDataSources (and so in the 'Missing Data Sources' CSV cell):
+#   AdminRoles          an admin role whose holders are not all known could apply to this account (it is not a known holder of that role)
+#   AdminRolesHighPriv  the same for a HIGH-privilege role: also blocks a card that lets a low-privilege admin through
+#   EntraCARoles        a Conditional Access policy names such a role and this account's place in its scope is unknown
+#   EntraRiskCARoles    the same for a risk-based policy
+# Unknown is never "not an admin" and never "no policy applies". It is not "an admin" either: IsAdmin and ADMIN_REVIEW need evidence.
+$script:LoaRoleEvidenceTokens = @{ Admin = 'AdminRoles'; HighPrivAdmin = 'AdminRolesHighPriv'; Ca = 'EntraCARoles'; RiskCa = 'EntraRiskCARoles' }
+
+function Get-LoaRoleEvidenceToken {
+    <#
+    .SYNOPSIS
+        The MissingDataSources token of one kind of incomplete role evidence (audit finding 07): Admin, HighPrivAdmin, Ca or RiskCa.
+    #>
+    param([Parameter(Mandatory)][ValidateSet('Admin', 'HighPrivAdmin', 'Ca', 'RiskCa')][string]$Kind)
+    return [string]$script:LoaRoleEvidenceTokens[$Kind]
+}
+
+function Get-LoaAdminRoleCertainty {
+    <#
+    .SYNOPSIS
+        Whether an admin role whose holders are not all known could apply to one account (audit finding 07). The ONE reading of the
+        collector's role completeness; Build-UserContext stamps its answer and every card reads the stamp.
+    .DESCRIPTION
+        Returns @{ Unresolved; HighPrivUnresolved }. Both $false only when the role list was read (AdminRolesLoaded a real $true) AND either
+        every role's holders are known (AdminRolesComplete a real $true) or the account is a known holder of every incomplete role. An absent
+        or non-Boolean flag is unknown, so it is unresolved: this value BLOCKS a saving, and it fails closed to $true. HighPrivUnresolved is
+        $true when one of the open roles is high-privilege, has no name, or the high-privilege list itself is missing. A complete, empty
+        role group leaves the role complete and opens nothing.
+    .PARAMETER HeldRoles
+        The permanent role names the account is known to hold (the collector's AdminRoles entry).
+    #>
+    [OutputType([hashtable])]
+    param([AllowNull()]$EntraData, [AllowNull()]$HeldRoles, [AllowNull()]$HighPrivRoles)
+    $open = @{ Unresolved = $true; HighPrivUnresolved = $true }
+    if ($EntraData -isnot [System.Collections.IDictionary]) { return $open }
+    if ($EntraData['AdminRolesLoaded'] -isnot [bool] -or -not $EntraData['AdminRolesLoaded']) { return $open }
+    if ($EntraData['AdminRolesComplete'] -is [bool] -and $EntraData['AdminRolesComplete']) { return @{ Unresolved = $false; HighPrivUnresolved = $false } }
+    $incomplete = @($EntraData['IncompleteRoleNames'] | Where-Object { $null -ne $_ })
+    # Not complete and no role named: which roles are open is unknown, so all are.
+    if ($incomplete.Count -eq 0) { return $open }
+    $held = @($HeldRoles | ForEach-Object { [string]$_ })
+    $answer = @{ Unresolved = $false; HighPrivUnresolved = $false }
+    foreach ($roleName in $incomplete) {
+        $name = [string]$roleName
+        if ($name.Trim() -ne '' -and $held -contains $name) { continue }
+        $answer.Unresolved = $true
+        $isHigh = ($name.Trim() -eq '') -or ($name -match '^[0-9a-fA-F-]{36}$') -or ($null -eq $HighPrivRoles) -or (@($HighPrivRoles) -contains $name)
+        if ($isHigh) { $answer.HighPrivUnresolved = $true }
+    }
+    return $answer
+}
+
+function Test-LoaAdminStatusUnresolved {
+    <#
+    .SYNOPSIS
+        True when this run could not show that the account holds no (further) admin role (audit finding 07): a card that needs a confirmed
+        non-admin account stands down. Not the same as IsAdmin: an unresolved account is not treated as an admin anywhere.
+    .PARAMETER HighPrivilegeOnly
+        For a card that lets a low-privilege admin through: true only when an unread HIGH-privilege role could apply.
+    #>
+    param([Parameter(Mandatory)] $Ctx, [switch]$HighPrivilegeOnly)
+    $kind = if ($HighPrivilegeOnly) { 'HighPrivAdmin' } else { 'Admin' }
+    return [bool](@($Ctx.MissingDataSources) -contains $script:LoaRoleEvidenceTokens[$kind])
+}
+
+function Get-LoaCaUncheckedSentence {
+    <#
+    .SYNOPSIS
+        The sentence a card prints when it could not check whether the account depends on Conditional Access, or '' when it could.
+    .DESCRIPTION
+        Two different gaps, two sentences (audit finding 07): the policies were not collected at all, or they were collected and one names an admin role whose
+        holders are not all known while this account is confirmed for no policy. An account confirmed for a policy has an answer, so it gets no sentence.
+        Both start with a space and a capital: the dashboards split a body on a stop followed by a capital.
+    #>
+    [OutputType([string])]
+    param([Parameter(Mandatory)] $Ctx, [bool]$CaLoaded = $true)
+    if (-not $CaLoaded) { return " Conditional Access policies could not be collected this run, so CA dependency could not be checked." }
+    if ((Test-LoaCaScopeUnresolved -Ctx $Ctx) -and [string]::IsNullOrWhiteSpace([string]$Ctx.CaPolicies)) {
+        return " A Conditional Access policy is scoped to an admin role whose membership was not read completely, so the CA dependency of this account could not be checked."
+    }
+    return ''
+}
+function Test-LoaCaScopeUnresolved {
+    <#
+    .SYNOPSIS
+        True when a Conditional Access policy names a role whose holders are not all known and this account's place in its scope is unknown
+        (audit finding 07). An empty CaPolicies / RiskPolicies beside it is NOT "no policy applies".
+    .PARAMETER Risk
+        The risk-based policies (Entra ID P2) instead of the general ones (Entra ID P1).
+    #>
+    param([Parameter(Mandatory)] $Ctx, [switch]$Risk)
+    $kind = if ($Risk) { 'RiskCa' } else { 'Ca' }
+    return [bool](@($Ctx.MissingDataSources) -contains $script:LoaRoleEvidenceTokens[$kind])
+}
+
 # The activity counts the dead-account test reads, per usage report. All must read 0.
 $script:LoaDeadAccountZeroColumns = [ordered]@{
     Email      = 'Send Count', 'Read Count', 'Meeting Created Count', 'Meeting Interacted Count'
@@ -6250,6 +6345,34 @@ function Set-LoaTeamsPhoneHold {
     $Rec.Metadata['TeamsPhoneBlockedSkus'] = [string[]]@($RemovedSkus)
     # The license stays, so cards that keep it may speak: Test-SharedMbxConversionClaimed reads a conversion without this marker as still proposed.
     if ($Rec.Tag -eq 'SHARED_MBX_CANDIDATE') { $Rec.Metadata['ConversionBlocked'] = $true }
+}
+
+function Set-LoaAdminEvidenceHold {
+    <#
+    .SYNOPSIS
+        Holds a booked 040 card, and 030's shared-mailbox conversion, on an account whose admin status this run could not confirm (audit finding 07;
+        owner ruling 2026-12-18). Called by Invoke-Scenarios for every card.
+    .DESCRIPTION
+        Those are the cards of 030 and 040 that read IsAdmin: 040 books an admin's dormancy on another card with other advice, and neither file offers
+        an admin's mailbox for conversion. Withdrawing them would hand the seat to a later removal card, so they stay as a hold: Tier 2, Review, EUR 0,
+        no license claimed, not for remediation. Tier 2 is not a detail: the row builder fills a Tier-1 zero with the whole annual cost. A card that
+        books nothing, a known admin and an account whose role evidence is complete are left exactly as they were.
+    .PARAMETER ScenarioTag
+        The tag of the scenario that produced the card (its definition's Tag), which tells 040's cards from another file's with the same tag.
+    #>
+    param([Parameter(Mandatory)] $Rec, [Parameter(Mandatory)] $Ctx, [string]$ScenarioTag = '')
+    if ($Rec.Savings -le 0 -or $Ctx.IsAdmin -or -not (Test-LoaAdminStatusUnresolved -Ctx $Ctx)) { return }
+    $reads = ($ScenarioTag -eq 'DORMANT') -or ($ScenarioTag -eq 'NEVER_SIGNED_IN' -and $Rec.Tag -eq 'SHARED_MBX_CANDIDATE')
+    if (-not $reads) { return }
+    $Rec.Savings = [decimal]0
+    $Rec.Confidence = 'Review'
+    $Rec.Tier = 2
+    foreach ($key in 'FlaggedSkus', 'SwapTargetSku', 'WholeStackRemovedSkus', 'ExchangeTargetSkus', 'HoldBlocked', 'RightSizeTargetSku', 'ClaimsUnassessedCost') { [void]$Rec.Metadata.Remove($key) }
+    $Rec.Metadata['RemediationIneligible'] = $true
+    $Rec.Metadata['AdminEvidenceHeld'] = $true
+    # The license stays, so cards that keep it may speak: Test-SharedMbxConversionClaimed reads a conversion without this marker as still proposed.
+    if ($Rec.Tag -eq 'SHARED_MBX_CANDIDATE') { $Rec.Metadata['ConversionBlocked'] = $true }
+    $Rec.Text = 'This change is not proposed while the following is open. This run could not confirm whether the account holds an administrator role, because the admin role membership was not read completely. Verify the role assignments of this account first.'
 }
 
 function Get-LoaRemovalGate {
@@ -14580,6 +14703,7 @@ function Resolve-LoaRunCompanion {
 #endregion
 
 Export-ModuleMember -Function @(
+    'Get-LoaRoleEvidenceToken', 'Get-LoaAdminRoleCertainty', 'Test-LoaAdminStatusUnresolved', 'Test-LoaCaScopeUnresolved', 'Get-LoaCaUncheckedSentence', 'Set-LoaAdminEvidenceHold',
     'Get-LoaRunStamp',
     'Resolve-LoaRunCompanion',
     'ConvertTo-CsvLine',

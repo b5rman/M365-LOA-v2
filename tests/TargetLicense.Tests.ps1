@@ -613,6 +613,16 @@ Describe 'Accuracy fold -- Get-TargetLicenseBlockers + measured gates (R1/B1/A1/
             (Get-BlkTier @{ 'Assigned Licenses'='SPE_E5'; 'Mailbox Size (MB)'='9000' } -Cur 'E5' -Base 'SPE_E5').BlockCodes | Should -Not -Contain 'RISK_CA_P2'
         }
 
+        It 'A4 (audit finding 07): a risk-based scope that could not be confirmed discloses the P2 strip, and says the scope is unconfirmed' {
+            $u = Get-BlkTier @{ 'Assigned Licenses'='SPE_E5'; 'Mailbox Size (MB)'='9000'; 'Missing Data Sources'='EntraCARoles; EntraRiskCARoles' } -Cur 'E5' -Base 'SPE_E5'
+            $u.Blocked    | Should -BeFalse
+            $u.Review     | Should -BeTrue
+            $u.BlockCodes | Should -Contain 'RISK_CA_P2'
+            $u.BlockReason | Should -Match 'could not be confirmed this run'
+            # The general policy-scope token alone says nothing about a risk-based policy.
+            (Get-BlkTier @{ 'Assigned Licenses'='SPE_E5'; 'Mailbox Size (MB)'='9000'; 'Missing Data Sources'='EntraCARoles' } -Cur 'E5' -Base 'SPE_E5').BlockCodes | Should -Not -Contain 'RISK_CA_P2'
+        }
+
         # -- E2: emit EVERY firing blocker, not just the first ----------------------------------
         It 'E2: a held + Cloud PC + Teams-desktop user loses none of its three reasons' {
             $u = Get-BlkTier @{ 'Litigation Hold'='Yes'; 'Teams Platforms'='Windows'
@@ -1287,6 +1297,12 @@ Describe 'Get-TargetComplianceAddon (directional net -- spec 2.4)' {
         $r.MonthlyEUR | Should -Be (Get-SkuMonthlyPrice 'AAD_PREMIUM')
         $r.Parts      | Should -Contain 'Conditional Access (Entra ID P1)'
         $r.Review     | Should -BeFalse
+    }
+    It 'audit finding 07: a policy scope that is unknown for the account keeps Entra P1 conservatively, at Review' {
+        $r = Get-CompAddon @{ 'Missing Data Sources' = 'EntraCARoles' }
+        $r.MonthlyEUR | Should -Be (Get-SkuMonthlyPrice 'AAD_PREMIUM')
+        $r.Review     | Should -BeTrue
+        (Get-CompAddon @{}).MonthlyEUR | Should -Be ([decimal]0) -Because 'the control: a measured empty scope adds nothing'
     }
     It 'a surviving co-held standalone AAD_PREMIUM SUPPRESSES the CA net (third conjunct)' {
         $r = Get-CompAddon @{ 'Assigned Licenses' = 'SPE_E3; AAD_PREMIUM'; 'CA Policy Scope' = 'Require MFA' }

@@ -118,40 +118,67 @@ function Get-EntraData {
     $lkpAdminRoles = @{}
     $lkpRoleTemplateMembers = @{}
     $adminRolesLoaded = $false
+    # Audit finding 07: a role can be held through a role-assignable group. Each group is read once per run (the cache), through the reader that
+    # says whether it read ALL of the group; a role whose member list or group could not be read to the end is INCOMPLETE: the holders that were
+    # read stay (they are real holders), and nobody else can be shown not to hold that role. The template ids feed the role-targeted Conditional
+    # Access scope below; the names feed the run warning and the high-privilege test in Build-UserContext.
+    $incompleteRoleTemplates = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    $incompleteRoleNames = [System.Collections.Generic.List[string]]::new()
+    $roleGroupCache = @{}
     try {
         $directoryRoles = @(Get-MgDirectoryRole -All)
         foreach ($role in $directoryRoles) {
-            $members = @(Get-MgDirectoryRoleMember -DirectoryRoleId $role.Id -All)
             $rtId = $role.RoleTemplateId
             if ($rtId -and -not $lkpRoleTemplateMembers.ContainsKey($rtId)) {
                 $lkpRoleTemplateMembers[$rtId] = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
             }
+            # The member list is read like every other list (Read-GraphListComplete): a page that fails leaves the role incomplete and
+            # keeps the members of the pages before it, where the SDK cmdlet threw the whole list away.
+            $memberRead = Read-GraphListComplete -Uri ('v1.0/directoryRoles/' + [string]$role.Id + '/members')
+            $roleComplete = ($memberRead.Complete -eq $true)
+            $members = @($memberRead.Items)
             foreach ($member in $members) {
                 try {
-                    $odataType = $null
-                    if ($member.AdditionalProperties -and $member.AdditionalProperties.ContainsKey('@odata.type')) {
-                        $odataType = $member.AdditionalProperties['@odata.type']
+                    $odataType = Get-IntuneAppItemValue -Item $member -Key '@odata.type'
+                    $holderUpns = [System.Collections.Generic.List[string]]::new()
+                    if ($odataType -eq '#microsoft.graph.group') {
+                        # Role-assignable groups cannot be nested, so the transitive user members ARE the direct ones; the shared reader is reused as it is.
+                        $groupId = [string](Get-IntuneAppItemValue -Item $member -Key 'id')
+                        if ([string]::IsNullOrWhiteSpace($groupId)) { $roleComplete = $false; continue }
+                        if (-not $roleGroupCache.ContainsKey($groupId)) { $roleGroupCache[$groupId] = Get-IntuneAppGroupMember -GroupId $groupId }
+                        $groupRead = $roleGroupCache[$groupId]
+                        if ($groupRead.Failed) { $roleComplete = $false }
+                        foreach ($groupUpn in $groupRead.Members) { $holderUpns.Add([string]$groupUpn) }
+                    } elseif ($odataType -and $odataType -ne '#microsoft.graph.user') {
+                        continue
+                    } else {
+                        $memberUpn = Get-IntuneAppItemValue -Item $member -Key 'userPrincipalName'
+                        # A user (or a member of unstated kind) without a principal name is a holder this run cannot name.
+                        if ([string]::IsNullOrWhiteSpace([string]$memberUpn)) { $roleComplete = $false; continue }
+                        $holderUpns.Add($memberUpn.ToString())
                     }
-                    if ($odataType -and $odataType -ne '#microsoft.graph.user') { continue }
-                    $memberUpn = $null
-                    if ($member.AdditionalProperties -and $member.AdditionalProperties.ContainsKey('userPrincipalName')) {
-                        $memberUpn = $member.AdditionalProperties['userPrincipalName']
-                    }
-                    if ($memberUpn) {
-                        $memberUpnKey = $memberUpn.ToString().Trim().ToLower()
+                    foreach ($holderUpn in $holderUpns) {
+                        $memberUpnKey = $holderUpn.Trim().ToLower()
+                        if ($memberUpnKey -eq '') { continue }
                         if (-not $lkpAdminRoles.ContainsKey($memberUpnKey)) {
                             $lkpAdminRoles[$memberUpnKey] = [System.Collections.Generic.List[string]]::new()
                         }
-                        $lkpAdminRoles[$memberUpnKey].Add($role.DisplayName)
+                        # One role name per holder, however many paths (direct and through a group) lead to it.
+                        if ($lkpAdminRoles[$memberUpnKey] -notcontains $role.DisplayName) { $lkpAdminRoles[$memberUpnKey].Add($role.DisplayName) }
                         if ($rtId) { [void]$lkpRoleTemplateMembers[$rtId].Add($memberUpnKey) }
                     }
                 } catch {
                     # This feeds admin classification (110/060/etc. treat a role holder as
                     # privileged) -- a silently swallowed per-member parse failure would
                     # under-count admins with no trace in the log. Non-fatal: continue to
-                    # the next member/role.
+                    # the next member/role; the role counts as incomplete.
                     Write-Log "Admin role member parse failed for role '$($role.DisplayName)' (member skipped)" -Level WARN -ErrorRecord $_
+                    $roleComplete = $false
                 }
+            }
+            if (-not $roleComplete) {
+                if ($rtId) { [void]$incompleteRoleTemplates.Add([string]$rtId) }
+                $incompleteRoleNames.Add([string]$role.DisplayName)
             }
         }
         $adminRolesLoaded = $true
@@ -160,11 +187,18 @@ function Get-EntraData {
         } else {
             Write-Host "  $($lkpAdminRoles.Count) user(s) with admin roles." -ForegroundColor Green
         }
+        if ($incompleteRoleNames.Count -gt 0) {
+            Write-Log "Admin role membership incomplete for $($incompleteRoleNames.Count) role(s): $(($incompleteRoleNames | Sort-Object -Unique) -join ', ')" -Level WARN
+            Write-Warning "  $($incompleteRoleNames.Count) admin role(s) could not be read completely; assessments that need a confirmed non-admin account are withheld."
+            if ($null -ne $SkippedWarnings) { [void]$SkippedWarnings.Add("Admin role membership - incomplete for: $(($incompleteRoleNames | Sort-Object -Unique) -join ', '). Assessments that need a confirmed non-admin account or a definite role-based Conditional Access scope were withheld") }
+        }
     } catch {
         Write-Log "Admin role assignments retrieval failed" -Level ERROR -ErrorRecord $_
         Write-Warning "  Could not retrieve admin roles: $($_.Exception.Message)"
-        if ($null -ne $SkippedWarnings) { [void]$SkippedWarnings.Add("Admin role assignments - $($_.Exception.Message)") }
+        if ($null -ne $SkippedWarnings) { [void]$SkippedWarnings.Add("Admin role assignments - $($_.Exception.Message). Assessments that need a confirmed non-admin account or a definite role-based Conditional Access scope were withheld") }
     }
+    # Every role's holders are known only when the role list was read and no role is incomplete.
+    $adminRolesComplete = ($adminRolesLoaded -and $incompleteRoleNames.Count -eq 0)
 
     # ── Conditional Access policies ──
     $caDataLoaded = $false
@@ -190,6 +224,17 @@ function Get-EntraData {
                 if ($s -notmatch '^[0-9a-fA-F-]{36}$') { continue }
                 if ($lkpRoleTemplateMembers.ContainsKey($s)) { foreach ($u in $lkpRoleTemplateMembers[$s]) { [void]$Set.Add($u) } }
             }
+        }
+        function Test-RoleIdsIncomplete {
+            # True when the holders of one of these roles are not all known: the role list was not read, or the role is incomplete. A policy that
+            # includes or excludes such a role has a definite scope only for the holders that were read.
+            param($RoleIds)
+            foreach ($rid in @($RoleIds)) {
+                if (-not $rid) { continue }; $s = $rid.ToString()
+                if ($s -notmatch '^[0-9a-fA-F-]{36}$') { continue }
+                if (-not $adminRolesLoaded -or $incompleteRoleTemplates.Contains($s)) { return $true }
+            }
+            return $false
         }
         function Add-UpnsFromGroupIds {
             param([System.Collections.Generic.HashSet[string]]$Set, $GroupIds)
@@ -226,6 +271,9 @@ function Get-EntraData {
                     Add-UpnsFromUserIds  -Set $excluded -UserIds $excludeUsers
                     Add-UpnsFromGroupIds -Set $excluded -GroupIds $excludeGroups
                     Add-UpnsFromRoleIds  -Set $excluded -RoleIds $excludeRoles
+                    $excludeRolesIncomplete = Test-RoleIdsIncomplete -RoleIds $excludeRoles
+                    # An include-all policy reads no include roles, so only a scoped policy can have an open include side.
+                    $includeRolesIncomplete = Test-RoleIdsIncomplete -RoleIds $includeRoles
 
                     $targetsAll = ($includeUsers -contains "All")
 
@@ -254,7 +302,7 @@ function Get-EntraData {
                     if ($hasRisk) {
                         $riskPolicyCount++
                         if ($targetsAll) {
-                            [void]$riskPoliciesIncludeAll.Add(@{ Name = $polName; ExcludedUpns = $excluded; IncludesGuests = $includesGuests; ExcludesGuests = $excludesGuests })
+                            [void]$riskPoliciesIncludeAll.Add(@{ Name = $polName; ExcludedUpns = $excluded; IncludesGuests = $includesGuests; ExcludesGuests = $excludesGuests; IncludeRolesIncomplete = $false; ExcludeRolesIncomplete = $excludeRolesIncomplete })
                         } else {
                             $included = New-UpnHashSet
                             Add-UpnsFromUserIds  -Set $included -UserIds $includeUsers
@@ -262,15 +310,15 @@ function Get-EntraData {
                             Add-UpnsFromRoleIds  -Set $included -RoleIds $includeRoles
                             if ($included.Contains("[ALL_TENANT]")) {
                                 [void]$included.Remove("[ALL_TENANT]")
-                                [void]$riskPoliciesIncludeAll.Add(@{ Name = $polName; ExcludedUpns = $excluded; IncludesGuests = $includesGuests; ExcludesGuests = $excludesGuests })
+                                [void]$riskPoliciesIncludeAll.Add(@{ Name = $polName; ExcludedUpns = $excluded; IncludesGuests = $includesGuests; ExcludesGuests = $excludesGuests; IncludeRolesIncomplete = $false; ExcludeRolesIncomplete = $excludeRolesIncomplete })
                             } else {
-                                [void]$riskPoliciesScoped.Add(@{ Name = $polName; IncludedUpns = $included; ExcludedUpns = $excluded; IncludesGuests = $includesGuests; ExcludesGuests = $excludesGuests })
+                                [void]$riskPoliciesScoped.Add(@{ Name = $polName; IncludedUpns = $included; ExcludedUpns = $excluded; IncludesGuests = $includesGuests; ExcludesGuests = $excludesGuests; IncludeRolesIncomplete = $includeRolesIncomplete; ExcludeRolesIncomplete = $excludeRolesIncomplete })
                             }
                         }
                     } else {
                         $caPolicyCount++
                         if ($targetsAll) {
-                            [void]$caPoliciesIncludeAll.Add(@{ Name = $polName; ExcludedUpns = $excluded; IncludesGuests = $includesGuests; ExcludesGuests = $excludesGuests })
+                            [void]$caPoliciesIncludeAll.Add(@{ Name = $polName; ExcludedUpns = $excluded; IncludesGuests = $includesGuests; ExcludesGuests = $excludesGuests; IncludeRolesIncomplete = $false; ExcludeRolesIncomplete = $excludeRolesIncomplete })
                         } else {
                             $included = New-UpnHashSet
                             Add-UpnsFromUserIds  -Set $included -UserIds $includeUsers
@@ -278,9 +326,9 @@ function Get-EntraData {
                             Add-UpnsFromRoleIds  -Set $included -RoleIds $includeRoles
                             if ($included.Contains("[ALL_TENANT]")) {
                                 [void]$included.Remove("[ALL_TENANT]")
-                                [void]$caPoliciesIncludeAll.Add(@{ Name = $polName; ExcludedUpns = $excluded; IncludesGuests = $includesGuests; ExcludesGuests = $excludesGuests })
+                                [void]$caPoliciesIncludeAll.Add(@{ Name = $polName; ExcludedUpns = $excluded; IncludesGuests = $includesGuests; ExcludesGuests = $excludesGuests; IncludeRolesIncomplete = $false; ExcludeRolesIncomplete = $excludeRolesIncomplete })
                             } else {
-                                [void]$caPoliciesScoped.Add(@{ Name = $polName; IncludedUpns = $included; ExcludedUpns = $excluded; IncludesGuests = $includesGuests; ExcludesGuests = $excludesGuests })
+                                [void]$caPoliciesScoped.Add(@{ Name = $polName; IncludedUpns = $included; ExcludedUpns = $excluded; IncludesGuests = $includesGuests; ExcludesGuests = $excludesGuests; IncludeRolesIncomplete = $includeRolesIncomplete; ExcludeRolesIncomplete = $excludeRolesIncomplete })
                             }
                         }
                     }
@@ -457,6 +505,11 @@ function Get-EntraData {
         # fetches fail independently and 200-EntraP2Downgrade needs all three specifically.
         PimDataLoaded          = $pimDataLoaded
         AdminRolesLoaded       = $adminRolesLoaded
+        # Audit finding 07: AdminRolesLoaded says the role LIST was read; AdminRolesComplete says every role's holders are known too (each member
+        # list and each role group read to its end). IncompleteRoleTemplates / IncompleteRoleNames name the roles whose holders are not all known.
+        AdminRolesComplete      = $adminRolesComplete
+        IncompleteRoleTemplates = $incompleteRoleTemplates
+        IncompleteRoleNames     = [string[]]@($incompleteRoleNames | Sort-Object -Unique)
         CaDataLoaded           = $caDataLoaded
     }
 }

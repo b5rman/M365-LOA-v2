@@ -19,6 +19,9 @@
         if (-not $ctx.IsAccountEnabled) { return $null }
         if ($ctx.IsSharedMailbox -or $ctx.IsRoomOrEquipment -or $ctx.IsPhoneResource) { return $null }
         if ($ctx.IsAdmin -and -not $ctx.IsLowPrivAdmin) { return $null }
+        # Audit finding 07: a high-privilege role whose holders are not all known could apply to this account (a low-privilege admin included), so
+        # nothing shows the account may take this change. An unread low-privilege role alone does not stop it.
+        if (Test-LoaAdminStatusUnresolved -Ctx $ctx -HighPrivilegeOnly) { return $null }
         # -- run-review item A (2026-07-24): a mobile-only frontline worker's INTERACTIVE
         #    sign-in naturally goes stale (their phone rides token refreshes), which is exactly
         #    the persona F3 targets -- a blanket IsDormant return excluded 5 of the reference

@@ -65,9 +65,12 @@
         # the price (2026-10-11, 7.80) is what made it visible.
         if (@($ctx.SkuList | Where-Object { $_ -in @('ENTRA_ID_GOVERNANCE_P2', 'Microsoft_Entra_ID_Governance_P2', 'Microsoft_Entra_Suite_Step_Up_for_Microsoft_Entra_ID_P2') }).Count -gt 0) { return $null }
 
-        if ($ctx.IsAdmin) { return $null }
+        # Audit finding 07: an account whose admin status this run could not confirm is not shown to be a non-admin, so the card stands down for it too.
+        if ($ctx.IsAdmin -or (Test-LoaAdminStatusUnresolved -Ctx $ctx)) { return $null }
         if ($ctx.PimEligibleRoles -or $ctx.PimActiveRoles) { return $null }
         if ($ctx.RiskPolicies) { return $null }
+        # Audit finding 07: a risk-based policy that names a role whose holders are not all known may apply to this account, and such a policy needs Entra ID P2.
+        if (Test-LoaCaScopeUnresolved -Ctx $ctx -Risk) { return $null }
 
         # RC2 (finding #69): IsAdmin/PimEligibleRoles/PimActiveRoles/RiskPolicies all
         # ultimately depend on the PIM, admin-role, and CA/Risk Graph fetches in
@@ -82,7 +85,11 @@
         $pimLoaded200   = if ($tenant -and $tenant.ContainsKey('PimDataLoaded'))    { $tenant.PimDataLoaded }    else { $true }
         $adminLoaded200 = if ($tenant -and $tenant.ContainsKey('AdminRolesLoaded')) { $tenant.AdminRolesLoaded } else { $true }
         $caLoaded200    = if ($tenant -and $tenant.ContainsKey('CaDataLoaded'))     { $tenant.CaDataLoaded }    else { $true }
-        $entraFeatureDataAvailable = ($pimLoaded200 -and $adminLoaded200 -and $caLoaded200)
+        # Audit finding 07 (owner ruling 2026-12-18) supersedes the paragraph above for the ADMIN-ROLE read only: a failed or incomplete admin-role read
+        # withholds this card, exactly as an unread role group does (the stamp Build-UserContext writes, read at the top of this block). The tenant flag is
+        # read here as well so the two can never disagree. A failed PIM or Conditional Access read keeps the treatment described above.
+        if (-not $adminLoaded200) { return $null }
+        $entraFeatureDataAvailable = ($pimLoaded200 -and $caLoaded200)
 
         # BF-094: 085 (Priority 85) claims this standalone P2's euros ONLY when its E5 target
         # actually absorbs it, so the defer is SKU-PRECISE now instead of tag-wide. 085's
@@ -244,7 +251,6 @@
             if (-not $entraFeatureDataAvailable) {
                 $failedU = [System.Collections.Generic.List[string]]::new()
                 if (-not $pimLoaded200) { [void]$failedU.Add('PIM role eligibility') }
-                if (-not $adminLoaded200) { [void]$failedU.Add('admin role assignments') }
                 if (-not $caLoaded200) { [void]$failedU.Add('Risk-Based Conditional Access scope') }
                 $failedJoinedU = $failedU -join ' and '
                 $unknownChecks200 = " $($failedJoinedU.Substring(0,1).ToUpperInvariant())$($failedJoinedU.Substring(1)) could not be verified this run either (Graph fetch failed)."
@@ -289,12 +295,11 @@
             # Directory-role eligibility is what this card reads (see the normal arm above), and "has" gives the clause its verb: the old
             # "no PIM eligibility" also rendered "This account no PIM eligibility ...".
             if ($pimLoaded200) { [void]$confirmedParts.Add('has no directory-role PIM eligibility') }
-            if ($adminLoaded200) { [void]$confirmedParts.Add('is not an admin') }
+            [void]$confirmedParts.Add('is not an admin')   # always read: the card is withheld above when it was not
             if ($caLoaded200) { [void]$confirmedParts.Add('is not in scope for Risk-Based CA') }
             $confirmedNote = if ($confirmedParts.Count -gt 0) { "This account $($confirmedParts -join ' and '). " } else { "" }
             $failedChecks = [System.Collections.Generic.List[string]]::new()
             if (-not $pimLoaded200) { [void]$failedChecks.Add('PIM role eligibility') }
-            if (-not $adminLoaded200) { [void]$failedChecks.Add('admin role assignments') }
             if (-not $caLoaded200) { [void]$failedChecks.Add('Risk-Based Conditional Access scope') }
             # The failed-check list starts a sentence, so it starts with a capital: both dashboards split a body on a stop followed by a capital
             # ((?<=[.!?])\s+(?=[A-Z0-9])), and a lowercase "admin role assignments could not be verified" was glued onto the previous bullet

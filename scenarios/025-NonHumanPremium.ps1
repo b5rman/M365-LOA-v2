@@ -463,6 +463,9 @@
         # -- their own populations and figures are a separate call.
         $mdoChecked025 = if ($tenant -and $tenant.ContainsKey('MdoCoverageChecked')) { [bool]$tenant.MdoCoverageChecked } else { $true }
         $caLoaded025   = if ($tenant -and $tenant.ContainsKey('CaDataLoaded')) { [bool]$tenant.CaDataLoaded } else { $true }
+        # Audit finding 07: a role-based policy scope that is unknown for this account is unmeasured too, so the same precaution applies (the measured
+        # leg, where the account is confirmed for a policy, still wins: the two never stack).
+        if (Test-LoaCaScopeUnresolved -Ctx $ctx) { $caLoaded025 = $false }
         $mdoPrecaution025 = ((-not $mdoChecked025) -and $srcBundlesMdo025 -and -not $survivesMdo025)
         $caPrecaution025  = ((-not $caLoaded025)   -and $srcBundlesCa025  -and -not $survivesCa025)
         # TWO helper calls, so the measured and precautionary amounts stay separable and can
@@ -494,7 +497,7 @@
         }
         if ($netPrecaution025.MonthlyAddon -gt 0) {
             $precChecks025 = [System.Collections.Generic.List[string]]::new()
-            if ($caPrecaution025  -and -not $addCa025)  { [void]$precChecks025.Add('Conditional Access policies') }
+            if ($caPrecaution025  -and -not $addCa025)  { [void]$precChecks025.Add($(if (Test-LoaCaScopeUnresolved -Ctx $ctx) { 'The Conditional Access scope of this account' } else { 'Conditional Access policies' })) }
             if ($mdoPrecaution025 -and -not $addMdo025) { [void]$precChecks025.Add('Defender for Office 365 coverage') }
             $compNetNote025 += " $($precChecks025 -join ' and ') could not be evaluated this run, so the replacement cost ($([char]0x20AC)$($netPrecaution025.MonthlyAddon.ToString('N2', [cultureinfo]::InvariantCulture))/mo) is netted out as a precaution rather than on confirmed scope."
         }

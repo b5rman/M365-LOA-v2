@@ -797,7 +797,8 @@ function Get-LoaFindingText {
         $detail = "$message $detail"
         $rank = 0
     } elseif ($meta.RemediationIneligible -or $meta.ConversionBlocked) {
-        $message = if ($tag -eq 'NEVER_ACTIVATED') { 'No desktop activation was recorded. Verify policy and calling dependencies before any license change.' }
+        $message = if ($meta.AdminEvidenceHeld) { 'This run could not confirm whether the account holds an administrator role. Verify its role assignments before this change.' }
+                   elseif ($tag -eq 'NEVER_ACTIVATED') { 'No desktop activation was recorded. Verify policy and calling dependencies before any license change.' }
                    elseif ($tag -eq 'FORWARDING_MAILBOX') {
                        if ($c.EmailSend -gt 0 -or $c.EmailRead -gt 0) { 'The mailbox forwards mail and has send or read activity. Retain the mailbox until the source of that activity is clear.' }
                        elseif (!$c.ForwardingIsExternal) { 'The forwarding destination is internal. A mail contact cannot replace this mailbox.' }

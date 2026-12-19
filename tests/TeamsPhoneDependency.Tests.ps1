@@ -103,7 +103,7 @@ BeforeAll {
         Set-TpLog -Tenant $tenant -Log $Log
         $build = @{
             UPN = $upn; Lookups = $lookups; SkuInventoryData = $inventory; SkuData = $script:tpSku; Now = $now
-            EntraData = @{ AdminRoles = @{}; PimEligibleRoles = $null; PimActiveRoles = $null; CaDataLoaded = $true }
+            EntraData = @{ AdminRoles = @{}; AdminRolesLoaded = $true; AdminRolesComplete = $true; PimEligibleRoles = $null; PimActiveRoles = $null; CaDataLoaded = $true }
             ExoData = @{ MdoCoverageByUpn = @{}; MdoPolicyDomains = @{}; MdoAllTenantSources = @{} }
             Thresholds = @{ ExchangeLow = 5; ExchangeHigh = 50; TeamsLow = 5; TeamsHigh = 50; OneDriveLow = 3; OneDriveHigh = 30; SharePointLow = 3; SharePointHigh = 30; InactiveSignInDays = 90 }
         }

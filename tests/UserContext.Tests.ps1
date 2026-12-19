@@ -67,7 +67,7 @@ BeforeAll {
     function New-MockEntraData {
         # CaDataLoaded=$true by default: production always supplies this key (EntraCollection.psm1:387-408).
         # Tests that need the EntraCA token set it $false or omit the key explicitly.
-        @{ AdminRoles = @{}; PimEligibleRoles = $null; PimActiveRoles = $null; CaDataLoaded = $true }
+        @{ AdminRoles = @{}; AdminRolesLoaded = $true; AdminRolesComplete = $true; PimEligibleRoles = $null; PimActiveRoles = $null; CaDataLoaded = $true }
     }
 
     function New-MockExoData {
@@ -872,7 +872,7 @@ Describe 'Build-UserContext' {
         }
 
         It 'Treats an absent CaDataLoaded key the same as $false (fails safe -- CloudLicensing precedent)' {
-            $entra = @{ AdminRoles = @{}; PimEligibleRoles = $null; PimActiveRoles = $null }  # no CaDataLoaded key
+            $entra = @{ AdminRoles = @{}; AdminRolesLoaded = $true; AdminRolesComplete = $true; PimEligibleRoles = $null; PimActiveRoles = $null }  # no CaDataLoaded key
             $ctx = Build-UserContext -UPN 'user@contoso.com' -Lookups (New-MockLookups) `
                 -SkuInventoryData (New-MockSkuInventoryData) -EntraData $entra `
                 -ExoData (New-MockExoData) -SkuData $script:minimalSkuData -Thresholds (New-MockThresholds)

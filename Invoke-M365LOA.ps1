@@ -804,6 +804,10 @@ $_caPerUser   = @{}  # UPN -> HashSet of CA policy names
 $_riskPerUser = @{}  # UPN -> HashSet of Risk policy names
 $_scopedCa    = @{}  # UPN -> $true (matched a scoped CA policy)
 $_scopedRisk  = @{}  # UPN -> $true (matched a scoped Risk policy)
+# Audit finding 07: UPN -> $true where a policy names a role whose holders are not all known and the account's place in that policy's scope is
+# unknown. Such a policy is credited to nobody it is not CONFIRMED for: a confirmed exclusion wins, a possible exclusion prevents the credit.
+$_caUnknown   = @{}
+$_riskUnknown = @{}
 
 # Guests/external users carry a distinct CA scope (includeGuestsOrExternalUsers /
 # excludeGuestsOrExternalUsers). Build the guest-UPN set so an All-users policy that
@@ -824,6 +828,7 @@ if ($EntraData.CaPoliciesIncludeAll) {
         foreach ($u in $allUPNs) {
             if ($cp.ExcludedUpns.Contains($u)) { continue }
             if ($cp.ExcludesGuests -and $_guestUpns.Contains($u)) { continue }   # All-users policy that excludes guests
+            if ($cp.ExcludeRolesIncomplete) { $_caUnknown[$u] = $true; continue }   # possibly excluded through a role that was not fully read
             if (-not $_caPerUser.ContainsKey($u)) { $_caPerUser[$u] = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase) }
             [void]$_caPerUser[$u].Add($cp.Name)
         }
@@ -835,6 +840,7 @@ if ($EntraData.CaPoliciesScoped) {
         foreach ($u in $cp.IncludedUpns) {
             if ($cp.ExcludesGuests -and $_guestUpns.Contains($u)) { continue }   # scoped group that included guests, policy excludes guest types
             if ($allUPNs.Contains($u) -and -not $cp.ExcludedUpns.Contains($u)) {
+                if ($cp.ExcludeRolesIncomplete) { $_caUnknown[$u] = $true; continue }
                 if (-not $_caPerUser.ContainsKey($u)) { $_caPerUser[$u] = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase) }
                 [void]$_caPerUser[$u].Add($cp.Name)
                 $_scopedCa[$u] = $true
@@ -845,10 +851,20 @@ if ($EntraData.CaPoliciesScoped) {
             foreach ($u in $_guestUpns) {
                 if ($_caPerUser.ContainsKey($u) -and $_caPerUser[$u].Contains($cp.Name)) { continue }  # already credited via the member pass above
                 if ($allUPNs.Contains($u) -and -not $cp.ExcludedUpns.Contains($u)) {
+                    if ($cp.ExcludeRolesIncomplete) { $_caUnknown[$u] = $true; continue }
                     if (-not $_caPerUser.ContainsKey($u)) { $_caPerUser[$u] = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase) }
                     [void]$_caPerUser[$u].Add($cp.Name)
                     $_scopedCa[$u] = $true
                 }
+            }
+        }
+        # Audit finding 07: an include role whose holders are not all known. Everyone the policy is not confirmed for, and does not exclude, may be in scope.
+        if ($cp.IncludeRolesIncomplete) {
+            foreach ($u in $allUPNs) {
+                if ($cp.ExcludedUpns.Contains($u)) { continue }
+                if ($cp.ExcludesGuests -and $_guestUpns.Contains($u)) { continue }
+                if ($_caPerUser.ContainsKey($u) -and $_caPerUser[$u].Contains($cp.Name)) { continue }
+                $_caUnknown[$u] = $true
             }
         }
     }
@@ -858,6 +874,7 @@ if ($EntraData.RiskPoliciesIncludeAll) {
         foreach ($u in $allUPNs) {
             if ($rp.ExcludedUpns.Contains($u)) { continue }
             if ($rp.ExcludesGuests -and $_guestUpns.Contains($u)) { continue }
+            if ($rp.ExcludeRolesIncomplete) { $_riskUnknown[$u] = $true; continue }
             if (-not $_riskPerUser.ContainsKey($u)) { $_riskPerUser[$u] = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase) }
             [void]$_riskPerUser[$u].Add($rp.Name)
         }
@@ -868,6 +885,7 @@ if ($EntraData.RiskPoliciesScoped) {
         foreach ($u in $rp.IncludedUpns) {
             if ($rp.ExcludesGuests -and $_guestUpns.Contains($u)) { continue }
             if ($allUPNs.Contains($u) -and -not $rp.ExcludedUpns.Contains($u)) {
+                if ($rp.ExcludeRolesIncomplete) { $_riskUnknown[$u] = $true; continue }
                 if (-not $_riskPerUser.ContainsKey($u)) { $_riskPerUser[$u] = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase) }
                 [void]$_riskPerUser[$u].Add($rp.Name)
                 $_scopedRisk[$u] = $true
@@ -877,10 +895,20 @@ if ($EntraData.RiskPoliciesScoped) {
             foreach ($u in $_guestUpns) {
                 if ($_riskPerUser.ContainsKey($u) -and $_riskPerUser[$u].Contains($rp.Name)) { continue }  # already credited via the member pass above
                 if ($allUPNs.Contains($u) -and -not $rp.ExcludedUpns.Contains($u)) {
+                    if ($rp.ExcludeRolesIncomplete) { $_riskUnknown[$u] = $true; continue }
                     if (-not $_riskPerUser.ContainsKey($u)) { $_riskPerUser[$u] = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase) }
                     [void]$_riskPerUser[$u].Add($rp.Name)
                     $_scopedRisk[$u] = $true
                 }
+            }
+        }
+        # Audit finding 07: an include role whose holders are not all known. Everyone the policy is not confirmed for, and does not exclude, may be in scope.
+        if ($rp.IncludeRolesIncomplete) {
+            foreach ($u in $allUPNs) {
+                if ($rp.ExcludedUpns.Contains($u)) { continue }
+                if ($rp.ExcludesGuests -and $_guestUpns.Contains($u)) { continue }
+                if ($_riskPerUser.ContainsKey($u) -and $_riskPerUser[$u].Contains($rp.Name)) { continue }
+                $_riskUnknown[$u] = $true
             }
         }
     }
@@ -951,6 +979,8 @@ $preDuplicateNames = Get-DuplicateNameLookup -LkpUserObj $SkuInventoryData.LkpUs
 $userRows = [System.Collections.Generic.List[PSCustomObject]]::new()
 $presentationCounts = @{Reviewed=0; NoFinding=0; Partial=0; Legacy=0; Failed=0}
 $userCount = 0; $recCount = 0; $userFailCount = 0; $userSkipCount = 0
+# Audit finding 07: accounts whose admin status or role-based Conditional Access scope this run could not confirm (reported after the loop).
+$_roleEvidenceOpenCount = 0
 # EX-15 / EX-01 tenant-row counters (consumed by Build-ExecutiveSummary, Stage 5e).
 # Token lists mirror the catalogue's service-plan spellings: any SharePoint tier
 # (Standard / Enterprise / Kiosk) counts as SharePoint/OneDrive access, and so do the
@@ -1021,6 +1051,12 @@ foreach ($upn in $allUPNs) {
         $ctx.RiskPolicies = if ($preRisk.ContainsKey($upn)) { $preRisk[$upn] } else { "" }
         $ctx.MatchedScopedCaPolicy = $_scopedCa.ContainsKey($upn)
         $ctx.MatchedScopedRiskPolicy = $_scopedRisk.ContainsKey($upn)
+        # Audit finding 07: a role-based policy scope that is unknown for this account travels as a missing-data token (the CSV cell included), so an
+        # empty or shorter policy list beside it is never read as "no policy applies" (Helpers' Test-LoaCaScopeUnresolved).
+        if ($_caUnknown.ContainsKey($upn))   { $ctx.MissingDataSources += (Get-LoaRoleEvidenceToken -Kind Ca) }
+        if ($_riskUnknown.ContainsKey($upn)) { $ctx.MissingDataSources += (Get-LoaRoleEvidenceToken -Kind RiskCa) }
+        if ($_caUnknown.ContainsKey($upn) -or $_riskUnknown.ContainsKey($upn)) { $ctx.MissingDataSourcesStr = ($ctx.MissingDataSources -join "; ") }
+        if ((Test-LoaAdminStatusUnresolved -Ctx $ctx) -or (Test-LoaCaScopeUnresolved -Ctx $ctx) -or (Test-LoaCaScopeUnresolved -Ctx $ctx -Risk)) { $_roleEvidenceOpenCount++ }
 
         # -- MDO policy coverage (pre-computed; shared mailbox domain validation stays inline) --
         # BF-171 (run analysis 2026-08-28): $preMdo's domain-based fallback (see the block
@@ -1360,6 +1396,12 @@ foreach ($upn in $allUPNs) {
     if ($userCount % 100 -eq 0) {
         Write-Host "    $userCount / $($allUPNs.Count) users processed ..." -ForegroundColor DarkGray
     }
+}
+if ($_roleEvidenceOpenCount -gt 0) {
+    $_roleEvidenceMsg = "Admin role evidence incomplete - $_roleEvidenceOpenCount account(s) could not be confirmed as non-admin or as in or out of a role-based Conditional Access scope; the assessments that need that were withheld, so this run understates the optimization potential"
+    Write-Log $_roleEvidenceMsg -Level WARN
+    Write-Host "  WARNING: $_roleEvidenceMsg." -ForegroundColor Yellow
+    [void]$SkippedWarnings.Add($_roleEvidenceMsg)
 }
 if ($userFailCount -gt 0) {
     Write-Log "Per-user analysis: $userFailCount of $userCount user(s) failed and were skipped -- see WARN entries above." -Level WARN

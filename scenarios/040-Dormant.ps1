@@ -55,6 +55,9 @@
             "verify that Conditional Access covers non-interactive flows (CA policy data was not collected this run)"
         } elseif ($caCount -gt 0) {
             "verify that the $caCount Conditional Access $(if ($caCount -eq 1) { 'policy' } else { 'policies' }) in scope $(if ($caCount -eq 1) { 'covers' } else { 'cover' }) non-interactive flows"
+        } elseif (Test-LoaCaScopeUnresolved -Ctx $ctx) {
+            # Audit finding 07: a policy names a role whose holders are not all known, so no policy found is not a measured zero.
+            "verify that Conditional Access covers non-interactive flows (a policy is scoped to an admin role whose membership was not read completely, so the policy scope of this account is unknown)"
         } else {
             "note that no Conditional Access policy currently targets this account"
         }

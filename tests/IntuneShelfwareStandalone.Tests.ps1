@@ -50,7 +50,7 @@ BeforeAll {
         if ($TeamsDesktop) { $lookups.TeamsDevice[$upn] = [pscustomobject]@{ 'User Principal Name' = $upn; 'Used Web' = 'No'; 'Used Windows' = 'Yes'; 'Used iOS' = 'No' } }
         if ($TeamsWeb) { $lookups.TeamsDevice[$upn] = [pscustomobject]@{ 'User Principal Name' = $upn; 'Used Web' = 'Yes'; 'Used Windows' = 'No'; 'Used iOS' = 'No' } }
         if ($NoReport) { $lookups[@{ M365AppUsageData = 'M365App'; TeamsDeviceData = 'TeamsDevice' }[$NoReport]] = @{} }
-        $entra = @{ AdminRoles = @{}; PimEligibleRoles = $null; PimActiveRoles = $null; CaDataLoaded = $true; ManagedDeviceCount = @{}; ManagedDevices = @{} }
+        $entra = @{ AdminRoles = @{}; AdminRolesLoaded = $true; AdminRolesComplete = $true; PimEligibleRoles = $null; PimActiveRoles = $null; CaDataLoaded = $true; ManagedDeviceCount = @{}; ManagedDevices = @{} }
         if ($Devices) {
             $entra.ManagedDeviceCount[$upn] = $Devices
             $entra.ManagedDevices[$upn] = @{ OldestSync = $script:issNow.AddDays(-2); NewestSync = $script:issNow.AddDays(-2); StaleCount = 0; NeverSyncedCount = 0 }

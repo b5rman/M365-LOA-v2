@@ -10,7 +10,8 @@
         # Admin identities routinely use SMTP/IMAP for scripted operations (mail-flow
         # automation, monitoring, alerting) -- that's not a "legacy service account"
         # mis-licensing pattern, it's normal admin tooling. Suppress on admins.
-        if ($ctx.IsAdmin) { return $null }
+        # Audit finding 07: an account whose admin status this run could not confirm is not shown to be a non-admin, so the card stands down for it too.
+        if ($ctx.IsAdmin -or (Test-LoaAdminStatusUnresolved -Ctx $ctx)) { return $null }
         if (-not $ctx.IsAccountEnabled) { return $null }                      # 010's disabled family (DISABLED_ACCOUNT/INACTIVE_HOLD/REVIEW) already owns removal
         if ($ctx.IsSharedMailbox -or $ctx.IsRoomOrEquipment) { return $null } # 020/025 own non-human mailboxes
         # Sign-in-family deference, savings-aware (cubic PR #87 r1): a prior claim only

@@ -62,7 +62,7 @@ function script:New-OrContext {
     if ($null -ne $Rows) { $inventory.LkpLicAssignment[$script:orUpn] = @($Rows) }
     $thresholds = @{ ExchangeLow = 5; ExchangeHigh = 50; TeamsLow = 5; TeamsHigh = 50; OneDriveLow = 3; OneDriveHigh = 30; SharePointLow = 3; SharePointHigh = 30; InactiveSignInDays = 90 }
     return Build-UserContext -UPN $script:orUpn -Lookups $lookups -SkuInventoryData $inventory `
-        -EntraData @{ AdminRoles = @{}; PimEligibleRoles = $null; PimActiveRoles = $null; CaDataLoaded = $true } `
+        -EntraData @{ AdminRoles = @{}; AdminRolesLoaded = $true; AdminRolesComplete = $true; PimEligibleRoles = $null; PimActiveRoles = $null; CaDataLoaded = $true } `
         -ExoData @{ MdoCoverageByUpn = @{}; MdoPolicyDomains = @{}; MdoAllTenantSources = @{} } `
         -SkuData $script:orSkuData -Thresholds $thresholds -Now ([datetime]::new(2026, 12, 18, 12, 0, 0, [System.DateTimeKind]::Utc))
 }
