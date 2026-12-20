@@ -404,12 +404,27 @@
         # Audit finding 31: neither named target has desktop apps. The question is the same for both, so one of them answers.
         $naCopilotGate = Get-LoaCopilotPlanGateForUser -Ctx $ctx -Tenant $tenant -TargetSku 'STANDARDPACK'
 
+        # ONE CLAIM PER LICENSE (2026-12-19): 085's booked consolidation moves a license UP to E5, so it is no right-size target and
+        # the prior-target sentence below ("the no-activation evidence supports that assessment") would be false beside it. Where
+        # one booked SUITE_INVERSION card names a license this card matched and none of the three gates (telephone, Exchange DLP,
+        # Copilot use) answers first, the closing is its own branch: no smaller plan, no co-held removal note, and the card stays
+        # out of remediation packages (a blocked gate marks it too). It comes before the prior-target branch, so another card's
+        # booked target does not bring the removal note back. (On Office 365 E3, 190's E3 to E1 arm and 255 stand down beside the
+        # same claim.)
+        $naConsolidationSkus = if ($priorResults.ContainsKey('SUITE_INVERSION')) {
+            @($priorResults['SUITE_INVERSION'] | Where-Object { $_.Savings -gt 0 } |
+                ForEach-Object { if ($_.Metadata -and $_.Metadata.ContainsKey('FlaggedSkus')) { $_.Metadata.FlaggedSkus } })
+        } else { @() }
+        $naConsolidationClaimed = @($naMatchedAppsSkus | Where-Object { $naConsolidationSkus -contains $_ }).Count -gt 0
+
         $closingText = if ($naPhoneGate.Blocked) {
             " No right-size to $naE1Name or $naBasicName is named while the telephone service is open.$($naPhoneGate.Note)$($naDlpGate.Note)"
         } elseif ($naDlpGate.Blocked) {
             " No right-size to $naE1Name or $naBasicName is named: neither carries the Exchange data loss prevention right.$($naDlpGate.Note)"
         } elseif ($naCopilotGate.Blocked) {
             " $(Get-LoaCopilotEvidenceSentence -Ctx $ctx -Tenant $tenant) No right-size to $naE1Name or $naBasicName is named until that use is reviewed: neither has desktop apps."
+        } elseif ($naConsolidationClaimed) {
+            " A consolidation of this suite and its add-ons into one E5 license is assessed separately on this user's card, so no smaller plan is named here. The no-activation evidence above is a separate observation -- consider it when reviewing that consolidation.$verifyClause"
         } elseif ($naPriorTarget) {
             " A specific right-size target for this user is assessed separately on this user's card -- the no-activation evidence above supports that assessment; review the two together rather than choosing a target from this finding alone.$verifyClause$naCoHeldNote"
         } elseif ($tradeoffs.Count -gt 0) {
@@ -418,7 +433,9 @@
             " Right-size candidates, if desktop apps are not needed: $naE1Label or $naBasicLabel -- the two differ in price and family, so compare both against current cost.$naUncheckedNote$verifyClause$naCoHeldNote"
         }
         # A proven zero keeps the candidates, with the same request to check the numbers first as on the cards that book. Also where
-        # another card names the target: not every one of those reads the telephone evidence (080 does not).
+        # another card names the target: not every one of those reads the telephone evidence (080 does not). The note follows
+        # whichever closing was taken unless the telephone or the Exchange DLP gate blocked, so the Copilot and the consolidation
+        # closings carry it too.
         $naPhoneQuiet = $naPhoneGate.State -eq 'Quiet' -and -not $naDlpGate.Blocked
         if ($naPhoneQuiet) { $closingText += $naPhoneGate.Note }
 
@@ -428,7 +445,7 @@
         $rec.Text       = "No desktop Office activations on any tracked platform.$webMobileStatement$licenseAge$naAgeUnknownNote$closingText"
         $rec.Savings    = 0
         # Audit finding 37: this tag's remediation step right-sizes to one of those two plans.
-        if ($naDlpGate.Blocked -or $naPhoneGate.Blocked -or $naCopilotGate.Blocked) { $rec.Metadata['RemediationIneligible'] = $true }
+        if ($naDlpGate.Blocked -or $naPhoneGate.Blocked -or $naCopilotGate.Blocked -or $naConsolidationClaimed) { $rec.Metadata['RemediationIneligible'] = $true }
         if ($tenant -and $tenant['IncludeAssessmentText']) { $rec.Metadata.Presentation = @{ DlpBlocked=$naDlpGate.Blocked; PhoneBlocked=$naPhoneGate.Blocked; CopilotBlocked=$naCopilotGate.Blocked; Unchecked=$naUnchecked.ToArray() } }
         # BF-032: an unmeasured assignment age is an evidence gap, which is what Confidence
         # measures in this repo -- the finding may simply be premature.
