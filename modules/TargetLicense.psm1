@@ -655,6 +655,11 @@ function Get-TargetLicenseBlockers {
     $hold = Test-TlFlag (Get-TlCell $UserRow 'Litigation Hold')
     $archive = (Test-TlFlag (Get-TlCell $UserRow 'Has Archive Mailbox')) -or
                ((Get-TlCell $UserRow 'Archive Status') -match '(?i)^\s*active\s*$')
+    # Audit finding 11: for an Office 365 E1 or Business Basic base a measured archive size (0 MB included) or an auto-expanding archive
+    # withholds a Frontline plan too, also where card 081 is silent. Other bases keep the two fields above.
+    if (-not $archive -and $CurrentTier -in @('E1', 'BusinessBasic') -and ($script:TlKioskTiers -contains $CandidateTier)) {
+        $archive = (Get-TlCell $UserRow 'Archive Size (MB)').Trim() -ne '' -or (Test-TlFlag (Get-TlCell $UserRow 'Auto-Expanding Archive'))
+    }
     if (($hold -or $archive) -and ($script:TlHoldBlockedTiers -contains $CandidateTier)) {
         $blocked = $true
         $holdCodes = @(
@@ -669,6 +674,11 @@ function Get-TargetLicenseBlockers {
     # -- A1: never certify a rung-relevant signal whose source was not measured this run.
     $needed = if ($script:TlRungSources.ContainsKey($CandidateTier)) { @($script:TlRungSources[$CandidateTier]) } else { @('ActiveUserDetail') }
     if ($script:TlHoldBlockedTiers -contains $CandidateTier) { $needed = @($needed) + 'EXOConfig' }
+    # Audit finding 11: the row marks ArchiveSize as missing where the run did not establish that there is no archive, a cross-premises archive of
+    # unread size included. That withholds a Frontline plan for an Office 365 E1 or Business Basic base, unless card 081 booked the move: it has
+    # then answered the question (an account without an Exchange Online mailbox always carries the mark).
+    if ($CurrentTier -in @('E1', 'BusinessBasic') -and ($script:TlKioskTiers -contains $CandidateTier) -and
+        (Get-TlCell $UserRow 'Savings Breakdown') -notmatch '(^|;)\s*FRONTLINE_DOWNGRADE=') { $needed = @($needed) + 'ArchiveSize' }
     $unmeasured = @($needed | Where-Object { $missing -contains $_ })
     if ($unmeasured.Count -gt 0) {
         $blocked = $true
@@ -739,6 +749,17 @@ function Get-TargetLicenseBlockers {
             [void]$codes.Add('AVD_RIGHTS')
             [void]$notes.Add('Microsoft 365 F1 does not include the Azure Virtual Desktop access rights of Microsoft 365 F3, and this view cannot confirm that another license keeps them -- target base kept as current')
         }
+    }
+
+    # -- Audit finding 11: card 081 holds the move to a Frontline plan for this account (an archive, an archive state the run could not read, or
+    # IMAP use) and the row says no package may act on it, so this view does not offer the same move. Only that card's hold is read here.
+    # Recent Copilot use holds the card as well, and Build-TargetLicenseModel withholds a Frontline plan over it with its own reason (finding 31).
+    $ineligible = @((Get-TlCell $UserRow 'Remediation Ineligible Tags') -split '\s*;\s*')
+    $copilotHolds = (ConvertFrom-LoaCopilotPlanEvidence -Text (Get-TlCell $UserRow 'Copilot Plan Evidence')).InUse
+    if (($script:TlKioskTiers -contains $CandidateTier) -and ($ineligible -contains 'FRONTLINE_DOWNGRADE') -and -not $copilotHolds) {
+        $blocked = $true
+        [void]$codes.Add('FRONTLINE_HELD')
+        [void]$notes.Add('the Frontline finding for this account is held for review, so a Frontline plan is not offered -- target base kept as current')
     }
 
     # -- A6 (evidence half ONLY; the "floor at E1" rule is rejected -- F1 and F3 both include the
