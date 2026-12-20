@@ -753,8 +753,10 @@ function Get-TargetLicenseBlockers {
 
     # -- Audit finding 11: card 081 holds the move to a Frontline plan for this account (an archive, an archive state the run could not read, or
     # IMAP use) and the row says no package may act on it, so this view does not offer the same move. Only that card's hold is read here.
+    # Recent Copilot use holds the card as well, and Build-TargetLicenseModel withholds a Frontline plan over it with its own reason (finding 31).
     $ineligible = @((Get-TlCell $UserRow 'Remediation Ineligible Tags') -split '\s*;\s*')
-    if (($script:TlKioskTiers -contains $CandidateTier) -and ($ineligible -contains 'FRONTLINE_DOWNGRADE')) {
+    $copilotHolds = (ConvertFrom-LoaCopilotPlanEvidence -Text (Get-TlCell $UserRow 'Copilot Plan Evidence')).InUse
+    if (($script:TlKioskTiers -contains $CandidateTier) -and ($ineligible -contains 'FRONTLINE_DOWNGRADE') -and -not $copilotHolds) {
         $blocked = $true
         [void]$codes.Add('FRONTLINE_HELD')
         [void]$notes.Add('the Frontline finding for this account is held for review, so a Frontline plan is not offered -- target base kept as current')

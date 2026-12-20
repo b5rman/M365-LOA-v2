@@ -13,7 +13,7 @@ BeforeDiscovery {
     $script:fagProvisioned = @(
         @{ Name = 'a measured 3,072 MB';                   Evidence = @{ SizeMB = [decimal]3072 };      Says = 'an archive mailbox, measured at 3072 MB,' }
         @{ Name = 'a measured 0 MB';                       Evidence = @{ SizeMB = [decimal]0 };         Says = 'an archive mailbox, measured at 0 MB,' }
-        @{ Name = 'a measured size that rounds to nothing'; Evidence = @{ SizeMB = [decimal]0.004 };    Says = 'an archive mailbox, measured at less than 0.01 MB,' }
+        @{ Name = 'a measured size that rounds to nothing'; Evidence = @{ SizeMB = 0.004d };    Says = 'an archive mailbox, measured at less than 0.01 MB,' }
         @{ Name = 'a cross-premises archive alone';        Evidence = @{ CrossPremises = $true };       Says = 'a cloud archive,' }
         @{ Name = 'an auto-expanding archive alone';       Evidence = @{ AutoExpanding = $true };       Says = 'an auto-expanding archive,' }
     )
@@ -381,6 +381,26 @@ Describe 'Finding 11: the other cards beside 081' {
         $model = Build-TargetLicenseModel -UserRow $run.Csv -SkuData $script:fagSku
         $model.TargetBaseSku | Should -BeExactly 'STANDARDPACK'
         @($model.BlockCodes) | Should -Be @('FRONTLINE_HELD')
+    }
+    It 'gives recent Copilot use as the reason beside the IMAP hold, and still offers no Frontline plan' {
+        $seat = New-FagSeat
+        $seat.Ctx.EmailApp.'IMAP4 App' = '2026-12-10'
+        $row = (Invoke-FagSet $seat).Csv
+        $row.'Copilot Plan Evidence' = 'Recent use: Word'
+        $model = Build-TargetLicenseModel -UserRow $row -SkuData $script:fagSku
+        $model.TargetBaseSku | Should -BeExactly 'STANDARDPACK'
+        $model.DeltaBaseAnnualEUR | Should -Be 0
+        @($model.BlockCodes) | Should -Be @('RECENT_COPILOT_USE')
+    }
+    It 'keeps the archive as the reason where recent Copilot use stands beside <Name>' -ForEach @(
+        @{ Name = 'a measured 0 MB';       Evidence = @{ SizeMB = [decimal]0 };   Code = 'ARCHIVE_PRESENT' }
+        @{ Name = 'an open archive state'; Evidence = @{ RecipientStatus = '' };  Code = 'UNMEASURED_SOURCE' }
+    ) {
+        $row = (Invoke-FagSet (New-FagSeat -Evidence $Evidence)).Csv
+        $row.'Copilot Plan Evidence' = 'Recent use: Word'
+        $model = Build-TargetLicenseModel -UserRow $row -SkuData $script:fagSku
+        $model.TargetBaseSku | Should -BeExactly 'STANDARDPACK'
+        @($model.BlockCodes) | Should -Contain $Code
     }
     It 'gives 080 the rescue it gave before on <Name> (control)' -ForEach @(
         @{ Name = 'a measured 3,072 MB';       Evidence = @{ SizeMB = [decimal]3072 };     Addon = $false; Says = 'measured at 3072 MB' }
