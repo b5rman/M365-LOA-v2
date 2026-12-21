@@ -128,22 +128,24 @@
             (Test-LoaAdminStatusUnresolved -Ctx $ctx -HighPrivilegeOnly)
         if ($ctx.CaPolicies) {
             $caCount = @($ctx.CaPolicies -split ';' | Where-Object { $_.Trim() }).Count
+            $requirement = if ($caCount -eq 1) { 'policy requires' } else { 'policies require' }
             if ($protectPolicies) {
-                $requirement = if ($caCount -eq 1) { 'policy requires' } else { 'policies require' }
                 [void]$tradeoffs.Add("$caCount Conditional Access $requirement at least Microsoft Entra ID P1")
             } else {
-                [void]$tradeoffs.Add("$caCount CA $(if ($caCount -eq 1) { 'policy' } else { 'policies' }) require Entra ID P1 (add via EMS or scope-exclude)")
+                [void]$tradeoffs.Add("$caCount CA $requirement Entra ID P1 (add via EMS or scope-exclude)")
             }
         }
         if ($ctx.MdoCoverageNonBuiltIn -and $ctx.MdoPolicyCoverage) {
             $mdoCount = @($ctx.MdoPolicyCoverage -split ';\s*' | Where-Object { $_.Trim() -and $_.Trim() -ne 'BuiltInProtection' }).Count
             # A partly read policy list shows this user in scope, but not of how many policies.
             $mdoAtLeast = if ($tenant.ContainsKey('MdoCoverageChecked') -and -not $tenant.MdoCoverageChecked) { 'at least ' } else { '' }
-            if ($mdoCount -gt 0 -and $protectPolicies) {
+            if ($mdoCount -gt 0) {
                 $requirement = if ($mdoCount -eq 1) { 'policy requires' } else { 'policies require' }
-                [void]$tradeoffs.Add("$mdoAtLeast$mdoCount Defender for Office 365 $requirement Plan 1 coverage")
-            } elseif ($mdoCount -gt 0) {
-                [void]$tradeoffs.Add("$mdoAtLeast$mdoCount MDO $(if ($mdoCount -eq 1) { 'policy' } else { 'policies' }) require MDO P1 (add standalone or scope-exclude)")
+                if ($protectPolicies) {
+                    [void]$tradeoffs.Add("$mdoAtLeast$mdoCount Defender for Office 365 $requirement Plan 1 coverage")
+                } else {
+                    [void]$tradeoffs.Add("$mdoAtLeast$mdoCount MDO $requirement MDO P1 (add standalone or scope-exclude)")
+                }
             }
         }
         if ($tenant.ContainsKey('CaDataLoaded') -and -not $tenant.CaDataLoaded) { $naUnchecked.Add('Conditional Access policies') }

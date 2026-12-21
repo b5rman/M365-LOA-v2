@@ -8,6 +8,7 @@
         $protectSignIn = ($ctx.IsAdmin -and -not $ctx.IsLowPrivAdmin) -or
             (Test-LoaAdminStatusUnresolved -Ctx $ctx -HighPrivilegeOnly)
         $protectionAdvice = 'Consider covering the licensing gap while keeping existing sign-in protection in place.'
+        $mailProtectionAdvice = 'Consider how to maintain existing mail protection while resolving the licensing gap.'
         # Batch 3 Item 1: shared name-list formatter -- 1-3 names inline after a colon,
         # 4+ shows the first three plus an ellipsis (the count itself is already in the
         # sentence).
@@ -281,7 +282,8 @@
             $rec.Tag = 'MDO_COMPLIANCE'; $rec.Category = & $categoryFor 'MDO_COMPLIANCE'
             # RC6 ord 40: see the CA_MDO_COMBINED branch above -- BuiltInProtection excluded.
             $mdoCount = @($ctx.MdoPolicyCoverage -split ';\s*' | Where-Object { $_ -and $_ -ne 'BuiltInProtection' }).Count
-            $rec.Text = "Mailbox is covered by $mdoCount Defender for Office 365 $(if ($mdoCount -eq 1) { 'policy' } else { 'policies' })$mdoSummaryNote but has no MDO P1 entitlement. MDO P1 is required ($([char]0x20AC)$($mdoP1Cost.ToString('N2', [cultureinfo]::InvariantCulture))/mo, $([char]0x20AC)$($mdoP1Annual.ToString('N2', [cultureinfo]::InvariantCulture))/yr) -- note that M365 E3/E5, Office 365 E3/E5, and Business Premium already include MDO P1 (the E3 suites as of Microsoft's summer 2026 packaging update). Review whether assigning MDO P1 or excluding this mailbox from policy scope is the appropriate action.$($ctx.MdoUpnNote)"
+            $mailAdvice = if ($protectSignIn) { $mailProtectionAdvice } else { 'Review whether assigning MDO P1 or excluding this mailbox from policy scope is the appropriate action.' }
+            $rec.Text = "Mailbox is covered by $mdoCount Defender for Office 365 $(if ($mdoCount -eq 1) { 'policy' } else { 'policies' })$mdoSummaryNote but has no MDO P1 entitlement. MDO P1 is required ($([char]0x20AC)$($mdoP1Cost.ToString('N2', [cultureinfo]::InvariantCulture))/mo, $([char]0x20AC)$($mdoP1Annual.ToString('N2', [cultureinfo]::InvariantCulture))/yr) -- note that M365 E3/E5, Office 365 E3/E5, and Business Premium already include MDO P1 (the E3 suites as of Microsoft's summer 2026 packaging update). $mailAdvice$($ctx.MdoUpnNote)"
             $rec.ComplianceCost = $mdoP1Annual; $rec.Confidence = 'High'; $rec.Tier = 3
             $results.Add($rec)
         }
@@ -460,7 +462,9 @@
                         "All of the listed CA policies target all users, so excluding this account requires an explicit per-policy exclusion rather than a group change. "
                     }
                 } else { "" }
-                if ($protectSignIn -and $r.Tag -in 'CA_COMPLIANCE','CA_MDO_COMBINED') {
+                if ($protectSignIn -and $r.Tag -eq 'MDO_COMPLIANCE') {
+                    $enforcementClause = if ($ctx.IsAccountEnabled) { $mailProtectionAdvice } else { "$disabledFact $mailProtectionAdvice" }
+                } elseif ($protectSignIn -and $r.Tag -in 'CA_COMPLIANCE','CA_MDO_COMBINED') {
                     $caLeverSentence = ''
                     $enforcementClause = if ($ctx.IsAccountEnabled) {
                         "Consider $licenseNames coverage while keeping existing sign-in protection in place."
@@ -496,7 +500,7 @@
             foreach ($r in $results) {
                 if ($tenant -and $tenant['IncludeAssessmentText'] -and $r.ComplianceCost -gt 0) { $r.Metadata.Presentation = @{ ExcludedCost=$r.ComplianceCost } }
                 $r.ComplianceCost = 0
-                if ($protectSignIn -and $r.Tag -in 'CA_COMPLIANCE','CA_MDO_COMBINED','RISK_CA_COMPLIANCE') {
+                if ($protectSignIn -and $r.Tag -in 'CA_COMPLIANCE','CA_MDO_COMBINED','RISK_CA_COMPLIANCE','MDO_COMPLIANCE') {
                     $r.Text += ' The savings estimate already includes license removal, so no compliance cost is included here.'
                     continue
                 }

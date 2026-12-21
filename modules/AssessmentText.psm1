@@ -273,9 +273,9 @@ function Get-LoaFindingText {
     $supported = $true
     $comparison = $facts.Comparison
     $relation = ''
-    $protectedRole = $tag -in 'CA_COMPLIANCE','CA_MDO_COMBINED','RISK_CA_COMPLIANCE','BUNDLE_OPPORTUNITY' -and
+    $protectedRole = $tag -in 'CA_COMPLIANCE','CA_MDO_COMBINED','RISK_CA_COMPLIANCE','MDO_COMPLIANCE','BUNDLE_OPPORTUNITY' -and
         (($c.IsAdmin -and -not $c.IsLowPrivAdmin) -or (Test-LoaAdminStatusUnresolved -Ctx $c -HighPrivilegeOnly))
-    $protectSignIn = $protectedRole -and $tag -ne 'BUNDLE_OPPORTUNITY'
+    $protectSignIn = $protectedRole -and $tag -notin 'BUNDLE_OPPORTUNITY','MDO_COMPLIANCE'
     $message = switch ($tag) {
         'CA_COMPLIANCE' {
             if ($ca) { "The audit found $ca without detected Entra ID P1 coverage." }
@@ -777,6 +777,8 @@ function Get-LoaFindingText {
         $rank = 2
         if ($protectSignIn) {
             $message += ' Existing sign-in protection should remain in place during the licensing review.'
+        } elseif ($protectedRole -and $tag -eq 'MDO_COMPLIANCE') {
+            $message += ' Existing mail protection should remain in place during the licensing review.'
         }
         if (-not $c.IsLicensed) {
             $subject = if ($c.IsSharedMailbox) { 'shared mailbox' } else { 'account' }
@@ -787,7 +789,7 @@ function Get-LoaFindingText {
         }
         if ($facts.MailboxUnlicensed) { $message = "Verify licensing for the mailbox itself first. $message" }
         if ($facts.ExcludedCost -gt 0) {
-            if ($protectSignIn) {
+            if ($protectedRole) {
                 $message += " The savings estimate already includes license removal, so the $(Format-LoaAmount $facts.ExcludedCost) annual coverage cost is excluded."
             } else {
                 $message += " The $(Format-LoaAmount $facts.ExcludedCost) annual coverage cost is excluded pending review."

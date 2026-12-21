@@ -29,6 +29,44 @@ Describe 'Evidence from real scenario evaluations' {
             New-LoaAssessmentPresentation -Context $ctx -Row $row -Recommendations @($rec) -ReportPeriod D90
         }
     }
+    It 'Defender-only advice keeps mail protection for <Role> on <State>' -ForEach @(
+        foreach ($role in 'High','OpenHigh','LowWithOpenHigh','Ordinary') {
+            foreach ($state in 'Licensed','Unlicensed','Blocked','Booked','Unentitled') {
+                @{Role=$role; State=$state}
+            }
+        }
+    ) {
+        $ctx = [UserContext]@{
+            IsLicensed=($State -notin 'Unlicensed','Blocked'); IsAccountEnabled=($State -ne 'Blocked')
+            IsAdmin=($Role -in 'High','LowWithOpenHigh'); IsLowPrivAdmin=($Role -eq 'LowWithOpenHigh')
+            MailboxType='UserMailbox'; MdoPolicyCoverage='SafeLinks'; MdoCoverageNonBuiltIn=$true
+        }
+        if ($ctx.IsLicensed) { $ctx.SkuList=@('EXCHANGESTANDARD') }
+        if ($State -eq 'Unentitled') { $ctx.SkuList=@('O365_BUSINESS') }
+        if ($Role -like '*OpenHigh') { $ctx.MissingDataSources=@('AdminRoles','AdminRolesHighPriv') }
+        $ctx.EffectiveSkuSet=[Collections.Generic.HashSet[string]]::new()
+        $prior = if ($State -eq 'Booked') { @{DORMANT_ADMIN=@(@{Savings=42d})} } else { @{} }
+        $def = & "$PSScriptRoot/../scenarios/110-ComplianceGaps.ps1"
+        $rec = @(& $def.Evaluate $ctx $prior @{SkuData=$catalog;IncludeAssessmentText=$true;UserDisabledPlansMap=@{}})[0]
+        $rec.Tag | Should -Be 'MDO_COMPLIANCE'
+        $cost = if ($State -eq 'Licensed') { 20.76d } else { 0d }
+        $rec.ComplianceCost | Should -Be $cost
+        if ($State -eq 'Unentitled') { $rec.Text | Should -Match 'mailbox itself is therefore unlicensed' }
+        if ($State -eq 'Blocked') { $rec.Text | Should -Match 'keeps filtering' }
+        if ($Role -eq 'Ordinary') {
+            $rec.Text | Should -Match 'excluding'
+            return
+        }
+        $row = [pscustomobject]@{Assessment=$rec.Text;'All Tags'=$rec.Tag;'Estimated Annual Savings (EUR)'=0;'Estimated Compliance Cost (EUR)'=$cost}
+        $copy = New-LoaAssessmentPresentation -Context $ctx -Row $row -Recommendations @($rec)
+        foreach ($text in $rec.Text,$copy.Summary,$copy.Details) {
+            $text | Should -Match 'mail protection'
+            $text | Should -Not -Match 'exclud(ing|e this)|policy exception|removing the account|sign-in protection|pending review'
+            if ($State -eq 'Booked') { $text | Should -Match 'savings estimate already includes license removal' }
+        }
+        if ($State -eq 'Booked') { $copy.Summary | Should -Match '20\.76' }
+    }
+
     It '278 privilege guard does not infer a role from a zero Review alone (<_>)' -ForEach @('None','Low','OpenLow') {
         $ctx = [UserContext]@{ IsLicensed=$true; IsAccountEnabled=$true; IsAdmin=($_ -eq 'Low')
             IsLowPrivAdmin=($_ -eq 'Low'); SkuList=@('OFFICESUBSCRIPTION','EXCHANGESTANDARD') }

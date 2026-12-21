@@ -16448,7 +16448,7 @@ Describe 'Scenario evaluation -- 110-ComplianceGaps (audit-fix regressions)' {
         $script:s110fix = $script:allScenarios | Where-Object { $_.Tag -eq 'COMPLIANCE_GAP' }
         $script:tenant110fix = New-TestTenantContext
         # A copy of 'Batch B''s stub, the one file order handed this Describe before. Plain, not script:, so it stays in
-        # this block: three Describes define a script: New-StubScenario of their own, and a BeforeAll-defined helper exists
+        # this block. Only Batch B defines script:New-StubScenario, and a BeforeAll-defined helper exists
         # only once its block has run (Pester 6's Run.Shuffle ran this Describe before 'Batch B').
         function New-StubScenario {
             param([string]$Tag, [int]$Priority = 1)
@@ -57818,8 +57818,8 @@ Describe 'Task S6 -- compliance + remainder compaction (110/232/255/256/265/271/
             $t | Should -Match 'exceeds the 50 GB cap on E1'
             $t | Should -Match 'no auto-expanding archive'
             $t | Should -Match 'Cloud PC Enterprise assigned'
-            $t | Should -Match 'require Entra ID P1'
-            $t | Should -Match 'require MDO P1'
+            $t | Should -Match '1 CA policy requires Entra ID P1'
+            $t | Should -Match '2 MDO policies require MDO P1'
         }
 
         It 'MONEY: Savings / Tier / Confidence / Tag survive the text pass' {

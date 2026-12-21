@@ -607,7 +607,7 @@ function Build-RemediationPlan {
                 }
             }
             [void]$compAcc[$key].Tags.Add($compTag)
-            if ($protectedRole -and $compTag -in 'CA_COMPLIANCE','CA_MDO_COMBINED','RISK_CA_COMPLIANCE') {
+            if ($protectedRole -and $compTag -in 'CA_COMPLIANCE','CA_MDO_COMBINED','RISK_CA_COMPLIANCE','MDO_COMPLIANCE') {
                 $compAcc[$key].ProtectedCount = 1 + [int]$compAcc[$key].ProtectedCount
             }
             $compAcc[$key].Users.Add($userObj)
@@ -899,19 +899,23 @@ function Build-RemediationPlan {
             $pkgSteps = "$lead $advice"
         }
         if ($acc.ProtectedCount) {
-            $coverage = switch (@($acc.Tags)[0]) {
+            $coverageTag = @($acc.Tags)[0]
+            $coverage = switch ($coverageTag) {
+                MDO_COMPLIANCE { 'Defender for Office 365 Plan 1' }
                 RISK_CA_COMPLIANCE { 'Microsoft Entra ID P2' }
                 CA_MDO_COMBINED { 'Microsoft Entra ID P1 and Defender for Office 365 Plan 1' }
                 default { 'Microsoft Entra ID P1' }
             }
             # Retain site-specific safeguards alongside the privileged account advice.
             $stockChoices = @('Decision: license up (Entra P1) or rescope the policy',
-                'Decision: license up (Entra P2) or remove risk conditions', 'Decision per population: license up or rescope')
+                'Decision: license up (Entra P2) or remove risk conditions', 'Decision per population: license up or rescope',
+                'Decision: license up (MDO P1) or rescope the policy')
             $protected = $acc.ProtectedCount
             $others = $accUsers.Count - $protected
             $subject = if ($protected -eq 1) { 'the account' } else { "the $protected accounts" }
+            $protection = if ($coverageTag -eq 'MDO_COMPLIANCE') { 'mail' } else { 'sign-in' }
             $prereqs = @($prereqs | Where-Object { $_ -notin $stockChoices }) +
-                'Existing sign-in protection should remain in place during the licensing review.'
+                "Existing $protection protection should remain in place during the licensing review."
             $lead = if ($accUsers.Count -eq 1) { 'This account has confirmed or possible high privilege.' }
                     elseif ($protected -eq 1) { "1 of $($accUsers.Count) accounts has confirmed or possible high privilege." }
                     else { "$protected of $($accUsers.Count) accounts have confirmed or possible high privilege." }

@@ -24,6 +24,49 @@ BeforeAll {
     $regular = New-MemberRow 'DUPLICATE' '24' 'DUPLICATE=24' s
 }
 Describe 'Reviewed remediation packages' {
+    It 'Defender-only advice separates protected and ordinary members in <Shape> packages' -ForEach @(
+        @{Shape='confirmed'; High=$true; Open=$false; Others=0}
+        @{Shape='unresolved'; High=$false; Open=$true; Others=0}
+        @{Shape='mixed'; High=$true; Open=$true; Others=1}
+        @{Shape='reversed'; High=$true; Open=$true; Others=1}
+        @{Shape='ordinary'; High=$false; Open=$false; Others=1}
+    ) {
+        $rows = @(
+            if ($High) {
+                $member = New-MemberRow -tags 'MDO_COMPLIANCE' -id high -Reviewed
+                $member | Add-Member NoteProperty 'Admin Privilege Level' 'High'
+                $member
+            }
+            if ($Open) {
+                $member = New-MemberRow -tags 'MDO_COMPLIANCE' -id open -Reviewed
+                $member | Add-Member NoteProperty 'Missing Data Sources' 'AdminRoles; AdminRolesHighPriv'
+                $member
+            }
+            if ($Others) { New-MemberRow -tags 'MDO_COMPLIANCE' -id other -Reviewed }
+        )
+        if ($Shape -eq 'reversed') { [array]::Reverse($rows) }
+        foreach ($row in $rows) { $row.'Estimated Compliance Cost (EUR)' = 20.76d }
+        $raw = New-PackagePlan $rows
+        $view = ConvertTo-LoaRemediationDisplayPlan $raw
+        foreach ($plan in $raw,$view) {
+            $plan.ComplianceLane.Count | Should -Be 1
+            $pkg = $plan.ComplianceLane[0]
+            $pkg.UserCount | Should -Be $rows.Count
+            $pkg.ComplianceCostEUR | Should -Be ($rows.Count * 20.76d)
+            if ($Shape -eq 'ordinary') {
+                $pkg.Steps | Should -Match 'exclu'
+                continue
+            }
+            ($pkg.Prerequisites -join ' ') | Should -Match 'mail protection'
+            ($pkg.Prerequisites -join ' ') | Should -Not -Match 'rescope|sign-in'
+            $pkg.Steps | Should -Match 'Defender for Office 365 Plan 1'
+            $pkg.Steps | Should -Not -Match 'exclu|sign-in|Entra ID'
+            if ($Others) { $pkg.Steps | Should -Match 'other account.*policy scope' }
+            else { $pkg.Steps | Should -Not -Match 'policy scope' }
+        }
+        if ($Shape -ne 'ordinary') { ($pkg.Display.Actions -join ' ') | Should -Be $pkg.Steps }
+    }
+
     It '278 privilege guard keeps <_> reviews beside paid members without crediting them' -ForEach @('High','OpenHigh') {
         $review = New-MemberRow 'NEVER_ACTIVATED;BUNDLE_OPPORTUNITY;CA_COMPLIANCE' -Reviewed
         if ($_ -eq 'High') { $review | Add-Member NoteProperty 'Admin Privilege Level' 'High' }
