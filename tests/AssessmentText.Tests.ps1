@@ -29,6 +29,75 @@ Describe 'Evidence from real scenario evaluations' {
             New-LoaAssessmentPresentation -Context $ctx -Row $row -Recommendations @($rec) -ReportPeriod D90
         }
     }
+    It '278 privilege guard does not infer a role from a zero Review alone (<_>)' -ForEach @('None','Low','OpenLow') {
+        $ctx = [UserContext]@{ IsLicensed=$true; IsAccountEnabled=$true; IsAdmin=($_ -eq 'Low')
+            IsLowPrivAdmin=($_ -eq 'Low'); SkuList=@('OFFICESUBSCRIPTION','EXCHANGESTANDARD') }
+        if ($_ -eq 'OpenLow') { $ctx.MissingDataSources=@('AdminRoles') }
+        $rec = [Recommendation]@{Tag='BUNDLE_OPPORTUNITY'; Confidence='Review'; Savings=0; Text='Review consolidation.'}
+        $row = [pscustomobject]@{Assessment=$rec.Text;'All Tags'=$rec.Tag;'Estimated Annual Savings (EUR)'=0;'Estimated Compliance Cost (EUR)'=0}
+        $copy = New-LoaAssessmentPresentation -Context $ctx -Row $row -Recommendations @($rec)
+        $copy.Summary | Should -Match 'Business Standard.*mail and Office'
+        $copy.Summary | Should -Not -Match 'privilege|administrative responsibilities'
+    }
+
+    It '278 privilege guard explains the excluded cost beside a booked removal for <_>' -ForEach @('High','OpenHigh') {
+        $ctx = [UserContext]@{ IsLicensed=$true; IsAccountEnabled=$true; IsAdmin=($_ -eq 'High')
+            SkuList=@('EXCHANGESTANDARD'); CaPolicies='Policy A'; AnnualCost=42d }
+        if (!$ctx.IsAdmin) { $ctx.MissingDataSources=@('AdminRoles','AdminRolesHighPriv') }
+        $ctx.EffectiveSkuSet=[Collections.Generic.HashSet[string]]::new()
+        $def = & "$PSScriptRoot/../scenarios/110-ComplianceGaps.ps1"
+        $tenant=@{SkuData=$catalog;IncludeAssessmentText=$true;UserDisabledPlansMap=@{}}
+        $rec = @(& $def.Evaluate $ctx @{DORMANT_ADMIN=@(@{Savings=42d})} $tenant)[0]
+        $rec.ComplianceCost | Should -Be 0
+        $rec.Metadata.Presentation.ExcludedCost | Should -Be 76.92d
+        $row = [pscustomobject]@{Assessment=$rec.Text;'All Tags'=$rec.Tag;'Estimated Annual Savings (EUR)'=0;'Estimated Compliance Cost (EUR)'=0}
+        $copy = New-LoaAssessmentPresentation -Context $ctx -Row $row -Recommendations @($rec)
+        $copy.Summary | Should -Match '76\.92'
+        $copy.Summary | Should -Match 'savings estimate already includes license removal'
+        $copy.Summary | Should -Not -Match 'pending review'
+        $copy.Details | Should -Match 'sign-in protection'
+    }
+
+    It '271 keeps policy protection in the supporting findings for <_>' -ForEach @('High','OpenHigh','LowWithOpenHigh','Ordinary') {
+        $fields = @{ LastSignIn='2026-11-01'; SkuList=@('OFFICESUBSCRIPTION','EXCHANGESTANDARD')
+            IsAdmin=($_ -in 'High','LowWithOpenHigh'); IsLowPrivAdmin=($_ -eq 'LowWithOpenHigh')
+            CaPolicies='Policy A'; MdoPolicyCoverage='SafeLinks; SafeAttachments'; MdoCoverageNonBuiltIn=$true }
+        if ($_ -in 'OpenHigh','LowWithOpenHigh') { $fields.MissingDataSources=@('AdminRoles','AdminRolesHighPriv') }
+        $copy = Get-ScenarioPresentation 271 $fields
+        if ($_ -eq 'Ordinary') {
+            $copy.Details | Should -Match 'add via EMS or scope-exclude'
+        } else {
+            $copy.Details | Should -Not -Match 'exclud|exception|rescope'
+            $copy.Details | Should -Match '1 Conditional Access policy requires.*Entra ID P1'
+            $copy.Details | Should -Match '2 Defender for Office 365 policies require.*Plan 1'
+        }
+    }
+
+    It '278 privilege guard distinguishes <_> in the rendered finding' -ForEach @('High','OpenHigh') {
+        $ctx = [UserContext]@{ IsLicensed=$true; IsAccountEnabled=$true; IsAdmin=($_ -eq 'High')
+            SkuList=@('OFFICESUBSCRIPTION','EXCHANGESTANDARD'); AnnualCost=236.04d }
+        if (!$ctx.IsAdmin) { $ctx.MissingDataSources=@('AdminRoles','AdminRolesHighPriv') }
+        $def = & "$PSScriptRoot/../scenarios/278-BundleOpportunity.ps1"
+        $rec = @(& $def.Evaluate $ctx @{} @{TenantFamily='Business';BusinessFamilyConsumed=10;BusinessFamilyProvisioned=10;SkuData=$catalog})[0]
+        $row = [pscustomobject]@{Assessment=$rec.Text;'All Tags'=$rec.Tag;'Estimated Annual Savings (EUR)'=0;'Estimated Compliance Cost (EUR)'=0}
+        $copy = New-LoaAssessmentPresentation -Context $ctx -Row $row -Recommendations @($rec)
+        foreach ($text in $copy.Summary,$copy.Details) {
+            $text | Should -Match 'Business Standard'
+            if ($ctx.IsAdmin) {
+                $text | Should -Match 'responsibilities'
+                $text | Should -Not -Match 'ruled out|could not|unconfirmed'
+            } else { $text | Should -Match 'could not rule out|unconfirmed' }
+        }
+    }
+
+    It '278 privilege guard protects <_> in reviewed CA advice' -ForEach @('High','OpenHigh') {
+        $fields = @{ IsAdmin=($_ -eq 'High'); CaPolicies='Policy A'; IsLicensed=$false; SkuList=@() }
+        if (!$fields.IsAdmin) { $fields.MissingDataSources=@('AdminRoles','AdminRolesHighPriv') }
+        $copy = Get-ScenarioPresentation 110 $fields
+        $copy.Summary | Should -Match 'sign-in protection'
+        $copy.Summary | Should -Not -Match 'exception|exclud'
+    }
+
     It 'keeps the hold uncertainty emitted by scenario <id> when Exchange was unread' -ForEach @(
         @{id='010';fields=@{IsAccountEnabled=$false}}
         @{id='025';fields=@{IsSharedMailbox=$true}}

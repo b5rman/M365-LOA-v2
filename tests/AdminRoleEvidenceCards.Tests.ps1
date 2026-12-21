@@ -1,3 +1,5 @@
+using module ../modules/Classes.psm1
+
 # Audit finding 07, card by card: what each assessment does on an account whose admin status, or role-based Conditional Access scope, this
 # run could not confirm (owner rulings of 2026-12-18). tests/AdminRoleEvidence.Tests.ps1 proves how the collector and the context produce the
 # four stamps; this file proves what every card that reads them does, through the real Evaluate of the whole scenario set in order.
@@ -238,5 +240,50 @@ Describe 'Finding 07 cards: no state books more on a seat than either answer to 
         foreach ($state in $script:arcStates.Keys) {
             (Get-ArcMoney (Get-ArcSeat 'Business' 'nonGuestActive' $_ $state).rowSav) | Should -BeLessOrEqual $plain -Because "state $state"
         }
+    }
+}
+
+Describe '278 privilege guard after the Apps and Exchange decisions' {
+    BeforeAll {
+        Import-Module "$script:arcRoot/modules/Helpers.psm1" -DisableNameChecking -Force
+        Import-Module "$script:arcRoot/modules/ScenarioEngine.psm1" -DisableNameChecking -Force
+        $script:bundleData = Initialize-SkuData -ScriptRoot $script:arcRoot
+        $script:bundleCards = @(Import-Scenarios -Path "$script:arcRoot/scenarios" |
+            Where-Object { $_.Priority -in 190, 205, 278 })
+        $script:bundleCards.Count | Should -Be 3
+    }
+
+    It 'keeps only <Expected> at EUR <Amount> for <Role> and <Apps>' -ForEach @(
+        foreach ($role in 'High', 'OpenHigh', 'Low', 'OpenLow') {
+            @{ Role = $role; Apps = 'O365_BUSINESS'; Expected = 'BUNDLE_OPPORTUNITY'; Amount = 27.72d }
+            if ($role -in 'Low', 'OpenLow') {
+                @{ Role = $role; Apps = 'OFFICESUBSCRIPTION'; Expected = 'APPS_ARBITRAGE'; Amount = 55.44d }
+            } else {
+                @{ Role = $role; Apps = 'OFFICESUBSCRIPTION'; Expected = 'BUNDLE_OPPORTUNITY'; Amount = 0 }
+            }
+        }
+    ) {
+        $ctx = [UserContext]::new()
+        $ctx.IsAccountEnabled = $true
+        $ctx.IsLicensed = $true
+        $ctx.SkuList = @($Apps, 'EXCHANGESTANDARD')
+        $ctx.IsAdmin = $Role -in 'High', 'Low'
+        $ctx.IsLowPrivAdmin = $Role -eq 'Low'
+        $ctx.MissingDataSources = switch ($Role) {
+            'OpenHigh' { 'AdminRoles'; 'AdminRolesHighPriv' }
+            'OpenLow' { 'AdminRoles' }
+        }
+        $tenant = @{
+            TenantFamily = 'Business'; AppsEntToBizEligible = $true; SkuData = $script:bundleData
+            BusinessFamilyConsumed = 10; BusinessFamilyProvisioned = 10
+            AvailableData = @('ActivityData', 'SignInData', 'M365AppUsageData')
+        }
+        Reset-ScenarioErrorTotal
+        $cards = @(Invoke-Scenarios -Scenarios $script:bundleCards -Context $ctx -TenantContext $tenant)
+        Get-ScenarioErrorTotal | Should -Be 0
+        $cards.Count | Should -Be 1
+        $cards[0].Savings | Should -Be $Amount
+        if ($Amount -eq 0) { $cards[0].Confidence | Should -Be 'Review' }
+        ($cards.Tag -join ',') | Should -Be $Expected
     }
 }

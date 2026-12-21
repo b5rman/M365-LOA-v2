@@ -33672,6 +33672,121 @@ Describe 'Same-seat fix -- 278-BundleOpportunity defers to 190-Arbitrage APPS_AR
         }
     }
 
+    It '278 privilege guard for <Apps> with <Exchange> and <Role>' -ForEach @(
+        foreach ($exchange in 'EXCHANGESTANDARD', 'EXCHANGEDESKLESS') {
+            foreach ($apps in 'OFFICESUBSCRIPTION', 'O365_BUSINESS', 'SMB_BUSINESS') {
+                foreach ($role in 'None', 'High', 'Low', 'OpenHigh', 'OpenLow', 'LowWithOpenHigh', 'CaOnly') {
+                    @{ Apps = $apps; Exchange = $exchange; Role = $role }
+                }
+            }
+        }
+    ) {
+        $ctx = New-BaseUserContext
+        $ctx.IsAccountEnabled = $true
+        $ctx.SkuList = @($Apps, $Exchange)
+        $ctx.IsAdmin = $Role -in 'High', 'Low', 'LowWithOpenHigh'
+        $ctx.IsLowPrivAdmin = $Role -in 'Low', 'LowWithOpenHigh'
+        $ctx.MissingDataSources = switch ($Role) {
+            { $_ -like '*OpenHigh' } { 'AdminRoles'; 'AdminRolesHighPriv' }
+            'OpenLow' { 'AdminRoles' }
+            'CaOnly' { 'EntraCARoles'; 'EntraRiskCARoles' }
+        }
+        $tenant = New-Ssf278Tenant
+        $tenant.BusinessFamilyProvisioned = 10
+        $card = & $script:ssf278f.Evaluate $ctx @{} $tenant
+        if ($Apps -eq 'OFFICESUBSCRIPTION' -and $Role -in 'High', 'OpenHigh', 'LowWithOpenHigh') {
+            $card.Tag | Should -Be 'BUNDLE_OPPORTUNITY'
+            $card.Savings | Should -Be 0
+            $card.Confidence | Should -Be 'Review'
+            $card.Text | Should -Match 'Business Standard'
+            $card.Text | Should -Match 'high-privilege'
+            $card.Text | Should -Not -Match 'saves|83[.,]16|61[.,]92'
+        } else {
+            $card.Tag | Should -Be 'BUNDLE_OPPORTUNITY'
+            $card.Savings | Should -BeGreaterThan 0
+        }
+    }
+
+    It '278 privilege guard follows the selected Apps license when both are held' {
+        $ctx = New-BaseUserContext
+        $ctx.IsAccountEnabled = $true
+        $ctx.IsAdmin = $true
+        $ctx.IsLowPrivAdmin = $false
+        $tenant = New-Ssf278Tenant
+        $tenant.BusinessFamilyProvisioned = 10
+        $ctx.SkuList = @('O365_BUSINESS', 'OFFICESUBSCRIPTION', 'EXCHANGESTANDARD')
+        (& $script:ssf278f.Evaluate $ctx @{} $tenant).Savings | Should -Be 27.72d
+        $ctx.SkuList = @('OFFICESUBSCRIPTION', 'O365_BUSINESS', 'EXCHANGESTANDARD')
+        (& $script:ssf278f.Evaluate $ctx @{} $tenant).Confidence | Should -Be 'Review'
+    }
+
+    It '278 privilege guard preserves <_> eligibility checks' -ForEach @('Capacity','Claim','NoExchange','Enterprise') {
+        $ctx = New-BaseUserContext
+        $ctx.IsAccountEnabled = $true
+        $ctx.IsAdmin = $true
+        $ctx.IsLowPrivAdmin = $false
+        $ctx.SkuList = @('OFFICESUBSCRIPTION','EXCHANGESTANDARD')
+        $tenant = New-Ssf278Tenant
+        $tenant.BusinessFamilyProvisioned = 10
+        $prior = @{}
+        switch ($_) {
+            'Capacity' { $tenant.BusinessFamilyProvisioned = 300 }
+            'Claim' { $prior.APPS_ARBITRAGE = @(@{ Savings = 55.44d }) }
+            'NoExchange' { $ctx.SkuList = @('OFFICESUBSCRIPTION') }
+            'Enterprise' { $tenant.TenantFamily = 'Enterprise' }
+        }
+        & $script:ssf278f.Evaluate $ctx $prior $tenant | Should -BeNullOrEmpty
+    }
+
+    It '278 privilege guard preserves CA protection for <_>' -ForEach @('General','Risk','Combined','Unlicensed') {
+        $ctx = New-BaseUserContext
+        $ctx.IsAccountEnabled = $true
+        $ctx.IsAdmin = $true
+        $ctx.IsLowPrivAdmin = $false
+        $ctx.IsLicensed = $_ -ne 'Unlicensed'
+        $ctx.SkuList = @('OFFICESUBSCRIPTION','EXCHANGESTANDARD')
+        $ctx.CaPolicies = 'Policy A'
+        $ctx.MatchedScopedCaPolicy = $true
+        if ($_ -eq 'Risk') {
+            $ctx.RiskPolicies = 'Risk policy'
+            $ctx.MatchedScopedRiskPolicy = $true
+        }
+        if ($_ -eq 'Combined') {
+            $ctx.MdoPolicyCoverage = 'SafeLinks'
+            $ctx.MdoCoverageNonBuiltIn = $true
+        }
+        $scenario = $script:allScenarios | Where-Object Priority -eq 110
+        $cards = @(& $scenario.Evaluate $ctx @{} (New-Ssf278Tenant))
+        $tag = switch ($_) {
+            Risk { 'RISK_CA_COMPLIANCE' }
+            Combined { 'CA_MDO_COMBINED' }
+            default { 'CA_COMPLIANCE' }
+        }
+        $card = $cards | Where-Object Tag -eq $tag
+        $card.Text | Should -Match 'sign-in protection'
+        $card.Text | Should -Not -Match 'exclud|removing the account'
+        if ($_ -eq 'General') { $card.ComplianceCost | Should -Be 76.92d }
+        if ($_ -eq 'Risk') { $card.ComplianceCost | Should -Be 109.68d }
+        if ($_ -eq 'Unlicensed') { $card.ComplianceCost | Should -Be 0 }
+    }
+
+    It '278 privilege guard explains a booked removal for <_>' -ForEach @('High','OpenHigh') {
+        $ctx = New-BaseUserContext
+        $ctx.IsAccountEnabled = $true
+        $ctx.IsAdmin = $_ -eq 'High'
+        $ctx.IsLowPrivAdmin = $false
+        if (!$ctx.IsAdmin) { $ctx.MissingDataSources = @('AdminRoles','AdminRolesHighPriv') }
+        $ctx.SkuList = @('EXCHANGESTANDARD')
+        $ctx.CaPolicies = 'Policy A'
+        $scenario = $script:allScenarios | Where-Object Priority -eq 110
+        $prior = @{DORMANT_ADMIN=@(@{Savings=42d})}
+        $rec = @(& $scenario.Evaluate $ctx $prior (New-Ssf278Tenant))[0]
+        $rec.ComplianceCost | Should -Be 0
+        $rec.Text | Should -Match 'sign-in protection'
+        $rec.Text | Should -Match 'savings.*license removal'
+        $rec.Text | Should -Not -Match 'removal is under review|excluding'
+    }
+
     It 'Defers when APPS_ARBITRAGE fired WITH real savings off the SAME Apps-for-Enterprise SKU' {
         $ctx = New-BaseUserContext
         $ctx.IsAccountEnabled = $true

@@ -24,6 +24,112 @@ BeforeAll {
     $regular = New-MemberRow 'DUPLICATE' '24' 'DUPLICATE=24' s
 }
 Describe 'Reviewed remediation packages' {
+    It '278 privilege guard keeps <_> reviews beside paid members without crediting them' -ForEach @('High','OpenHigh') {
+        $review = New-MemberRow 'NEVER_ACTIVATED;BUNDLE_OPPORTUNITY;CA_COMPLIANCE' -Reviewed
+        if ($_ -eq 'High') { $review | Add-Member NoteProperty 'Admin Privilege Level' 'High' }
+        else { $review | Add-Member NoteProperty 'Missing Data Sources' 'AdminRoles; AdminRolesHighPriv' }
+        $review.'Estimated Compliance Cost (EUR)' = '76.92'
+        $paid = New-MemberRow -tags 'BUNDLE_OPPORTUNITY' -amount '27.72' -breakdown 'BUNDLE_OPPORTUNITY=27.72' -id b -Reviewed
+        $paid | Add-Member NoteProperty 'Admin Privilege Level' 'High'
+        $other = New-MemberRow -tags 'BUNDLE_OPPORTUNITY' -id c -Reviewed
+        $plan = New-PackagePlan @($review,$paid,$other)
+        $view = ConvertTo-LoaRemediationDisplayPlan $plan
+        $pkg = $view.Phases.Packages | Where-Object { $_.Tags -contains 'BUNDLE_OPPORTUNITY' }
+        $pkg.UserCount | Should -Be 2
+        $pkg.Users.Name | Should -Contain 'a'
+        $pkg.Users.Name | Should -Contain 'b'
+        $pkg.SavingsEUR | Should -Be 27.72d
+        $pkg.Steps | Should -Match 'Apps for enterprise.*high-privilege'
+        $pkg.Display.Actions | Should -Match 'high-privilege'
+        $pkg.Display.Lead | Should -Match '1 account.*savings.*1 account.*review'
+        $pkg.Steps | Should -Match '1 account.*savings.*1 account.*review'
+        $pkg.Steps | Should -Match 'before releasing'
+        $view.ComplianceLane[0].ComplianceCostEUR | Should -Be 76.92d
+        $view.ComplianceLane[0].Steps | Should -Not -Match 'exclud|rescope'
+        ($view.ComplianceLane[0].Display | ConvertTo-Json) | Should -Not -Match 'exclud|exception|reduction in protection'
+    }
+
+    It '278 privilege guard uses a singular verb for one protected member among three' {
+        $rows = foreach ($id in 'a','b','c') {
+            $member = New-MemberRow -tags 'CA_COMPLIANCE' -id $id -Reviewed
+            if ($id -eq 'a') { $member | Add-Member NoteProperty 'Admin Privilege Level' 'High' }
+            $member.'Estimated Compliance Cost (EUR)' = 76.92d
+            $member
+        }
+        $view = ConvertTo-LoaRemediationDisplayPlan (New-PackagePlan $rows)
+        $view.ComplianceLane[0].Display.Lead | Should -Match '1 of 3 accounts has confirmed'
+        $view.ComplianceLane[0].Steps | Should -Match 'other 2 accounts'
+    }
+
+    It '278 privilege guard scopes <Tag> advice to protected members in either order' -ForEach @(
+        @{ Tag='CA_COMPLIANCE'; Cost=76.92d; License='P1' }
+        @{ Tag='RISK_CA_COMPLIANCE'; Cost=109.68d; License='P2' }
+        @{ Tag='CA_MDO_COMBINED'; Cost=97.68d; License='Defender' }
+    ) {
+        $high = New-MemberRow -tags $Tag -id high -Reviewed
+        $high | Add-Member NoteProperty 'Admin Privilege Level' 'High'
+        $open = New-MemberRow -tags $Tag -id open -Reviewed
+        $open | Add-Member NoteProperty 'Missing Data Sources' 'AdminRoles; AdminRolesHighPriv'
+        $ordinary = New-MemberRow -tags $Tag -id ordinary -Reviewed
+        foreach ($member in $high,$open,$ordinary) { $member.'Estimated Compliance Cost (EUR)' = $Cost }
+        foreach ($first in $true,$false) {
+            $rows = if ($first) { $high,$open,$ordinary } else { $ordinary,$open,$high }
+            $raw = New-PackagePlan $rows
+            $view = ConvertTo-LoaRemediationDisplayPlan $raw
+            foreach ($plan in $raw,$view) {
+                $plan.ComplianceLane.Count | Should -Be 1
+                $pkg = $plan.ComplianceLane[0]
+                $pkg.UserCount | Should -Be 3
+                $pkg.ComplianceCostEUR | Should -Be ($Cost * 3)
+                $pkg.Steps | Should -Match '2 accounts.*high-privilege.*protection'
+                $pkg.Steps | Should -Match 'other account.*policy scope'
+                $pkg.Steps | Should -Match $License
+            }
+            $pkg.Display.Actions -join ' ' | Should -Be $pkg.Steps
+            $pkg.Display.Lead | Should -Match '2 of 3 accounts have confirmed'
+        }
+    }
+
+    It '278 privilege guard keeps the zero review ahead of every other routable zero tag' {
+        $defs = (Get-Content "$PSScriptRoot/../remediation/RemediationActions.json" -Raw | ConvertFrom-Json -AsHashtable).Actions
+        $rows = @(foreach ($tag in $defs.Keys) {
+            if ($tag -eq 'BUNDLE_OPPORTUNITY' -or $defs[$tag].Lane -eq 'Compliance') { continue }
+            $row = New-MemberRow -tags "$tag;BUNDLE_OPPORTUNITY" -id $tag -Reviewed
+            $row | Add-Member NoteProperty 'Admin Privilege Level' 'High'
+            $row
+        })
+        $rows.Count | Should -BeGreaterThan 50
+        $pkg = (New-PackagePlan $rows).Phases.Packages | Where-Object { $_.Tags -contains 'BUNDLE_OPPORTUNITY' }
+        $pkg.UserCount | Should -Be $rows.Count
+        $pkg.SavingsEUR | Should -Be 0
+    }
+
+    It '278 privilege guard respects paid claims and explicit exclusions' {
+        $paid = New-MemberRow -tags 'BUNDLE_OPPORTUNITY;DUPLICATE' -amount 12 -breakdown 'DUPLICATE=12' -Reviewed
+        $blocked = New-MemberRow -tags 'NEVER_ACTIVATED;BUNDLE_OPPORTUNITY' -id blocked -Reviewed
+        $blocked | Add-Member NoteProperty 'Remediation Ineligible Tags' 'BUNDLE_OPPORTUNITY'
+        foreach ($item in $paid,$blocked) { $item | Add-Member NoteProperty 'Admin Privilege Level' 'High' }
+        $plan = New-PackagePlan @($paid,$blocked)
+        $plan.Phases.Packages.Tags | Should -Not -Contain 'BUNDLE_OPPORTUNITY'
+        $plan.Phases.Packages.Tags | Should -Contain 'NEVER_ACTIVATED'
+        ($plan.Phases.Packages | Where-Object { $_.Tags -contains 'DUPLICATE' }).SavingsEUR | Should -Be 12
+    }
+
+    It '278 privilege guard translates standard checks and preserves custom checks' {
+        $review = New-MemberRow -tags 'BUNDLE_OPPORTUNITY' -Reviewed
+        $review | Add-Member NoteProperty 'Admin Privilege Level' 'High'
+        $raw = New-PackagePlan @($review)
+        $p = $raw.Phases.Packages | Where-Object { $_.Tags -contains 'BUNDLE_OPPORTUNITY' }
+        $p.Prerequisites += 'Local approval'
+        $view = ConvertTo-LoaRemediationDisplayPlan $raw
+        $pkg = $view.Phases.Packages | Where-Object { $_.Tags -contains 'BUNDLE_OPPORTUNITY' }
+        $pkg.Display.Checks | Should -Contain 'Local approval'
+        $pkg.Display.Checks -join ' ' | Should -Match '300.*Business Standard|Business Standard.*300'
+        $pkg.Display.Checks -join ' ' | Should -Not -Match 'headroom'
+        $pkg.Prerequisites | Should -Be $pkg.Display.Checks
+        $p.Prerequisites -join ' ' | Should -Match 'headroom'
+    }
+
     It 'checks all actions with measured member evidence in the reviewed plan' {
         # Expected substitutions for this measured fixture, independent of the display clone.
         # All other catalogue checks must survive verbatim. With-only entries supply
