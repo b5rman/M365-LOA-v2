@@ -123,15 +123,30 @@
         if ($naMailboxOpen -and -not $naExoVerified -and -not $naArchive) { $naUnchecked.Add('archive') }
         if ($naArchive)                       { [void]$tradeoffs.Add("archive is capped at 50 GB on E1/Business Basic (no auto-expanding archive) -- add Exchange Online Archiving or keep a plan with expandable archive if more capacity is needed") }
         if ($ctx.HasCpcEnterprise)            { [void]$tradeoffs.Add("Cloud PC Enterprise assigned (requires E3+ as base; downgrade would unbind it)") }
+        # A smaller plan must not suggest withdrawing protection from a potential administrator.
+        $protectPolicies = ($ctx.IsAdmin -and -not $ctx.IsLowPrivAdmin) -or
+            (Test-LoaAdminStatusUnresolved -Ctx $ctx -HighPrivilegeOnly)
         if ($ctx.CaPolicies) {
             $caCount = @($ctx.CaPolicies -split ';' | Where-Object { $_.Trim() }).Count
-            [void]$tradeoffs.Add("$caCount CA $(if ($caCount -eq 1) { 'policy' } else { 'policies' }) require Entra ID P1 (add via EMS or scope-exclude)")
+            $requirement = if ($caCount -eq 1) { 'policy requires' } else { 'policies require' }
+            if ($protectPolicies) {
+                [void]$tradeoffs.Add("$caCount Conditional Access $requirement at least Microsoft Entra ID P1")
+            } else {
+                [void]$tradeoffs.Add("$caCount CA $requirement Entra ID P1 (add via EMS or scope-exclude)")
+            }
         }
         if ($ctx.MdoCoverageNonBuiltIn -and $ctx.MdoPolicyCoverage) {
             $mdoCount = @($ctx.MdoPolicyCoverage -split ';\s*' | Where-Object { $_.Trim() -and $_.Trim() -ne 'BuiltInProtection' }).Count
             # A partly read policy list shows this user in scope, but not of how many policies.
             $mdoAtLeast = if ($tenant.ContainsKey('MdoCoverageChecked') -and -not $tenant.MdoCoverageChecked) { 'at least ' } else { '' }
-            if ($mdoCount -gt 0) { [void]$tradeoffs.Add("$mdoAtLeast$mdoCount MDO $(if ($mdoCount -eq 1) { 'policy' } else { 'policies' }) require MDO P1 (add standalone or scope-exclude)") }
+            if ($mdoCount -gt 0) {
+                $requirement = if ($mdoCount -eq 1) { 'policy requires' } else { 'policies require' }
+                if ($protectPolicies) {
+                    [void]$tradeoffs.Add("$mdoAtLeast$mdoCount Defender for Office 365 $requirement Plan 1 coverage")
+                } else {
+                    [void]$tradeoffs.Add("$mdoAtLeast$mdoCount MDO $requirement MDO P1 (add standalone or scope-exclude)")
+                }
+            }
         }
         if ($tenant.ContainsKey('CaDataLoaded') -and -not $tenant.CaDataLoaded) { $naUnchecked.Add('Conditional Access policies') }
         # A partly read Defender policy list that shows this user in scope is the "at least" trade-off above.

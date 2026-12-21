@@ -273,6 +273,9 @@ function Get-LoaFindingText {
     $supported = $true
     $comparison = $facts.Comparison
     $relation = ''
+    $protectedRole = $tag -in 'CA_COMPLIANCE','CA_MDO_COMBINED','RISK_CA_COMPLIANCE','MDO_COMPLIANCE','BUNDLE_OPPORTUNITY' -and
+        (($c.IsAdmin -and -not $c.IsLowPrivAdmin) -or (Test-LoaAdminStatusUnresolved -Ctx $c -HighPrivilegeOnly))
+    $protectSignIn = $protectedRole -and $tag -notin 'BUNDLE_OPPORTUNITY','MDO_COMPLIANCE'
     $message = switch ($tag) {
         'CA_COMPLIANCE' {
             if ($ca) { "The audit found $ca without detected Entra ID P1 coverage." }
@@ -289,7 +292,8 @@ function Get-LoaFindingText {
         'RISK_CA_COMPLIANCE' {
             $risk = Get-LoaScopeText $c.RiskPolicies 'risk-based Conditional Access'
             if (!$risk) { $risk = 'risk-based Conditional Access' }
-            "The audit found $risk without detected Entra ID P2 coverage. Keep protection in place while the owner resolves coverage or approves an exception."
+            if ($protectSignIn) { "The audit found $risk without detected Entra ID P2 coverage." }
+            else { "The audit found $risk without detected Entra ID P2 coverage. Keep protection in place while the owner resolves coverage or approves an exception." }
         }
         'PIM_COMPLIANCE' {
             'The audit identified privileged access without detected licensing for Privileged Identity Management. Preserve emergency access while the role owner assesses continued eligibility.'
@@ -712,7 +716,15 @@ function Get-LoaFindingText {
         'BIZ_BASIC_REVIEW' { 'Desktop Office requirements remain uncertain. A change to Business Basic depends on web and mobile apps meeting those needs.' }
         { $_ -in 'BIZ_PURVIEW_REVIEW','BIZ_PURVIEW_WASTE' } { 'The Purview add-on warrants review against deployed controls and planned compliance requirements. Preserve any required protection.' }
         'BUNDLE' { 'One Microsoft 365 suite could replace separate licenses if the required productivity, Windows and security services remain covered.' }
-        'BUNDLE_OPPORTUNITY' { 'Business Standard may replace separate mail and Office licenses if mailbox, desktop and subscription requirements are met.' }
+        'BUNDLE_OPPORTUNITY' {
+            if ($protectedRole -and $rec.Confidence -eq 'Review' -and $rec.Savings -eq 0) {
+                if ($c.IsAdmin -and !$c.IsLowPrivAdmin) {
+                    'Business Standard could be reconsidered if administrative responsibilities move to a separate account. No consolidation savings are included.'
+                } else {
+                    'High-privilege access remains unconfirmed. Business Standard is under review with no consolidation savings included.'
+                }
+            } else { 'Business Standard may replace separate mail and Office licenses if mailbox, desktop and subscription requirements are met.' }
+        }
         { $_ -in 'CALLING_PLAN_SHELFWARE','PSTN_RIGHTSIZE' } { 'The calling plan may exceed measured needs. Preserve numbers, call routing and any usage outside the available records.' }
         'CLOUD_PC' { 'The Cloud PC assignment warrants review against connection history and the workloads that depend on it.' }
         'COMPLIANCE_COVERAGE' { 'Endpoint or email protection alone cannot establish compliance coverage. The data owner can identify any additional retention or classification requirements.' }
@@ -763,16 +775,25 @@ function Get-LoaFindingText {
     }
     if ($tag -in 'CA_COMPLIANCE','MDO_COMPLIANCE','CA_MDO_COMBINED','RISK_CA_COMPLIANCE','PIM_COMPLIANCE') {
         $rank = 2
+        if ($protectSignIn) {
+            $message += ' Existing sign-in protection should remain in place during the licensing review.'
+        } elseif ($protectedRole -and $tag -eq 'MDO_COMPLIANCE') {
+            $message += ' Existing mail protection should remain in place during the licensing review.'
+        }
         if (-not $c.IsLicensed) {
             $subject = if ($c.IsSharedMailbox) { 'shared mailbox' } else { 'account' }
             $message = "This $subject is unlicensed. $message"
-            if ($ca -and -not $c.MatchedScopedCaPolicy -and $tag -in 'CA_COMPLIANCE','CA_MDO_COMBINED') {
+            if (!$protectSignIn -and $ca -and -not $c.MatchedScopedCaPolicy -and $tag -in 'CA_COMPLIANCE','CA_MDO_COMBINED') {
                 $message += ' The policies cover all users. An approved exception requires a change to each policy, not just group membership.'
             }
         }
         if ($facts.MailboxUnlicensed) { $message = "Verify licensing for the mailbox itself first. $message" }
         if ($facts.ExcludedCost -gt 0) {
-            $message += " The $(Format-LoaAmount $facts.ExcludedCost) annual coverage cost is excluded pending review."
+            if ($protectedRole) {
+                $message += " The savings estimate already includes license removal, so the $(Format-LoaAmount $facts.ExcludedCost) annual coverage cost is excluded."
+            } else {
+                $message += " The $(Format-LoaAmount $facts.ExcludedCost) annual coverage cost is excluded pending review."
+            }
         }
     }
     # Keep branch-specific warnings attached to the option even in a filtered package.

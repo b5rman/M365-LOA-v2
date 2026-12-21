@@ -28,6 +28,7 @@ if (-not (Get-Command Test-SkuIsPerServerLicense -ErrorAction SilentlyContinue) 
     -not (Get-Command Get-LoaPaidPool -ErrorAction SilentlyContinue) -or
     -not (Get-Command Get-TeamsRoomsBasicOpportunity -ErrorAction SilentlyContinue) -or
     -not (Get-Command Test-SkuIsTenantLevel -ErrorAction SilentlyContinue) -or
+    -not (Get-Command Test-LoaAdminStatusUnresolved -ErrorAction SilentlyContinue) -or
     -not (Get-Command ConvertTo-StableDecimal -ErrorAction SilentlyContinue)) {
     if ($env:LOA_RUNTIME_HOST -eq 'MemoryV1') {
         Import-LoaMemoryModule 'modules/Helpers.psm1'
@@ -453,6 +454,14 @@ function Build-RemediationPlan {
         # is never diverted to Unplanned and reconciliation stays exact. Zero-savings
         # users keep grouping under their first mapped tag (hygiene grouping is fine).
         $savMapped = @($routable | Where-Object { $savActions.Contains($_) })
+        # Use the same evidence as the cards, even when another finding won the row.
+        $protectedRole = $row.PSObject.Properties['Admin Privilege Level']?.Value -eq 'High'
+        if (!$protectedRole -and $row.PSObject.Properties['Missing Data Sources']?.Value) {
+            $markers = $row.'Missing Data Sources' -split ';\s*'
+            $protectedRole = Test-LoaAdminStatusUnresolved -Ctx @{ MissingDataSources = $markers } -HighPrivilegeOnly
+        }
+        $bundleReview = $protectedRole -and $savings -eq 0 -and $savMapped -contains 'BUNDLE_OPPORTUNITY'
+
         # PR A item 16 (2026-07-24): a tag can be savings-capable in general yet book 0
         # for THIS user (e.g. a hedged Review FRONTLINE_DOWNGRADE next to a real
         # INACTIVE_ADDON reclaim) -- the package then advertises money its action cannot
@@ -482,7 +491,9 @@ function Build-RemediationPlan {
             if (-not $savTag) { $savTag = $savMapped | Where-Object { -not $hygieneActions.Contains($_) } | Select-Object -First 1 }
             if (-not $savTag) { $savTag = $savMapped | Select-Object -First 1 }
         } else {
-            $savTag = $savMapped | Select-Object -First 1
+            # Only a routable, protected zero bundle wins over other zero findings.
+            # Preserve the remaining evidence in the account's full assessment.
+            $savTag = if ($bundleReview) { 'BUNDLE_OPPORTUNITY' } else { $savMapped | Select-Object -First 1 }
         }
         $compTag = $routable | Where-Object { $compActions.Contains($_) } | Select-Object -First 1
         # The alternative pair (see $alternativePair): filed under the swap, the consolidation's booked amount folded into the swap's own.
@@ -535,6 +546,10 @@ function Build-RemediationPlan {
                 }
             }
             [void]$pkgAcc[$key].Tags.Add($savTag)
+            if ($bundleReview -and $savTag -eq 'BUNDLE_OPPORTUNITY') {
+                $userObj.BundleReview = $true
+                $pkgAcc[$key].BundleReview = $true
+            }
             $pkgAcc[$key].Users.Add($userObj)
             $pkgAcc[$key].UserTags.Add("$savTag")
             if ($rowBooksRoomRemoval -and $jointReviewClaimTags -contains "$savTag") {
@@ -592,6 +607,9 @@ function Build-RemediationPlan {
                 }
             }
             [void]$compAcc[$key].Tags.Add($compTag)
+            if ($protectedRole -and $compTag -in 'CA_COMPLIANCE','CA_MDO_COMBINED','RISK_CA_COMPLIANCE','MDO_COMPLIANCE') {
+                $compAcc[$key].ProtectedCount = 1 + [int]$compAcc[$key].ProtectedCount
+            }
             $compAcc[$key].Users.Add($userObj)
             $compAcc[$key].ComplianceCostEUR += $comp
         } elseif ($comp -gt 0) {
@@ -741,7 +759,8 @@ function Build-RemediationPlan {
     $newPackage = {
         param($acc, [bool]$isCompliance)
         $def = $acc.Def
-        # 2026-08-28 -- A PACKAGE THAT BOOKS MONEY LISTS ONLY THE USERS IT BOOKS IT FOR.
+        # A paid tag normally lists only the accounts it earns money for.
+        # The conditional 278 review is retained explicitly with separate instructions.
         # A row can be conditionally zeroed by a hedge (the Cloud PC provisioning-age floor, the
         # onboarding-window hedge, a hold-bound shared mailbox that must NOT be unlicensed) and
         # still carry the savings-lane tag that routes it here -- so it appeared in an action
@@ -803,7 +822,8 @@ function Build-RemediationPlan {
             for ($ui = 0; $ui -lt $accUsers.Count; $ui++) {
                 $uTag = if ($ui -lt $acc.UserTags.Count) { $acc.UserTags[$ui] } else { '' }
                 $tagEarned = if ($uTag -and $acc.TagSavings.ContainsKey($uTag)) { [decimal]$acc.TagSavings[$uTag] } else { [decimal]0 }
-                if ($accUsers[$ui].SavingsEUR -gt 0 -or $tagEarned -le 0) { $kept.Add($accUsers[$ui]) }
+                # Card 278 deliberately retains its review members beside paid consolidations.
+                if ($accUsers[$ui].SavingsEUR -gt 0 -or $tagEarned -le 0 -or $accUsers[$ui].BundleReview) { $kept.Add($accUsers[$ui]) }
             }
             $accUsers = @($kept)
         }
@@ -867,6 +887,47 @@ function Build-RemediationPlan {
                 "$_" -replace '\(already verified by the audit[^)]*\)',
                     '(could not be verified by the audit -- Exchange Online mailbox data is unavailable for some or all of these accounts; check manually before acting)'
             })
+        }
+        if ($acc.BundleReview) {
+            $reviewCount = @($accUsers | Where-Object BundleReview).Count
+            $paidCount = @($accUsers | Where-Object SavingsEUR -gt 0).Count
+            $reviewLead = if ($reviewCount -eq 1) { '1 account remains under review' } else { "$reviewCount accounts remain under review" }
+            $paidLead = if ($paidCount -eq 1) { '1 account contributes savings' } else { "$paidCount accounts contribute savings" }
+            $lead = if ($paidCount) { "$paidLead. $reviewLead with no savings included." } else { "$reviewLead with no savings included." }
+            $advice = 'For Apps for enterprise, consolidation depends on resolving high-privilege access and meeting desktop application requirements.'
+            if ($paidCount) { $advice += ' For accounts with savings, consider activating Business Standard before releasing the standalone licenses.' }
+            $pkgSteps = "$lead $advice"
+        }
+        if ($acc.ProtectedCount) {
+            $coverageTag = @($acc.Tags)[0]
+            $coverage = switch ($coverageTag) {
+                MDO_COMPLIANCE { 'Defender for Office 365 Plan 1' }
+                RISK_CA_COMPLIANCE { 'Microsoft Entra ID P2' }
+                CA_MDO_COMBINED { 'Microsoft Entra ID P1 and Defender for Office 365 Plan 1' }
+                default { 'Microsoft Entra ID P1' }
+            }
+            # Retain site-specific safeguards alongside the privileged account advice.
+            $stockChoices = @('Decision: license up (Entra P1) or rescope the policy',
+                'Decision: license up (Entra P2) or remove risk conditions', 'Decision per population: license up or rescope',
+                'Decision: license up (MDO P1) or rescope the policy')
+            $protected = $acc.ProtectedCount
+            $others = $accUsers.Count - $protected
+            $subject = if ($protected -eq 1) { 'the account' } else { "the $protected accounts" }
+            $protection = if ($coverageTag -eq 'MDO_COMPLIANCE') { 'mail' } else { 'sign-in' }
+            $prereqs = @($prereqs | Where-Object { $_ -notin $stockChoices }) +
+                "Existing $protection protection should remain in place during the licensing review."
+            $lead = if ($accUsers.Count -eq 1) { 'This account has confirmed or possible high privilege.' }
+                    elseif ($protected -eq 1) { "1 of $($accUsers.Count) accounts has confirmed or possible high privilege." }
+                    else { "$protected of $($accUsers.Count) accounts have confirmed or possible high privilege." }
+            $advice = "For $subject with confirmed or possible high-privilege roles, consider $coverage coverage while retaining existing protection."
+            if ($others) {
+                $rest = if ($others -eq 1) { 'the other account' } else { "the other $others accounts" }
+                $advice += " For $rest, consider $coverage coverage or a review of policy scope with the security owner. Any reduction in protection requires explicit approval."
+            }
+            $pkgSteps = $advice
+        }
+        if ($IncludePresentation -and ($acc.BundleReview -or $acc.ProtectedCount)) {
+            $displayEvidence.PrivilegeReview = @{ Lead=$lead; Advice=$advice; Bundle=[bool]$acc.BundleReview }
         }
         $finalPackage = [PSCustomObject]@{
             Action = "$($def.Action)"

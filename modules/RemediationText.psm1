@@ -660,6 +660,28 @@ function Get-LoaRemediationText {
         }
     }
 
+    # Keep the protected steps in both the raw plan and its customer-facing copy.
+    if ($evidence.PrivilegeReview) {
+        $review = $evidence.PrivilegeReview
+        $bundle = $review.Bundle
+        $checks = @(foreach ($check in $checks) {
+            if ($bundle -and $check -eq 'Business-family seat headroom (300-seat cap)') {
+                'The proposed Business Standard licenses must fit within the 300-seat limit.'
+            } elseif ($script:checkWording.ContainsKey($check)) { $script:checkWording[$check] }
+            else { $check }
+        })
+        return [pscustomobject]@{
+            Title = if ($bundle) { $Package.Action } else { $template.Title }
+            Lead = $review.Lead
+            Checks = $checks
+            Question = $question
+            Actions = [string[]]@($review.Advice)
+            Verify = if ($bundle) { 'Any change should preserve application access and security controls.' }
+                     else { 'Coverage costs are separate from savings.' }
+            ScopeUnit = $unit
+            Status = 'Reviewed'
+        }
+    }
     $lead = $template.Lead
     $actions = [string[]]@($templates.Action | Select-Object -Unique)
     $verify = $template.Verify
@@ -934,7 +956,7 @@ function Copy-LoaDisplayPackage {
         # Both renderers reject a view whose final question or prerequisites differ
         # from its display text. Align the display clone only, after retaining custom
         # instructions and the engine's Exchange verification warnings.
-        if (($Package.DisplayEvidence.Counts -or $text.ScopeUnit -eq 'license product') -and $text.Status -eq 'Reviewed') {
+        if (($Package.DisplayEvidence.Counts -or $Package.DisplayEvidence.PrivilegeReview -or $text.ScopeUnit -eq 'license product') -and $text.Status -eq 'Reviewed') {
             $copy.VerificationQuestion = $text.Question
             $copy.Prerequisites = $text.Checks
         }
