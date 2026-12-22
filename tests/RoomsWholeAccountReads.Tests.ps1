@@ -150,7 +150,7 @@ BeforeAll {
             if ($null -eq $ctx.PSObject.Properties[$key]) { throw "UserContext has no property '$key' (grid Base)" }
             $ctx.$key = $grid.Base[$key]
         }
-        $tenant = @{}
+        $tenant = @{ AvdEvidence = @{ Loaded = $true; AppPresent = $false } }
         foreach ($key in @($grid.Tenant.Keys)) { $tenant[$key] = Copy-RwaPlain -Value $grid.Tenant[$key] }
         $tenant.SkuData = $script:rwaSku
         $tenant.TenantFamily = 'Enterprise'

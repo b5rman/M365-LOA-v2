@@ -64,7 +64,7 @@ BeforeAll {
 
     function script:New-HwTenant {
         @{
-            SkuData = $script:hwSku; TenantFamily = 'Business'
+            AvdEvidence = @{ Loaded = $true; AppPresent = $false }; SkuData = $script:hwSku; TenantFamily = 'Business'
             AvailableData = @('SignInData', 'ActivityData', 'ActivationsData', 'CopilotData', 'M365AppUsageData', 'EmailAppUsageData', 'TeamsDeviceData')
             ReportPeriod = 'D90'; InactiveSignInDays = 30; MdoCoverageChecked = $true; BusinessFamilyProvisioned = 0; BusinessFamilyConsumed = 0
             UserDisabledPlansMap = @{}; Lookups = @{ Activations = @{} }; ExoConnected = $true; ExoDataPopulated = $true; CaDataLoaded = $true; ManagedDevicesLoaded = $true
@@ -210,7 +210,7 @@ Describe 'Column 124 -- Mailbox Hold Evidence' {
         Get-LoaHoldEvidenceLabel -Ctx @{ IsLitigationHold = $Flag; HoldEvidenceState = $State; HoldEvidenceKinds = $Kinds } | Should -BeExactly $Label
     }
 
-    It 'is column 124 of 126 and is filled for a <Marker> mailbox' -ForEach @(
+    It 'is column 124 of 127 and is filled for a <Marker> mailbox' -ForEach @(
         @{ Marker = 'none';       Label = 'No marker';                  Flag = 'False' }
         @{ Marker = 'exclusion';  Label = 'Policy exclusion only';      Flag = 'True' }
         @{ Marker = 'ambiguous';  Label = 'Not established';            Flag = 'True' }
@@ -218,8 +218,8 @@ Describe 'Column 124 -- Mailbox Hold Evidence' {
     ) {
         $row = Build-UserRow -Context (New-HwSeat $Marker) -Recommendations @() -PrimaryCategory 'No Findings' -SkuInventoryData @{}
         $names = @($row.PSObject.Properties.Name)
-        $names.Count | Should -Be 126
-        $names[-3] | Should -BeExactly 'Mailbox Hold Evidence'
+        $names.Count | Should -Be 127
+        $names[-4] | Should -BeExactly 'Mailbox Hold Evidence'
         $row.'Mailbox Hold Evidence' | Should -BeExactly $Label
         "$($row.'Litigation Hold')" | Should -BeExactly $Flag -Because 'the flag stays True for any marker'
     }
@@ -231,7 +231,7 @@ Describe 'Column 124 -- Mailbox Hold Evidence' {
             (Build-UserRow -Context (New-HwSeat 'exclusion') -Recommendations @() -PrimaryCategory 'No Findings' -SkuInventoryData @{})
         )
         $path = Export-LicenseOptimizationCsv -Rows $rows -OutputFolder (Join-Path $TestDrive 'hw-csv') -Timestamp '20990101_000000'
-        [System.IO.File]::ReadAllLines($path)[0] | Should -Match '"Remediation Ineligible Tags","Mailbox Hold Evidence","Telephone Activity Evidence","Copilot Plan Evidence"$'
+        [System.IO.File]::ReadAllLines($path)[0] | Should -Match '"Remediation Ineligible Tags","Mailbox Hold Evidence","Telephone Activity Evidence","Copilot Plan Evidence","Azure Virtual Desktop Evidence"$'
         $back = @(Import-Csv -LiteralPath $path)
         $back[0].'Mailbox Hold Evidence' | Should -BeExactly ''
         $back[1].'Mailbox Hold Evidence' | Should -BeExactly 'Policy exclusion only'

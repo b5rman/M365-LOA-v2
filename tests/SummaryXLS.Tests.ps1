@@ -1096,8 +1096,8 @@ Describe 'M365-SummaryXLS.ps1 -- the audit-log evidence columns stay out of the 
             # Not audit-log evidence: the routing marker of audit finding 01 (column 123), hidden on the same rule.
             'Remediation Ineligible Tags'
         )
-        # Everything the customer must not see: those fifteen, which stand together, and column 126 (audit finding 31) at the end of the row.
-        $script:hiddenColumns = $script:auditColumns + 'Copilot Plan Evidence'
+        # Everything the customer must not see: those fifteen, which stand together, and columns 126 (audit finding 31) and 127 at the end of the row.
+        $script:hiddenColumns = $script:auditColumns + 'Copilot Plan Evidence' + 'Azure Virtual Desktop Evidence'
         function script:Get-ExpectedCustomerHeader([string]$Header) {
             switch ($Header) {
                 'Estimated Annual Savings (EUR)' { 'Potential Annual Savings (€)' }
@@ -1189,8 +1189,8 @@ Describe 'M365-SummaryXLS.ps1 -- the audit-log evidence columns stay out of the 
         $internal = Get-SheetHeaders -Path $script:internalFile -Sheet 'User Report'
         $customer = Get-SheetHeaders -Path $script:customerFile -Sheet 'User Report'
         @($customer | Where-Object { $script:hiddenColumns -contains $_ }) | Should -BeNullOrEmpty
-        $internal[-1] | Should -BeExactly 'Copilot Plan Evidence' -Because 'non-vacuity: the internal workbook carries it'
-        $customer.Count | Should -Be ($internal.Count - 16)
+        $internal[-2] | Should -BeExactly 'Copilot Plan Evidence' -Because 'non-vacuity: the internal workbook carries it'
+        $customer.Count | Should -Be ($internal.Count - 17)
         $customer | Should -Be @($internal | Where-Object { $script:hiddenColumns -notcontains $_ } | ForEach-Object { Get-ExpectedCustomerHeader $_ })
     }
 

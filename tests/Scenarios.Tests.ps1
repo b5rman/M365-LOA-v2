@@ -112,7 +112,7 @@ BeforeAll {
     }
     function script:New-TestTenantContext {
         return @{
-            SkuData              = $script:minimalSkuData
+            AvdEvidence = @{ Loaded = $true; AppPresent = $false }; SkuData              = $script:minimalSkuData
             # RC2: M365AppUsageData/EmailAppUsageData default to present here (matching every
             # other token in this default fixture) so existing tests -- which predate these
             # two tokens -- keep their pre-RC2 "measured" behavior unchanged. Tests targeting
@@ -434,7 +434,7 @@ Describe 'Scenario 200 missing Entra ID P1 target price' {
 
         function script:New-E200Tenant {
             return @{
-                SkuData = $script:minimalSkuData
+                AvdEvidence = @{ Loaded = $true; AppPresent = $false }; SkuData = $script:minimalSkuData
                 PimDataLoaded = $true
                 AdminRolesLoaded = $true
                 CaDataLoaded = $true
@@ -627,7 +627,7 @@ Describe 'Scenario evaluation -- unlicensed user returns null' {
         $ctx.IsAccountEnabled = $true
 
         $tenant = @{
-            SkuData = $script:minimalSkuData
+            AvdEvidence = @{ Loaded = $true; AppPresent = $false }; SkuData = $script:minimalSkuData
             AvailableData = @('SignInData', 'ActivityData')
             ReportPeriod = 'D90'
         }
@@ -652,7 +652,7 @@ Describe 'Scenario evaluation -- disabled account' {
         $ctx.SkuList = @('SPE_E3')
         $ctx.EffectiveSkuSet = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
 
-        $tenant = @{ ComplianceData = (New-ClearDlpRead); SkuData = $script:minimalSkuData; AvailableData = @('SignInData', 'ActivityData') }
+        $tenant = @{ ComplianceData = (New-ClearDlpRead); AvdEvidence = @{ Loaded = $true; AppPresent = $false }; SkuData = $script:minimalSkuData; AvailableData = @('SignInData', 'ActivityData') }
         $disabledScenario = $script:allScenarios | Where-Object { $_.Tag -eq 'DISABLED_ACCOUNT' }
         $results = Invoke-Scenarios -Scenarios @($disabledScenario) -Context $ctx -TenantContext $tenant
         $results.Count | Should -BeGreaterThan 0
@@ -679,7 +679,7 @@ Describe 'Scenario evaluation -- 050-NoActivity' {
         # not download -- a bespoke AvailableData array that happens to omit the token would
         # silently retarget the test onto the hedge instead (the BF-139/BF-109 fixture lesson
         # recorded on New-TestTenantContext).
-        $tenant = @{ ComplianceData = (New-ClearDlpRead); SkuData = $script:minimalSkuData; AvailableData = @('SignInData', 'ActivityData', 'M365AppUsageData') }
+        $tenant = @{ ComplianceData = (New-ClearDlpRead); AvdEvidence = @{ Loaded = $true; AppPresent = $false }; SkuData = $script:minimalSkuData; AvailableData = @('SignInData', 'ActivityData', 'M365AppUsageData') }
         $results = Invoke-Scenarios -Scenarios @($noActScenario) -Context $ctx -TenantContext $tenant
         $results.Count | Should -Be 1
         $results[0].Tier | Should -Be 1
@@ -698,7 +698,7 @@ Describe 'Scenario evaluation -- 050-NoActivity' {
         $ctx.EffectiveSkuSet = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
 
         $noActScenario = $script:allScenarios | Where-Object { $_.Tag -eq 'NO_ACTIVITY' }
-        $tenant = @{ SkuData = $script:minimalSkuData; AvailableData = @('SignInData', 'ActivityData') }
+        $tenant = @{ AvdEvidence = @{ Loaded = $true; AppPresent = $false }; SkuData = $script:minimalSkuData; AvailableData = @('SignInData', 'ActivityData') }
         $results = Invoke-Scenarios -Scenarios @($noActScenario) -Context $ctx -TenantContext $tenant
         $results.Count | Should -Be 0
     }
@@ -717,7 +717,7 @@ Describe 'Scenario evaluation -- 090-TeamsUnbundling' {
         $ctx.EffectiveSkuSet = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
 
         $tuScenario = $script:allScenarios | Where-Object { $_.Tag -eq 'TEAMS_UNBUNDLING' }
-        $tenant = @{ SkuData = $script:minimalSkuData; AvailableData = @('ActivityData') }
+        $tenant = @{ AvdEvidence = @{ Loaded = $true; AppPresent = $false }; SkuData = $script:minimalSkuData; AvailableData = @('ActivityData') }
         $results = Invoke-Scenarios -Scenarios @($tuScenario) -Context $ctx -TenantContext $tenant
         $results.Count | Should -Be 0
     }
@@ -3750,7 +3750,7 @@ Describe 'Scenario evaluation -- 095-Shelfware' {
 
         It 'Still demotes to Review with Savings=0 when ActivationsData is unavailable (unchanged pre-existing path)' {
             $tNoAct = @{
-                SkuData = $script:minimalSkuData
+                AvdEvidence = @{ Loaded = $true; AppPresent = $false }; SkuData = $script:minimalSkuData
                 AvailableData = @('SignInData', 'ActivityData')   # NO ActivationsData
                 ReportPeriod = 'D90'
                 Lookups = @{ Activations = @{} }
@@ -16152,7 +16152,7 @@ Describe 'Batch C -- missing-data guards' {
         }
         It 'Demotes to Review / savings=0 when ActivationsData is unavailable (failed report)' {
             $tNoAct = @{
-                SkuData = $script:minimalSkuData
+                AvdEvidence = @{ Loaded = $true; AppPresent = $false }; SkuData = $script:minimalSkuData
                 AvailableData = @('SignInData', 'ActivityData')   # NO ActivationsData
                 ReportPeriod = 'D90'
                 Lookups = @{ Activations = @{} }
@@ -16167,7 +16167,7 @@ Describe 'Batch C -- missing-data guards' {
             # The demotion is scoped to the Visio/Project branch; Teams Premium reads
             # TeamsMeetingsOrganized (not activations) and must be unaffected.
             $tNoAct = @{
-                SkuData = $script:minimalSkuData
+                AvdEvidence = @{ Loaded = $true; AppPresent = $false }; SkuData = $script:minimalSkuData
                 AvailableData = @('SignInData', 'ActivityData')   # NO ActivationsData
                 ReportPeriod = 'D90'
                 Lookups = @{ Activations = @{} }
@@ -16200,7 +16200,7 @@ Describe 'Batch C -- missing-data guards' {
         }
         It 'Demotes reclaim to Review / savings=0 when the Copilot report failed (no CopilotData)' {
             $tNoCopilot = @{
-                SkuData = $script:minimalSkuData
+                AvdEvidence = @{ Loaded = $true; AppPresent = $false }; SkuData = $script:minimalSkuData
                 AvailableData = @('SignInData', 'ActivityData', 'ActivationsData')   # NO CopilotData
                 ReportPeriod = 'D90'
                 Lookups = @{ Activations = @{} }
@@ -22275,7 +22275,7 @@ Describe 'Scenario evaluation -- 272-ExternalSharingReview' {
         It 'Falls back to the 90-day default window when tenant.ReportPeriod is absent' {
             $ctx = New-ExternalSharingContext -OdShared 20 -SpShared 10
             $tenantNoReportPeriod = @{
-                SkuData              = $script:minimalSkuData
+                AvdEvidence = @{ Loaded = $true; AppPresent = $false }; SkuData              = $script:minimalSkuData
                 AvailableData        = @('SignInData', 'ActivityData', 'ActivationsData', 'CopilotData')
                 InactiveSignInDays   = 30
                 MdoCoverageChecked   = $true
@@ -31728,7 +31728,7 @@ Describe 'Task C4 Part 2 -- "Current annual cost:" whole-account sites dropped; 
             $ctx.SkuList = @('SPE_E3', 'Microsoft_365_Copilot')
             $ctx.HasAnyActivity = $false; $ctx.CopilotUsage = $null
             $tNoCopilot = @{
-                SkuData = $script:minimalSkuData
+                AvdEvidence = @{ Loaded = $true; AppPresent = $false }; SkuData = $script:minimalSkuData
                 AvailableData = @('SignInData', 'ActivityData', 'ActivationsData')   # NO CopilotData
                 ReportPeriod = 'D90'
                 Lookups = @{ Activations = @{} }

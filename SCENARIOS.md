@@ -36,6 +36,26 @@ Use that names no app, a date that cannot be read, and a verified prompt that on
 remediation package. For Business Premium to Business Standard the saving stays, at Review, with a request to check sensitivity labels, unless the tenant is shown to have none.
 An account without a row in the Copilot usage report, and without a verified prompt in the audit log, is assessed as before. The `Copilot Plan Evidence` column of the export says what was found.
 
+## Azure Virtual Desktop rights: one rule for every check that proposes a plan without them
+
+Microsoft 365 E3, E5 and Business Premium include access rights to Windows 10/11 Enterprise on Azure Virtual Desktop. Office 365 E1, Business Standard, Business Basic,
+Microsoft 365 F1 and an Exchange Online plan alone do not. A check that proposes such a move first reads the tenant, then the account.
+
+| What the run established | What the check does |
+|---|---|
+| The directory holds no Azure Virtual Desktop app | The finding and its saving stay, and the card is unchanged |
+| The app exists and the sign-in log, read to its end, shows no successful sign-in to it by an account without a Cloud PC | The finding and its saving stay; the card names the days read |
+| Such a sign-in was recorded, or the directory or the sign-in log could not be read completely | Held for review with no saving, unless another license on the account is shown to keep the rights; the card then names that license to keep |
+
+A standalone Windows Enterprise E3 or E5, Windows Education A3 or A5 or Windows VDA license keeps the rights, as does a second Microsoft 365 license that includes them.
+
+The sign-in log covers at most the last 30 days (7 without Entra ID P1 or P2). Sign-ins of Cloud PC holders are set aside, because the Windows App signs in to Azure Virtual
+Desktop for a Cloud PC as well. Use is read for the tenant, not per account. A held card claims no license and is in no remediation package. The `Azure Virtual Desktop Evidence`
+column of the export carries the tenant's answer (`Not set up`, `No sign-ins recorded`, `Sign-ins recorded`, or blank), and the right-sizing view follows it.
+Check 47 (Microsoft 365 F3 to F1) does not read the tenant: it asks for a license that keeps the rights on every tenant.
+The rule also covers the move of an account without workload activity to Office 365 E1 and the replacement of every license of a legacy-protocol mailbox by one
+Exchange Online plan. The second takes every license of the account, so no license is left that could keep the rights.
+
 ## Tier 0 — Unlicensed & Non-Human Accounts
 | # | Check | Description |
 |---|-------|-------------|

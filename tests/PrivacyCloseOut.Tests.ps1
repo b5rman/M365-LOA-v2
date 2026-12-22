@@ -41,6 +41,7 @@ function Build-ReportLookups { @{} }
             SignInLogCollection     = @'
 function Get-NiCandidateUpns { , @() }
 function Get-SignInLogData { @{} }
+function Get-AvdTenantEvidence { @{ Family = 'AvdEvidence'; Loaded = $false; FailureReason = 'NotRun' } }
 '@
             AuditLogCollection      = @'
 function Get-AuditLogDefaultResult { @{ AuditLogProfile = @{}; Families = @{}; AuditLogLoaded = $false } }

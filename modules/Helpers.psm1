@@ -9572,6 +9572,10 @@ function Get-CpcPrereqSurvivors {
 $script:LoaAvdWindowsPlans = @('WIN10_PRO_ENT_SUB', 'Virtualization Rights for Windows 10 (E3/E5+VDA)', 'WIN10_ENT_LOC_F1', 'WINBIZ')
 # The catalogue reads these as Microsoft 365 E5; the same reference lists no Windows plan on them.
 $script:LoaAvdNoWindowsSkus = @('DEVELOPERPACK_E5', 'M365_E5_SUITE_COMPONENTS')
+# Windows Education A3 and A5 as a tenant names them (Windows 10/11 Enterprise A3 for faculty, A3 for students, A5 for faculty). Microsoft's
+# list of eligible licenses names them, and each carries the plan 'Virtualization Rights for Windows 10 (E3/E5+VDA)' (Learn, read 2026-12-22).
+# Kept for the Azure Virtual Desktop question only: Get-WindowsStandaloneSkus also feeds card 215 and the Cloud PC prerequisite checks.
+$script:LoaAvdEducationSkus = @('WIN10_ENT_A3_FAC', 'WIN10_ENT_A3_STU', 'WIN10_ENT_A5_FAC')
 # Cards that can book without naming the license in FlaggedSkus, and that only ever take a Visio, Power BI, Cloud PC or Intune license.
 $script:LoaAvdNeutralTags = @('VISIO_SEEDED', 'PBI_PRO_WASTE', 'CPC_DORMANT', 'CPC_NEVER_SIGNED_IN', 'CPC_LOW_USAGE', 'INTUNE_DEVICE_STALE', 'INTUNE_DEVICE_NEVER_SYNCED')
 
@@ -9583,8 +9587,8 @@ function Get-LoaAvdSurvivor {
     .DESCRIPTION
         Audit finding 17. Microsoft's eligible licenses (learn.microsoft.com/azure/virtual-desktop/licensing, read 2026-12-19): Microsoft 365
         E3, E5, F3, A3, A5, Business Premium and Student Use Benefit; Windows Enterprise E3 and E5; Windows Education A3 and A5; Windows VDA
-        per user. Each license is asked of Get-CpcPrereqSurvivors' Windows leg, which reads the same list (Windows Education is not in it and
-        answers no) and skips a Teams Rooms license. Not counted on top of that: a license that an earlier booked card names (FlaggedSkus), an
+        per user. Each license is asked of Test-LoaSkuCarriesAvdRight: Get-CpcPrereqSurvivors' Windows leg, which skips a Teams Rooms license,
+        and the Windows Education list above. Not counted on top of that: a license that an earlier booked card names (FlaggedSkus), an
         unattended license (it is no person's), an E5 spelling without a Windows plan, and a license with one of the Windows plans above
         switched off. Nothing is verified where the tenant carries no per-license switched-off map, or where an earlier card books without
         naming its license (215's ordinary arm, 130 and 260 among them) and is not on the neutral list. A caller that passes a map it built
@@ -9614,11 +9618,194 @@ function Get-LoaAvdSurvivor {
     $dropped = $false
     foreach ($sku in @($Ctx.SkuList)) {
         if (-not $dropped -and $sku -eq $RemovedSku) { $dropped = $true; continue }
-        if ($claimed -contains $sku -or $sku -match '_RPA|unattended' -or $script:LoaAvdNoWindowsSkus -contains $sku) { continue }
+        if ($claimed -contains $sku) { continue }
         if ($off -and $off.Contains("$sku") -and @($off["$sku"] | Where-Object { $script:LoaAvdWindowsPlans -contains $_ }).Count -gt 0) { continue }
-        if ((Get-CpcPrereqSurvivors -SkuList @($sku) -RemovedSku '' -SkuData $skuData).Windows) { return $sku }
+        if (Test-LoaSkuCarriesAvdRight -Sku $sku -SkuData $skuData) { return $sku }
     }
     return $null
+}
+
+# The booked cards that replace a suite with a smaller plan, and the plan each moves to where the card does not state it in
+# Metadata.PlanTargetSku ('' = no plan with a Windows license replaces it). Card 265 (F3_TO_F1) asks the question itself.
+$script:LoaAvdMoveCardTargets = @{
+    E3_TO_E1 = 'STANDARDPACK'; E3_TO_BP = 'SPB'; E1_TO_BASIC = 'O365_BUSINESS_ESSENTIALS'
+    BIZ_PREMIUM_WASTE = 'O365_BUSINESS_PREMIUM'; BIZ_DOWNGRADE = 'O365_BUSINESS_ESSENTIALS'; BIZ_BASIC_REVIEW = 'O365_BUSINESS_ESSENTIALS'
+    EXO_ONLY_DOWNGRADE = ''; FRONTLINE = ''; FRONTLINE_RESCUE = ''; FRONTLINE_DOWNGRADE = 'DESKLESSPACK'
+}
+
+function Get-LoaCloudPcHolderUpns {
+    # The accounts that hold a Windows 365 Cloud PC license, for Get-AvdTenantEvidence: the Windows App signs such an account in to the
+    # Azure Virtual Desktop app as well, so its sign-in says nothing about Azure Virtual Desktop.
+    param([AllowNull()] $UserLicenseMap)
+    $out = [System.Collections.Generic.List[string]]::new()
+    if ($UserLicenseMap -is [System.Collections.IDictionary]) {
+        foreach ($upn in @($UserLicenseMap.Keys)) {
+            if ("$($UserLicenseMap[$upn])" -match '(^|[;,\s])(CPC_|Windows_365)') { $out.Add([string]$upn) }
+        }
+    }
+    return , [string[]]$out.ToArray()
+}
+
+function Get-LoaAvdTenantState {
+    <#
+    .SYNOPSIS
+        What the run established about Azure Virtual Desktop in the tenant: NotSetUp, NoUse, InUse or Unknown.
+    .DESCRIPTION
+        The one reader of TenantContext.AvdEvidence. NotSetUp: the directory was read and holds no Azure Virtual Desktop app. InUse: an
+        account without a Cloud PC signed in to it in the window (a positive counts whatever else was read). NoUse: the app exists and
+        the sign-in log was read to its end without such an account. Everything else is Unknown: no key, a collector that did not run,
+        a failed or cut-off read, a value of the wrong type. Unknown and InUse hold a saving; only NotSetUp and NoUse let one through.
+    .OUTPUTS
+        @{ State; WindowDays }
+    #>
+    param([AllowNull()] $Tenant)
+    $answer = @{ State = 'Unknown'; WindowDays = 0 }
+    $ev = Get-LoaDlpValue -Source $Tenant -Name 'AvdEvidence'
+    if ($ev -isnot [System.Collections.IDictionary] -or $ev['Loaded'] -isnot [bool] -or -not $ev['Loaded'] -or $ev['AppPresent'] -isnot [bool]) { return $answer }
+    if (-not $ev['AppPresent']) { $answer.State = 'NotSetUp'; return $answer }
+    if ($ev['WindowDays'] -is [int] -and $ev['WindowDays'] -gt 0) { $answer.WindowDays = $ev['WindowDays'] }
+    if ($ev['SignInsRead'] -isnot [bool] -or -not $ev['SignInsRead'] -or $ev['OtherUserSignIns'] -isnot [int]) { return $answer }
+    if ($ev['OtherUserSignIns'] -gt 0) { $answer.State = 'InUse'; return $answer }
+    if ($ev['SignInsComplete'] -is [bool] -and $ev['SignInsComplete'] -and $answer.WindowDays -gt 0) { $answer.State = 'NoUse' }
+    return $answer
+}
+
+# The 'Azure Virtual Desktop Evidence' column: the tenant's answer on every row, for the right-sizing view, which reads the export alone.
+$script:LoaAvdEvidenceLabels = [ordered]@{ NotSetUp = 'Not set up'; NoUse = 'No sign-ins recorded'; InUse = 'Sign-ins recorded' }
+
+function Get-LoaAvdEvidenceLabel {
+    <#
+    .SYNOPSIS
+        The 'Azure Virtual Desktop Evidence' CSV cell: 'Not set up', 'No sign-ins recorded', 'Sign-ins recorded', or '' where nothing was established.
+    #>
+    param([AllowNull()] $Tenant)
+    $state = (Get-LoaAvdTenantState -Tenant $Tenant).State
+    if ($script:LoaAvdEvidenceLabels.Contains($state)) { return $script:LoaAvdEvidenceLabels[$state] }
+    return ''
+}
+
+function ConvertFrom-LoaAvdEvidenceLabel {
+    <#
+    .SYNOPSIS
+        Reads the 'Azure Virtual Desktop Evidence' cell back to NotSetUp, NoUse, InUse or Unknown. The exact text only: a blank cell, an
+        export without the column or any other text is Unknown, which lets no lower plan through.
+    #>
+    param([AllowNull()][string] $Text)
+    foreach ($state in $script:LoaAvdEvidenceLabels.Keys) { if ($Text -ceq $script:LoaAvdEvidenceLabels[$state]) { return $state } }
+    return 'Unknown'
+}
+
+function Get-LoaAvdMoveCardTags {
+    # The tags Set-LoaAvdRightsHold asks, for the right-sizing view: one of these cards booked = the question is answered for the account.
+    return [string[]]@($script:LoaAvdMoveCardTargets.Keys | Sort-Object)
+}
+
+function Test-LoaSkuCarriesAvdRight {
+    <#
+    .SYNOPSIS
+        Does this license give a person access rights to Windows 10/11 Enterprise on Azure Virtual Desktop?
+    .DESCRIPTION
+        The list Get-LoaAvdSurvivor reads (learn.microsoft.com/azure/virtual-desktop/licensing, read again 2026-12-20: Microsoft 365 E3, E5,
+        F3, A3, A5, Business Premium and Student Use Benefit; Windows Enterprise E3 and E5; Windows Education A3 and A5; Windows VDA per user),
+        asked of ONE part number: the Windows Education list, else the Windows leg of Get-CpcPrereqSurvivors. An unattended license, a Teams
+        Rooms license and the two E5 spellings without a Windows plan answer no, and so does every other part number the catalogue does not place.
+        It reads no switched-off plan: asked of the license a card takes away, a plan switched off today does not show the right is not needed.
+    .OUTPUTS
+        System.Boolean
+    #>
+    param([AllowEmptyString()] [AllowNull()] [string]$Sku, $SkuData)
+    if ([string]::IsNullOrWhiteSpace($Sku)) { return $false }
+    if ($Sku -match '_RPA|unattended' -or $script:LoaAvdNoWindowsSkus -contains $Sku) { return $false }
+    if ($script:LoaAvdEducationSkus -contains $Sku) { return $true }
+    return [bool](Get-CpcPrereqSurvivors -SkuList @($Sku) -RemovedSku '' -SkuData $SkuData).Windows
+}
+
+function Set-LoaAvdRightsHold {
+    <#
+    .SYNOPSIS
+        A booked card that replaces a suite carrying Azure Virtual Desktop access rights with a plan that has none: held unless another
+        license is verified to keep them (audit finding 17, the routes beside card 265).
+    .DESCRIPTION
+        Called by Invoke-Scenarios for every card, after the other holds, and once more for every booked card when all cards are in
+        (-Recheck), because a later card can take the license an earlier one relied on. The card's own source (the license it names in
+        FlaggedSkus; for 260 the held Business Premium) and target (Metadata.PlanTargetSku, else the table above) decide: no question where
+        the source has no such right or the target keeps it. Get-LoaAvdSurvivor names the license that keeps the rights; with one the card
+        keeps its amount and confidence and names it (Metadata.AvdKeeperSku). Without one: Tier 2, Review, EUR 0, no claim, not for
+        remediation, Metadata.AvdRightsBlockedSkus, and the amount as a comparison only. A card another question already holds books nothing
+        and is not asked. The right-sizing view finds the held card by "The audit cannot see Azure Virtual Desktop use": change both together.
+    #>
+    param([Parameter(Mandatory)] $Rec, [Parameter(Mandatory)] $Ctx, [AllowNull()] $Tenant, [AllowNull()] $PriorResults, [switch]$Recheck)
+    $tag = "$($Rec.Tag)"
+    if ($Rec.Savings -le 0 -or $null -eq $Rec.Metadata) { return }
+    # Two more booked moves name their target in their own stamp and no license in FlaggedSkus: 050's move of an idle account's suite to a
+    # smaller one (the hatch and its target; the flat removal and a card without the stamp are not asked) and 130's replacement of every
+    # license by one Exchange plan. Neither tag is in the table: a booked 050 or 130 does not answer the question for the right-sizing view.
+    $idleMove = $tag -eq 'NO_ACTIVITY' -and $Rec.Metadata.ContainsKey('NoActRightsizeSave') -and -not [string]::IsNullOrWhiteSpace([string]$Rec.Metadata['RightSizeTargetSku'])
+    $stackMove = $tag -eq 'LEGACY_SERVICE' -and $Rec.Metadata.ContainsKey('WholeStackRemovedSkus')
+    if (-not ($idleMove -or $stackMove -or $script:LoaAvdMoveCardTargets.ContainsKey($tag))) { return }
+    $skuData = Get-LoaDlpValue -Source $Tenant -Name 'SkuData'
+    $candidates = if ($tag -eq 'BIZ_PREMIUM_WASTE') {
+        $premium = if ($skuData -is [System.Collections.IDictionary]) { @($skuData['BusinessPremiumSkus']) } else { @() }
+        @($Ctx.SkuList | Where-Object { $_ -in $premium } | Select-Object -First 1)
+    } elseif ($idleMove) {
+        # 050's own pick of the suite it replaces: the first held premium suite, Business Premium included.
+        $premiumSet = if ($skuData -is [System.Collections.IDictionary]) { Get-PremiumSuiteSet -SkuData $skuData -IncludeBusinessFamily } else { $null }
+        if ($premiumSet) { @($Ctx.SkuList | Where-Object { Test-IsPremiumSuite -Sku $_ -Set $premiumSet -SkuData $skuData } | Select-Object -First 1) } else { @() }
+    } elseif ($stackMove) { @($Rec.Metadata['WholeStackRemovedSkus']) }
+    else { @($Rec.Metadata['FlaggedSkus']) }
+    $source = @($candidates | Where-Object { Test-LoaSkuCarriesAvdRight -Sku $_ -SkuData $skuData } | Select-Object -First 1)
+    if ($source.Count -eq 0) { return }
+    $source = [string]$source[0]
+    $target = if ($idleMove) { "$($Rec.Metadata['RightSizeTargetSku'])" }
+        elseif ($stackMove) { "$(@($Rec.Metadata['ExchangeTargetSkus']) | Select-Object -First 1)" }
+        elseif ($Rec.Metadata.ContainsKey('PlanTargetSku')) { "$($Rec.Metadata['PlanTargetSku'])" } else { $script:LoaAvdMoveCardTargets[$tag] }
+    if (Test-LoaSkuCarriesAvdRight -Sku $target -SkuData $skuData) { return }
+    $sourceName = Resolve-SkuFriendlyName $source
+    $targetName = if ($target) { Resolve-SkuFriendlyName $target } else { 'a standalone Exchange Online plan' }
+    # In front of the first callout or the closing money sentence: the dashboards lift the one and read the amount from the other.
+    $mark = [regex]::Match($Rec.Text, ' (IMPORTANT: |CAUTION: |NOTE: |Note: |Potential (annual )?savings: |Savings: )')
+    $avdTenant = Get-LoaAvdTenantState -Tenant $Tenant
+    if ($avdTenant.State -in 'NotSetUp', 'NoUse') {
+        # The tenant shows no Azure Virtual Desktop to lose: the card books as it stands. Asked once, not on -Recheck. Where the service is
+        # not set up the card's text stays as it is (owner, 2026-12-20: the export's column carries the reading); where the app exists the
+        # card says what the sign-in log showed, because that reading covers a limited number of days.
+        if ($Recheck -or $Rec.Metadata.ContainsKey('AvdTenantState')) { return }
+        $Rec.Metadata['AvdTenantState'] = [string]$avdTenant.State
+        if ($avdTenant.State -eq 'NotSetUp') { return }
+        $note = " NOTE: $targetName carries no access rights to Windows 10/11 Enterprise on Azure Virtual Desktop -- the sign-in log shows no sign-in to Azure Virtual Desktop in the last $($avdTenant.WindowDays) days by an account without a Cloud PC."
+        $Rec.Text = if ($mark.Success) { $Rec.Text.Insert($mark.Index, $note) } else { "$($Rec.Text.TrimEnd())$note" }
+        return
+    }
+    # 130 takes every license of the account away, so none is left to keep the rights.
+    $keeper = if ($stackMove) { $null } else { Get-LoaAvdSurvivor -Ctx $Ctx -Tenant $Tenant -PriorResults $PriorResults -RemovedSku $source }
+    if ($keeper) {
+        if ($Recheck) { return }
+        $Rec.Metadata['AvdKeeperSku'] = [string]$keeper
+        $note = " NOTE: keep $(Resolve-SkuFriendlyName $keeper) -- it carries the Azure Virtual Desktop access rights that would leave with $sourceName."
+        $Rec.Text = if ($mark.Success) { $Rec.Text.Insert($mark.Index, $note) } else { "$($Rec.Text.TrimEnd())$note" }
+        return
+    }
+    $lead = switch ($tag) {
+        'EXO_ONLY_DOWNGRADE' { 'Only email activity was recorded in the report period.' }
+        'BIZ_PREMIUM_WASTE'  { 'No use of the Business Premium security and device management features was found for this account.' }
+        'NO_ACTIVITY'        { 'No Microsoft 365 workload activity was recorded in the report period, though the account signed in recently.' }
+        'LEGACY_SERVICE'     { 'Email activity was recorded through legacy protocols only in the report period.' }
+        default              { if (@((Get-LoaDlpValue -Source $Tenant -Name 'AvailableData')) -contains 'M365AppUsageData') { 'No desktop Office use was recorded in the report period.' } else { 'The Microsoft 365 Apps usage report was not collected, so desktop Office use could not be measured.' } }
+    }
+    $seen = if ($avdTenant.State -eq 'InUse') { "Sign-ins to Azure Virtual Desktop were recorded in this tenant in the last $($avdTenant.WindowDays) days. The audit cannot see Azure Virtual Desktop use per account" } else { 'The audit cannot see Azure Virtual Desktop use' }
+    $amount = ([decimal]$Rec.Savings).ToString('N2', [cultureinfo]::InvariantCulture)
+    $Rec.Text = "$lead $sourceName includes access rights to Windows 10/11 Enterprise on Azure Virtual Desktop; $targetName does not, and no other license on this account is shown to keep them. " +
+        "$seen, so confirm that the user does not use it or holds another eligible license before any change. " +
+        "The change to $targetName would otherwise save about $([char]0x20AC)$amount/yr -- shown for comparison only and not booked here while that question is open."
+    $Rec.Savings = [decimal]0
+    $Rec.Confidence = 'Review'
+    $Rec.Tier = 2
+    foreach ($key in 'FlaggedSkus', 'SwapTargetSku', 'PlanTargetSku', 'ExchangeTargetSkus', 'WholeStackRemovedSkus', 'RightSizeTargetSku', 'ArchiveCapacityBasis', 'RequiredArchiveSkus', 'ClaimsUnassessedCost', 'HoldBlocked', 'AvdKeeperSku') { [void]$Rec.Metadata.Remove($key) }
+    # 050's exact-figure stamp stays, at zero: its readers tell the move from the flat removal by the key.
+    if ($idleMove) { $Rec.Metadata['NoActRightsizeSave'] = [decimal]0 }
+    $Rec.Metadata['RemediationIneligible'] = $true
+    $Rec.Metadata['AvdRightsBlockedSkus'] = [string[]]@($source)
+    if ($tag -in 'FRONTLINE', 'FRONTLINE_RESCUE') { $Rec.Tag = 'FRONTLINE_BLOCKED' }
 }
 
 function Test-ComplianceTokenSurvives {
@@ -14880,6 +15067,7 @@ Export-ModuleMember -Function @(
     'Test-SkuEntitlesWindowsEnterprise',
     'Get-CpcPrereqSurvivors',
     'Get-LoaAvdSurvivor',
+    'Test-LoaSkuCarriesAvdRight', 'Set-LoaAvdRightsHold', 'Get-LoaAvdMoveCardTags', 'Get-LoaAvdTenantState', 'Get-LoaCloudPcHolderUpns', 'Get-LoaAvdEvidenceLabel', 'ConvertFrom-LoaAvdEvidenceLabel',
     'Test-ComplianceTokenSurvives',
     'Get-SkuTokenSupply',
     'Test-SkuCarriesArchiveAddOnBase',

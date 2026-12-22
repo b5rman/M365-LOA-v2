@@ -727,4 +727,96 @@ function Get-SignInLogData {
     return $result
 }
 
-Export-ModuleMember -Function Get-NiCandidateUpns, ConvertTo-NiUserProfile, Get-NiSignatureAssessment, Get-SignInLogData, Get-PaceSleepMs, Get-BatchPaceSleepMs, Get-SignInQueryUri, Invoke-SignInBatch
+$script:AvdResourceAppId = '9cdead84-a844-4324-93f2-b2e6bb768d07'
+
+function Get-AvdTenantEvidence {
+    <#
+    .SYNOPSIS
+        Whether Azure Virtual Desktop is set up in the tenant, and whether anyone without a Cloud PC signed in to it in the window.
+    .DESCRIPTION
+        Two readings, both with permissions the audit already holds (Directory.Read.All, AuditLog.Read.All). (1) The directory: is there a
+        service principal for the Azure Virtual Desktop app (app id above; shown as Windows Virtual Desktop on older tenants)? Microsoft
+        Learn ("Enforce Microsoft Entra multifactor authentication for Azure Virtual Desktop", read 2026-12-20) names it as the app a user
+        signs in to when subscribing and on every connection through the gateway. (2) Only where it exists: successful sign-ins to it as
+        the RESOURCE (resourceId, status/errorCode 0), interactive and non-interactive read apart, newest first. The Windows App signs in
+        to this app for a Windows 365 user too (same page), so a sign-in by an account in -CloudPcUpns is counted apart and proves nothing.
+        Reading stops at the first other account: one is enough for "in use". A failed attempt is not use (a client keeps trying for an
+        account that can no longer sign in). Nothing here throws: a failed read is stated in FailureReason, and Helpers'
+        Get-LoaAvdTenantState reads anything short of a complete answer as unknown. NOT confirmed on a live tenant (2026-12-20): that the
+        app is absent wherever Azure Virtual Desktop was never set up, and under which sign-in kind its entries are filed.
+    .OUTPUTS
+        @{ Family; Loaded; AppPresent ($true / $false / $null = not read); SignInsRead; SignInsComplete; WindowDays;
+           OtherUserSignIns; CloudPcUserSignIns (distinct accounts); FailureReason }
+    #>
+    [CmdletBinding()]
+    param(
+        [string[]]$CloudPcUpns = @(),
+        [ValidateRange(1, 30)] [int]$LookbackDays = 30,
+        [ValidateRange(1, 200)] [int]$MaxPagesPerKind = 10,
+        [System.Collections.Generic.List[string]]$SkippedWarnings,
+        [datetime]$Now = [datetime]::UtcNow,
+        [string]$BaseUri = 'https://graph.microsoft.com/beta',
+        [string]$DirectoryUri = 'https://graph.microsoft.com/v1.0',
+        [ValidateRange(0, 60000)] [int]$MinRequestIntervalMs = 2200
+    )
+    $evidence = @{
+        Family = 'AvdEvidence'; Loaded = $false; AppPresent = $null; SignInsRead = $false; SignInsComplete = $false
+        WindowDays = $LookbackDays; OtherUserSignIns = 0; CloudPcUserSignIns = 0; FailureReason = ''
+    }
+    try {
+        $spFilter = [uri]::EscapeDataString("appId eq '$($script:AvdResourceAppId)'")
+        $resp = Invoke-GraphWithRetry -Method GET -Uri "$DirectoryUri/servicePrincipals?`$filter=$spFilter&`$select=id,appId"
+        if ($resp -isnot [System.Collections.IDictionary] -or -not $resp.ContainsKey('value')) { throw 'The directory answered without a result list.' }
+        $evidence.AppPresent = (@($resp['value']).Count -gt 0)
+        $evidence.Loaded = $true
+    } catch {
+        $evidence.FailureReason = 'DirectoryReadFailed'
+        Write-Log "Azure Virtual Desktop evidence: the directory read failed" -Level WARN -ErrorRecord $_
+        if ($null -ne $SkippedWarnings) { [void]$SkippedWarnings.Add("Azure Virtual Desktop setup (servicePrincipals) - $($_.Exception.Message)") }
+        return $evidence
+    }
+    if (-not $evidence.AppPresent) {
+        Write-Log "Azure Virtual Desktop evidence: the app is not in the directory; the sign-in log is not read"
+        return $evidence
+    }
+    $cloudPc = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    foreach ($u in $CloudPcUpns) { if (-not [string]::IsNullOrWhiteSpace($u)) { [void]$cloudPc.Add($u.Trim()) } }
+    $seenCloudPc = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    $fromIso = $Now.AddDays(-$LookbackDays).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ', [cultureinfo]::InvariantCulture)
+    $complete = $true; $found = $false; $first = $true
+    try {
+        foreach ($kind in 'interactiveUser', 'nonInteractiveUser') {
+            if ($found) { break }
+            $filter = "resourceId eq '$($script:AvdResourceAppId)' and status/errorCode eq 0 and createdDateTime ge $fromIso and signInEventTypes/any(t: t eq '$kind')"
+            $uri = "$BaseUri/auditLogs/signIns?`$filter=$([uri]::EscapeDataString($filter))&`$select=userPrincipalName,userId&`$top=999"
+            $pages = 0
+            while ($uri -and -not $found) {
+                if ($pages -ge $MaxPagesPerKind) { $complete = $false; break }
+                if (-not $first -and $MinRequestIntervalMs -gt 0) { Start-Sleep -Milliseconds $MinRequestIntervalMs }
+                $first = $false
+                $resp = Invoke-GraphWithRetry -Method GET -Uri $uri -MinRetryDelaySeconds ($MinRequestIntervalMs / 1000.0)
+                if ($resp -isnot [System.Collections.IDictionary] -or -not $resp.ContainsKey('value')) { throw 'The sign-in log answered without a result list.' }
+                $pages++
+                foreach ($row in @($resp['value'])) {
+                    $upn = "$($row['userPrincipalName'])".Trim()
+                    # A row without a name cannot be matched to a Cloud PC holder, so it counts as another account.
+                    if ($upn -and $cloudPc.Contains($upn)) { [void]$seenCloudPc.Add($upn) } else { $found = $true; break }
+                }
+                $uri = $resp['@odata.nextLink']
+            }
+        }
+        $evidence.SignInsRead = $true
+        $evidence.SignInsComplete = ($complete -and -not $found)
+        $evidence.OtherUserSignIns = if ($found) { 1 } else { 0 }
+        $evidence.CloudPcUserSignIns = $seenCloudPc.Count
+        if (-not $complete -and -not $found) { $evidence.FailureReason = 'PageLimitReached' }
+    } catch {
+        $evidence.FailureReason = 'SignInReadFailed'
+        Write-Log "Azure Virtual Desktop evidence: the sign-in log read failed" -Level WARN -ErrorRecord $_
+        if ($null -ne $SkippedWarnings) { [void]$SkippedWarnings.Add("Azure Virtual Desktop sign-ins (auditLogs/signIns) - $($_.Exception.Message)") }
+    }
+    Write-Log "Azure Virtual Desktop evidence: app present; sign-ins read=$($evidence.SignInsRead) complete=$($evidence.SignInsComplete) other accounts seen=$($evidence.OtherUserSignIns) Cloud PC accounts seen=$($evidence.CloudPcUserSignIns)"
+    return $evidence
+}
+
+Export-ModuleMember -Function Get-NiCandidateUpns, ConvertTo-NiUserProfile, Get-NiSignatureAssessment, Get-SignInLogData, Get-PaceSleepMs, Get-BatchPaceSleepMs, Get-SignInQueryUri, Invoke-SignInBatch, Get-AvdTenantEvidence

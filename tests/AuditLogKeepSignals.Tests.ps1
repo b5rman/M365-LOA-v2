@@ -211,7 +211,7 @@ BeforeAll {
         if ($AppsUnmeasured) { $available = @($available | Where-Object { $_ -ne 'M365AppUsageData' }) }
         if ($CopilotUnmeasured) { $available = @($available | Where-Object { $_ -ne 'CopilotData' }) }
         $tenant = @{
-            SkuData                   = $script:ksNaSku
+            AvdEvidence = @{ Loaded = $true; AppPresent = $false }; SkuData                   = $script:ksNaSku
             # A complete, empty DLP read: without one a move that removes the Exchange DLP right is held (audit finding 37).
             ComplianceData = @{ Loaded = $true; DlpPoliciesLoaded = $true; DlpReadState = 'Complete'; DlpPolicies = @() }
             AvailableData             = $available
@@ -1620,6 +1620,7 @@ Describe 'Chains through Invoke-Scenarios -- 130 and 135 name the audit item and
             if ($Partial) { $families = @{ powerapps = (New-KsFamily -Complete $false -DaysRead 63); flow = (New-KsFamily -Complete $false -DaysRead 63); copilot = (New-KsFamily -Complete $false -DaysRead 63) } }
             $tenant = New-KsTenant -AuditProfile $AuditProfile -Confirmed $Confirmed -Families $families -Loaded $Loaded
             $tenant['SkuData'] = $script:ksSku
+            $tenant['AvdEvidence'] = @{ Loaded = $true; AppPresent = $false }
             $tenant['AvailableData'] = @('SignInData', 'ActivityData', 'ActivationsData', 'CopilotData', 'M365AppUsageData', 'EmailAppUsageData', 'TeamsDeviceData')
             $tenant['ReportPeriod'] = 'D90'
             $tenant['InactiveSignInDays'] = 30
