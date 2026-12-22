@@ -1673,7 +1673,8 @@ function Build-TargetLicenseModel {
     } else { '' }
     # Match the generated disclosure only on its own card. Never copy
     # free text or infer a policy failure from a missing package alone.
-    if ($row.Realization -eq 'Additional') {
+    # A committed row can still have an additional, uncommitted residual.
+    if (@($row.Slices | Where-Object { $_.Bucket -eq 'Additional' -and $_.MonthlyEUR -gt 0 }).Count) {
         $tags = @((Get-TlCell $UserRow 'All Tags') -split '\s*;\s*')
         $cards = @((Get-TlCell $UserRow 'Assessment') -split ' \| ')
         if ($tags.Count -eq $cards.Count) {

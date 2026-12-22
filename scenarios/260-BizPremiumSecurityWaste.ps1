@@ -588,8 +588,10 @@
             $rec.Confidence = if ($archiveHedged260 -or $compAddon -gt 0 -or $spbBaseDependents.Count -gt 0 -or $mamLeg260.Review -or $mamWithhold260 -or $dlpBlocked260 -or $copilotNote260) { 'Review' } else { 'Medium' }
             $rec.Tier = 2
             $scopeView = Get-LoaCaEvidenceView $ctx
-            $rec.Metadata.CaScopeNote = $scopeView.ScopedGeneral.Note ?? $scopeView.General.Note
-            $rec.Metadata.CaReplacement = $addCa
+            $rec.Metadata.CaReplacement = $addCa -and (Get-SkuMonthlyPrice 'AAD_PREMIUM') -gt 0
+            $rec.Metadata.CaScopeNote = if ($rec.Metadata.CaReplacement -and $scopeView.General.Note) {
+                $scopeView.General.Note
+            } else { $scopeView.ScopedGeneral.Note ?? $scopeView.General.Note }
             $results.Add($rec)
         }
 

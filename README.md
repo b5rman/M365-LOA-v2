@@ -141,7 +141,7 @@ Table of Contents after generation (see [Notes](#notes)).
 Choose one upgrade route.
 
 - Rerun setup on the existing registration and grant consent. Setup preserves existing permissions and certificates, adds a new certificate and generates a new audit package.
-- In the Entra admin center, open the registration's API permissions, add the Microsoft Graph **application** permission `Member.Read.Hidden` and grant admin consent. This route keeps the current certificate and package.
+- In the Entra admin center, open the registration's API permissions, add the Microsoft Graph **application** permission `Member.Read.Hidden` and grant admin consent. This route keeps the current certificate and package. The package's `App-Registration-Details.txt` lists permissions at setup time and will still show the old list. The audit uses the connection file and checks the current consent.
 
 Start a fresh session after consent. The assessment can still run without verified access. In that case, hidden groups and groups whose visibility could not be established may have incomplete membership, even if a query returns no members. The audit uses this read permission for groups only. The permission also allows reading hidden administrative unit memberships.
 

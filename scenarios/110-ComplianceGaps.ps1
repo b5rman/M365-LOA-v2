@@ -497,7 +497,8 @@
         # the wrong remediation there -- the same mismatch that forced B1's rewrite above to
         # be narrowed to the CA/MDO tags. It also starts with a capital after the preceding
         # period so both dashboards split it onto its own bullet.
-        if ($ctx.IsLicensed -and (Test-AnyFullRemovalClaimed $priorResults)) {
+        $fullRemoval110 = $ctx.IsLicensed -and (Test-AnyFullRemovalClaimed $priorResults)
+        if ($fullRemoval110) {
             foreach ($r in $results) {
                 if ($tenant -and $tenant['IncludeAssessmentText'] -and $r.ComplianceCost -gt 0) { $r.Metadata.Presentation = @{ ExcludedCost=$r.ComplianceCost } }
                 $r.ComplianceCost = 0
@@ -529,11 +530,30 @@
                 $need += ' The audit also found mail protection without Defender for Office 365 Plan 1 coverage.'
             }
             $finding.Text = "$need $gap"
-            if (-not $ctx.IsLicensed) { $finding.Text += ' This account is unlicensed.' }
+            # Preserve the independent licensing and removal disclosures without
+            # repeating an earlier sentence that assumes a confirmed CA match.
+            if (-not $ctx.IsLicensed) {
+                $finding.Text += ' This account is unlicensed.'
+                if (-not $ctx.IsAccountEnabled) {
+                    $finding.Text += ' Conditional Access is not enforced while sign-in is blocked.'
+                    if ($finding.Tag -eq 'CA_MDO_COMBINED') { $finding.Text += ' Defender still filters incoming mail.' }
+                }
+                if (-not $protectSignIn) {
+                    if ($ctx.IsAccountEnabled) {
+                        $finding.Text += ' If the policy applies, consider whether licensing the account or excluding it from policy scope is appropriate.'
+                    } else { $finding.Text += ' Consider whether the account still belongs in policy scope.' }
+                }
+            }
+            if ($finding.Tag -eq 'CA_MDO_COMBINED') {
+                if ($mailboxUnentitled110) {
+                    $finding.Text += ' The Exchange Online mailbox is unlicensed. Consider whether it still needs a mailbox license before adding mail protection.'
+                }
+                $finding.Text += $ctx.MdoUpnNote
+            }
             if ($protectSignIn) { $finding.Text += ' Existing sign-in protection should remain in place during the licensing review.' }
             if ($verifiedExclusion -and $finding.ComplianceCost -gt 0) { $finding.Text += ' The assessment retains a provisional compliance cost.' }
             elseif ($finding.ComplianceCost -gt 0) { $finding.Text += ' The estimated cost is provisional.' }
-            elseif ($finding.Metadata.Presentation.ExcludedCost) { $finding.Text += ' The savings estimate already includes license removal.' }
+            elseif ($fullRemoval110) { $finding.Text += ' The savings estimate already includes license removal, so no compliance cost is included here.' }
         }
         return $results.ToArray()
     }

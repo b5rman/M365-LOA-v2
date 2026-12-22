@@ -1009,12 +1009,16 @@ Describe 'tools/Invoke-GovernanceProbe.ps1 -- the owner-run probe' {
         $script:gpText | Should -Not -Match 'management\.azure\.com|-Method\s+(POST|PATCH|PUT|DELETE)'
     }
     It 'reports hidden membership consent without gating the governance probe' {
-        Add-GpTenant
-        Find-GpLine (Invoke-Gp).Lines 'connected;' | Should -Match 'Member.Read.Hidden no'
-        Reset-Gp
-        Add-GpTenant
-        $global:LoaGpScopes += 'Member.Read.Hidden'
-        Find-GpLine (Invoke-Gp).Lines 'connected;' | Should -Match 'Member.Read.Hidden yes'
+        foreach ($consent in 'no','yes') {
+            Reset-Gp
+            Add-GpTenant
+            if ($consent -eq 'yes') { $global:LoaGpScopes += 'Member.Read.Hidden' }
+            $run = Invoke-Gp
+            Find-GpLine $run.Lines 'connected;' | Should -Match "Member.Read.Hidden $consent"
+            Find-GpLine $run.Lines 'v1.0 groups:' | Should -Match 'groups 3, candidates for PIM for Groups 2, dynamic 1'
+            $run.ExitCode | Should -BeNullOrEmpty
+            $run.Lines[-1] | Should -BeExactly 'Governance probe: finished.'
+        }
     }
     It 'reads every candidate group by id, counts what it found, and shows discovery complete when every principal''s own list is covered' {
         Add-GpTenant

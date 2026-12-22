@@ -214,7 +214,7 @@ function Get-LoaRightSizingNote($TargetLicense,[hashtable]$Actions) {
     foreach ($u in $TargetLicense.Users) {
         if ($u.Population -ne 'Assessed' -or !$u.UPN -or
             ($u.CurrentBaseSku -ceq $u.TargetBaseSku -and $u.CurrentTier -ceq $u.TargetTier -and $u.CurrentTeams -ceq $u.TargetTeams)) { continue }
-        if ($u.Realization -eq 'Additional' -and $u.Evidence -like '*Intune app protection could not be confirmed because policy assignments or group membership were incomplete.') {
+        if ($u.Evidence -like '*Intune app protection could not be confirmed because policy assignments or group membership were incomplete.') {
             $intuneGap=$true
         }
         $tags=$Actions[$u.UPN] -split '\s*;\s*'
@@ -223,7 +223,7 @@ function Get-LoaRightSizingNote($TargetLicense,[hashtable]$Actions) {
     }
     $lines=@(
         if ($intuneGap) {
-            'Intune app protection could not be confirmed for some accounts. The affected estimates are included only in the additional opportunities and need review.'
+            'Intune app protection could not be confirmed for some accounts. The additional opportunities for those accounts need review.'
         }
         if ($onboarding) {
             $subject=if ($onboarding -eq 1) {'1 account is'} else {"$onboarding accounts are"}

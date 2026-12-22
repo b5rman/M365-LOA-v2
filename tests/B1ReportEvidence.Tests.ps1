@@ -115,6 +115,83 @@ Describe 'C5 confidence follows each finding' {
         ($r.'Assessment Details' -match '(?:^| \| )For review ') | Should -Be ($_ -eq 'supporting')
         $r.'Assessment Details' | Should -Not -Match ' For review\.'
     }
+    It 'preserves advice for an unlicensed account with an uncertain exclusion, protected <_>' -ForEach $false,$true {
+        $seat=New-B1CardSeat -Mode Exclusion -Skus ENTERPRISEPACK
+        $seat.Ctx.IsLicensed=$false
+        $seat.Ctx.IsAdmin=$_
+        $seat.Ctx.IsLowPrivAdmin=$false
+        $r=Get-ReviewedCase $seat @($script:rules | Where-Object Priority -eq 110)
+        $card=$r.Cards | Where-Object Tag -eq CA_COMPLIANCE
+        $card.ComplianceCost | Should -Be 0
+        $card.Confidence | Should -Be Review
+        $card.Text | Should -Match 'could not confirm.*exclud'
+        $card.Text | Should -Not -Match 'all users|is in scope'
+        if ($_) {
+            $card.Text | Should -Match 'sign-in protection'
+            $card.Text | Should -Not -Match 'excluding'
+        } else {
+            $card.Text | Should -Match 'excluding.*licensing|licensing.*excluding'
+            $r.Csv.'Assessment Details' | Should -Match 'excluding.*licensing|licensing.*excluding'
+        }
+    }
+    It 'keeps the mailbox entitlement warning on an uncertain combined compliance finding' {
+        $seat=New-B1CardSeat -Mode Exclusion -Skus SMB_BUSINESS
+        $seat.Ctx.MailboxType='UserMailbox'
+        $seat.Ctx.MdoCoverageNonBuiltIn=$true
+        $seat.Ctx.MdoSharedDomainOk=$true
+        $seat.Ctx.MdoPolicyCoverage='Target'
+        $r=Get-ReviewedCase $seat @($script:rules | Where-Object Priority -eq 110)
+        $card=$r.Cards | Where-Object Tag -eq CA_MDO_COMBINED
+        $card.ComplianceCost | Should -Be 0
+        $card.Text | Should -Match 'could not confirm.*exclud'
+        $card.Text | Should -Match 'mailbox.*unlicensed'
+        $r.Csv.'Assessment Details' | Should -Match 'mailbox.*unlicensed'
+    }
+    It 'explains the zero cost after a full removal even without presentation metadata' {
+        $seat=New-B1CardSeat -Mode Exclusion -Skus ENTERPRISEPACK
+        $seat.Tenant.IncludeAssessmentText=$false
+        $rule=$script:rules | Where-Object Priority -eq 110
+        $card=& $rule.Evaluate $seat.Ctx @{DORMANT=@(@{Tag='DORMANT';Tier=1;Savings=100d})} $seat.Tenant | Where-Object Tag -eq CA_COMPLIANCE
+        $card.ComplianceCost | Should -Be 0
+        $card.Text | Should -Match 'could not confirm.*exclud'
+        $card.Text | Should -Match 'license removal'
+    }
+    It 'keeps the role explanation on dormant admin automation with a mapped general gap' {
+        $seat=New-B1CardSeat -Mode Inclusion
+        $c=$seat.Ctx
+        $c.MissingDataSources+='EntraCARoles'
+        $c.MissingDataSourcesStr=$c.MissingDataSources -join '; '
+        $c.CaScopeEvidence.General.Causes=@('RoleInclusion')
+        $c.IsDormant=$true
+        $c.DaysSinceSignIn=1924
+        $c.EmailRead=$c.TeamsCalls=$c.TeamsPrivateMsg=$c.TeamsMeetingsOrganized=0
+        $c.EmailSend=173
+        $c.EmailReceive=11
+        $c.HasAnyActivity=$true
+        $c.NiSignatureVerdict='Automation'
+        $c.NiEvidence=' NI evidence.'
+        $c.IsAdmin=$true
+        $c.AdminRolesDisplay='Global Administrator'
+        $card=Invoke-B1CardSeat $seat @($script:rules | Where-Object Priority -eq 40)
+        $card.Cards.Text | Should -Match 'admin role whose membership was not read completely'
+    }
+    It 'explains the general cost on 260 even when another scoped policy has a different gap' {
+        $seat=New-B1RouteControl '260' Blanket
+        $view=$seat.Ctx.CaScopeEvidence
+        $view.ScopedGeneral.Note='A separate scoped inclusion could not be confirmed.'
+        # Ensure a positive residual after P1 even where the catalogue spread is smaller.
+        $prices=$script:catalog.MonthlyPrices
+        $old=$prices.SPB
+        try {
+            $prices.SPB=$old+10d
+            $r=Get-ReviewedCase $seat @($script:rules | Where-Object Priority -eq 260)
+        } finally { $prices.SPB=$old }
+        $card=$r.Cards | Where-Object Priority -eq 260
+        $card.Savings | Should -BeGreaterThan 0
+        $card.Metadata.CaReplacement | Should -BeTrue
+        $card.Metadata.CaScopeNote | Should -BeExactly $view.General.Note
+        $r.Csv.'Assessment Details' | Should -Match 'retains the replacement cost'
+    }
     It 'describes a netted replacement on the priced exclusion for <_>' -ForEach '255','256','125' {
         $r=Get-ReviewedCase (New-B1RouteControl $_ Exclusion)
         $card=$r.Cards | Where-Object Priority -eq ([int]$_)
@@ -123,8 +200,9 @@ Describe 'C5 confidence follows each finding' {
         $r.Csv.'Assessment Summary' | Should -Match 'retains the replacement cost'
         $r.Csv.'Assessment Details' | Should -Match 'retains the replacement cost'
     }
-    It 'does not describe an unpriced P1 dependency as a retained cost on 256' {
-        $seat=New-B1RouteControl '256' Exclusion
+    It 'does not describe an unpriced P1 dependency as a retained cost on <_>' -ForEach '025','080','256' {
+        $key=$_
+        $seat=if ($key -eq '025') { New-B1CardSeat -Mode Exclusion -Shared } else { New-B1RouteControl $key Exclusion }
         $prices=$script:catalog.MonthlyPrices
         $old=$prices.AAD_PREMIUM
         $old | Should -BeGreaterThan 0
@@ -132,8 +210,8 @@ Describe 'C5 confidence follows each finding' {
             $prices.AAD_PREMIUM=0d
             Get-SkuMonthlyPrice AAD_PREMIUM | Should -Be 0
             $r=Get-ReviewedCase $seat
-            $card=$r.Cards | Where-Object Priority -eq 256
-            $card.Savings | Should -Be 354.36d
+            $card=$r.Cards | Where-Object Priority -eq ([int]$key)
+            $card.Savings | Should -Be (@{'025'=393.24d;'080'=371.64d;'256'=354.36d}[$key])
             $card.Metadata.CaReplacement | Should -BeFalse
             foreach ($text in $r.Csv.'Assessment Summary',$r.Csv.'Assessment Details') {
                 $text | Should -Match 'could not confirm.*exclud'

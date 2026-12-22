@@ -294,6 +294,13 @@ function Get-EntraData {
                         ($field -like '*Groups' -and $token -notmatch '^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$')) { $valid = $false; break }
                 }
             }
+            foreach ($field in 'includeGuestsOrExternalUsers','excludeGuestsOrExternalUsers') {
+                if (-not $valid) { break }
+                $guestScope = $scope[$field]
+                if ($null -eq $guestScope) { continue }
+                if ($guestScope -isnot [Collections.IDictionary] -or $guestScope.guestOrExternalUserTypes -isnot [string] -or
+                    -not $guestScope.guestOrExternalUserTypes.Trim()) { $valid = $false }
+            }
             foreach ($field in 'signInRiskLevels','userRiskLevels') {
                 if ($null -ne $p.conditions[$field] -and $p.conditions[$field] -isnot [Collections.IList]) { $valid = $false }
             }

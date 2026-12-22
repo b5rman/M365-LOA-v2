@@ -175,7 +175,8 @@ Describe 'B1 C0 evidence parity' {
         # the display-only Intune matcher. Keep every occurrence pinned.
         $current.Count | Should -Be 226
         $masterHash='1F6D299D88A64D136C5CCBF5510768F38D3F1D322CB1D57FE69BF6BAC9F0F5BB'
-        $mappedHash='1BCBBCEAC51508B3B5DED19A11215E14B462483864B2FAD01219C6070262D6C1'
+        # 025/260 qualify the display flag by price. 040 prefers the role explanation.
+        $mappedHash='CB3623C2F7E003AA967558952D309BC11EACD2ADF7580594B49F9B8FE76DB1EC'
         [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes(($base -join "`n")))) | Should -BeExactly $masterHash
         $actual=[Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes(($current -join "`n"))))
         if ($actual -cne $mappedHash) { Compare-Object $base $current -CaseSensitive | Out-String | Write-Host }

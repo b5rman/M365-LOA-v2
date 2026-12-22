@@ -770,7 +770,7 @@
                     $rec.Metadata['PlanTargetSku'] = [string]$selected080.BaseSku   # the plan itself: F3 can win over E1 or Business Basic
                     if ($ctx.CaScopeEvidence -and $rescueSrcBundlesCa -and -not $rescueSurvivesCa -and $selected080.BaseSku -ne $f3TargetSku) {
                         $rec.Metadata.CaScopeNote = (Get-LoaCaEvidenceView $ctx).General.Note
-                        $rec.Metadata.CaReplacement = $selected080.PurchaseSkus -contains 'AAD_PREMIUM'
+                        $rec.Metadata.CaReplacement = $selected080.PurchaseSkus -contains 'AAD_PREMIUM' -and (Get-SkuMonthlyPrice 'AAD_PREMIUM') -gt 0
                     }
                     $rec.Text = "Has $currentSuiteName ($([char]0x20AC)$($currentPrice.ToString('N2', [cultureinfo]::InvariantCulture))/mo) but only uses web/mobile apps. $capacityText080. $targetCostSentence080$retainedEoaCostDisclosure080$complianceText080$($dlpGate080.Note)$f3ImapNote080 A downgrade may be worth considering."
                     if ($winActTotal -gt 1) {

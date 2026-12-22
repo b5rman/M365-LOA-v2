@@ -504,7 +504,7 @@
         $rec = [Recommendation]::new()
         if ($ctx.CaScopeEvidence -and $srcBundlesCa025 -and -not $survivesCa025) {
             $rec.Metadata.CaScopeNote = (Get-LoaCaEvidenceView $ctx).General.Note
-            $rec.Metadata.CaReplacement = $addCa025 -or $caPrecaution025
+            $rec.Metadata.CaReplacement = ($addCa025 -or $caPrecaution025) -and (Get-SkuMonthlyPrice 'AAD_PREMIUM') -gt 0
         }
         if ($exo2Price -le 0) {
             # Get-SkuMonthlyPrice returns 0.00 for a SKU missing from M365SkuPricing.csv --

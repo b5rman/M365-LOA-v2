@@ -2716,6 +2716,22 @@ Describe 'Get-TargetLicenseAggregate (X-Y=C+A + buckets + mix -- spec 2c/3.0)' {
         $a.OpportunityAnnualEUR | Should -Be (71.64d)    # (8.70 - 2.73) x 12
         $a.OpportunityAnnualEUR | Should -Be ($a.CommittedAnnualEUR + $a.AdditionalAnnualEUR)
     }
+    It 'keeps the Intune reach caveat on a committed row with an additional residual' {
+        Import-Module "$script:RepoRoot/modules/ReportSnapshot.psm1" -DisableNameChecking
+        $r = New-ARow @{
+            'Assigned Licenses'='STANDARDPACK'; 'Mailbox Size (MB)'='2'
+            'Exchange: Sent'='0'; 'Exchange: Received'='0'
+            'OneDrive: Files'='0'; 'OneDrive: Synced'='0'; 'OneDrive: Shared'='0'
+            'SharePoint: Files'='0'; 'SharePoint: Shared'='0'; 'SharePoint: Pages'='0'
+            'All Tags'='FRONTLINE_DOWNGRADE; E3_TO_E1'; 'Estimated Annual Savings (EUR)'='43.32'
+            'Assessment'='Example | '+(Get-IntuneAppProtectionSentence -Leg @{Kind='UnknownReach'}).Trim()
+        }
+        $m = Build-TargetLicenseModel -UserRow $r -SkuData $script:Sku -PlanContext @{ Family='Enterprise'; RealizedSavingsTag='FRONTLINE_DOWNGRADE'; RealizedSavingsEUR=43.32d }
+        $m.Realization | Should -Be Committed
+        $m.Slices.Bucket | Should -Contain Additional
+        $m.Evidence | Should -Match 'Intune app protection could not be confirmed'
+        Get-LoaRightSizingNote @{Users=@($m)} @{} | Should -Match 'Intune app protection could not be confirmed.*additional'
+    }
     It 'P7 compliance-lane disjointness: a 110 Compliance Cost + CA_COMPLIANCE tag never enters X-Y/C/A (spec 2.4)' {
         # The model reads ONLY base monthly figures + slices; it never reads the 110-lane column
         # 'Estimated Compliance Cost (EUR)'. So the base/add-back euros never double-book the 110

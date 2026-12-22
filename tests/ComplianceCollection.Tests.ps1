@@ -315,7 +315,7 @@ Describe 'Get-CompliancePosture' {
                 Set-LoaGroupVisibility @{Id=$script:gid;Visibility='HiddenMembership'}
                 Mock Get-DlpCompliancePolicy {
                     $policy=script:New-RawPolicy
-                    $policy.ExchangeLocation=[Collections.ArrayList]@('ZZCANARY')
+                    $policy.ExchangeLocation=[Collections.ArrayList]@('ZZCANARY','ZZCANARY')
                     $policy
                 }
                 Mock Get-MgGroup { [pscustomobject]@{Id=$script:gid;DisplayName='ZZCANARY'} }

@@ -38,6 +38,36 @@ Describe 'C2 policy and directory evidence' {
         }
     }
     AfterEach { Remove-Variable c2 -Scope Global }
+    It 'rejects malformed <_> on an otherwise applicable policy and preserves valid policies' -ForEach 'includeGuestsOrExternalUsers','excludeGuestsOrExternalUsers' {
+        $key=$_
+        $users=@{includeUsers=@('All')}
+        $global:c2.Policies+=@{id='guest';state='enabled';conditions=@{users=$users}}
+        foreach ($target in @{},'invalid',@{guestOrExternalUserTypes=@('bad')},@{guestOrExternalUserTypes='  '},$null,@{guestOrExternalUserTypes='b2bCollaborationGuest'}) {
+            $users[$key]=$target
+            $valid=$null -eq $target -or $target.guestOrExternalUserTypes -eq 'b2bCollaborationGuest'
+            $r=Collect
+            $r.CaDataLoaded | Should -Be $valid
+            $r.CaPoliciesSkipped | Should -Be ([int](-not $valid))
+            $r.CaPoliciesScoped.PolicyKey | Should -Be @('p')
+            $r.CaPoliciesIncludeAll.Count | Should -Be ([int]$valid)
+        }
+    }
+    It 'collects both general group shortfall schedules through the policy reader' {
+        . "$PSScriptRoot/B1Parity/Shortfall.ps1"
+        $cases=@(Get-B1ShortfallSchedules | Where-Object { $_ -like 'GroupGeneral*' })
+        $cases | Should -Be @('GroupGeneralIn','GroupGeneralOut')
+        $dir=@{Policies=[Collections.Generic.List[object]]::new();Groups=@{credit=@{Key=$id}}}
+        foreach ($name in $cases) {
+            Reset-LoaGroupMembershipState -Access Granted
+            Set-B1ShortfallDirectory $dir $name
+            $global:c2.Policies=@($dir.Policies)
+            $global:c2.Size=2
+            $r=Collect
+            $r.GroupReadEvidence[$id].Complete | Should -BeFalse
+            $r.MembershipGaps.Inclusions | Should -Be ([int]($name -eq 'GroupGeneralIn'))
+            $r.MembershipGaps.Exclusions | Should -Be ([int]($name -eq 'GroupGeneralOut'))
+        }
+    }
     It 'handles workload scope <_> without masking invalid policies' -ForEach 'absent','empty','null','explicit','invalid','broken users','broken guests','missing key','no targets','string' {
         $p=@{id='work';state='enabled';conditions=@{clientApplications=@{includeServicePrincipals=@('ServicePrincipalsInMyTenant')}}}
         $valid=$_ -in 'absent','empty','null','explicit'

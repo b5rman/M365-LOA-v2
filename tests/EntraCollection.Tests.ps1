@@ -1588,6 +1588,7 @@ Describe 'Get-EntraData -- returns the Intune app protection evidence beside eve
         @($global:LoaMamEntraArgs.Scopes).Count | Should -Be 0 -Because 'an unreadable token is no permission, never every permission'
     }
     It 'a collector that fails inside gives Loaded true, Complete false, FailureReason Error, with every other key and flag intact and the message nowhere' {
+        Mock Get-MgContext -ModuleName EntraCollection { [pscustomobject]@{ AuthType='AppOnly'; Scopes=@() } }
         Mock Read-GraphListComplete -ModuleName EntraCollection -ParameterFilter { $Uri -like '*deviceAppManagement*' } { throw 'ZZCANARY-reader-boom alice@contoso.com' }
         $warnings = [System.Collections.Generic.List[string]]::new()
         $all = @(Get-EntraData -SkuInventoryData @{ IdToUpn = @{} } -SkippedWarnings $warnings *>&1)
@@ -1601,7 +1602,8 @@ Describe 'Get-EntraData -- returns the Intune app protection evidence beside eve
         $result.CaDataLoaded | Should -BeTrue
         $result.ManagedDevicesLoaded | Should -BeTrue
         @($result.Keys | Sort-Object) | Should -Be @(@($script:mamEntraKeysBefore) + 'IntuneAppProtection' + 'EntraGovernance' | Sort-Object)
-        # Lane C: the governance collector reads through the same reader, so it fails the same way and says so in its own warning (one each).
+        # Governance reports missing consent independently of the Intune reader failure.
+        $result.EntraGovernance.FailureReason | Should -BeExactly 'MissingScope'
         $result.EntraGovernance.Loaded | Should -BeTrue
         $result.EntraGovernance.Complete | Should -BeFalse
         $warnings.Count | Should -Be 2
