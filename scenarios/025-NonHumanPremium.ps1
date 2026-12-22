@@ -502,9 +502,11 @@
             $compNetNote025 += " $($precChecks025 -join ' and ') could not be evaluated this run, so the replacement cost ($([char]0x20AC)$($netPrecaution025.MonthlyAddon.ToString('N2', [cultureinfo]::InvariantCulture))/mo) is netted out as a precaution rather than on confirmed scope."
         }
         $rec = [Recommendation]::new()
+        # A priced Defender leg alone cannot establish that P1 has a price.
+        $p1Price025 = (Get-ComplianceNettingAddon -AddCaLeg $true -AddMdoLeg $false).MonthlyAddon
         if ($ctx.CaScopeEvidence -and $srcBundlesCa025 -and -not $survivesCa025) {
             $rec.Metadata.CaScopeNote = (Get-LoaCaEvidenceView $ctx).General.Note
-            $rec.Metadata.CaReplacement = ($addCa025 -or $caPrecaution025) -and (Get-SkuMonthlyPrice 'AAD_PREMIUM') -gt 0
+            $rec.Metadata.CaReplacement = ($addCa025 -or $caPrecaution025) -and $p1Price025 -gt 0
         }
         if ($exo2Price -le 0) {
             # Get-SkuMonthlyPrice returns 0.00 for a SKU missing from M365SkuPricing.csv --
@@ -536,7 +538,6 @@
                 $srcBundlesCa025 -and -not $survivesCa025 -and
                 ($ctx.MissingDataSources -contains 'EntraCAGeneral')
             if ($openInclusion025 -and $nhSavingsAnnual -gt 0) {
-                $p1Price025 = (Get-ComplianceNettingAddon -AddCaLeg $true -AddMdoLeg $false).MonthlyAddon
                 $remaining025 = [math]::Round(($ctx.MonthlyCost - $exo2Price - $compAddon025 - $p1Price025) * 12, 2)
                 # O3 keeps the booked route and its claims if P1 would exhaust it.
                 if ($p1Price025 -gt 0 -and $remaining025 -gt 0) {
