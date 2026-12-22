@@ -237,8 +237,9 @@ function Invoke-Scenarios {
         }
     }
 
-    # Audit finding 17: a later card can take the license an earlier booked card relied on for the Azure Virtual Desktop rights, so every
-    # booked card is asked once more against all the other cards, in order. A card held here books nothing for the ones after it.
+    # Audit finding 17: a later card can take the license an earlier booked card relied on for the Azure Virtual Desktop rights, so
+    # every booked card that named such a license is asked once more against all the other cards, in order. A card held here counts as
+    # booking nothing for the cards asked after it. The ones asked before it saw it as booked, which can only hold more, never less.
     foreach ($rec in $allResults) {
         if ($rec.Savings -le 0 -or $null -eq $rec.Metadata -or -not $rec.Metadata.ContainsKey('AvdKeeperSku')) { continue }
         $others = @{}

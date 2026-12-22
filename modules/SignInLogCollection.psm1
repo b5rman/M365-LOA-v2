@@ -738,7 +738,7 @@ function Get-AvdTenantEvidence {
         service principal for the Azure Virtual Desktop app (app id above; shown as Windows Virtual Desktop on older tenants)? Microsoft
         Learn ("Enforce Microsoft Entra multifactor authentication for Azure Virtual Desktop", read 2026-12-20) names it as the app a user
         signs in to when subscribing and on every connection through the gateway. (2) Only where it exists: successful sign-ins to it as
-        the RESOURCE (resourceId, status/errorCode 0), interactive and non-interactive read apart, newest first. The Windows App signs in
+        the RESOURCE (resourceId, status/errorCode 0), interactive and non-interactive read apart. The Windows App signs in
         to this app for a Windows 365 user too (same page), so a sign-in by an account in -CloudPcUpns is counted apart and proves nothing.
         Reading stops at the first other account: one is enough for "in use". A failed attempt is not use (a client keeps trying for an
         account that can no longer sign in). Nothing here throws: a failed read is stated in FailureReason, and Helpers'

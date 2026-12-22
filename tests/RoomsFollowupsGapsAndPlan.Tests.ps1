@@ -170,6 +170,7 @@ BeforeAll {
         Reset-ScenarioErrorTotal
         $recs = @(Invoke-Scenarios -Scenarios $script:rfcScenarios -Context $Seat.Ctx -TenantContext $Seat.Tenant)
         if ((Get-ScenarioErrorTotal) -gt 0) { throw 'a scenario threw on this seat, which would read as no card' }
+        $Seat.Ctx.AvdEvidence = Get-LoaAvdEvidenceLabel -Tenant $Seat.Tenant   # as Invoke-M365LOA.ps1 stamps it
         $row = Build-UserRow -Context $Seat.Ctx -Recommendations $recs -PrimaryCategory (Get-PrimaryCategory -Results $recs) -SkuInventoryData $Seat.Inventory
         return @{ Recs = $recs; Row = $row }
     }

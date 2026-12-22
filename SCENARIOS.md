@@ -49,7 +49,7 @@ Microsoft 365 F1 and an Exchange Online plan alone do not. A check that proposes
 
 A standalone Windows Enterprise E3 or E5, Windows Education A3 or A5 or Windows VDA license keeps the rights, as does a second Microsoft 365 license that includes them.
 
-The sign-in log covers at most the last 30 days (7 without Entra ID P1 or P2). Sign-ins of Cloud PC holders are set aside, because the Windows App signs in to Azure Virtual
+The sign-in log covers at most the last 30 days. Without Entra ID P1 or P2 it cannot be read, so the question stays open. An export written before this column existed reads as open too. Sign-ins of Cloud PC holders are set aside, because the Windows App signs in to Azure Virtual
 Desktop for a Cloud PC as well. Use is read for the tenant, not per account. A held card claims no license and is in no remediation package. The `Azure Virtual Desktop Evidence`
 column of the export carries the tenant's answer (`Not set up`, `No sign-ins recorded`, `Sign-ins recorded`, or blank), and the right-sizing view follows it.
 Check 47 (Microsoft 365 F3 to F1) does not read the tenant: it asks for a license that keeps the rights on every tenant.

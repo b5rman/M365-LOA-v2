@@ -291,8 +291,14 @@ Describe 'A license another card takes keeps nothing, whether that card runs bef
     }
     It 'keeps the move booked where a second license still keeps the rights after the later card' {
         $list = @((script:New-StubScenario 'E3_TO_E1' 255 $script:moveE3), (script:New-StubScenario 'OTHER_CARD' 270 $script:takesNamed))
-        $recs = @(Invoke-Scenarios $list (script:New-RouteCtx @('SPE_E3', 'WIN10_VDA_E3', 'WIN10_PRO_ENT_SUB')) (script:New-RouteTenant))
-        @($recs | Where-Object Tag -eq 'E3_TO_E1')[0].Savings | Should -Be 371.64d
+        $recs = @(Invoke-Scenarios $list (script:New-RouteCtx @('SPE_E3', 'WIN10_VDA_E3', 'WIN_ENT_E5')) (script:New-RouteTenant))
+        $card = @($recs | Where-Object Tag -eq 'E3_TO_E1')[0]
+        $card.Savings | Should -Be 371.64d
+        # The later card takes the Windows license named first, so the card names the one that stays, once.
+        $card.Metadata['AvdKeeperSku'] | Should -Be 'WIN_ENT_E5'
+        [regex]::Matches($card.Text, 'NOTE: keep ').Count | Should -Be 1
+        $card.Text | Should -BeLikeExactly "*NOTE: keep $(Resolve-SkuFriendlyName 'WIN_ENT_E5') -- it carries*"
+        (Resolve-SkuFriendlyName 'WIN_ENT_E5') | Should -Not -BeExactly (Resolve-SkuFriendlyName 'WIN10_VDA_E3') -Because 'non-vacuity'
     }
     It 'books one of two moves that would each rely on the other license, the same way on every run' {
         foreach ($pass in 1..2) {
@@ -362,10 +368,30 @@ Describe 'The right-sizing view offers no lower plan where the rights are not sh
         @((& $ask $kept $Tier).Codes) | Should -Not -Contain 'AVD_RIGHTS'
         $kept.'Savings Breakdown' = 'ANY_OTHER_CARD=10.00'
         @((& $ask $kept $Tier).Codes) | Should -Contain 'AVD_RIGHTS'
+        # A booked card of the list answers only where its text names a license that keeps the rights of this base.
         $kept.'Savings Breakdown' = 'E3_TO_E1=371.64'
+        @((& $ask $kept $Tier).Codes) | Should -Contain 'AVD_RIGHTS'
+        $kept.Assessment = "NOTE: keep a Windows license -- $(Get-LoaAvdKeptClause -Sku $Sku)"
         @((& $ask $kept $Tier).Codes) | Should -Not -Contain 'AVD_RIGHTS'
+        $kept.Assessment = "NOTE: keep a Windows license -- $(Get-LoaAvdKeptClause -Sku 'SPE_F1')"
+        @((& $ask $kept $Tier).Codes) | Should -Contain 'AVD_RIGHTS' -Because 'the card speaks of another license'
+        $kept.Assessment = "NOTE: keep a Windows license -- $(Get-LoaAvdKeptClause -Sku $Sku)"
         $kept.'Savings Breakdown' = 'E3_TO_E1=0.00'
         @((& $ask $kept $Tier).Codes) | Should -Contain 'AVD_RIGHTS'
+    }
+    It 'is not answered by a booked move that keeps the rights: Microsoft 365 E3 to F3, then <Tier>' -ForEach @(@{ Tier = 'F1' }, @{ Tier = 'E1' }, @{ Tier = 'ExoOnly' }) {
+        $row = (script:Get-RouteRun @('SPE_E3')).Csv
+        $row.Assessment = 'A move to Microsoft 365 F3.'; $row.'All Tags' = 'FRONTLINE'; $row.'Remediation Ineligible Tags' = ''; $row.'Savings Breakdown' = 'FRONTLINE=366.96'
+        $got = InModuleScope TargetLicense -Parameters @{ r = $row; tier = $Tier; sd = $script:sku } { Get-TargetLicenseBlockers -UserRow $r -CandidateTier $tier -CurrentTier 'E3' -Family 'Enterprise' -CurrentBaseSku 'SPE_E3' -SkuData $sd }
+        @($got.Codes) | Should -Contain 'AVD_RIGHTS'
+    }
+    It 'does not offer away the Microsoft 365 F3 that a Business Premium card says to keep' {
+        $run = script:Get-RouteRun @('SPE_F1', 'SPB')
+        $card = script:Get-Card $run 'BIZ_PREMIUM_WASTE'
+        $card[0].Savings | Should -BeGreaterThan 0
+        $card[0].Metadata['AvdKeeperSku'] | Should -Be 'SPE_F1'
+        $got = InModuleScope TargetLicense -Parameters @{ r = $run.Csv; sd = $script:sku } { Get-TargetLicenseBlockers -UserRow $r -CandidateTier 'F1' -CurrentTier 'F3' -Family 'Enterprise' -CurrentBaseSku 'SPE_F1' -SkuData $sd }
+        @($got.Codes) | Should -Contain 'AVD_RIGHTS'
     }
     It 'follows the card where it booked the move' {
         $model = script:Get-RouteModel @('SPE_E3', 'WIN10_VDA_E3')
@@ -430,7 +456,7 @@ Describe 'The tenant answers first: no hold where Azure Virtual Desktop is not s
         $rec.Count | Should -Be 1
         $rec[0].Savings | Should -Be 76.32d
         $rec[0].Metadata['AvdTenantState'] | Should -BeExactly 'NoUse'
-        $rec[0].Text | Should -BeLikeExactly '*-- the sign-in log shows no sign-in to Azure Virtual Desktop in the last 30 days by an account without a Cloud PC.*'
+        $rec[0].Text | Should -BeLikeExactly '*-- the sign-in log shows no successful sign-in to Azure Virtual Desktop in the last 30 days by an account without a Cloud PC.*'
     }
     It 'holds 255 where another account signed in, and says so' {
         $run = script:Get-RouteRun @('SPE_E3') (script:New-AvdTenant $script:evInUse)
@@ -507,7 +533,7 @@ Describe 'Cards 050 and 130 name their target in their own stamp and are asked t
         $card = script:Get-Card $run 'NO_ACTIVITY'
         $card.Count | Should -Be 1
         script:Assert-RouteHeld $card[0] 'Microsoft 365 E3' 'Office 365 E1' $amount
-        $card[0].Text | Should -BeLikeExactly 'No Microsoft 365 workload activity was recorded in the report period, though the account signed in recently. *'
+        $card[0].Text | Should -BeLikeExactly 'No M365 workload activity detected, but the account signed in recently (last Entra sign-in 3 days ago). Microsoft 365 E3 includes *'
         @($card[0].Metadata['AvdRightsBlockedSkus']) | Should -Be @('SPE_E3')
         $card[0].Metadata.ContainsKey('NoActRightsizeSave') | Should -BeTrue
         $card[0].Metadata['NoActRightsizeSave'] | Should -BeOfType ([decimal])
@@ -530,12 +556,13 @@ Describe 'Cards 050 and 130 name their target in their own stamp and are asked t
         $card = script:Get-Card $run 'LEGACY_SERVICE'
         $card.Count | Should -Be 1
         script:Assert-RouteHeld $card[0] 'Microsoft 365 E3' 'Exchange Online (Plan 1)' $amount
-        $card[0].Text | Should -BeLikeExactly 'Email activity was recorded through legacy protocols only in the report period. *'
+        $card[0].Text | Should -BeLikeExactly 'Email activity via legacy protocols only (POP3) -- no Outlook Desktop, OWA, or Mobile used. Microsoft 365 E3 includes *'
         $card[0].Metadata.ContainsKey('WholeStackRemovedSkus') | Should -BeFalse
         $card[0].Metadata.ContainsKey('ExchangeTargetSkus') | Should -BeFalse
         Test-LegacyServiceReplacementBooked @{ LEGACY_SERVICE = @($card[0]) } | Should -BeFalse
         "$($run.Csv.'Remediation Ineligible Tags')" | Should -Match 'LEGACY_SERVICE'
         @($run.Packages | Where-Object { $_.Tags -contains 'LEGACY_SERVICE' }).Count | Should -Be 0
+        ConvertTo-StableDecimal $run.Row.'Estimated Annual Savings (EUR)' | Should -Be 0d
         # No other card books the same move in its place.
         @($run.Recs | Where-Object { $_.Savings -gt 0 -and $_.Tag -in 'E3_TO_E1', 'EXO_ONLY_DOWNGRADE', 'FRONTLINE', 'NO_ACTIVITY' }).Count | Should -Be 0
     }
@@ -590,6 +617,64 @@ Describe 'Cards 050 and 130 name their target in their own stamp and are asked t
         $tags | Should -Contain 'E3_TO_E1'
         $tags | Should -Not -Contain 'NO_ACTIVITY'
         $tags | Should -Not -Contain 'LEGACY_SERVICE'
+    }
+}
+
+Describe 'The held card keeps what its scenario observed, and the reviewed summary names the question' {
+    BeforeAll {
+        function script:New-HoldRec([string]$Tag, [string]$Source, [string]$Text) {
+            $r = [Recommendation]::new(); $r.Tag = $Tag; $r.Savings = 100d; $r.Tier = 2; $r.Confidence = 'Medium'; $r.Text = $Text
+            $r.Metadata['FlaggedSkus'] = [string[]]@($Source); $r
+        }
+    }
+    It 'does not deny the Outlook on the web that the other usage report shows' {
+        $run = script:Get-RouteRun @('SPE_E3') (script:New-RouteTenant) {
+            param($c)
+            $c.EmailApp = [pscustomobject]@{ 'POP3 App' = 'True' }; $c.EmailClientsStr = 'POP3'; $c.EmailIntensity = 'Low'
+            $c.TeamsChatMsg = 0; $c.HasTeamsEntitlement = $false; $c.EmailTotal = 70; $c.WebApps = @('Outlook')
+        }
+        $card = script:Get-Card $run 'LEGACY_SERVICE'
+        $card.Count | Should -Be 1
+        $card[0].Metadata.ContainsKey('AvdRightsBlockedSkus') | Should -BeTrue
+        $card[0].Text | Should -BeLikeExactly '*though the Microsoft 365 Apps usage report shows Outlook on the web. Microsoft 365 E3 includes access rights*'
+    }
+    It 'says what card 260 measured and claims nothing about the security features' {
+        $card = script:Get-Card (script:Get-RouteRun @('SPB')) 'BIZ_PREMIUM_WASTE'
+        $card[0].Text | Should -BeLikeExactly 'No managed devices were found. Microsoft 365 Business Premium includes access rights*'
+        $card[0].Text | Should -Not -Match 'No use of'
+    }
+    It 'keeps the question of the <Name> gate' -ForEach @(
+        @{ Name = 'telephone'; Open = 'Verify the telephone service before this change.' }
+        @{ Name = 'Exchange DLP'; Open = 'Verify the remaining Exchange DLP licence before this change.' }
+    ) {
+        $rec = script:New-HoldRec 'E3_TO_E1' 'SPE_E3' "Holds Microsoft 365 E3 (39.67/mo) but shows no desktop Office use. $Open Potential annual savings: 100.00"
+        Set-LoaAvdRightsHold -Rec $rec -Ctx (script:New-RouteCtx @('SPE_E3')) -Tenant (script:New-RouteTenant) -PriorResults @{}
+        $rec.Savings | Should -Be 0d
+        $rec.Text | Should -BeLikeExactly "Holds Microsoft 365 E3 (39.67/mo) but shows no desktop Office use. Microsoft 365 E3 includes*while that question is open. $Open"
+    }
+    It 'names the edition without Teams that the amount was priced for: <Tag>' -ForEach @(
+        @{ Tag = 'E3_TO_E1'; Source = 'Microsoft_365_E3_(no_Teams)'; Target = 'Office_365_E1_(no_Teams)'; Not = 'STANDARDPACK' }
+        @{ Tag = 'BIZ_PREMIUM_WASTE'; Source = 'Microsoft_365_Business_Premium_(no_Teams)'; Target = 'MICROSOFT_365_BUSINESS_STANDARD_NO_TEAMS'; Not = 'O365_BUSINESS_PREMIUM' }
+    ) {
+        $rec = script:New-HoldRec $Tag $Source 'A move. Potential annual savings: 100.00'
+        Set-LoaAvdRightsHold -Rec $rec -Ctx (script:New-RouteCtx @($Source)) -Tenant (script:New-RouteTenant) -PriorResults @{}
+        $rec.Savings | Should -Be 0d
+        $rec.Text | Should -BeLikeExactly "*; $(Resolve-SkuFriendlyName $Target) does not, and*The change to $(Resolve-SkuFriendlyName $Target) would otherwise*"
+        (Resolve-SkuFriendlyName $Target) | Should -Not -BeExactly (Resolve-SkuFriendlyName $Not) -Because 'non-vacuity'
+    }
+    It 'tells the reader of the reviewed summary to <Name>' -ForEach @(
+        @{ Name = 'confirm the use of a held card'; Skus = @('SPE_E3'); Want = 'Defer .*Confirm that the user does not need Azure Virtual Desktop, or that another license covers it\.' }
+        @{ Name = 'keep the license a booked card relies on'; Skus = @('SPE_E3', 'WIN10_VDA_E3'); Want = 'Keep Windows 10/11 Enterprise E3, which covers Azure Virtual Desktop access\.' }
+    ) {
+        Import-Module "$PSScriptRoot\..\modules\AssessmentText.psm1" -DisableNameChecking
+        $tenant = script:New-RouteTenant; $tenant['IncludeAssessmentText'] = $true
+        $ctx = script:New-RouteCtx $Skus
+        $card = @(Invoke-Scenarios $script:all $ctx $tenant | Where-Object Tag -eq 'E3_TO_E1')
+        $card.Count | Should -Be 1
+        $row = [pscustomobject]@{ Assessment = $card[0].Text; 'All Tags' = 'E3_TO_E1'; 'Estimated Annual Savings (EUR)' = $card[0].Savings; 'Estimated Compliance Cost (EUR)' = 0 }
+        $shown = New-LoaAssessmentPresentation -Context $ctx -Row $row -Recommendations $card -ReportPeriod D90
+        $shown.Summary | Should -Match $Want
+        $shown.Details | Should -Match 'Azure Virtual Desktop'
     }
 }
 

@@ -178,7 +178,7 @@ Describe 'B1 C0 evidence parity' {
         # 025/260 qualify the display flag by price. 040 prefers the role explanation.
         # The Azure Virtual Desktop hold lengthens three of these statements (the required context fields, the tenant
         # context and the Helpers export list) and changes no Conditional Access expression.
-        $mappedHash='008273F1CB2862D9AEF6F8B31F3CC238B499C15B92CA49924B78A95ABC719FC5'
+        $mappedHash='D3C861FC6C899B83B1CDFF8FCD47B1DC38EAE4D1AF444CD075C4155F93443915'
         [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes(($base -join "`n")))) | Should -BeExactly $masterHash
         $actual=[Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes(($current -join "`n"))))
         if ($actual -cne $mappedHash) { Compare-Object $base $current -CaseSensitive | Out-String | Write-Host }

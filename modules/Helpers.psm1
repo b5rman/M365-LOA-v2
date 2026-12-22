@@ -5538,6 +5538,9 @@ function Set-LoaCopilotPlanHold {
 # The cards that propose removing or changing all licenses because the account looks idle: 030, 040 and 050, in every arm.
 $script:LoaIdleAccountCardTags = 'NEVER_SIGNED_IN', 'DORMANT', 'DORMANT_ADMIN', 'AUTOMATION_ACCOUNT', 'SHARED_MBX_CANDIDATE', 'NO_ACTIVITY', 'BACKGROUND_SYNC'
 
+# A question the Exchange DLP or the telephone gate left open on a card: a hold that rewrites the card keeps it, in its own words.
+$script:LoaOpenVerifyPattern = 'Verify the (remaining Exchange DLP licence|telephone service)[^.]*\.'
+
 function Set-LoaCopilotUseHold {
     <#
     .SYNOPSIS
@@ -5562,7 +5565,7 @@ function Set-LoaCopilotUseHold {
         default                { $signIn }
     }
     # A question the Exchange DLP or the telephone gate left open on this card stays on it, in its own words.
-    $open = @([regex]::Matches($Rec.Text, 'Verify the (remaining Exchange DLP licence|telephone service)[^.]*\.') | ForEach-Object { $_.Value } | Select-Object -Unique)
+    $open = @([regex]::Matches($Rec.Text, $script:LoaOpenVerifyPattern) | ForEach-Object { $_.Value } | Select-Object -Unique)
     $Rec.Text = (@($lead, $evidence, 'This card proposes no license change until that use is reviewed.') + $open) -join ' '
     $Rec.Savings = [decimal]0
     $Rec.Confidence = 'Review'
@@ -9976,6 +9979,7 @@ $script:LoaAvdMoveCardTargets = @{
     BIZ_PREMIUM_WASTE = 'O365_BUSINESS_PREMIUM'; BIZ_DOWNGRADE = 'O365_BUSINESS_ESSENTIALS'; BIZ_BASIC_REVIEW = 'O365_BUSINESS_ESSENTIALS'
     EXO_ONLY_DOWNGRADE = ''; FRONTLINE = ''; FRONTLINE_RESCUE = ''; FRONTLINE_DOWNGRADE = 'DESKLESSPACK'
 }
+$script:LoaAvdNoTeamsTargets = @{ STANDARDPACK = 'Office_365_E1_(no_Teams)'; O365_BUSINESS_PREMIUM = 'MICROSOFT_365_BUSINESS_STANDARD_NO_TEAMS' }
 
 function Get-LoaCloudPcHolderUpns {
     # The accounts that hold a Windows 365 Cloud PC license, for Get-AvdTenantEvidence: the Windows App signs such an account in to the
@@ -9997,7 +10001,7 @@ function Get-LoaAvdTenantState {
     .DESCRIPTION
         The one reader of TenantContext.AvdEvidence. NotSetUp: the directory was read and holds no Azure Virtual Desktop app. InUse: an
         account without a Cloud PC signed in to it in the window (a positive counts whatever else was read). NoUse: the app exists and
-        the sign-in log was read to its end without such an account. Everything else is Unknown: no key, a collector that did not run,
+        the sign-in log was read to its end without a successful sign-in by such an account. Everything else is Unknown: no key, a collector that did not run,
         a failed or cut-off read, a value of the wrong type. Unknown and InUse hold a saving; only NotSetUp and NoUse let one through.
     .OUTPUTS
         @{ State; WindowDays }
@@ -10040,8 +10044,16 @@ function ConvertFrom-LoaAvdEvidenceLabel {
 }
 
 function Get-LoaAvdMoveCardTags {
-    # The tags Set-LoaAvdRightsHold asks, for the right-sizing view: one of these cards booked = the question is answered for the account.
+    # The tags of the table above, for the right-sizing view. A booked card of this list may never have been asked (a move that keeps the
+    # rights, or off a license without them), so the view also looks for the clause below.
     return [string[]]@($script:LoaAvdMoveCardTargets.Keys | Sort-Object)
+}
+
+function Get-LoaAvdKeptClause {
+    # What a booked card says about the license that keeps the rights once $Sku goes. The right-sizing view looks for it in the row's
+    # assessment text: found for the current base, a license that stays was verified to keep the rights of that base.
+    param([Parameter(Mandatory)][string]$Sku)
+    return "it carries the Azure Virtual Desktop access rights that would leave with $(Resolve-SkuFriendlyName $Sku)."
 }
 
 function Test-LoaSkuCarriesAvdRight {
@@ -10070,13 +10082,15 @@ function Set-LoaAvdRightsHold {
         A booked card that replaces a suite carrying Azure Virtual Desktop access rights with a plan that has none: held unless another
         license is verified to keep them (audit finding 17, the routes beside card 265).
     .DESCRIPTION
-        Called by Invoke-Scenarios for every card, after the other holds, and once more for every booked card when all cards are in
-        (-Recheck), because a later card can take the license an earlier one relied on. The card's own source (the license it names in
+        Called by Invoke-Scenarios for every card, after the telephone, Exchange DLP and Copilot holds and before the one for unread admin
+        roles. When all cards are in, every booked card that named a license to keep is asked once more (-Recheck), because a later card
+        can take that license; where another one still keeps the rights, the card names that one instead. The card's own source (the license it names in
         FlaggedSkus; for 260 the held Business Premium) and target (Metadata.PlanTargetSku, else the table above) decide: no question where
         the source has no such right or the target keeps it. Get-LoaAvdSurvivor names the license that keeps the rights; with one the card
         keeps its amount and confidence and names it (Metadata.AvdKeeperSku). Without one: Tier 2, Review, EUR 0, no claim, not for
-        remediation, Metadata.AvdRightsBlockedSkus, and the amount as a comparison only. A card another question already holds books nothing
-        and is not asked. The right-sizing view finds the held card by "The audit cannot see Azure Virtual Desktop use": change both together.
+        remediation, Metadata.AvdRightsBlockedSkus, and the amount as a comparison only. The held card keeps its own first sentence (what was
+        observed) and any question the Exchange DLP or telephone gate left open. A card another question already holds books nothing and is
+        not asked. The right-sizing view finds the held card by "The audit cannot see Azure Virtual Desktop use": change both together.
     #>
     param([Parameter(Mandatory)] $Rec, [Parameter(Mandatory)] $Ctx, [AllowNull()] $Tenant, [AllowNull()] $PriorResults, [switch]$Recheck)
     $tag = "$($Rec.Tag)"
@@ -10103,6 +10117,8 @@ function Set-LoaAvdRightsHold {
     $target = if ($idleMove) { "$($Rec.Metadata['RightSizeTargetSku'])" }
         elseif ($stackMove) { "$(@($Rec.Metadata['ExchangeTargetSkus']) | Select-Object -First 1)" }
         elseif ($Rec.Metadata.ContainsKey('PlanTargetSku')) { "$($Rec.Metadata['PlanTargetSku'])" } else { $script:LoaAvdMoveCardTargets[$tag] }
+    # 255 and 260 price the edition without Teams for a suite without Teams, so the card names that edition.
+    if ($script:LoaAvdNoTeamsTargets.ContainsKey($target) -and (Test-SkuIsNoTeams -Sku $source -SkuData $skuData)) { $target = $script:LoaAvdNoTeamsTargets[$target] }
     if (Test-LoaSkuCarriesAvdRight -Sku $target -SkuData $skuData) { return }
     $sourceName = Resolve-SkuFriendlyName $source
     $targetName = if ($target) { Resolve-SkuFriendlyName $target } else { 'a standalone Exchange Online plan' }
@@ -10116,31 +10132,35 @@ function Set-LoaAvdRightsHold {
         if ($Recheck -or $Rec.Metadata.ContainsKey('AvdTenantState')) { return }
         $Rec.Metadata['AvdTenantState'] = [string]$avdTenant.State
         if ($avdTenant.State -eq 'NotSetUp') { return }
-        $note = " NOTE: $targetName carries no access rights to Windows 10/11 Enterprise on Azure Virtual Desktop -- the sign-in log shows no sign-in to Azure Virtual Desktop in the last $($avdTenant.WindowDays) days by an account without a Cloud PC."
+        $note = " NOTE: $targetName carries no access rights to Windows 10/11 Enterprise on Azure Virtual Desktop -- the sign-in log shows no successful sign-in to Azure Virtual Desktop in the last $($avdTenant.WindowDays) days by an account without a Cloud PC."
         $Rec.Text = if ($mark.Success) { $Rec.Text.Insert($mark.Index, $note) } else { "$($Rec.Text.TrimEnd())$note" }
         return
     }
     # 130 takes every license of the account away, so none is left to keep the rights.
     $keeper = if ($stackMove) { $null } else { Get-LoaAvdSurvivor -Ctx $Ctx -Tenant $Tenant -PriorResults $PriorResults -RemovedSku $source }
     if ($keeper) {
-        if ($Recheck) { return }
+        $before = [string]$Rec.Metadata['AvdKeeperSku']
+        if ($Recheck -and $keeper -eq $before) { return }
         $Rec.Metadata['AvdKeeperSku'] = [string]$keeper
-        $note = " NOTE: keep $(Resolve-SkuFriendlyName $keeper) -- it carries the Azure Virtual Desktop access rights that would leave with $sourceName."
+        $note = " NOTE: keep $(Resolve-SkuFriendlyName $keeper) -- $(Get-LoaAvdKeptClause -Sku $source)"
+        if ($Recheck) {
+            # A later card takes the license named first: the card names the one that still keeps the rights.
+            $Rec.Text = $Rec.Text.Replace(" NOTE: keep $(Resolve-SkuFriendlyName $before) -- $(Get-LoaAvdKeptClause -Sku $source)", $note)
+            return
+        }
         $Rec.Text = if ($mark.Success) { $Rec.Text.Insert($mark.Index, $note) } else { "$($Rec.Text.TrimEnd())$note" }
         return
     }
-    $lead = switch ($tag) {
-        'EXO_ONLY_DOWNGRADE' { 'Only email activity was recorded in the report period.' }
-        'BIZ_PREMIUM_WASTE'  { 'No use of the Business Premium security and device management features was found for this account.' }
-        'NO_ACTIVITY'        { 'No Microsoft 365 workload activity was recorded in the report period, though the account signed in recently.' }
-        'LEGACY_SERVICE'     { 'Email activity was recorded through legacy protocols only in the report period.' }
-        default              { if (@((Get-LoaDlpValue -Source $Tenant -Name 'AvailableData')) -contains 'M365AppUsageData') { 'No desktop Office use was recorded in the report period.' } else { 'The Microsoft 365 Apps usage report was not collected, so desktop Office use could not be measured.' } }
-    }
+    # The card's own first sentence says what was observed, with the qualifications only the scenario knows. 260 opens with what the suite
+    # includes, so its observation is the sentence after that.
+    $lead = if ($tag -eq 'BIZ_PREMIUM_WASTE') { 'No managed devices were found.' } else { [regex]::Match($Rec.Text, '^.+?\.(?=\s|$)', 'Singleline').Value }
+    $open = @([regex]::Matches($Rec.Text, $script:LoaOpenVerifyPattern) | ForEach-Object { " $($_.Value)" } | Select-Object -Unique) -join ''
     $seen = if ($avdTenant.State -eq 'InUse') { "Sign-ins to Azure Virtual Desktop were recorded in this tenant in the last $($avdTenant.WindowDays) days. The audit cannot see Azure Virtual Desktop use per account" } else { 'The audit cannot see Azure Virtual Desktop use' }
     $amount = ([decimal]$Rec.Savings).ToString('N2', [cultureinfo]::InvariantCulture)
     $Rec.Text = "$lead $sourceName includes access rights to Windows 10/11 Enterprise on Azure Virtual Desktop; $targetName does not, and no other license on this account is shown to keep them. " +
         "$seen, so confirm that the user does not use it or holds another eligible license before any change. " +
-        "The change to $targetName would otherwise save about $([char]0x20AC)$amount/yr -- shown for comparison only and not booked here while that question is open."
+        "The change to $targetName would otherwise save about $([char]0x20AC)$amount/yr -- shown for comparison only and not booked here while that question is open.$open"
+    $Rec.Text = $Rec.Text.TrimStart()
     $Rec.Savings = [decimal]0
     $Rec.Confidence = 'Review'
     $Rec.Tier = 2
@@ -15416,7 +15436,7 @@ Export-ModuleMember -Function @(
     'Test-SkuEntitlesWindowsEnterprise',
     'Get-CpcPrereqSurvivors',
     'Get-LoaAvdSurvivor',
-    'Test-LoaSkuCarriesAvdRight', 'Set-LoaAvdRightsHold', 'Get-LoaAvdMoveCardTags', 'Get-LoaAvdTenantState', 'Get-LoaCloudPcHolderUpns', 'Get-LoaAvdEvidenceLabel', 'ConvertFrom-LoaAvdEvidenceLabel',
+    'Test-LoaSkuCarriesAvdRight', 'Set-LoaAvdRightsHold', 'Get-LoaAvdMoveCardTags', 'Get-LoaAvdKeptClause', 'Get-LoaAvdTenantState', 'Get-LoaCloudPcHolderUpns', 'Get-LoaAvdEvidenceLabel', 'ConvertFrom-LoaAvdEvidenceLabel',
     'Test-ComplianceTokenSurvives',
     'Get-SkuTokenSupply',
     'Test-SkuCarriesArchiveAddOnBase',
