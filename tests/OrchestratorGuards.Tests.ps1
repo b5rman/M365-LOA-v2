@@ -3471,3 +3471,15 @@ Describe 'The completion banner states analysis gaps (SF-2, orchestrator wiring,
         ($null -eq (Get-AgGuard $script:agComplete[0])) | Should -BeTrue
     }
 }
+
+Describe 'Live Conditional Access mapping contract' {
+    It 'requires the typed stamp, checks the universe once and rethrows stamp failures' {
+        $orchestratorSource | Should -Match '(?s)\$_requiredCtxProps = @\(\s*''CaScopeEvidence'''
+        @($orchestratorAst.FindAll({param($n)
+            $n -is [Management.Automation.Language.CommandAst] -and $n.GetCommandName() -eq 'Get-LoaCaScopeEvidence'
+        },$true)).Count | Should -Be 1
+        $orchestratorSource | Should -Match '(?s)foreach \(\$account in \$allUPNs\).*?\$caMap.Evidence\[\$account\].Source -ne ''Mapped''.*?throw.*?Build-UserContext -UPN'
+        $orchestratorSource | Should -Match '(?s)\$stampingCa = \$true.*?\$ctx.CaScopeEvidence = \$caMap.Evidence\[\$upn\].*?Get-LoaCaEvidenceView \$ctx.*?\$caView.Source -ne ''Mapped''.*?throw.*?\$stampingCa = \$false.*?Invoke-Scenarios'
+        $orchestratorSource | Should -Match 'catch \{\s*if \(\$stampingCa\) \{ throw \}'
+    }
+}

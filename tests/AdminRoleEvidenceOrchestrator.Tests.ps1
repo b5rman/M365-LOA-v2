@@ -155,6 +155,9 @@ function Invoke-LoaSecureReports {
 }
 '@
         }
+        # Run the product mapper. Only the collection boundary is replaced.
+        $source = Get-Content -Raw (Join-Path $script:repo 'modules/EntraCollection.psm1')
+        $appModules.EntraCollection = $source + [Environment]::NewLine + $appModules.EntraCollection
         foreach ($name in $appModules.Keys) { $appModules[$name] | Set-Content -LiteralPath (Join-Path $script:app "modules\$name.psm1") }
         # The Standard profile's one stand-in deliverable: the Word assessment, which fails on request.
         'param($OutputFolder, $CustomerName, $SummaryFile) if ($env:LOA_STUB_FAIL -eq ''deliverable'') { throw ''stub: Word assessment failed'' }' |

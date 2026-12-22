@@ -75,7 +75,7 @@ Describe 'Get-EntraData -- PimDataLoaded/AdminRolesLoaded/CaDataLoaded (RC2 find
 
     It 'PimDataLoaded is false when the PIM schedule-instance fetch throws, others stay true' {
         Mock Invoke-GraphWithRetry -ModuleName EntraCollection { New-BenignGraphResponse }
-        Mock Invoke-GraphWithRetry -ModuleName EntraCollection -ParameterFilter {
+        Mock Invoke-GraphWithRetry -ModuleName Helpers -ParameterFilter {
             $Uri -like '*roleEligibilityScheduleInstances*' -or $Uri -like '*roleAssignmentScheduleInstances*'
         } { throw 'Simulated PIM fetch failure' }
         Mock Get-MgDirectoryRole -ModuleName EntraCollection { @() }
@@ -87,7 +87,7 @@ Describe 'Get-EntraData -- PimDataLoaded/AdminRolesLoaded/CaDataLoaded (RC2 find
 
     It 'CaDataLoaded is false when the CA policy fetch throws, others stay true' {
         Mock Invoke-GraphWithRetry -ModuleName EntraCollection { New-BenignGraphResponse }
-        Mock Invoke-GraphWithRetry -ModuleName EntraCollection -ParameterFilter {
+        Mock Invoke-GraphWithRetry -ModuleName Helpers -ParameterFilter {
             $Uri -like '*conditionalAccess/policies*'
         } { throw 'Simulated CA fetch failure' }
         Mock Get-MgDirectoryRole -ModuleName EntraCollection { @() }
@@ -108,7 +108,7 @@ Describe 'Get-EntraData -- PimDataLoaded/AdminRolesLoaded/CaDataLoaded (RC2 find
 
     It 'A failed fetch leaves the flag false even though the lookup is also empty (distinguishes failure from genuine-empty)' {
         Mock Invoke-GraphWithRetry -ModuleName EntraCollection { New-BenignGraphResponse }
-        Mock Invoke-GraphWithRetry -ModuleName EntraCollection -ParameterFilter {
+        Mock Invoke-GraphWithRetry -ModuleName Helpers -ParameterFilter {
             $Uri -like '*conditionalAccess/policies*'
         } { throw 'Simulated CA fetch failure' }
         Mock Get-MgDirectoryRole -ModuleName EntraCollection { @() }
@@ -180,7 +180,7 @@ Describe 'Get-IntuneAppProtectionEvidence -- tenant evidence about Intune app ma
         function script:Get-MamGroupUri {
             # The address a group's members are first read from: the transitive USER members, only their principal name, 999 to a page.
             param([string]$Id)
-            'v1.0/groups/' + $Id + '/transitiveMembers/microsoft.graph.user?$select=userPrincipalName&$top=999'
+            'v1.0/groups/' + $Id + '/transitiveMembers/microsoft.graph.user?$select=userPrincipalName&$top=999&$count=true'
         }
         function script:Get-MamGroupPageUri {
             # Page 1 is the group's own address; a later page is the next link the page before it carries.
@@ -221,6 +221,7 @@ Describe 'Get-IntuneAppProtectionEvidence -- tenant evidence about Intune app ma
             $uris + @($script:mamTypeUri.mdmWindowsInformationProtectionPolicy, $script:mamTypeUri.defaultManagedAppProtection)
         }
         function script:Initialize-MamWorld {
+            Reset-LoaGroupMembershipState -Access Granted
             # Fresh fixture state with an empty tenant: the union list, Windows app protection and the five per-type lists read on every run answer
             # with an empty value. The Windows information protection list and the registrations are left unrouted: neither is read on an empty tenant.
             $global:LoaMamCalls = [System.Collections.Generic.List[string]]::new()
@@ -287,6 +288,11 @@ Describe 'Get-IntuneAppProtectionEvidence -- tenant evidence about Intune app ma
             foreach ($entry in $Evidence.PossibleAllUsersExclusions) { $entry.Comparer.Equals('JUDY@CONTOSO.COM', 'judy@contoso.com') | Should -BeTrue }
         }
 
+        # The continuation origin is the session's Graph endpoint.
+        & (Get-Module Helpers) {
+            function script:Get-MgContext { @{ Environment='Fixture' } }
+            function script:Get-MgEnvironment { param($Name) @{ Name=$Name; GraphEndpoint='https://graph.microsoft.com' } }
+        }
         Mock Invoke-GraphWithRetry -ModuleName Helpers {
             if ([string]$Uri -like '*/groups/*') { $global:LoaMamGroupCalls.Add([string]$Uri) } else { $global:LoaMamCalls.Add([string]$Uri) }
             if (-not $global:LoaMamRoutes.ContainsKey([string]$Uri)) { throw "ZZ-mam-unrouted $Uri" }
@@ -848,6 +854,24 @@ Describe 'Get-IntuneAppProtectionEvidence -- tenant evidence about Intune app ma
             (Get-IntuneAppProtectionState -Ctx @{ UPN = 'zed@contoso.com' } -Tenant @{ IntuneAppProtection = $e }).Scope | Should -BeExactly 'PossiblyCovered'
             (Get-IntuneAppProtectionState -Ctx @{ UPN = 'frank@contoso.com' } -Tenant @{ IntuneAppProtection = $e }).Scope | Should -BeExactly 'NotCovered' -Because 'the exclusion names her'
         }
+        It 'a short <_> retains only the original positives and leaves other accounts unresolved' -ForEach @('include','exclude') {
+            $include = $_ -eq 'include'
+            $assignments = if ($include) { New-MamAssign -Kind groupAssignmentTarget -GroupId $script:mamG[1] }
+                           else {
+                               New-MamAssign -Kind allLicensedUsersAssignmentTarget
+                               New-MamAssign -Kind exclusionGroupAssignmentTarget -GroupId $script:mamG[1]
+                           }
+            Initialize-MamTypeWorld -Assignments @($assignments)
+            $uri = Get-MamGroupUri $script:mamG[1]
+            $global:LoaMamRoutes[$uri] = @{ value=@(@{userPrincipalName='positive'}); '@odata.count'=2 }
+            $e = (Invoke-Mam).Evidence
+            $e.ScopeComplete | Should -BeFalse
+            $global:LoaMamGroupCalls.ToArray() | Should -Be @($uri,$uri)
+            $tenant = @{ IntuneAppProtection=$e }
+            (Get-IntuneAppProtectionState -Ctx @{ UPN='other' } -Tenant $tenant).Scope | Should -Be 'Unresolved'
+            $known = (Get-IntuneAppProtectionState -Ctx @{ UPN='positive' } -Tenant $tenant).Scope
+            $known | Should -Be $(if ($include) { 'Covered' } else { 'NotCovered' })
+        }
         It 'a filtered all-users target whose exclusion group was not read to its end is an UnresolvedAllExcept entry (its known exclusions), with no PossibleAllUsersExclusions entry' {
             Initialize-MamTypeWorld -Type iosManagedAppProtection -Assignments @((New-MamAssign -Kind allLicensedUsersAssignmentTarget -FilterType 'include'), (New-MamAssign -Kind exclusionGroupAssignmentTarget -GroupId $script:mamG[1]), (New-MamAssign -Kind exclusionGroupAssignmentTarget -GroupId $script:mamG[2]))
             Set-MamGroup -Id $script:mamG[1] -Members 'frank@contoso.com', 'gina@contoso.com' -PageSize 1 -FailAtPage 2
@@ -956,7 +980,7 @@ Describe 'Get-IntuneAppProtectionEvidence -- tenant evidence about Intune app ma
             foreach ($id in $script:mamG[1], $script:mamG[2]) {
                 ($global:LoaMamGroupCalls -ccontains (Get-MamGroupUri -Id $id)) | Should -BeTrue -Because 'one request per group, to exactly this address'
             }
-            (Get-MamGroupUri -Id $script:mamG[1]) | Should -BeExactly ('v1.0/groups/' + $script:mamG[1] + '/transitiveMembers/microsoft.graph.user?$select=userPrincipalName&$top=999') -Because 'the address is spelled out once here, so the fixture cannot drift from the contract'
+            (Get-MamGroupUri -Id $script:mamG[1]) | Should -BeExactly ('v1.0/groups/' + $script:mamG[1] + '/transitiveMembers/microsoft.graph.user?$select=userPrincipalName&$top=999&$count=true') -Because 'the address is spelled out once here, so the fixture cannot drift from the contract'
         }
         It 'a group id that is not a GUID is never looked up, and the policy that names it contributes nothing and leaves the scope unread' {
             Initialize-MamTypeWorld -Type iosManagedAppProtection -Assignments @((New-MamAssign -Kind groupAssignmentTarget -GroupId $script:mamG[1]), (New-MamAssign -Kind groupAssignmentTarget -GroupId 'not-a-guid'))
@@ -1049,6 +1073,7 @@ Describe 'Get-IntuneAppProtectionEvidence -- tenant evidence about Intune app ma
             $e.PossiblyCoveredUpns.Count | Should -Be 0
             # Control (non-vacuity): the same world with a group that answers properly is read in full.
             Set-MamGroup -Id $script:mamG[1] -Members 'alice@contoso.com'
+            Reset-LoaGroupMembershipState -Access Granted
             $good = (Invoke-Mam).Evidence
             $good.ScopeComplete | Should -BeTrue
             $good.CoveredUpns.Contains('alice@contoso.com') | Should -BeTrue
@@ -1064,6 +1089,7 @@ Describe 'Get-IntuneAppProtectionEvidence -- tenant evidence about Intune app ma
             $e.PossiblyCoveredUpns.Count | Should -Be 0 -Because 'a returned member of an unfiltered policy is established, not possible'
             # Control (non-vacuity): the same group read to its end is covered and the scope is read.
             Set-MamGroup -Id $script:mamG[1] -Members 'alice@contoso.com', 'bob@contoso.com', 'carol@contoso.com' -PageSize 2
+            Reset-LoaGroupMembershipState -Access Granted
             $whole = (Invoke-Mam).Evidence
             $whole.ScopeComplete | Should -BeTrue
             @($whole.CoveredUpns | Sort-Object) | Should -Be @('alice@contoso.com', 'bob@contoso.com', 'carol@contoso.com')
@@ -1507,7 +1533,7 @@ Describe 'Get-EntraData -- returns the Intune app protection evidence beside eve
     BeforeAll {
         # Get-EntraData's other blocks read through Invoke-GraphWithRetry in this module; the evidence collector's list reads go through
         # Read-GraphListComplete in Helpers. Both are answered offline here, and the mocks' fixtures are GLOBAL variables (module scope).
-        $script:mamEntraKeysBefore = @('AdminRoles', 'AdminRolesComplete', 'AdminRolesLoaded', 'CaDataLoaded', 'CaPoliciesIncludeAll', 'CaPoliciesScoped', 'IncompleteRoleNames', 'IncompleteRoleTemplates', 'ManagedDeviceCount', 'ManagedDevices', 'ManagedDevicesLoaded', 'PimActiveRoles', 'PimDataLoaded', 'PimEligibleRoles', 'RiskPoliciesIncludeAll', 'RiskPoliciesScoped', 'RoleDefName', 'RoleTemplateMembers')
+        $script:mamEntraKeysBefore = @('CaPolicyListComplete','CaPoliciesSkipped','GroupReadEvidence','RoleGroups','RoleReadFailures','PimGroups','MembershipGaps', 'AdminRoles', 'AdminRolesComplete', 'AdminRolesLoaded', 'CaDataLoaded', 'CaPoliciesIncludeAll', 'CaPoliciesScoped', 'IncompleteRoleNames', 'IncompleteRoleTemplates', 'ManagedDeviceCount', 'ManagedDevices', 'ManagedDevicesLoaded', 'PimActiveRoles', 'PimDataLoaded', 'PimEligibleRoles', 'RiskPoliciesIncludeAll', 'RiskPoliciesScoped', 'RoleDefName', 'RoleTemplateMembers')
     }
     BeforeEach {
         $global:LoaMamEntraArgs = $null
@@ -1530,7 +1556,7 @@ Describe 'Get-EntraData -- returns the Intune app protection evidence beside eve
         [object]::ReferenceEquals($global:LoaMamEntraArgs.IdToUpn, $idToUpn) | Should -BeTrue -Because 'the collector gets SkuInventoryData.IdToUpn itself'
         [object]::ReferenceEquals($global:LoaMamEntraArgs.SkippedWarnings, $warnings) | Should -BeTrue -Because 'and the run''s own skipped-data list, so a warning it adds reaches the end-of-run summary'
     }
-    It 'with the real collector over empty lists returns a complete, empty evidence and exactly one key more than before (and Lane C''s EntraGovernance beside it)' {
+    It 'with the real collector over empty lists returns a complete, empty evidence and the exact set of evidence fields' {
         $result = Get-EntraData -SkuInventoryData @{ IdToUpn = @{} }
         @($result.Keys | Sort-Object) | Should -Be @(@($script:mamEntraKeysBefore) + 'IntuneAppProtection' + 'EntraGovernance' | Sort-Object)
         $evidence = $result.IntuneAppProtection
@@ -1562,7 +1588,8 @@ Describe 'Get-EntraData -- returns the Intune app protection evidence beside eve
         @($global:LoaMamEntraArgs.Scopes).Count | Should -Be 0 -Because 'an unreadable token is no permission, never every permission'
     }
     It 'a collector that fails inside gives Loaded true, Complete false, FailureReason Error, with every other key and flag intact and the message nowhere' {
-        Mock Read-GraphListComplete -ModuleName EntraCollection { throw 'ZZCANARY-reader-boom alice@contoso.com' }
+        Mock Get-MgContext -ModuleName EntraCollection { [pscustomobject]@{ AuthType='AppOnly'; Scopes=@() } }
+        Mock Read-GraphListComplete -ModuleName EntraCollection -ParameterFilter { $Uri -like '*deviceAppManagement*' } { throw 'ZZCANARY-reader-boom alice@contoso.com' }
         $warnings = [System.Collections.Generic.List[string]]::new()
         $all = @(Get-EntraData -SkuInventoryData @{ IdToUpn = @{} } -SkippedWarnings $warnings *>&1)
         $result = @($all | Where-Object { $_ -is [hashtable] })[0]
@@ -1575,7 +1602,8 @@ Describe 'Get-EntraData -- returns the Intune app protection evidence beside eve
         $result.CaDataLoaded | Should -BeTrue
         $result.ManagedDevicesLoaded | Should -BeTrue
         @($result.Keys | Sort-Object) | Should -Be @(@($script:mamEntraKeysBefore) + 'IntuneAppProtection' + 'EntraGovernance' | Sort-Object)
-        # Lane C: the governance collector reads through the same reader, so it fails the same way and says so in its own warning (one each).
+        # Governance reports missing consent independently of the Intune reader failure.
+        $result.EntraGovernance.FailureReason | Should -BeExactly 'MissingScope'
         $result.EntraGovernance.Loaded | Should -BeTrue
         $result.EntraGovernance.Complete | Should -BeFalse
         $warnings.Count | Should -Be 2

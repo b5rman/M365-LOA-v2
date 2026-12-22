@@ -768,6 +768,10 @@
                     $rec.Tag = 'FRONTLINE_RESCUE'; $rec.Category = 'Frontline Right-Sizing'
                     if ($f3ImapNote080) { $rec.Metadata['MailProtocolUnchecked'] = $f3ImapGate080.Reading }
                     $rec.Metadata['PlanTargetSku'] = [string]$selected080.BaseSku   # the plan itself: F3 can win over E1 or Business Basic
+                    if ($ctx.CaScopeEvidence -and $rescueSrcBundlesCa -and -not $rescueSurvivesCa -and $selected080.BaseSku -ne $f3TargetSku) {
+                        $rec.Metadata.CaScopeNote = (Get-LoaCaEvidenceView $ctx).General.Note
+                        $rec.Metadata.CaReplacement = $selected080.PurchaseSkus -contains 'AAD_PREMIUM' -and (Get-SkuMonthlyPrice 'AAD_PREMIUM') -gt 0
+                    }
                     $rec.Text = "Has $currentSuiteName ($([char]0x20AC)$($currentPrice.ToString('N2', [cultureinfo]::InvariantCulture))/mo) but only uses web/mobile apps. $capacityText080. $targetCostSentence080$retainedEoaCostDisclosure080$complianceText080$($dlpGate080.Note)$f3ImapNote080 A downgrade may be worth considering."
                     if ($winActTotal -gt 1) {
                         $rec.Text += " Office is activated on $winActTotal Windows/Mac devices; confirm this account's desktop Office needs before changing licences."

@@ -5,7 +5,7 @@
 # and a candidate tree, Format-SeatSweepMarkdown renders the classification as the summary an
 # implementer attaches to a PR. Nothing here changes a tree, a module or a scenario -- that is
 # the worker's job -- so the whole classification is unit-testable on hand-built runs
-# (tests/SeatSweep.Tests.ps1). Get-SweepFileHash, the one function that reads a file, lives
+# (tests/SeatSweep.Tests.ps1). Get-SweepFileHash lives
 # here so the worker that records a hash and the diff that compares it share one definition
 # of a file's identity.
 #
@@ -899,6 +899,20 @@ function Get-SweepVerdict {
     }
 }
 
+# Use the worker's line-ending-normalized input hashes, never a path or a
+# user-supplied label. Persist the digest so the offline gate can select the
+# same reference even after the temporary baseline checkout is gone.
+function Get-SweepScopeFingerprint {
+    param($Run)
+    $files = ConvertTo-SweepMap (Get-SweepProp $Run 'files')
+    if (-not $files.Count) { return '' }
+    [string[]]$names = $files.Keys
+    [array]::Sort($names, [StringComparer]::Ordinal)
+    $entries = foreach ($name in $names) { "$name=$($files[$name])" }
+    $bytes = [Text.Encoding]::UTF8.GetBytes($entries -join "`n")
+    return [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($bytes)).ToLowerInvariant()
+}
+
 function Get-SweepRunMeta {
     param($Run)
     # ConvertFrom-Json re-types the worker's ISO-8601 timestamp into a [DateTime]; a plain
@@ -911,6 +925,7 @@ function Get-SweepRunMeta {
         elapsedSeconds = (Get-SweepNumber (Get-SweepProp $Run 'elapsedSeconds' 0))
         scenarioErrors = [int](Get-SweepNumber (Get-SweepProp $Run 'scenarioErrors' 0))
         generatedUtc = $stamp
+        scopeFingerprint = Get-SweepScopeFingerprint $Run
         grid = (Get-SweepProp $Run 'grid' $null)
     }
 }
@@ -933,7 +948,7 @@ function Merge-SeatSweepSlices {
     $same = { param($v) if ($null -eq $v) { return '' } return ($v | ConvertTo-Json -Depth 8 -Compress) }
     $perTree = @('label', 'root', 'schema', 'scenarios', 'files')
     $perTreeGrid = @('path', 'families', 'pstn', 'shapes', 'stacks', 'filtered', 'disabledPlanResolver', 'licenseOffMapResolver',
-        'effectiveSetResolver', 'unknownSkuResolver', 'costSplitResolver', 'licenseStateResolver')
+        'effectiveSetResolver', 'unknownSkuResolver', 'costSplitResolver', 'licenseStateResolver', 'scopeSeats')
     $summed = @('disabledPlanSeats', 'licenseOffMapSeats', 'licenseStateSeats', 'tenantDataSeats')
     $seatLists = [System.Collections.Generic.List[object]]::new()
     $traitKeys = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
@@ -998,6 +1013,42 @@ function Get-SweepRunSide {
     }
 }
 
+# Join by the independently expanded grid, including seats with no differences.
+# Use the actual worker records, never policy names or assessment text.
+function Get-SweepScopeCensus {
+    param($ScopeCases,$Before,$After)
+    foreach ($shape in ($ScopeCases.Keys | Sort-Object)) {
+        $case = $ScopeCases[$shape]
+        $key = "$($case.Family)/pstn=True/$shape/$($case.Stack)"
+        if (-not $Before.ContainsKey($key) -or -not $After.ContainsKey($key)) { throw "Missing scope seat $shape" }
+        $b = $Before[$key]
+        $c = $After[$key]
+        if ($c.scope.states.Count -ne 4 -or $c.scope.states -contains $null) { throw "Missing candidate evidence on $shape" }
+        if (($b.scope.shared | ConvertTo-Json -Compress) -cne ($c.scope.shared | ConvertTo-Json -Compress)) {
+            throw "Unequal scope inputs on $shape"
+        }
+        $observations = foreach ($seat in $b,$c) {
+            $i = 0
+            [ordered]@{
+                states=$seat.scope.states; savings=$seat.rowSav; compliance=$seat.rowComp
+                cards=@(foreach ($r in $seat.recs) {
+                    [ordered]@{ target=$seat.scope.targets[$i]; targetMetadata=$seat.scope.targetMetadata[$i++]
+                        priority=$r.priority; tag=$r.tag; tier=$r.tier; confidence=$r.confidence
+                        savings=$r.savings; compliance=$r.complianceCost; claim=$r.flaggedSkus }
+                })
+            }
+        }
+        [ordered]@{
+            shape=$shape; stack=$case.Stack; traits=$case.Traits; shared=$c.scope.shared
+            baseline=$observations[0]; candidate=$observations[1]
+            # JSON rehydrates money as binary doubles. Display the difference
+            # in cents, leaving both inputs and the comparator tolerance alone.
+            savingsDelta=[math]::Round(([decimal]$c.rowSav - [decimal]$b.rowSav),2)
+            complianceDelta=[math]::Round(([decimal]$c.rowComp - [decimal]$b.rowComp),2)
+        }
+    }
+}
+
 function Compare-SeatSweepRuns {
     <#
     .SYNOPSIS
@@ -1025,7 +1076,8 @@ function Compare-SeatSweepRuns {
         # Never: one thread. Always: the two runs' census, co-fire pairs and ledger on two threads, each touching only its own
         # run's objects (the seat diffs, which read both runs, run before, on this thread alone). Auto (the default): Always
         # from $script:SweepParallelSeats seats up. The result is the same either way.
-        [Parameter()][ValidateSet('Auto', 'Always', 'Never')][string]$Parallel = 'Auto'
+        [Parameter()][ValidateSet('Auto', 'Always', 'Never')][string]$Parallel = 'Auto',
+        [hashtable]$ScopeCases = @{}
     )
 
     $bSeats = Get-SweepSeatMap $Baseline
@@ -1103,6 +1155,7 @@ function Compare-SeatSweepRuns {
         }
         seatsOnlyInBaseline = (Get-SweepSortedStrings $onlyB)
         seatsOnlyInCandidate = (Get-SweepSortedStrings $onlyC)
+        scopeCensus = @(Get-SweepScopeCensus $ScopeCases $bSeats $cSeats)
         seatsCompared = $common.Count
         seatsEqual = ($common.Count - $d.seatsDiffering)
         seatsDiffering = $d.seatsDiffering
@@ -1260,6 +1313,16 @@ function Format-SeatSweepMarkdown {
     $o.Add("- Baseline: ``$($m.baseline.root)`` ($($m.baseline.label)), $($m.baseline.seats) seats, $((& $money $m.baseline.elapsedSeconds)) s")
     $o.Add("- Candidate: ``$($m.candidate.root)`` ($($m.candidate.label)), $($m.candidate.seats) seats, $((& $money $m.candidate.elapsedSeconds)) s")
     $o.Add("- Compared $($Diff.seatsCompared) common seats: $($Diff.seatsEqual) identical, $($Diff.seatsDiffering) differing; $(@($Diff.seatsOnlyInBaseline).Count) only in the baseline, $(@($Diff.seatsOnlyInCandidate).Count) only in the candidate")
+    $scope = @(Get-SweepProp $Diff 'scopeCensus' @())
+    if ($scope.Count) {
+        $o.Add("- Conditional Access controls compared on both trees including unchanged seats: $($scope.Count). See scopeCensus in seat-sweep.json for the paired claims, confidence and amounts.")
+        $book = Get-SweepScopeForecast
+        $digest = [string](Get-SweepProp $m.baseline 'scopeFingerprint')
+        $notice = Get-SweepScopeOverrideNotice $book.references[$digest] $scope
+        if ($notice) { $o.Add("- $notice") }
+    } elseif (Get-SweepProp (Get-SweepProp $m.candidate 'grid') 'filtered' $false) {
+        $o.Add('- 0 Conditional Access controls (filtered run).')
+    }
     $o.Add("- Row savings total: $((& $money $Diff.rows.baselineTotal)) -> $((& $money $Diff.rows.candidateTotal)); compliance cost total: $((& $money $Diff.rows.complianceBaselineTotal)) -> $((& $money $Diff.rows.complianceCandidateTotal)); AnnualCost total: $((& $money $Diff.rows.annualBaselineTotal)) -> $((& $money $Diff.rows.annualCandidateTotal))")
     $o.Add("- Compared at $($m.comparedUtc), money tolerance $(([decimal]$m.tolerance).ToString('0.###', $script:SweepInvariant)) EUR")
     # A trait key a tree's [UserContext] does not declare was skipped by that tree's worker
@@ -1374,11 +1437,133 @@ function Format-SeatSweepMarkdown {
 # correct for an increment or a netting card, a defect for two alternatives: the pull request says which). Notices: rows
 # higher and lower, which a money change moves on purpose and the pull request explains. Each list shows at most MaxItems
 # lines and says how many more there are; the JSON report holds them all.
+# The frozen C6 forecast is independent of the run being judged. Card columns are
+# priority, tag, tier, confidence, savings, compliance, claim, primary target and target metadata.
+# For an intentional change pin the prior tree's digest in references and
+# record its old rows in overrides. The candidate always uses current.
+# Unchanged rows share current, with legacy taking precedence for trees
+# predating scope evidence. A revision override supersedes both defaults.
+function Get-SweepScopeForecast {
+    $path = Join-Path $PSScriptRoot 'SeatSweep.Scope.json'
+    Get-Content -LiteralPath $path -Raw -ErrorAction Stop | ConvertFrom-Json -AsHashtable -ErrorAction Stop
+}
+
+# Report only the approved exceptions actually reached by this run. A
+# filtered replay must not imply that it checked the entire reference.
+function Get-SweepScopeOverrideNotice {
+    param($Reference, $Pairs)
+    if ($null -eq $Reference -or -not $Reference.overrides.Count) { return }
+    $used = @(foreach ($pair in $Pairs) {
+        $shape = [string](Get-SweepProp $pair 'shape')
+        if ($Reference.overrides.Contains($shape)) { $shape }
+    })
+    if ($used.Count) {
+        "Baseline forecast overrides for $($Reference.commit) ($($used.Count)) - $(($used | Sort-Object) -join ', ')"
+    }
+}
+
+function Get-SweepScopeMismatch {
+    param($Pair,$Expected,$Reference)
+    if ($null -eq $Expected) { return 'unknown shape' }
+    if ($Pair.stack -cne $Expected.stack) { return 'stack' }
+    if ((ConvertTo-Json -InputObject $Pair.shared -Compress) -cne
+        (ConvertTo-Json -InputObject $Expected.shared -Compress)) { return 'shared inputs' }
+    $fields = 'priority','tag','tier','confidence','savings','compliance','claim','target','targetMetadata'
+    foreach ($side in 'baseline','candidate') {
+        $actual = $Pair.$side
+        $forecast = $Expected.current
+        $states = $Expected.states
+        if ($side -eq 'baseline' -and $null -ne $Reference) {
+            if ($Reference.legacy) {
+                $states = @()
+                if ($Expected.Contains('legacy')) { $forecast = $Expected.legacy }
+            }
+            if ($Reference.overrides.Contains($Pair.shape)) {
+                $forecast = $Reference.overrides[$Pair.shape]
+                if ($forecast.Contains('states')) { $states = $forecast.states }
+            }
+        }
+        if ((ConvertTo-Json -InputObject $actual.states -Compress) -cne
+            (ConvertTo-Json -InputObject $states -Compress)) { return "$side states" }
+        foreach ($field in 'savings','compliance') {
+            if ($actual.$field -isnot [ValueType] -or $actual.$field -is [bool] -or [decimal]$actual.$field -ne [decimal]$forecast.$field) { return "$side $field" }
+        }
+        if ($null -eq $actual.cards -or $actual.cards.Count -ne $forecast.cards.Count) { return "$side card count" }
+        for ($i=0; $i -lt $forecast.cards.Count; $i++) {
+            $card = $actual.cards[$i]
+            $values = $forecast.cards[$i]
+            if ($values.Count -ne $fields.Count) { return "$side incomplete card forecast" }
+            for ($j=0; $j -lt $fields.Count; $j++) {
+                $key = $fields[$j]
+                if ($key -eq 'targetMetadata') {
+                    # Compare keys independently of JSON object order. Preserve
+                    # the order and cardinality of ExchangeTargetSkus, even one SKU.
+                    $metadata = Get-SweepProp $card $key
+                    $expectedTargets = $values[$j]
+                    $reason = "$side card $i targetMetadata"
+                    if (($metadata -isnot [Collections.IDictionary] -and $metadata -isnot [pscustomobject]) -or
+                        $expectedTargets -isnot [Collections.IDictionary]) { return $reason }
+                    $targets = ConvertTo-SweepMap $metadata
+                    if ($targets.Count -ne $expectedTargets.Count) { return $reason }
+                    foreach ($name in $expectedTargets.Keys) {
+                        if ($name -cnotin $targets.Keys -or
+                            (ConvertTo-Json -InputObject $targets[$name] -Compress) -cne
+                            (ConvertTo-Json -InputObject $expectedTargets[$name] -Compress)) { return "$reason $name" }
+                    }
+                    continue
+                }
+                $v = $card.$key
+                if ($null -eq $v) { return "$side card $i missing $key" }
+                if ($key -in 'savings','compliance','priority','tier') {
+                    if ($v -isnot [ValueType] -or $v -is [bool] -or [decimal]$v -ne [decimal]$values[$j]) { return "$side card $i $key" }
+                } elseif ($v -isnot [string] -or $v -cne $values[$j]) { return "$side card $i $key" }
+            }
+        }
+    }
+}
+
 function Get-SeatSweepGate {
     param([Parameter(Mandatory)]$Diff, [int]$MaxItems = 20)
     $errors = [System.Collections.Generic.List[string]]::new()
     $warnings = [System.Collections.Generic.List[string]]::new()
     $notices = [System.Collections.Generic.List[string]]::new()
+    # Also verify a reloaded report, where the per-tree runs are unavailable.
+    $meta = Get-SweepProp $Diff 'meta'
+    $candidateGrid = Get-SweepProp (Get-SweepProp $meta 'candidate') 'grid'
+    $required = [int](Get-SweepProp $candidateGrid 'scopeSeats' 0)
+    $pairs = @(Get-SweepProp $Diff 'scopeCensus' @())
+    $full = (Get-SweepProp $candidateGrid 'filtered') -eq $false
+    if ($required -or $pairs.Count -or $full) {
+        $baselineGrid = Get-SweepProp (Get-SweepProp $meta 'baseline') 'grid'
+        $legacy = @(Get-SweepProp $baselineGrid 'unsupportedTraitKeys' @()) -contains 'scope.CaScopeEvidence'
+        $book = Get-SweepScopeForecast
+        $forecast = $book.controls
+        $digest = [string](Get-SweepProp (Get-SweepProp $meta 'baseline') 'scopeFingerprint')
+        $reference = $book.references[$digest]
+        if ($digest -cnotmatch '^[0-9a-f]{64}$') {
+            $errors.Add('Missing or invalid policy baseline fingerprint. Regenerate the report.')
+        } elseif ($legacy -and $null -eq $reference) {
+            $errors.Add("Unrecognized legacy policy baseline $digest. Review and pin its forecast.")
+        } elseif ($null -ne $reference -and $reference.legacy -ne $legacy) {
+            $errors.Add('Policy baseline schema differs from its pinned forecast.')
+        }
+        if ($full -and $required -ne $forecast.Count) { $errors.Add("Full grid requires $($forecast.Count) Conditional Access controls") }
+        $notice = Get-SweepScopeOverrideNotice $reference $pairs
+        if ($notice) { $notices.Add($notice) }
+        $seen = [Collections.Generic.HashSet[string]]::new()
+        foreach ($pair in $pairs) {
+            $name = [string](Get-SweepProp $pair 'shape')
+            if (-not $name -or -not $seen.Add($name)) {
+                $errors.Add('Invalid or duplicate Conditional Access control in scopeCensus')
+                break
+            }
+            try { $problem = Get-SweepScopeMismatch $pair $forecast[$name] $reference }
+            catch { $problem = 'missing or malformed evidence' }
+            if ($problem) { $errors.Add("Conditional Access forecast mismatch on $name ($problem)") }
+        }
+        if ($seen.Count -ne $required) { $errors.Add("Expected $required Conditional Access controls, found $($seen.Count)") }
+    }
+    $scopeFailed = $errors.Count -gt 0
     $inv = Get-SweepProp $Diff 'invariants' $null
     $ledger = Get-SweepProp $Diff 'ledger' $null
     $addItems = {
@@ -1410,9 +1595,37 @@ function Get-SeatSweepGate {
     }
     return [PSCustomObject][ordered]@{
         failed = ($errors.Count -gt 0)
-        verdict = [string](Get-SweepProp $inv 'verdict' '')
+        verdict = if ($scopeFailed) { 'FAIL' } else { [string](Get-SweepProp $inv 'verdict' '') }
         errors = $errors.ToArray(); warnings = $warnings.ToArray(); notices = $notices.ToArray()
     }
 }
 
-Export-ModuleMember -Function Compare-SeatSweepRuns, Format-SeatSweepMarkdown, Merge-SeatSweepSlices, Get-SeatSweepGate, Get-SweepFileHash, Get-SweepLegacyPlanNameToStringIdMap, Get-SweepLegacyDisabledPlanSet
+# These controls are sparse. Do not cross each role state with every stack.
+function Get-SweepScopeMatrix {
+    param([hashtable]$Grid, [array]$Shapes, [array]$Stacks, [array]$Families, [array]$Pstn)
+    $cases = @{}
+    # A filtered core run never silently picks up an extra control.
+    if (-not $Shapes -and ($Stacks -or $Families -or ($null -ne $Pstn -and $Pstn.Count))) { return $cases }
+    if (-not $Grid.ContainsKey('ScopeProfiles')) { return $cases }
+    foreach ($name in $Grid.ScopeProfiles.Keys) {
+        $spec = $Grid.ScopeProfiles[$name]
+        if ($Stacks -and $spec.Stack -notin $Stacks) { continue }
+        $modes = foreach ($set in $spec.Sets) { $Grid.ScopeSets[$set] }
+        foreach ($mode in $modes) {
+            $shape = "scope-$name-$mode"
+            $traits = @('exchangeRows','archiveConfirmedAbsent','scopeDefaults') + $spec.Traits.Split(' ') + $Grid.ScopeModes[$mode].Split(' ')
+            foreach ($trait in $traits) {
+                if (-not $Grid.Traits.ContainsKey($trait)) { throw "Unknown scope trait on $shape" }
+            }
+            $family = if ($spec['Family']) { $spec.Family } else { 'Enterprise' }
+            if ($Shapes -and $shape -notin $Shapes) { continue }
+            if ($Families -and $family -notin $Families) { continue }
+            if ($null -ne $Pstn -and $Pstn.Count -and $true -notin $Pstn) { continue }
+            $cases.Add($shape, @{ Family=$family; Stack=$spec.Stack; Traits=$traits; Mode=$mode; Profile=$name })
+        }
+    }
+    if (-not $Shapes -and $cases.Count -ne $Grid.ScopeCount) { throw 'Incomplete policy control grid' }
+    return $cases
+}
+
+Export-ModuleMember -Function Get-SweepScopeMatrix, Compare-SeatSweepRuns, Format-SeatSweepMarkdown, Merge-SeatSweepSlices, Get-SeatSweepGate, Get-SweepFileHash, Get-SweepLegacyPlanNameToStringIdMap, Get-SweepLegacyDisabledPlanSet

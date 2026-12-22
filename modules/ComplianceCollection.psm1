@@ -60,6 +60,7 @@ function Get-LoaDlpSenderMembership {
         $direct = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
         $all = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
         $complete = $false
+        $accessGap = Test-LoaMembershipUnavailable $groupId
         try {
             Get-MgGroupMember -GroupId $groupId -All -ErrorAction Stop | ForEach-Object {
                 if ($_.Id -and $idToUpn.ContainsKey("$($_.Id)")) { [void]$direct.Add($idToUpn["$($_.Id)"]); [void]$all.Add($idToUpn["$($_.Id)"]) }
@@ -67,9 +68,9 @@ function Get-LoaDlpSenderMembership {
             Get-MgGroupTransitiveMember -GroupId $groupId -All -ErrorAction Stop | ForEach-Object {
                 if ($_.Id -and $idToUpn.ContainsKey("$($_.Id)")) { [void]$all.Add($idToUpn["$($_.Id)"]) }
             }
-            $complete = $indexComplete
+            $complete = $indexComplete -and -not $accessGap
         } catch {
-            Write-Log "DLP sender groups: a member read failed: $($_.Exception.Message)" -Level WARN
+            if (-not $accessGap) { Write-Log "DLP sender groups: a member read failed" -Level WARN }
         }
         if ($complete) { $completeCount++ }
         $groups[$groupId] = @{ Complete = $complete; DirectUpns = $direct; AllUpns = $all }
@@ -459,6 +460,7 @@ function Get-CompliancePosture {
             $policyEntries = if ($groupPolicyMap.ContainsKey($entryName.ToLower())) { $groupPolicyMap[$entryName.ToLower()] } else { , @() }
             $escapedName = $entryName -replace "'","''"
             $resolved = $false
+            $accessGap = $false
 
             # Strategy 1: Try as a USER display name (S&C often stores person names without @)
             # Use the pre-built displayName→UPN index (case-insensitive) to avoid Graph filter casing issues
@@ -523,9 +525,8 @@ function Get-CompliancePosture {
                 if ($grp) {
                     $groupId = if ($grp -is [array]) { $grp[0].Id } else { $grp.Id }
                     $grpName = if ($grp -is [array]) { $grp[0].DisplayName } else { $grp.DisplayName }
-                    Write-Log "  DLP scope '$entryName' matched to group '$grpName' ($groupId)"
+                    $accessGap = Test-LoaMembershipUnavailable $groupId
                     $members = @(Get-MgGroupMember -GroupId $groupId -All -Property Id -ErrorAction Stop)
-                    $dlpGroupsResolved++
                     $memberCount = 0
                     foreach ($m in $members) {
                         $memberUpn = $null
@@ -546,15 +547,18 @@ function Get-CompliancePosture {
                         $memberCount++
                     }
                     $dlpMembersAdded += $memberCount
-                    Write-Log "  DLP group '$grpName' ($groupId): $memberCount members resolved"
-                    $resolved = $true
+                    if (-not $accessGap) {
+                        $dlpGroupsResolved++
+                        Write-Log "  DLP group '$grpName' ($groupId): $memberCount members resolved"
+                        $resolved = $true
+                    }
                 }
             } catch {
-                Write-Log "  DLP scope '$entryName': group resolution failed -- $($_.Exception.Message)" -Level WARN
+                if (-not $accessGap) { Write-Log "  DLP scope '$entryName': group resolution failed -- $($_.Exception.Message)" -Level WARN }
             }
 
             if (-not $resolved) {
-                Write-Log "  DLP scope '$entryName': not found as user or group in Entra ID" -Level WARN
+                if (-not $accessGap) { Write-Log "  DLP scope '$entryName': not found as user or group in Entra ID" -Level WARN }
                 $dlpGroupsFailed++
                 [void]$dlpUnresolved.Add($entryName)
             }

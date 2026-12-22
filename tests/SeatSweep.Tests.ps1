@@ -672,7 +672,7 @@ Describe 'SeatSweep.Grid.psd1 -- the default grid' {
         foreach ($t in $script:grid.Traits.Keys) {
             foreach ($k in $script:grid.Traits[$t].Keys) {
                 if (-not $k.StartsWith('_')) { $script:ctxProps | Should -Contain $k -Because "trait $t sets $k" }
-                else { @('_DropTokens', '_MacActivation', '_DisabledPlans', '_Tenant', '_TenantData', '_IntuneAppProtection', '_EntraGovernance', '_LicenseStates', '_PstnCalls') | Should -Contain $k -Because "the worker knows only these ops" }
+                else { @('_Scope','_ScopeMarkers','_DropTokens', '_MacActivation', '_DisabledPlans', '_Tenant', '_TenantData', '_IntuneAppProtection', '_EntraGovernance', '_LicenseStates', '_PstnCalls') | Should -Contain $k -Because "the worker knows only these ops" }
             }
         }
     }
@@ -860,13 +860,15 @@ Describe 'SeatSweep.Grid.psd1 -- the default grid' {
     }
     It 'states the grid''s size in its header comment, so the CURRENT TOTAL line cannot go stale (2026-10-22)' {
         $headerText = [System.IO.File]::ReadAllText($script:gridPath)
-        $sizeLine = [regex]::Match($headerText, 'CURRENT TOTAL:\s*([\d,]+) seats\s*\r?\n#\s*\((\d+) shapes x (\d+) stacks x (\d+) families x (\d+) PstnData states\)')
-        $sizeLine.Success | Should -BeTrue -Because 'the header names the total and the four factors it is the product of'
+        $sizeLine = [regex]::Match($headerText, 'CURRENT TOTAL:\s*([\d,]+) seats\s*\r?\n#\s*\((\d+) shapes x (\d+) stacks x (\d+) families x (\d+) PstnData states\) \+ (\d+) policy controls')
+        $sizeLine.Success | Should -BeTrue -Because 'the header names the four core factors and the sparse controls'
         [int]$sizeLine.Groups[2].Value | Should -Be $script:grid.Shapes.Count
         [int]$sizeLine.Groups[3].Value | Should -Be $script:grid.Stacks.Count
         [int]$sizeLine.Groups[4].Value | Should -Be @($script:grid.Families).Count
         [int]$sizeLine.Groups[5].Value | Should -Be @($script:grid.PstnData).Count
-        [int]($sizeLine.Groups[1].Value -replace ',', '') | Should -Be ($script:grid.Shapes.Count * $script:grid.Stacks.Count * @($script:grid.Families).Count * @($script:grid.PstnData).Count)
+        $extras = (Get-SweepScopeMatrix $script:grid).Count
+        [int]$sizeLine.Groups[6].Value | Should -Be $extras
+        [int]($sizeLine.Groups[1].Value -replace ',', '') | Should -Be ($script:grid.Shapes.Count * $script:grid.Stacks.Count * @($script:grid.Families).Count * @($script:grid.PstnData).Count + $extras)
     }
     It 'carries the thirty audit-log traits, each with real booleans, a complete family table and a profile entry for the Base UPN, and the facts its group rests on (2026-10-22; the eight Copilot-intensity traits and the two first-party-agent traits 2026-10-24; the two Power Apps review controls 2026-10-24)' {
         # The worker hands each trait's _Tenant block to the swept tree's Set-AuditLogContextFields. A block that lost a key, a real boolean or the
@@ -1951,7 +1953,7 @@ Describe 'SeatSweep.Grid.psd1 -- tenant data for the scenarios that read it per 
         $script:tdGrid = Import-PowerShellDataFile -Path (Join-Path $script:toolsDir 'SeatSweep.Grid.psd1') -SkipLimitCheck
         $script:tdUpn = $script:tdGrid.Base.UPN
     }
-    It 'declares the five Cloud PC and Power BI tenant-data traits, the thirty audit-log ones and the stale-sign-in sync one (2026-10-22; the eight Copilot-intensity audit-log traits, the two first-party-agent ones and the two Power Apps review controls 2026-10-24; the five Exchange DLP ones of audit finding 37; the service name, whose DLP identity list follows it), and no other' {
+    It 'declares the five Cloud PC and Power BI tenant-data traits, the thirty audit-log ones and the stale-sign-in sync one (2026-10-22; the eight Copilot-intensity audit-log traits, the two first-party-agent ones and the two Power Apps review controls 2026-10-24; the five Exchange DLP ones of audit finding 37; the service name and four policy control traits), and no other' {
         # The audit-log traits (al*) put the AuditLog* keys on the seat's tenant for the worker's Set-AuditLogContextFields; their own structure is
         # pinned in the default-grid Describe above, so this list only says which traits carry tenant data at all. syncStaleSignIn carries the seat's
         # own -InactiveSignInDays (its pin is in the same Describe). disPvaO365 carries no tenant data (a plan switched off is the seat's own).
@@ -1961,7 +1963,7 @@ Describe 'SeatSweep.Grid.psd1 -- tenant data for the scenarios that read it per 
                             'alCopilotPrompt', 'alCopilotPromptC', 'alCopilotTeams', 'alCopilotTeamsC', 'alCopilotWord', 'alCopilotWordC',
                             'alCopilotPromptPartialC', 'alCopilotUndatedC', 'alMsAgent', 'alMsAgentC', 'alZeroMeasuredCopilot', 'alZeroMeasuredMsAgent')
         @($script:tdGrid.Traits.Keys | Where-Object { $script:tdGrid.Traits[$_].ContainsKey('_Tenant') -or $script:tdGrid.Traits[$_].ContainsKey('_TenantData') } | Sort-Object) |
-            Should -Be @(@('cpcIdle', 'cpcLowUse', 'dlpClear', 'dlpCovered', 'dlpUnread', 'dlpDenied', 'dlpExcluded', 'dlpSimulation', 'exoUnverified', 'pbiLogAuthor', 'pbiLogViewer', 'pbiLogViewerPpu', 'pbiLogViewerShared', 'pbiNoEvents', 'svcName', 'syncStaleSignIn') + $auditLogTraits | Sort-Object)
+            Should -Be @(@('cpcIdle', 'cpcLowUse', 'dlpClear', 'dlpCovered', 'dlpUnread', 'dlpDenied', 'dlpExcluded', 'dlpSimulation', 'exoUnverified', 'pbiLogAuthor', 'pbiLogViewer', 'pbiLogViewerPpu', 'pbiLogViewerShared', 'pbiNoEvents', 'svcName', 'syncStaleSignIn', 'scopeDefaults', 'scopeBundle', 'listFailure', 'pimGap') + $auditLogTraits | Sort-Object)
     }
     It 'gives each Cloud PC trait usage data in the collector''s shape, keyed by the Base UPN, and context fields that agree with it' {
         foreach ($case in @(@{ Trait = 'cpcIdle'; Hours = 0.0 }, @{ Trait = 'cpcLowUse'; Hours = 5.0 })) {
@@ -6899,5 +6901,452 @@ Describe 'Invoke-SeatSweep.ps1 -- the default grid reaches the IMAP gate of 080,
         Assert-IgHeld (Get-IgRec $seat $Tag) 'the Plan 1 is put forward for removal'
         (Get-IgRec $seat 'FRONTLINE').Count | Should -Be 0
         (ConvertTo-StableDecimal $seat.rowSav) | Should -Be ([decimal]::Parse($Row, [cultureinfo]::InvariantCulture))
+    }
+}
+
+Describe 'C6 sparse policy controls' {
+    BeforeAll {
+        $script:scopeGrid = Import-PowerShellDataFile (Join-Path $script:toolsDir 'SeatSweep.Grid.psd1') -SkipLimitCheck
+        $script:cases = Get-SweepScopeMatrix $script:scopeGrid
+        $script:preScope = 'affb4784ad9e90f88ef4a4a014f2f1eca61c566c49ae1c0d5e3da2d99b4c998d'
+        $script:preSafeguard = 'bea5b1eb7869fdae997d24e825b98636a6ee16edd0f6c175442d3414a5a958e7'
+        function New-PolicyReport($Shape, $Id, $Before, $After, [switch]$Legacy) {
+            $grid = @{unsupportedTraitKeys=@()}
+            if ($Legacy) { $grid.unsupportedTraitKeys=@('scope.CaScopeEvidence') }
+            $stack = 'SPE_E3'
+            $marker = ''
+            if ($Shape -eq 'scope-025-In') { $marker='EntraCAGeneral' }
+            if ($Shape -eq 'scope-Standard-High') {
+                $marker='AdminRoles;AdminRolesHighPriv'
+                $stack='EXCHANGESTANDARD+OFFICESUBSCRIPTION'
+            }
+            $pair = @{shape=$Shape;stack=$stack;shared=@('','',$false,$false,$true,$true,$marker);baseline=$Before;candidate=$After}
+            $meta = @{baseline=@{scopeFingerprint=$Id; grid=$grid}; candidate=@{grid=@{filtered=$true;scopeSeats=1}}}
+            @{invariants=@{verdict='PASS'};meta=$meta;scopeCensus=@($pair)} | ConvertTo-Json -Depth 12 | ConvertFrom-Json
+        }
+    }
+    It 'binds each report to the normalized tree inputs independently of order or label' {
+        $seat = New-SwSeat -RowSav 0
+        $left = New-SwRun -Label 'first' -Seats @($seat) -Files @{a='1';b='2'} -Scenarios $script:swScenarios
+        $right = New-SwRun -Label 'second' -Seats @($seat) -Files @{b='2';a='1'} -Scenarios $script:swScenarios
+        $diff = Compare-Sw -Baseline $left -Candidate $right
+        $diff.meta.baseline.scopeFingerprint | Should -BeExactly '55c420c0f44ea4c6c84414bc15c0a2923ce2b03ae1e907fbcf20d131d735faff'
+        $diff.meta.candidate.scopeFingerprint | Should -BeExactly $diff.meta.baseline.scopeFingerprint
+        $right.files.b='3'
+        (Compare-Sw -Baseline $left -Candidate $right).meta.candidate.scopeFingerprint | Should -Not -Be $diff.meta.baseline.scopeFingerprint
+    }
+    It 'checks both prices and states on a legacy inclusion and rejects a corrupted <_>' -ForEach @(
+        'baseline','candidate','states','unknownReference','wrongSchema','missingFingerprint'
+    ) {
+        $retain = @{priority=20;tag='SHARED_MAILBOX_RETAIN';tier=2;confidence='High';savings=0;compliance=0;claim='';target='';targetMetadata=@{}}
+        $card = @{priority=25;tag='NON_HUMAN_PREMIUM';tier=2;confidence='High';savings=393.24;compliance=0;claim='SPE_E3';target='';targetMetadata=@{}}
+        $before = @{savings=393.24;compliance=0;cards=@($retain,$card);states=@()}
+        $net = $card.Clone()
+        $net.savings=316.32
+        $net.confidence='Review'
+        $after = @{savings=316.32;compliance=0;cards=@($retain,$net);states=@('Unknown','NotCovered','NotCovered','NotCovered')}
+        $diff = New-PolicyReport 'scope-025-In' $script:preScope $before $after -Legacy
+        (Get-SeatSweepGate $diff).errors | Should -BeNullOrEmpty
+        switch ($_) {
+            baseline { $diff.scopeCensus[0].baseline.savings=316.32 }
+            candidate { $diff.scopeCensus[0].candidate.savings=393.24 }
+            states { $diff.scopeCensus[0].baseline.states=$after.states }
+            unknownReference { $diff.meta.baseline.scopeFingerprint='b'*64 }
+            wrongSchema { $diff.meta.baseline.grid.unsupportedTraitKeys=@() }
+            missingFingerprint { $diff.meta.baseline.scopeFingerprint='' }
+        }
+        (Get-SeatSweepGate $diff).failed | Should -BeTrue
+    }
+    It 'distinguishes legacy revisions on the same protected bundle' {
+        $hygiene = @{priority=271;tag='NEVER_ACTIVATED';tier=2;confidence='Review';savings=0;compliance=0;claim='';target='';targetMetadata=@{}}
+        $bundle = @{priority=278;tag='BUNDLE_OPPORTUNITY';tier=2;confidence='High';savings=83.16;compliance=0;claim='';target='';targetMetadata=@{}}
+        $before = @{savings=83.16;compliance=0;cards=@($hygiene,$bundle);states=@()}
+        $held = $bundle.Clone()
+        $held.savings=0
+        $held.confidence='Review'
+        $after = @{savings=0;compliance=0;cards=@($hygiene,$held);states=@('NotCovered')*4}
+        $diff = New-PolicyReport 'scope-Standard-High' $script:preSafeguard $before $after -Legacy
+        $result = Get-SeatSweepGate $diff
+        $result.errors | Should -BeNullOrEmpty
+        ($result.notices -join ' ') | Should -Match 'override.*f15148d.*scope-Standard-High'
+        ($result.notices -join ' ') | Should -Not -Match 'ShortOut|ShortRiskOut'
+        $diff.meta.baseline.scopeFingerprint=$script:preScope
+        (Get-SeatSweepGate $diff).failed | Should -BeTrue
+        $diff.scopeCensus[0].baseline.savings=0
+        $diff.scopeCensus[0].baseline.cards[1]=$held
+        (Get-SeatSweepGate $diff).errors | Should -BeNullOrEmpty
+        $diff.meta.baseline.scopeFingerprint=$script:preSafeguard
+        (Get-SeatSweepGate $diff).failed | Should -BeTrue
+    }
+    It 'rejects a target-only substitution on the <Side> of <Priority>' -ForEach @(
+        @{Priority=50;Side='baseline'},@{Priority=50;Side='candidate'},
+        @{Priority=80;Side='baseline'},@{Priority=80;Side='candidate'}
+    ) {
+        $card = @{priority=$Priority;tag='NO_ACTIVITY';tier=1;confidence='Medium';savings=371.64;compliance=0;claim='';target='STANDARDPACK';targetMetadata=@{RightSizeTargetSku='STANDARDPACK'}}
+        if ($Priority -eq 80) {
+            $card.tag='FRONTLINE_RESCUE'; $card.tier=2; $card.claim='SPE_E3'
+            $card.targetMetadata=@{PlanTargetSku='STANDARDPACK';ExchangeTargetSkus=@('STANDARDPACK')}
+        }
+        $arm = @{cards=@($card);savings=371.64;compliance=0;states=@('NotCovered')*4}
+        $diff = New-PolicyReport "scope-0$Priority-Clear" ('a'*64) $arm $arm
+        (Get-SeatSweepGate $diff).errors | Should -BeNullOrEmpty
+        $diff.scopeCensus[0].$Side.cards[0].target='SPE_E3'
+        (Get-SeatSweepGate $diff).errors | Should -Match "$Side card 0 target"
+    }
+    It 'detects <Fault> on the <Side> without a change to the primary plan or price' -ForEach @(
+        @{Fault='substitution';Side='candidate'}, @{Fault='omission';Side='baseline'},
+        @{Fault='extra purchase';Side='baseline'}, @{Fault='scalar';Side='candidate'},
+        @{Fault='empty swap';Side='candidate'}, @{Fault='swap';Side='baseline'},
+        @{Fault='relabel';Side='candidate'}, @{Fault='missing record';Side='baseline'}
+    ) {
+        $targets = @{ExchangeTargetSkus=@('STANDARDPACK');PlanTargetSku='STANDARDPACK'}
+        $card = @{priority=80;tag='FRONTLINE_RESCUE';tier=2;confidence='Medium';savings=371.64;compliance=0;claim='SPE_E3'
+            target='STANDARDPACK';targetMetadata=$targets}
+        $arm = @{cards=@($card);savings=371.64;compliance=0;states=@('NotCovered')*4}
+        $diff = New-PolicyReport 'scope-080-Clear' ('a'*64) $arm $arm
+        $clean = Get-SeatSweepGate $diff
+        $clean.errors | Should -BeNullOrEmpty
+        ($clean.notices -join ' ') | Should -Not -Match 'override'
+        $actual = $diff.scopeCensus[0].$Side.cards[0]
+        $metadata = $actual.targetMetadata
+        switch ($Fault) {
+            substitution { $metadata.ExchangeTargetSkus[0]='EXCHANGEDESKLESS' }
+            omission { $metadata.PSObject.Properties.Remove('ExchangeTargetSkus') }
+            'extra purchase' { $metadata.ExchangeTargetSkus += 'EXCHANGEARCHIVE_ADDON' }
+            scalar { $metadata.ExchangeTargetSkus='STANDARDPACK' }
+            'empty swap' { $metadata | Add-Member SwapTargetSku '' }
+            swap { $metadata | Add-Member SwapTargetSku 'SPE_E3' }
+            relabel {
+                $metadata.PSObject.Properties.Remove('PlanTargetSku')
+                $metadata | Add-Member RightSizeTargetSku 'STANDARDPACK'
+            }
+            'missing record' { $actual.PSObject.Properties.Remove('targetMetadata') }
+        }
+        (Get-SeatSweepGate $diff).errors | Should -Match "$Side card 0 .*targetMetadata"
+    }
+    It 'rejects loss of the P1 replacement while the E1 plan and savings stay unchanged' {
+        $targets = @{PlanTargetSku='STANDARDPACK';ExchangeTargetSkus=@('STANDARDPACK','AAD_PREMIUM')}
+        $card = @{priority=80;tag='FRONTLINE_RESCUE';tier=2;confidence='Medium';savings=294.72;compliance=0
+            claim='SPE_E3';target='STANDARDPACK';targetMetadata=$targets}
+        $arm = @{cards=@($card);savings=294.72;compliance=0;states=@('Covered','NotCovered','NotCovered','NotCovered')}
+        $diff = New-PolicyReport 'scope-080-Confirmed' ('a'*64) $arm $arm
+        $diff.scopeCensus[0].shared[0]='Require MFA for all users'
+        (Get-SeatSweepGate $diff).errors | Should -BeNullOrEmpty
+        $diff.scopeCensus[0].candidate.cards[0].targetMetadata.ExchangeTargetSkus=@('STANDARDPACK')
+        (Get-SeatSweepGate $diff).errors | Should -Match 'candidate card 0 targetMetadata ExchangeTargetSkus'
+    }
+    It 'captures simultaneous producer targets with an ordered purchase list and preserves key presence' {
+        $worker = Join-Path $script:toolsDir 'SeatSweep.Worker.ps1'
+        $ast = [System.Management.Automation.Language.Parser]::ParseFile($worker,[ref]$null,[ref]$null)
+        $definition = $ast.Find({ param($n)
+            $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Get-SweepScopeTargetRecord'
+        },$true)
+        $definition | Should -Not -BeNullOrEmpty
+        . ([scriptblock]::Create($definition.Extent.Text))
+        $meta = @{ExchangeTargetSkus=@('EXCHANGESTANDARD','EXCHANGEARCHIVE_ADDON');SwapTargetSku='SPE_E3'
+            PlanTargetSku='STANDARDPACK';RightSizeTargetSku='';FlaggedSkus=@('OTHER')}
+        $result = Get-SweepScopeTargetRecord $meta
+        $result.Count | Should -Be 4
+        $result.ExchangeTargetSkus | Should -BeExactly @('EXCHANGESTANDARD','EXCHANGEARCHIVE_ADDON')
+        $result.SwapTargetSku | Should -BeExactly 'SPE_E3'
+        $result.PlanTargetSku | Should -BeExactly 'STANDARDPACK'
+        $result.Contains('RightSizeTargetSku') | Should -BeTrue
+        $result.RightSizeTargetSku | Should -BeExactly ''
+        (Get-SweepScopeTargetRecord @{}).Count | Should -Be 0
+    }
+    It 'allows a separately forecast field-capable reference only in the approved direction' {
+        $card = @{priority=50;tag='NO_ACTIVITY';tier=1;confidence='Medium';savings=371.64;compliance=0;claim='';target='STANDARDPACK';targetMetadata=@{RightSizeTargetSku='STANDARDPACK'}}
+        $arm = @{cards=@($card);savings=371.64;compliance=0;states=@('NotCovered')*4}
+        $diff = New-PolicyReport 'scope-050-Clear' ('a'*64) $arm $arm
+        $pair = $diff.scopeCensus[0]
+        $pair.baseline.savings=371.65
+        $pair.baseline.cards[0].savings=371.65
+        (Get-SeatSweepGate $diff).failed | Should -BeTrue
+        # A hypothetical one-cent change in a local forecast. No product price changes.
+        Mock Get-SweepScopeForecast -ModuleName SeatSweep.Compare {
+            $old = @{savings=371.65;compliance=0;cards=@(,@(50,'NO_ACTIVITY',1,'Medium',371.65,0,'','STANDARDPACK',@{RightSizeTargetSku='STANDARDPACK'}))}
+            $ref = @{commit='1234567890';legacy=$false; overrides=@{'scope-050-Clear'=$old}}
+            $now = @{savings=371.64;compliance=0;cards=@(,@(50,'NO_ACTIVITY',1,'Medium',371.64,0,'','STANDARDPACK',@{RightSizeTargetSku='STANDARDPACK'}))}
+            $row = @{stack='SPE_E3';shared=@('','',$false,$false,$true,$true,'');states=@('NotCovered')*4;current=$now}
+            @{references=@{('a'*64)=$ref};controls=@{'scope-050-Clear'=$row}}
+        }
+        $result = Get-SeatSweepGate $diff
+        $result.errors | Should -BeNullOrEmpty
+        ($result.notices -join ' ') | Should -Match 'override.*1234567.*scope-050-Clear'
+        $pair.baseline,$pair.candidate=$pair.candidate,$pair.baseline
+        (Get-SeatSweepGate $diff).failed | Should -BeTrue
+        $pair.baseline=$pair.candidate
+        (Get-SeatSweepGate $diff).errors | Should -Match 'candidate savings'
+    }
+    It 'keeps a second target visible even if the primary plan is unchanged' {
+        Mock Get-SweepScopeForecast -ModuleName SeatSweep.Compare {
+            $targets = @{PlanTargetSku='STANDARDPACK';SwapTargetSku='EXCHANGESTANDARD'}
+            $now = @{savings=0;compliance=0;cards=@(,@(90,'SWAP',2,'Review',0,0,'','STANDARDPACK',$targets))}
+            $row = @{stack='SPE_E3';shared=@('','',$false,$false,$true,$true,'');states=@('NotCovered')*4;current=$now}
+            @{references=@{};controls=@{'scope-swap'=$row}}
+        }
+        $card = @{priority=90;tag='SWAP';tier=2;confidence='Review';savings=0;compliance=0;claim='';target='STANDARDPACK'
+            targetMetadata=@{SwapTargetSku='EXCHANGESTANDARD';PlanTargetSku='STANDARDPACK'}}
+        $arm = @{cards=@($card);savings=0;compliance=0;states=@('NotCovered')*4}
+        $diff = New-PolicyReport 'scope-swap' ('a'*64) $arm $arm
+        (Get-SeatSweepGate $diff).errors | Should -BeNullOrEmpty
+        $diff.scopeCensus[0].candidate.cards[0].targetMetadata.SwapTargetSku='EXCHANGEDESKLESS'
+        (Get-SeatSweepGate $diff).errors | Should -Match 'candidate card 0 targetMetadata SwapTargetSku'
+    }
+    It 'reports zero policy controls on a filtered core run' {
+        $run = New-SwRun -Label 'core' -Seats @((New-SwSeat -RowSav 0)) -Files $script:swFiles -Scenarios $script:swScenarios
+        $diff = Compare-Sw -Baseline $run -Candidate $run
+        $diff.meta.candidate.grid = @{ filtered=$true; scopeSeats=0 }
+        Format-SeatSweepMarkdown $diff | Should -Match '0 Conditional Access controls .*filtered'
+        (Get-SeatSweepGate $diff).failed | Should -BeFalse
+    }
+    It 'checks the approved ledger for <_> on a reloaded control' -ForEach @(
+        'cent','compliance','confidence','claim','extra','missing','state','tier','producer','baseline','shared','metadata','duplicate','emptyAmount','emptyCardAmount','lostGrid','noReference','missingTarget'
+    ) {
+        $cards=@(
+            @{priority=20;tag='SHARED_MAILBOX_RETAIN';tier=2;confidence='High';savings=0;compliance=0;claim='';target='';targetMetadata=@{}}
+            @{priority=25;tag='NON_HUMAN_PREMIUM';tier=2;confidence='High';savings=393.24;compliance=0;claim='SPE_E3';target='';targetMetadata=@{}}
+        )
+        $arm=@{cards=$cards;savings=393.24;compliance=0;states=@('NotCovered')*4}
+        $pair=@{shape='scope-025-Clear';stack='SPE_E3';candidate=$arm;baseline=$arm;shared=@('','',$false,$false,$true,$true,'')}
+        $report=@{invariants=@{verdict='PASS'};meta=@{baseline=@{scopeFingerprint='a'*64};candidate=@{grid=@{filtered=$true;scopeSeats=1}}};scopeCensus=@($pair)}
+        $diff=$report | ConvertTo-Json -Depth 12 | ConvertFrom-Json
+        (Get-SeatSweepGate $diff).errors | Should -BeNullOrEmpty
+        $pair=$diff.scopeCensus[0]
+        $c=$pair.candidate
+        switch ($_) {
+            cent { $c.savings=393.23 }
+            compliance { $c.cards[0].compliance=0.01 }
+            confidence { $c.cards[1].confidence='Medium' }
+            claim { $c.cards[1].claim='' }
+            extra { $c.cards += $c.cards[0] }
+            missing { $c.cards=@($c.cards[1]) }
+            state { $c.states[0]='Unknown' }
+            tier { $c.cards[0].tier=1 }
+            producer { $c.cards[1].priority=125 }
+            baseline { $pair.baseline.cards[1].savings=393.25 }
+            shared { $pair.shared[2]=$true }
+            metadata { $diff.meta.candidate.grid.scopeSeats=0 }
+            duplicate { $diff.scopeCensus += $pair }
+            emptyAmount { $c.compliance='' }
+            emptyCardAmount { $c.cards[0].savings='' }
+            lostGrid { $diff.meta.candidate.grid.filtered=$false }
+            noReference { $diff.meta.baseline.scopeFingerprint='' }
+            missingTarget { $c.cards[0].PSObject.Properties.Remove('target') }
+        }
+        $gate=Get-SeatSweepGate $diff
+        $gate.failed | Should -BeTrue
+        $gate.verdict | Should -Be 'FAIL'
+    }
+    It 'pairs both directions with a measured negative for every priced route' {
+        foreach ($route in '025','050','080','110','125','200','255','256','260') {
+            foreach ($mode in 'Clear','In','Out','RiskIn','RiskOut','Unavailable','ScopedIn','ScopedOut','ScopedRiskIn','ScopedRiskOut','ConfirmedRisk','ConfirmedScopedRisk') {
+                $script:cases.ContainsKey("scope-$route-$mode") | Should -BeTrue -Because "$route $mode"
+            }
+        }
+    }
+    It 'crosses every priced route with role-only, mixed, risk and low privilege twins' {
+        foreach ($route in '025','050','080','200','255','256','260','110','125') {
+            foreach ($mode in 'RoleIn','RoleOut','RoleRiskIn','RoleRiskOut','ShortIn','ShortOut','LowShortOut','ShortRiskOut','LowShortRiskOut','MixedOut','MixedRiskOut') {
+                $script:cases.ContainsKey("scope-$route-$mode") | Should -BeTrue -Because "$route $mode"
+            }
+        }
+        foreach ($mode in 'Pim','Governance','ShortRiskOut','LowShortRiskOut') {
+            $script:cases.ContainsKey("scope-StepUp-$mode") | Should -BeTrue
+        }
+    }
+    It 'keeps the role, guest, compliance and claimant pairs in the sparse census' {
+        $script:cases.Count | Should -Be 396
+        foreach ($route in '110','125') {
+            foreach ($state in 'Short','Role','Holder','LowShort','LowRole','LowHolder') {
+                foreach ($direction in 'In','Out','RiskIn','RiskOut') {
+                    $script:cases.ContainsKey("scope-$route-$state$direction") | Should -BeTrue
+                }
+            }
+        }
+        foreach ($route in 'Basic','Standard','StepUp') {
+            foreach ($state in 'Clear','High','Low','ShortOut','LowShortOut') {
+                $script:cases.ContainsKey("scope-$route-$state") | Should -BeTrue
+            }
+        }
+    }
+    It 'rejects a missing or duplicated census in a stored report' {
+        $diff=@{meta=@{candidate=@{grid=@{scopeSeats=2}}}; scopeCensus=@()}
+        (Get-SeatSweepGate $diff).failed | Should -BeTrue
+        $diff.scopeCensus=@(@{shape='duplicate'},@{shape='duplicate'})
+        (Get-SeatSweepGate $diff).failed | Should -BeTrue
+    }
+    It 'keeps core-only filters separate and respects an explicit policy shape plus stack' {
+        $only=Get-SweepScopeMatrix $script:scopeGrid @('scope-025-ScopedIn') @('SPE_E3')
+        $only.Count | Should -Be 1
+        (Get-SweepScopeMatrix $script:scopeGrid -Families Enterprise).Count | Should -Be 0
+        (Get-SweepScopeMatrix $script:scopeGrid -Shapes scope-025-ScopedIn -Pstn @($false)).Count | Should -Be 0
+        @($script:cases.Keys -like 'scope-200-*').Count | Should -Be 40
+        $script:cases['scope-200-Pim'].Traits | Should -Contain pimGap
+        $script:cases['scope-200-Governance'].Traits | Should -Contain govUnknownDiscovery
+    }
+    It 'preserves the matched unpriced suite on both O3 controls' {
+        $script:cases['scope-Boundary-ScopedIn'].Stack | Should -BeExactly 'O365_BUSINESS_PREMIUM+M365EDU_A3_FACULTY'
+        $script:cases['scope-Unpriced-ScopedIn'].Stack | Should -BeExactly 'AAD_PREMIUM_P2+M365EDU_A3_FACULTY'
+    }
+}
+
+Describe 'C6 evidence overlay' {
+    BeforeAll {
+        $tokens=$errors=$null
+        $ast=[Management.Automation.Language.Parser]::ParseFile("$script:toolsDir/SeatSweep.Worker.ps1",[ref]$tokens,[ref]$errors)
+        $fn=$ast.Find({param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Initialize-SweepScopeEvidence'},$true)
+        . ([scriptblock]::Create($fn.Extent.Text))
+        $script:grid6=Import-PowerShellDataFile "$script:toolsDir/SeatSweep.Grid.psd1" -SkipLimitCheck
+    }
+    It 'never infers the number of confirmed policies from a compound label' {
+        $ctx=[UserContext]::new()
+        $ctx.CaPolicies='First; Second'
+        { Initialize-SweepScopeEvidence $ctx @{} } | Should -Throw '*single policy*'
+    }
+    It 'adds only the view, preserving every shared property including earlier missing markers' {
+        foreach ($case in (Get-SweepScopeMatrix $script:grid6).Values) {
+            $ctx=[UserContext]::new()
+            $ctx.MissingDataSources=@('Earlier')
+            $tenant=$script:grid6.Tenant.Clone()
+            $overlay=$null
+            foreach ($trait in $case.Traits) {
+                $bag=$script:grid6.Traits[$trait]
+                foreach ($k in $bag.Keys) {
+                    if ($k -eq '_Scope') { $overlay=$bag[$k] }
+                    elseif ($k -eq '_Tenant') { foreach ($name in $bag[$k].Keys) { $tenant[$name]=$bag[$k][$name] } }
+                    elseif ($k -eq '_ScopeMarkers') { $ctx.MissingDataSources+=$bag[$k] }
+                    elseif ($k -eq 'MissingDataSources') { $ctx.MissingDataSources+=$bag[$k] }
+                    elseif (-not $k.StartsWith('_')) { $ctx.$k=$bag[$k] }
+                }
+            }
+            $before=ConvertTo-Json @($ctx,$tenant) -Depth 10 -Compress
+            Initialize-SweepScopeEvidence $ctx $overlay
+            $ctx.CaScopeEvidence.Source | Should -Be Mapped
+            $ctx.CaScopeEvidence=$null
+            (ConvertTo-Json @($ctx,$tenant) -Depth 10 -Compress) | Should -BeExactly $before
+        }
+    }
+}
+
+Describe 'C6 census transfer' {
+    It 'reports exact decimal movements after reloading the worker JSON' {
+        $case=@{ 'scope-025-In'=@{Family='Enterprise'; Stack='SPE_E3'; Traits=@('unknownGeneral')} }
+        $arms=foreach ($amount in 393.24,316.32) {
+            $s=New-SwSeat -Shape scope-025-In -RowSav $amount
+            $s | Add-Member scope @{shared=@('same'); states=@('Unknown','NotCovered','NotCovered','NotCovered')}
+            New-SwRun -Seats @($s) | ConvertTo-Json -Depth 8 | ConvertFrom-Json
+        }
+        $report=Compare-SeatSweepRuns $arms[0] $arms[1] -ScopeCases $case
+        $report.scopeCensus[0].savingsDelta | Should -Be (-76.92d)
+    }
+    It 'rejects a missing policy observation instead of issuing a verdict' {
+        $case=@{ 'scope-025-In'=@{Family='Enterprise'; Stack='SPE_E3'} }
+        { Compare-SeatSweepRuns -Baseline (New-SwRun) -Candidate (New-SwRun) -ScopeCases $case } | Should -Throw '*Missing scope seat*'
+    }
+}
+
+Describe 'C6 worker witnesses' {
+    BeforeAll {
+        $grid=Import-PowerShellDataFile "$script:toolsDir/SeatSweep.Grid.psd1" -SkipLimitCheck
+        $script:witnesses=Get-SweepScopeMatrix $grid
+        $path=Join-Path $TestDrive scope
+        # The same tree isolates transfer. The directional tests run the real
+        # mapper on separate Git and working copies.
+        $null=& "$script:toolsDir/Invoke-SeatSweep.ps1" -BaselinePath $script:repoRoot -CandidatePath $script:repoRoot `
+            -Shapes @($script:witnesses.Keys) -OutputDirectory $path -WorkersPerTree 2 -PassThru
+        $script:report6=Get-Content "$path/seat-sweep.json" -Raw | ConvertFrom-Json
+        $script:baseline6=Get-Content "$path/run-baseline.json" -Raw | ConvertFrom-Json
+        $script:candidate6=Get-Content "$path/run-candidate.json" -Raw | ConvertFrom-Json
+        $script:observed6=@{}
+        foreach ($pair in $script:report6.scopeCensus) { $script:observed6.Add($pair.shape,$pair) }
+        function script:Get-ScopeCard($Name,$Tag) {
+            $cards=@($script:observed6["scope-$Name"].candidate.cards | Where-Object tag -eq $Tag)
+            $cards.Count | Should -Be 1 -Because "$Name $Tag"
+            $cards[0]
+        }
+    }
+    It 'writes every unchanged seat with its actual states to the CI artifact' {
+        (Get-SeatSweepGate $script:report6).failed | Should -BeFalse
+        $script:report6.seatsCompared | Should -Be 396
+        $script:observed6.Count | Should -Be 396
+        $script:report6.seatsDiffering | Should -Be 0
+        $script:candidate6.grid.unsupportedTraitKeys | Should -BeNullOrEmpty
+        foreach ($shape in $script:witnesses.Keys) {
+            $pair=$script:observed6[$shape]
+            $pair.candidate.states.Count | Should -Be 4
+            $pair.baseline.states | Should -Be $pair.candidate.states
+            $pair.stack | Should -BeExactly $script:witnesses[$shape].Stack
+        }
+        $script:observed6['scope-025-ScopedIn'].candidate.states | Should -Be @('Unknown','Unknown','NotCovered','NotCovered')
+        $script:observed6['scope-200-ScopedRiskIn'].candidate.states | Should -Be @('NotCovered','NotCovered','Unknown','Unknown')
+        $script:observed6['scope-200-ConfirmedScopedRisk'].candidate.states | Should -Be @('NotCovered','NotCovered','Covered','Covered')
+        $script:observed6['scope-050-MixedUnavailable'].shared[6] | Should -BeExactly 'AdminRoles;EntraCARoles;EntraRiskCARoles;EntraCA'
+        $script:observed6['scope-050-MixedUnavailable'].shared[4] | Should -BeFalse
+    }
+    It 'rejects a skipped candidate view and unequal control fields' {
+        $s=$script:candidate6.seats[0].scope
+        $saved=$s.states
+        try {
+            $s.states=@()
+            { Compare-SeatSweepRuns $script:baseline6 $script:candidate6 -ScopeCases $script:witnesses } | Should -Throw '*Missing candidate evidence*'
+            $s.states=$saved
+            $s.shared[0]='changed'
+            { Compare-SeatSweepRuns $script:baseline6 $script:candidate6 -ScopeCases $script:witnesses } | Should -Throw '*Unequal scope inputs*'
+        } finally { $s.states=$saved; $s.shared[0]=$script:baseline6.seats[0].scope.shared[0] }
+    }
+    It 'reaches E1 and rescue with real target metadata' {
+        foreach ($direction in 'ScopedIn','ScopedOut') {
+            $amount=if ($direction -eq 'ScopedIn') { 371.64 } else { 294.72 }
+            foreach ($tag in 'NO_ACTIVITY','FRONTLINE_RESCUE') {
+                $route=if ($tag -eq 'NO_ACTIVITY') { '050' } else { '080' }
+                $card=Get-ScopeCard "$route-$direction" $tag
+                $card.target | Should -BeExactly 'STANDARDPACK'
+                $card.savings | Should -Be $amount
+                $card.confidence | Should -Be Review
+            }
+        }
+    }
+    It 'transfers Exchange purchase lists independently from the primary target on both arms' {
+        foreach ($side in 'baseline','candidate') {
+            $rescue = $script:observed6['scope-080-Clear'].$side.cards[0]
+            $rescue.targetMetadata.PlanTargetSku | Should -BeExactly 'STANDARDPACK'
+            $rescue.targetMetadata.ExchangeTargetSkus | Should -BeExactly @('STANDARDPACK')
+            $kiosk = @($script:observed6['scope-Standard-Clear'].$side.cards | Where-Object priority -eq 205)
+            $kiosk.Count | Should -Be 1
+            $kiosk[0].target | Should -BeExactly ''
+            $kiosk[0].targetMetadata.ExchangeTargetSkus | Should -BeExactly @('EXCHANGEDESKLESS')
+        }
+    }
+    It 'distinguishes the O3 boundary, unpriced source and guest offset' {
+        $card=Get-ScopeCard Boundary-ScopedIn NON_HUMAN_PREMIUM
+        $card.savings | Should -Be 70.08
+        $card.claim | Should -BeExactly O365_BUSINESS_PREMIUM
+        $card.confidence | Should -Be Review
+        (Get-ScopeCard Unpriced-ScopedIn NON_HUMAN_PREMIUM).savings | Should -Be 0
+        (Get-ScopeCard Offset-ScopedIn GUEST_REVIEW).savings | Should -Be 76.92
+        (Get-ScopeCard 025-ScopedIn NON_HUMAN_PREMIUM).savings | Should -Be 316.32
+    }
+    It 'retains O4 charges and protects the independent survivors and later claims' {
+        (Get-ScopeCard 125-RoleOut GUEST_REVIEW).savings | Should -Be 434.04
+        (Get-ScopeCard 125-ShortOut GUEST_REVIEW).savings | Should -Be 357.12
+        (Get-ScopeCard 110-ShortOut CA_COMPLIANCE).compliance | Should -Be 76.92
+        (Get-ScopeCard 110-ShortOut CA_COMPLIANCE).confidence | Should -Be Review
+        (Get-ScopeCard 255-LowShortOut E3_TO_E1).savings | Should -Be 294.72
+        (Get-ScopeCard 255-LowShortOut E3_TO_E1).confidence | Should -Be Review
+        (Get-ScopeCard StepUp-LowShortOut E3_TO_E1).savings | Should -Be 371.64
+        (Get-ScopeCard StepUp-LowShortOut E3_TO_E1).confidence | Should -Be Medium
+        (Get-ScopeCard StepUp-High ENTRA_BUNDLE).savings | Should -Be 58.08
+        (Get-ScopeCard Basic-High BUNDLE_OPPORTUNITY).savings | Should -Be 27.72
+        (Get-ScopeCard Standard-High BUNDLE_OPPORTUNITY).savings | Should -Be 0
+        (Get-ScopeCard Standard-Low APPS_ARBITRAGE).savings | Should -Be 55.44
+    }
+    It 'separates suppressed, held, and priced outcomes' {
+        (Get-ScopeCard 256-ScopedOut EXO_ONLY_DOWNGRADE).savings | Should -Be 277.44
+        (Get-ScopeCard 200-Pim ENTRA_P2_DOWNGRADE).savings | Should -Be 32.76
+        (Get-ScopeCard 200-Governance ENTRA_P2_DOWNGRADE).savings | Should -Be 0
+        (Get-ScopeCard 260-ScopedIn BIZ_PREMIUM_WASTE).savings | Should -Be 76.32
+        @($script:observed6['scope-260-ScopedOut'].candidate.cards | Where-Object tag -eq BIZ_PREMIUM_WASTE).Count | Should -Be 0
+        @($script:observed6['scope-200-ScopedRiskOut'].candidate.cards | Where-Object tag -eq ENTRA_P2_DOWNGRADE).Count | Should -Be 0
     }
 }

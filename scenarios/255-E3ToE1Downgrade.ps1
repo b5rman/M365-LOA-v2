@@ -722,7 +722,9 @@
             # scope" is a statement about the tenant's policies, not about what the suite
             # bundles. Byte-identical for every priced spelling today (all bundle both), and
             # correct rather than contradictory for one that does not.
-            if (-not $inCaScope -and -not $caUnknownNote) { [void]$negParts.Add('no Conditional Access policy scope') }
+            if (-not $inCaScope -and -not $caUnknownNote) {
+                if (-not (Get-LoaCaEvidenceView $ctx).General.Note) { [void]$negParts.Add('no Conditional Access policy scope') }
+            }
             if (-not $inMdoScope) { [void]$negParts.Add('no Defender for Office 365 policy scope') }
             $negVerb = if ($negParts.Count -gt 1) { 'were' } else { 'was' }
             # Capitalise the leading word. Both dashboards split assessment prose into bullets
@@ -1023,6 +1025,10 @@
         # $netAnnualSave is first set. The Cloud PC block card returns earlier with Savings 0
         # and is likewise unstamped.
         if ($rec.Savings -gt 0) { $rec.Metadata.FlaggedSkus = [string[]]@($userE3) }
+        if ($ctx.CaScopeEvidence -and $userE3Family -in 'SPE_E3','MICROSOFT365_E3' -and $srcBundlesEntraP1 -and -not $survivesCa255) {
+            $rec.Metadata.CaScopeNote = (Get-LoaCaEvidenceView $ctx).General.Note
+            $rec.Metadata.CaReplacement = $addCa
+        }
         if ($tenant -and $tenant['IncludeAssessmentText']) { $rec.Metadata.Presentation = @{ Target=$e1Name; Comparison=$(if ($rec.Savings -eq 0 -and -not $mamNoFigure255 -and -not $held255 -and -not $bookedPath255) { $netAnnualSave }) } }
         # Finding 27: a storage-blocked card is an advisory no remediation package acts on (R1), and names the suite it priced so 256 stands down on that suite.
         if ($odBlocked255) { $rec.Metadata['RemediationIneligible'] = $true; $rec.Metadata['OneDriveFitBlockedSku'] = [string]$userE3 }

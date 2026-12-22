@@ -1429,10 +1429,11 @@ $poolSkuRows = @($summaryRows | Where-Object { $_.'Tier' -eq 'Pool' -and $_.'Cat
 $_skuGroupTotals = @{}
 foreach ($gr in $groupRows) {
     $sk = ($gr.'Assigned Licenses' -replace '\s*\(\d+ plans? disabled\)', '').Trim()
-    if (-not $_skuGroupTotals.ContainsKey($sk)) { $_skuGroupTotals[$sk] = @{ Members = 0; Overlap = 0 } }
+    if (-not $_skuGroupTotals.ContainsKey($sk)) { $_skuGroupTotals[$sk] = @{ Members = 0; Overlap = 0; Unknown = $false } }
     # Sign-aware parse: a failed member-count lookup is exported as -1, and the old
-    # '\D' strip turned "-1" into 1 (inflated the per-SKU aggregate). Skip unknowns.
+    # '\D' strip turned "-1" into 1 (inflated the per-SKU aggregate). A single unknown also invalidates the direct-only estimate.
     $_grMembers = [int]($gr.'Member Count' -replace '[^-\d]','')
+    if ($_grMembers -lt 0) { $_skuGroupTotals[$sk].Unknown = $true }
     if ($_grMembers -gt 0) { $_skuGroupTotals[$sk].Members += $_grMembers }
     $_skuGroupTotals[$sk].Overlap += [int]($gr.'Also Direct' -replace '\D','')
 }
@@ -1448,7 +1449,7 @@ $groupJs = @($groupRows | ForEach-Object {
         $skuSeats = "$($inv.Consumed)/$($inv.Total)"
         # Direct-only = consumed - (group members across all groups for this SKU)
         # Member count already includes overlap users (they are group members who ALSO have direct)
-        if ($_skuGroupTotals.ContainsKey($skuClean)) {
+        if ($_skuGroupTotals.ContainsKey($skuClean) -and -not $_skuGroupTotals[$skuClean].Unknown) {
             $directOnly = [Math]::Max(0, $inv.Consumed - $_skuGroupTotals[$skuClean].Members)
         }
     }

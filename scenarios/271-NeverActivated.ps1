@@ -126,8 +126,8 @@
         # A smaller plan must not suggest withdrawing protection from a potential administrator.
         $protectPolicies = ($ctx.IsAdmin -and -not $ctx.IsLowPrivAdmin) -or
             (Test-LoaAdminStatusUnresolved -Ctx $ctx -HighPrivilegeOnly)
-        if ($ctx.CaPolicies) {
-            $caCount = @($ctx.CaPolicies -split ';' | Where-Object { $_.Trim() }).Count
+        if ((Get-LoaCaEvidenceView $ctx).General.Count) {
+            $caCount = (Get-LoaCaEvidenceView $ctx).General.Count
             $requirement = if ($caCount -eq 1) { 'policy requires' } else { 'policies require' }
             if ($protectPolicies) {
                 [void]$tradeoffs.Add("$caCount Conditional Access $requirement at least Microsoft Entra ID P1")
@@ -432,6 +432,10 @@
         } else { @() }
         $naConsolidationClaimed = @($naMatchedAppsSkus | Where-Object { $naConsolidationSkus -contains $_ }).Count -gt 0
 
+        # A separate assessment or a hold owns the decision on these paths.
+        # The generic E1/Basic comparison only depends on CA if it loses P1.
+        $naOffersPlan = -not ($naPhoneGate.Blocked -or $naDlpGate.Blocked -or $naCopilotGate.Blocked -or $naConsolidationClaimed -or $naPriorTarget)
+        $naConsolidationShown = $false
         $closingText = if ($naPhoneGate.Blocked) {
             " No right-size to $naE1Name or $naBasicName is named while the telephone service is open.$($naPhoneGate.Note)$($naDlpGate.Note)"
         } elseif ($naDlpGate.Blocked) {
@@ -439,6 +443,7 @@
         } elseif ($naCopilotGate.Blocked) {
             " $(Get-LoaCopilotEvidenceSentence -Ctx $ctx -Tenant $tenant) No right-size to $naE1Name or $naBasicName is named until that use is reviewed: neither has desktop apps."
         } elseif ($naConsolidationClaimed) {
+            $naConsolidationShown = $true
             " A consolidation of this suite and its add-ons into one E5 license is assessed separately on this user's card, so no smaller plan is named here. The no-activation evidence above is a separate observation -- consider it when reviewing that consolidation.$verifyClause"
         } elseif ($naPriorTarget) {
             " A specific right-size target for this user is assessed separately on this user's card -- the no-activation evidence above supports that assessment; review the two together rather than choosing a target from this finding alone.$verifyClause$naCoHeldNote"
@@ -456,12 +461,27 @@
 
         $rec = [Recommendation]::new()
         $rec.Tag        = 'NEVER_ACTIVATED'
+        $naGeneral = (Get-LoaCaEvidenceView $ctx).General
+        if ($naOffersPlan -and $naGeneral.State -eq 'Unknown' -and $naGeneral.Note -and
+            -not $naUnchecked.Contains('Conditional Access policies')) {
+            $naKept = @($ctx.SkuList | Where-Object {
+                $_ -notin $naMatchedAppsSkus -and
+                -not (Test-SkuClaimedByPrior -PriorResults $priorResults -Tags @('DUPLICATE','DUPLICATE_REVIEW') -Sku $_)
+            })
+            $naCheck = @{Token='AAD_PREMIUM'; SkuData=$tenant.SkuData; RemovedSku=''
+                LicenseOffTokens=(Get-LoaUserLicenseOffEntry -Ctx $ctx -Tenant $tenant)
+                DisabledPlans=$(if ($tenant.UserDisabledPlansMap) { $tenant.UserDisabledPlansMap[$ctx.UPN] })}
+            if ((Test-ComplianceTokenSurvives -SkuList $naMatchedAppsSkus @naCheck) -and
+                -not (Test-ComplianceTokenSurvives -SkuList $naKept @naCheck)) {
+                $rec.Metadata.CaScopeNote = $naGeneral.Note
+            }
+        }
         $rec.Category   = 'Never Activated'
         $rec.Text       = "No desktop Office activations on any tracked platform.$webMobileStatement$licenseAge$naAgeUnknownNote$closingText"
         $rec.Savings    = 0
         # Audit finding 37: this tag's remediation step right-sizes to one of those two plans.
         if ($naDlpGate.Blocked -or $naPhoneGate.Blocked -or $naCopilotGate.Blocked -or $naConsolidationClaimed) { $rec.Metadata['RemediationIneligible'] = $true }
-        if ($tenant -and $tenant['IncludeAssessmentText']) { $rec.Metadata.Presentation = @{ DlpBlocked=$naDlpGate.Blocked; PhoneBlocked=$naPhoneGate.Blocked; CopilotBlocked=$naCopilotGate.Blocked; Unchecked=$naUnchecked.ToArray() } }
+        if ($tenant -and $tenant['IncludeAssessmentText']) { $rec.Metadata.Presentation = @{ ConsolidationShown=$naConsolidationShown; DlpBlocked=$naDlpGate.Blocked; PhoneBlocked=$naPhoneGate.Blocked; CopilotBlocked=$naCopilotGate.Blocked; Unchecked=$naUnchecked.ToArray() } }
         # BF-032: an unmeasured assignment age is an evidence gap, which is what Confidence
         # measures in this repo -- the finding may simply be premature.
         $rec.Confidence = if ($naAgeUnknown) { 'Review' } else { 'Medium' }

@@ -677,9 +677,9 @@
         if ($lsaNeedsP1 -or $lsaNeedsMdo) {
             $compParts = @()
             if ($lsaNeedsP1) {
-                $caCount = @($ctx.CaPolicies -split ';' | Where-Object { $_.Trim() }).Count
+                $caCount = (Get-LoaCaEvidenceView $ctx).General.Count
                 $p1Price = Get-SkuMonthlyPrice "AAD_PREMIUM"
-                $compParts += "Entra P1 ($([char]0x20AC)$($p1Price.ToString('N2', [cultureinfo]::InvariantCulture))/mo) for $caCount CA $(if ($caCount -eq 1) { 'policy' } else { 'policies' })"
+                $compParts += if ($caCount) { "Entra P1 ($([char]0x20AC)$($p1Price.ToString('N2', [cultureinfo]::InvariantCulture))/mo) for $caCount CA $(if ($caCount -eq 1) { 'policy' } else { 'policies' })" } else { 'a provisional Entra ID P1 allowance' }
             }
             if ($lsaNeedsMdo) {
                 # BuiltInProtection is Microsoft's free automatic preset applied to every

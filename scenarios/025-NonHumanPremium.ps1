@@ -502,6 +502,12 @@
             $compNetNote025 += " $($precChecks025 -join ' and ') could not be evaluated this run, so the replacement cost ($([char]0x20AC)$($netPrecaution025.MonthlyAddon.ToString('N2', [cultureinfo]::InvariantCulture))/mo) is netted out as a precaution rather than on confirmed scope."
         }
         $rec = [Recommendation]::new()
+        # A priced Defender leg alone cannot establish that P1 has a price.
+        $p1Price025 = (Get-ComplianceNettingAddon -AddCaLeg $true -AddMdoLeg $false).MonthlyAddon
+        if ($ctx.CaScopeEvidence -and $srcBundlesCa025 -and -not $survivesCa025) {
+            $rec.Metadata.CaScopeNote = (Get-LoaCaEvidenceView $ctx).General.Note
+            $rec.Metadata.CaReplacement = ($addCa025 -or $caPrecaution025) -and $p1Price025 -gt 0
+        }
         if ($exo2Price -le 0) {
             # Get-SkuMonthlyPrice returns 0.00 for a SKU missing from M365SkuPricing.csv --
             # without this guard, the savings calc below would treat the target as free and
@@ -525,6 +531,21 @@
             # floor, so a replacement that costs more than the switch saves lands on the
             # zero arm below with its own wording instead of a negative figure.
             $nhSavingsAnnual = [math]::Max([decimal]0, [math]::Round(($ctx.MonthlyCost - $exo2Price - $compAddon025) * 12, 2))
+            # An unread inclusion has no legacy credit. An exclusion that
+            # still carries a credit, a failed list or an unresolved role
+            # has already been priced above. Use the mapped token array.
+            $openInclusion025 = $caLoaded025 -and -not $inCaScope025 -and
+                $srcBundlesCa025 -and -not $survivesCa025 -and
+                ($ctx.MissingDataSources -contains 'EntraCAGeneral')
+            if ($openInclusion025 -and $nhSavingsAnnual -gt 0) {
+                $remaining025 = [math]::Round(($ctx.MonthlyCost - $exo2Price - $compAddon025 - $p1Price025) * 12, 2)
+                # O3 keeps the booked route and its claims if P1 would exhaust it.
+                if ($p1Price025 -gt 0 -and $remaining025 -gt 0) {
+                    $nhSavingsAnnual = $remaining025
+                    $rec.Metadata.CaReplacement = $true
+                    $compNetNote025 += " The estimate includes $([char]0x20AC)$($p1Price025.ToString('N2', [cultureinfo]::InvariantCulture))/mo for a possible Entra ID P1 replacement."
+                }
+            }
             if ($nhSavingsAnnual -gt 0) {
                 # $nhMixedExcl025 renders HERE and only here: the two zero arms say their own
                 # thing ($nhSrcUnpriced025 covers the all-unpriced case), and rendering both
@@ -587,7 +608,7 @@
         #     which is exactly 260's BF-140 case, and the card says so in its own sentence.
         if ($rec.Savings -gt 0) {
             $rec.Text += $compNetNote025
-            if ($netPrecaution025.MonthlyAddon -gt 0 -and $rec.Confidence -eq 'High') { $rec.Confidence = 'Review' }
+            if (($netPrecaution025.MonthlyAddon -gt 0 -or $openInclusion025) -and $rec.Confidence -eq 'High') { $rec.Confidence = 'Review' }
         }
         # LAST, after every note -- see the $moneyLine025 comment above.
         $rec.Text += $moneyLine025

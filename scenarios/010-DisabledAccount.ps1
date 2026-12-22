@@ -1177,8 +1177,8 @@
             # MDO policies protect the mailbox regardless of sign-in state (inbound email still flows)
             $compWarning = ""
             $compParts = [System.Collections.Generic.List[string]]::new()
-            if ($ctx.CaPolicies) {
-                $caCount = @($ctx.CaPolicies -split ';' | Where-Object { $_.Trim() }).Count
+            if ((Get-LoaCaEvidenceView $ctx).General.Count) {
+                $caCount = (Get-LoaCaEvidenceView $ctx).General.Count
                 [void]$compParts.Add("targeted by $caCount Conditional Access $(if ($caCount -eq 1) { 'policy' } else { 'policies' }) (not enforced while sign-in is blocked -- review CA scope)")
             }
             if ($ctx.MdoCoverageNonBuiltIn -and $ctx.MdoPolicyCoverage -and $ctx.MailboxType) {

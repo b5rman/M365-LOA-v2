@@ -121,6 +121,7 @@
 
         # C2: Risk-based CA without P2/Suite (Identity Protection requires P2 or Suite -- NOT Governance)
         # Only fire for scoped risk policies (not tenant-wide) to avoid noise
+        $scopeView = Get-LoaCaEvidenceView $ctx
         if ($ctx.IsAccountEnabled -and $ctx.MatchedScopedRiskPolicy -and $ctx.RiskPolicies -and -not $hasIdProtection) {
             # NOTE: do NOT suppress this on "PIM already recommends P2" -- PIM_COMPLIANCE's
             # own remediation text offers Entra ID Governance as an equally valid alternative
@@ -139,7 +140,7 @@
             # the same run-on symptom, so rendering the two differently on adjacent cards
             # would be a visible inconsistency. Both bounds S6 added survive: no name is
             # ever truncated, and past the cap the remainder is disclosed as a COUNT.
-            $riskNames = @($ctx.RiskPolicies -split ';\s*' | Where-Object { $_.Trim() })
+            $riskNames = @($scopeView.Risk.Labels -split ';\s*' | Where-Object { $_.Trim() })
             $riskWord  = if ($riskNames.Count -eq 1) { 'policy' } else { 'policies' }
             $riskNameSentence = Format-PolicyNameBulletSentences -Names $riskNames -PolicyKind 'risk-based CA'
             $rec.Text = "Targeted by $($riskNames.Count) risk-based Conditional Access $riskWord but has no Entra ID P2 entitlement. ${riskNameSentence}Identity Protection requires Entra ID P2 ($([char]0x20AC)$($p2Cost.ToString('N2', [cultureinfo]::InvariantCulture))/mo standalone, or included in M365 E5); Entra ID Governance alone does not include it. $(if ($protectSignIn) { $protectionAdvice } else { 'Review whether assigning Entra ID P2 or excluding this user from the risk-based CA policy is the appropriate action.' })"
@@ -205,7 +206,7 @@
         # MDO names use the customer-friendly MdoPolicySummary TYPES (", "-joined,
         # precedent: 285-PurviewUnderutilized.ps1:118), filtered of BuiltInProtection
         # consistently with the RC6 ord-40 count exclusion.
-        $caNames  = @($ctx.CaPolicies -split ';\s*' | Where-Object { $_ })
+        $caNames  = @($scopeView.General.Labels -split ';\s*' | Where-Object { $_ })
         $mdoSummaryItems = @($ctx.MdoPolicySummary -split ',\s*' | Where-Object { $_ -and $_ -ne 'BuiltInProtection' -and $_ -ne 'Built-in Protection' })
         $mdoSummaryNote = if ($mdoSummaryItems.Count -gt 0) { " (policy types: $($mdoSummaryItems -join ', '))" } else { "" }
         # Task F (owner request 2026-08-28): the CA policy NAMES no longer ride inside the
@@ -232,7 +233,7 @@
             $combinedAnnual = [math]::Round($p1Annual + $mdoP1Annual, 2)
             $rec = [Recommendation]::new()
             $rec.Tag = 'CA_MDO_COMBINED'; $rec.Category = & $categoryFor 'CA_MDO_COMBINED'
-            $caCount = @($ctx.CaPolicies -split ';\s*' | Where-Object { $_ }).Count
+            $caCount = $scopeView.General.Count
             # RC6 ord 40: BuiltInProtection is Microsoft's free, automatic preset applied to
             # every mailbox -- it creates no MDO P1 licensing requirement, so it must not
             # inflate the count used to justify buying the add-on (mirrors the exclusion
@@ -245,7 +246,7 @@
             $p1Cost = Get-SkuMonthlyPrice "AAD_PREMIUM"; $p1Annual = [math]::Round($p1Cost * 12, 2)
             $rec = [Recommendation]::new()
             $rec.Tag = 'CA_COMPLIANCE'; $rec.Category = & $categoryFor 'CA_COMPLIANCE'
-            $caCount = @($ctx.CaPolicies -split ';\s*' | Where-Object { $_ }).Count
+            $caCount = $scopeView.General.Count
             $rec.Text = "User is targeted by $caCount Conditional Access $(if ($caCount -eq 1) { 'policy' } else { 'policies' }) but has no Entra ID P1 entitlement. ${caNameSentences}${roomsClause110}Conditional Access requires Entra ID P1 ($([char]0x20AC)$($p1Cost.ToString('N2', [cultureinfo]::InvariantCulture))/mo, $([char]0x20AC)$($p1Annual.ToString('N2', [cultureinfo]::InvariantCulture))/yr). $(if ($protectSignIn) { $protectionAdvice } else { 'Review whether assigning Entra ID P1 or excluding this user from the CA policies is the appropriate action.' })"
             $rec.ComplianceCost = $p1Annual; $rec.Confidence = 'High'; $rec.Tier = 3
             $results.Add($rec)
@@ -257,7 +258,7 @@
             $roomsNames110 = Format-LicenseNameList -Skus $roomsP1Skus110
             $rec = [Recommendation]::new()
             $rec.Tag = 'CA_MDO_COMBINED'; $rec.Category = & $categoryFor 'CA_MDO_COMBINED'
-            $caCount = @($ctx.CaPolicies -split ';\s*' | Where-Object { $_ }).Count
+            $caCount = $scopeView.General.Count
             $mdoCount = @($ctx.MdoPolicyCoverage -split ';\s*' | Where-Object { $_ -and $_ -ne 'BuiltInProtection' }).Count
             $rec.Text = "User is targeted by $caCount Conditional Access $(if ($caCount -eq 1) { 'policy' } else { 'policies' }) and $mdoCount Defender for Office 365 $(if ($mdoCount -eq 1) { 'policy' } else { 'policies' })$mdoSummaryNote but has no MDO P1 entitlement. ${caNameSentences}The only Entra ID P1 on the account comes with Teams Rooms licensing ($roomsNames110), so it can cover sign-ins of the room device but is not counted as a person's entitlement. MDO P1 ($([char]0x20AC)$($mdoP1Cost.ToString('N2', [cultureinfo]::InvariantCulture))/mo) is required -- compliance cost: $([char]0x20AC)$($mdoP1Annual.ToString('N2', [cultureinfo]::InvariantCulture))/yr. Consider confirming whether a person uses this account -- if so, a user license with Entra ID P1 (about $([char]0x20AC)$($p1Cost.ToString('N2', [cultureinfo]::InvariantCulture))/mo, $([char]0x20AC)$($p1Annual.ToString('N2', [cultureinfo]::InvariantCulture))/yr) may be needed and is not counted here. $(if ($protectSignIn) { $protectionAdvice } else { 'Review whether assigning MDO P1 or excluding this user from policy scope is the appropriate action.' })$($ctx.MdoUpnNote)"
             $rec.ComplianceCost = $mdoP1Annual; $rec.Confidence = 'Review'; $rec.Tier = 3
@@ -268,7 +269,7 @@
             $roomsNames110 = Format-LicenseNameList -Skus $roomsP1Skus110
             $rec = [Recommendation]::new()
             $rec.Tag = 'CA_COMPLIANCE'; $rec.Category = & $categoryFor 'CA_COMPLIANCE'
-            $caCount = @($ctx.CaPolicies -split ';\s*' | Where-Object { $_ }).Count
+            $caCount = $scopeView.General.Count
             $rec.Text = "User is targeted by $caCount Conditional Access $(if ($caCount -eq 1) { 'policy' } else { 'policies' }). ${caNameSentences}The only Entra ID P1 on the account comes with Teams Rooms licensing ($roomsNames110), so it can cover sign-ins of the room device but is not counted as a person's entitlement. Consider confirming whether a person uses this account -- if so, a user license with Entra ID P1 (about $([char]0x20AC)$($p1Cost.ToString('N2', [cultureinfo]::InvariantCulture))/mo, $([char]0x20AC)$($p1Annual.ToString('N2', [cultureinfo]::InvariantCulture))/yr) may be needed and is not counted here."
             # Priority 282 on the rec, the informational band after 281-OverlappingLicense (150-CloudPcUtilization's DATA_GAP card is the precedent): this card books no saving and no
             # compliance cost, so it must not win the row's primary category (and with it the row's tier) over a card that books money. The combined card above keeps the scenario's
@@ -370,14 +371,14 @@
                 # PIM+CA keeps primary Compliance Gap and lands on the P1-buy tile.
                 if ($r.Category -eq 'Unlicensed CA Scope') { $r.Priority = 109 }
                 if ($r.Tag -eq 'RISK_CA_COMPLIANCE') {
-                    $riskNamesU = @($ctx.RiskPolicies -split ';\s*' | Where-Object { $_.Trim() })
+                    $riskNamesU = @($scopeView.Risk.Labels -split ';\s*' | Where-Object { $_.Trim() })
                     $riskWordU  = if ($riskNamesU.Count -eq 1) { 'policy' } else { 'policies' }
                     $riskSentU  = Format-PolicyNameBulletSentences -Names $riskNamesU -PolicyKind 'risk-based CA'
                     $r.Text = "Account is unlicensed but is targeted by $($riskNamesU.Count) risk-based Conditional Access $riskWordU. ${riskSentU}$(if ($protectSignIn) { "Consider Entra ID P2 coverage while keeping existing sign-in protection in place." } else { 'Purchasing Entra ID P2 for a license-less account is rarely realistic -- review whether excluding it from the risk-based CA policy or licensing the account is the appropriate action.' })"
                     continue
                 }
                 if ($caMdoTags -notcontains $r.Tag) { continue }
-                $caCount  = if ($ctx.CaPolicies)        { @($ctx.CaPolicies        -split ';\s*' | Where-Object { $_.Trim() }).Count } else { 0 }
+                $caCount  = $scopeView.General.Count
                 $mdoCount = if ($ctx.MdoCoverageNonBuiltIn -and $ctx.MdoPolicyCoverage) {
                     @($ctx.MdoPolicyCoverage -split ';\s*' | Where-Object { $_ -and $_ -ne 'BuiltInProtection' }).Count
                 } else { 0 }
@@ -496,7 +497,8 @@
         # the wrong remediation there -- the same mismatch that forced B1's rewrite above to
         # be narrowed to the CA/MDO tags. It also starts with a capital after the preceding
         # period so both dashboards split it onto its own bullet.
-        if ($ctx.IsLicensed -and (Test-AnyFullRemovalClaimed $priorResults)) {
+        $fullRemoval110 = $ctx.IsLicensed -and (Test-AnyFullRemovalClaimed $priorResults)
+        if ($fullRemoval110) {
             foreach ($r in $results) {
                 if ($tenant -and $tenant['IncludeAssessmentText'] -and $r.ComplianceCost -gt 0) { $r.Metadata.Presentation = @{ ExcludedCost=$r.ComplianceCost } }
                 $r.ComplianceCost = 0
@@ -508,6 +510,51 @@
             }
         }
 
+        # The financial and suppression legs above still use the original policy fields.
+        # An allowance for uncertain coverage must never read as a confirmed entitlement gap.
+        foreach ($finding in $results) {
+            if ($finding.Tag -notin 'CA_COMPLIANCE','CA_MDO_COMBINED','RISK_CA_COMPLIANCE') { continue }
+            $riskLeg = $finding.Tag -eq 'RISK_CA_COMPLIANCE'
+            $dimension = if ($riskLeg) { $scopeView.ScopedRisk } else { $scopeView.General }
+            $gap = $dimension.Note
+            $verifiedExclusion = $dimension.RetainedExclusion -and $dimension.State -eq 'NotCovered'
+            if ($verifiedExclusion) {
+                $gap = 'The account is excluded from a policy whose group list was incomplete.'
+            }
+            if (-not $gap) { continue }
+            $finding.Confidence = 'Review'
+            $need = if ($riskLeg) { 'Risk-based Conditional Access may require Entra ID P2.' }
+                    elseif ($_hasCaRoomsOnly) { 'The Teams Rooms entitlement may not cover personal sign-ins.' }
+                    else { 'Conditional Access may require Entra ID P1.' }
+            if ($finding.Tag -eq 'CA_MDO_COMBINED') {
+                $need += ' The audit also found mail protection without Defender for Office 365 Plan 1 coverage.'
+            }
+            $finding.Text = "$need $gap"
+            # Preserve the independent licensing and removal disclosures without
+            # repeating an earlier sentence that assumes a confirmed CA match.
+            if (-not $ctx.IsLicensed) {
+                $finding.Text += ' This account is unlicensed.'
+                if (-not $ctx.IsAccountEnabled) {
+                    $finding.Text += ' Conditional Access is not enforced while sign-in is blocked.'
+                    if ($finding.Tag -eq 'CA_MDO_COMBINED') { $finding.Text += ' Defender still filters incoming mail.' }
+                }
+                if (-not $protectSignIn) {
+                    if ($ctx.IsAccountEnabled) {
+                        $finding.Text += ' If the policy applies, consider whether licensing the account or excluding it from policy scope is appropriate.'
+                    } else { $finding.Text += ' Consider whether the account still belongs in policy scope.' }
+                }
+            }
+            if ($finding.Tag -eq 'CA_MDO_COMBINED') {
+                if ($mailboxUnentitled110) {
+                    $finding.Text += ' The Exchange Online mailbox is unlicensed. Consider whether it still needs a mailbox license before adding mail protection.'
+                }
+                $finding.Text += $ctx.MdoUpnNote
+            }
+            if ($protectSignIn) { $finding.Text += ' Existing sign-in protection should remain in place during the licensing review.' }
+            if ($verifiedExclusion -and $finding.ComplianceCost -gt 0) { $finding.Text += ' The assessment retains a provisional compliance cost.' }
+            elseif ($finding.ComplianceCost -gt 0) { $finding.Text += ' The estimated cost is provisional.' }
+            elseif ($fullRemoval110) { $finding.Text += ' The savings estimate already includes license removal, so no compliance cost is included here.' }
+        }
         return $results.ToArray()
     }
 }

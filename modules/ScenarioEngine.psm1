@@ -236,6 +236,25 @@ function Invoke-Scenarios {
         }
     }
 
+    # All claims and amounts have been decided. Qualify only routes that
+    # depend on the unresolved dimension. Keep the existing role-only gates.
+    if ($allResults.Count -and $Context.CaScopeEvidence) {
+        foreach ($card in $allResults) {
+            # Producers know which right the selected route loses. Do not
+            # qualify unrelated findings from the same scenario.
+            $note = $card.Metadata.CaScopeNote
+            if ($card.Tag -eq 'FRONTLINE_BLOCKED') { continue }
+            if (-not $note) { continue }
+            $card.Confidence = 'Review'
+            $card.Metadata.CaScopeNote = $note
+            if (-not $card.Text.Contains($note)) {
+                $lead = $card.Text.TrimEnd()
+                if ($lead -notmatch '[.!?]$') { $lead += '.' }
+                $card.Text = "$lead $note"
+            }
+        }
+    }
+
     # Summary log for this user
     if ($allResults.Count -gt 0) {
         $tags = ($allResults | ForEach-Object { $_.Tag }) -join ', '

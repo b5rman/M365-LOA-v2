@@ -29,6 +29,47 @@ Describe 'Evidence from real scenario evaluations' {
             New-LoaAssessmentPresentation -Context $ctx -Row $row -Recommendations @($rec) -ReportPeriod D90
         }
     }
+    It 'C3 retains the <_> charge without claiming a confirmed exclusion or policy match' -ForEach 'General','Risk','Combined','Unlicensed' {
+        Import-Module "$PSScriptRoot/../modules/EntraCollection.psm1" -DisableNameChecking
+        $users=[Collections.Generic.HashSet[string]]::new()
+        [void]$users.Add('fixture')
+        $policy=@{Name='Unverified label';IncludedUpns=$users;ExcludedUpns=[Collections.Generic.HashSet[string]]::new();ExcludeGroups=@('group')}
+        $data=@{AdminRolesLoaded=$true;AdminRolesComplete=$true;CaDataLoaded=$true;GroupReadEvidence=@{group=@{Complete=$false}}}
+        $key=if ($_ -eq 'Risk') {'RiskPoliciesScoped'} else {'CaPoliciesScoped'}
+        $data[$key]=@($policy)
+        $mapped=Get-LoaCaScopeEvidence $data $users $policy.ExcludedUpns
+        $ctx=[UserContext]@{UPN='fixture';IsLicensed=($_ -ne 'Unlicensed');IsAccountEnabled=$true;MailboxType='UserMailbox'
+            CaScopeEvidence=$mapped.Evidence.fixture;CaPolicies=$mapped.General.fixture;RiskPolicies=$mapped.Risk.fixture
+            MatchedScopedCaPolicy=[bool]$mapped.ScopedGeneral.fixture;MatchedScopedRiskPolicy=[bool]$mapped.ScopedRisk.fixture}
+        if ($ctx.IsLicensed) { $ctx.SkuList=@('EXCHANGESTANDARD') }
+        if ($_ -eq 'Combined') { $ctx.MdoPolicyCoverage='SafeLinks';$ctx.MdoCoverageNonBuiltIn=$true }
+        $ctx.EffectiveSkuSet=[Collections.Generic.HashSet[string]]::new()
+        $def=& "$PSScriptRoot/../scenarios/110-ComplianceGaps.ps1"
+        $rec=@(& $def.Evaluate $ctx @{} @{SkuData=$catalog;IncludeAssessmentText=$true;UserDisabledPlansMap=@{}})[0]
+        $cost=@{General=76.92d;Risk=109.68d;Combined=97.68d;Unlicensed=0d}[$_]
+        $rec.ComplianceCost | Should -Be $cost
+        $rec.Confidence | Should -Be Review
+        $row=[pscustomobject]@{Assessment=$rec.Text;'All Tags'=$rec.Tag;'Estimated Annual Savings (EUR)'=0;'Estimated Compliance Cost (EUR)'=$cost}
+        $copy=New-LoaAssessmentPresentation -Context $ctx -Row $row -Recommendations @($rec)
+        foreach ($text in $rec.Text,$copy.Summary,$copy.Details) {
+            $text | Should -Match 'could not confirm.*exclu'
+            $text | Should -Not -Match 'targeted by|Unverified label|audit found|0 Conditional Access'
+            if ($_ -eq 'Combined') { $text | Should -Match 'Defender' }
+        }
+    }
+
+    It 'C3 gives one scope caveat in a combined summary and keeps it with each detail' {
+        $note='The audit could not confirm whether this account is excluded through its role.'
+        $ctx=[UserContext]@{CaScopeEvidence=@{Source='Mapped';General=@{Note=$note}}}
+        $findings=@(foreach ($tag in 'CA_COMPLIANCE','NEVER_ACTIVATED') {
+            @{Tag=$tag;ScopeNote=$note;Summary="$tag. $note";Detail="$tag. $note";Variant=@{};Supported=$true;Warnings=@();Rank=0}
+        })
+        $copy=Get-LoaAccountText -Findings $findings -Row ([pscustomobject]@{}) -Context $ctx
+        ([regex]::Matches($copy.Summary,[regex]::Escape($note))).Count | Should -Be 1
+        $copy.Details.Count | Should -Be 2
+        foreach ($detail in $copy.Details) { $detail | Should -Match ([regex]::Escape($note)) }
+    }
+
     It 'Defender-only advice keeps mail protection for <Role> on <State>' -ForEach @(
         foreach ($role in 'High','OpenHigh','LowWithOpenHigh','Ordinary') {
             foreach ($state in 'Licensed','Unlicensed','Blocked','Booked','Unentitled') {

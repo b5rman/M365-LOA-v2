@@ -31,7 +31,7 @@ BeforeAll {
     $script:arGaTemplate = '62e90394-69f5-4237-9190-012177145e10'
     $script:arExoTemplate = '29232cdf-9323-42fd-ade2-1d097af3e4de'
     $script:arHelpdeskTemplate = '729827e3-9c14-49f7-bb1b-9608f156bbb8'
-    $script:arGroupUri = 'v1.0/groups/group-1/transitiveMembers/microsoft.graph.user?$select=userPrincipalName&$top=999'
+    $script:arGroupUri = 'v1.0/groups/group-1/transitiveMembers/microsoft.graph.user?$select=userPrincipalName&$top=999&$count=true'
     $script:arGaUri = 'v1.0/directoryRoles/role-ga/members'
     $script:arExoUri = 'v1.0/directoryRoles/role-exo/members'
     $script:arHelpdeskUri = 'v1.0/directoryRoles/role-helpdesk/members'
@@ -68,7 +68,12 @@ BeforeAll {
     # One run of the real collector. -Pages maps a list address to its answer: a list of items (one complete page), a hashtable (a raw page,
     # which may carry a next link) or a scriptblock (called; it may throw). An address the table does not name answers with an empty list.
     function script:Invoke-ArCollector {
-        param([object[]]$Roles = @($script:arGaRole), [hashtable]$Pages = @{}, [object[]]$Policies = $script:arPolicies, [switch]$RoleListFails)
+        param([object[]]$Roles = @($script:arGaRole), [hashtable]$Pages = @{}, [object[]]$Policies = $script:arPolicies, [switch]$RoleListFails, [switch]$Hidden)
+        if (-not $Hidden) { Reset-LoaGroupMembershipState -Access Granted }
+        else {
+            Reset-LoaGroupMembershipState -Access Missing
+            Set-LoaGroupVisibility @{Id='group-1';Visibility='HiddenMembership'}
+        }
         $table = @{ $script:arGaUri = $script:arGaMembers; $script:arGroupUri = $script:arGroupMembers }
         foreach ($address in $Pages.Keys) { $table[$address] = $Pages[$address] }
         $global:LoaF07 = @{ Roles = $Roles; RoleListFails = [bool]$RoleListFails; Pages = $table; Policies = $Policies; Calls = [System.Collections.Generic.List[string]]::new() }
@@ -170,6 +175,8 @@ AfterAll {
 
 Describe 'Finding 07 collector: a role held through a group' {
     BeforeEach {
+        Mock Get-MgContext -ModuleName Helpers { @{Environment='Global'} }
+        Mock Get-MgEnvironment -ModuleName Helpers { @{Name='Global';GraphEndpoint='https://graph.microsoft.com'} }
         Mock Get-MgDirectoryRole -ModuleName EntraCollection {
             if ($global:LoaF07.RoleListFails) { throw 'the role list could not be read' }
             return $global:LoaF07.Roles
@@ -181,6 +188,7 @@ Describe 'Finding 07 collector: a role held through a group' {
         }
         # Every list read through Read-GraphListComplete: the role member lists and the group.
         Mock Invoke-GraphWithRetry -ModuleName Helpers {
+            if ($Uri -like '*conditionalAccess/policies*') { return @{value=$global:LoaF07.Policies} }
             $global:LoaF07.Calls.Add([string]$Uri)
             if (-not $global:LoaF07.Pages.ContainsKey([string]$Uri)) { return @{ value = @() } }
             $answer = $global:LoaF07.Pages[[string]$Uri]
@@ -217,6 +225,30 @@ Describe 'Finding 07 collector: a role held through a group' {
         $excluding.ExcludeRolesIncomplete | Should -BeExactly $false
         @($data.RiskPoliciesScoped | ForEach-Object { $_.Name }) | Should -Be @('Admins risk')
     }
+    It 'keeps both role gaps open while only the access-only gap retains an exclusion credit' {
+        Reset-LoaGroupMembershipState -Access Missing
+        Set-LoaGroupVisibility @{Id='group-1';Visibility='HiddenMembership'}
+        try {
+            $empty=(Invoke-ArCollector -Hidden -Pages @{ $script:arGroupUri=@{value=@()} }).Data
+            $empty.AdminRolesLoaded | Should -BeTrue
+            $empty.AdminRolesComplete | Should -BeFalse
+            (Get-ArPolicy $empty 'Everyone but admins').ExcludeRolesIncomplete | Should -BeTrue
+            $empty.GroupReadEvidence['group-1'].Cause | Should -Be MembershipAccess
+            $accounts=[Collections.Generic.HashSet[string]]::new([string[]]@('unresolved'))
+            $guests=[Collections.Generic.HashSet[string]]::new()
+            $mapped=Get-LoaCaScopeEvidence $empty $accounts $guests
+            $mapped.General.unresolved | Should -Match 'Everyone but admins'
+            $mapped.Evidence.unresolved.General.Labels | Should -Not -Match 'Everyone but admins'
+            (Test-LoaMembershipUnavailable 'group-1') | Should -BeTrue
+            $failed=(Invoke-ArCollector -Hidden -Pages @{ $script:arGroupUri={ throw 'refused' } }).Data
+            $failed.AdminRolesLoaded | Should -BeTrue
+            $failed.AdminRolesComplete | Should -BeFalse
+            (Get-ArPolicy $failed 'Everyone but admins').ExcludeRolesIncomplete | Should -BeTrue
+            $unread=Get-LoaCaScopeEvidence $failed $accounts $guests
+            $unread.General.unresolved | Should -BeExactly 'Everyone'
+            $unread.UnknownGeneral.unresolved | Should -BeTrue
+        } finally { Reset-LoaGroupMembershipState -Access Granted }
+    }
     It 'a group that is refused leaves the role incomplete and keeps the direct holder listed after it' {
         $run = Invoke-ArCollector -Pages @{ $script:arGroupUri = { throw 'refused' } }
         $data = $run.Data
@@ -232,7 +264,7 @@ Describe 'Finding 07 collector: a role held through a group' {
         $warning[0] | Should -Match 'were withheld'
     }
     It 'a member that cannot be read at all leaves the role incomplete and keeps the direct holder listed after it' {
-        Mock Get-IntuneAppGroupMember -ModuleName EntraCollection { throw 'unexpected' }
+        Mock Get-LoaGroupReadEvidence -ModuleName EntraCollection { throw 'unexpected' }
         $data = (Invoke-ArCollector).Data
         @($data.AdminRoles.Keys | Sort-Object) | Should -Be @('both@contoso.com', 'direct@contoso.com')
         $data.AdminRolesLoaded | Should -BeExactly $true
@@ -300,7 +332,7 @@ Describe 'Finding 07 collector: a role held through a group' {
         $run = Invoke-ArCollector -Pages @{ $script:arGaUri = @(@{ '@odata.type' = '#microsoft.graph.servicePrincipal'; id = 'sp-1' }) }
         $run.Data.AdminRoles.Count | Should -Be 0
         $run.Data.AdminRolesComplete | Should -BeExactly $true
-        $run.Calls | Should -Not -Contain 'v1.0/groups/sp-1/transitiveMembers/microsoft.graph.user?$select=userPrincipalName&$top=999'
+        $run.Calls | Should -Not -Contain 'v1.0/groups/sp-1/transitiveMembers/microsoft.graph.user?$select=userPrincipalName&$top=999&$count=true'
     }
     It 'a holder without a principal name, and a group without an id, leave the role incomplete' {
         foreach ($member in @{ '@odata.type' = '#microsoft.graph.user'; id = 'x' }, @{ '@odata.type' = '#microsoft.graph.group' }, 'not a dictionary') {

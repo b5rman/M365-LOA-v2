@@ -82,8 +82,15 @@
 
         # 2. Policy-scope phrase + advisory path-guidance (only when there's a scope to talk about)
         # Distinct names per source; general policies need Entra ID P1, risk-based ones Entra ID P2 (which includes P1).
-        $caCount   = @("$($ctx.CaPolicies)" -split ';' | ForEach-Object { $_.Trim() } | Where-Object { $_ } | Sort-Object -Unique).Count
-        $riskCount = @("$($ctx.RiskPolicies)" -split ';' | ForEach-Object { $_.Trim() } | Where-Object { $_ } | Sort-Object -Unique).Count
+        $deviceScope = Get-LoaCaEvidenceView $ctx
+        $caCount = $deviceScope.General.Count
+        $riskCount = $deviceScope.Risk.Count
+        if ($deviceScope.Source -eq 'Legacy') {
+            # Older contexts only have delimited names. Mapped counts use policy
+            # identity, so a semicolon in a real policy name is not a separator.
+            $caCount = @($deviceScope.General.Labels -split ';' | ForEach-Object { $_.Trim() } | Where-Object { $_ } | Sort-Object -Unique).Count
+            $riskCount = @($deviceScope.Risk.Labels -split ';' | ForEach-Object { $_.Trim() } | Where-Object { $_ } | Sort-Object -Unique).Count
+        }
         # MDO's mailbox-delivery protections (Safe Attachments/Anti-phish) act on mail
         # delivered to a mailbox; Safe Links for Office apps requires a licensed,
         # signed-in Office/Teams client -- neither surface exists on a device-only kiosk
