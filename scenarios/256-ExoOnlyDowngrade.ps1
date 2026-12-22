@@ -759,14 +759,17 @@
         # scriptblock (which only fires on an UNVERIFIED run) never gets the chance to zero
         # anything. Only the DISCLOSURE is basis-aware: the reader must be told which fact the
         # missing price applies to, and a measured reading must not be narrated as unverified.
+        $caPrice256 = 0d
         $mdoUnpricedNoSaving = $false
         $mdoUnpricedMeasured = $false
         if ($bundlesEntraP1 -or $bundlesEntraP2 -or $bundlesMdo) {
             $depParts = [System.Collections.Generic.List[string]]::new()
             if (($bundlesEntraP1 -or $bundlesEntraP2) -and $ctx.CaPolicies -and $ctx.CaPolicies -ne '' -and -not $survivesEntra256) {
                 $p1Sku = $entraToken256
-                $compAddon += Get-SkuMonthlyPrice $p1Sku
-                [void]$depParts.Add("Conditional Access")
+                $caPrice256 = Get-SkuMonthlyPrice $p1Sku
+                $compAddon += $caPrice256
+                # This list names only costs actually deducted, including mixed Defender cases.
+                if ($caPrice256 -gt 0) { [void]$depParts.Add("Conditional Access") }
             }
             if ($bundlesMdo -and ($ctx.MdoCoverageNonBuiltIn -or -not $exoVerified) -and -not $survivesMdo256) {
                 $mdoPrice256 = Get-SkuMonthlyPrice 'ATP_ENTERPRISE'
@@ -1121,6 +1124,10 @@
 
         $rec = [Recommendation]::new()
         $rec.Tag = 'EXO_ONLY_DOWNGRADE'
+        if ($ctx.CaScopeEvidence -and ($bundlesEntraP1 -or $bundlesEntraP2) -and -not $survivesEntra256) {
+            $rec.Metadata.CaScopeNote = (Get-LoaCaEvidenceView $ctx).General.Note
+            $rec.Metadata.CaReplacement = $caPrice256 -gt 0
+        }
         # Same producer contract as the Cloud PC card above -- both exits must stamp, or a
         # consumer's SKU-precise defer silently reads "no claim" on whichever path fired.
         $rec.Metadata.FlaggedSkus = [string[]]@($userSuite)

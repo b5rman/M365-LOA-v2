@@ -210,14 +210,21 @@ function Get-LoaRightSizingNote($TargetLicense,[hashtable]$Actions) {
     # does not change the engine's Committed or Additional amounts.
     $recovery=0
     $onboarding=0
+    $intuneGap=$false
     foreach ($u in $TargetLicense.Users) {
         if ($u.Population -ne 'Assessed' -or !$u.UPN -or
             ($u.CurrentBaseSku -ceq $u.TargetBaseSku -and $u.CurrentTier -ceq $u.TargetTier -and $u.CurrentTeams -ceq $u.TargetTeams)) { continue }
+        if ($u.Evidence -like '*Intune app protection could not be confirmed because policy assignments or group membership were incomplete.') {
+            $intuneGap=$true
+        }
         $tags=$Actions[$u.UPN] -split '\s*;\s*'
         if ($tags -contains 'ONBOARDING_WATCH') { $onboarding++ }
         if ($tags -match '^(NEVER_SIGNED_IN|DORMANT|DORMANT_ADMIN|DISABLED_ACCOUNT)$') { $recovery++ }
     }
     $lines=@(
+        if ($intuneGap) {
+            'Intune app protection could not be confirmed for some accounts. The additional opportunities for those accounts need review.'
+        }
         if ($onboarding) {
             $subject=if ($onboarding -eq 1) {'1 account is'} else {"$onboarding accounts are"}
             "$subject still in the onboarding period. Future workload needs will determine whether a smaller license fits."

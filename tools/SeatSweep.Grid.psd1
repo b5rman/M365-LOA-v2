@@ -10,6 +10,8 @@
 # EffectiveSkuSet expanded through SuiteIncludes (the Set-CtxEffectiveFromRows idiom),
 # Capabilities from Merge-UserCapabilities, the ActiveUser row.
 # The underscore keys are worker operations rather than properties:
+#   _ScopeMarkers   = @(tokens)       appended after all shared traits, in both trees
+#   _Scope          = @{ dimension = cause } evidence overlay only where the class declares it
 #   _DropTokens     = @(plan tokens)  removed from EffectiveSkuSet AFTER expansion (a disabled plan)
 #   _MacActivation  = $true           the tenant's Activations lookup carries a Mac/iOS row for the seat
 #   _DisabledPlans  = @{ licence = @(Microsoft plan names) }  switched off on that held licence;
@@ -36,8 +38,8 @@
 #
 # The grid started as the PR #255 review sweep (laneE-adv7, 16,168 seats), ported verbatim except
 # for two shape names (gNoMbxOd5g / gNoMbxCaOd5g, which the prototype called *BigOd* while
-# setting 5 GB), and has been extended since. CURRENT TOTAL: 665,808 seats
-# (582 shapes x 286 stacks x 2 families x 2 PstnData states) -- audit finding 07, partial admin-role coverage (three traits with the role-evidence stamps and four shapes: a confirmed admin whose role-based policy scope is open, an account of unresolved membership, active and dormant, and one beside an open low-privilege role; no stack; 652,080 seats before it) -- the service-name arm of 030 (one trait with a service account's sign-in name and six shapes on the
+# setting 5 GB), and has been extended since. CURRENT TOTAL: 666,204 seats
+# (582 shapes x 286 stacks x 2 families x 2 PstnData states) + 396 policy controls -- audit finding 07, partial admin-role coverage (three traits with the role-evidence stamps and four shapes: a confirmed admin whose role-based policy scope is open, an account of unresolved membership, active and dormant, and one beside an open low-privilege role; no stack; 652,080 seats before it) -- the service-name arm of 030 (one trait with a service account's sign-in name and six shapes on the
 # never signed in seat: measured zeros, a blank send cell, one message sent and one read, each beside seven received, a Teams web client and a mailbox that receives 150 messages; no stack; 645,216 seats before it)
 # -- audit finding 45 (two stacks, no shape and no trait: a Teams trial beside Microsoft 365 E3 with
 # and without Teams; 640,704 seats before it) -- audit finding 17, Azure Virtual Desktop rights before F3 to F1 (four stacks: Microsoft 365 F3 and its no-Teams
@@ -450,7 +452,134 @@
     }
 
     # -- traits: the prototype's scriptblocks as property bags --
+    # Supplemental controls use one explicit stack per profile and measured PSTN.
+    # Shared fields and markers apply to both trees. Only the evidence view is new.
+    ScopeCount = 396
+    ScopeProfiles = @{
+        '025' = @{ Stack='SPE_E3'; Traits='sharedMbx bigMbx'; Sets=@('Routes','Roles') }
+        '050' = @{ Stack='SPE_E3'; Traits='scopeQuiet'; Sets=@('Routes','Roles') }
+        '080' = @{ Stack='SPE_E3'; Traits='otherActivity scopeWeb'; Sets=@('Routes','Roles') }
+        '110' = @{ Stack='EXCHANGESTANDARD'; Traits='active'; Sets=@('Routes','Roles', 'Holders') }
+        '125' = @{ Stack='SPE_E3'; Traits='active guest'; Sets=@('Routes','Roles', 'Holders') }
+        '200' = @{ Stack='AAD_PREMIUM_P2'; Traits='active'; Sets=@('Routes','Roles', 'Dependencies') }
+        '255' = @{ Stack='SPE_E3'; Traits='otherActivity scopeWide'; Sets=@('Routes','Roles') }
+        '256' = @{ Stack='Microsoft_365_E3_(no_Teams)'; Traits='emailOnly bigMbx'; Sets=@('Routes','Roles') }
+        '260' = @{ Stack='SPB'; Traits='otherActivity scopeDesktop'; Sets=@('Routes','Roles') }
+        Boundary = @{ Stack='O365_BUSINESS_PREMIUM+M365EDU_A3_FACULTY'; Traits='sharedMbx bigMbx'; Sets=@('Shared') }
+        Unpriced = @{ Stack='AAD_PREMIUM_P2+M365EDU_A3_FACULTY'; Traits='sharedMbx bigMbx'; Sets=@('Shared') }
+        Offset = @{ Stack='SPE_E3'; Traits='sharedMbx bigMbx guest'; Sets=@('Shared') }
+        StepUp = @{ Stack='SPE_E3+AAD_PREMIUM_P2+ENTRA_ID_GOVERNANCE'; Traits='otherActivity scopeDesktop'; Sets=@('Claims') }
+        Basic = @{ Stack='EXCHANGESTANDARD+O365_BUSINESS'; Traits='otherActivity scopeBundle'; Sets=@('Claims'); Family='Business' }
+        Standard = @{ Stack='EXCHANGESTANDARD+OFFICESUBSCRIPTION'; Traits='otherActivity scopeBundle'; Sets=@('Claims'); Family='Business' }
+    }
+    ScopeSets = @{
+        Routes = @('Clear','Confirmed','ConfirmedScoped','In','Out','ScopedIn','ScopedOut','RiskIn','RiskOut',
+            'ScopedRiskIn','ScopedRiskOut','ConfirmedRisk','ConfirmedScopedRisk','Unavailable',
+            'MixedIn','MixedScoped','MixedRisk','MixedScopedRisk','MixedConfirmed','MixedUnavailable','MixedOut','MixedRiskOut')
+        Dependencies = @('Pim','Governance')
+        Shared = @('Clear','ScopedIn','ScopedOut')
+        Claims = @('Clear','High','Low','ShortOut','LowShortOut','ShortRiskOut','LowShortRiskOut','Pim','Governance')
+        Roles = @('RoleOut','RoleIn','RoleRiskOut','RoleRiskIn','ShortOut','ShortIn','ShortRiskOut','ShortRiskIn',
+            'LowShortOut','LowShortIn','LowShortRiskOut','LowShortRiskIn','LowRoleOut','LowRoleIn','LowRoleRiskOut','LowRoleRiskIn'
+        )
+        Holders = @('HolderIn','HolderOut','HolderRiskIn','HolderRiskOut','LowHolderIn','LowHolderOut','LowHolderRiskIn','LowHolderRiskOut')
+    }
+    ScopeModes = @{
+        Clear='scopeClear'
+        Confirmed='caTenantWide scopeConfirmed'
+        ConfirmedScoped='ca scopeConfirmed'
+        ConfirmedRisk='riskCredit scopeConfirmed'
+        ConfirmedScopedRisk='riskCredit riskScoped scopeConfirmed'
+        In='gapGeneral unknownGeneral'
+        Out='caTenantWide gapGeneral excludeGeneral'
+        ScopedIn='gapGeneral gapScoped unknownScopedGeneral'
+        ScopedOut='ca gapGeneral gapScoped excludeScopedGeneral'
+        RiskIn='gapRisk unknownRisk'
+        RiskOut='riskCredit gapRisk excludeRisk'
+        ScopedRiskIn='gapRisk gapScopedRisk unknownScopedRisk'
+        ScopedRiskOut='riskCredit riskScoped gapRisk gapScopedRisk excludeScopedRisk'
+        Unavailable='listFailure scopeUnavailable'
+        MixedOut='roleAllOpen ca gapGeneral gapScoped gapRisk mixedOutGeneral'
+        MixedRiskOut='roleLowOpen riskCredit riskScoped gapGeneral gapRisk gapScopedRisk mixedOutRisk'
+        MixedIn='roleAllOpen gapGeneral gapRisk mixedGeneral'
+        MixedScoped='roleLowOpen gapGeneral gapScoped gapRisk mixedScopedGeneral'
+        MixedRisk='roleAllOpen gapGeneral gapRisk mixedRisk'
+        MixedScopedRisk='roleLowOpen gapGeneral gapRisk gapScopedRisk mixedScopedRisk'
+        MixedConfirmed='roleAllOpen gapGeneral riskCredit gapScopedRisk mixedConfirmed'
+        MixedUnavailable='roleLowOpen listFailure scopeUnavailable'
+        High='highGap scopeClear'
+        Low='lowGap scopeClear'
+        Pim='pimGap scopeClear'
+        Governance='govUnknownDiscovery scopeClear'
+        RoleIn='highGap generalRoleGap roleGeneralInclusion'
+        RoleOut='highGap generalRoleGap roleGeneralExclusion'
+        RoleRiskIn='highGap riskRoleGap roleRiskInclusion'
+        RoleRiskOut='highGap riskRoleGap roleRiskExclusion'
+        ShortIn='highGap generalRoleGap roleGeneralInclusion'
+        ShortOut='highGap generalRoleGap ca roleGeneralExclusion'
+        ShortRiskIn='highGap riskRoleGap roleRiskInclusion'
+        ShortRiskOut='highGap riskRoleGap riskCredit riskScoped roleRiskExclusion'
+        HolderIn='admin scopePrivileged ca scopeConfirmed'
+        HolderOut='admin scopePrivileged scopeClear'
+        HolderRiskIn='admin scopePrivileged riskCredit riskScoped scopeConfirmed'
+        HolderRiskOut='admin scopePrivileged scopeClear'
+        LowRoleIn='lowGap generalRoleGap roleGeneralInclusion'
+        LowRoleOut='lowGap generalRoleGap roleGeneralExclusion'
+        LowRoleRiskIn='lowGap riskRoleGap roleRiskInclusion'
+        LowRoleRiskOut='lowGap riskRoleGap roleRiskExclusion'
+        LowShortIn='lowGap generalRoleGap roleGeneralInclusion'
+        LowShortOut='lowGap generalRoleGap ca roleGeneralExclusion'
+        LowShortRiskIn='lowGap riskRoleGap roleRiskInclusion'
+        LowShortRiskOut='lowGap riskRoleGap riskCredit riskScoped roleRiskExclusion'
+        LowHolderIn='admin scopeLow ca scopeConfirmed'
+        LowHolderOut='admin scopeLow scopeClear'
+        LowHolderRiskIn='admin scopeLow riskCredit riskScoped scopeConfirmed'
+        LowHolderRiskOut='admin scopeLow scopeClear'
+    }
+
     Traits = @{
+        scopeDefaults = @{ _Tenant=@{ AdminRolesLoaded=$true; AdminRolesComplete=$true; PimDataLoaded=$true; ExoDataPopulated=$true } }
+        scopeQuiet = @{ DaysSinceSignIn=8; MailboxSizeMB=10; Email=@{ 'Send Count'=0; 'Receive Count'=0; 'Read Count'=0; 'Meeting Created Count'=0; 'Meeting Interacted Count'=0 } }
+        scopeWeb = @{ TeamsUsesWeb=$true; MailboxSizeMB=100; ODStorageMB=0; ArchiveSizeMB=0 }
+        scopeBundle = @{ EmailSend=40; EmailReceive=300; EmailRead=200; EmailTotal=540; MailboxSizeMB=1500; _Tenant=@{ BusinessFamilyConsumed=10 } }
+        scopeWide = @{ MailboxSizeMB=46000 }
+        scopeDesktop = @{ TeamsUsesDesktop=$true; MailboxSizeMB=10 }
+        scopePrivileged = @{ AdminPrivilegeLevel='High' }
+        scopeLow = @{ IsLowPrivAdmin=$true; AdminPrivilegeLevel='Low'; AdminRoles='Reader'; AdminRolesDisplay='Reader' }
+        riskCredit = @{ RiskPolicies='Risk control' }
+        riskScoped = @{ MatchedScopedRiskPolicy=$true }
+        listFailure = @{ _Tenant=@{ CaDataLoaded=$false }; _ScopeMarkers=@('EntraCA') }
+        pimGap = @{ _Tenant=@{ PimDataLoaded=$false } }
+        gapGeneral = @{ _ScopeMarkers=@('EntraCAGeneral') }
+        gapScoped = @{ _ScopeMarkers=@('EntraCAScopedGeneral') }
+        gapRisk = @{ _ScopeMarkers=@('EntraCARisk') }
+        gapScopedRisk = @{ _ScopeMarkers=@('EntraCAScopedRisk') }
+        highGap = @{ _ScopeMarkers=@('AdminRoles','AdminRolesHighPriv') }
+        lowGap = @{ _ScopeMarkers=@('AdminRoles') }
+        generalRoleGap = @{ _ScopeMarkers=@('EntraCARoles','EntraCAGeneral','EntraCAScopedGeneral') }
+        riskRoleGap = @{ _ScopeMarkers=@('EntraRiskCARoles','EntraCARisk','EntraCAScopedRisk') }
+        scopeClear = @{ _Scope=@{} }
+        scopeConfirmed = @{ _Scope=@{} }
+        scopeUnavailable = @{ _Scope=@{ General='PolicyList'; Risk='PolicyList'; ScopedGeneral='PolicyList'; ScopedRisk='PolicyList' } }
+        unknownGeneral = @{ _Scope=@{ General='DirectInclusion' } }
+        unknownScopedGeneral = @{ _Scope=@{ General='DirectInclusion'; ScopedGeneral='DirectInclusion' } }
+        unknownRisk = @{ _Scope=@{ Risk='DirectInclusion' } }
+        unknownScopedRisk = @{ _Scope=@{ Risk='DirectInclusion'; ScopedRisk='DirectInclusion' } }
+        excludeGeneral = @{ _Scope=@{ General='DirectExclusion' } }
+        excludeScopedGeneral = @{ _Scope=@{ General='DirectExclusion'; ScopedGeneral='DirectExclusion' } }
+        excludeRisk = @{ _Scope=@{ Risk='DirectExclusion' } }
+        excludeScopedRisk = @{ _Scope=@{ Risk='DirectExclusion'; ScopedRisk='DirectExclusion' } }
+        roleGeneralExclusion = @{ _Scope=@{ General='RoleExclusion'; ScopedGeneral='RoleExclusion' } }
+        roleGeneralInclusion = @{ _Scope=@{ General='RoleInclusion'; ScopedGeneral='RoleInclusion' } }
+        roleRiskExclusion = @{ _Scope=@{ Risk='RoleExclusion'; ScopedRisk='RoleExclusion' } }
+        roleRiskInclusion = @{ _Scope=@{ Risk='RoleInclusion'; ScopedRisk='RoleInclusion' } }
+        mixedOutGeneral = @{ _Scope=@{ General=@('DirectExclusion','RoleInclusion'); ScopedGeneral='DirectExclusion'; Risk='RoleInclusion' } }
+        mixedOutRisk = @{ _Scope=@{ Risk=@('DirectExclusion','RoleInclusion'); ScopedRisk='DirectExclusion'; General='RoleInclusion' } }
+        mixedGeneral = @{ _Scope=@{ General=@('DirectInclusion','RoleInclusion'); Risk='RoleInclusion' } }
+        mixedScopedGeneral = @{ _Scope=@{ General=@('DirectInclusion','RoleInclusion'); ScopedGeneral='DirectInclusion'; Risk='RoleInclusion' } }
+        mixedRisk = @{ _Scope=@{ Risk=@('DirectInclusion','RoleInclusion'); General='RoleInclusion' } }
+        mixedScopedRisk = @{ _Scope=@{ Risk=@('DirectInclusion','RoleInclusion'); ScopedRisk='DirectInclusion'; General='RoleInclusion' } }
+        mixedConfirmed = @{ _Scope=@{ General='RoleInclusion'; ScopedRisk='RoleInclusion' } }
         legacyPop = @{ EmailApp = @{ 'POP3 App' = 'True' }; EmailClientsStr = 'POP3' }
         # Audit finding 10: the email app usage report dates IMAP use beside Outlook on the web. A kiosk mailbox has no IMAP access.
         imapDated = @{ EmailApp = @{ 'IMAP4 App' = '2026-11-20'; 'Outlook For Web' = '2026-11-20' }; EmailClientsStr = 'IMAP4; OWA' }

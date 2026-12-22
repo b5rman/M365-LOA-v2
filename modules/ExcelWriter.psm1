@@ -549,6 +549,9 @@ function Export-LicenseOptimizationXlsx {
         $groupRows = @(Import-Csv $GroupLicensingCsvPath)
         if ($groupRows.Count -gt 0) {
             foreach ($group in $groupRows) {
+                if ($group.PSObject.Properties['Member Count'] -and $group.'Member Count' -eq '-1') {
+                    $group.'Member Count' = 'Unknown'
+                }
                 if ($group.PSObject.Properties['Assigned Licenses']) {
                     $group.'Assigned Licenses' = Format-LoaLicenseList $group.'Assigned Licenses'
                 }

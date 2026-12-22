@@ -388,6 +388,9 @@ Describe 'LOA report snapshots and archived evidence' {
     It 'publishes a validated archived report set with the original account and amount' -Skip:(-not (Get-Module -ListAvailable ImportExcel)) {
         $stamp=$opts.Stamp
         $dir=New-SampleArchive "$TestDrive/archive" $stamp
+        @(foreach ($count in -1,0) {
+            [pscustomobject]@{'Group Name'="Group $count";'Member Count'=$count;'Assigned Licenses'='SPE_E3';'Also Direct'=0;'Membership Type'='Assigned';'License Count'=1}
+        }) | Export-Csv "$dir/M365_LicenseGroups_$stamp.csv"
         $dest=Join-Path $TestDrive 'regenerated'
         & "$root/Invoke-LOAReportRegeneration.ps1" -RunStamp $stamp -SourceFolder $dir -Destination $dest -Mode Reassess -OutputProfile Secure *> $null
         $out=Join-Path $dest 'Reassessed'
@@ -407,6 +410,10 @@ Describe 'LOA report snapshots and archived evidence' {
         (Read-LoaEmbeddedData (Get-Content "$original/M365_OptimizationHeatmap_$stamp.html" -Raw) USERS).UPN | Should -Be 'test@example.invalid'
         (Read-LoaEmbeddedData (Get-Content "$original/M365_RemediationPlan_$stamp.html" -Raw) REMPLAN).Totals.SavingsEUR | Should -Be 152.88
         Test-Path "$original/M365_LicenseAssessment_$stamp.xlsx" | Should -BeTrue
+        foreach ($folder in $out,$original) {
+            $groups=Import-Excel -Path "$folder/M365_LicenseAssessment_$stamp.xlsx" -WorksheetName 'Group Licensing'
+            $groups.'Member Count' | Should -Be @('Unknown',0)
+        }
     }
 
     It 'publishes the set when Windows holds a report, the finished folder and the workspace for a moment' -Skip:(-not (Get-Module -ListAvailable ImportExcel)) {

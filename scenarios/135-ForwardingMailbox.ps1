@@ -110,8 +110,8 @@
 
         # Build compliance dependency note
         $compNotes = [System.Collections.Generic.List[string]]::new()
-        if ($ctx.CaPolicies) {
-            $caCount = @($ctx.CaPolicies -split ';' | Where-Object { $_ }).Count
+        if ((Get-LoaCaEvidenceView $ctx).General.Count) {
+            $caCount = (Get-LoaCaEvidenceView $ctx).General.Count
             [void]$compNotes.Add("targeted by $caCount CA $(if ($caCount -eq 1) { 'policy' } else { 'policies' })")
         }
         if ($ctx.MdoCoverageNonBuiltIn -and $ctx.MdoPolicyCoverage) {

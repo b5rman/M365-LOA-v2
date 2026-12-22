@@ -27,7 +27,10 @@ Describe 'Privacy close-out through the orchestrator' {
         $appModules = @{
             ScenarioEngine          = @'
 function Import-Scenarios { , @() }
-function Invoke-Scenarios { , @() }
+function Invoke-Scenarios {
+    if ($env:LOA_STUB_FAIL -eq 'schedule') { return ,@(@{Tag='ENTRA_P2_DOWNGRADE'; Confidence='Review'; Savings=32.76}) }
+    , @()
+}
 function Get-PrimaryCategory { 'No Findings' }
 function Get-ScenarioErrorTotal { 0 }
 function Reset-ScenarioErrorTotal { }
@@ -62,7 +65,22 @@ function Get-TenantSkuInventory {
 function Get-ExoData { @{} }
 function Get-UnifiedAuditLogIngestionState { }
 '@
-            EntraCollection         = 'function Get-EntraData { @{} }'
+            EntraCollection         = @'
+function Get-LoaCaScopeEvidence {
+    param($EntraData,$AllUPNs,$GuestUpns)
+    $evidence=@{}
+    foreach ($account in $AllUPNs) { $evidence[$account]=@{Source='Mapped';Markers=@()} }
+    @{Evidence=$evidence;General=@{};Risk=@{};ScopedGeneral=@{};ScopedRisk=@{};UnknownGeneral=@{};UnknownRisk=@{}}
+}
+function Get-EntraData {
+    param($SkippedWarnings)
+    if ($env:LOA_STUB_FAIL -in 'schedule','emptyDirectory','analysis') {
+        $SkippedWarnings.Add('Independent collection warning')
+        return @{MembershipGaps=@{PimSchedule=$true; Pim=0; Groups=0}}
+    }
+    @{}
+}
+'@
             ComplianceCollection    = 'function Get-CompliancePosture { @{ Loaded = $false } }'
             UserContext             = @'
 using module .\Classes.psm1
@@ -90,7 +108,13 @@ function Export-CopilotTrendCsv { }
             SummaryEngine           = @'
 function Build-ExecutiveSummary { , @() }
 function Export-ExecutiveSummaryCsv { }
-function Export-OptimizationSummaryText { }
+function Export-OptimizationSummaryText {
+    param($UserRows,$OutputFolder,$SkippedWarnings)
+    if ($env:LOA_STUB_FAIL -ne 'schedule') { return }
+    $SkippedWarnings | Set-Content -LiteralPath "$env:LOA_STUB_LOG.warnings"
+    Import-Module "$PSScriptRoot/RealSummary.psm1" -Scope Local -DisableNameChecking
+    RealSummary\Export-OptimizationSummaryText -UserRows $UserRows -SummaryRows @([pscustomobject]@{Tier=2}) -OutputFolder $OutputFolder -SkippedWarnings $SkippedWarnings
+}
 function Export-DeltaReport { }
 '@
             ExcelWriter             = 'function Export-LicenseOptimizationXlsx { }'
@@ -118,6 +142,9 @@ function Invoke-LoaSecureReports {
 '@
         }
         foreach ($name in $appModules.Keys) { $appModules[$name] | Set-Content -LiteralPath (Join-Path $script:app "modules\$name.psm1") }
+        # Schedule-only cases exercise the production narrative writer inside the isolated child.
+        Copy-Item "$script:repo/modules/SummaryEngine.psm1" "$script:app/modules/RealSummary.psm1"
+        Copy-Item "$script:repo/modules/TagDisplay.psm1" "$script:app/modules/TagDisplay.psm1"
         # The Standard profile's one stand-in deliverable: the Word assessment, which fails on request.
         'param($OutputFolder, $CustomerName, $SummaryFile) if ($env:LOA_STUB_FAIL -eq ''deliverable'') { throw ''stub: Word assessment failed'' }' |
             Set-Content -LiteralPath (Join-Path $script:app 'postprocess\M365-AssessmentDoc.ps1')
@@ -244,6 +271,7 @@ exit 0
             $process.WaitForExit()
             $lines = @(Get-Content -LiteralPath $log)
             [pscustomobject]@{
+                Folder    = $run
                 ExitCode  = $process.ExitCode
                 Output    = $stdout.Result + "`n" + $stderr.Result
                 Text      = (($stdout.Result + ' ' + $stderr.Result) -replace '\s+', ' ')
@@ -266,6 +294,43 @@ exit 0
 
         $script:banner = 'M365 License Optimization Assessment complete'
         $script:unverified = 'Privacy close-out unverified'
+    }
+
+    It 'reports the schedule gap once before the original <Fail> abort' -ForEach @(
+        @{ Fail='emptyDirectory'; Reason='no users found in tenant inventory' }
+        @{ Fail='analysis'; Reason='failed per-user analysis' }
+    ) {
+        $run = Invoke-CloseOutRun -Fail $Fail
+        $run.ExitCode | Should -Be 1
+        $run.Threw | Should -Match $Reason
+        $notice = 'PIM role schedules or principal types could not be verified completely'
+        [regex]::Matches($run.Text,$notice).Count | Should -Be 1
+        $run.Text.IndexOf($notice) | Should -BeLessThan $run.Text.IndexOf('THREW: ABORT:')
+        if ($Fail -eq 'emptyDirectory') {
+            $run.Text | Should -Not -Match 'assessments requiring review:'
+        } else {
+            $run.Text | Should -Match 'assessments requiring review: 0\.'
+        }
+    }
+
+    It 'passes a schedule-only PIM gap through the <_> summary' -ForEach 'Standard','Secure' {
+        $testProfile = $_
+        $run = Invoke-CloseOutRun -Fail schedule -OutputProfile $testProfile
+        $run.ExitCode | Should -Be 0 -Because $run.Output
+        $notice = 'PIM role schedules or principal types could not be verified completely\. Priced Entra ID P2 downgrade assessments requiring review: 1\.'
+        [regex]::Matches($run.Text,$notice).Count | Should -Be 1
+        $warnings = Get-Content "$($run.Folder)/graph.log.warnings" -Raw
+        [regex]::Matches($warnings,$notice).Count | Should -Be 1
+        $warnings | Should -Not -Match 'Directory-role PIM membership was incomplete'
+        $warnings | Should -Match 'Independent collection warning'
+        $files = @(Get-ChildItem $run.Folder -Recurse -Filter 'M365_OptimizationSummary_*.txt')
+        if ($testProfile -eq 'Secure') { $files.Count | Should -Be 0 }
+        else {
+            $files.Count | Should -Be 1
+            $text = Get-Content $files[0].FullName -Raw
+            [regex]::Matches($text,$notice).Count | Should -Be 1
+            [regex]::Matches($text,'Independent collection warning').Count | Should -Be 1
+        }
     }
 
     Context 'the four switch combinations, on a tenant that starts concealed (<OutputProfile>)' -ForEach @(

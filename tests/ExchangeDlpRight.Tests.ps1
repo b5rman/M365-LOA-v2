@@ -1164,6 +1164,7 @@ Describe 'Exchange DLP from the collector to the remediation plan' {
                     if ($kind -eq 'two-entries') { [void]$raw."${prefix}Location".Add('other@test.invalid') }
                 }
                 $accountId = 'u-1'
+                Reset-LoaGroupMembershipState -Access Granted
                 $memberId = if ($Read -eq 'group-other') { 'u-2' } else { 'u-1' }
                 Mock Get-MgOrganization { [pscustomobject]@{ VerifiedDomains = @([pscustomobject]@{ Name = 'contoso.onmicrosoft.com'; IsInitial = $true }) } }
                 Mock Connect-IPPSSession { }
@@ -1173,6 +1174,12 @@ Describe 'Exchange DLP from the collector to the remediation plan' {
                     [pscustomobject]@{ Id = 'u-2'; UserPrincipalName = 'two@test.invalid'; DisplayName = 'Two' } }
                 Mock Get-MgGroupMember { [pscustomobject]@{ Id = $memberId } }
                 Mock Get-MgGroupTransitiveMember { [pscustomobject]@{ Id = $memberId } }
+                if ($Read -eq 'group-hidden') {
+                    Reset-LoaGroupMembershipState -Access Missing
+                    Set-LoaGroupVisibility @{Id=$GroupId;Visibility='HiddenMembership'}
+                    Mock Get-MgGroupMember {}
+                    Mock Get-MgGroupTransitiveMember {}
+                }
                 switch ($Read) {
                     'empty'   { Mock Get-DlpCompliancePolicy { } }
                     'broken'  { Mock Get-DlpCompliancePolicy { Write-Error 'the service returned nothing' } }
@@ -1221,6 +1228,7 @@ Describe 'Exchange DLP from the collector to the remediation plan' {
     It '<ProfileName> output: a <Read> read books <Money> and files <Packages> package(s)' -ForEach @(
         foreach ($profileName in 'Standard', 'Secure') {
             @{ ProfileName = $profileName; Read = 'empty'; Money = '40.80'; Packages = 1; Sentence = '' }
+            @{ ProfileName = $profileName; Read = 'group-hidden'; Money = '0'; Packages = 0; Sentence = 'The audit could not determine whether an Exchange data loss prevention policy covers this mailbox.' }
             @{ ProfileName = $profileName; Read = 'group-other'; Money = '40.80'; Packages = 1; Sentence = '' }
             @{ ProfileName = $profileName; Read = 'all'; Money = '0'; Packages = 0; Sentence = 'An Exchange data loss prevention policy covers this mailbox.' }
             @{ ProfileName = $profileName; Read = 'group-member'; Money = '0'; Packages = 0; Sentence = 'An Exchange data loss prevention policy covers this mailbox.' }
@@ -1937,6 +1945,7 @@ Describe '260 and 285 keep premium DLP in simulation mode apart from enforced pr
                 Mock Get-Label { }
                 Mock Get-RetentionCompliancePolicy { }
                 Mock Get-MgUser { [pscustomobject]@{ Id = 'u-1'; UserPrincipalName = $Upn; DisplayName = 'One' } }
+                Reset-LoaGroupMembershipState -Access Granted
                 Mock Get-MgGroup { if ("$Filter" -like "*'Pilot group'*") { [pscustomobject]@{ Id = 'g-1'; DisplayName = 'Pilot group' } } }
                 Mock Get-MgGroupMember { [pscustomobject]@{ AdditionalProperties = @{ userPrincipalName = $Upn } } }
                 Mock Get-DlpCompliancePolicy { $Policies; if ($PartlyRead) { Write-Error 'the service stopped answering' } }

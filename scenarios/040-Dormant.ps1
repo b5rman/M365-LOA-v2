@@ -30,7 +30,7 @@
         # MDO P1 required)" suffix for capabilities the user does NOT already have via
         # their current license stack; otherwise the note misleadingly implies missing
         # entitlement (e.g., F3 + F5 Security Add-on already includes Entra P2 + MDO P2).
-        $caCount = if ($ctx.CaPolicies) { @($ctx.CaPolicies -split ';' | Where-Object { $_.Trim() }).Count } else { 0 }
+        $caCount = (Get-LoaCaEvidenceView $ctx).General.Count
         $mdoCount = if ($ctx.MdoCoverageNonBuiltIn -and $ctx.MdoPolicyCoverage) {
             @($ctx.MdoPolicyCoverage -split ';\s*' | Where-Object { $_.Trim() -and $_.Trim() -ne 'BuiltInProtection' }).Count
         } else { 0 }
@@ -58,6 +58,8 @@
         } elseif (Test-LoaCaScopeUnresolved -Ctx $ctx) {
             # Audit finding 07: a policy names a role whose holders are not all known, so no policy found is not a measured zero.
             "verify that Conditional Access covers non-interactive flows (a policy is scoped to an admin role whose membership was not read completely, so the policy scope of this account is unknown)"
+        } elseif ((Get-LoaCaEvidenceView $ctx).General.Note) {
+            'consider whether Conditional Access also covers non-interactive flows'
         } else {
             "note that no Conditional Access policy currently targets this account"
         }

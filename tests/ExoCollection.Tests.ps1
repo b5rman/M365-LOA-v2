@@ -558,6 +558,20 @@ Describe 'Get-ExoData MDO coverage fidelity (FU-01)' {
                 Should -Invoke Get-EXORecipient -Times 2 -Exactly -ParameterFilter { $Identity -eq 'GhostRecipient' }
             }
 
+            It 'built-in group resolution failure marks only the built-in stage incomplete' {
+                Mock Resolve-GroupMembersWithCache {
+                    $ResolutionFailed.Value = $true
+                    return ,([System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase))
+                }
+                Mock Get-ATPBuiltInProtectionRule {
+                    [PSCustomObject]@{ State='Enabled'; ExceptIfSentToMemberOf=@('Fixture') }
+                }
+                $result = Get-ExoData -ExoConnected $true -SkipEXO $false -SkuInventoryData (New-ExoSkuFixture) -WarningAction SilentlyContinue
+                $result.MdoBuiltInLoaded | Should -BeFalse
+                $result.MdoCoverageChecked | Should -BeTrue
+                Should -Invoke Resolve-GroupMembersWithCache -Times 1 -Exactly -ParameterFilter { $CheckCount }
+            }
+
             It 'BUILT-IN EXCLUSION HOLDS: a resolution failure reached only through Built-in Protection leaves MdoCoverageChecked true' {
                 # Stage 1 is excluded from the derived flag (PR #185 discriminator); the
                 # counter is reset at the start of every participating stage so a built-in

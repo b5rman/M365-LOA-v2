@@ -53,6 +53,9 @@
     Subset filters: sweep only these families / PstnData states / shape names / stacks
     (a stack is its partnumbers joined with '+', e.g. 'ENTERPRISEPACK+WIN10_PRO_ENT_SUB').
     A name not in the grid is an error, never a silent empty sweep.
+    The full grid includes sparse policy controls. Filtered runs cover the
+    Cartesian grid unless -Shapes explicitly names a scope control. Each
+    control uses its specified family and stack with measured PSTN.
 .PARAMETER Sequential
     Run the workers one after the other instead of side by side.
 .PARAMETER WorkersPerTree
@@ -306,7 +309,8 @@ $candidateRead = Read-SweepTreeRun -TreeJobs $candidateJobs -Side 'candidate'
 $baselineRun = $baselineRead.Run
 $candidateRun = $candidateRead.Run
 
-$diff = Compare-SeatSweepRuns -Baseline $baselineRun -Candidate $candidateRun -RemovalTags $removalTags
+$scopeCases = Get-SweepScopeMatrix $grid $Shapes $Stacks $Families $pstnStates
+$diff = Compare-SeatSweepRuns -Baseline $baselineRun -Candidate $candidateRun -RemovalTags $removalTags -ScopeCases $scopeCases
 $markdown = Format-SeatSweepMarkdown -Diff $diff -MaxRows $MaxRows
 $jsonPath = Join-Path $outDir 'seat-sweep.json'
 $mdPath = Join-Path $outDir 'seat-sweep.md'

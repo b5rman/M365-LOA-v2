@@ -266,6 +266,24 @@ Describe 'A license another card takes keeps nothing, whether that card runs bef
         $card.Metadata['AvdKeeperSku'] | Should -Be 'WIN10_VDA_E3'
         $card.Text | Should -Match 'NOTE: keep '
     }
+    It 'decides the hold before the unread Conditional Access scope is named, so the held card still names it once' {
+        $script:scopeNote = 'The audit could not confirm whether a group includes this account in Conditional Access.'
+        $scoped = { $r = & $script:moveE3; $r.Metadata['CaScopeNote'] = $script:scopeNote; $r }
+        $ctx = script:New-RouteCtx @('SPE_E3', 'WIN10_VDA_E3')
+        $ctx.CaScopeEvidence = @{ Source = 'Mapped' }
+        $list = @((script:New-StubScenario 'E3_TO_E1' 255 $scoped), (script:New-StubScenario 'OTHER_CARD' 270 $script:takesNamed))
+        $card = @(Invoke-Scenarios $list $ctx (script:New-RouteTenant) | Where-Object Tag -eq 'E3_TO_E1')[0]
+        $card.Savings | Should -Be 0d
+        $card.Confidence | Should -Be 'Review'
+        $card.Text | Should -Match 'no other license on this account is shown to keep them'
+        [regex]::Matches($card.Text, [regex]::Escape($script:scopeNote)).Count | Should -Be 1
+        # The control: with the license left in place the move books, at Review, and names both.
+        $kept = @(Invoke-Scenarios @($list[0]) $ctx (script:New-RouteTenant) | Where-Object Tag -eq 'E3_TO_E1')[0]
+        $kept.Savings | Should -Be 371.64d
+        $kept.Confidence | Should -Be 'Review'
+        $kept.Text | Should -Match 'NOTE: keep '
+        $kept.Text | Should -BeLikeExactly "* $script:scopeNote"
+    }
     It 'keeps the move booked beside a later card of the tags that take no Windows license' {
         $list = @((script:New-StubScenario 'E3_TO_E1' 255 $script:moveE3), (script:New-StubScenario 'VISIO_SEEDED' 270 $script:neutral))
         $recs = @(Invoke-Scenarios $list (script:New-RouteCtx @('SPE_E3', 'WIN10_VDA_E3')) (script:New-RouteTenant))

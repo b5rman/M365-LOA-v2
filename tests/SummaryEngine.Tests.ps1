@@ -6633,7 +6633,7 @@ Describe 'The owner''s regression fixture -- an all-users policy whose exclusion
         }
         function script:Get-YurGroupUri {
             param([string]$Id, [int]$Page = 1)
-            if ($Page -le 1) { return 'v1.0/groups/' + $Id + '/transitiveMembers/microsoft.graph.user?$select=userPrincipalName&$top=999' }
+            if ($Page -le 1) { return 'v1.0/groups/' + $Id + '/transitiveMembers/microsoft.graph.user?$select=userPrincipalName&$top=999&$count=true' }
             return 'https://graph.microsoft.com/v1.0/groups/' + $Id + '/transitiveMembers/microsoft.graph.user?$select=userPrincipalName&$top=999&$skiptoken=p' + $Page
         }
         function script:Set-YurGroup {
@@ -6663,6 +6663,7 @@ Describe 'The owner''s regression fixture -- an all-users policy whose exclusion
                 mdmWindowsInformationProtectionPolicy = 'beta/deviceAppManagement/mdmWindowsInformationProtectionPolicies?$expand=assignments'
                 defaultManagedAppProtection           = 'beta/deviceAppManagement/defaultManagedAppProtections'
             }
+            Reset-LoaGroupMembershipState -Access Granted
             $global:LoaYurRoutes = @{}
             $global:LoaYurRoutes['v1.0/deviceAppManagement/managedAppPolicies'] = @{ value = @($Policies | ForEach-Object { @{ id = $_.Id; '@odata.type' = "#microsoft.graph.$($_.Type)" } }) }
             $global:LoaYurRoutes['beta/deviceAppManagement/windowsManagedAppProtections?$expand=assignments'] = @{ value = @() }
@@ -6673,6 +6674,10 @@ Describe 'The owner''s regression fixture -- an all-users policy whose exclusion
             & $Groups
             $all = @(Get-IntuneAppProtectionEvidence -IdToUpn @{} *>&1)
             return @($all | Where-Object { $_ -is [hashtable] })[0]
+        }
+        & (Get-Module Helpers) {
+            function script:Get-MgContext { @{ Environment='Fixture' } }
+            function script:Get-MgEnvironment { param($Name) @{ Name=$Name; GraphEndpoint='https://graph.microsoft.com' } }
         }
         Mock Invoke-GraphWithRetry -ModuleName Helpers {
             if (-not $global:LoaYurRoutes.ContainsKey([string]$Uri)) { throw "ZZ-yur-unrouted $Uri" }

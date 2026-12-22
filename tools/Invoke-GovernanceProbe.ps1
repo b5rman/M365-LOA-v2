@@ -123,7 +123,7 @@ if ($null -eq $Clock) {
 # The most pages one list read follows. The cap only stops a runaway next-link chain; a read that hits it is reported as such, never as complete.
 $maxPagesPerRead = 2000
 $scopeNames = @('PrivilegedEligibilitySchedule.Read.AzureADGroup', 'PrivilegedAssignmentSchedule.Read.AzureADGroup', 'RoleManagementPolicy.Read.AzureADGroup',
-    'AccessReview.Read.All', 'EntitlementManagement.Read.All', 'RoleManagement.Read.Directory', 'Group.Read.All')
+    'AccessReview.Read.All', 'EntitlementManagement.Read.All', 'RoleManagement.Read.Directory', 'Group.Read.All', 'Member.Read.Hidden')
 $scopePattern = 'PrivilegedEligibilitySchedule|PrivilegedAssignmentSchedule|RoleManagementPolicy|RoleManagement\.Read|AccessReview\.Read|EntitlementManagement\.Read'
 $pimBase = 'v1.0/identityGovernance/privilegedAccess/group'
 # At most this many failed candidate groups are described one by one; the tallies count them all.

@@ -234,6 +234,7 @@ class UserContext {
     [string]$ActivatedProducts
 
     # â”€â”€ Policy coverage â”€â”€
+    [hashtable]$CaScopeEvidence               # Confirmed coverage and gaps for presentation
     [string]$CaPolicies                       # General CA (P1)
     [string]$RiskPolicies                     # Risk-based CA (P2)
     [bool]$MatchedScopedCaPolicy

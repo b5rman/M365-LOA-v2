@@ -646,7 +646,7 @@ function Get-TargetLicenseBlockers {
         }
     }
 
-    $missing = @((Get-TlCell $UserRow 'Missing Data Sources') -split '\s*;\s*' | Where-Object { $_ })
+    $missing = @((Get-TlCell $UserRow 'Missing Data Sources').Trim() -split '\s*;\s*' | Where-Object { $_ })
 
     # -- Hold marker / active archive (spec 2.6). Moved here from Get-UsageBaseTier so every blocker emits a code:
     # one hold code, chosen by the evidence cell, and / or ARCHIVE_PRESENT, in one note that states the same facts.
@@ -793,13 +793,15 @@ function Get-TargetLicenseBlockers {
     $tgtCanon = if ($script:TlTierQuotaSku.ContainsKey($CandidateTier)) { $script:TlTierQuotaSku[$CandidateTier] }
                 elseif ($script:TlTierPlanSku.ContainsKey($CandidateTier)) { $script:TlTierPlanSku[$CandidateTier] } else { '' }
     $others = @($held | Where-Object { $_ -ne $CurrentBaseSku })
+    $riskConfirmed = [bool]((Get-TlCell $UserRow 'Risk-based CA Policies').Trim())
+    $riskScope = if ($riskConfirmed) { 'risk-based Conditional Access is in scope' }
+                 else { 'the risk-based Conditional Access scope of this account could not be confirmed this run' }
     $disclosures = @(
         @{ Plan='INTUNE_A'; Code='INTUNE_ENTITLEMENT'; Gate=$true
            Note='the identified target does not carry the Intune device management the current base provides -- enrollment coverage is not priced into this view' }
-        @{ Plan='AAD_PREMIUM_P2'; Code='RISK_CA_P2'; Gate=(-not [bool]((Get-TlCell $UserRow 'Risk-based CA Policies').Trim())) -and (@((Get-TlCell $UserRow 'Missing Data Sources') -split '\s*;\s*') -contains 'EntraRiskCARoles')
-           Note='the risk-based Conditional Access scope of this account could not be confirmed this run and the identified target does not carry Entra ID P2 -- P2 coverage is not priced into this view' }
-        @{ Plan='AAD_PREMIUM_P2'; Code='RISK_CA_P2'; Gate=[bool]((Get-TlCell $UserRow 'Risk-based CA Policies').Trim())
-           Note='risk-based Conditional Access is in scope and the identified target does not carry Entra ID P2 -- P2 coverage is not priced into this view' }
+        @{ Plan='AAD_PREMIUM_P2'; Code='RISK_CA_P2'
+           Gate=$riskConfirmed -or 'EntraRiskCARoles' -in $missing -or 'EntraCARisk' -in $missing
+           Note="$riskScope and the identified target does not carry Entra ID P2 -- P2 coverage is not priced into this view" }
     )
     foreach ($d in $disclosures) {
         if (-not $d.Gate) { continue }
@@ -1036,7 +1038,7 @@ function Get-UserPopulation {
     }
     # Audit finding 07: the run could not confirm that this account holds no admin role (the 'AdminRoles' token Build-UserContext writes when a role
     # group, a role's member list or the role read itself was incomplete). An admin is excluded above, so an account that may be one gets no target.
-    if (@((Get-RowField $UserRow 'Missing Data Sources') -split '\s*;\s*') -contains 'AdminRoles') {
+    if (@((Get-RowField $UserRow 'Missing Data Sources').Trim() -split '\s*;\s*') -contains 'AdminRoles') {
         return [PSCustomObject]@{ Population = 'NotAssessed'; ExclusionReason = ''; NotAssessedReason = 'insufficient data: admin role membership was not read completely' }
     }
 
@@ -1051,7 +1053,7 @@ function Get-UserPopulation {
     # 'ActivityData', 'M365AppUsageData' and 'PstnData' are
     # IN-PROCESS ONLY (Get-AvailableDataTokens) and appear on ZERO CSV rows, so testing for them
     # here does not merely under-block, it makes this entire gate unreachable.
-    $missing = @((Get-RowField $UserRow 'Missing Data Sources') -split '\s*;\s*' | Where-Object { $_ })
+    $missing = @((Get-RowField $UserRow 'Missing Data Sources').Trim() -split '\s*;\s*' | Where-Object { $_ })
     $blockers = @($missing | Where-Object { $_ -in $script:TlPopulationBlockers })
     if ($blockers.Count -gt 0) {
         return [PSCustomObject]@{ Population = 'NotAssessed'; ExclusionReason = ''; NotAssessedReason = "insufficient data: $($blockers -join ',')" }
@@ -1102,10 +1104,10 @@ function Get-TargetComplianceAddon {
     # rather than mistaken for an independent provider that survives.
     $heldOthers = @($held | Where-Object { (Resolve-SkuCanonical -Held $_ -SkuData $SkuData) -ne $CurrentCanonical })
 
-    $missing = @((Get-RowField $UserRow 'Missing Data Sources') -split '\s*;\s*' | Where-Object { $_ })
+    $missing = @((Get-RowField $UserRow 'Missing Data Sources').Trim() -split '\s*;\s*' | Where-Object { $_ })
     # Audit finding 07: 'EntraCARoles' says a policy names a role whose holders are not all known and this account's place in its scope is unknown.
     # Unknown is unmeasured, so the same conservative leg applies.
-    $caUnmeasured  = ($missing -contains 'EntraCA') -or ($missing -contains 'EntraCARoles')
+    $caUnmeasured  = ($missing -contains 'EntraCA') -or ($missing -contains 'EntraCARoles') -or ($missing -contains 'EntraCAGeneral')
     $dlpUnmeasured = $missing -contains 'ComplianceDLP'
 
     $caScope  = (Get-RowField $UserRow 'CA Policy Scope').Trim()
@@ -1127,7 +1129,14 @@ function Get-TargetComplianceAddon {
     # that was never in question.
     if ($addCa -and $caUnmeasured -and ($caScope -eq '')) {
         $review = $true
-        [void]$notes.Add('CA scope was not measured this run -- the required add-on is retained conservatively; verify before acting.')
+        $scopeNote = if ('EntraCAGeneral' -in $missing -and 'EntraCA' -in $missing) {
+            'The audit could not confirm Conditional Access coverage.'
+        } elseif ('EntraCAGeneral' -in $missing) {
+            'Conditional Access scope could not be fully confirmed.'
+        } else {
+            'Conditional Access scope was not measured for this account.'
+        }
+        [void]$notes.Add("$scopeNote The estimate retains the Entra ID P1 cost.")
     }
 
     # -- MDO leg (Defender for Office 365 P1 / ATP_ENTERPRISE). Measured on the CSV; no RC2 token. --
@@ -1674,6 +1683,21 @@ function Build-TargetLicenseModel {
     $unpackagedNote = if ($row.Realization -eq 'Additional') {
         ' Usage model identifies a lower base candidate that this plan does not yet package as a remediation action -- review before acting.'
     } else { '' }
+    # Match the generated disclosure only on its own card. Never copy
+    # free text or infer a policy failure from a missing package alone.
+    # A committed row can still have an additional, uncommitted residual.
+    if (@($row.Slices | Where-Object { $_.Bucket -eq 'Additional' -and $_.MonthlyEUR -gt 0 }).Count) {
+        $tags = @((Get-TlCell $UserRow 'All Tags') -split '\s*;\s*')
+        $cards = @((Get-TlCell $UserRow 'Assessment') -split ' \| ')
+        if ($tags.Count -eq $cards.Count) {
+            for ($i=0; $i -lt $tags.Count; $i++) {
+                if (Test-LoaIntuneReachGap $tags[$i] $cards[$i]) {
+                    $unpackagedNote += ' Intune app protection could not be confirmed because policy assignments or group membership were incomplete.'
+                    break
+                }
+            }
+        }
+    }
     # Identifier-free by contract (SKU / tier / EUR only): the T3 leak test reads this field, and a
     # UPN or display name here would put a person's identity on a customer-facing card.
     $row.Evidence = "Current base $(Format-LoaLicenseList $cur.BaseSku) ($($cur.Tier), $($cur.Teams)) at EUR $(Format-TlAmount $cur.MonthlyEUR)/mo -- usage indicates $($usage.Tier) ($($usage.Teams)). Target $(Format-LoaLicenseList $tgt.TargetSku) at EUR $(Format-TlAmount $targetTotal)/mo -- base delta EUR $(Format-TlAmount $delta)/mo (EUR $(Format-TlAmount ($delta*12))/yr).$altNote$addNote$secNote$blkNote$unpackagedNote"
