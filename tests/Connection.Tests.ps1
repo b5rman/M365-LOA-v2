@@ -160,6 +160,32 @@ Describe 'Connect-LOA report privacy update' {
         }
     }
 
+    It 'hidden membership consent status is nonfatal and session-specific for <Case>' -ForEach @(
+        @{Case='application'; State='Granted'}
+        @{Case='delegated'; State='Unverified'}
+        @{Case='missing'; State='Missing'}
+        @{Case='lookalike'; State='Missing'}
+        @{Case='unavailable'; State='Unverified'}
+        @{Case='failed'; State='Unverified'}
+    ) {
+        $script:connectionParams.KeepHashedUPNs=$true
+        $expectedContext=switch ($Case) {
+            'application' { @{AuthType='AppOnly';Scopes=@('Member.Read.Hidden')} }
+            'delegated' { @{AuthType='Delegated';Scopes=@('Member.Read.Hidden')} }
+            'missing' { @{AuthType='AppOnly';Scopes=@('Group.Read.All')} }
+            'lookalike' { @{AuthType='AppOnly';Scopes=@('Member.Read.Hidden.More')} }
+            'unavailable' { @{AuthType='AppOnly'} }
+            'failed' { $null }
+        }
+        InModuleScope Connection -Parameters @{ SessionContext=$expectedContext; Settings=$script:connectionParams; Outcome=$State } {
+            param($SessionContext,$Settings,$Outcome)
+            Mock Get-MgContext { if ($null -eq $SessionContext) {throw 'unavailable'}; $SessionContext }
+            $result=Connect-LOA -Params $Settings -Confirm:$false
+            $result.HiddenMembershipAccess | Should -Be $Outcome
+            $result.ContainsKey('Scopes') | Should -BeFalse
+        }
+    }
+
     It 'does not PATCH an already-visible report setting' {
         if ($script:usingGraphStubs) {
             Set-ConnectionGraphStubResponse -Concealed:$false -PatchMode Unexpected

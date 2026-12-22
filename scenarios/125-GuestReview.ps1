@@ -362,8 +362,16 @@
 
         # Build context notes
         $notes = [System.Collections.Generic.List[string]]::new()
-        if ($hasCA) {
-            $caCount = @($ctx.CaPolicies -split ';' | Where-Object { $_.Trim() }).Count
+        $guestView = Get-LoaCaEvidenceView $ctx
+        $guestScope = $guestView.General
+        # The guest route replaces P1. Keep the separately reviewed role
+        # caveat, but a direct risk-only gap is not a guest dependency.
+        $guestGap = $guestScope.Note
+        if (!$guestGap -and ($guestView.Risk.Causes -match '^Role(Inclusion|Exclusion)$')) {
+            $guestGap = $guestView.Risk.Note
+        }
+        if ($hasCA -and -not $guestScope.Note) {
+            $caCount = $guestScope.Count
             if ($b2bGuestsCovered) {
                 [void]$notes.Add("targeted by $caCount CA policy/policies (Entra P1 coverage provided by tenant B2B guest entitlement)")
             } elseif ($_hasEntraP1Plus) {
@@ -413,7 +421,9 @@
         $guestClearAxes      = [System.Collections.Generic.List[string]]::new()
         $guestUnmeasuredAxes = [System.Collections.Generic.List[string]]::new()
         if ($guestExoMeasured) { [void]$guestClearAxes.Add('mailbox') }                  else { [void]$guestUnmeasuredAxes.Add('mailbox') }
-        if ($guestCaMeasured)  { [void]$guestClearAxes.Add('Conditional Access') }       else { [void]$guestUnmeasuredAxes.Add('Conditional Access') }
+        if (-not $guestScope.Note) {
+            if ($guestCaMeasured) { [void]$guestClearAxes.Add('Conditional Access') } else { [void]$guestUnmeasuredAxes.Add('Conditional Access') }
+        }
         if ($guestMdoMeasured) { [void]$guestClearAxes.Add('Defender for Office 365') }  else { [void]$guestUnmeasuredAxes.Add('Defender for Office 365') }
         # Rendered on the DEPENDENCY branches: names the axis whose absence-of-a-finding
         # is unmeasured, so the priced replacement stack is never read as complete when a
@@ -1147,14 +1157,16 @@
             # here or nowhere.
             $guestLaneSplitParts125 = [System.Collections.Generic.List[string]]::new()
             if ($hasCA -and -not $b2bGuestsCovered -and -not $guestWholeSuppliesP1125) {
-                [void]$guestLaneSplitParts125.Add($(if ($guestRoomsOnlyP1125) { "The Entra ID P1 that Conditional Access scope requires is named, not priced, by the licensing-compliance assessment of this account until it is confirmed whether this account serves a Teams Rooms device." } else { "The Entra ID P1 that Conditional Access scope requires is costed by the licensing-compliance assessment of this account." }))
+                [void]$guestLaneSplitParts125.Add($(if ($guestScope.Note) { 'Entra ID P1 may be needed if the policy applies.' } elseif ($guestRoomsOnlyP1125) { "The Entra ID P1 that Conditional Access scope requires is named, not priced, by the licensing-compliance assessment of this account until it is confirmed whether this account serves a Teams Rooms device." } else { "The Entra ID P1 that Conditional Access scope requires is costed by the licensing-compliance assessment of this account." }))
             }
             if ($hasMDO -and -not $guestWholeSuppliesMdo125) {
                 [void]$guestLaneSplitParts125.Add("Defender for Office 365 scope requires MDO P1, which the compliance assessment does not price for guest accounts -- account for it separately.")
             }
             $guestLaneSplitSentence125 = if ($guestLaneSplitParts125.Count -gt 0) { ($guestLaneSplitParts125 -join ' ') + ' ' } else { "" }
 
+            $residualCaReplacement125 = $false
             if ($hasCA -and -not $b2bGuestsCovered -and $guestCaNeedsReplacement125) {
+                $residualCaReplacement125 = $true
                 $p1Price = Get-SkuMonthlyPrice "AAD_PREMIUM"
                 $altMonthly += $p1Price
                 [void]$altParts.Add("Entra ID P1 ($E$($p1Price.ToString('N2', [cultureinfo]::InvariantCulture))/mo)")
@@ -1496,6 +1508,11 @@
                         (& $guestPpNote125 'may require the current license') + $guestDepUnmeasuredNote + $guestSwapOdNote125
                 }
                 $rec.Savings = if ($guestDlpGate125.Blocked) { 0 } else { $nettedSavings }
+                if ($guestGap -and $tenant['IncludeAssessmentText']) {
+                    $rec.Metadata.CaReplacement = if ($guestResidualRouteWins125) {
+                        $residualCaReplacement125
+                    } else { $guestWholeLegNames125 -contains 'Entra ID P1' }
+                }
                 $rec.Confidence = 'Review'
                 $rec.Tier = 2
             } elseif ($guestArmCoveredOutright125) {
@@ -1782,7 +1799,9 @@
             # deliberately does not move (owner ruling 1: book at Review, the 275 DR-002
             # posture -- the removal premise is directory-sourced and independent of
             # these collections).
-            $guestDepSentence = if ($guestUnmeasuredAxes.Count -eq 0) {
+            $guestDepSentence = if ($guestScope.Note) {
+                if ($guestClearAxes.Count) { "No $($guestClearAxes -join ' or ') dependencies detected." }
+            } elseif ($guestUnmeasuredAxes.Count -eq 0) {
                 "No mailbox, Conditional Access, or Defender for Office 365 dependencies detected."
             } elseif ($guestClearAxes.Count -gt 0) {
                 "No $($guestClearAxes -join ' or ') dependencies detected; $($guestUnmeasuredAxes -join ' and ') coverage was not measured on this run -- verify that coverage before treating the license as removable."
@@ -1822,6 +1841,11 @@
         } elseif ($guestDlpGate125.Note -and $rec.Savings -gt 0) {
             # A card that books because a free licence stays names the licence that carries the right.
             $rec.Text = $rec.Text.TrimEnd() + $guestDlpGate125.Note
+        }
+        if ($guestGap) {
+            $rec.Confidence = 'Review'
+            $rec.Metadata.CaScopeNote = $guestGap
+            $rec.Text = $rec.Text.TrimEnd() + ' ' + $guestGap
         }
         & $guestPhoneHold125 $rec
         return (& $guestFinish125 $rec)

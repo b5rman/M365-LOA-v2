@@ -22,7 +22,7 @@ using module .\Classes.psm1
 # paid/trial split) and Get-LoaHoldEvidenceLabel (Build-UserRow writes the Mailbox Hold Evidence column, 2026-11-29). A session that
 # holds a Helpers from before any one of them has the earlier ones, and a guard that names fewer would let it through to a call that
 # does not exist.
-if (-not (Get-Command Get-WinningRecommendation -ErrorAction SilentlyContinue) -or -not (Get-Command Test-SkuIsTenantLevel -ErrorAction SilentlyContinue) -or -not (Get-Command Get-SkuRetiredDate -ErrorAction SilentlyContinue) -or -not (Get-Command Test-HoldsCopilotLicence -ErrorAction SilentlyContinue) -or -not (Get-Command Get-LoaPaidPool -ErrorAction SilentlyContinue) -or -not (Get-Command Get-LoaHoldEvidenceLabel -ErrorAction SilentlyContinue)) {
+if (-not (Get-Command Get-WinningRecommendation -ErrorAction SilentlyContinue) -or -not (Get-Command Test-SkuIsTenantLevel -ErrorAction SilentlyContinue) -or -not (Get-Command Get-SkuRetiredDate -ErrorAction SilentlyContinue) -or -not (Get-Command Test-HoldsCopilotLicence -ErrorAction SilentlyContinue) -or -not (Get-Command Get-LoaPaidPool -ErrorAction SilentlyContinue) -or -not (Get-Command Get-LoaHoldEvidenceLabel -ErrorAction SilentlyContinue) -or -not (Get-Command Get-LoaCaEvidenceView -ErrorAction SilentlyContinue)) {
     if ($env:LOA_RUNTIME_HOST -eq 'MemoryV1') {
         Import-LoaMemoryModule 'modules/Helpers.psm1'
     } else {
@@ -64,6 +64,20 @@ function Build-UserRow {
     )
 
     $ctx = $Context
+    $caView = Get-LoaCaEvidenceView $ctx
+    $missingText = $ctx.MissingDataSourcesStr
+    if ($caView.Source -eq 'Mapped' -and $missingText) {
+        # Downstream CSV readers cannot recover missing general/risk evidence
+        # from a scoped marker. Validate the final string after DLP stamping.
+        $tokens = @($missingText -split ';' | ForEach-Object { $_.Trim() } | Where-Object { $_ } | Select-Object -Unique)
+        foreach ($kind in 'General','Risk') {
+            if ("EntraCAScoped$kind" -cin $tokens -and "EntraCA$kind" -cnotin $tokens -and
+                [string]::IsNullOrWhiteSpace($caView[$kind].Labels)) {
+                throw "Incomplete scoped $kind evidence at CSV export."
+            }
+        }
+        $missingText = $tokens -join '; '
+    }
     $upn = $ctx.UPN
 
     # -- Assessment text (pipe-joined) --
@@ -362,7 +376,7 @@ function Build-UserRow {
         'Admin Privilege Level'            = $ctx.AdminPrivilegeLevel
         'PIM Eligible Roles'               = $ctx.PimEligibleRoles
         'PIM Active Roles'                 = $ctx.PimActiveRoles
-        'Risk-based CA Policies'           = $ctx.RiskPolicies
+        'Risk-based CA Policies'           = $caView.Risk.Labels
         'MDO Policy Coverage'              = $ctx.MdoPolicyCoverage
         'Uses Desktop Apps'                = $ctx.UsesDesktop
         'No Desktop Apps'                  = $ctx.NoDesktopApps
@@ -415,7 +429,7 @@ function Build-UserRow {
         'Cloud License Errors'             = $userCloudErrors
         'Has Unknown SKU'                  = $ctx.HasUnknownSku
         'Disabled Plans'                   = $disabledPlansStr
-        'Missing Data Sources'             = $ctx.MissingDataSourcesStr
+        'Missing Data Sources'             = $missingText
         'Copilot Active Apps'              = $copilotActiveApps
         'Copilot Last Activity'            = $copilotLastActivity
         'Cloud PC Type'                    = $cpcType
@@ -437,7 +451,7 @@ function Build-UserRow {
         'Assessment Confidence'            = $recConfidence
         'All Tags'                         = $allRecTags
         'Assessment Tier'                  = $primaryTier
-        'CA Policy Scope'                  = $ctx.CaPolicies          # general/P1 CA; already on ctx (Invoke-M365LOA.ps1's $ctx.CaPolicies assignment)
+        'CA Policy Scope'                  = $caView.General.Labels
         'DLP User Scope'                   = $dlpUserScopeStr         # scoped DLP policies + workloads from tenant ComplianceData
         'Savings Breakdown'                = $savingsBreakdown        # per-rec TAG=amount pairs, Savings>0 only, All Tags order (raw, pre-cap/pre-Tier-1-override)
         # Where the mailbox lives: Cloud | OnPremises | None | Unknown (Helpers Get-LoaMailboxLocation).

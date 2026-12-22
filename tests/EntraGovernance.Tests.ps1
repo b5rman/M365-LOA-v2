@@ -207,8 +207,8 @@ Describe 'Get-EntraGovernanceEvidence -- PIM-managed-group discovery, the four f
         function script:Get-EgEligUri { param([string]$G) "v1.0/identityGovernance/privilegedAccess/group/eligibilityScheduleInstances?`$filter=groupId eq '$G'&`$expand=principal" }
         function script:Get-EgAssignUri { param([string]$G) "v1.0/identityGovernance/privilegedAccess/group/assignmentScheduleInstances?`$filter=groupId eq '$G'&`$expand=principal" }
         function script:Get-EgGroupPolicyUri { param([string]$G) "v1.0/policies/roleManagementPolicies?`$filter=scopeId eq '$G' and scopeType eq 'Group'&`$expand=rules" }
-        function script:Get-EgMembersUri { param([string]$G) 'v1.0/groups/' + $G + '/transitiveMembers/microsoft.graph.user?$select=userPrincipalName&$top=999' }
-        function script:Get-EgMemberOfUri { param([string]$U) 'v1.0/users/' + $U + '/transitiveMemberOf/microsoft.graph.group?$select=id&$top=999' }
+        function script:Get-EgMembersUri { param([string]$G) 'v1.0/groups/' + $G + '/transitiveMembers/microsoft.graph.user?$select=userPrincipalName&$top=999&$count=true' }
+        function script:Get-EgMemberOfUri { param([string]$U) 'v1.0/users/' + $U + '/transitiveMemberOf/microsoft.graph.group?$select=id&$top=999&$count=true' }
         $script:egUnsupported = '{"error":{"code":"ResourceTypeNotSupported"}}'
         function script:New-EgError {
             # Supply the Graph body through ErrorDetails only when present.
@@ -248,6 +248,10 @@ Describe 'Get-EntraGovernanceEvidence -- PIM-managed-group discovery, the four f
             if ($Value -is [System.Collections.IEnumerable]) { return (@($Value | ForEach-Object { ConvertTo-EgText $_ }) -join ';') }
             return [string]$Value
         }
+        & (Get-Module Helpers) {
+            function script:Get-MgContext { @{ Environment='Fixture' } }
+            function script:Get-MgEnvironment { param($Name) @{ Name=$Name; GraphEndpoint='https://graph.microsoft.com' } }
+        }
         Mock Invoke-GraphWithRetry -ModuleName Helpers {
             $global:LoaEgCalls.Add([string]$Uri)
             if (-not $global:LoaEgRoutes.ContainsKey([string]$Uri)) { throw "ZZ-eg-unrouted $Uri" }
@@ -259,7 +263,7 @@ Describe 'Get-EntraGovernanceEvidence -- PIM-managed-group discovery, the four f
         Mock Write-Log -ModuleName Helpers { }
     }
     AfterAll { foreach ($name in 'LoaEgCalls', 'LoaEgRoutes') { Remove-Variable -Name $name -Scope Global -ErrorAction SilentlyContinue } }
-    BeforeEach { Initialize-EgWorld }
+    BeforeEach { Reset-LoaGroupMembershipState -Access Granted; Initialize-EgWorld }
 
     It 'an empty tenant is a complete enumeration: every key present, every set empty and case-insensitive' {
         $run = Invoke-EgCollector
@@ -623,6 +627,25 @@ Describe 'Get-EntraGovernanceEvidence -- PIM-managed-group discovery, the four f
         (Get-EntraGovernanceState -Ctx @{ UPN = 'user2@contoso.com' } -Tenant @{ EntraGovernance = $ev }).State | Should -Be 'Present'
     }
 
+    It 'requires a complete reverse read to settle an incomplete cast, retaining forward proof' {
+        Set-EgRoute $script:egGroupsUri @{ value = @((New-EgGroup -Id $script:egG[1])) }
+        Set-EgRoute (Get-EgEligUri $script:egG[1]) @{ value = @((New-EgInstance -Principal $script:egG[7] -Kind 'group')) }
+        Set-EgRoute (Get-EgAssignUri $script:egG[1]) @{ value = @() }
+        Set-EgRoute (Get-EgGroupPolicyUri $script:egG[1]) @{ value = @() }
+        Set-EgRoute (Get-EgMembersUri $script:egG[7]) @{ value = @(@{userPrincipalName=$script:egIdToUpn[$script:egU[4]]}); '@odata.count'=2 }
+        Set-EgRoute (Get-EgMemberOfUri $script:egU[1]) @{ value = @(@{ id = $script:egG[7] }) }
+        Set-EgRoute (Get-EgMemberOfUri $script:egU[2]) @{ value = @(@{ id = $script:egG[5] }) }
+        Set-EgRoute (Get-EgMemberOfUri $script:egU[3]) @{ value = @(@{id=$script:egG[7]}); '@odata.count'=2 }
+        $ev = (Invoke-EgCollector -Subjects @($script:egIdToUpn[$script:egU[1]], $script:egIdToUpn[$script:egU[2]], $script:egIdToUpn[$script:egU[3]])).Evidence
+        $ev.Complete | Should -BeFalse
+        $ev.FeatureReasons['PimGroups'] | Should -Be 'Partial'
+        (Get-EntraGovernanceState -Ctx @{ UPN = $script:egIdToUpn[$script:egU[1]] } -Tenant @{ EntraGovernance = $ev }).State | Should -Be 'Present'
+        (Get-EntraGovernanceState -Ctx @{ UPN = $script:egIdToUpn[$script:egU[2]] } -Tenant @{ EntraGovernance = $ev }).State | Should -Be 'Absent' -Because 'never blanket-Unknown a tenant for one failed group read'
+        (Get-EntraGovernanceState -Ctx @{ UPN = $script:egIdToUpn[$script:egU[3]] } -Tenant @{ EntraGovernance = $ev }).State | Should -Be 'Unknown'
+        (Get-EntraGovernanceState -Ctx @{ UPN = $script:egIdToUpn[$script:egU[4]] } -Tenant @{ EntraGovernance = $ev }).State | Should -Be 'Present'
+        @($global:LoaEgCalls | Where-Object { $_ -eq (Get-EgMembersUri $script:egG[7]) }).Count | Should -Be 2
+        @($global:LoaEgCalls | Where-Object { $_ -eq (Get-EgMemberOfUri $script:egU[3]) }).Count | Should -Be 2
+    }
     It 'per account: an eligible group whose members were not all read is settled by each subject''s own memberships (member = positive, outside = settled, unread = open)' {
         Set-EgRoute $script:egGroupsUri @{ value = @((New-EgGroup -Id $script:egG[1])) }
         Set-EgRoute (Get-EgEligUri $script:egG[1]) @{ value = @((New-EgInstance -Principal $script:egG[7] -Kind 'group')) }
@@ -984,6 +1007,14 @@ Describe 'tools/Invoke-GovernanceProbe.ps1 -- the owner-run probe' {
         $commands | Should -Not -Contain 'Set-MgRequestContext'
         $commands | Should -Not -Contain 'Invoke-MgGraphRequest'
         $script:gpText | Should -Not -Match 'management\.azure\.com|-Method\s+(POST|PATCH|PUT|DELETE)'
+    }
+    It 'reports hidden membership consent without gating the governance probe' {
+        Add-GpTenant
+        Find-GpLine (Invoke-Gp).Lines 'connected;' | Should -Match 'Member.Read.Hidden no'
+        Reset-Gp
+        Add-GpTenant
+        $global:LoaGpScopes += 'Member.Read.Hidden'
+        Find-GpLine (Invoke-Gp).Lines 'connected;' | Should -Match 'Member.Read.Hidden yes'
     }
     It 'reads every candidate group by id, counts what it found, and shows discovery complete when every principal''s own list is covered' {
         Add-GpTenant

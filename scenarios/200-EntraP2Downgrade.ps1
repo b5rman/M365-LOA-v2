@@ -279,7 +279,12 @@
         # card is byte-identical to before.
         $govInsert200 = "$($govText200.Absent)$($govText200.Azure)"
         $rec = [Recommendation]::new()
-        if ($entraFeatureDataAvailable) {
+        $riskGap = (Get-LoaCaEvidenceView $ctx).Risk.Note
+        if ($riskGap) {
+            $pimCheck = if (-not $pimLoaded200) { ' Directory role eligibility is also unverified.' }
+            $rec.Text = "The account has standalone Entra ID P2. $riskGap$pimCheck A move to Entra ID P1 depends on whether risk-based protection and privileged access still require P2.$govInsert200"
+            $rec.Confidence = 'Review'
+        } elseif ($entraFeatureDataAvailable) {
             # "(no directory-role PIM eligibility)", not "(no PIM)": this card reads admin roles, directory-role PIM eligibility and activation, and
             # risk-based CA. PIM for Groups, activation approvers, access reviews and access packages are never read, so a bare "no PIM" claimed more
             # than was checked. TEXT ONLY: the figure, the confidence and the stamp below are untouched.
@@ -319,6 +324,7 @@
         # claim always corresponds to real booked savings and can never be vacuous.
         $rec.Savings = $annSavings; $rec.Tier = 2
         $rec.Metadata = @{ FlaggedSkus = [string[]]@('AAD_PREMIUM_P2') }
+        if ($riskGap) { $rec.Metadata.CaScopeNote = $riskGap }
         if ($tenant -and $tenant['IncludeAssessmentText']) { $rec.Metadata.Presentation = @{ Governance=$gov200.State } }
         return $rec
     }

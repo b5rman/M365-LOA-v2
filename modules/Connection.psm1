@@ -155,7 +155,14 @@ function Connect-LOA {
 
     Connect-MgGraph -ClientId $ClientId -TenantId $TenantId `
                     -CertificateThumbprint $CertificateThumbprint -NoWelcome
-    $ctx = Get-MgContext
+    # Only the active application session can establish hidden membership access.
+    $hiddenAccess = 'Unverified'
+    try {
+        $ctx = Get-MgContext -ErrorAction Stop
+        if ($ctx.AuthType -eq 'AppOnly' -and @($ctx.Scopes | Where-Object { $_ -is [string] -and $_.Trim() }).Count) {
+            $hiddenAccess = if ($ctx.Scopes -contains 'Member.Read.Hidden') { 'Granted' } else { 'Missing' }
+        }
+    } catch { $ctx = $null }
     if ($env:LOA_OUTPUT_PROFILE -eq 'Secure') {
         Write-Verbose -Message "  Connected via certificate auth  App: $ClientId  Tenant: $($ctx.TenantId)"
     } else {
@@ -236,6 +243,7 @@ function Connect-LOA {
     }
 
     return @{
+        HiddenMembershipAccess = $hiddenAccess
         ExoConnected          = $exoConnected
         ExoAvailable          = $exoAvailable
         ImportExcelAvailable  = $importExcelAvailable

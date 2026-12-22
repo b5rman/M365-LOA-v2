@@ -226,6 +226,7 @@ Describe 'Get-CompliancePosture' {
                     [pscustomobject]@{ Id = 'u-2'; UserPrincipalName = 'two@test.invalid'; DisplayName = 'Two' }
                     [pscustomobject]@{ Id = 'u-3'; UserPrincipalName = 'three@test.invalid'; DisplayName = 'Three' }
                 }
+                Reset-LoaGroupMembershipState -Access Granted
                 Mock Get-MgGroupMember { [pscustomobject]@{ Id = 'u-1' } }
                 Mock Get-MgGroupTransitiveMember { [pscustomobject]@{ Id = 'u-1' }; [pscustomobject]@{ Id = 'u-2' } }
             }
@@ -290,6 +291,42 @@ Describe 'Get-CompliancePosture' {
                 Mock Get-DlpCompliancePolicy { [pscustomobject]@{ Name = 'bare'; Mode = 'Enable'; Enabled = $true; ExchangeLocation = @('All') } }
                 $bare = Get-CompliancePosture -ConnectionState $script:cs -WarningAction SilentlyContinue
                 (script:Get-Cover $bare 'one@test.invalid').State | Should -Be 'Unknown'
+            }
+            It 'hidden membership retains sender positives but never settles a negative for <Reply>' -ForEach @(
+                @{Reply='Empty';Consent='Missing'}
+                @{Reply='Direct';Consent='Unverified'}
+                @{Reply='Nested';Consent='Missing'}
+            ) {
+                Reset-LoaGroupMembershipState -Access $Consent
+                Set-LoaGroupVisibility @{Id=$script:gid;Visibility='HiddenMembership'}
+                Mock Get-DlpCompliancePolicy { script:New-RawPolicy -MemberOf @(script:New-RawGroupEntry) }
+                if ($Reply -ne 'Direct') { Mock Get-MgGroupMember {} }
+                if ($Reply -ne 'Nested') { Mock Get-MgGroupTransitiveMember {} }
+                $r=Get-CompliancePosture -ConnectionState $script:cs -WarningAction SilentlyContinue
+                $group=$r.DlpSenderGroups[$script:gid]
+                $group.Complete | Should -BeFalse
+                $group.DirectUpns.Count | Should -Be $(if ($Reply -eq 'Direct') { 1 } else { 0 })
+                $group.AllUpns.Count | Should -Be $(if ($Reply -eq 'Nested') { 2 } elseif ($Reply -eq 'Direct') {1} else {0})
+                (script:Get-Cover $r 'three@test.invalid').State | Should -Be 'Unknown'
+                Should -Invoke Get-MgGroupTransitiveMember -Times 1 -Exactly
+            }
+            It 'hidden membership keeps an unread policy scope private and counts it once' {
+                Reset-LoaGroupMembershipState -Access Missing
+                Set-LoaGroupVisibility @{Id=$script:gid;Visibility='HiddenMembership'}
+                Mock Get-DlpCompliancePolicy {
+                    $policy=script:New-RawPolicy
+                    $policy.ExchangeLocation=[Collections.ArrayList]@('ZZCANARY')
+                    $policy
+                }
+                Mock Get-MgGroup { [pscustomobject]@{Id=$script:gid;DisplayName='ZZCANARY'} }
+                Mock Get-MgGroupMember {}
+                Mock Write-Log {}
+                $r=Get-CompliancePosture -ConnectionState $script:cs -WarningAction SilentlyContinue
+                $r.DlpGroupScopeCount | Should -Be 1
+                $r.DlpGroupsResolved | Should -Be 0
+                $r.DlpUnresolvedEntries | Should -Contain 'ZZCANARY'
+                Should -Invoke Get-MgGroupMember -Times 1 -Exactly
+                Should -Invoke Write-Log -Times 0 -Exactly -ParameterFilter { $Level -eq 'WARN' -and $Message -match 'ZZCANARY' }
             }
             It 'reads a sender group by its object ID and settles direct, nested and absent members' {
                 Mock Get-DlpCompliancePolicy { script:New-RawPolicy -MemberOf @(script:New-RawGroupEntry) }

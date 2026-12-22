@@ -131,6 +131,7 @@ Write-Host "  PowerShell $($PSVersionTable.PSVersion) on $([System.Environment]:
 $graphPermissions = @(
     # Core Directory & User Permissions
     "User.Read.All",                              # User profiles, assigned licenses, account state
+    "Member.Read.Hidden",                        # Read hidden group memberships
     "Group.Read.All",                             # Group memberships, license groups, MDO/CA scope resolution
     "Organization.Read.All",                      # Organization config, tenant info, subscriptions
     "ReportSettings.ReadWrite.All",               # Unhide UPNs in usage reports (displayConcealedNames)
@@ -178,6 +179,7 @@ $graphPermissions = @(
 # instead of silently vanishing from the file.
 $graphPermissionDescriptions = @{
     "User.Read.All"                           = "user profiles, assigned licenses, account state"
+    "Member.Read.Hidden"                      = "hidden group memberships for group-based assignments and policy scope"
     "Group.Read.All"                          = "group memberships, license groups, MDO/CA scope resolution"
     "Organization.Read.All"                   = "organization config, tenant info, subscriptions"
     "ReportSettings.ReadWrite.All"             = "unhide anonymized UPNs in usage reports -- displayConcealedNames"
@@ -569,11 +571,20 @@ $newKeyCredential = @{
 }
 
 # Merge with existing key credentials to avoid silently removing other valid certs
-$existingKeys = @((Get-MgApplication -ApplicationId $app.Id).KeyCredentials | ForEach-Object {
+try {
+    # Graph returns the public key bytes only for an explicit projection.
+    $registration = Get-MgApplication -ApplicationId $app.Id -Property KeyCredentials -ErrorAction Stop
+    if (-not $registration -or @($registration.KeyCredentials | Where-Object { $_ -and -not $_.Key }).Count) {
+        throw 'Cannot preserve existing credentials. Certificate upload stopped.'
+    }
+} catch { Write-ErrorDetail $_; Stop-SetupLog; throw }
+$existingKeys = @($registration.KeyCredentials | Where-Object { $_ } | ForEach-Object {
     @{ Type = $_.Type; Usage = $_.Usage; Key = $_.Key; KeyId = $_.KeyId }
 })
 $mergedKeys = $existingKeys + $newKeyCredential
-Update-MgApplication -ApplicationId $app.Id -KeyCredentials $mergedKeys
+try {
+    Update-MgApplication -ApplicationId $app.Id -KeyCredentials $mergedKeys -ErrorAction Stop
+} catch { Write-ErrorDetail $_; Stop-SetupLog; throw }
 Write-Host "  + Certificate uploaded to App Registration" -ForegroundColor Green
 Write-Host "    This allows secure, password-less authentication" -ForegroundColor Gray
 
@@ -615,11 +626,23 @@ foreach ($permissionName in $graphPermissions) {
     }
 }
 
-# Merge with existing non-Graph permissions to avoid dropping pre-existing resource blocks
-$existingResourceAccess = @((Get-MgApplication -ApplicationId $app.Id).RequiredResourceAccess |
-    Where-Object { $_.ResourceAppId -ne "00000003-0000-0000-c000-000000000000" })
+# Preserve unrelated declarations without adding them to the consent loop.
+try {
+    $registration = Get-MgApplication -ApplicationId $app.Id -ErrorAction Stop
+    if (-not $registration) { throw 'Cannot read existing permission declarations.' }
+} catch { Write-ErrorDetail $_; Stop-SetupLog; throw }
+$existingResourceAccess = @(foreach ($resource in $registration.RequiredResourceAccess) {
+    if ($resource.ResourceAppId -ne $requiredResourceAccess.ResourceAppId) { $resource; continue }
+    foreach ($entry in $resource.ResourceAccess) {
+        if (-not ($requiredResourceAccess.ResourceAccess | Where-Object { $_.Id -eq $entry.Id -and $_.Type -eq $entry.Type })) {
+            $requiredResourceAccess.ResourceAccess += @{ Id = $entry.Id; Type = $entry.Type }
+        }
+    }
+})
 $mergedResourceAccess = @($existingResourceAccess) + $requiredResourceAccess
-Update-MgApplication -ApplicationId $app.Id -RequiredResourceAccess $mergedResourceAccess
+try {
+    Update-MgApplication -ApplicationId $app.Id -RequiredResourceAccess $mergedResourceAccess -ErrorAction Stop
+} catch { Write-ErrorDetail $_; Stop-SetupLog; throw }
 Write-Host "`n  + $permissionCount Microsoft Graph permissions configured" -ForegroundColor Green
 
 # ========================================================
@@ -707,7 +730,8 @@ try {
 
     foreach ($permissionId in $permissionIds) {
         try {
-            $existingGrant = Get-MgServicePrincipalAppRoleAssignment -ServicePrincipalId $servicePrincipal.Id -ErrorAction SilentlyContinue |
+            # Existing assignments can span several resources and pages.
+            $existingGrant = Get-MgServicePrincipalAppRoleAssignment -ServicePrincipalId $servicePrincipal.Id -ErrorAction SilentlyContinue -All |
                 Where-Object { $_.AppRoleId -eq $permissionId -and $_.ResourceId -eq $graphSP.Id }
 
             if (-not $existingGrant) {
@@ -729,12 +753,13 @@ try {
         }
     }
 
-    if ($consentFailed -eq 0) {
+    $unresolved = $graphPermissions.Count - $permissionIds.Count
+    if ($consentFailed -eq 0 -and $unresolved -eq 0) {
         Write-Host "  + Admin consent granted successfully!" -ForegroundColor Green
         Write-Host "     All $consentGranted permissions consented" -ForegroundColor Gray
     } else {
-        Write-Host "  ! Partial success: $consentGranted consented, $consentFailed failed" -ForegroundColor Yellow
-        Write-ErrorDetail $firstConsentError
+        Write-Host "  ! Partial success: $consentGranted consented, $consentFailed failed, $unresolved unresolved" -ForegroundColor Yellow
+        if ($consentFailed -gt 0) { Write-ErrorDetail $firstConsentError }
 
         if ($consentFailed -gt 0) {
             # Azure AD replication can take up to 2 minutes for new service principals.
@@ -775,7 +800,7 @@ try {
 
         if ($consentFailed -gt 0) {
             Write-Host "  ! Some permissions still need manual consent" -ForegroundColor Yellow
-            Write-Host "     Total granted: $consentGranted of $($permissionIds.Count)" -ForegroundColor Gray
+            Write-Host "     Total granted: $consentGranted of $($graphPermissions.Count)" -ForegroundColor Gray
             Write-ErrorDetail $lastRetryError
         }
     }
@@ -834,7 +859,6 @@ try {
             $graphPermGranted[$reconName] = 'Granted'   # verified against tenant state
         }
     }
-    Write-Host "  + Grant verification complete" -ForegroundColor Green
 } catch {
     Write-Host "  ! Could not verify Graph permission grants against the tenant: $($_.Exception.Message)" -ForegroundColor Yellow
     Write-ErrorDetail $_
@@ -843,6 +867,11 @@ try {
         if ($reconName -and $graphPermGranted[$reconName] -ne 'Granted') { $graphPermGranted[$reconName] = 'Unverified' }
     }
 }
+
+$confirmedCount = @($graphPermGranted.Values | Where-Object { $_ -eq 'Granted' }).Count
+$failedCount = @($graphPermGranted.Values | Where-Object { $_ -eq 'Failed' }).Count
+$unverifiedCount = @($graphPermGranted.Values | Where-Object { $_ -eq 'Unverified' }).Count
+Write-Host "  Graph permissions: $confirmedCount granted, $failedCount failed, $unverifiedCount unverified" -ForegroundColor $(if ($failedCount + $unverifiedCount) { 'Yellow' } else { 'Green' })
 
 # ========================================================
 # STEP 9: EXCHANGE ONLINE PERMISSIONS

@@ -343,7 +343,7 @@ Describe 'Write-Log' {
 Describe 'Resolve-GroupMembersWithCache' {
     BeforeEach {
         # Reset the module-scope cache before each test
-        & (Get-Module Helpers) { $script:__groupMemberCache = @{} }
+        Reset-LoaGroupMembershipState -Access Granted
     }
 
     It 'Returns empty HashSet for null GroupId' {
@@ -377,6 +377,26 @@ Describe 'Resolve-GroupMembersWithCache' {
         # Second call should return cached (same reference)
         $second = Resolve-GroupMembersWithCache -GroupId '00000000-0000-0000-0000-000000000001'
         [object]::ReferenceEquals($first, $second) | Should -BeTrue
+    }
+
+    It 'shares one counted expansion with Defender, including failures, for size <Size>' -ForEach @(
+        @{Size=9999}, @{Size=10000}, @{Size=10001}
+    ) {
+        Reset-LoaGroupMembershipState -Access Granted
+        Mock Invoke-MgGraphRequest -ModuleName Helpers { $Size }
+        Mock Invoke-GraphWithRetry -ModuleName Helpers {
+            @{value=@(@{userPrincipalName='positive'});'@odata.count'=2}
+        }
+        foreach ($attempt in 1,2) {
+            $failed = $false
+            $set = Resolve-GroupMembersWithCache -GroupId fixture -CheckCount -ResolutionFailed ([ref]$failed)
+            $failed | Should -Be ($Size -le 10000)
+            $set.Contains('positive') | Should -Be ($Size -le 10000)
+            $set.Contains('[ALL_TENANT]') | Should -Be ($Size -gt 10000)
+        }
+        Should -Invoke Invoke-MgGraphRequest -ModuleName Helpers -Times 1 -Exactly
+        $pages = if ($Size -gt 10000) { 0 } else { 2 }
+        Should -Invoke Invoke-GraphWithRetry -ModuleName Helpers -Times $pages -Exactly
     }
 
     It 'Returns ALL_TENANT marker for groups over 10K members without NoCircuitBreaker' {

@@ -319,7 +319,8 @@ function Invoke-GraphWithRetry {
         # ArgumentTransformationMetadataException for every caller that omits this
         # parameter (i.e. all ~40 existing call sites). Omitting the default entirely
         # lets PowerShell's normal not-supplied-so-it's-$null behavior apply instead.
-        [ref]$LastAttemptStopwatch
+        [ref]$LastAttemptStopwatch,
+        [switch]$RedactRequest
     )
     # The Graph SDK writes a never-completed Write-Progress record per request, which pins a
     # banner to the bottom of the console for the whole run (see the orchestrator's console
@@ -356,7 +357,8 @@ function Invoke-GraphWithRetry {
                 if ($serverWait -gt 0) { $retryAfter = $serverWait }
                 if ($MinRetryDelaySeconds -gt 0) { $retryAfter = [math]::Max($retryAfter, $MinRetryDelaySeconds) }
                 $retryAfter = [math]::Min($retryAfter, 120)
-                Write-Log "Graph API throttled/error ($statusCode) on $Uri - retry $attempt/$MaxRetries in ${retryAfter}s" -Level WARN
+                $target = if ($RedactRequest) { 'a directory list' } else { $Uri }
+                Write-Log "Graph API throttled/error ($statusCode) on $target - retry $attempt/$MaxRetries in ${retryAfter}s" -Level WARN
                 Write-Host "    Graph API throttled/error ($statusCode) - retry $attempt/$MaxRetries in ${retryAfter}s ..." -ForegroundColor Yellow
                 Start-Sleep -Seconds $retryAfter
             } else {
@@ -465,6 +467,209 @@ function Get-LoaPimGroupReadState {
     return 'Incomplete'
 }
 
+# The run owns both successful and partial reads. A later consumer may use the
+# first traversal's positives, but may not turn a partial result into an absence.
+function Reset-LoaGroupMembershipState {
+    param([string]$Access)
+    $script:HiddenAccess = if ($Access -in 'Granted','Missing') { $Access } else { 'Unverified' }
+    $script:MembershipWarningSent = $false
+    $script:GroupVisibility = @{}
+    $script:__groupMemberCache = @{}
+    $script:MembershipReads = @{}
+    $script:MembershipGaps = @{}
+    $script:UnreadGroupMembers = @{}
+    $script:PolicySizeFallback = @{}
+    $script:MembershipSizes = @{}
+    $script:StagedGroupMembers = @{}
+}
+
+# Call only on a projection that requested visibility. A returned null is
+# ordinary, while an omitted property or failed lookup establishes nothing.
+function Set-LoaGroupVisibility {
+    param($Group)
+    if (-not $Group.Id) { return }
+    $present = if ($Group -is [Collections.IDictionary]) { $Group.Contains('visibility') }
+               else { $null -ne $Group.PSObject.Properties['visibility'] }
+    $class = 'Unresolved'
+    if ($present) {
+        if ($null -eq $Group.Visibility -or $Group.Visibility -in 'Public','Private') { $class = 'Ordinary' }
+        elseif ($Group.Visibility -eq 'HiddenMembership') { $class = 'Hidden' }
+    }
+    $script:GroupVisibility[[string]$Group.Id] = $class
+}
+
+function Test-LoaMembershipUnavailable {
+    param([string]$GroupId)
+    if ($script:HiddenAccess -eq 'Granted') { return $false }
+    if (-not $GroupId) { return $true }
+    if (-not $script:GroupVisibility.ContainsKey($GroupId)) {
+        $script:GroupVisibility[$GroupId] = 'Unresolved'
+        try {
+            $uri = 'v1.0/groups/' + [uri]::EscapeDataString($GroupId) + '?$select=id,visibility'
+            $group = Invoke-GraphWithRetry -Method GET -Uri $uri -RedactRequest
+            if ($group.Id -eq $GroupId) { Set-LoaGroupVisibility -Group $group }
+        } catch { } # Reuse Unresolved for this run. No per-group diagnostic.
+    }
+    if ($script:GroupVisibility[$GroupId] -ne 'Ordinary') { $script:MembershipGaps[$GroupId] = $true; return $true }
+    return $false
+}
+
+function Get-LoaMembershipWarning {
+    param($Gaps, [int]$PricedPimAccounts, [switch]$EmptyInventory)
+    if ($script:MembershipWarningSent) { return }
+    $parts = [Collections.Generic.List[string]]::new()
+    if ($script:HiddenAccess -ne 'Granted') {
+        $status = if ($script:HiddenAccess -eq 'Missing') { 'is missing from this session' } else { 'could not be confirmed for this session' }
+        $parts.Add("Member.Read.Hidden $status. Hidden group membership may be incomplete. After admin consent, run again in a new session.")
+    }
+    $groups = [Math]::Max([int]$Gaps.Groups, $script:MembershipGaps.Count)
+    if ($groups) {
+        $parts.Add("Membership could not be verified for $groups group(s). Conditional Access policies with unresolved inclusions: $([int]$Gaps.Inclusions). Unresolved exclusions: $([int]$Gaps.Exclusions).")
+    }
+    if ($Gaps.Pim) { $parts.Add('Directory-role PIM membership was incomplete.') }
+    if ($Gaps.PimSchedule) { $parts.Add('PIM role schedules or principal types could not be verified completely.') }
+    if (-not $EmptyInventory -and ($Gaps.Pim -or $Gaps.PimSchedule)) {
+        $parts.Add("Priced Entra ID P2 downgrade assessments requiring review: $PricedPimAccounts.")
+    }
+    if ($parts.Count) {
+        $script:MembershipWarningSent = $true
+        return $parts -join ' '
+    }
+}
+
+function Get-LoaListContinuation {
+    param([string]$Start, [string]$Link)
+    # Derive the trusted origin from the request, never from a continuation.
+    try {
+        $base = [uri]::new($Start, [UriKind]::RelativeOrAbsolute)
+        if (-not $base.IsAbsoluteUri) {
+            $environment = (Get-MgContext -ErrorAction Stop).Environment
+            if (-not $environment) { return }
+            $cloud = Get-MgEnvironment -Name $environment -ErrorAction Stop
+            if ($cloud.Name -ne $environment) { return }
+            $endpoint = $cloud.GraphEndpoint
+            if ($endpoint -isnot [string]) { return }
+            $base = [uri]::new([uri]::new($endpoint), $Start)
+        }
+        if ($Link -match '^(v1\.0|beta)/') { $Link = '/' + $Link }
+        $next = [uri]::new($base, $Link)
+        if ($base.Scheme -ne 'https' -or $next.Scheme -ne 'https' -or $next.UserInfo -or
+            $next.Fragment -or $next.IdnHost -ne $base.IdnHost -or $next.Port -ne $base.Port) { return }
+        return $next.AbsoluteUri
+    } catch { return }
+}
+
+function Get-LoaGroupSize {
+    param([string]$GroupId)
+    if (-not $script:MembershipSizes.ContainsKey($GroupId)) {
+        $size = $null
+        if ($script:PolicySizeFallback.ContainsKey($GroupId) -or
+            ($script:__groupMemberCache[$GroupId] -and $script:__groupMemberCache[$GroupId].Contains('[ALL_TENANT]'))) {
+            # Legacy marker proves the threshold only.
+            $size = 10001
+        } else {
+            try {
+                $countUri = 'v1.0/groups/' + $GroupId + '/transitiveMembers/$count'
+                $raw = Invoke-MgGraphRequest -Method GET -Uri $countUri -Headers @{ ConsistencyLevel = 'eventual' } -ErrorAction Stop
+                if ($null -ne $raw -and [string]$raw -match '^[0-9]+$') { $size = [long]$raw }
+            } catch { $size = $null }
+        }
+        $script:MembershipSizes[$GroupId] = $size
+    }
+    return $script:MembershipSizes[$GroupId]
+}
+
+function Get-LoaGroupReadEvidence {
+    param([string]$GroupId, [switch]$Policy)
+    $size = if ($Policy) { Get-LoaGroupSize $GroupId }
+    $uri = 'v1.0/groups/' + $GroupId + '/transitiveMembers/microsoft.graph.user?$select=userPrincipalName&$top=999'
+    $read = Read-GraphListComplete -Uri $uri -MembershipKey userPrincipalName
+    $first = if ($read.Recovery -eq 'Recovered') { $read.FirstTraversal } else { $read }
+    $members = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    $original = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    foreach ($pair in @(@{Read=$read;Set=$members},@{Read=$first;Set=$original})) {
+        foreach ($item in $pair.Read.Items) {
+            $name = $item.userPrincipalName
+            if ($name -is [string] -and $name.Trim() -and $name.Trim() -ne '[ALL_TENANT]') { [void]$pair.Set.Add($name.Trim().ToLowerInvariant()) }
+        }
+    }
+    $accessGap = Test-LoaMembershipUnavailable $GroupId
+    return @{
+        Members=$members; FirstMembers=$original; FirstCount=$first.FirstCount
+        FirstComplete=($first.Complete -or $first.FailureReason -in 'CountShortfall','MembershipAccess')
+        FirstCause=$first.FailureReason; Cause=$read.FailureReason; Recovery=$read.Recovery
+        Complete=$read.Complete; AccessGap=$accessGap; Grant=$script:HiddenAccess
+        Visibility=$script:GroupVisibility[$GroupId]; Large=($Policy -and $size -gt 10000)
+    }
+}
+
+function Read-LoaCountedMembership {
+    param([string]$Uri, [string]$Key, [int]$MaxPages)
+    $cacheKey = "$Key|$Uri"
+    if ($script:MembershipReads.ContainsKey($cacheKey)) { return $script:MembershipReads[$cacheKey] }
+    $request = @{
+        Uri = $Uri + '&$count=true'
+        Headers = @{ ConsistencyLevel = 'eventual' }
+        MaxPages = $MaxPages
+    }
+    # Count distinct, usable identities before any caller projects the result.
+    # Only a well formed, terminal, short list warrants one fresh traversal.
+    for ($pass = 1; $pass -le 2; $pass++) {
+        $read = Read-GraphListComplete @request
+        $seen = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+        foreach ($item in $read.Items) {
+            # A pipeline would unwrap a single-element array and falsely
+            # validate an id which Get-GovId later rejects as a non-string.
+            $identity = $null
+            if ($item -is [Collections.IDictionary]) { $identity = $item[$Key] }
+            elseif ($null -ne $item -and $item.PSObject.Properties[$Key]) { $identity = $item.PSObject.Properties[$Key].Value }
+            if ($identity -isnot [string] -or -not $identity.Trim() -or $identity.Trim() -eq '[ALL_TENANT]' -or
+                ($Key -eq 'id' -and $identity.Trim() -notmatch '^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$')) {
+                if ($read.Complete) { $read.FailureReason = 'InvalidIdentity'; $read.Complete = $false }
+                continue
+            }
+            [void]$seen.Add($identity.Trim())
+        }
+        $read.DistinctCount = $seen.Count
+        $short = $null -ne $read.FirstCount -and $seen.Count -lt $read.FirstCount
+        if ($pass -eq 1) {
+            $result = $read
+            $result.Recovery = 'None'
+            if ($read.Pages -gt 0 -and $null -eq $read.FirstCount) {
+                Write-Log 'Membership count unavailable. The number of returned members could not be verified.' -Level INFO
+            }
+            if ($read.Complete -and $null -ne $read.FirstCount -and $seen.Count -gt $read.FirstCount) {
+                Write-Log "Membership count surplus ($($seen.Count) against $($read.FirstCount))." -Level WARN
+            }
+            if (-not $read.Complete -or -not $short) { break }
+            $result.Complete = $false
+            $result.FailureReason = 'CountShortfall'
+            Write-Log "Membership count shortfall ($($seen.Count) of $($read.FirstCount)). Reading once more." -Level WARN
+        } else {
+            if ($read.Complete -and $null -ne $read.FirstCount -and -not $short) {
+                $read.FirstTraversal = $result
+                $result = $read
+                $result.Recovery = 'Recovered'
+            } else {
+                # Additional observations belong to the diagnostic record only.
+                $result.Recovery = if (-not $read.Complete) { $read.FailureReason } elseif ($short) { 'StillShort' } else { 'Unverified' }
+                $result.SecondTraversal = $read
+            }
+        }
+    }
+    # A terminal page can still omit every hidden member. Record the gap
+    # on the shared result so no later consumer sees a verified absence.
+    if ($Key -eq 'userPrincipalName' -and $Uri -match '^v1\.0/groups/([^/]+)/' -and (Test-LoaMembershipUnavailable $Matches[1])) {
+        if ($result.Complete) { $result.FailureReason = 'MembershipAccess' }
+        $result.Complete = $false
+    }
+    if (-not $result.Complete -and $Key -eq 'userPrincipalName' -and $Uri -match '^v1\.0/groups/([^/]+)/') {
+        $script:MembershipGaps[$Matches[1]] = $true
+    }
+    $script:MembershipReads[$cacheKey] = $result
+    return $result
+}
+
 function Read-GraphListComplete {
     <#
     .SYNOPSIS
@@ -494,6 +699,12 @@ function Read-GraphListComplete {
         the console. Callers reach the SDK only through this reader and Invoke-GraphWithRetry, never through the SDK request context.
     .PARAMETER Uri
         The first address, relative ('v1.0/...') or absolute, as Invoke-GraphWithRetry takes it.
+    .PARAMETER Headers
+        Additional headers repeated on each same-origin page.
+    .PARAMETER ValidateOrigin
+        Restrict a discovery list to the first Graph origin, including when headerless.
+    .PARAMETER MembershipKey
+        Compare a cast list with its first count and allow one recovery traversal.
     .PARAMETER DeferPimWarning
         Only for the paired PIM reads. Return the body state and let the caller report one group outcome.
     .PARAMETER MaxPages
@@ -504,8 +715,15 @@ function Read-GraphListComplete {
     param(
         [Parameter(Mandatory)][string]$Uri,
         [ValidateRange(1, [int]::MaxValue)][int]$MaxPages = $script:GraphListMaxPages,
-        [switch]$DeferPimWarning
+        [switch]$DeferPimWarning,
+        [hashtable]$Headers,
+        [switch]$ValidateOrigin,
+        [ValidateSet('userPrincipalName', 'id')][string]$MembershipKey
     )
+    if ($MembershipKey) { return Read-LoaCountedMembership -Uri $Uri -Key $MembershipKey -MaxPages $MaxPages }
+    $requestOptions = @{}
+    if ($ValidateOrigin -or $Headers) { $requestOptions.RedactRequest = $true }
+    if ($Headers) { $requestOptions.Headers = $Headers }
     $result = @{
         Items         = [System.Collections.Generic.List[object]]::new()
         Complete      = $false
@@ -515,6 +733,7 @@ function Read-GraphListComplete {
         FailedPage    = 0
         ErrorCode     = ''
     }
+    if ($Headers) { $result.FirstCount = $null; $result.FirstEmpty = $null }
     if ($DeferPimWarning) { $result.BodyState = 'Absent' }
     # Every address asked for: a next link that points back at one of them would make the list endless.
     $asked = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
@@ -525,7 +744,7 @@ function Read-GraphListComplete {
         if ($result.Pages -ge $MaxPages -or -not $asked.Add($next)) { $reason = 'Partial'; break }
         $page = $null
         try {
-            $page = Invoke-GraphWithRetry -Method GET -Uri $next
+            $page = Invoke-GraphWithRetry -Method GET -Uri $next @requestOptions
         } catch {
             $failure = Get-LoaGraphFailureInfo -ErrorRecord $_
             $errorType = $failure.ExceptionType
@@ -545,13 +764,31 @@ function Read-GraphListComplete {
             if (([System.Collections.IDictionary]$page).Contains('value')) { $values = ([System.Collections.IDictionary]$page)['value'] }
             if (([System.Collections.IDictionary]$page).Contains('@odata.nextLink')) { $link = ([System.Collections.IDictionary]$page)['@odata.nextLink'] }
         }
+        if ($Headers -and $null -eq $result.FirstEmpty -and
+            ($null -eq $values -or ($values -is [Collections.IList] -and $values.Count -eq 0))) {
+            # The staged legacy resolver stops here even with a continuation.
+            $result.FirstEmpty = $result.Items.Count
+        }
         if ($values -isnot [System.Collections.IList]) { $reason = 'MalformedPage'; break }
+        if ($Headers -and $result.Pages -eq 0) {
+            $count = $page['@odata.count']
+            if (($count -is [int] -or $count -is [long]) -and $count -ge 0) { $result.FirstCount = $count }
+        }
         foreach ($item in $values) { $result.Items.Add($item) }
         $result.Pages++
         if ($null -eq $link) { $result.Complete = $true; break }
         if ($link -isnot [string]) { $reason = 'MalformedPage'; break }
         if ([string]::IsNullOrWhiteSpace($link)) { $result.Complete = $true; break }
         $next = $link
+        if ($ValidateOrigin -or $Headers) {
+            $next = Get-LoaListContinuation -Start $Uri -Link $link
+            if (-not $next) { $reason = 'Partial'; break }
+            if ($result.Pages -eq 1 -and $Uri -notmatch '^https://') {
+                $canonical = Get-LoaListContinuation -Start $Uri -Link $Uri
+                if (!$canonical) { $reason = 'Partial'; break }
+                [void]$asked.Add($canonical)
+            }
+        }
     }
     if (-not $result.Complete) {
         $result.FailureReason = $reason
@@ -1530,6 +1767,14 @@ function Get-IntuneAppProtectionLeg {
         Kind          = $kind
         NetAnnual     = $netAnnual
     }
+}
+
+# Display only. Both reviewed copy and the CSV-based alternative must
+# recognize the same disclosure, without copying arbitrary account text.
+function Test-LoaIntuneReachGap([string]$Tag, [string]$Text) {
+    if ($Tag -notin 'E3_TO_E1','BIZ_PREMIUM_WASTE','EXO_ONLY_DOWNGRADE') { return $false }
+    $gap = (Get-IntuneAppProtectionSentence -Leg @{Kind='UnknownReach'}).Trim()
+    return $gap -and $Text.Contains($gap)
 }
 
 function Get-IntuneAppProtectionSentence {
@@ -2628,6 +2873,28 @@ function Test-LoaServiceAccount {
 #   EntraRiskCARoles    the same for a risk-based policy
 # Unknown is never "not an admin" and never "no policy applies". It is not "an admin" either: IsAdmin and ADMIN_REVIEW need evidence.
 $script:LoaRoleEvidenceTokens = @{ Admin = 'AdminRoles'; HighPrivAdmin = 'AdminRolesHighPriv'; Ca = 'EntraCARoles'; RiskCa = 'EntraRiskCARoles' }
+
+function Get-LoaCaEvidenceView {
+    # Old saved contexts and scenario fixtures predate the mapping boundary.
+    # Preserve their strings and scoped flags without inventing policy names.
+    param($Ctx)
+    if ($null -ne $Ctx.CaScopeEvidence) { return $Ctx.CaScopeEvidence }
+    $view = @{Source='Legacy'; Markers=@($Ctx.MissingDataSources)}
+    foreach ($kind in 'General','Risk') {
+        $risk = $kind -eq 'Risk'
+        $labels = if ($risk) { $Ctx.RiskPolicies } else { $Ctx.CaPolicies }
+        $flag = if ($risk) { $Ctx.MatchedScopedRiskPolicy } else { $Ctx.MatchedScopedCaPolicy }
+        $role = if ($risk) { 'EntraRiskCARoles' } else { 'EntraCARoles' }
+        $unknown = 'EntraCA' -in $view.Markers -or $role -in $view.Markers -or "EntraCA$kind" -in $view.Markers
+        $count = 0
+        foreach ($part in ([string]$labels -split ';')) { if ($part.Trim()) { $count++ } }
+        $state = if ($count) { 'Covered' } elseif ($unknown) { 'Unknown' } else { 'NotCovered' }
+        $view[$kind] = @{State=$state; Labels=$labels; Count=$count; Causes=@()}
+        $state = if ($flag) { 'Covered' } elseif ($unknown -or "EntraCAScoped$kind" -in $view.Markers) { 'Unknown' } else { 'NotCovered' }
+        $view["Scoped$kind"] = @{State=$state; Labels=''; Count=[int][bool]$flag; Causes=@()}
+    }
+    return $view
+}
 
 function Get-LoaRoleEvidenceToken {
     <#
@@ -8388,7 +8655,7 @@ function Initialize-SkuData {
 
 #region Shared Group Member Cache
 
-$script:__groupMemberCache = @{}
+Reset-LoaGroupMembershipState
 
 function Resolve-GroupMembersWithCache {
     <#
@@ -8398,6 +8665,10 @@ function Resolve-GroupMembersWithCache {
         The Entra ID group object ID.
     .PARAMETER NoCircuitBreaker
         If set, skips the >10K member circuit breaker (used by PIM which needs full expansion).
+    .PARAMETER CheckCount
+        Use the counted Defender path. The directory role and policy callers keep their original first read.
+    .PARAMETER AccessOnly
+        True on a counted read when only the hidden membership permission is uncertain.
     .PARAMETER ResolutionFailed
         Optional [ref] to a bool. Set to $true ONLY when the expansion failed and the caller
         is therefore handed an empty/partial set that is NOT evidence of a small group
@@ -8413,15 +8684,82 @@ function Resolve-GroupMembersWithCache {
     param(
         [string]$GroupId,
         [switch]$NoCircuitBreaker,
-        [ref]$ResolutionFailed
+        [ref]$ResolutionFailed,
+        [switch]$CheckCount,
+        [ref]$AccessOnly
     )
     if (-not $GroupId) { return ,[System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase) }
+
+    $accessGap = Test-LoaMembershipUnavailable $GroupId
+    if ($PSBoundParameters.ContainsKey('ResolutionFailed')) { $ResolutionFailed.Value = $accessGap }
+    if ($CheckCount) {
+        # Size counts all directory objects. Only the cast list's own count
+        # can detect missing users. Remember failed size lookups too.
+        if (-not $accessGap) {
+            $newSize = -not $script:MembershipSizes.ContainsKey($GroupId)
+            $size = Get-LoaGroupSize $GroupId
+            if ($size -gt 10000 -and $newSize) { Write-Log "Large group ($size objects). Using approximate Defender coverage." -Level WARN }
+        }
+        $set = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+        if (-not $accessGap -and -not $NoCircuitBreaker -and $script:MembershipSizes[$GroupId] -gt 10000) {
+            [void]$set.Add('[ALL_TENANT]')
+            $script:__groupMemberCache[$GroupId] = $set
+            return ,$set
+        }
+        $uri = 'v1.0/groups/' + $GroupId + '/transitiveMembers/microsoft.graph.user?$select=userPrincipalName&$top=999'
+        $read = Read-GraphListComplete -Uri $uri -MembershipKey userPrincipalName
+        foreach ($member in $read.Items) {
+            $name = $member.userPrincipalName
+            if ($name -is [string] -and $name.Trim()) { [void]$set.Add($name.Trim().ToLowerInvariant()) }
+        }
+        # Exchange used to warm the CA/PIM resolver before those collectors ran.
+        # Keep its first-pass projection separate from the counted membership
+        # record. A thrown first page never warmed the original cache.
+        if (-not $accessGap -and -not $script:StagedGroupMembers.ContainsKey($GroupId)) {
+            $first = if ($read.Recovery -eq 'Recovered') { $read.FirstTraversal } else { $read }
+            if ($first.Complete -or $first.FailureReason -in 'CountShortfall','InvalidIdentity' -or $null -ne $first.FirstEmpty) {
+                $limit = if ($null -ne $first.FirstEmpty) { $first.FirstEmpty } else { $first.Items.Count }
+                $staged = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+                for ($i = 0; $i -lt $limit; $i++) {
+                    $name = $first.Items[$i].userPrincipalName
+                    # A missing name was skipped. A truthy non-string could make
+                    # the original Trim call fail, leaving no cached result.
+                    if ($name -and $name -isnot [string]) { $staged = $null; break }
+                    if ($name -is [string] -and $name.Trim()) { [void]$staged.Add($name.Trim().ToLowerInvariant()) }
+                }
+                if ($null -ne $staged) { $script:StagedGroupMembers[$GroupId] = $staged }
+            }
+        }
+        if ($PSBoundParameters.ContainsKey('ResolutionFailed')) { $ResolutionFailed.Value = $accessGap -or -not $read.Complete }
+        if ($PSBoundParameters.ContainsKey('AccessOnly')) { $AccessOnly.Value = $accessGap -and $read.FailureReason -eq 'MembershipAccess' }
+        return ,$set
+    }
+
+    # Share only observations across the uncounted callers. The failure
+    # signal above is set on every reuse, including a no-circuit-breaker call.
+    # A positive large size retains the legacy policy price only. Neither
+    # a failed expansion nor PIM's need for actual names can erase it.
+    if ($accessGap -and -not $NoCircuitBreaker -and $script:PolicySizeFallback.ContainsKey($GroupId)) {
+        return ,$script:PolicySizeFallback[$GroupId]
+    }
+    if ($accessGap -and $script:UnreadGroupMembers.ContainsKey($GroupId)) {
+        # An earlier principal lookup bypassed the size check. Keep its
+        # names separate from the policy fallback in either call order.
+        if (-not $NoCircuitBreaker -and (Get-LoaGroupSize $GroupId) -gt 10000) {
+            $marker = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+            [void]$marker.Add('[ALL_TENANT]')
+            $script:PolicySizeFallback[$GroupId] = $marker
+            return ,$marker
+        }
+        return ,$script:UnreadGroupMembers[$GroupId]
+    }
+    if (-not $accessGap -and $script:StagedGroupMembers.ContainsKey($GroupId)) { return ,$script:StagedGroupMembers[$GroupId] }
 
     # If cached and caller doesn't need full expansion, return cached result.
     # If cached result is [ALL_TENANT] but caller needs full expansion (-NoCircuitBreaker),
     # skip cache and do full resolution (then update cache for future callers).
     $wasCachedAsAllTenant = $false
-    if ($script:__groupMemberCache.ContainsKey($GroupId)) {
+    if (-not $accessGap -and $script:__groupMemberCache.ContainsKey($GroupId)) {
         $cached = $script:__groupMemberCache[$GroupId]
         if (-not ($NoCircuitBreaker -and $cached.Contains("[ALL_TENANT]"))) {
             return ,$cached
@@ -8441,6 +8779,11 @@ function Resolve-GroupMembersWithCache {
                 $memberCount = Invoke-MgGraphRequest -Method GET -Uri $countUri -Headers @{ 'ConsistencyLevel' = 'eventual' }
             } catch { }
             if ($null -ne $memberCount -and [int]$memberCount -gt 10000) {
+                if ($accessGap) {
+                    [void]$set.Add("[ALL_TENANT]")
+                    $script:PolicySizeFallback[$GroupId] = $set
+                    return ,$set
+                }
                 Write-Log "Group $GroupId is massive ($memberCount members). Using [ALL_TENANT] marker." -Level WARN
                 [void]$set.Add("[ALL_TENANT]")
                 $script:__groupMemberCache[$GroupId] = $set
@@ -8462,10 +8805,11 @@ function Resolve-GroupMembersWithCache {
         $success = $true
     } catch {
         $expansionFailed = $true
-        Write-Log "Group member expansion failed for $GroupId" -Level WARN
+        if (-not $accessGap) { Write-Log "Group member expansion failed" -Level WARN }
     }
 
-    if ($success) { $script:__groupMemberCache[$GroupId] = $set }
+    if ($accessGap) { $script:UnreadGroupMembers[$GroupId] = $set }
+    elseif ($success) { $script:__groupMemberCache[$GroupId] = $set }
     elseif ($wasCachedAsAllTenant) {
         # The group was previously identified as massive (>10K members, [ALL_TENANT]
         # sentinel) and this -NoCircuitBreaker full re-expansion just threw partway
@@ -14727,7 +15071,7 @@ function Resolve-LoaRunCompanion {
 #endregion
 
 Export-ModuleMember -Function @(
-    'Get-LoaRoleEvidenceToken', 'Get-LoaAdminRoleCertainty', 'Test-LoaAdminStatusUnresolved', 'Test-LoaCaScopeUnresolved', 'Get-LoaCaUncheckedSentence', 'Set-LoaAdminEvidenceHold',
+    'Get-LoaCaEvidenceView', 'Get-LoaRoleEvidenceToken', 'Get-LoaAdminRoleCertainty', 'Test-LoaAdminStatusUnresolved', 'Test-LoaCaScopeUnresolved', 'Get-LoaCaUncheckedSentence', 'Set-LoaAdminEvidenceHold',
     'Get-LoaRunStamp',
     'Resolve-LoaRunCompanion',
     'ConvertTo-CsvLine',
@@ -14741,6 +15085,11 @@ Export-ModuleMember -Function @(
     'Get-LoaGraphFailureInfo',
     'Get-LoaPimGroupReadState',
     'Read-GraphListComplete',
+    'Reset-LoaGroupMembershipState',
+    'Set-LoaGroupVisibility',
+    'Test-LoaMembershipUnavailable',
+    'Get-LoaMembershipWarning',
+    'Get-LoaGroupReadEvidence',
     'Test-EvidenceEnumerationComplete',
     'Get-Intensity',
     'ConvertTo-NumericField',
@@ -14764,7 +15113,7 @@ Export-ModuleMember -Function @(
     'Get-IntuneDependencyFinding',
     'Get-IntuneAppProtectionState',
     'Get-IntuneAppProtectionLeg',
-    'Get-IntuneAppProtectionSentence',
+    'Get-IntuneAppProtectionSentence', 'Test-LoaIntuneReachGap',
     'Get-EntraGovernanceState',
     'Get-EntraGovernanceText',
     'Get-MdoDependencyFinding',

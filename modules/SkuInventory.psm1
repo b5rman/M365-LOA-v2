@@ -1563,16 +1563,21 @@ function Get-TenantSkuInventory {
     $groupLicenseInventory = [System.Collections.Generic.List[PSCustomObject]]::new()
     $groupDirectOverlap = @{}
     try {
-        $licensedGroups = @(Get-MgGroup -All -Property Id, DisplayName, AssignedLicenses, MembershipRule | Where-Object { $_.AssignedLicenses -and $_.AssignedLicenses.Count -gt 0 })
+        $licensedGroups = @(Get-MgGroup -All -Property Id, DisplayName, AssignedLicenses, MembershipRule, Visibility -ErrorAction Stop | ForEach-Object {
+            Set-LoaGroupVisibility -Group $_
+            if ($_.AssignedLicenses -and $_.AssignedLicenses.Count -gt 0) { $_ }
+        })
         foreach ($lg in $licensedGroups) {
-            $memberCount = 0
-            try { $memberCount = (Invoke-GraphWithRetry -Method GET -Uri "https://graph.microsoft.com/v1.0/groups/$($lg.Id)/members/`$count" -Headers @{ 'ConsistencyLevel' = 'eventual' }) }
-            catch {
-                # No Get-MgGroupMember -All fallback: paging EVERY member of a large
-                # group just to count it is unbounded (tens of thousands of objects).
-                # -1 = count unavailable, same sentinel the old double-failure path used.
-                Write-Log "Member count unavailable for licensing group '$($lg.DisplayName)' -- /members/`$count endpoint failed" -Level WARN
-                $memberCount = -1
+            # No Get-MgGroupMember fallback. A zero is useful only with verified access.
+            $memberCount = -1
+            if (-not (Test-LoaMembershipUnavailable $lg.Id)) {
+                try {
+                    $rawCount = Invoke-GraphWithRetry -Method GET -Uri "https://graph.microsoft.com/v1.0/groups/$($lg.Id)/members/`$count" -Headers @{ 'ConsistencyLevel' = 'eventual' }
+                    if ([string]$rawCount -notmatch '^[0-9]+$') { throw 'Invalid count' }
+                    $memberCount = [int]$rawCount
+                } catch {
+                    Write-Log "Member count unavailable for a licensing group -- /members/`$count endpoint failed" -Level WARN
+                }
             }
             $skuNames = @()
             foreach ($alic in $lg.AssignedLicenses) {

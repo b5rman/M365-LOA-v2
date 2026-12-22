@@ -1503,6 +1503,7 @@ function Read-Host {
         return 'Y'
     }
     if ($Prompt -like '*Use existing app*') {
+        if ($StubScenario -in 'upload-fails','declaration-fails') { return 'Y' }
         if ($StubScenario -eq 'no-answer-to-existing-app') { return $null }
         return 'N'
     }
@@ -1545,7 +1546,11 @@ function Get-MgContext {
     return [pscustomobject]@{ TenantId = '00000000-0000-0000-0000-000000000001' }
 }
 function Invoke-MgGraphRequest { return @{ value = @(@{ displayName = 'Contoso' }) } }
-function New-SelfSignedCertificate { return [pscustomobject]@{ Thumbprint = '0000000000000000000000000000000000000000' } }
+function New-SelfSignedCertificate {
+    $cert = [pscustomobject]@{ Thumbprint = '0000000000000000000000000000000000000000' }
+    $cert | Add-Member ScriptMethod GetRawCertData { [byte[]](1,2) }
+    return $cert
+}
 function Export-PfxCertificate { }
 function Export-Certificate { }
 function Start-Sleep { }
@@ -1558,6 +1563,12 @@ function Get-MgApplication {
     })
 }
 
+function Get-MgServicePrincipal { @{AppRoles=@()} }
+function Update-MgApplication {
+    [CmdletBinding()]param($ApplicationId,$KeyCredentials,$RequiredResourceAccess)
+    if ($KeyCredentials -and $StubScenario -eq 'upload-fails') { Write-Error 'Stub refused upload-fails' }
+    if ($RequiredResourceAccess -and $StubScenario -eq 'declaration-fails') { Write-Error 'Stub refused declaration-fails' }
+}
 if ($OuterLog) { Start-Transcript -LiteralPath $OuterLog | Out-Null }
 Set-Location -LiteralPath $WorkDir
 # An operator console whose error preference is 'Stop'.
@@ -1634,6 +1645,28 @@ while ($stillOpen -lt 5) {
             $Result.LogText | Should -Match 'Setup log saved to: '
             $Result.StrayLogs.Count | Should -Be 0 -Because 'no log may land in the launch directory or the auditor package under it'
         }
+    }
+
+    It 'closes the setup transcript on update failure <Scenario> under <Shell>' -ForEach @(
+        @{ Scenario = 'upload-fails'; Shell = 'pwsh' }
+        @{ Scenario = 'declaration-fails'; Shell = 'pwsh' }
+        @{ Scenario = 'upload-fails'; Shell = 'Windows' }
+        @{ Scenario = 'declaration-fails'; Shell = 'Windows' }
+    ) {
+        $engine = $script:pwshPath
+        if ($Shell -eq 'Windows') {
+            if (-not (Test-Path -LiteralPath $script:winPsPath)) {
+                Set-ItResult -Skipped -Because 'Windows PowerShell 5.1 is unavailable'
+                return
+            }
+            $engine = $script:winPsPath
+        }
+        $r = Invoke-SetupScenario -Scenario $Scenario -Engine $engine
+        $r.ChildExit | Should -Not -Be 0
+        $r.LogText | Should -Match "(?s)-- error detail \(for troubleshooting\) --\s+Message: Stub refused $Scenario.*Setup log saved to: "
+        $r.LogText | Should -Not -Match 'STEP 7:'
+        $r.Completed | Should -BeFalse
+        Assert-OneClosedSetupLog $r
     }
 
     It 'CONTROL: a cancelled run writes one timestamped log next to the script, announces it, and closes it' {
@@ -2120,9 +2153,8 @@ Describe 'App-Registration setup: the Intune app management permission (Lane B, 
     It 'Declares the permissions (STEP 6) before it grants consent (STEP 8), in the script itself' {
         $statements = @($script:setupAst.EndBlock.Statements)
         $declare = @($statements | Where-Object {
-            $_ -is [System.Management.Automation.Language.PipelineAst] -and $_.PipelineElements.Count -eq 1 -and
-            $_.PipelineElements[0] -is [System.Management.Automation.Language.CommandAst] -and $_.PipelineElements[0].GetCommandName() -eq 'Update-MgApplication' -and
-            @($_.PipelineElements[0].CommandElements | Where-Object { $_ -is [System.Management.Automation.Language.CommandParameterAst] -and $_.ParameterName -eq 'RequiredResourceAccess' }).Count -eq 1 })
+            $_ -is [System.Management.Automation.Language.TryStatementAst] -and
+            $_.Body.Extent.Text -match '^\{\s*Update-MgApplication .* -RequiredResourceAccess ' })
         $consent = @($statements | Where-Object { $_ -is [System.Management.Automation.Language.TryStatementAst] -and $_.Body.Extent.Text -match '\$consentGranted\s*=\s*0' })
         $declare.Count | Should -Be 1 -Because 'non-vacuity: STEP 6 has one top-level Update-MgApplication -RequiredResourceAccess'
         $consent.Count | Should -Be 1 -Because 'non-vacuity: STEP 8 has one top-level consent try'
@@ -2135,32 +2167,35 @@ Describe 'App-Registration setup: the Intune app management permission (Lane B, 
             $graphLookup = @(0..($statements.Count - 1) | Where-Object { $statements[$_] -is [System.Management.Automation.Language.AssignmentStatementAst] -and $statements[$_].Left.Extent.Text -eq '$graphSP' })
             $declare = @(0..($statements.Count - 1) | Where-Object {
                 $statement = $statements[$_]
-                $statement -is [System.Management.Automation.Language.PipelineAst] -and $statement.PipelineElements.Count -eq 1 -and
-                $statement.PipelineElements[0] -is [System.Management.Automation.Language.CommandAst] -and $statement.PipelineElements[0].GetCommandName() -eq 'Update-MgApplication' -and
-                @($statement.PipelineElements[0].CommandElements | Where-Object { $_ -is [System.Management.Automation.Language.CommandParameterAst] -and $_.ParameterName -eq 'RequiredResourceAccess' }).Count -eq 1 })
+                $statement -is [System.Management.Automation.Language.TryStatementAst] -and
+                $statement.Body.Extent.Text -match '^\{\s*Update-MgApplication .* -RequiredResourceAccess ' })
             $consent = @($statements | Where-Object { $_ -is [System.Management.Automation.Language.TryStatementAst] -and $_.Body.Extent.Text -match '\$consentGranted\s*=\s*0' })
             if ($graphLookup.Count -ne 1 -or $declare.Count -ne 1 -or $consent.Count -ne 1 -or $declare[0] -le $graphLookup[0]) {
                 throw "Expected one STEP 6 block (the `$graphSP lookup up to Update-MgApplication -RequiredResourceAccess) and one STEP 8 consent try in LOA-App-Registration-Setup.ps1, found $($graphLookup.Count) / $($declare.Count) / $($consent.Count) -- test needs updating"
             }
             $script:rerunStep6Text = (($statements[$graphLookup[0]..$declare[0]] | ForEach-Object { $_.Extent.Text }) -join "`n")
-            $script:rerunStep8Text = $consent[0].Extent.Text
+            $start=$script:setupSource.IndexOf('# STEP 8b:')
+            $end=$script:setupSource.IndexOf('# STEP 9:', $start)
+            $script:rerunStep8Text = $consent[0].Extent.Text + "`n" + $script:setupSource.Substring($start,$end-$start)
             $script:rerunConfigText = Get-SetupAssignmentText -Name @('graphPermissions', 'graphPermGranted', 'graphPermIdToName')
 
             # The app was set up by an earlier release: its Graph block holds every permission but $NewName, the tenant holds a grant for each of those, and it also
             # declares a role of another resource. The new permission's role id is granted on ANOTHER resource, which must never count as the Graph grant.
             function Invoke-RerunOnExistingApp {
-                param([string]$NewName)
+                param([string]$NewName,[string]$Mode='Upgrade')
                 $harness = {
-                    param($ConfigText, $Step6Text, $Step8Text, $NewName)
+                    param($ConfigText, $Step6Text, $Step8Text, $NewName, $Mode)
                     $ErrorActionPreference = 'Continue'
                     $calls = @{ Declared = $null; Created = [System.Collections.Generic.List[string]]::new(); Order = [System.Collections.Generic.List[string]]::new() }
-                    function Write-Host { }
+                    $messages=[Collections.Generic.List[string]]::new()
+                    function Write-Host { $messages.Add([string]$args[0]) }
                     function Write-ErrorDetail { param($ErrorRecord) }
                     function Start-Sleep { param($Seconds) }
                     function Read-Host { throw 'Stub: a re-run that needs no answer must not prompt' }
                     . ([scriptblock]::Create($ConfigText))
                     foreach ($seed in $graphPermissions) { $graphPermGranted[$seed] = 'Failed' }
                     $graphRoles = @(foreach ($name in @(@($graphPermissions) + $NewName | Select-Object -Unique)) { [pscustomobject]@{ Value = $name; Id = "role-$name" } })
+                    if ($Mode -eq 'MissingLookup') { $graphRoles=@($graphRoles | Where-Object Value -ne $NewName) }
                     function Get-MgServicePrincipal {
                         [CmdletBinding()]
                         param([string]$Filter, [string]$Select)
@@ -2170,6 +2205,11 @@ Describe 'App-Registration setup: the Intune app management permission (Lane B, 
                         [CmdletBinding()]
                         param([string]$ApplicationId)
                         $earlierGraphAccess = @(foreach ($name in $graphPermissions) { if ($name -ne $NewName) { [pscustomobject]@{ Id = "role-$name"; Type = 'Role' } } })
+                        if ($Mode -eq 'Fresh') { return [pscustomobject]@{ RequiredResourceAccess=@() } }
+                        if ($Mode -in 'Extra','Repeat') {
+                            $earlierGraphAccess+=@([pscustomobject]@{Id='extra';Type='Role'},[pscustomobject]@{Id='extra';Type='Role'},[pscustomobject]@{Id='other';Type='Scope'})
+                            if ($Mode -eq 'Repeat') { $earlierGraphAccess+= [pscustomobject]@{Id="role-$NewName";Type='Role'} }
+                        }
                         return [pscustomobject]@{ RequiredResourceAccess = @(
                             [pscustomobject]@{ ResourceAppId = '00000003-0000-0000-c000-000000000000'; ResourceAccess = $earlierGraphAccess }
                             [pscustomobject]@{ ResourceAppId = '00000002-0000-0ff1-ce00-000000000000'; ResourceAccess = @([pscustomobject]@{ Id = 'exchange-manage-as-app-role'; Type = 'Role' }) }) }
@@ -2183,12 +2223,18 @@ Describe 'App-Registration setup: the Intune app management permission (Lane B, 
                     function Get-MgServicePrincipalAppRoleAssignment {
                         [CmdletBinding()]
                         param([string]$ServicePrincipalId, [switch]$All)
-                        foreach ($name in $graphPermissions) { if ($name -ne $NewName) { [pscustomobject]@{ AppRoleId = "role-$name"; ResourceId = 'graph-resource-sp' } } }
+                        if ($Mode -eq 'Fresh') { return }
+                        if ($Mode -eq 'LaterPage' -and $All) { [pscustomobject]@{AppRoleId="role-$NewName";ResourceId='graph-resource-sp'} }
+                        $reconciling=$All -and $PSBoundParameters.ErrorAction -eq 'Stop'
+                        if ($reconciling -and $Mode -eq 'Unverified') { throw 'query failed' }
+                        if ($reconciling -and $Mode -eq 'Portal') { [pscustomobject]@{AppRoleId="role-$NewName";ResourceId='graph-resource-sp'} }
+                        foreach ($name in $graphPermissions) { if ($name -ne $NewName -or $Mode -eq 'Repeat') { [pscustomobject]@{ AppRoleId = "role-$name"; ResourceId = 'graph-resource-sp' } } }
                         [pscustomobject]@{ AppRoleId = "role-$NewName"; ResourceId = 'another-resource-sp' }
                     }
                     function New-MgServicePrincipalAppRoleAssignment {
                         [CmdletBinding()]
                         param([string]$ServicePrincipalId, [string]$PrincipalId, [string]$ResourceId, [string]$AppRoleId)
+                        if ($Mode -in 'Denied','Unverified','Portal') { throw 'not granted' }
                         $calls.Created.Add("$ResourceId/$AppRoleId")
                         $calls.Order.Add('consent')
                         return [pscustomobject]@{ Id = 'new-assignment' }
@@ -2198,6 +2244,7 @@ Describe 'App-Registration setup: the Intune app management permission (Lane B, 
                     . ([scriptblock]::Create($Step6Text))
                     . ([scriptblock]::Create($Step8Text))
                     return [pscustomobject]@{
+                        Messages      = $messages -join " "
                         Declared      = $calls.Declared
                         Created       = [string[]]@($calls.Created)
                         Order         = [string[]]@($calls.Order)
@@ -2206,8 +2253,100 @@ Describe 'App-Registration setup: the Intune app management permission (Lane B, 
                         Requested     = [string[]]@($graphPermissions)
                     }
                 }
-                return & $harness $script:rerunConfigText $script:rerunStep6Text $script:rerunStep8Text $NewName
+                return & $harness $script:rerunConfigText $script:rerunStep6Text $script:rerunStep8Text $NewName $Mode
             }
+        }
+
+
+        It 'hidden membership upgrade still creates a certificate and package and preserves earlier keys on repeat' {
+            $statements=$script:setupAst.EndBlock.Statements
+            $certStep=@($statements | Where-Object { $_.Extent.Text -match '^\$cert = New-SelfSignedCertificate ' })
+            $upload=@($statements | Where-Object { $_.Extent.Text -match '^try\s*\{\s*Update-MgApplication .* -KeyCredentials ' })
+            $keyStart=@($statements | Where-Object { $_.Extent.Text -match '^\$newKeyCredential =' })
+            $package=@($statements | Where-Object { $_.Extent.Text -match '^\$connectionConfig (=|\|)' })
+            $certStep.Count | Should -Be 1
+            $upload.Count | Should -Be 1
+            $keyStart.Count | Should -Be 1
+            $package.Count | Should -Be 2
+            $keySteps=$statements | Where-Object { $_.Extent.StartOffset -ge $keyStart[0].Extent.StartOffset -and $_.Extent.EndOffset -le $upload[0].Extent.EndOffset }
+            $work=@($certStep)+@($keySteps)+@($package)
+            $steps=[scriptblock]::Create(($work.Extent.Text -join "`n"))
+            $state=@{Keys=@(@{Key='initial';Type='AsymmetricX509Cert';Usage='Verify'}); Issued=0}
+            function New-SelfSignedCertificate {
+                $state.Issued++
+                $item=[pscustomobject]@{Thumbprint="fixture-$($state.Issued)"}
+                $item | Add-Member ScriptMethod GetRawCertData { $this.Thumbprint }
+                $item
+            }
+            function Get-MgApplication {
+                [CmdletBinding()]param($ApplicationId,$Property)
+                if ($Property -ne 'KeyCredentials') { throw 'keys must be projected' }
+                @{KeyCredentials=$state.Keys}
+            }
+            function Update-MgApplication {
+                [CmdletBinding()]param($ApplicationId,$KeyCredentials)
+                $state.Keys=$KeyCredentials
+            }
+            function Write-ErrorDetail {}
+            function Stop-SetupLog {}
+            $app=@{Id='fixture'}
+            foreach ($pass in 1,2) {
+                $packageDir=(New-Item -ItemType Directory "$TestDrive/package-$pass").FullName
+                & $steps
+                $state.Keys.Count | Should -Be ($pass+1)
+                $state.Keys[0].Key | Should -BeExactly 'initial'
+                $state.Keys[$pass].Key | Should -BeExactly "fixture-$pass"
+                (Get-Content "$packageDir/LOA-Connection.json" -Raw | ConvertFrom-Json).CertificateThumbprint | Should -BeExactly "fixture-$pass"
+            }
+            $state.Keys[1].Key | Should -BeExactly 'fixture-1'
+            $state.Keys[0].Key=$null
+            { & $steps } | Should -Throw '*preserve existing credentials*'
+            $state.Keys.Count | Should -Be 3
+        }
+
+        It 'hidden membership reconciliation reports <Mode> accurately' -ForEach @(
+            @{Mode='Unverified';Expected='Unverified';Counts='20 granted, 0 failed, 1 unverified'}
+            @{Mode='Portal';Expected='Granted';Counts='21 granted, 0 failed, 0 unverified'}
+            @{Mode='Denied';Expected='Failed';Counts='20 granted, 1 failed, 0 unverified'}
+        ) {
+            $run=Invoke-RerunOnExistingApp Member.Read.Hidden $Mode
+            $run.Granted['Member.Read.Hidden'] | Should -Be $Expected
+            $run.Messages | Should -Match $Counts
+        }
+
+        It 'Hidden membership is the sole requested role delta for a fresh application' {
+            $run=Invoke-RerunOnExistingApp Member.Read.Hidden Fresh
+            $prior=@('User.Read.All','Group.Read.All','Organization.Read.All','ReportSettings.ReadWrite.All','Reports.Read.All','AuditLog.Read.All','Directory.Read.All','Policy.Read.All','RoleManagement.Read.Directory','PrivilegedEligibilitySchedule.Read.AzureADGroup','PrivilegedAssignmentSchedule.Read.AzureADGroup','RoleManagementPolicy.Read.AzureADGroup','AccessReview.Read.All','EntitlementManagement.Read.All','CloudLicensing.Read.All','DeviceManagementManagedDevices.Read.All','DeviceManagementApps.Read.All','CloudPC.Read.All','CallRecords.Read.All','AuditLogsQuery.Read.All')
+            @($run.Requested | Where-Object { $_ -ne 'Member.Read.Hidden' }) | Should -BeExactly $prior
+            $run.Requested.Count | Should -Be ($prior.Count+1)
+            $run.Granted['Member.Read.Hidden'] | Should -Be 'Granted'
+            $run.Created.Count | Should -Be $run.Requested.Count
+            @($run.Declared[0].ResourceAccess | Where-Object Type -ne 'Role').Count | Should -Be 0
+            $script:setupSource | Should -Match '"Member.Read.Hidden"\s*=\s*"[^"]*hidden'
+        }
+
+        It 'Hidden membership preserves prior resource entries on <_>' -ForEach @('Extra','Repeat') {
+            $run=Invoke-RerunOnExistingApp Member.Read.Hidden $_
+            $run.Declared.Count | Should -Be 2
+            $entries=@($run.Declared.ResourceAccess | ForEach-Object { "$($_.Type)/$($_.Id)" })
+            foreach ($value in 'Role/extra','Scope/other','Role/exchange-manage-as-app-role','Role/role-Member.Read.Hidden') {
+                @($entries | Where-Object {$_ -eq $value}).Count | Should -Be 1
+            }
+            $run.Created.Count | Should -Be $(if ($_ -eq 'Repeat') {0} else {1})
+            if ($_ -eq 'Extra') { $run.Created[0] | Should -BeExactly 'graph-resource-sp/role-Member.Read.Hidden' }
+        }
+
+        It 'hidden membership skips the existing grant even on a later assignment page' {
+            $run=Invoke-RerunOnExistingApp Member.Read.Hidden LaterPage
+            $run.Created.Count | Should -Be 0
+            $run.Granted['Member.Read.Hidden'] | Should -BeExactly 'Granted'
+        }
+
+        It 'Hidden membership lookup failure cannot be reported as complete consent' {
+            $run=Invoke-RerunOnExistingApp Member.Read.Hidden MissingLookup
+            $run.Granted['Member.Read.Hidden'] | Should -Be 'Failed'
+            $run.Messages | Should -Not -Match 'All \d+ permissions consented|Admin consent granted successfully'
+            $run.Messages | Should -Match '1 unresolved'
         }
 
         It 'STEP 6 re-declares the whole Graph block from $graphPermissions (the new role included, the other resource kept)' {

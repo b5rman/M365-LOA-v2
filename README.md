@@ -137,13 +137,22 @@ Table of Contents after generation (see [Notes](#notes)).
 
 ### Graph API Permissions
 
-The setup script grants these application permissions; all are read-only except
+**Existing registrations need renewed admin consent before the next assessment.**
+Choose one upgrade route.
+
+- Rerun setup on the existing registration and grant consent. Setup preserves existing permissions and certificates, adds a new certificate and generates a new audit package.
+- In the Entra admin center, open the registration's API permissions, add the Microsoft Graph **application** permission `Member.Read.Hidden` and grant admin consent. This route keeps the current certificate and package.
+
+Start a fresh session after consent. The assessment can still run without verified access. In that case, hidden groups and groups whose visibility could not be established may have incomplete membership, even if a query returns no members. The audit uses this read permission for groups only. The permission also allows reading hidden administrative unit memberships.
+
+The setup script grants these application permissions. All are read-only except
 `ReportSettings.ReadWrite.All`.
 
 | Permission | Required For |
 |------------|-------------|
 | User.Read.All | User properties and assigned licences |
 | Group.Read.All | Licensing group names and members |
+| Member.Read.Hidden | Hidden group memberships for assignments and policy scope |
 | Organization.Read.All | Subscribed SKUs, subscriptions |
 | ReportSettings.ReadWrite.All | Microsoft 365 usage reports hide user names by default; this permission lets the run show real names so usage can be matched to accounts (see [Notes](#notes)) |
 | Reports.Read.All | The usage and Copilot reports |
@@ -536,7 +545,7 @@ remediation/
 App registration/
   LOA-App-Registration-Setup.ps1         # App registration and certificate setup
 tools/
-  Invoke-SeatSweep.ps1                   # Differential seat sweep: the full check set over 656,656 synthetic seats on two trees, every difference classified -- the gate for any change to a figure
+  Invoke-SeatSweep.ps1                   # Differential seat sweep: the full check set over 657,052 synthetic seats (656,656 core plus 396 policy controls) on two trees, every difference classified -- the gate for any change to a figure
   SeatSweep.Worker.ps1                   # Its per-tree worker (runs in a child pwsh, one per tree)
   SeatSweep.Compare.psm1                 # Its comparator and markdown summary
   SeatSweep.Grid.psd1                    # Its seat grid as data: licence stacks, account shapes, traits, tenant axes

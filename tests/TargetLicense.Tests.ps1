@@ -613,6 +613,12 @@ Describe 'Accuracy fold -- Get-TargetLicenseBlockers + measured gates (R1/B1/A1/
             (Get-BlkTier @{ 'Assigned Licenses'='SPE_E5'; 'Mailbox Size (MB)'='9000' } -Cur 'E5' -Base 'SPE_E5').BlockCodes | Should -Not -Contain 'RISK_CA_P2'
         }
 
+        It 'C3 risk gap discloses an unpriced and unconfirmed P2 requirement' {
+            $u = Get-BlkTier @{ 'Assigned Licenses'='SPE_E5'; 'Mailbox Size (MB)'='9000'; 'Missing Data Sources'='EntraCARisk' } -Cur 'E5' -Base 'SPE_E5'
+            $u.Review | Should -BeTrue
+            $u.BlockCodes | Should -Contain 'RISK_CA_P2'
+            $u.BlockReason | Should -Match 'could not be confirmed'
+        }
         It 'A4 (audit finding 07): a risk-based scope that could not be confirmed discloses the P2 strip, and says the scope is unconfirmed' {
             $u = Get-BlkTier @{ 'Assigned Licenses'='SPE_E5'; 'Mailbox Size (MB)'='9000'; 'Missing Data Sources'='EntraCARoles; EntraRiskCARoles' } -Cur 'E5' -Base 'SPE_E5'
             $u.Blocked    | Should -BeFalse
@@ -1297,6 +1303,11 @@ Describe 'Get-TargetComplianceAddon (directional net -- spec 2.4)' {
         $r.MonthlyEUR | Should -Be (Get-SkuMonthlyPrice 'AAD_PREMIUM')
         $r.Parts      | Should -Contain 'Conditional Access (Entra ID P1)'
         $r.Review     | Should -BeFalse
+    }
+    It 'C3 general gap retains one P1 charge even with overlapping markers' -ForEach 'EntraCAGeneral','EntraCAGeneral; EntraCA' {
+        $r = Get-CompAddon @{ 'Missing Data Sources'=$_; 'CA Policy Scope'=' ' }
+        $r.MonthlyEUR | Should -Be (Get-SkuMonthlyPrice 'AAD_PREMIUM')
+        $r.Review | Should -BeTrue
     }
     It 'audit finding 07: a policy scope that is unknown for the account keeps Entra P1 conservatively, at Review' {
         $r = Get-CompAddon @{ 'Missing Data Sources' = 'EntraCARoles' }

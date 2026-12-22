@@ -83962,7 +83962,9 @@ Describe '025-NonHumanPremium -- compliance netting' {
 
     It 'SOURCE -- both legs are priced through the shared helper, per token' {
         $code = @(Get-Content (Join-Path $script:scenarioDir '025-NonHumanPremium.ps1') | Where-Object { $_ -notmatch '^\s*#' })
-        @($code | Where-Object { $_ -match 'Get-ComplianceNettingAddon -AddCaLeg' }).Count | Should -Be 2 -Because 'measured and precautionary, each with both legs'
+        @($code | Where-Object { $_ -match '\$net(Measured|Precaution)025\s+= Get-ComplianceNettingAddon -AddCaLeg .+ -AddMdoLeg ' }).Count | Should -Be 2
+        @($code | Where-Object { $_ -match '\$p1Price025 = \(Get-ComplianceNettingAddon -AddCaLeg \$true -AddMdoLeg \$false\)\.MonthlyAddon' }).Count | Should -Be 1 -Because 'the unread inclusion is priced separately so it cannot exhaust a booked route'
+        @($code | Where-Object { $_ -match 'Get-ComplianceNettingAddon' }).Count | Should -Be 3
         @($code | Where-Object { $_ -match "Get-SkuMonthlyPrice ['`"](ATP_ENTERPRISE|AAD_PREMIUM)" }) | Should -BeNullOrEmpty -Because 'the helper owns both prices and both labels (RC5)'
         # The in-scope tests are 020's and 260's idioms, and neither list is ever split here.
         @($code | Where-Object { $_ -match '\$ctx\.MdoCoverageNonBuiltIn -and \$ctx\.MdoSharedDomainOk' }).Count | Should -Be 1

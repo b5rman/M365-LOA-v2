@@ -221,12 +221,15 @@ function Get-ExoData {
     # coverage while its stage still reads "fully evaluated". Reset at the start of every
     # participating stage, read after that stage's rule loop.
     $script:__mdoResolutionFailures = 0
+    $script:__mdoAccessGaps = 0
 
     # ── Group member resolution (delegates to shared cache in Helpers.psm1) ──
     function Get-GroupMemberUpns {
         param([string]$GroupId)
         $expansionFailed = $false
-        $members = Resolve-GroupMembersWithCache -GroupId $GroupId -ResolutionFailed ([ref]$expansionFailed)
+        $accessOnly = $false
+        $members = Resolve-GroupMembersWithCache -GroupId $GroupId -CheckCount -ResolutionFailed ([ref]$expansionFailed) -AccessOnly ([ref]$accessOnly)
+        if ($accessOnly) { $script:__mdoAccessGaps++ }
         if ($expansionFailed) { $script:__mdoResolutionFailures++ }
         return ,$members
     }
@@ -429,12 +432,17 @@ function Get-ExoData {
         if ($null -ne $SkippedWarnings) { [void]$SkippedWarnings.Add("MDO Built-in Protection - $($_.Exception.Message)") }
     }
 
+    # Built-in resolution is diagnostic only. Never let it demote the four
+    # participating stages or silently report a complete built-in exception list.
+    if ($script:__mdoResolutionFailures -gt 0) { $mdoBuiltInLoaded = $false }
+
     # ── 2) Preset security policy rules ──
     # The four stages below each reset the FU-11 counter first, so a resolution failure is
     # attributed to the stage that suffered it -- and Built-in Protection (stage 1, excluded
     # from MdoCoverageChecked) cannot leak its failures into a participating stage.
     $mdoPresetLoaded = $true
     $script:__mdoResolutionFailures = 0
+    $script:__mdoAccessGaps = 0
     try {
         $presetRules = @(Get-ATPProtectionPolicyRule -ErrorAction Stop)
         for ($ri = 0; $ri -lt $presetRules.Count; $ri++) {
@@ -473,13 +481,16 @@ function Get-ExoData {
     # entry is emitted by the existing INCOMPLETE block, which is the only append site.
     if ($script:__mdoResolutionFailures -gt 0) {
         $mdoPresetLoaded = $false
-        [void]$mdoInnerFailedStages.Add('Preset Security Policies')
-        Write-Log "MDO Preset rule scope under-evaluated: $($script:__mdoResolutionFailures) identity resolution failure(s)" -Level WARN
+        if ($script:__mdoResolutionFailures -gt $script:__mdoAccessGaps) {
+            [void]$mdoInnerFailedStages.Add('Preset Security Policies')
+            Write-Log "MDO Preset rule scope under-evaluated: $($script:__mdoResolutionFailures) identity resolution failure(s)" -Level WARN
+        }
     }
 
     # ── 3) Custom Safe Links rules ──
     $mdoSafeLinksLoaded = $true
     $script:__mdoResolutionFailures = 0
+    $script:__mdoAccessGaps = 0
     try {
         $slRules = @(Get-SafeLinksRule -ErrorAction Stop)
         for ($ri = 0; $ri -lt $slRules.Count; $ri++) {
@@ -507,13 +518,16 @@ function Get-ExoData {
     }
     if ($script:__mdoResolutionFailures -gt 0) {
         $mdoSafeLinksLoaded = $false
-        [void]$mdoInnerFailedStages.Add('Safe Links')
-        Write-Log "MDO Safe Links rule scope under-evaluated: $($script:__mdoResolutionFailures) identity resolution failure(s)" -Level WARN
+        if ($script:__mdoResolutionFailures -gt $script:__mdoAccessGaps) {
+            [void]$mdoInnerFailedStages.Add('Safe Links')
+            Write-Log "MDO Safe Links rule scope under-evaluated: $($script:__mdoResolutionFailures) identity resolution failure(s)" -Level WARN
+        }
     }
 
     # ── 4) Custom Safe Attachments rules ──
     $mdoSafeAttachLoaded = $true
     $script:__mdoResolutionFailures = 0
+    $script:__mdoAccessGaps = 0
     try {
         $saRules = @(Get-SafeAttachmentRule -ErrorAction Stop)
         for ($ri = 0; $ri -lt $saRules.Count; $ri++) {
@@ -541,13 +555,16 @@ function Get-ExoData {
     }
     if ($script:__mdoResolutionFailures -gt 0) {
         $mdoSafeAttachLoaded = $false
-        [void]$mdoInnerFailedStages.Add('Safe Attachments')
-        Write-Log "MDO Safe Attachments rule scope under-evaluated: $($script:__mdoResolutionFailures) identity resolution failure(s)" -Level WARN
+        if ($script:__mdoResolutionFailures -gt $script:__mdoAccessGaps) {
+            [void]$mdoInnerFailedStages.Add('Safe Attachments')
+            Write-Log "MDO Safe Attachments rule scope under-evaluated: $($script:__mdoResolutionFailures) identity resolution failure(s)" -Level WARN
+        }
     }
 
     # ── 5) Custom Anti-Phishing rules ──
     $mdoAntiPhishLoaded = $true
     $script:__mdoResolutionFailures = 0
+    $script:__mdoAccessGaps = 0
     try {
         $apRules = @(Get-AntiPhishRule -ErrorAction Stop)
         for ($ri = 0; $ri -lt $apRules.Count; $ri++) {
@@ -575,8 +592,10 @@ function Get-ExoData {
     }
     if ($script:__mdoResolutionFailures -gt 0) {
         $mdoAntiPhishLoaded = $false
-        [void]$mdoInnerFailedStages.Add('Anti-Phishing')
-        Write-Log "MDO Anti-Phishing rule scope under-evaluated: $($script:__mdoResolutionFailures) identity resolution failure(s)" -Level WARN
+        if ($script:__mdoResolutionFailures -gt $script:__mdoAccessGaps) {
+            [void]$mdoInnerFailedStages.Add('Anti-Phishing')
+            Write-Log "MDO Anti-Phishing rule scope under-evaluated: $($script:__mdoResolutionFailures) identity resolution failure(s)" -Level WARN
+        }
     }
 
     # ── Convert SMTP coverage to UPN-keyed coverage ──
@@ -614,8 +633,10 @@ function Get-ExoData {
         if (-not $mdoSafeAttachLoaded) { $mdoFailedStages += 'Safe Attachments' }
         if (-not $mdoAntiPhishLoaded)  { $mdoFailedStages += 'Anti-Phishing' }
         $mdoIncompleteMsg = "MDO coverage INCOMPLETE (failed: $($mdoFailedStages -join ', ')) -- MDO policy scope treated as unmeasured for this run."
-        Write-Host "  $mdoIncompleteMsg" -ForegroundColor Yellow
-        Write-Log $mdoIncompleteMsg -Level WARN
+        if ($mdoInnerFailedStages.Count -or $mdoOuterFailedStages.Count) {
+            Write-Host "  $mdoIncompleteMsg" -ForegroundColor Yellow
+            Write-Log $mdoIncompleteMsg -Level WARN
+        }
         # FU-01 residual: ONE rollup entry for the stages whose failure was per-rule only. A
         # stage that also failed at its outer catch already contributed a more specific entry
         # naming the cmdlet exception, so it is excluded rather than reported twice -- and the

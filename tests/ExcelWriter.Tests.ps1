@@ -167,6 +167,28 @@ Describe 'Export-LicenseOptimizationXlsx Executive Summary (FIX 2: Sub-tier rows
             -OutputFolder $script:outFolder -Timestamp '20260703_000000'
     }
 
+    It 'keeps hidden membership unknown and verified zero numeric in the live and standalone workbook' {
+        $folder=Join-Path $TestDrive 'group-counts'
+        New-Item -ItemType Directory -Path $folder | Out-Null
+        $stamp='20261201_000000'
+        $groups=@(foreach ($value in -1,0,2) {
+            [pscustomobject]@{'Group Name'="Test $value";'Member Count'=$value;'Also Direct'=0;'Assigned Licenses'='SPE_E3'}
+        })
+        Export-LicenseGroupsCsv -GroupInventory $groups -OutputFolder $folder -Timestamp $stamp | Out-Null
+        $script:userRow | Export-Csv "$folder/M365_LicenseOptimization_$stamp.csv"
+        $script:summaryRows | Export-Csv "$folder/M365_ExecutiveSummary_$stamp.csv"
+        $path=Export-LicenseOptimizationXlsx -UserRows @($script:userRow) -SummaryRows $script:summaryRows -GroupLicensingCsvPath "$folder/M365_LicenseGroups_$stamp.csv" -OutputFolder $folder -Timestamp $stamp
+        foreach ($mode in 'Live','Standalone') {
+            if ($mode -eq 'Standalone') {
+                Move-Item -LiteralPath $path -Destination "$folder/live.xlsx"
+                & "$PSScriptRoot/../postprocess/M365-MakeXLS.ps1" -OutputFolder $folder
+            }
+            $rows=Import-Excel -Path $path -WorksheetName 'Group Licensing'
+            $rows.'Member Count' | Should -Be @('Unknown',0,2)
+            $rows.'Also Direct' | Should -Be @(0,0,0)
+        }
+    }
+
     It 'Produces the workbook without throwing' {
         $script:xlOut | Should -Not -BeNullOrEmpty
         Test-Path $script:xlOut | Should -BeTrue

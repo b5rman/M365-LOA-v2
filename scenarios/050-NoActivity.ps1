@@ -571,7 +571,7 @@
                 # (cubic PR #189 P2): this leg gates on general CA policy scope, which Entra
                 # ID P1 satisfies -- a stack that happens to bundle P2 does not raise what
                 # the replacement must carry. The lose-form above states the stack fact.
-                $keepParts += "Conditional Access (requires Entra ID P1)"
+                $keepParts += if ((Get-LoaCaEvidenceView $ctx).General.Note) { "possible Conditional Access requirement (Entra ID P1)" } else { "Conditional Access (requires Entra ID P1)" }
             }
             if ($ctx.MdoCoverageNonBuiltIn -and $hasDefenderForO365) {
                 $mdoLabel = if ($ctx.EffectiveSkuSet.Contains("THREAT_INTELLIGENCE")) { "MDO P2" } else { "MDO P1" }
@@ -1148,7 +1148,7 @@
                     if ($needsP1) { $compAddon += Get-SkuMonthlyPrice "AAD_PREMIUM" }
                     if ($needsMdo) { $compAddon += Get-SkuMonthlyPrice "ATP_ENTERPRISE" }
                     if ($compAddon -gt 0) {
-                        $caCount = if ($needsP1) { @($ctx.CaPolicies -split ';' | Where-Object { $_ }).Count } else { 0 }
+                        $caCount = (Get-LoaCaEvidenceView $ctx).General.Count
                         # BF-049: same unfiltered count as 020 had -- BuiltInProtection is
                         # Microsoft's free automatic preset and creates no licensing dependency,
                         # so counting it overstated the MDO policy figure on this card. ';\s*' +
@@ -1159,7 +1159,7 @@
                         # class this codebase bans (Get-MdoDependencyFinding's own rule).
                         $mdoCount = if ($needsMdoMeasured) { @($ctx.MdoPolicyCoverage -split ';\s*' | ForEach-Object { $_.Trim() } | Where-Object { $_ -and $_ -ne 'BuiltInProtection' -and $_ -ne 'Built-in Protection' }).Count } else { 0 }
                         $compParts = @()
-                        if ($needsP1) { $compParts += "$caCount Conditional Access $(if ($caCount -eq 1) { 'policy' } else { 'policies' })" }
+                        if ($needsP1 -and $caCount) { $compParts += "$caCount Conditional Access $(if ($caCount -eq 1) { 'policy' } else { 'policies' })" }
                         if ($needsMdoMeasured) { $compParts += "$mdoCount MDO $(if ($mdoCount -eq 1) { 'policy' } else { 'policies' })" }
                         $p1PriceNote = if ($needsP1) { "Entra ID P1 ($([char]0x20AC)$((Get-SkuMonthlyPrice 'AAD_PREMIUM').ToString('N2', [cultureinfo]::InvariantCulture))/mo)" } else { "" }
                         $mdoPriceNote = if ($needsMdo) { "MDO P1 ($([char]0x20AC)$((Get-SkuMonthlyPrice 'ATP_ENTERPRISE').ToString('N2', [cultureinfo]::InvariantCulture))/mo)" } else { "" }
@@ -1171,7 +1171,7 @@
                         # sentence before "could not be evaluated this run" (Optibot, PR #167).
                         # Its price moves into that precaution sentence instead, so the netted
                         # amount is still disclosed exactly once.
-                        $measuredPriceNotes = @($p1PriceNote, $(if ($needsMdoMeasured) { $mdoPriceNote } else { "" }) | Where-Object { $_ }) -join ' and '
+                        $measuredPriceNotes = @($(if ($caCount) { $p1PriceNote }), $(if ($needsMdoMeasured) { $mdoPriceNote } else { "" }) | Where-Object { $_ }) -join ' and '
                         # The "covered by" clause states MEASURED coverage, so it is dropped
                         # entirely when the only leg netted is the precautionary one -- otherwise
                         # the sentence would open with an empty list.
@@ -1179,6 +1179,7 @@
                             " Note: user is covered by $($compParts -join ' and ') -- $measuredPriceNotes add-ons are required for compliance."
                         } else {
                             $mdoPriceStatedInNote = $true
+                            if ($needsP1 -and -not $caCount) { $mdoPriceNote = (@($p1PriceNote,$mdoPriceNote) | Where-Object { $_ }) -join ' and ' }
                             " Note: $mdoPriceNote add-on cost has been netted out of the savings figure below."
                         }
                     }
@@ -1202,7 +1203,8 @@
                     # split prose into bullets on (?<=[.!?])\s+(?=[A-Z0-9]).
                     $caLoaded050 = if ($tenant -and $tenant.ContainsKey('CaDataLoaded')) { [bool]$tenant.CaDataLoaded } else { $true }
                     # Audit finding 07: a scope that is unknown for this account has its own sentence (Get-LoaCaUncheckedSentence).
-                    $noActCompNote += (Get-LoaCaUncheckedSentence -Ctx $ctx -CaLoaded $caLoaded050)
+                    $unchecked050 = Get-LoaCaUncheckedSentence -Ctx $ctx -CaLoaded $caLoaded050
+                    $noActCompNote += $unchecked050
                     # Price guard (R9): an unpriced target computes the delta against 0 and
                     # books the whole stack. Zeroing it routes to the no-figure "may warrant
                     # further review" arm below rather than quoting a fabricated saving.
@@ -1331,6 +1333,22 @@
                 } elseif ($dlpGateE1050.Blocked) {
                     $rec.Text = $rec.Text.TrimEnd() + $dlpGateE1050.Note
                     $rec.Metadata['RemediationIneligible'] = $true
+                }
+                # Keep the existing price. Qualify an actual allowance or a
+                # lost P1 right, never the choice of E1 by itself.
+                $gap050 = (Get-LoaCaEvidenceView $ctx).General.Note
+                if ($gap050 -and -not $e1Blocked -and $rec.Metadata.RightSizeTargetSku) {
+                    $remaining050 = @($addonSkus050 | Where-Object {
+                        -not (Test-SkuClaimedByPrior -PriorResults $priorResults -Tags @('DUPLICATE','DUPLICATE_REVIEW') -Sku $_)
+                    })
+                    $check050 = @{Token='AAD_PREMIUM'; SkuData=$tenant.SkuData; RemovedSku=''
+                        LicenseOffTokens=(Get-LoaUserLicenseOffEntry -Ctx $ctx -Tenant $tenant)
+                        DisabledPlans=$(if ($tenant.UserDisabledPlansMap) { $tenant.UserDisabledPlansMap[$ctx.UPN] })}
+                    if ($needsP1 -or ((Test-ComplianceTokenSurvives -SkuList @($noActBaseSku) @check050) -and
+                        -not (Test-ComplianceTokenSurvives -SkuList $remaining050 @check050))) {
+                        $rec.Metadata.CaScopeNote = if ($unchecked050) { $unchecked050.Trim() } else { $gap050 }
+                        $rec.Metadata.CaReplacement = $needsP1
+                    }
                 }
             }
             $results.Add($rec)

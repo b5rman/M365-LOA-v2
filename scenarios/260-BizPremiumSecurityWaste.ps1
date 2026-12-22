@@ -473,7 +473,9 @@
         $caLoaded260 = if ($tenant -and $tenant.ContainsKey('CaDataLoaded')) { [bool]$tenant.CaDataLoaded } else { $true }
         # Audit finding 07: a scope that is unknown for this account is not "no policy scope", and has its own sentence.
         $caUnchecked260 = Get-LoaCaUncheckedSentence -Ctx $ctx -CaLoaded $caLoaded260
-        $caStatusNote = if ($inCaScope) {
+        $caStatusNote = if ((Get-LoaCaEvidenceView $ctx).ScopedGeneral.Note -or (Get-LoaCaEvidenceView $ctx).General.Note) {
+            ''
+        } elseif ($inCaScope) {
             " A tenant-wide Conditional Access policy applies to this user, though none is individually scoped."
         } elseif ($caUnchecked260) {
             $caUnchecked260
@@ -585,6 +587,9 @@
             $rec.Savings = if ($archiveHedged260 -or $mamWithhold260 -or $mamNoFigure260 -or $dlpBlocked260) { 0 } else { $quotedAnnual260 }
             $rec.Confidence = if ($archiveHedged260 -or $compAddon -gt 0 -or $spbBaseDependents.Count -gt 0 -or $mamLeg260.Review -or $mamWithhold260 -or $dlpBlocked260 -or $copilotNote260) { 'Review' } else { 'Medium' }
             $rec.Tier = 2
+            $scopeView = Get-LoaCaEvidenceView $ctx
+            $rec.Metadata.CaScopeNote = $scopeView.ScopedGeneral.Note ?? $scopeView.General.Note
+            $rec.Metadata.CaReplacement = $addCa
             $results.Add($rec)
         }
 

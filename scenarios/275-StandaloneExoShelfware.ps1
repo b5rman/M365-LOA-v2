@@ -103,7 +103,7 @@
 
         # Policy dependency note
         $policyNotes = @()
-        if ($ctx.MatchedScopedCaPolicy -or $ctx.CaPolicies) { $policyNotes += "Conditional Access policies" }
+        if ((Get-LoaCaEvidenceView $ctx).General.Count -or ((Get-LoaCaEvidenceView $ctx).ScopedGeneral.State -eq 'Covered')) { $policyNotes += "Conditional Access policies" }
         if ($ctx.MdoCoverageNonBuiltIn) { $policyNotes += "Defender for Office 365 policies" }
         $policyWarning = if ($policyNotes.Count -gt 0) { " Note: this user is covered by $($policyNotes -join ' and '). Review policy dependencies before acting." } else { "" }
 
