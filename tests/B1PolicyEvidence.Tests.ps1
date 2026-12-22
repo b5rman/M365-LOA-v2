@@ -106,6 +106,55 @@ Describe 'C2 policy and directory evidence' {
         $warning | Should -Not -Match 'ZZCANARY|unknown|membership was incomplete'
         Get-LoaMembershipWarning $r.MembershipGaps 3 | Should -BeNullOrEmpty
     }
+    It 'audit narrative retains an unread exclusion after a <_> first page' -ForEach 'positive','continued empty' {
+        Import-Module "$PSScriptRoot/../modules/SummaryEngine.psm1" -DisableNameChecking
+        Mock Get-MgContext -ModuleName EntraCollection {
+            @{ Scopes=@('PrivilegedEligibilitySchedule.Read.AzureADGroup','PrivilegedAssignmentSchedule.Read.AzureADGroup',
+                'RoleManagementPolicy.Read.AzureADGroup','AccessReview.Read.All','EntitlementManagement.Read.All') }
+        }
+        $d = $global:c2
+        $d.Partial = $true
+        if ($_ -eq 'continued empty') { $d.Members = @() }
+        $d.Policies[0].conditions.users = @{includeUsers=@('All');excludeGroups=@($id,$id)}
+        $entry = Get-Content "$PSScriptRoot/../Invoke-M365LOA.ps1" -Raw
+        $first = $entry.IndexOf('# 3-0. Purview')
+        $submit = [scriptblock]::Create($entry.Substring($first,$entry.IndexOf('# 3a. Graph reports')-$first))
+        $first = $entry.IndexOf('# 3h. Purview')
+        $drain = [scriptblock]::Create($entry.Substring($first,$entry.IndexOf('# STAGE 4:')-$first))
+        $first = $entry.IndexOf('$membershipWarning = Get-LoaMembershipWarning')
+        $final = [scriptblock]::Create($entry.Substring($first,$entry.IndexOf('if ($userFailCount -gt 0)', $first)-$first))
+        $SkippedWarnings = $d.Warnings
+        $SkipAuditLog = $false
+        $OutputProfile = 'Standard'
+        $_pricedPimAccounts = @()
+        $_roleEvidenceOpenCount = 0
+        $logs = [Collections.Generic.List[string]]::new()
+        function Write-Log { param($Message,$Level) $logs.Add($Message) }
+        function Get-AuditLogDefaultResult { @{} }
+        function Get-UnifiedAuditLogIngestionState { $true }
+        function Start-AuditLogQueries { $SkippedWarnings.Add('temporary delay'); @{ Submitted=$true; SubmitThrottled=$true } }
+        function Complete-AuditLogQueries { @{} }
+        function Get-LoaAuditCollectionOutcome {
+            @{ State='Recovered'; RecoveredSubmission=$true; Planned=39; Drained=39; CompleteFamilies=3 }
+        }
+        . $submit
+        $EntraData = Collect
+        Should -Invoke Invoke-GraphWithRetry -ModuleName Helpers -Times 1 -Exactly -ParameterFilter { $Uri -like '*skiptoken=bad' }
+        $EntraData.MembershipGaps.Groups | Should -Be 1
+        $EntraData.MembershipGaps.Exclusions | Should -Be 1
+        . $drain
+        . $final 3>$null
+        $SkippedWarnings.Count | Should -Be 1 -Because ($SkippedWarnings -join ' | ')
+        $logs | Should -Contain 'Data collection completed with 1 warning(s)'
+        $path = Export-OptimizationSummaryText -UserRows @([pscustomobject]@{'Assessment Category'='No Findings'}) -SummaryRows @([pscustomobject]@{Tier=2}) `
+            -OutputFolder $TestDrive -SkippedWarnings $SkippedWarnings -AuditLogOutcome $AuditLogOutcome
+        $text = Get-Content $path -Raw
+        $text | Should -Match 'after an initial submission delay'
+        $text | Should -Match 'DATA COLLECTION WARNINGS \(1 issue'
+        $text | Should -Match 'Membership could not be verified for 1 group\(s\).*Unresolved exclusions: 1\.'
+        $text | Should -Not -Match "temporary delay|ZZCANARY|$id"
+    }
+
     It 'retains a failed large exclusion as a pricing marker only, Exchange first <_>' -ForEach $true,$false {
         $d=$global:c2
         $d.Size=10001

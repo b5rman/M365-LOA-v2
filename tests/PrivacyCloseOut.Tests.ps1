@@ -48,7 +48,16 @@ function Get-SignInLogData { @{} }
             AuditLogCollection      = @'
 function Get-AuditLogDefaultResult { @{ AuditLogProfile = @{}; Families = @{}; AuditLogLoaded = $false } }
 function Get-AuditLogConfirmedFamilies { , @() }
-function Start-AuditLogQueries { @{ Submitted = $false } }
+function Start-AuditLogQueries {
+    param($SkippedWarnings)
+    $SkippedWarnings.Add('temporary delay')
+    @{ Submitted = $true; SubmitThrottled = $true }
+}
+function Get-LoaAuditCollectionOutcome {
+    param($Handle,$Result,$Requested,$DrainWarned)
+    if (!$Requested -or $DrainWarned -or !$Handle.Submitted) { throw 'Unexpected audit outcome inputs' }
+    @{ State='Recovered'; RecoveredSubmission=$true; Planned=39; Drained=39; CompleteFamilies=3 }
+}
 function Complete-AuditLogQueries { Get-AuditLogDefaultResult }
 '@
             SkuInventory            = @'
@@ -108,11 +117,12 @@ function Export-CopilotTrendCsv { }
 function Build-ExecutiveSummary { , @() }
 function Export-ExecutiveSummaryCsv { }
 function Export-OptimizationSummaryText {
-    param($UserRows,$OutputFolder,$SkippedWarnings)
-    if ($env:LOA_STUB_FAIL -ne 'schedule') { return }
+    param($UserRows,$OutputFolder,$SkippedWarnings,$AuditLogOutcome)
+    if ($env:LOA_STUB_FAIL -notin 'schedule','recovery') { return }
+    if ($AuditLogOutcome) { Add-Content -LiteralPath $env:LOA_STUB_LOG -Value "Outcome $($AuditLogOutcome.State)" }
     $SkippedWarnings | Set-Content -LiteralPath "$env:LOA_STUB_LOG.warnings"
     Import-Module "$PSScriptRoot/RealSummary.psm1" -Scope Local -DisableNameChecking
-    RealSummary\Export-OptimizationSummaryText -UserRows $UserRows -SummaryRows @([pscustomobject]@{Tier=2}) -OutputFolder $OutputFolder -SkippedWarnings $SkippedWarnings
+    RealSummary\Export-OptimizationSummaryText -UserRows $UserRows -SummaryRows @([pscustomobject]@{Tier=2}) -OutputFolder $OutputFolder -SkippedWarnings $SkippedWarnings -AuditLogOutcome $AuditLogOutcome
 }
 function Export-DeltaReport { }
 '@
@@ -141,7 +151,7 @@ function Invoke-LoaSecureReports {
 '@
         }
         foreach ($name in $appModules.Keys) { $appModules[$name] | Set-Content -LiteralPath (Join-Path $script:app "modules\$name.psm1") }
-        # Schedule-only cases exercise the production narrative writer inside the isolated child.
+        # Schedule and audit recovery cases exercise the production narrative writer inside the isolated child.
         Copy-Item "$script:repo/modules/SummaryEngine.psm1" "$script:app/modules/RealSummary.psm1"
         Copy-Item "$script:repo/modules/TagDisplay.psm1" "$script:app/modules/TagDisplay.psm1"
         # The Standard profile's one stand-in deliverable: the Word assessment, which fails on request.
@@ -151,7 +161,10 @@ function Invoke-LoaSecureReports {
         # The tenant. Modes other than 'ok' change only what happens to the close-out's own requests (the PATCH to true and the reads after it).
         $authentication = @'
 function Connect-MgGraph { param($ClientId, $TenantId, $CertificateThumbprint, [switch]$NoWelcome) Add-Content -LiteralPath $env:LOA_STUB_LOG -Value 'CONNECT' }
-function Get-MgContext { [pscustomobject]@{ TenantId = 'contoso-tenant' } }
+function Get-MgContext {
+    if ($env:LOA_STUB_FAIL -eq 'recovery') { return [pscustomobject]@{AuthType='AppOnly';Scopes=@('Member.Read.Hidden')} }
+    [pscustomobject]@{ TenantId = 'synthetic' }
+}
 function Disconnect-MgGraph { [CmdletBinding()] param() Add-Content -LiteralPath $env:LOA_STUB_LOG -Value 'DISCONNECT' }
 function Invoke-MgGraphRequest {
     [CmdletBinding()] param([string]$Method, [string]$Uri, [string]$Body, [string]$ContentType)
@@ -219,7 +232,7 @@ $graph = (Get-Command Invoke-MgGraphRequest).Module
 if ($null -eq $graph -or -not $graph.ModuleBase.StartsWith($Stubs, [StringComparison]::OrdinalIgnoreCase)) { throw 'The Graph stand-in is not the module in use.' }
 function global:Disconnect-ExchangeOnline { [CmdletBinding(SupportsShouldProcess)] param() }
 function global:Start-Sleep { param([double]$Seconds, [int]$Milliseconds) Add-Content -LiteralPath $env:LOA_STUB_LOG -Value "SLEEP $Seconds" }
-$arguments = @{ OutputFolder = (Join-Path $Run 'output'); SkipEXO = $true; SkipAuditLog = $true; SkipPbiActivity = $true; NoHeatmap = $true; OutputProfile = $OutputProfile }
+$arguments = @{ OutputFolder = (Join-Path $Run 'output'); SkipEXO = $true; SkipAuditLog = ($env:LOA_STUB_FAIL -ne 'recovery'); SkipPbiActivity = $true; NoHeatmap = $true; OutputProfile = $OutputProfile }
 foreach ($switch in @($Switches -split ',' | Where-Object { $_ })) { $arguments[$switch] = $true }
 try {
     & (Join-Path $App 'Invoke-M365LOA.ps1') @arguments
@@ -309,6 +322,24 @@ exit 0
             $run.Text | Should -Not -Match 'assessments requiring review:'
         } else {
             $run.Text | Should -Match 'assessments requiring review: 0\.'
+        }
+    }
+
+    It 'audit narrative exercises requested recovery in <_> without changing privacy behavior' -ForEach 'Standard','Secure' {
+        $profileName = $_
+        $run = Invoke-CloseOutRun -Fail recovery -Concealed $true -OutputProfile $profileName
+        $run.ExitCode | Should -Be 0 -Because $run.Output
+        $run.Calls | Should -Be @('GET True','PATCH False')
+        $run.Concealed | Should -BeFalse
+        Assert-CallsWhileConnected $run
+        $run.Log | Should -Contain 'Outcome Recovered'
+        $files = @(Get-ChildItem $run.Folder -Recurse -Filter 'M365_OptimizationSummary_*.txt')
+        if ($profileName -eq 'Secure') { $files.Count | Should -Be 0 }
+        else {
+            $files.Count | Should -Be 1
+            $text = Get-Content $files[0].FullName -Raw
+            $text | Should -Match 'All 39 audit-log searches completed across three activity families after an initial submission delay'
+            $text | Should -Not -Match 'DATA COLLECTION WARNINGS|temporary delay'
         }
     }
 

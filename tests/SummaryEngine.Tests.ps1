@@ -504,6 +504,42 @@ Describe 'Export-OptimizationSummaryText' {
         $script:mockSummaryRows = Build-ExecutiveSummary -UserRows $script:mockUserRows -SkuInventoryData @{}
     }
 
+    It 'audit narrative for <case> with <count> remaining issues' -ForEach @(
+        @{ case='recovery'; count=0; state='Recovered'; planned=39; done=39 }
+        @{ case='one issue'; count=1; state='Recovered'; planned=39; done=39 }
+        @{ case='several'; count=3; state='Recovered'; planned=3; done=3 }
+        @{ case='partial'; count=3; state='Partial'; planned=39; done=18 }
+        @{ case='no full slice'; count=1; state='Partial'; planned=3; done=0 }
+        @{ case='late fault'; count=1; state='Fault'; planned=39; done=39 }
+        @{ case='verified quiet'; count=0; state='Complete'; planned=39; done=39 }
+        @{ case='unverified'; count=1; state='Unverified'; planned=39; done=39 }
+        @{ case='skipped'; count=0; state='NotRequested'; planned=0; done=0 }
+        @{ case='refused'; count=1; state='Unavailable'; planned=0; done=0 }
+        @{ case='no data'; count=3; state='Failed'; planned=39; done=0 }
+    ) {
+        $issues = [Collections.Generic.List[string]]::new()
+        for ($i=0; $i -lt $count; $i++) { $issues.Add("Independent cause $i") }
+        $outcome = @{ State=$state; Planned=$planned; Drained=$done; CompleteFamilies=3; RecoveredSubmission=$state -eq 'Recovered' }
+        $opts = @{ UserRows=$script:mockUserRows; SummaryRows=$script:mockSummaryRows; OutputFolder=$TestDrive; SkippedWarnings=$issues }
+        $path = Export-OptimizationSummaryText @opts -AuditLogOutcome $outcome
+        $text = Get-Content $path -Raw
+        $text | Should -Not -Match 'ensure the required Graph API permissions|throttled|Recorded activity is available|of \d+ searches completed'
+        [regex]::Matches($text,'(?m)^  \[WARN\]').Count | Should -Be $count
+        if ($count) { $text | Should -Match "DATA COLLECTION WARNINGS \($count issue" }
+        else { $text | Should -Not -Match 'DATA COLLECTION WARNINGS' }
+        $line = switch ($state) {
+            'Recovered' { "All $planned audit-log searches completed across three activity families after an initial submission delay." }
+            'Partial' { "$done of $planned audit-log searches were read completely. Any recorded activity is kept, but missing activity cannot establish that a service was unused." }
+        }
+        if ($line) {
+            [regex]::Matches($text,[regex]::Escape($line)).Count | Should -Be 1
+            $text | Should -Match ([regex]::Escape($line) + '\s+={10,}\s+ASSESSMENT DISTRIBUTION:')
+            $line | Should -Not -Match ':\s*\d+$'
+        } else {
+            $text | Should -Not -Match 'initial submission delay|of \d+ audit-log searches were read completely'
+        }
+    }
+
     It 'Output file is created at expected path' {
         $outPath = Export-OptimizationSummaryText `
             -UserRows $script:mockUserRows `
