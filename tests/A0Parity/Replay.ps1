@@ -137,6 +137,8 @@ function Set-FixtureAudit($Seat,$Result,$Coverage=$true) {
     $tenant.AuditLogFamilies=$Result.Families
     if ($Result.AuditLogLoaded) { $tenant.AvailableData=[string[]]@($tenant.AvailableData + 'AuditLogData') }
     $ctx=$Seat.Ctx
+    # Mirror the live stamp. Right-sizing reads the exported cell, not the tenant fixture.
+    $ctx.AvdEvidence = Get-LoaAvdEvidenceLabel -Tenant $tenant
     Set-AuditLogContextFields -Ctx $ctx -Upn $ctx.UPN -Tenant $tenant
     $ctx.CopilotPlanEvidence=Get-LoaCopilotPlanEvidence -Ctx $ctx -Tenant $tenant
 }
@@ -175,6 +177,7 @@ function Invoke-AuditSeat($Key,$Seat,$Selected,$Result,$Coverage=$true) {
     $cards = @(Invoke-Scenarios -Scenarios $Selected -Context $ctx -TenantContext $Seat.Tenant)
     if ((Get-ScenarioErrorTotal) -ne 0) { throw "Scenario error $Key" }
     $row = Build-UserRow -Context $ctx -Recommendations $cards -PrimaryCategory (Get-PrimaryCategory -Results $cards) -SkuInventoryData $Seat.Inventory
+    if ($row.'Azure Virtual Desktop Evidence' -cne 'Not set up') { throw "Missing desktop evidence for the no-app fixture $Key" }
     if ($row.'Estimated Annual Savings (EUR)' -isnot [decimal]) { throw "Missing row money $Key" }
     $bookings[$Key] = [ordered]@{
         Cards=@(foreach ($card in $cards) {
