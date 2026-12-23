@@ -232,6 +232,8 @@
         }
 
         if ($results.Count -eq 0) { return $null }
+        # Finding 36: the engine asks whether this account activates Office on a shared computer, which Business Standard does not include.
+        foreach ($bundle in $results) { $bundle.Metadata.SharedActivationMove = @{ Source = $appSku; Target = 'O365_BUSINESS_PREMIUM' } }
         # Only a genuinely eligible bundle reaches this point. Like 190, do not
         # price a replacement of enterprise Apps on confirmed or open high privilege.
         $high = $ctx.IsAdmin -and -not $ctx.IsLowPrivAdmin

@@ -356,7 +356,9 @@ $_requiredCtxProps = @(
     'HasWindowsAppUsage',
     'RemovableDirectPartNums',
     'RemovableDirectSkus',
-    'RemovableDirectGroupsBySku'
+    'RemovableDirectGroupsBySku',
+    # Finding 36: shared computer activation, a nullable reading and its unreadable marker.
+    'SharedComputerActivated', 'SharedActivationUnreadable'
 )
 $_probe = [UserContext]::new()
 $_missing = @($_requiredCtxProps | Where-Object { -not $_probe.PSObject.Properties[$_] })

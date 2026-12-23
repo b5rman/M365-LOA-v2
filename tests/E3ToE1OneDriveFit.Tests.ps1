@@ -65,6 +65,8 @@ BeforeAll {
         }
         $lookups = Build-ReportLookups -Reports $reports 6> $null
         $lookups.Activations = @{}
+        # Audit finding 36: a complete activation report without a row for this account, a measured No for shared computer activation.
+        $lookups.ActivationsFeed = @{ HasSharedColumn = $true; NamelessRows = 0; AllJoined = $true }
         # Every held licence has its Teams plans switched off: with Teams entitled, 090's no-Teams swap claims the suite first.
         $offMap = @{}
         foreach ($held in @($Skus -split ';' | Where-Object { $_ })) { $offMap[$held] = [System.Collections.Generic.HashSet[string]]::new([string[]]@('TEAMS1', 'TEAMS_EXPLORATORY', 'MCOSTANDARD'), [StringComparer]::OrdinalIgnoreCase) }

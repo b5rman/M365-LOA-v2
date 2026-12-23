@@ -45,6 +45,12 @@
         # Core condition: zero activations on any platform
         if ($ctx.ActivatedPlatforms -and $ctx.ActivatedPlatforms -ne '') { return $null }
 
+        # Finding 36: Office activated on a shared computer is not counted per device, so Yes contradicts "never activated". A value of this
+        # account that cannot be read withholds the card beside Windows app use only; without a measured No the card says what is open.
+        if ($ctx.SharedComputerActivated -eq $true) { return $null }
+        if ($ctx.SharedActivationUnreadable -and $ctx.HasWindowsAppUsage) { return $null }
+        $naSharedNote = if ($null -eq $ctx.SharedComputerActivated) { ' Shared computer activation could not be checked for this account.' } else { '' }
+
         # Must have signed in (otherwise dormant/never-signed-in scenarios already cover this)
         if ($ctx.IsDormant) { return $null }
         if (-not $ctx.LastSignIn -or $ctx.LastSignIn -eq '') { return $null }
@@ -200,7 +206,7 @@
             if (-not $naCpcUsageLoaded) {
                 " A Cloud PC license is assigned but its connection data was not collected this run -- verify Cloud PC use (plus Citrix or web/mobile usage outside the report window) before any change."
             } elseif ($ctx.CpcNeverSignedIn -or ($null -ne $naCpcHours -and $naCpcHours -le 0)) {
-                " The assigned Cloud PC shows no connection in the report's window, so it is not a mitigating route -- verify only Citrix or web/mobile usage outside the report window before any change."
+                " The assigned Cloud PC shows no connection in the report's window, so it is not a mitigating route -- verify $(if ($naSharedNote) { 'shared computer use, and' } else { 'only' }) Citrix or web/mobile usage outside the report window before any change."
             } elseif ($null -ne $naCpcHours) {
                 $naCpcHoursDisp = if ($naCpcHours -eq 1) { '1 connected hour' } else { "$naCpcHours connected hours" }
                 " The assigned Cloud PC shows $naCpcHoursDisp in the report's window -- Office use there would not appear as a local activation, so weigh that route before any change."
@@ -477,11 +483,11 @@
             }
         }
         $rec.Category   = 'Never Activated'
-        $rec.Text       = "No desktop Office activations on any tracked platform.$webMobileStatement$licenseAge$naAgeUnknownNote$closingText"
+        $rec.Text       = "No desktop Office activations on any tracked platform.$naSharedNote$webMobileStatement$licenseAge$naAgeUnknownNote$closingText"
         $rec.Savings    = 0
         # Audit finding 37: this tag's remediation step right-sizes to one of those two plans.
         if ($naDlpGate.Blocked -or $naPhoneGate.Blocked -or $naCopilotGate.Blocked -or $naConsolidationClaimed) { $rec.Metadata['RemediationIneligible'] = $true }
-        if ($tenant -and $tenant['IncludeAssessmentText']) { $rec.Metadata.Presentation = @{ ConsolidationShown=$naConsolidationShown; DlpBlocked=$naDlpGate.Blocked; PhoneBlocked=$naPhoneGate.Blocked; CopilotBlocked=$naCopilotGate.Blocked; Unchecked=$naUnchecked.ToArray() } }
+        if ($tenant -and $tenant['IncludeAssessmentText']) { $rec.Metadata.Presentation = @{ ConsolidationShown=$naConsolidationShown; DlpBlocked=$naDlpGate.Blocked; PhoneBlocked=$naPhoneGate.Blocked; CopilotBlocked=$naCopilotGate.Blocked; Unchecked=@($naUnchecked) + @(if ($naSharedNote) { 'shared computer activation' }) } }
         # BF-032: an unmeasured assignment age is an evidence gap, which is what Confidence
         # measures in this repo -- the finding may simply be premature.
         $rec.Confidence = if ($naAgeUnknown) { 'Review' } else { 'Medium' }

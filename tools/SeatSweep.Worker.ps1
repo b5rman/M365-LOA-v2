@@ -667,7 +667,10 @@ function Initialize-SweepScopeEvidence {
 function New-SweepContext {
     param([string[]]$Skus, [string]$Shape)
     $ctx = [UserContext]::new()
-    foreach ($k in $grid.Base.Keys) { $ctx.$k = $grid.Base[$k] }
+    # A key an older tree's [UserContext] does not declare is skipped and reported, as for a trait.
+    foreach ($k in $grid.Base.Keys) {
+        if ($null -eq $ctx.PSObject.Properties[$k]) { [void]$unsupportedTraitKeys.Add("Base.$k") } else { $ctx.$k = $grid.Base[$k] }
+    }
     $drop = [System.Collections.Generic.List[string]]::new()
     $mac = $false
     $disabledByLicence = @{}

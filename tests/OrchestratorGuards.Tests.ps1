@@ -1451,6 +1451,12 @@ Describe 'Invoke-M365LOA.ps1 stale-[UserContext]-class probe stays in step with 
         $script:probeList | Should -Contain 'ODUsedBytes'
     }
 
+    It 'Includes the shared computer activation fields (audit finding 36)' {
+        # Build-UserContext ASSIGNS both for every user, so a session holding the older class would fail every user on them.
+        $script:probeList | Should -Contain 'SharedComputerActivated'
+        $script:probeList | Should -Contain 'SharedActivationUnreadable'
+    }
+
     It 'Includes the Windows apps-report usage field (audit finding 40)' {
         # Build-UserContext ASSIGNS ctx.HasWindowsAppUsage for every user, so a session holding the older class would fail every user on it.
         $script:probeList | Should -Contain 'HasWindowsAppUsage'

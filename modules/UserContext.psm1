@@ -4,6 +4,20 @@
 
 using module .\Classes.psm1
 
+function Test-ActivationsFeedComplete {
+    # Can the activation report speak for an account it has no row for? Only where it carries the shared computer column, names an
+    # account on every row, and each of those accounts is in the directory: one row nobody matches could be this account under another name.
+    # The join is answered once per run and kept on the feed. No feed entry (an older caller) proves nothing.
+    param([AllowNull()] $Lookups, [AllowNull()] $UserObjects)
+    $feed = if ($Lookups -is [System.Collections.IDictionary]) { $Lookups['ActivationsFeed'] }
+    if ($feed -isnot [System.Collections.IDictionary] -or -not $feed.HasSharedColumn -or $feed.NamelessRows -gt 0) { return $false }
+    if ($null -eq $feed.AllJoined) {
+        $feed.AllJoined = $true
+        foreach ($name in $Lookups['Activations'].Keys) { if (-not $UserObjects.ContainsKey($name)) { $feed.AllJoined = $false; break } }
+    }
+    return [bool]$feed.AllJoined
+}
+
 function Build-UserContext {
     <#
     .SYNOPSIS
@@ -172,6 +186,9 @@ function Build-UserContext {
 
     # ── Activations ──
     $activatedPlatforms = ""; $activatedProducts = ""
+    # Finding 36: one Yes on any row wins, No needs every row, and a blank or invalid value leaves this account unknown. A report without
+    # the column measures nobody.
+    $sharedActivated = $null; $sharedUnreadable = $false
     if ($Lookups.Activations.ContainsKey($upn)) {
         $actRows = $Lookups.Activations[$upn]
         $platforms = [System.Collections.Generic.HashSet[string]]::new()
@@ -186,7 +203,22 @@ function Build-UserContext {
         }
         $activatedPlatforms = ($platforms | Sort-Object) -join "; "
         $activatedProducts  = ($products  | Sort-Object) -join "; "
+        $sharedYes = 0; $sharedNo = 0; $sharedUnread = 0
+        foreach ($ar in $actRows) {
+            if (-not $ar.PSObject.Properties['Activated On Shared Computer']) { continue }
+            $sharedCell = ConvertTo-LoaYesNo $ar.'Activated On Shared Computer'
+            if ($null -eq $sharedCell) { $sharedUnread++ } elseif ($sharedCell) { $sharedYes++ } else { $sharedNo++ }
+        }
+        if ($sharedYes -gt 0)        { $sharedActivated = $true }
+        elseif ($sharedUnread -gt 0) { $sharedUnreadable = $true }
+        elseif ($sharedNo -gt 0)     { $sharedActivated = $false }
+    } elseif (Test-ActivationsFeedComplete -Lookups $Lookups -UserObjects $SkuInventoryData.LkpUserObj) {
+        # Microsoft describes the report as the users who have activated Office, so an account without a row in a complete report reads No. An
+        # account with rows is read from its shared computer cells alone: device counts of zero say nothing about shared computers.
+        $sharedActivated = $false
     }
+    $ctx.SharedComputerActivated = $sharedActivated
+    $ctx.SharedActivationUnreadable = $sharedUnreadable
     $ctx.ActivatedPlatforms = $activatedPlatforms
     $ctx.ActivatedProducts  = $activatedProducts
 

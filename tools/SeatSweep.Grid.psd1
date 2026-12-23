@@ -38,8 +38,10 @@
 #
 # The grid started as the PR #255 review sweep (laneE-adv7, 16,168 seats), ported verbatim except
 # for two shape names (gNoMbxOd5g / gNoMbxCaOd5g, which the prototype called *BigOd* while
-# setting 5 GB), and has been extended since. CURRENT TOTAL: 666,204 seats
-# (582 shapes x 286 stacks x 2 families x 2 PstnData states) + 396 policy controls -- audit finding 07, partial admin-role coverage (three traits with the role-evidence stamps and four shapes: a confirmed admin whose role-based policy scope is open, an account of unresolved membership, active and dormant, and one beside an open low-privilege role; no stack; 652,080 seats before it) -- the service-name arm of 030 (one trait with a service account's sign-in name and six shapes on the
+# setting 5 GB), and has been extended since. CURRENT TOTAL: 675,468 seats
+# (586 shapes x 288 stacks x 2 families x 2 PstnData states) + 396 policy controls -- audit finding 36, shared computer activation (four shapes of the
+# active member: Yes, unreadable, unreadable beside Windows app use, not measured; two stacks: Exchange Online Kiosk and Plan 1 beside Microsoft 365 Apps
+# for enterprise; 666,204 seats before it) -- audit finding 07, partial admin-role coverage (three traits with the role-evidence stamps and four shapes: a confirmed admin whose role-based policy scope is open, an account of unresolved membership, active and dormant, and one beside an open low-privilege role; no stack; 652,080 seats before it) -- the service-name arm of 030 (one trait with a service account's sign-in name and six shapes on the
 # never signed in seat: measured zeros, a blank send cell, one message sent and one read, each beside seven received, a Teams web client and a mailbox that receives 150 messages; no stack; 645,216 seats before it)
 # -- audit finding 45 (two stacks, no shape and no trait: a Teams trial beside Microsoft 365 E3 with
 # and without Teams; 640,704 seats before it) -- audit finding 17, Azure Virtual Desktop rights before F3 to F1 (four stacks: Microsoft 365 F3 and its no-Teams
@@ -417,6 +419,8 @@
         ODUsage                = @{ 'Storage Used (Byte)' = '0'; 'File Count' = '0' }
         ODUsedBytes            = 0
         ODFileCount            = 0
+        # Audit finding 36: a measured No. The production default is $null (not measured), which adds a disclosure to every move that loses the right.
+        SharedComputerActivated = $false
     }
 
     # -- the tenant: New-TestTenantContext's defaults (SkuData is injected by the worker) --
@@ -597,6 +601,11 @@
         emailOnly = @{ HasTeamsEntitlement = $false; EmailSend = 50; EmailReceive = 100; EmailTotal = 150; HasAnyActivity = $true }
         active    = @{ TeamsTotal = 80; TeamsChatMsg = 40; EmailSend = 100; EmailReceive = 400; EmailRead = 200; EmailTotal = 500; ODTotal = 50; SPTotal = 50; HasAnyActivity = $true; UsesDesktop = $true; UsesWeb = $true; TeamsUsesDesktop = $true }
         webOnly   = @{ HasTeamsEntitlement = $false; UsesWeb = $true; M365App = $true; EmailSend = 20; EmailReceive = 80; EmailTotal = 100; HasAnyActivity = $true }
+        # Audit finding 36: the account's own reading, and the report as a whole ($null and no marker = no row the audit may read as No).
+        sharedYes         = @{ SharedComputerActivated = $true }
+        sharedUnread      = @{ SharedComputerActivated = $null; SharedActivationUnreadable = $true }
+        sharedNotMeasured = @{ SharedComputerActivated = $null; SharedActivationUnreadable = $false }
+        windowsApps       = @{ HasWindowsAppUsage = $true }
         mac       = @{ ActivatedPlatforms = 'Mac, iOS'; _MacActivation = $true }
         dormant   = @{ IsDormant = $true; LastSignIn = '2025-01-01'; DaysSinceSignIn = 200 }
         never     = @{ LastSignIn = ''; DaysSinceSignIn = ''; DaysSinceAccountCreated = 400 }
@@ -1640,6 +1649,11 @@
         gMbxB2bSizeUnmeasured = @('guest', 'ca', 'b2bInvited', 'sizeUnmeasured')
         gMbxB2bBig         = @('guest', 'ca', 'b2bInvited', 'bigMbx')
         nonGuestActive     = @('active')
+        # Audit finding 36: cards 190, 260 and 278 hold on the first two and disclose on the last; card 271 is withheld on the first and the third.
+        nonGuestActiveSharedYes           = @('active', 'sharedYes')
+        nonGuestActiveSharedUnread        = @('active', 'sharedUnread')
+        nonGuestActiveSharedUnreadWindows = @('active', 'sharedUnread', 'windowsApps')
+        nonGuestActiveSharedNotMeasured   = @('active', 'sharedNotMeasured')
         nonGuestEmailOnly  = @('emailOnly')
         # The tenant's Azure Virtual Desktop reading on the seats cards 255, 256 and 260 move: held where unread or in use, booked with a note on no use.
         nonGuestEmailOnlyAvdUnread = @('emailOnly', 'avdUnread')
@@ -2701,6 +2715,9 @@
         # profile.
         @('WIN10_VDA_E3', 'TEAMS_COMMERCIAL_TRIAL'),
         @('OFFICESUBSCRIPTION', 'TEAMS_COMMERCIAL_TRIAL'),
+        # Audit finding 36: card 278's two routes from Microsoft 365 Apps for enterprise, which card 190 releases where it holds its own move.
+        @('EXCHANGEDESKLESS', 'OFFICESUBSCRIPTION'),
+        @('EXCHANGESTANDARD', 'OFFICESUBSCRIPTION'),
         # 2026-10-11 (the trial ruling reaches the last "is this free" readers: the identity-only
         # test with its four callers, 050's and 280's all-free arms, 030's and 040's mixed-price
         # notes and the phone-resource test). Entra ID P1 beside the Teams Commercial trial, an

@@ -210,6 +210,8 @@ BeforeAll {
         # `-ne ''` policy gate's IN-SCOPE branch. A test that wants a policy in scope sets it
         # explicitly; a test that wants none must not rely on the class default.
         $ctx.CaPolicies = ''; $ctx.RiskPolicies = ''; $ctx.MdoPolicyCoverage = ''
+        # Audit finding 36: a measured No. The class default is $null (not measured), which adds a disclosure to 190, 260, 271 and 278.
+        $ctx.SharedComputerActivated = $false
         # Audit finding 01: a test that sets IsLitigationHold = $true on this base means a measured litigation
         # hold. A test of an unresolved marker or of another hold kind sets these two itself.
         $ctx.HoldEvidenceState = 'Affirmative'; $ctx.HoldEvidenceKinds = [string[]]@('LitigationHold')
