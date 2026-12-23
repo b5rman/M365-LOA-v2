@@ -1274,7 +1274,7 @@ Describe 'Finding 34 follow-up -- 174 reviews a Power BI Pro holder with confirm
             $carriers = [string[]]@(@('POWER_BI_PRO', 'PBI_PREMIUM_PER_USER') + @($script:pbRows.Keys | Where-Object { @($script:pbRows[$_]) -contains 'POWER_BI_PRO' }) | Sort-Object -Unique)
             $carriers | Should -Contain 'SPE_E5'; $carriers | Should -Contain 'ENTERPRISEPREMIUM'
             $raised = @{}; foreach ($sku in $carriers) { if ($script:pbSkuData.MonthlyPrices.ContainsKey($sku)) { $raised[$sku] = [decimal]$script:pbSkuData.MonthlyPrices[$sku] * 3 } }
-            $raised.Count | Should -BeGreaterThan 2
+            foreach ($sku in 'POWER_BI_PRO', 'SPE_E5') { $raised.ContainsKey($sku) | Should -BeTrue -Because "$sku has a price to raise" }
             $saved = $script:pbScenarios
             try {
                 foreach ($case in $cases) {
@@ -1285,10 +1285,10 @@ Describe 'Finding 34 follow-up -- 174 reviews a Power BI Pro holder with confirm
                         if ($case.Props) { $seatArgs.Props = $case.Props }
                         $why = "$($case.Tag) beside $($beside[0])"
                         $now = @(Get-PbTag (Invoke-PbSeat @seatArgs) $case.Tag | Where-Object { $_.Savings -gt 0 })
-                        if ($beside[0] -eq 'POWER_BI_PRO') { $now.Count | Should -Be 1 -Because "non-vacuity: $why books" }
+                        $now.Count | Should -Be 1 -Because "non-vacuity: $why books"
                         $then = @(Invoke-ArPriced -Prices $raised -Body { Get-PbTag (Invoke-PbSeat @seatArgs) $case.Tag | Where-Object { $_.Savings -gt 0 } })
                         ((@($then | ForEach-Object { [decimal]$_.Savings }) | Sort-Object) -join ';') | Should -BeExactly ((@($now | ForEach-Object { [decimal]$_.Savings }) | Sort-Object) -join ';') -Because $why
-                        foreach ($card in $now) { @(@($card.Metadata['FlaggedSkus']) | Where-Object { $_ -and $carriers -contains $_ }).Count | Should -Be 0 -Because $why }
+                        foreach ($card in $now) { @(@($card.Metadata['FlaggedSkus']) + @($card.Metadata['WholeStackRemovedSkus']) | Where-Object { $_ -and $carriers -contains $_ }).Count | Should -Be 0 -Because $why }
                     }
                 }
             } finally { $script:pbScenarios = $saved }
@@ -1772,11 +1772,19 @@ Describe 'Finding 34 follow-up -- 174 reviews a Power BI Pro holder with confirm
             $said.Summary | Should -Match ([regex]::Escape('Keep Pro. The account also uses Premium Per User content, which is assessed separately.'))
             $said.Summary | Should -Not -Match 'Check the conditions in the'
         }
-        It 'the dashboard guide says which events are left out, as the collector reads them' {
+        It 'the dashboard guide says which events count, as the collector reads them' {
             $guide = @(Get-Content -LiteralPath (Join-Path $PSScriptRoot '..' 'postprocess' 'M365-Heatmap.ps1') | Where-Object { $_ -match "^\s*'Power BI PPU Access Review':'This account" })
             $guide.Count | Should -Be 1
-            $guide[0] | Should -Match ([regex]::Escape('An event whose success status in the log cannot be read is not counted as evidence.'))
-            $guide[0] | Should -Not -Match 'does not state' -Because 'an event without the field is a confirmed one'
+            $guide[0] | Should -Match ([regex]::Escape('An event counts as evidence when the log marks it as successful or records no success status for it.'))
+            $guide[0] | Should -Match ([regex]::Escape('It does not count when the log marks it as failed, or when the recorded status is blank or cannot be read.'))
+            # Each case the two sentences name, as the only event of a seat.
+            $ws = @{ $script:arWsPpu = (New-ArWs Ppu) }
+            foreach ($counts in (New-ArRow), (New-ArRow -IsSuccess $true)) {
+                (Invoke-Ar -Skus @('SPE_E3', 'POWER_BI_PRO') -Rows @($counts) -Workspaces $ws).Review.Count | Should -Be 1 -Because "$counts"
+            }
+            foreach ($left in (New-ArRow -IsSuccess $false), (New-ArRow -IsSuccess ''), (New-ArRow -IsSuccess 'maybe')) {
+                (Invoke-Ar -Skus @('SPE_E3', 'POWER_BI_PRO') -Rows @($left) -Workspaces $ws).Review.Count | Should -Be 0 -Because "$left"
+            }
         }
     }
 }
