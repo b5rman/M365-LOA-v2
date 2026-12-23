@@ -747,7 +747,7 @@ Describe 'Orchestrator wiring -- audit-log collection (PR 1)' {
         BeforeAll {
             $startAt = $script:orchestratorSource.IndexOf('# 3h. Purview unified audit log')
             $startAt | Should -BeGreaterThan -1 -Because 'non-vacuity: the block marker must be found'
-            $endAt = $script:orchestratorSource.IndexOf('if ($SkippedWarnings.Count -gt 0) {', $startAt)
+            $endAt = $script:orchestratorSource.IndexOf('# Reconcile the single notice', $startAt)
             $endAt | Should -BeGreaterThan $startAt
             $script:drainBlock = [scriptblock]::Create($script:orchestratorSource.Substring($startAt, $endAt - $startAt))
             function script:Invoke-DrainBlock {
@@ -3481,5 +3481,101 @@ Describe 'Live Conditional Access mapping contract' {
         $orchestratorSource | Should -Match '(?s)foreach \(\$account in \$allUPNs\).*?\$caMap.Evidence\[\$account\].Source -ne ''Mapped''.*?throw.*?Build-UserContext -UPN'
         $orchestratorSource | Should -Match '(?s)\$stampingCa = \$true.*?\$ctx.CaScopeEvidence = \$caMap.Evidence\[\$upn\].*?Get-LoaCaEvidenceView \$ctx.*?\$caView.Source -ne ''Mapped''.*?throw.*?\$stampingCa = \$false.*?Invoke-Scenarios'
         $orchestratorSource | Should -Match 'catch \{\s*if \(\$stampingCa\) \{ throw \}'
+    }
+}
+
+Describe 'Audit warning reconciliation' {
+    BeforeAll {
+        $src = Get-Content "$PSScriptRoot/../Invoke-M365LOA.ps1" -Raw
+        $first = $src.IndexOf('# 3-0. Purview')
+        $submit = [scriptblock]::Create($src.Substring($first,$src.IndexOf('# 3a. Graph reports')-$first))
+        $first = $src.IndexOf('# 3h. Purview')
+        $drain = [scriptblock]::Create($src.Substring($first,$src.IndexOf('# STAGE 4:')-$first))
+    }
+    It 'retains only the appropriate notices in order for <_>' -ForEach @(
+        'recovered','two appended','replacement','lost entry','incomplete','unexplained','fault','nonretryable','underexplained'
+    ) {
+        $case = $_
+        $SkipAuditLog = $false
+        $OutputProfile = 'Standard'
+        $original = $SkippedWarnings = [Collections.Generic.List[string]]::new()
+        $events = [Collections.Generic.List[string]]::new()
+        $same = 'identical warning'
+        $SkippedWarnings.Add($same)
+        function Write-Log { param($Message,$Level) $events.Add($Message) }
+        function Get-AuditLogDefaultResult { @{} }
+        function Get-UnifiedAuditLogIngestionState { $SkippedWarnings.Add('preflight') }
+        function Start-AuditLogQueries {
+            $SkippedWarnings.Add([string]::new($same.ToCharArray()))
+            if ($case -eq 'two appended') { $SkippedWarnings.Add('other issue') }
+            @{ Submitted=$true; SubmitThrottled=$case -ne 'nonretryable' }
+        }
+        function Complete-AuditLogQueries {
+            if ($case -in 'incomplete','fault','underexplained') { $SkippedWarnings.Add('drain issue') }
+            @{}
+        }
+        function Get-LoaAuditCollectionOutcome {
+            param($Handle,$Result,$Requested,$DrainWarned)
+            $DrainWarned | Should -Be ($case -in 'incomplete','fault','underexplained')
+            $complete = $case -notin 'unexplained','incomplete','underexplained','nonretryable'
+            @{ RecoveredSubmission=$complete -and !$DrainWarned; Planned=39; Drained=39
+               CompleteFamilies=3; RequiredWarnings=if ($case -eq 'underexplained') { 2 } else { 1 } }
+        }
+        . $submit
+        $SkippedWarnings[1] | Should -BeExactly 'preflight'
+        if ($case -eq 'replacement') { $SkippedWarnings[2] = [string]::new($same.ToCharArray()) }
+        if ($case -eq 'lost entry') { $SkippedWarnings.RemoveAt(2) }
+        $SkippedWarnings.Add('later issue')
+        $SkippedWarnings.Add($same)
+        . $drain
+        [object]::ReferenceEquals($original,$SkippedWarnings) | Should -BeTrue
+        $expected = @(
+            $same; 'preflight'
+            if ($case -notin 'recovered','incomplete','fault','lost entry') { $same }
+            if ($case -eq 'two appended') { 'other issue' }
+            'later issue'; $same
+            if ($case -in 'incomplete','fault','underexplained') { 'drain issue' }
+        )
+        @($SkippedWarnings) | Should -BeExactly $expected
+        if ($case -in 'replacement','lost entry','two appended') { $AuditLogOutcome | Should -BeNullOrEmpty }
+        @($events | Where-Object { $_ -match 'initial submission delay' }).Count | Should -Be ([int]($case -eq 'recovered'))
+    }
+    It 'logs the final number of issues on the empty inventory abort' {
+        $first = $src.IndexOf('if ($allUPNs.Count -eq 0)')
+        $end = $src.IndexOf('Write-Host', $first)
+        $abort = [scriptblock]::Create($src.Substring($first, $end - $first))
+        $allUPNs = @()
+        $SkippedWarnings = [Collections.Generic.List[string]]::new()
+        $SkippedWarnings.Add('unrelated')
+        $logs = [Collections.Generic.List[string]]::new()
+        function Get-LoaMembershipWarning { 'unread membership' }
+        function Write-Log { param($Message,$Level) $logs.Add("$Level $Message") }
+        { . $abort 3>$null } | Should -Throw '*ABORT: no users found*'
+        @($logs) | Should -Be @('WARN Data collection stopped with 2 warning(s) before analysis')
+    }
+
+    It 'keeps the original notice if the collector unexpectedly returns <_>' -ForEach 'nothing','wrong type' {
+        $case = $_
+        $SkipAuditLog = $false
+        $OutputProfile = 'Standard'
+        $SkippedWarnings = [Collections.Generic.List[string]]::new()
+        function Get-AuditLogDefaultResult { @{} }
+        function Get-UnifiedAuditLogIngestionState { $true }
+        function Start-AuditLogQueries {
+            $SkippedWarnings.Add('delay')
+            @{ Submitted=$true; SubmitThrottled=$true }
+        }
+        function Complete-AuditLogQueries { if ($case -eq 'wrong type') { 'unexpected' } }
+        function Get-LoaAuditCollectionOutcome { throw 'Unexpected result passed to the reporting helper' }
+        . $submit
+        . $drain
+        @($SkippedWarnings) | Should -Be @('delay')
+        $AuditLogOutcome | Should -BeNullOrEmpty
+    }
+
+    It 'counts final warnings only after membership and role evidence have been appended' {
+        $src.IndexOf('Data collection completed with') | Should -BeGreaterThan $src.IndexOf('$SkippedWarnings.Add($_roleEvidenceMsg)')
+        $src.IndexOf('Data collection completed with') | Should -BeGreaterThan $src.IndexOf('$SkippedWarnings.Add($membershipWarning)')
+        ([regex]::Matches($src,'Data collection completed with')).Count | Should -Be 1
     }
 }

@@ -1063,7 +1063,7 @@ Describe 'M365-AssessmentDoc.ps1 -- the Copilot pipeline block parse (the +-- tr
         # Three real holders -- one Active, one Watchlist, one Reclaim with 312.00 -- written through the REAL summary generators. Their audit columns give the
         # plan's E1b counts: Measured 1 / 1 / 1 / 0 (no active day / 1-2 / 3 or more / unread), Observed 2 observed and 1 unread.
         function script:New-CopilotTxtLines {
-            param([hashtable]$AuditArgs = @{}, [string]$Stamp)
+            param([hashtable]$AuditArgs = @{}, [string]$Stamp, [hashtable]$TextArgs = @{})
             $row = {
                 param($Upn, $Category, $Savings, $Tags, $Days, $Interactions)
                 [PSCustomObject]@{
@@ -1085,7 +1085,7 @@ Describe 'M365-AssessmentDoc.ps1 -- the Copilot pipeline block parse (the +-- tr
             try {
                 [System.Threading.Thread]::CurrentThread.CurrentCulture = [System.Globalization.CultureInfo]::InvariantCulture
                 $summary = Build-ExecutiveSummary -UserRows $rows -SkuInventoryData @{} @AuditArgs
-                $path = Export-OptimizationSummaryText -UserRows $rows -SummaryRows $summary -OutputFolder $TestDrive -Timestamp $Stamp @AuditArgs
+                $path = Export-OptimizationSummaryText -UserRows $rows -SummaryRows $summary -OutputFolder $TestDrive -Timestamp $Stamp @AuditArgs @TextArgs
             }
             finally { [System.Threading.Thread]::CurrentThread.CurrentCulture = $originalCulture }
             , @(Get-Content -LiteralPath $path -Encoding UTF8)
@@ -1094,6 +1094,15 @@ Describe 'M365-AssessmentDoc.ps1 -- the Copilot pipeline block parse (the +-- tr
         $script:dash = [string][char]0x2014   # the " -- " the parser puts between a count and its note ("$count -- $note")
         # What the parser must read from each block: label -> value, in order. Written once here so every It reads the same table.
         $script:cpTreeLabels = @('Properly licensed', 'KEEP (active usage)', 'WATCHLIST (at risk)', 'RECLAIM (no recent use)', 'Prerequisite missing', 'Copilot Studio', 'Reclaim savings', 'Watchlist (at risk)')
+    }
+
+    It 'audit narrative keeps the exact Word fallback categories for <_>' -ForEach 'Recovered','Partial' {
+        $options = @{ AuditLogOutcome=@{ State=$_; RecoveredSubmission=$_ -eq 'Recovered'; Planned=39; Drained=39; CompleteFamilies=3 } }
+        if ($_ -eq 'Partial') { $options.AuditLogOutcome.Drained = 18 }
+        $lines = New-CopilotTxtLines -Stamp 'AuditOutcome' -TextArgs $options
+        ($lines -join ' ') | Should -Match 'initial submission delay|18 of 39 audit-log searches were read completely'
+        $parsed = Invoke-CopilotParseFixture $lines
+        @($parsed.recDistribution | ForEach-Object { "$($_.category)=$($_.count)" }) | Should -BeExactly @('Copilot At Risk=1','Copilot Reclaim=1')
     }
 
     It 'E1: the real block (Unread) parses every tree line once -- 3 holders, active 1 / watchlist 1 / reclaim 1, eight items, none starting with "+--", no audit-log item' {

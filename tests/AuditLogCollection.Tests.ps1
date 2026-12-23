@@ -2366,8 +2366,8 @@ Describe 'Invoke-AuditLogRequest source pins' {
         $namedParameters.Count | Should -Be 0 -Because "Export-ModuleMember carries a named parameter (-$($namedParameters.ParameterName -join ', -')); write the function list positionally"
         $listed = @($exportCalls[0].CommandElements | Select-Object -Skip 1 | ForEach-Object { if ($_ -is [System.Management.Automation.Language.ArrayLiteralAst]) { $_.Elements } else { $_ } } | ForEach-Object { $_.Value })
         $expected = @('Add-AuditLogRecord', 'Complete-AuditLogProfile', 'Complete-AuditLogQueries', 'Get-AuditLogConfirmedFamilies', 'Get-AuditLogCopilotHosts', 'Get-AuditLogDefaultResult', 'Get-AuditLogFamilies', 'Get-AuditLogFlowAuthoringOperations',
-            'Get-AuditLogLaunchOperations', 'Get-AuditLogProbeSummary', 'Get-AuditLogQueryBody', 'Get-AuditLogRecordClass', 'Get-AuditLogSlices', 'Get-AuditLogWindow', 'New-AuditLogProfileStore', 'Start-AuditLogQueries', 'Test-AuditLogErrorHandling', 'Test-AuditLogUserActor')
-        $expected.Count | Should -Be 18
+            'Get-AuditLogLaunchOperations', 'Get-AuditLogProbeSummary', 'Get-AuditLogQueryBody', 'Get-AuditLogRecordClass', 'Get-AuditLogSlices', 'Get-AuditLogWindow', 'Get-LoaAuditCollectionOutcome', 'New-AuditLogProfileStore', 'Start-AuditLogQueries', 'Test-AuditLogErrorHandling', 'Test-AuditLogUserActor')
+        $expected.Count | Should -Be 19
         @($listed | Sort-Object) | Should -Be @($expected | Sort-Object) -Because 'the statement lists the plan''s functions and no other'
         $module = Get-Module AuditLogCollection
         @($module.ExportedFunctions.Keys | Sort-Object) | Should -Be @($expected | Sort-Object) -Because 'the imported module exports exactly those functions'
@@ -3438,13 +3438,146 @@ Describe 'Complete-AuditLogQueries -- polling, paging and the deadline' {
         $script:fake.PollCounts[$odd] | Should -Be 1
         $r.Families.flow.Complete | Should -BeTrue; $r.AuditLogProfile['u@x'].FlowAuthoringEvents | Should -Be 1
     }
-    It 'ends the paging at a next link that is <Case>' -ForEach @(
-        @{ Case = 'empty'; Link = '' }, @{ Case = 'blank'; Link = '   ' }, @{ Case = 'null'; Link = $null }, @{ Case = 'a number'; Link = 7 }
-    ) {
-        $script:fake.Queries['flow-0'] = @(@{ status = 'succeeded'; isRecordCountLimitExceeded = $false })
-        $script:fake.Records['flow-0'] = @(@{ value = @((New-AuditRecord 'a' 'CreateFlow' 'u@x' $script:now)); '@odata.nextLink' = $Link }, @{ value = @((New-AuditRecord 'b' 'CreateFlow' 'u@x' $script:now)) })
-        $r = Complete-AuditLogQueries -Handle (New-Handle @('flow') 1) -SkippedWarnings $script:warn
-        $script:fake.PageRequests | Should -Be 1; $r.Families.flow.ReturnedCount | Should -Be 1; $r.Families.flow.Complete | Should -BeTrue
+    Context 'A0 records pages' {
+        It 'retains a verified prompt and withholds an unrelated zero after <Case>' -ForEach @(
+            @{ Case = 'a missing collection'; Damage = 'missing' }
+            @{ Case = 'a malformed link'; Damage = 'link' }
+            @{ Case = 'a clean read'; Damage = 'none' }
+        ) {
+            $data = @{ AppIdentity = $script:confirmedIdentity; CopilotEventData = @{
+                AppHost = 'Teams'; Messages = @(@{ isPrompt = $true }); ThreadId = 'private-ZZ'
+            } }
+            $record = New-AuditRecord 'one' 'CopilotInteraction' 'active' $script:now $data
+            $page = @{value = @($record)}
+            if ($Damage -eq 'link') { $page['@odata.nextLink'] = 7 }
+            $script:fake.Queries['copilot-0'] = @(@{ status = 'succeeded' })
+            $script:fake.Queries['copilot-1'] = @(@{ status = 'succeeded' })
+            $script:fake.Records['copilot-0'] = @($page)
+            if ($Damage -eq 'missing') { $script:fake.Records['copilot-1'] = @(@{}) }
+            $r = Complete-AuditLogQueries -Handle (New-Handle @('copilot') 2) -SkippedWarnings $script:warn
+            $tenant = @{
+                AuditLogIngestionEnabled = $true; AuditLogCoverageConfirmed = $true
+                AuditLogLoaded = $r.AuditLogLoaded; AuditLogProfile = $r.AuditLogProfile
+                AuditLogFamilies = $r.Families; AuditLogConfirmedFamilies = [string[]]@(Get-AuditLogConfirmedFamilies)
+                AuditLogWindowDays = $r.AuditLogWindowDays
+            }
+            $active = [UserContext]::new()
+            $quiet = [UserContext]::new()
+            Set-AuditLogContextFields -Ctx $active -Upn 'active' -Tenant $tenant
+            Set-AuditLogContextFields -Ctx $quiet -Upn 'quiet' -Tenant $tenant
+            $active.CopilotInteractions | Should -Be 1
+            $active.CopilotPrompts | Should -Be 1
+            Test-AuditLogCopilotPromptVerified -Ctx $active -Tenant $tenant | Should -BeTrue
+            (Get-LoaCopilotPlanEvidence -Ctx $active -Tenant $tenant) | Should -BeExactly 'Verified prompt in the audit log'
+            ($r.AuditLogProfile | ConvertTo-Json -Depth 8) | Should -Not -Match 'private-ZZ'
+            $script:warn.Count | Should -Be ([int]($Damage -ne 'none'))
+            ($script:warn -join '') | Should -Not -Match '403|private-ZZ'
+            $view = Get-AuditLogCopilotSummaryState -Tenant $tenant
+            if ($Damage -eq 'none') {
+                $quiet.CopilotInteractions | Should -BeOfType ([int])
+                $quiet.CopilotInteractions | Should -Be 0
+                $view.State | Should -Be 'Measured'
+            } else {
+                $quiet.CopilotInteractions | Should -BeExactly ''
+                $view.State | Should -Be 'Observed'
+                $view.Reason | Should -Be 'period incomplete'
+                $r.Families.copilot.DaysRead | Should -Be 7
+            }
+        }
+
+        It 'keeps one request and the first positive for the <Case> link' -ForEach @(
+            @{ Case = 'blank'; Link = '   '; Complete = $true }
+            @{ Case = 'empty'; Link = ''; Complete = $true }
+            @{ Case = 'null'; Link = $null; Complete = $true }
+            @{ Case = 'numeric'; Link = 7; Complete = $false }
+            @{ Case = 'boolean'; Link = $false; Complete = $false }
+            @{ Case = 'map'; Link = @{ secret = 'link-ZZ' }; Complete = $false }
+            @{ Case = 'array'; Link = @('link-ZZ'); Complete = $false }
+        ) {
+            $script:fake.Queries['flow-0'] = @(@{ status = 'succeeded' })
+            $script:fake.Records['flow-0'] = @(@{ value = @((New-AuditRecord 'a' 'CreateFlow' 'actor' $script:now)); '@odata.nextLink' = $Link })
+            $r = Complete-AuditLogQueries -Handle (New-Handle @('flow') 1) -SkippedWarnings $script:warn
+            $script:fake.PageRequests | Should -Be 1
+            $r.Families.flow.ReturnedCount | Should -Be 1
+            $r.AuditLogProfile['actor'].FlowAuthoringEvents | Should -Be 1
+            $r.Families.flow.Complete | Should -Be $Complete
+            $script:warn.Count | Should -Be ([int](-not $Complete))
+            ($script:warn -join '') | Should -Not -Match 'link-ZZ|403'
+        }
+
+        It 'does not certify a <Case> page as a quiet week' -ForEach @(
+            @{ Case = 'missing collection'; Page = @{} }
+            @{ Case = 'null collection'; Page = @{value = $null} }
+            @{ Case = 'map collection'; Page = @{value = @{}} }
+            @{ Case = 'empty string'; Page = @{value = ''} }
+            @{ Case = 'scalar'; Page = @{value = 7} }
+            @{ Case = 'null response'; Page = $null }
+            @{ Case = 'wrong response type'; Page = 'body-ZZ' }
+            @{ Case = 'malformed terminal'; Page = @{value = @(); '@odata.nextLink' = 0} }
+        ) {
+            $script:fake.Queries['flow-0'] = @(@{ status = 'succeeded' })
+            $script:fake.Records['flow-0'] = ,$Page
+            $r = Complete-AuditLogQueries -Handle (New-Handle @('flow') 1) -SkippedWarnings $script:warn
+            $r.AuditLogComplete | Should -BeFalse
+            $r.AuditLogLoaded | Should -BeFalse
+            $r.Families.flow.PipelineObserved | Should -BeFalse
+            $r.Families.flow.SlicesDrained | Should -Be 0
+            $r.Families.flow.DaysRead | Should -Be 0
+            $script:warn.Count | Should -Be 1
+            $script:warn[0] | Should -Match '1 only partly read'
+            $script:warn[0] | Should -Not -Match '403|body-ZZ'
+            if ($Case -eq 'scalar') {
+                # Preserve the existing unreadable-record counter on a non-binding value.
+                $script:warn[0] | Should -BeLike '*1 record(s) could not be read*'
+            }
+        }
+
+        It 'keeps the positives around <Case> and never counts a duplicate' -ForEach @(
+            @{ Case = 'a singleton map'; Shape = 'map' }
+            @{ Case = 'a missing first collection'; Shape = 'first' }
+            @{ Case = 'a missing middle collection'; Shape = 'middle' }
+            @{ Case = 'a missing final collection'; Shape = 'last' }
+            @{ Case = 'a capped malformed page'; Shape = 'cap' }
+            @{ Case = 'two faults'; Shape = 'two' }
+            @{ Case = 'an unreadable item'; Shape = 'mixed' }
+            @{ Case = 'a clean empty SDK list'; Shape = 'clean' }
+        ) {
+            $a = New-AuditRecord 'a' 'CreateFlow' 'actor' $script:now
+            $b = New-AuditRecord 'b' 'CreateFlow' 'actor' $script:now
+            $script:fake.Queries['flow-0'] = @(@{ status = 'succeeded'; isRecordCountLimitExceeded = ($Shape -eq 'cap') })
+            $first = @{ value = @($a); '@odata.nextLink' = 'page-two' }
+            $middle = @{ value = [Collections.Generic.List[object]]::new(); '@odata.nextLink' = 'page-three' }
+            $last = @{ value = [Collections.Generic.List[object]]@($b,$b) }
+            switch ($Shape) {
+                'map'    { $first.value = $a }
+                'first'  { $first.Remove('value'); $middle.value.Add($a) }
+                'middle' { $middle.Remove('value') }
+                'last'   { $middle.value.Add($b); $last.Remove('value') }
+                'cap'    { $middle.value = $null }
+                'two'    { $middle.value = $null; $last['@odata.nextLink'] = 1 }
+                'mixed'  { $first.value = @($a,$null,$b); $last.value = @() }
+            }
+            $script:fake.Records['flow-0'] = @($first,$middle,$last)
+            $seen = [Collections.Generic.List[object]]::new()
+            $r = Complete-AuditLogQueries -Handle (New-Handle @('flow') 1) -SkippedWarnings $script:warn -Observe { $seen.Add(@($args)) }
+            $script:fake.PageRequests | Should -Be 3
+            $seen.Count | Should -Be 2
+            $r.AuditLogProfile['actor'].FlowAuthoringEvents | Should -Be 2
+            $r.Families.flow.ReturnedCount | Should -Be 2
+            $r.Families.flow.RecordCount | Should -Be 2
+            $r.Families.flow.PipelineObserved | Should -BeTrue
+            $r.AuditLogLoaded | Should -BeTrue
+            $r.AuditLogComplete | Should -Be ($Shape -eq 'clean')
+            if ($Shape -eq 'clean') {
+                $r.Families.flow.DaysRead | Should -Be 7
+                $script:warn.Count | Should -Be 0
+            } else {
+                $r.Families.flow.DaysRead | Should -Be 0
+                $script:warn.Count | Should -Be 1
+                $script:warn[0] | Should -Match '1 only partly read'
+                $script:warn[0] | Should -Not -Match '403|record limit'
+            }
+        }
     }
     It 'reads a drained slice once: the later rounds neither poll it nor read its pages again' {
         $h = New-Handle @('flow') 2
@@ -6697,4 +6830,155 @@ $global:ProbeCalls | ForEach-Object { $_ }
 
 AfterAll {
     Remove-LoaAuditTestFixtures
+}
+
+Describe 'Audit collection outcome' {
+    BeforeAll {
+        $source = Get-Content "$PSScriptRoot/../Invoke-M365LOA.ps1" -Raw
+        $start = $source.IndexOf('# 3-0. Purview')
+        $end = $source.IndexOf('# 3a. Graph reports', $start)
+        $submit = [scriptblock]::Create($source.Substring($start, $end - $start).Replace('[datetime]::UtcNow', '$script:now'))
+        $start = $source.IndexOf('# 3h. Purview')
+        $end = $source.IndexOf('# STAGE 4:', $start)
+        $drain = [scriptblock]::Create($source.Substring($start, $end - $start))
+    }
+    BeforeEach {
+        Reset-LoaAuditTestFixtures -Now $script:now
+        Initialize-DrainTest
+        $PSDefaultParameterValues['Start-AuditLogQueries:Clock'] = { $global:LoaAuditTestTick }
+        $PSDefaultParameterValues['Start-AuditLogQueries:Sleep'] = { $global:LoaAuditTestAdvance }
+        $fake = $global:LoaAuditTestFake
+        $fake.DefaultQuery = @{ status = 'succeeded'; isRecordCountLimitExceeded = $false }
+        $SkippedWarnings = [Collections.Generic.List[string]]::new()
+        $original = $SkippedWarnings
+        $verified = $true
+        $OutputProfile = 'Standard'
+        $SkipAuditLog = $PowerPlatformAuditCoverageConfirmed = $false
+        $ConnectionState = @{ ExoConnected = $true }
+        $ReportPeriod = 'D90'
+        $AuditLogMaxInFlight = 40
+        $AuditLogWaitMinutes = 90
+        $AuditLogOutcome = $null
+        function Get-UnifiedAuditLogIngestionState { $verified }
+        function Write-Log { param($Message, $Level='INFO') $global:LoaAuditTestCounter.logs.Add(@{Message=$Message;Level=$Level}) }
+    }
+    AfterEach {
+        $PSDefaultParameterValues.Remove('Start-AuditLogQueries:Clock')
+        $PSDefaultParameterValues.Remove('Start-AuditLogQueries:Sleep')
+        try { Assert-DrainStayedUnderCaps } finally { Remove-DrainSeams }
+    }
+
+    It 'reconciles delayed <accepted> + <deferred> with <case> and preserves the history' -ForEach @(
+        @{ accepted=0; deferred=39; case='initial refusal'; state='Recovered'; done=39; issues=0; families=3 }
+        @{ accepted=10; deferred=29; case='later delay'; state='Recovered'; done=39; issues=0; families=3 }
+        @{ accepted=10; deferred=29; case='timeout'; state='Partial'; done=18; issues=3; families=0 }
+        @{ accepted=10; deferred=29; case='malformed'; state='Partial'; done=38; issues=1; families=2 }
+        @{ accepted=10; deferred=29; case='capped'; state='Partial'; done=38; issues=1; families=2 }
+        @{ accepted=10; deferred=29; case='unverified'; state='Unverified'; done=39; issues=1; families=3 }
+    ) {
+        $fake.PostScript = [object[]]::new($accepted + 1)
+        $fake.PostScript[$accepted] = @{Status=429;RetryAfter=130}
+        switch ($case) {
+            'timeout' { $fake.PageCostSeconds = 300 }
+            'malformed' { $fake.Records['posted-1'] = @(@{ value = @{} }) }
+            'capped' { $fake.Queries['posted-1'] = @(@{ status='succeeded'; isRecordCountLimitExceeded=$true }) }
+            'unverified' { $verified = $null }
+        }
+        . $submit
+        $AuditLogHandle.Pending.Count | Should -Be $deferred
+        $SkippedWarnings.Count | Should -Be 1
+        $temporary = $SkippedWarnings[0]
+        . $drain
+        [object]::ReferenceEquals($original,$SkippedWarnings) | Should -BeTrue
+        $SkippedWarnings.Count | Should -Be $issues
+        $SkippedWarnings | Should -Not -Contain $temporary
+        $AuditLogOutcome.State | Should -BeExactly $state
+        $AuditLogOutcome.RecoveredSubmission | Should -Be ($state -eq 'Recovered')
+        $AuditLogOutcome.Planned | Should -Be 39
+        $AuditLogOutcome.Drained | Should -Be $done
+        $AuditLogOutcome.CompleteFamilies | Should -Be $families
+        $logs = $global:LoaAuditTestCounter.logs
+        @($logs | Where-Object { $_.Level -eq 'WARN' -and $_.Message -ceq $temporary }).Count | Should -Be 1
+        @($logs | Where-Object { $_.Level -eq 'INFO' -and $_.Message -match 'initial submission delay' }).Count | Should -Be ([int]($state -eq 'Recovered'))
+        if ($case -eq 'timeout') {
+            foreach ($name in Get-AuditLogFamilies) { ($SkippedWarnings -join ' ') | Should -Match "the $name searches.*not finished in time" }
+        }
+        if ($case -eq 'malformed') { $SkippedWarnings[0] | Should -Match 'powerapps searches.*partly read' }
+        if ($case -eq 'capped') { $SkippedWarnings[0] | Should -Match 'hit the record limit' }
+        if ($case -eq 'unverified') { $SkippedWarnings[0] | Should -Match 'could not be confirmed'; $AuditLogData.AuditLogLoaded | Should -BeFalse }
+    }
+
+    It 'preserves a late drain exception after the last successful read' {
+        $ReportPeriod = 'D7'
+        $fake.PostScript = @(@{Status=429;RetryAfter=130})
+        $loop = InModuleScope AuditLogCollection { Get-Command Invoke-AuditLogDrainLoop -CommandType Function }
+        Mock Invoke-AuditLogDrainLoop {
+            & $loop @PesterBoundParameters
+            throw [InvalidOperationException]::new('synthetic')
+        } -ModuleName AuditLogCollection
+        . $submit
+        . $drain
+        $AuditLogData.AuditLogComplete | Should -BeTrue
+        $AuditLogOutcome.Drained | Should -Be 3
+        $AuditLogOutcome.State | Should -Be 'Fault'
+        $SkippedWarnings.Count | Should -Be 1
+        $SkippedWarnings[0] | Should -Match 'unexpected error'
+        @($global:LoaAuditTestCounter.logs | Where-Object { $_.Level -eq 'INFO' -and $_.Message -match 'drain reported an error' }).Count | Should -Be 1
+        @($global:LoaAuditTestCounter.logs | Where-Object { $_.Message -match 'initial submission delay' }).Count | Should -Be 0
+    }
+
+    It 'does not invent a recovery for <case>' -ForEach @(
+        @{ case='quiet'; expected='Complete'; reason='' }
+        @{ case='disabled'; expected='Unavailable'; reason='auditing-off' }
+        @{ case='refused'; expected='Unavailable'; reason='scope' }
+        @{ case='error'; expected='Unavailable'; reason='error' }
+        @{ case='skip'; expected='NotRequested'; reason='SkipAuditLog' }
+    ) {
+        $ReportPeriod = 'D7'
+        switch ($case) {
+            'disabled' { $verified = $false }
+            'refused' { $fake.PostScript = @(@{Status=403;RetryAfter=0}) }
+            'error' { $fake.PostScript = @(@{Status=400;RetryAfter=0}) }
+            'skip' { $SkipAuditLog = $true }
+        }
+        . $submit
+        . $drain
+        if ($SkipAuditLog) {
+            $fake.PostCalls | Should -Be 0
+            $SkippedWarnings.Count | Should -Be 0
+            $AuditLogOutcome = Get-LoaAuditCollectionOutcome -Handle $AuditLogHandle -Result $AuditLogData -Requested $false -DrainWarned $false
+        }
+        $AuditLogOutcome.State | Should -Be $expected
+        $AuditLogOutcome.SkipReason | Should -BeExactly $reason
+        $AuditLogOutcome.RecoveredSubmission | Should -BeFalse
+    }
+
+    It 'rejects a recovery claim despite complete counters for <_>' -ForEach @(
+        'drain warning','missing family','missing table','zero planned','pending','slice status','incomplete family','unloaded family','skip reason','handle reason','not loaded','not complete','unverified zero','inconsistent count'
+    ) {
+        $h = New-Handle @('powerapps','flow','copilot') 1
+        $h.SubmitThrottled = $true
+        $r = Complete-AuditLogQueries -Handle $h -SkippedWarnings $SkippedWarnings
+        $r.AuditLogComplete | Should -BeTrue
+        $fault = $_ -eq 'drain warning'
+        switch ($_) {
+            'missing family' { $r.Families.Remove('flow') }
+            'missing table' { $r.Remove('Families') }
+            'zero planned' { $r.Families.flow.SliceCount = $r.Families.flow.SlicesDrained = 0 }
+            'pending' { $h.Pending = @($h.Slices[0]) }
+            'slice status' { $h.Slices[0].Status = 'pending' }
+            'incomplete family' { $r.Families.flow.Complete = $false }
+            'unloaded family' { $r.Families.flow.Loaded = $false }
+            'skip reason' { $r.SkipReason = 'unread' }
+            'handle reason' { $h.SkipReason = 'error' }
+            'not loaded' { $r.AuditLogLoaded = $false }
+            'not complete' { $r.AuditLogComplete = $false }
+            'unverified zero' { $h.IngestionEnabled = $null }
+            'inconsistent count' { $r.Families.flow.SliceCount = $r.Families.flow.SlicesDrained = 2 }
+        }
+        $outcome = Get-LoaAuditCollectionOutcome -Handle $h -Result $r -Requested $true -DrainWarned $fault
+        $outcome.RecoveredSubmission | Should -BeFalse
+        $outcome.State | Should -Not -BeIn 'Complete','Recovered'
+        if ($fault) { $outcome.State | Should -Be 'Fault' }
+    }
 }

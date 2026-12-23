@@ -1901,7 +1901,8 @@ function Export-OptimizationSummaryText {
         # writes nothing.
         [Parameter()][string]$CopilotAuditState = 'Unread',
         [Parameter()][string]$CopilotAuditReason = '',
-        [Parameter()][string]$CopilotAuditWindow = ''
+        [Parameter()][string]$CopilotAuditWindow = '',
+        [Parameter()][hashtable]$AuditLogOutcome
     )
 
     # Secure does not produce the Word narrative; preserve the shared caller's data wiring.
@@ -3062,6 +3063,25 @@ function Export-OptimizationSummaryText {
         }
     }
 
+    # Keep this paragraph outside the warnings and above the Word fallback's
+    # distribution section, where lines ending in a numeric count become categories.
+    if ($AuditLogOutcome -and $AuditLogOutcome.Planned -gt 0) {
+        $planned = $AuditLogOutcome.Planned
+        $drained = $AuditLogOutcome.Drained
+        if ($AuditLogOutcome.State -eq 'Recovered' -and $AuditLogOutcome.RecoveredSubmission -and
+            $drained -eq $planned -and $AuditLogOutcome.CompleteFamilies -gt 0) {
+            $families = if ($AuditLogOutcome.CompleteFamilies -eq 3) { 'three' } else { $AuditLogOutcome.CompleteFamilies }
+            [void]$sb.AppendLine()
+            [void]$sb.AppendLine("All $planned audit-log searches completed across $families activity families after an initial submission delay.")
+            [void]$sb.AppendLine()
+        }
+        elseif ($AuditLogOutcome.State -eq 'Partial' -and $drained -lt $planned) {
+            [void]$sb.AppendLine()
+            [void]$sb.AppendLine("$drained of $planned audit-log searches were read completely. Any recorded activity is kept, but missing activity cannot establish that a service was unused.")
+            [void]$sb.AppendLine()
+        }
+    }
+
     # ── ASSESSMENT DISTRIBUTION ──
     [void]$sb.AppendLine("================================================================")
     [void]$sb.AppendLine("ASSESSMENT DISTRIBUTION:")
@@ -3202,7 +3222,6 @@ function Export-OptimizationSummaryText {
         [void]$sb.AppendLine("DATA COLLECTION WARNINGS ($($dataWarnings.Count) issue(s)):")
         foreach ($dw in $dataWarnings) { [void]$sb.AppendLine("  [WARN] $dw") }
         [void]$sb.AppendLine("  Some columns or assessments may be incomplete due to the above errors.")
-        [void]$sb.AppendLine("  Review the warnings and ensure the required Graph API permissions are granted.")
         [void]$sb.AppendLine("")
     }
 
