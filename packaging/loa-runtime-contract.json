@@ -90,6 +90,7 @@
     "scenarios/160-RoomEquipment.ps1",
     "scenarios/165-ViralCleanup.ps1",
     "scenarios/170-StorageWarnings.ps1",
+    "scenarios/174-PowerBiPpuAccessReview.ps1",
     "scenarios/175-PowerBIReview.ps1",
     "scenarios/176-PowerBiActivityRightsize.ps1",
     "scenarios/177-PowerBiUnlicensedConsumer.ps1",

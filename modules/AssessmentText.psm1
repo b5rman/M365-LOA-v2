@@ -540,11 +540,19 @@ function Get-LoaFindingText {
                 $group = if ($c.LicenseGroups -or $c.LicenseGroupsBySku['POWER_BI_PRO']) { ' Check the group assignment and any other access it provides.' }
                 "$($partial)No Power BI activity was recorded$window. Confirm whether the user still needs Power BI Pro.$group"
             } elseif ($tag -eq 'PBI_VIEWER_BLOCKED') {
-                "$($partial)Power BI viewing was recorded$window. Keep Pro until the workspace and underlying data model are confirmed on qualifying capacity."
+                $condition = if ($facts.PpuCovered) { 'Keep Pro. The account also uses Premium Per User content, which is assessed separately.' }
+                             else { 'Keep Pro until the workspace and underlying data model are confirmed on qualifying capacity.' }
+                "$($partial)Power BI viewing was recorded$window. $condition"
             } else {
                 $events = if ("$($c.PbiEventCount)" -ne '') { Format-LoaCount $c.PbiEventCount 'Power BI event' } else { 'Power BI use' }
                 "$($partial)The audit recorded $events$window. Confirm the workspace requirements and whether Pro or Premium Per User coverage is needed."
             }
+        }
+        'PBI_PPU_ACCESS_REVIEW' {
+            # 174. The renderer states a booked amount itself; a withheld one is named here as not available, never as zero.
+            $partial = if ($facts.Complete -eq $false) { 'The activity log is incomplete. ' }
+            $cost = if ($rec.ComplianceCost -le 0) { ' No cost is stated, because the add-on has no price or Power BI Pro may not remain.' }
+            "$($partial)Power BI use was recorded in content that currently requires Premium Per User. This account has Power BI Pro. A trial or a change in licensing or workspace configuration may explain the activity. Consider checking whether continued access is needed and what entitlement covers it.$cost"
         }
         'PBI_OVERLAP' { 'Check whether Premium Per User includes Pro or is an add-on that depends on Pro. Review the assignment source before releasing either license.' }
         'OVERLAPPING' {
@@ -833,7 +841,7 @@ function Get-LoaFindingText {
                        elseif (!$c.ForwardingIsExternal) { 'The forwarding destination is internal. A mail contact cannot replace this mailbox.' }
                        else { 'Forwarding alone does not establish that the mailbox is unused. Keep the mailbox until its use is clear.' }
                    }
-                   elseif ($tag -in 'WORKLOAD_DATA_RISK','TEAMS_TRIAL_TRANSITION','FRONTLINE_BLOCKED','DISABLED_ACCOUNT_REVIEW') { $message }
+                   elseif ($tag -in 'WORKLOAD_DATA_RISK','TEAMS_TRIAL_TRANSITION','FRONTLINE_BLOCKED','DISABLED_ACCOUNT_REVIEW','PBI_PPU_ACCESS_REVIEW','PBI_VIEWER_BLOCKED') { $message }
                    else { "Check the conditions in the $($rec.Category) finding before considering any change." }
         $rank = 0
     } elseif ($meta.GraceDeferred) {

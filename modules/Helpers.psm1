@@ -12663,6 +12663,171 @@ function Test-SkuGrantsPowerBiPro {
     return 'Unknown'
 }
 
+function Get-LoaPbiProBaseState {
+    <#
+    .SYNOPSIS
+        Classifies an account's Power BI entitlement for the Premium Per User access review:
+        'LivePro', 'Ppu', 'Trial', 'PlanOff', 'Ambiguous', 'Unknown' or 'None', with the
+        held SKUs that supply a live Power BI Pro base.
+    .DESCRIPTION
+        Test-SkuGrantsPowerBiPro answers "Pro or better", which is too coarse for a card
+        whose whole population is "Power BI Pro and nothing above it". Its 'Yes' covers the
+        full Premium Per User licence, the step-up add-on and the trial SKU as well. This
+        helper reads it as ONE input and separates those cases. Every state but 'LivePro'
+        keeps the card silent, so each unknown fails closed.
+
+          Ppu        a full Premium Per User spelling, or the add-on beside a Pro base
+          Unknown    the add-on with no Pro base, or a paid SKU the catalogue cannot place
+          Trial      POWER_BI_INDIVIDUAL_USER is held. The partnumber does not say whether
+                     the trial runs or what it grants today, so it is neither a paid base
+                     nor proof of Premium Per User access
+          None       no held SKU grants Power BI Pro
+          PlanOff    exactly one SKU grants it and its Power BI Pro service plan is off
+                     (177's population when that SKU is a suite)
+          Ambiguous  the plan is off and more than one SKU grants Power BI Pro. The
+                     disabled-plan set carries no per-SKU attribution, so it cannot say
+                     which base is off
+          LivePro    at least one SKU grants Power BI Pro and no plan is switched off.
+                     BaseSkus lists them, standalone Power BI Pro first
+    .OUTPUTS
+        Hashtable: State (string), BaseSkus (string[], empty unless State is 'LivePro').
+    #>
+    param(
+        [AllowNull()] [string[]]$SkuList,
+        $SkuData,
+        # The account's flat set of disabled plan names (tenant.UserDisabledPlansMap[UPN]).
+        # Null or absent reads as nothing disabled.
+        [AllowNull()] $DisabledPlans
+    )
+    $state = @{ State = 'None'; BaseSkus = [string[]]@() }
+    $held = [System.Collections.Generic.List[string]]::new()
+    foreach ($raw in @($SkuList)) {
+        $clean = ("$raw" -replace '[\u200B\uFEFF]', '').Trim()
+        if (-not [string]::IsNullOrWhiteSpace($clean)) { [void]$held.Add($clean) }
+    }
+    if ($held.Count -eq 0) { return $state }
+
+    $hasAddon = $false
+    $hasFullPpu = $false
+    $hasTrial = $false
+    $bases = [System.Collections.Generic.List[string]]::new()
+    foreach ($sku in $held) {
+        if ($sku -ieq 'PBI_PREMIUM_PER_USER_ADDON') { $hasAddon = $true; continue }
+        if ($sku -ieq 'PBI_PREMIUM_PER_USER' -or $sku -ieq 'POWER_BI_PREMIUM_PER_USER') { $hasFullPpu = $true; continue }
+        if ($sku -ieq 'POWER_BI_INDIVIDUAL_USER') { $hasTrial = $true; continue }
+        $verdict = Test-SkuGrantsPowerBiPro -Sku $sku -SkuData $SkuData -SkuList @($held)
+        if ($verdict -eq 'Unknown') { $state.State = 'Unknown'; return $state }
+        if ($verdict -eq 'Yes') { [void]$bases.Add($sku) }
+    }
+    if ($hasFullPpu) { $state.State = 'Ppu'; return $state }
+    if ($hasAddon) {
+        $state.State = if ($bases.Count -gt 0) { 'Ppu' } else { 'Unknown' }
+        return $state
+    }
+    if ($hasTrial) { $state.State = 'Trial'; return $state }
+    if ($bases.Count -eq 0) { return $state }
+
+    $planOff = $false
+    if ($null -ne $DisabledPlans) {
+        $planOff = [bool]($DisabledPlans.Contains('BI_AZURE_P2') -or $DisabledPlans.Contains('POWER_BI_PRO'))
+    }
+    if ($planOff) {
+        $state.State = if ($bases.Count -eq 1) { 'PlanOff' } else { 'Ambiguous' }
+        return $state
+    }
+    $ordered = @(@($bases | Where-Object { $_ -ieq 'POWER_BI_PRO' }) + @($bases | Where-Object { $_ -ine 'POWER_BI_PRO' }))
+    $state.State = 'LivePro'
+    $state.BaseSkus = [string[]]$ordered
+    return $state
+}
+
+# Cards that can book without naming the license they change, where that license is a Windows, Visio, Cloud PC, Intune, Entra,
+# Defender or Purview license, Microsoft 365 F3 or Business Premium. None of those carries Power BI Pro, so such a card leaves it held.
+$script:LoaPbiBaseNeutralTags = @('VISIO_SEEDED', 'CPC_DORMANT', 'CPC_NEVER_SIGNED_IN', 'CPC_LOW_USAGE', 'INTUNE_DEVICE_STALE', 'INTUNE_DEVICE_NEVER_SYNCED',
+    'WINDOWS_WASTE', 'ENTRA_BUNDLE', 'DEFENDER_REVIEW', 'F3_TO_F1', 'BIZ_PREMIUM_WASTE', 'BIZ_PURVIEW_WASTE')
+
+function Complete-LoaPbiPpuAccessReview {
+    <#
+    .SYNOPSIS
+        The final check of the Premium Per User access review: books its estimated compliance
+        cost where a Power BI Pro base survives every assessment on the account.
+    .DESCRIPTION
+        The review runs at Priority 174 and cannot see what later scenarios propose. Its
+        estimate is the Premium Per User add-on, which only means something on top of a Power
+        BI Pro licence the account keeps. So the card is BORN withheld (Review, both amounts 0,
+        RemediationIneligible) with its typed inputs in Metadata.PpuReview, and this function --
+        called once by Invoke-Scenarios after every scenario has run and every booked card has
+        been settled -- decides amount, tier, confidence, wording and routing together. A card
+        it never visits stays withheld.
+
+        The base survives when ALL of these hold over every OTHER assessment on the account:
+          - no full licence removal is claimed (Test-AnyFullRemovalClaimed);
+          - no assessment books money without naming the licence it changes, unless its tag is in
+            LoaPbiBaseNeutralTags (a suite change whose effect on the base cannot be read);
+          - at least one base SKU is named by no money-booking assessment's FlaggedSkus or
+            WholeStackRemovedSkus. A suite swapped for one that also carries Power BI Pro still
+            counts as given up: the replacement is a proposal, not a licence the account holds.
+        A claim is an assessment that books savings, the repository's convention: a removal held
+        at EUR 0 proposes no change today.
+
+        Where it survives: Tier 3, ComplianceCost = the add-on's annual price, Medium on a
+        complete log with no licence change in the window and Review otherwise, and the
+        provisional RemediationIneligible is lifted, so the card joins the compliance review
+        package. Savings stay 0. Metadata.PpuReview is removed either way.
+
+        Narrow by design. It changes the one tag and no other card.
+    #>
+    param(
+        [AllowNull()] $Results
+    )
+    if ($null -eq $Results) { return }
+    $all = @($Results)
+    foreach ($card in $all) {
+        if ($null -eq $card -or "$($card.Tag)" -ne 'PBI_PPU_ACCESS_REVIEW') { continue }
+        $md = $card.Metadata
+        if ($null -eq $md -or -not $md.ContainsKey('PpuReview')) { continue }
+        $review = $md['PpuReview']
+        $md.Remove('PpuReview')
+        if ($review -isnot [System.Collections.IDictionary]) { continue }
+        $annualCost = [decimal]$review['AnnualCost']
+        $baseSkus = @($review['BaseSkus'] | Where-Object { -not [string]::IsNullOrWhiteSpace("$_") })
+        if ($annualCost -le 0 -or $baseSkus.Count -eq 0) { continue }
+
+        $others = @($all | Where-Object { $null -ne $_ -and -not [object]::ReferenceEquals($_, $card) })
+        $byTag = [System.Collections.Generic.Dictionary[string, System.Collections.Generic.List[object]]]::new([StringComparer]::OrdinalIgnoreCase)
+        foreach ($o in $others) {
+            $t = "$($o.Tag)"
+            if (-not $byTag.ContainsKey($t)) { $byTag[$t] = [System.Collections.Generic.List[object]]::new() }
+            $byTag[$t].Add($o)
+        }
+        if (Test-AnyFullRemovalClaimed $byTag) { continue }
+
+        $survives = $true
+        $claimed = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+        foreach ($o in $others) {
+            if (-not ($o.Savings -gt 0)) { continue }
+            $named = @()
+            if ($null -ne $o.Metadata) { $named = @(@($o.Metadata['FlaggedSkus']) + @($o.Metadata['WholeStackRemovedSkus']) | Where-Object { -not [string]::IsNullOrWhiteSpace("$_") }) }
+            if ($named.Count -eq 0) {
+                if ($script:LoaPbiBaseNeutralTags -contains "$($o.Tag)") { continue }
+                $survives = $false
+                break
+            }
+            foreach ($n in $named) { [void]$claimed.Add(("$n" -replace '[\u200B\uFEFF]', '').Trim()) }
+        }
+        if (-not $survives) { continue }
+        if (@($baseSkus | Where-Object { -not $claimed.Contains("$_") }).Count -eq 0) { continue }
+
+        $card.ComplianceCost = $annualCost
+        $card.Tier = 3
+        $card.Confidence = if ($review['Complete'] -eq $true -and $review['LicenseChanged'] -eq $false) { 'Medium' } else { 'Review' }
+        # The amount stays the last sentence: both dashboards read their euro badge there.
+        $card.Text = "$($review['Lead']) The estimate covers continued access with the Premium Per User add-on at the configured price and assumes Power BI Pro is retained. " +
+            "Estimated compliance cost: $([char]0x20AC)$($annualCost.ToString('N2', [cultureinfo]::InvariantCulture))/yr."
+        $md.Remove('RemediationIneligible')
+    }
+}
+
 function Test-HasMailboxEvidence {
     <#
     .SYNOPSIS
@@ -15433,6 +15598,8 @@ Export-ModuleMember -Function @(
     'Resolve-LoaPlanTokenName',
     'Test-SkuInCatalogue',
     'Test-SkuGrantsPowerBiPro',
+    'Get-LoaPbiProBaseState',
+    'Complete-LoaPbiPpuAccessReview',
     'Test-SkuEntitlesWindowsEnterprise',
     'Get-CpcPrereqSurvivors',
     'Get-LoaAvdSurvivor',

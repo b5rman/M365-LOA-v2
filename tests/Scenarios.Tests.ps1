@@ -537,7 +537,7 @@ Describe 'Scenario 200 missing Entra ID P1 target price' {
 }
 
 Describe 'Scenario contract compliance' {
-    It 'All 71 scenario files load successfully' {
+    It 'All 72 scenario files load successfully' {
         # 116-CloudLicensingHealth retired (RC2): its per-user TRIAL_LICENSE claim was
         # structurally unverifiable (Graph does not attribute individual seat assignments
         # to specific subscriptions, so a mixed trial+paid SKU cannot say WHICH user is on
@@ -552,7 +552,9 @@ Describe 'Scenario contract compliance' {
         # the activity log -- the rung above 176's Pro question): 69 -> 70.
         # 283-PowerAppsActivityReview added 2026-10-24 (audit-log lane PR 4: the Savings-0 Power
         # Apps Premium review card, comparison figure only): 70 -> 71.
-        $script:allScenarios.Count | Should -Be 71
+        # 174-PowerBiPpuAccessReview added 2026-12-18 (finding 34 follow-up: the Savings-0 review of a
+        # Power BI Pro holder with confirmed use of Premium Per User content): 71 -> 72.
+        $script:allScenarios.Count | Should -Be 72
     }
 
     It 'All scenarios have required keys' {

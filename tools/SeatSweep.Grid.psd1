@@ -960,7 +960,7 @@
                                            ViewedWorkspaceIds = @('00000000-0000-4000-8000-0000000000a2'); ViewerWorkspaceIds = @('00000000-0000-4000-8000-0000000000a2')
                                            AuthorWorkspaceIds = @(); AllWorkspaceIds = @('00000000-0000-4000-8000-0000000000a2')
                                            ConfirmedWorkspaceIds = @('00000000-0000-4000-8000-0000000000a2')
-                                           ViewedDatasetIds = @('00000000-0000-4000-8000-0000000000d2'); ViewerOpsWithoutDataset = 0
+                                           ViewedDatasetIds = @('00000000-0000-4000-8000-0000000000d2'); ConfirmedViewedDatasetIds = @('00000000-0000-4000-8000-0000000000d2'); ViewerOpsWithoutDataset = 0
                                            ConsumptionMethods = @('Power BI Web'); LastActivityUtc = $null } }
                                        PbiWorkspaceMap = @{ '00000000-0000-4000-8000-0000000000a2' = @{
                                            Name = 'Contoso Finance'; CapacityId = '00000000-0000-4000-8000-0000000000c2'; Sku = 'PPU'; CapacityState = 'Active'
@@ -976,7 +976,7 @@
                                            ViewedWorkspaceIds = @('00000000-0000-4000-8000-0000000000a2'); ViewerWorkspaceIds = @('00000000-0000-4000-8000-0000000000a2')
                                            AuthorWorkspaceIds = @(); AllWorkspaceIds = @('00000000-0000-4000-8000-0000000000a2')
                                            ConfirmedWorkspaceIds = @('00000000-0000-4000-8000-0000000000a2')
-                                           ViewedDatasetIds = @('00000000-0000-4000-8000-0000000000d2'); ViewerOpsWithoutDataset = 0
+                                           ViewedDatasetIds = @('00000000-0000-4000-8000-0000000000d2'); ConfirmedViewedDatasetIds = @('00000000-0000-4000-8000-0000000000d2'); ViewerOpsWithoutDataset = 0
                                            ConsumptionMethods = @('Power BI Web'); LastActivityUtc = $null } }
                                        PbiWorkspaceMap = @{ '00000000-0000-4000-8000-0000000000a2' = @{
                                            Name = 'Contoso Finance'; CapacityId = ''; Sku = ''; CapacityState = ''

@@ -413,6 +413,33 @@ Describe 'Get-LoaPrimaryTag / Get-LoaNeverPrimaryWithPeersTags (cubic PR #114 P1
         ($declared -join ',') | Should -BeExactly (($script:derivedNeverPrimary | Sort-Object) -join ',')
     }
 
+    It 'the scanner drops a scenario-level pair only when EVERY rec the file tags with that tag sets its own Priority (finding 34 follow-up, 174)' {
+        # 174 runs at 174 and emits its one card at 9999. The scenario-level pair is the backfill for recs
+        # that leave Priority unset; where no such rec exists it is not an emission, and counting it would
+        # put the card's lowest priority at 174 and keep it out of the derived group.
+        $dir = Join-Path $TestDrive 'scan'
+        New-Item -ItemType Directory -Path $dir -Force | Out-Null
+        $head = "@{{`n    Tag = 'T_{0}'; Category = 'C'; Tier = 2; Confidence = 'Review'; Priority = 17{1}`n    Evaluate = {{`n"
+        # A: one rec, tagged with the scenario tag, own priority -> only the override.
+        Set-Content -Path (Join-Path $dir '171-A.ps1') -Value (($head -f 'A', 1) + "        `$rec.Tag = 'T_A'`n        `$rec.Priority = 9999`n    }`n}")
+        # B: tagged with the scenario tag, NO override -> the scenario-level pair stays.
+        Set-Content -Path (Join-Path $dir '172-B.ps1') -Value (($head -f 'B', 2) + "        `$rec.Tag = 'T_B'`n    }`n}")
+        # C: two recs with the scenario tag, only one overrides -> both pairs.
+        Set-Content -Path (Join-Path $dir '173-C.ps1') -Value (($head -f 'C', 3) + "        `$one.Tag = 'T_C'`n        `$one.Priority = 9999`n        `$two.Tag = 'T_C'`n    }`n}")
+        # D: never tags a rec itself (the engine backfills both) -> the scenario-level pair stays.
+        Set-Content -Path (Join-Path $dir '174-D.ps1') -Value (($head -f 'D', 4) + "        `$rec.Savings = 0`n    }`n}")
+        # E: an override on an untagged rec falls back to the scenario tag, and the pair stays too.
+        Set-Content -Path (Join-Path $dir '175-E.ps1') -Value (($head -f 'E', 5) + "        `$rec.Priority = 9999`n    }`n}")
+        # F: one rec overrides, a second one is built and never tagged (it takes both defaults) -> both pairs.
+        Set-Content -Path (Join-Path $dir '176-F.ps1') -Value (($head -f 'F', 6) + "        `$one = [Recommendation]::new()`n        `$one.Tag = 'T_F'`n        `$one.Priority = 9999`n        `$two = [Recommendation]::new()`n    }`n}")
+        $pairs = @(Get-ScenarioTagPriorityPairs -ScenarioDir $dir | ForEach-Object { "$($_.Tag)=$($_.Priority)" } | Sort-Object)
+        ($pairs -join ',') | Should -BeExactly 'T_A=9999,T_B=172,T_C=173,T_C=9999,T_D=174,T_E=175,T_E=9999,T_F=176,T_F=9999'
+        (@(Get-OutrankedByAnyPeerTags -ScenarioDir $dir) -join ',') | Should -BeExactly 'T_A'
+        # The real file: its only pair is the deferred one.
+        $real = @(Get-ScenarioTagPriorityPairs -ScenarioDir "$PSScriptRoot\..\scenarios" | Where-Object { $_.Tag -eq 'PBI_PPU_ACCESS_REVIEW' } | ForEach-Object { [int]$_.Priority })
+        ($real -join ',') | Should -BeExactly '9999'
+    }
+
     It 'ONBOARDING_WATCH and ARCHIVE_STORAGE are the deferred highest-priority group' {
         @(Get-LoaNeverPrimaryWithPeersTags) | Should -Contain 'ONBOARDING_WATCH'
         @(Get-LoaNeverPrimaryWithPeersTags) | Should -Contain 'ARCHIVE_STORAGE'

@@ -282,7 +282,7 @@ Describe 'Reviewed remediation packages' {
             VIRAL_CLEANUP=@{With=@('Compare each trial or self-service license with the paid suite.')}
             VISIO_SEEDED=@{With=@('Confirm the user needs only the included Visio web app.')}
         }
-        $catalog.Actions.Count | Should -Be 96
+        $catalog.Actions.Count | Should -Be 97
         foreach ($tag in $catalog.Actions.Keys) {
             $raw=@($catalog.Actions[$tag].Prerequisites | Where-Object { $_ })
             $change=$changes[$tag]
@@ -351,7 +351,7 @@ Describe 'Reviewed remediation packages' {
     It 'preserves final questions and prerequisites for every action without reviewed details' {
         $examples.Count | Should -Be 70
         $defs = $catalog.Actions
-        @($defs.Values | Group-Object Phase | Sort-Object Name | ForEach-Object Count) -join ',' | Should -Be '15,61,20'
+        @($defs.Values | Group-Object Phase | Sort-Object Name | ForEach-Object Count) -join ',' | Should -Be '15,61,21'
         @($defs.Values | Where-Object { !$_.Prerequisites.Count }).Count | Should -Be 11
         foreach ($tag in $defs.Keys) {
             $plan = New-PackagePlan (New-MemberRow $tag)

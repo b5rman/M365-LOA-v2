@@ -2099,7 +2099,7 @@ Describe 'Spec Lane B -- RemediationActions.json EX-07(a)/EX-14 text sweep' {
         # PBI_PPU_SHELFWARE / PBI_PPU_TO_PRO / PBI_PPU_UNRESOLVED join from
         # feat/pbi-ppu-activity (B1): 178's three Premium Per User verdicts, two savings
         # packages plus one Hygiene:true evidence-gap review. Same kind of genuine addition.
-        $sweepExpectedAdditions = @('UNATTENDED_HUMAN_USE', 'PBI_SHELFWARE', 'PBI_VIEWER_FREE', 'PBI_VIEWER_BLOCKED', 'PBI_UNLICENSED_CONSUMER',
+        $sweepExpectedAdditions = @('UNATTENDED_HUMAN_USE', 'PBI_SHELFWARE', 'PBI_VIEWER_FREE', 'PBI_VIEWER_BLOCKED', 'PBI_UNLICENSED_CONSUMER', 'PBI_PPU_ACCESS_REVIEW',
                                     'PBI_PPU_SHELFWARE', 'PBI_PPU_TO_PRO', 'PBI_PPU_UNRESOLVED')
         $masterKeys = @($script:sweepMasterRaw.Actions.PSObject.Properties.Name)
         $liveKeys   = @($script:sweepRaw.Actions.PSObject.Properties.Name)

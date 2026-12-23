@@ -2,7 +2,7 @@
 
 A consultant-led assessment of Microsoft 365 licence use. A read-only run collects usage, sign-in,
 licence, mailbox, security and compliance data from a customer's tenant, assesses every licensed
-account against 171 checks, and produces the per-user assessments, the executive summary and the
+account against 172 checks, and produces the per-user assessments, the executive summary and the
 Word and HTML deliverables a consultant reviews with the customer. Every assessment is advisory: it
 names the option and the evidence, and the decision stays with the customer.
 
@@ -78,14 +78,14 @@ licence (`Microsoft First-Party Agent Interactions` is filled for every account)
 
 ### Optimization Checks
 
-171 checks across 71 scenario files (including two tenant-level findings), plus compliance cost tracking -- the full catalogue, check by check, is in [SCENARIOS.md](SCENARIOS.md).
+172 checks across 72 scenario files (including two tenant-level findings), plus compliance cost tracking -- the full catalogue, check by check, is in [SCENARIOS.md](SCENARIOS.md).
 
 | Area | Checks |
 |---|---|
 | Tier 0 — Unlicensed & Non-Human Accounts | 12 |
 | Tier 1 — Quick Wins | 23 |
 | Tier 2 — Right-Sizing Opportunities | 45 |
-| Activity & Behavioral Analysis | 35 |
+| Activity & Behavioral Analysis | 36 |
 | Security & Compliance Coverage | 13 |
 | Administrative & Compliance | 13 |
 | Dormancy & Automation Detection | 9 |
@@ -93,7 +93,7 @@ licence (`Microsoft First-Party Agent Interactions` is filled for every account)
 | Operational Review | 11 |
 | Cloud PC Optimization | 4 |
 | Tenant-Level Optimization | 2 |
-| **Total** | **171** |
+| **Total** | **172** |
 
 ## Requirements
 
@@ -523,7 +523,7 @@ modules/
   RemediationText.psm1                   # Aggregate wording of the remediation dashboard and proposal
   ReportSnapshot.psm1                    # Reporting-only figures and checks shared by the report builders
   SecureReports.psm1                     # Customer output policy of the Secure runtime (not used by a standard run)
-scenarios/                               # 71 scenario files, each returns a hashtable
+scenarios/                               # 72 scenario files, each returns a hashtable
                                           # definition (Tag, Category, Tier, Confidence, Priority, Evaluate)
 postprocess/
   M365-Heatmap.ps1                       # Interactive HTML dashboard
@@ -573,7 +573,7 @@ tests/                                   # Pester test suite
 assets/                                  # Word artwork (header-allpages.jpg, header-frontpage.jpg, footer-frontpage.jpg); not tracked in git
 PSScriptAnalyzerSettings.psd1            # Script analysis settings
 README.md                                # This file: overview, setup, usage, outputs, current version
-SCENARIOS.md                             # Full catalogue of the 171 checks
+SCENARIOS.md                             # Full catalogue of the 172 checks
 CHANGELOG.md                             # Full version history (newest first)
 LICENSE                                  # Licence terms
 ```
