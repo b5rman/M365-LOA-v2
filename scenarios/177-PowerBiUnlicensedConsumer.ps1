@@ -62,7 +62,10 @@
 # so the card stays and the money stays, but it says the count may be low. A licence change
 # inside the window means the account may well have held Pro when the events happened, so the
 # card states the current state and stops asserting the past -- the euros stay, because the
-# current state is what the customer pays for from here on.
+# current state is what the customer pays for from here on. A cost booked on confirmed Premium
+# Per User content is Medium where it would have been High (owner decision, December 2026): a
+# trial, or a workspace that was in another mode on the day, explains the same event, and the
+# audit cannot tell them apart.
 @{
     # Category is 082's, deliberately: this is a licensing breach, not a right-sizing
     # opportunity, and the exec summary's 'Licensing Compliance Gap (Total)' row and the
@@ -419,10 +422,11 @@
         }
         # Finding 34 follow-up: the same two clocks 174 names. The workspace mode is read
         # today and the events are from the window, and the service offers a trial when
-        # Premium Per User content is opened without the licence. One sentence, on confirmed
-        # Premium Per User content only; it changes no figure, confidence or remedy.
+        # Premium Per User content is opened without the licence. On confirmed Premium Per User
+        # content only; it changes no figure and no remedy.
         if ($hasPpu177) {
-            $parts177.Add("The workspace requirement is the current one, and a trial during the period may explain the activity.")
+            $parts177.Add("The workspace requirement reflects its current configuration.")
+            $parts177.Add("A trial or a change in licensing or workspace configuration may explain the recorded activity.")
         }
 
         # The one place a suite's Yes was voided, stated as the fact it is: the bundle carries
@@ -516,6 +520,7 @@
         # sentence above, so nothing is lost. Verified by running the shipped cleanBody /
         # extractAmount chain over this card in tests/HeatmapHtml.Tests.ps1.
         if ($compCost177 -gt 0) {
+            if ($hasPpu177) { $parts177.Add("The estimate covers continued access to the Premium Per User content.") }
             $parts177.Add("Estimated compliance cost: $eur177$($remedyAnnual177.ToString('N2', [cultureinfo]::InvariantCulture))/yr.")
         }
 
@@ -529,8 +534,11 @@
         # about the evidence: a truncated log could not finish counting, and a licence change
         # inside the window means the account's state at event time is not established. An
         # unpriced Pro row weakens the FIGURE rather than the finding, and the spec asks for
-        # Review there too, so the three share one demotion.
-        $rec.Confidence = if ($complete177 -and -not $licChanged177 -and $priced177) { 'High' } else { 'Review' }
+        # Review there too, so the three share one demotion. A cost on confirmed Premium Per User
+        # content stops at Medium: the header says why. A card that books no cost keeps its High.
+        $rec.Confidence = if (-not ($complete177 -and -not $licChanged177 -and $priced177)) { 'Review' }
+            elseif ($hasPpu177 -and $compCost177 -gt 0) { 'Medium' }
+            else { 'High' }
         $rec.Tier       = 3
         $rec.Priority   = 177
         if ($tenant -and $tenant['IncludeAssessmentText']) { $rec.Metadata.Presentation = @{ Days=$days177; Complete=$complete177; Target=$targetSku177 } }

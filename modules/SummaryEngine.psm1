@@ -965,6 +965,33 @@ function Get-LoaUnassignedPool {
     }
 }
 
+function Get-LoaPpuReviewSplit {
+    <#
+    .SYNOPSIS
+        Splits the accounts carrying card 174 (PBI_PPU_ACCESS_REVIEW) for both summaries.
+    .DESCRIPTION
+        Priced: the card booked its estimated compliance cost, so the account joins the licensing compliance total.
+        Withheld: 'Remediation Ineligible Tags' names the tag, so no cost could be stated and the account is no priced gap.
+        BlockedViewers: accounts that also carry PBI_VIEWER_BLOCKED. They use Premium Per User content, so moving their
+        other content to capacity frees no license, and they are no candidates for Fabric (Free).
+    .OUTPUTS
+        Hashtable of three case-insensitive HashSet[string] of user principal names.
+    #>
+    param([AllowNull()] $UserRows)
+    $sets = @{}
+    foreach ($name in 'Priced', 'Withheld', 'BlockedViewers') { $sets[$name] = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase) }
+    foreach ($row in @($UserRows)) {
+        if ($null -eq $row) { continue }
+        $tags = @("$($row.'All Tags')" -split ';' | ForEach-Object { $_.Trim() })
+        if ($tags -notcontains 'PBI_PPU_ACCESS_REVIEW') { continue }
+        $upn = "$($row.'User Principal Name')"
+        $excluded = @("$($row.'Remediation Ineligible Tags')" -split ';' | ForEach-Object { $_.Trim() })
+        [void]$sets[$(if ($excluded -contains 'PBI_PPU_ACCESS_REVIEW') { 'Withheld' } else { 'Priced' })].Add($upn)
+        if ($tags -contains 'PBI_VIEWER_BLOCKED') { [void]$sets.BlockedViewers.Add($upn) }
+    }
+    return $sets
+}
+
 function Build-ExecutiveSummary {
     <#
     .SYNOPSIS
@@ -1125,6 +1152,8 @@ function Build-ExecutiveSummary {
             [void]$_dest[$_tt].Add($_upn)
         }
     }
+    $ppuReview = Get-LoaPpuReviewSplit -UserRows $UserRows
+    if ($ppuReview.Priced.Count -gt 0) { $tagUsers['PBI_PPU_ACCESS_REVIEW:PRICED'] = $ppuReview.Priced }
     $tagCount = {
         param([string[]]$tags)
         $set = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
@@ -1353,7 +1382,7 @@ function Build-ExecutiveSummary {
     # this audit can confirm; those euros are deliberately NOT added to Estimated
     # Optimization Potential (contrast the per-user PBI_VIEWER_FREE reclaim above, which IS
     # booked because the capacity already exists today).
-    & $addRow "Tenant" "Power BI viewers whose content is not confirmed on F64+/P capacity (Free candidates if capacity is added and workspaces moved)" (& $tagCount @('PBI_VIEWER_BLOCKED')) "" ""
+    & $addRow "Tenant" "Power BI viewers whose content is not confirmed on F64+/P capacity (Free candidates if capacity is added and workspaces moved)" ((& $tagCount @('PBI_VIEWER_BLOCKED')) - $ppuReview.BlockedViewers.Count) "" ""
     # PR C (C3): the PRICED twin of the count-only row above, on the MEASURED population only
     # (Sol verdict 1) -- the orchestrator counts PBI_VIEWER_BLOCKED cards whose blocker is
     # NotOnCapacity on a COMPLETE log; PPU, trial, inactive-capacity, evidence-gap and
@@ -1650,9 +1679,6 @@ function Build-ExecutiveSummary {
     & $addRow "Product" "Power BI Pro Unused (no activity recorded in the collected log)" (& $tagCount @('PBI_SHELFWARE')) "" ""
     & $addRow "Product" "Power BI Viewer on F64+/P capacity (Free if semantic model confirmed)" (& $tagCount @('PBI_VIEWER_FREE')) "" ""
     & $addRow "Product" "Power BI Viewer not Free-eligible (content not confirmed on F64+/P capacity)" (& $tagCount @('PBI_VIEWER_BLOCKED')) "" ""
-    # 174: count-only and in this section, NOT under Licensing Compliance. The card is a review of
-    # evidence that books nothing, so its accounts never join the compliance-gap total or union.
-    & $addRow "Product" "Power BI Pro holders with confirmed use of Premium Per User content (access review)" (& $tagCount @('PBI_PPU_ACCESS_REVIEW')) "" ""
     # B1: count-only, like every row in this section (decision D7 above).
     & $addRow "Product" "Power BI PPU Unused (no activity recorded in the collected log)" (& $tagCount @('PBI_PPU_SHELFWARE')) "" ""
     & $addRow "Product" "Power BI PPU to Pro (no Premium Per User workspace used)" (& $tagCount @('PBI_PPU_TO_PRO')) "" ""
@@ -1745,12 +1771,16 @@ function Build-ExecutiveSummary {
     # surface but not the other is the divergence this module's history is made of. Count-only
     # like its siblings -- the ComplianceCost it books is an investment ask, not savings, and
     # this whole section is count-only by decision D7.
-    & $addRow "Admin" "Licensing Compliance Gap (Total)" (& $tagCount @('COMPLIANCE_GAP','PIM_COMPLIANCE','RISK_CA_COMPLIANCE','CA_COMPLIANCE','MDO_COMPLIANCE','CA_MDO_COMBINED','FRONTLINE_COMPLIANCE','CPC_PREREQUISITE','UNATTENDED_HUMAN_USE','PBI_UNLICENSED_CONSUMER')) "" ""
+    & $addRow "Admin" "Licensing Compliance Gap (Total)" (& $tagCount @('COMPLIANCE_GAP','PIM_COMPLIANCE','RISK_CA_COMPLIANCE','CA_COMPLIANCE','MDO_COMPLIANCE','CA_MDO_COMBINED','FRONTLINE_COMPLIANCE','CPC_PREREQUISITE','UNATTENDED_HUMAN_USE','PBI_UNLICENSED_CONSUMER','PBI_PPU_ACCESS_REVIEW:PRICED')) "" ""
     # "qualifying", not "Pro": 177 prices a Premium Per User workspace's consumer at the PPU
     # rate and its card asks for a PPU license, so a label naming Pro alone would put a PPU
     # holder inside a population they are not in -- and would name the wrong remedy for the
     # PPU consumers who ARE in it.
     & $addRow "Admin" "Power BI consumers without a qualifying Power BI license (shared capacity)" (& $tagCount @('PBI_UNLICENSED_CONSUMER')) "" ""
+    # 174: only the accounts whose card carries its estimated cost join the total above. The withheld ones stay visible in
+    # their own row, because their cost could not be stated and they are no priced gap.
+    if ($ppuReview.Priced.Count -gt 0) { & $addRow "Admin" "Power BI Pro holders using Premium Per User content (access to confirm, cost estimated)" $ppuReview.Priced.Count "" "" }
+    if ($ppuReview.Withheld.Count -gt 0) { & $addRow "Admin" "Power BI Pro holders using Premium Per User content (access to confirm, no cost stated)" $ppuReview.Withheld.Count "" "" }
     & $addRow "Admin" "Conditional Access without P1 (licensed)" (& $tagCountLicensed @('CA_COMPLIANCE','CA_MDO_COMBINED','RISK_CA_COMPLIANCE')) "" ""
     & $addRow "Admin" "Unlicensed in CA scope" (& $tagCountUnlicensed @('CA_COMPLIANCE','CA_MDO_COMBINED','RISK_CA_COMPLIANCE')) "" ""
     & $addRow "Admin" "License Assignment Errors" (& $tagCount @('LICENSE_ERROR')) "" ""
@@ -1917,6 +1947,8 @@ function Export-OptimizationSummaryText {
             [void]$_dest[$_tt].Add($_upn)
         }
     }
+    $ppuReview = Get-LoaPpuReviewSplit -UserRows $UserRows
+    if ($ppuReview.Priced.Count -gt 0) { $tagUserSet['PBI_PPU_ACCESS_REVIEW:PRICED'] = $ppuReview.Priced }
     # Count of distinct users carrying ANY of the given structured tags. The union is built
     # inline from $tagUserSet (a plain hashtable reachable via the function scope chain) --
     # invoking a sibling scriptblock from within another scriptblock does not reliably resolve.
@@ -2180,7 +2212,6 @@ function Export-OptimizationSummaryText {
     $pbiActivityUnused   = & $tagCount @('PBI_SHELFWARE')
     $pbiViewerFree       = & $tagCount @('PBI_VIEWER_FREE')
     $pbiViewerBlocked    = & $tagCount @('PBI_VIEWER_BLOCKED')
-    $pbiPpuAccessReview  = & $tagCount @('PBI_PPU_ACCESS_REVIEW')
     # B1 (178-PowerBiPpuActivityReview): the three Premium Per User verdicts, kept separate
     # from the Pro ones above -- a different licence, a different price, and 176 exits on a
     # PPU co-hold so the two populations never overlap.
@@ -2232,7 +2263,7 @@ function Export-OptimizationSummaryText {
     # neighbouring comment states the invariant that the sub-lines are the members summing
     # into it, and a tenant whose only compliance finding was Power BI consumption would
     # otherwise read "Licensing check flags: 0 total" with a positive figure underneath.
-    $licensingCheck      = & $tagCount @('CA_COMPLIANCE','CA_MDO_COMBINED','MDO_COMPLIANCE','PIM_COMPLIANCE','RISK_CA_COMPLIANCE','UNATTENDED_HUMAN_USE','FRONTLINE_COMPLIANCE','PBI_UNLICENSED_CONSUMER')
+    $licensingCheck      = & $tagCount @('CA_COMPLIANCE','CA_MDO_COMBINED','MDO_COMPLIANCE','PIM_COMPLIANCE','RISK_CA_COMPLIANCE','UNATTENDED_HUMAN_USE','FRONTLINE_COMPLIANCE','PBI_UNLICENSED_CONSUMER','PBI_PPU_ACCESS_REVIEW:PRICED')
     $licensingCheckCA    = & $tagCountLicensed @('CA_COMPLIANCE','CA_MDO_COMBINED','RISK_CA_COMPLIANCE')
     $licensingCheckCAUnlicensed = & $tagCountUnlicensed @('CA_COMPLIANCE','CA_MDO_COMBINED','RISK_CA_COMPLIANCE')
     $licensingCheckMDO   = & $tagCount @('MDO_COMPLIANCE','CA_MDO_COMBINED')
@@ -2852,7 +2883,6 @@ function Export-OptimizationSummaryText {
     [void]$sb.AppendLine("  Power BI Pro unused (activity log) : $pbiActivityUnused <- no activity recorded in the collected log (up to 27 days)")
     [void]$sb.AppendLine("  Power BI viewer on capacity (Free) : $pbiViewerFree <- view-only, all viewed workspaces on qualifying F64+/P capacity, Free if the semantic model is confirmed")
     [void]$sb.AppendLine("  Power BI viewer not Free-eligible  : $pbiViewerBlocked <- view-only, content not confirmed on F64+/P capacity")
-    [void]$sb.AppendLine("  Power BI PPU access review         : $pbiPpuAccessReview <- Power BI Pro holder with confirmed use of Premium Per User content; review only, nothing booked")
     [void]$sb.AppendLine("  Power BI PPU unused (activity log) : $pbiPpuUnused <- Premium Per User assigned, no activity recorded in the collected log")
     [void]$sb.AppendLine("  Power BI PPU to Pro                : $pbiPpuToPro <- activity recorded, but none of it in a Premium Per User workspace")
     [void]$sb.AppendLine("  Power BI PPU unclassified          : $pbiPpuUnresolved <- a workspace it used could not be read from the inventory, so the license question stays open")
@@ -2897,6 +2927,8 @@ function Export-OptimizationSummaryText {
     # column is fixed-width here, so it is the compact "(no Pro/PPU)" rather than the CSV row's
     # prose; the trailing explanation already said "no Power BI license" and is unchanged.
     [void]$sb.AppendLine("    Power BI (no Pro/PPU)      : $licensingCheckPbiConsumer <- accounts acting on shared-capacity Power BI content with no Power BI license")
+    if ($ppuReview.Priced.Count -gt 0) { [void]$sb.AppendLine("    Power BI PPU access        : $($ppuReview.Priced.Count) <- Power BI Pro holders with confirmed use of Premium Per User content; cost estimated for continued access") }
+    if ($ppuReview.Withheld.Count -gt 0) { [void]$sb.AppendLine("  Power BI PPU access, no cost : $($ppuReview.Withheld.Count) <- the same use, but the add-on has no price or Power BI Pro may not stay; not in the total above") }
     [void]$sb.AppendLine("  License assignment errors    : $licenseErrors <- group-based licensing failures (insufficient seats, conflicts)")
     # -- EX-15 / EX-01 tenant-level MDO notices: the narrative twins of the two exec-CSV
     # "Tenant" rows in Build-ExecutiveSummary (same file). They live HERE, in LICENSING

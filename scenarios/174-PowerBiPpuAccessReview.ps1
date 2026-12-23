@@ -6,16 +6,16 @@
 # does not open it. So a Pro holder whose confirmed activity points at such content, and for
 # whom the audit finds no Premium Per User entitlement, is worth a look.
 #
-# IT IS A REVIEW, NOT A COMPLIANCE GAP, AND IT BOOKS NOTHING. The service enforces the rule
-# when the content is opened: a Pro holder is offered a trial there (Learn,
+# IT CARRIES AN ESTIMATED COMPLIANCE COST, NOT A PROVEN GAP (owner decision, December 2026).
+# The estimate is what continued access would cost with the Premium Per User add-on on top of
+# the Power BI Pro licence the account keeps. The service enforces the rule when the content
+# is opened: a Pro holder is offered a trial there (Learn,
 # powerbi-implementation-planning-subscriptions-licenses-trials). A confirmed event therefore
 # has ordinary explanations the audit cannot tell apart -- a running trial, a licence that
 # changed since, a workspace that was in another mode on the day. Three different clocks
 # meet on this card: the event is from the log's window, the workspace mode and the licence
-# assignment are today's. Together they justify checking continued access. They do not prove
-# a past breach or an amount owed. Hence Savings 0, ComplianceCost 0, Confidence Review,
-# RemediationIneligible, no FlaggedSkus, and a category of its own so the account is never
-# counted among the confirmed licensing gaps.
+# assignment are today's. Hence Confidence is never above Medium, the card says what it could
+# not confirm, Savings is always 0, there are no FlaggedSkus, and the category is its own.
 #
 # EVIDENCE is the collector's Get-PbiPpuAccessEvidence, the one predicate 176 also reads:
 #   direct  a CONFIRMED viewer or author event in a workspace the inventory resolves as
@@ -31,17 +31,18 @@
 # and a switched-off plan that cannot be attributed are silent. A single bundled Pro that is
 # switched off stays 177's.
 #
-# THE ADD-ON FIGURE IS PROSE AND CONDITIONAL, never a booked amount. It is the catalogue's
-# price for the step-up on a Power BI Pro licence the account KEEPS, and this file runs
-# before most scenarios that could take that licence away. So the card is born without the
-# figure and hands the priced wording to Complete-LoaPbiPpuAccessReview, which the engine
-# calls after every scenario has run and which shows it only where a Pro base survives.
+# THE FIGURE IS DECIDED LAST. The add-on only means something on top of a Power BI Pro licence
+# the account KEEPS, and this file runs before most scenarios that could take that licence
+# away. So the card is born withheld (Review, both amounts 0, RemediationIneligible) and hands
+# its typed inputs to Complete-LoaPbiPpuAccessReview in Metadata.PpuReview. The engine calls
+# that once every scenario has run; it books the amount only where a Pro base survives. A run
+# that never reaches it prints and books nothing. An unpriced add-on hands over nothing.
 #
 # Priority 174 puts this file ahead of 176 (the card itself is emitted at the deferred 9999), which then drops its own Premium Per User
 # blocker for the workspaces named in Metadata.CoveredPpuWorkspaceIds and keeps every other
 # blocker. 176 reads the card from priorResults, never a prediction that it will fire.
 @{
-    Tag = 'PBI_PPU_ACCESS_REVIEW'; Category = 'Power BI PPU Access Review'; Tier = 2; Confidence = 'Review'; Priority = 174
+    Tag = 'PBI_PPU_ACCESS_REVIEW'; Category = 'Power BI PPU Access Review'; Tier = 3; Confidence = 'Review'; Priority = 174
     DependsOn = @('PbiActivityData')
     Evaluate = {
         param([UserContext]$ctx, $priorResults, [hashtable]$tenant)
@@ -119,13 +120,13 @@
         $parts174.Add("This account recorded $(Get-LoaCountPhrase -Count $events174 -Singular 'Power BI event') in the last $days174 days.")
         if ($evidence174.HasDirect) {
             $directList174 = & $joinNames174 $evidence174.DirectWorkspaceNames $evidence174.DirectWorkspaceCount
-            $directVerb174 = if ($evidence174.DirectWorkspaceCount -eq 1) { 'requires' } else { 'require' }
-            $parts174.Add("That includes confirmed use of content in $(Get-LoaCountPhrase -Count $evidence174.DirectWorkspaceCount -Singular 'workspace') that currently $directVerb174 Premium Per User: $directList174.")
+            $directWhere174 = if ($evidence174.DirectWorkspaceCount -eq 1) { 'a workspace that currently requires' } else { "$(Get-LoaCountPhrase -Count $evidence174.DirectWorkspaceCount -Singular 'workspace') that currently require" }
+            $parts174.Add("The activity log records Power BI use in $directWhere174 Premium Per User: $directList174.")
         }
         if ($evidence174.HasModel) {
             $modelList174 = & $joinNames174 $evidence174.ModelWorkspaceNames $evidence174.ModelWorkspaceCount
-            $modelLead174 = if ($evidence174.HasDirect) { 'It also includes' } else { 'That includes' }
-            $parts174.Add("$modelLead174 a confirmed report view whose data model currently sits in a Premium Per User workspace: $modelList174.")
+            $modelLead174 = if ($evidence174.HasDirect) { 'It also records' } else { 'The activity log records' }
+            $parts174.Add("$modelLead174 a report view whose underlying data model is currently in a Premium Per User workspace: $modelList174.")
         }
 
         if ($licChanged174) {
@@ -134,8 +135,8 @@
             $parts174.Add("This account has Power BI Pro and no Premium Per User license.")
         }
         $parts174.Add("The assessment could not confirm ongoing Premium Per User access.")
-        $parts174.Add("A trial, a license change or a workspace change since those events may explain the activity.")
-        $parts174.Add("Consider checking whether continued access is needed and which entitlement covers it.")
+        $parts174.Add("A trial or a change in licensing or workspace configuration may explain the activity.")
+        $parts174.Add("Consider checking whether continued access is needed and what entitlement covers it.")
 
         # Tenant capacity is evidence about the tenant, not about this content: the report
         # AND its data model would both have to sit there, so the alternative is named with
@@ -147,44 +148,44 @@
             $parts174.Add("The activity log was only partly read; the events above are real, the count may be low.")
         }
 
-        # The estimate. Read from the catalogue once; an unpriced add-on is named as such and
-        # never shown as free. The figure is NOT in the chip form and is not a booked amount.
-        $addonAnnual174 = [math]::Round((Get-SkuMonthlyPrice 'PBI_PREMIUM_PER_USER_ADDON') * 12, 2)
-        $pricedText174 = ''
-        if ($addonAnnual174 -gt 0) {
-            $eur174 = [char]0x20AC
-            $pricedParts174 = [System.Collections.Generic.List[string]]::new($parts174)
-            $pricedParts174.Add("If a step-up is needed and Power BI Pro is retained, the Premium Per User add-on would cost about $eur174$($addonAnnual174.ToString('N2', [cultureinfo]::InvariantCulture)) per year at the configured price.")
-            $pricedParts174.Add("This estimate is not included in compliance costs.")
-            $pricedText174 = ($pricedParts174 -join ' ')
-            # The wording the card keeps unless the post-pass shows a Pro base survives.
-            $parts174.Add("No add-on estimate is shown, because another assessment may change this account's Power BI Pro license.")
+        # The estimate, read from the catalogue once. An unpriced add-on is named as such and
+        # never shown as free, and the full licence is no fallback: this account has its Pro base.
+        $addonAnnual174 = [decimal][math]::Round((Get-SkuMonthlyPrice 'PBI_PREMIUM_PER_USER_ADDON') * 12, 2)
+        $lead174 = $parts174 -join ' '
+        $withheld174 = if ($addonAnnual174 -gt 0) {
+            # The wording the card keeps unless the final check shows a Pro base survives.
+            'The assessment could not confirm that a qualifying Power BI Pro license would remain after the proposed changes.'
         } else {
-            $parts174.Add("The current price list does not provide a price for the Premium Per User add-on.")
+            'The current price list does not provide an add-on price.'
         }
 
         $rec = [Recommendation]::new()
         $rec.Tag        = 'PBI_PPU_ACCESS_REVIEW'
         $rec.Category   = 'Power BI PPU Access Review'
-        $rec.Text       = ($parts174 -join ' ')
+        $rec.Text       = "$lead174 $withheld174"
         $rec.Savings    = 0
         $rec.ComplianceCost = 0
         $rec.Confidence = 'Review'
         $rec.Tier       = 2
         # The scenario runs at 174 (ahead of 176); the CARD sits in the deferred group, like 155's
-        # advisory: it books nothing, so it never takes a row's primary category, tier or confidence
-        # from a co-fired finding, and stays the primary one where it fires alone.
+        # advisory. Its cost is conditional on a check the reader still has to make, so it never takes
+        # a row's primary category from a co-fired finding, and stays the primary one where it fires alone.
         $rec.Priority   = 9999
-        # A review of evidence, so no remediation package may act on it (R1), priced or not.
+        # Provisional: withheld evidence joins no remediation package. The final check lifts it with the amount.
         $rec.Metadata['RemediationIneligible'] = $true
         # What 176 stands down on: the workspaces this card's CONFIRMED evidence names.
         $rec.Metadata['CoveredPpuWorkspaceIds'] = [string[]]@($evidence174.WorkspaceIds)
-        if (-not [string]::IsNullOrWhiteSpace($pricedText174)) {
-            $rec.Metadata['PpuReviewPricedText'] = $pricedText174
-            $rec.Metadata['PpuReviewBaseSkus'] = [string[]]@($base174.BaseSkus)
+        if ($addonAnnual174 -gt 0) {
+            $rec.Metadata['PpuReview'] = @{
+                AnnualCost     = $addonAnnual174
+                BaseSkus       = [string[]]@($base174.BaseSkus)
+                Complete       = [bool]$complete174
+                LicenseChanged = [bool]$licChanged174
+                Lead           = $lead174
+            }
         }
         if ($tenant -and $tenant['IncludeAssessmentText']) { $rec.Metadata.Presentation = @{ Days=$days174; Complete=$complete174 } }
-        # No FlaggedSkus BY DESIGN (160:209 rule): this card books nothing and claims no SKU.
+        # No FlaggedSkus BY DESIGN: this card proposes no removal and claims no SKU.
         return $rec
     }
 }

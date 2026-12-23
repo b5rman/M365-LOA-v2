@@ -12741,32 +12741,41 @@ function Get-LoaPbiProBaseState {
     return $state
 }
 
+# Cards that can book without naming the license they change, where that license is a Windows, Visio, Cloud PC, Intune, Entra,
+# Defender or Purview license, Microsoft 365 F3 or Business Premium. None of those carries Power BI Pro, so such a card leaves it held.
+$script:LoaPbiBaseNeutralTags = @('VISIO_SEEDED', 'CPC_DORMANT', 'CPC_NEVER_SIGNED_IN', 'CPC_LOW_USAGE', 'INTUNE_DEVICE_STALE', 'INTUNE_DEVICE_NEVER_SYNCED',
+    'WINDOWS_WASTE', 'ENTRA_BUNDLE', 'DEFENDER_REVIEW', 'F3_TO_F1', 'BIZ_PREMIUM_WASTE', 'BIZ_PURVIEW_WASTE')
+
 function Complete-LoaPbiPpuAccessReview {
     <#
     .SYNOPSIS
-        Post-pass for the Premium Per User access review: shows its conditional add-on
-        estimate only where a Power BI Pro base survives every assessment on the account.
+        The final check of the Premium Per User access review: books its estimated compliance
+        cost where a Power BI Pro base survives every assessment on the account.
     .DESCRIPTION
         The review runs at Priority 174 and cannot see what later scenarios propose. Its
-        estimate is the add-on price, which only means something on top of a Power BI Pro
-        licence the account keeps. So the card is BORN without the figure, carrying the
-        priced wording in Metadata.PpuReviewPricedText and its base SKUs in
-        Metadata.PpuReviewBaseSkus, and this function -- called once by Invoke-Scenarios
-        after every scenario has run -- swaps the priced wording in only when the base is
-        shown to survive. A card this function never visits therefore prints no figure.
+        estimate is the Premium Per User add-on, which only means something on top of a Power
+        BI Pro licence the account keeps. So the card is BORN withheld (Review, both amounts 0,
+        RemediationIneligible) with its typed inputs in Metadata.PpuReview, and this function --
+        called once by Invoke-Scenarios after every scenario has run and every booked card has
+        been settled -- decides amount, tier, confidence, wording and routing together. A card
+        it never visits stays withheld.
 
         The base survives when ALL of these hold over every OTHER assessment on the account:
           - no full licence removal is claimed (Test-AnyFullRemovalClaimed);
-          - no whole-account (Tier 1) assessment books money without naming its SKUs;
-          - no assessment books money toward a target licence without naming the SKUs it
-            gives up (a suite change whose effect on the base cannot be read);
+          - no assessment books money without naming the licence it changes, unless its tag is in
+            LoaPbiBaseNeutralTags (a suite change whose effect on the base cannot be read);
           - at least one base SKU is named by no money-booking assessment's FlaggedSkus or
-            WholeStackRemovedSkus.
-        A claim is an assessment that books savings, the repository's convention: a removal
-        held at EUR 0 proposes no change today.
+            WholeStackRemovedSkus. A suite swapped for one that also carries Power BI Pro still
+            counts as given up: the replacement is a proposal, not a licence the account holds.
+        A claim is an assessment that books savings, the repository's convention: a removal held
+        at EUR 0 proposes no change today.
 
-        Narrow by design. It changes the wording of one tag and nothing else: no figure, no
-        tier, no confidence, no other card. The two working keys are removed afterwards.
+        Where it survives: Tier 3, ComplianceCost = the add-on's annual price, Medium on a
+        complete log with no licence change in the window and Review otherwise, and the
+        provisional RemediationIneligible is lifted, so the card joins the compliance review
+        package. Savings stay 0. Metadata.PpuReview is removed either way.
+
+        Narrow by design. It changes the one tag and no other card.
     #>
     param(
         [AllowNull()] $Results
@@ -12776,15 +12785,15 @@ function Complete-LoaPbiPpuAccessReview {
     foreach ($card in $all) {
         if ($null -eq $card -or "$($card.Tag)" -ne 'PBI_PPU_ACCESS_REVIEW') { continue }
         $md = $card.Metadata
-        if ($null -eq $md -or -not $md.ContainsKey('PpuReviewPricedText')) { continue }
-        $pricedText = "$($md['PpuReviewPricedText'])"
-        $baseSkus = @()
-        if ($md.ContainsKey('PpuReviewBaseSkus') -and $null -ne $md['PpuReviewBaseSkus']) { $baseSkus = @($md['PpuReviewBaseSkus']) }
-        $md.Remove('PpuReviewPricedText')
-        $md.Remove('PpuReviewBaseSkus')
-        if ([string]::IsNullOrWhiteSpace($pricedText) -or $baseSkus.Count -eq 0) { continue }
+        if ($null -eq $md -or -not $md.ContainsKey('PpuReview')) { continue }
+        $review = $md['PpuReview']
+        $md.Remove('PpuReview')
+        if ($review -isnot [System.Collections.IDictionary]) { continue }
+        $annualCost = [decimal]$review['AnnualCost']
+        $baseSkus = @($review['BaseSkus'] | Where-Object { -not [string]::IsNullOrWhiteSpace("$_") })
+        if ($annualCost -le 0 -or $baseSkus.Count -eq 0) { continue }
 
-        $others = @($all | Where-Object { -not [object]::ReferenceEquals($_, $card) })
+        $others = @($all | Where-Object { $null -ne $_ -and -not [object]::ReferenceEquals($_, $card) })
         $byTag = [System.Collections.Generic.Dictionary[string, System.Collections.Generic.List[object]]]::new([StringComparer]::OrdinalIgnoreCase)
         foreach ($o in $others) {
             $t = "$($o.Tag)"
@@ -12797,31 +12806,25 @@ function Complete-LoaPbiPpuAccessReview {
         $claimed = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
         foreach ($o in $others) {
             if (-not ($o.Savings -gt 0)) { continue }
-            $omd = $o.Metadata
             $named = @()
-            if ($null -ne $omd) {
-                foreach ($key in 'FlaggedSkus', 'WholeStackRemovedSkus') {
-                    if ($omd.ContainsKey($key) -and $null -ne $omd[$key]) { $named += @($omd[$key]) }
-                }
-            }
-            $named = @($named | Where-Object { -not [string]::IsNullOrWhiteSpace("$_") })
+            if ($null -ne $o.Metadata) { $named = @(@($o.Metadata['FlaggedSkus']) + @($o.Metadata['WholeStackRemovedSkus']) | Where-Object { -not [string]::IsNullOrWhiteSpace("$_") }) }
             if ($named.Count -eq 0) {
-                $hasTarget = $false
-                if ($null -ne $omd) {
-                    foreach ($key in 'RightSizeTargetSku', 'SwapTargetSku', 'PlanTargetSku') {
-                        if ($omd.ContainsKey($key)) { $hasTarget = $true }
-                    }
-                }
-                if ($o.Tier -eq 1 -or $hasTarget) { $survives = $false; break }
-                continue
+                if ($script:LoaPbiBaseNeutralTags -contains "$($o.Tag)") { continue }
+                $survives = $false
+                break
             }
             foreach ($n in $named) { [void]$claimed.Add(("$n" -replace '[\u200B\uFEFF]', '').Trim()) }
         }
         if (-not $survives) { continue }
-        $left = @($baseSkus | Where-Object { -not $claimed.Contains("$_") })
-        if ($left.Count -eq 0) { continue }
+        if (@($baseSkus | Where-Object { -not $claimed.Contains("$_") }).Count -eq 0) { continue }
 
-        $card.Text = $pricedText
+        $card.ComplianceCost = $annualCost
+        $card.Tier = 3
+        $card.Confidence = if ($review['Complete'] -eq $true -and $review['LicenseChanged'] -eq $false) { 'Medium' } else { 'Review' }
+        # The amount stays the last sentence: both dashboards read their euro badge there.
+        $card.Text = "$($review['Lead']) The estimate covers continued access with the Premium Per User add-on at the configured price and assumes Power BI Pro is retained. " +
+            "Estimated compliance cost: $([char]0x20AC)$($annualCost.ToString('N2', [cultureinfo]::InvariantCulture))/yr."
+        $md.Remove('RemediationIneligible')
     }
 }
 

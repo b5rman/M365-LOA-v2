@@ -270,7 +270,7 @@ $script:templates = @{
     PBI_PPU_ACCESS_REVIEW = @{
         Title = 'Review Premium Per User access'
         Lead = 'These accounts have Power BI Pro and recorded use of content that currently requires Premium Per User.'
-        Action = 'Consider checking whether continued access is needed and which entitlement covers it. A trial or a later change may explain the activity.'
+        Action = 'Check each account''s current Premium Per User access and any trial, how the workspace and data model are configured now, and whether access is still needed. Consider the Premium Per User add-on only where the need is confirmed and Power BI Pro stays assigned.'
         Verify = 'Test access to each required report.'
     }
     PBI_UNLICENSED_CONSUMER = @{

@@ -322,12 +322,14 @@
             # Finding 34 follow-up: 174 (PBI_PPU_ACCESS_REVIEW) already tells this reader about
             # the Premium Per User content. Where that card EXISTS (read from priorResults,
             # never predicted) the same content is not reported a second time as a blocker:
-            # the resolver is asked again with the workspaces 174 covers. Every other blocker
-            # survives that second pass and keeps this card. When nothing else blocks, the
-            # resolver answers 'PpuCovered' with CanUseFree false, so this arm goes silent and
-            # NEVER offers Free on content the account cannot open without Premium Per User.
-            if ("$($e.BlockerCode)" -in @('Ppu', 'DatasetPpu') -and $null -ne $priorResults -and
-                $priorResults.ContainsKey('PBI_PPU_ACCESS_REVIEW') -and $null -ne $priorResults['PBI_PPU_ACCESS_REVIEW']) {
+            # the resolver is asked with the workspaces 174 covers. Every other blocker
+            # survives that pass and keeps this card. When nothing else blocks, the resolver
+            # answers 'PpuCovered' with CanUseFree false, so this arm goes silent.
+            # $ppuCovered176 is read below as well, whatever the blocker: an account that uses
+            # Premium Per User content cannot move to Fabric (Free) by moving some OTHER
+            # workspace, so beside 174 this card offers no such move and quotes no figure.
+            $ppuCovered176 = $false
+            if ($null -ne $priorResults -and $priorResults.ContainsKey('PBI_PPU_ACCESS_REVIEW') -and $null -ne $priorResults['PBI_PPU_ACCESS_REVIEW']) {
                 $covered176 = @()
                 # priorResults holds a list per tag; 174 returns at most one card.
                 $review176 = @($priorResults['PBI_PPU_ACCESS_REVIEW'])[0]
@@ -335,8 +337,9 @@
                     $covered176 = @($review176.Metadata['CoveredPpuWorkspaceIds'] | Where-Object { -not [string]::IsNullOrWhiteSpace("$_") })
                 }
                 if ($covered176.Count -gt 0) {
+                    $ppuCovered176 = $true
                     $e = Resolve-PbiViewerEligibility -UserProfile $pbiProfile -WorkspaceMap $wsMap -DatasetMap $dsMap -CoveredPpuWorkspaceIds ([string[]]$covered176)
-                    if ("$($e.BlockerCode)" -eq 'PpuCovered') { return $null }
+                    if ("$($e.BlockerCode)" -eq 'PpuCovered' -or $e.CanUseFree) { return $null }
                 }
             }
             # The raw operation names the lead used to carry -- "(ExportReport, PrintReport,
@@ -591,7 +594,9 @@
             $hasQualCap = $null -ne $tenant -and $tenant.ContainsKey('HasQualifyingPbiCapacity') -and ($tenant.HasQualifyingPbiCapacity -eq $true)
             $freeFigure = if ($priced) { ", which would free about $eur$($proAnnual.ToString('N2', [cultureinfo]::InvariantCulture))/yr" } else { '' }
             $optionSubject = if ([string]::IsNullOrWhiteSpace($wsName)) { 'that content' } else { 'that workspace' }
-            $option = if ($isEvidenceGap) {
+            $option = if ($ppuCovered176) {
+                " This account also uses Premium Per User content, which is assessed separately. Fabric (Free) would not cover that content."
+            } elseif ($isEvidenceGap) {
                 " Confirming the workspace and its capacity in the Power BI admin portal would settle whether this account could move to Fabric (Free)."
             } elseif ($hasQualCap) {
                 # B8 (run 20260903_100239): "once that workspace IS on F64+" read as
@@ -616,9 +621,10 @@
             # FlaggedSkus, so these two keys are inert on every other surface. The orchestrator
             # counts a NotOnCapacity code on a COMPLETE log as a measured reclaimable Pro seat
             # (Sol verdict 1) and nothing else: PPU, trial, inactive-capacity, the evidence-gap
-            # codes and a truncated log all reach this same card, and none of them is one.
-            $rec.Metadata = @{ PbiBlockerCode = $blockerCode; PbiLogComplete = [bool]$complete }
-            if ($tenant -and $tenant['IncludeAssessmentText']) { $rec.Metadata.Presentation = @{ Days=$days; Complete=$complete; EvidenceGap=$isEvidenceGap; Comparison=$(if ($priced -and -not $isEvidenceGap) { $proAnnual }) } }
+            # codes and a truncated log all reach this same card, and none of them is one. Nor is a
+            # seat that also uses Premium Per User content: PbiPpuCovered tells the count so.
+            $rec.Metadata = @{ PbiBlockerCode = $blockerCode; PbiLogComplete = [bool]$complete; PbiPpuCovered = $ppuCovered176 }
+            if ($tenant -and $tenant['IncludeAssessmentText']) { $rec.Metadata.Presentation = @{ Days=$days; Complete=$complete; EvidenceGap=$isEvidenceGap; PpuCovered=$ppuCovered176; Comparison=$(if ($priced -and -not $isEvidenceGap -and -not $ppuCovered176) { $proAnnual }) } }
             return $rec
         }
 

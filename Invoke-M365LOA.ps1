@@ -1287,7 +1287,9 @@ foreach ($upn in $allUPNs) {
                 # capacity, so it feeds the state-1 wording, never the F64 break-even. The
                 # resolver's DatasetTrial / DatasetInactiveCapacity codes stay OUT, exactly as
                 # the workspace-level Trial / InactiveCapacity do: neither is content on shared
-                # capacity, and neither is freed by moving content.
+                # capacity, and neither is freed by moving content. A viewer who also uses Premium Per
+                # User content (PbiPpuCovered) keeps the paid seat wherever that content moves.
+                if ($_pbiMeta['PbiPpuCovered'] -eq $true) { continue }
                 if ("$($_pbiMeta['PbiBlockerCode'])" -in @('NotOnCapacity', 'DatasetNotOnCapacity') -and $_pbiMeta['PbiLogComplete'] -eq $true) {
                     $_pbiUserIsCandidate = $true
                 }

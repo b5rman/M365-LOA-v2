@@ -496,6 +496,13 @@ function Build-RemediationPlan {
             $savTag = if ($bundleReview) { 'BUNDLE_OPPORTUNITY' } else { $savMapped | Select-Object -First 1 }
         }
         $compTag = $routable | Where-Object { $compActions.Contains($_) } | Select-Object -First 1
+        # 174 sorts last on a row, and the compliance findings ahead of it can book no cost of their own (a frontline or unattended
+        # review, a zeroed policy gap). Where the row's whole cost is the amount 174's card states, the row files under 174 and
+        # not under a finding that costs nothing. Two real costs on one row keep the first finding's package, as before.
+        if ($comp -gt 0 -and $routable -contains 'PBI_PPU_ACCESS_REVIEW' -and $compActions.Contains('PBI_PPU_ACCESS_REVIEW') -and
+            "$($userObj.Rec)".Contains("assumes Power BI Pro is retained. Estimated compliance cost: $([char]0x20AC)$($comp.ToString('N2', [cultureinfo]::InvariantCulture))/yr.")) {
+            $compTag = 'PBI_PPU_ACCESS_REVIEW'
+        }
         # The alternative pair (see $alternativePair): filed under the swap, the consolidation's booked amount folded into the swap's own.
         $alternativeFolded = $false
         if ("$savTag" -eq $alternativePair.AlternativeTag -and $savActions.Contains($alternativePair.OwnTag) -and

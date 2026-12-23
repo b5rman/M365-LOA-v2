@@ -351,7 +351,7 @@ Describe 'Reviewed remediation packages' {
     It 'preserves final questions and prerequisites for every action without reviewed details' {
         $examples.Count | Should -Be 70
         $defs = $catalog.Actions
-        @($defs.Values | Group-Object Phase | Sort-Object Name | ForEach-Object Count) -join ',' | Should -Be '15,62,20'
+        @($defs.Values | Group-Object Phase | Sort-Object Name | ForEach-Object Count) -join ',' | Should -Be '15,61,21'
         @($defs.Values | Where-Object { !$_.Prerequisites.Count }).Count | Should -Be 11
         foreach ($tag in $defs.Keys) {
             $plan = New-PackagePlan (New-MemberRow $tag)

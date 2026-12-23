@@ -102,7 +102,7 @@ function Get-LoaTagDisplay {
         'PBI_VIEWER_FREE'      = 'Power BI Viewer on Capacity'
         'PBI_VIEWER_BLOCKED'   = 'Power BI Viewer Not Free-Eligible'
         'PBI_UNLICENSED_CONSUMER' = 'Power BI Unlicensed Consumer'
-        # 174: a Power BI Pro holder with confirmed use of Premium Per User content. A review, never a gap.
+        # 174: a Power BI Pro holder with confirmed use of Premium Per User content. Its cost is an estimate for continued access, not a proven gap.
         'PBI_PPU_ACCESS_REVIEW' = 'Power BI PPU Access Review'
         # B1 (178-PowerBiPpuActivityReview): the Premium Per User verdicts. Named apart from
         # the Pro ones above -- a PPU seat is a different licence at a different price, and
@@ -237,7 +237,7 @@ function Get-LoaTagDisplay {
         # B1: the two money-bearing PPU verdicts share the Pro verdicts' right-sizing purple;
         # the evidence-gap one shares PBI_VIEWER_BLOCKED's review gold.
         'PBI_PPU_SHELFWARE'='purple'; 'PBI_PPU_TO_PRO'='purple'; 'PBI_PPU_UNRESOLVED'='gold'
-        # 174: always Savings 0 and ComplianceCost 0, the review gold PBI_VIEWER_BLOCKED takes.
+        # 174: always Savings 0, and never above Medium. It asks for a check, so it takes PBI_VIEWER_BLOCKED's review gold.
         'PBI_PPU_ACCESS_REVIEW'='gold'
         # 283: a Savings-0 review card, the review colour 175's PBI_REVIEW takes.
         'POWER_APPS_REVIEW'='gold'
@@ -380,6 +380,8 @@ function Get-LoaTagDisplay {
         'FRONTLINE_COMPLIANCE'='compliance'
         'INTUNE_ENROLLMENT_GAP'='compliance'
         'MDO_COMPLIANCE'='compliance'
+        # 174: compliance cost where the add-on is priced and Power BI Pro stays; a withheld card is excluded per row.
+        'PBI_PPU_ACCESS_REVIEW'='compliance'
         'PBI_UNLICENSED_CONSUMER'='compliance'
         'PIM_COMPLIANCE'='compliance'
         'RISK_CA_COMPLIANCE'='compliance'
@@ -429,8 +431,6 @@ function Get-LoaTagDisplay {
         'OVERLAPPING'='info'
         'PBI_REVIEW'='info'
         'PBI_VIEWER_BLOCKED'='info'
-        # 174: books nothing on any branch, so Hygiene:true in RemediationActions.json.
-        'PBI_PPU_ACCESS_REVIEW'='info'
         # B1: always Savings 0 -- an evidence gap, so Hygiene:true in RemediationActions.json.
         'PBI_PPU_UNRESOLVED'='info'
         # 283: always Savings 0 (comparison figure only), so no RemediationActions.json entry.
@@ -656,8 +656,9 @@ function Get-LoaNeverPrimaryWithPeersTags {
         ARCHIVE_STORAGE at the same deferred priority, and 155-UnlicensedData emits
         WORKLOAD_DATA_RISK there too (audit finding 24), as do 165-ViralCleanup with its
         TEAMS_TRIAL_TRANSITION (audit finding 45) and 174-PowerBiPpuAccessReview with
-        PBI_PPU_ACCESS_REVIEW (finding 34 follow-up). Their Savings=0 informational
-        cards cannot outrank a co-fired money finding, but remain the primary category
+        PBI_PPU_ACCESS_REVIEW (finding 34 follow-up, which can book a compliance cost
+        but no savings). Their Savings=0 cards cannot outrank a co-fired money finding,
+        but remain the primary category
         when either fires alone. Every other rec-level Priority override in the catalogue
         was checked and is safe:
         030's SHARED_MBX_CANDIDATE (42) and 040's sub-tags (38/39/42/45) cannot be

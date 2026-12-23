@@ -691,7 +691,7 @@ function Resolve-PbiViewerEligibility {
           7. a viewed workspace's capacity qualifies by SKU but
              is not in an Active state                              InactiveCapacity
           8. a viewed workspace is not on F64+/Premium capacity     NotOnCapacity
-         -- the semantic-model pass, run ONLY once rules 1-8 have said CanUseFree --
+         -- the semantic-model pass, run ONLY once rules 1-8 have left no blocker --
           9. a viewed dataset's workspace is PPU                    DatasetPpu
          10. a viewed dataset's workspace is on trial capacity      DatasetTrial
          11. a viewed dataset's workspace's capacity qualifies by
@@ -714,8 +714,9 @@ function Resolve-PbiViewerEligibility {
         miniature -- an F64 that is merely suspended is a different customer conversation
         from a workspace that was never on qualifying capacity at all.
 
-        The model pass sits AFTER rules 1-8, and runs only when they returned CanUseFree,
-        for two reasons. A workspace-level cause is the cause the reader can act on first:
+        The model pass sits AFTER rules 1-8, and runs only when they left no blocker (a covered
+        Premium Per User workspace is not one, see -CoveredPpuWorkspaceIds), for two reasons.
+        A workspace-level cause is the cause the reader can act on first:
         the report itself is somewhere a free viewer cannot open it, so where its model sits
         is moot until that changes. And the model check is an ADDITIONAL absence claim
         layered on top of a qualifying report -- Learn (end-user-license,
@@ -898,9 +899,10 @@ function Resolve-PbiViewerEligibility {
     # free verdict stays off for the rest of the function whatever the model pass finds.
     $result.CanUseFree = ($coveredSeen.Count -eq 0)
 
-    # -- semantic-model pass (rules 9-13) -- reached ONLY once rules 1-8 said CanUseFree.
-    # A workspace-level blocker above has already returned, so nothing here can change a
-    # verdict rules 1-8 decided, and the two workspace counts are left as they computed
+    # -- semantic-model pass (rules 9-13) -- reached ONLY once rules 1-8 left no blocker.
+    # With a covered Premium Per User workspace CanUseFree is already $false here, and the
+    # pass still runs so that a model blocker of another class is reported. It can turn the
+    # free verdict off and never on, and the two workspace counts stay as rules 1-8 computed
     # them. Every unknown below is an evidence gap: it neither confirms nor blocks.
     $datasetIds = @()
     if ($null -ne $UserProfile -and $UserProfile.ContainsKey('ViewedDatasetIds') -and $null -ne $UserProfile['ViewedDatasetIds']) {
