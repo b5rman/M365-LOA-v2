@@ -85,7 +85,7 @@ licence (`Microsoft First-Party Agent Interactions` is filled for every account)
 | Tier 0 — Unlicensed & Non-Human Accounts | 12 |
 | Tier 1 — Quick Wins | 23 |
 | Tier 2 — Right-Sizing Opportunities | 45 |
-| Activity & Behavioral Analysis | 35 |
+| Activity & Behavioral Analysis | 36 |
 | Security & Compliance Coverage | 13 |
 | Administrative & Compliance | 13 |
 | Dormancy & Automation Detection | 9 |
@@ -93,7 +93,7 @@ licence (`Microsoft First-Party Agent Interactions` is filled for every account)
 | Operational Review | 11 |
 | Cloud PC Optimization | 4 |
 | Tenant-Level Optimization | 2 |
-| **Total** | **171** |
+| **Total** | **172** |
 
 ## Requirements
 

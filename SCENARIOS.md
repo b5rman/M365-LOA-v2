@@ -9,7 +9,7 @@ section carries the per-area summary. Re-verified row by row against the scenari
 ## Telephone service: one rule for every check that removes or replaces a license
 
 Teams Phone needs a license with Teams and Phone System. These checks ask the same question before they propose a change: 8, 11 to 16, 19, 22 to 28, 31, 37, 40 to 46, 66, 86,
-107, 112, 139 to 144, and the guest check 6. The right-sizing view of the remediation plan asks it too, from the `Telephone Activity Evidence` column of the export.
+108, 113, 140 to 145, and the guest check 6. The right-sizing view of the remediation plan asks it too, from the `Telephone Activity Evidence` column of the export.
 
 | Situation | What the check does |
 |---|---|
@@ -24,7 +24,7 @@ A held card claims no license and is in no remediation package. A blocked sign-i
 ## Recent Copilot use: one rule for every check that proposes a smaller plan
 
 A person who recently used Copilot needs the apps in which they used it. Checks 32, 40 to 46, 47, 50, 51, 53 and 66 ask the same question before they propose a smaller plan, and
-so do checks 62 and 112 and the right-sizing view before they name one. Recent means inside the period of Microsoft's Copilot usage report; an older date does not count.
+so do checks 62 and 113 and the right-sizing view before they name one. Recent means inside the period of Microsoft's Copilot usage report; an older date does not count.
 
 | The smaller plan | What the check does |
 |---|---|

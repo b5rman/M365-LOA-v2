@@ -430,8 +430,10 @@ Describe 'Get-LoaPrimaryTag / Get-LoaNeverPrimaryWithPeersTags (cubic PR #114 P1
         Set-Content -Path (Join-Path $dir '174-D.ps1') -Value (($head -f 'D', 4) + "        `$rec.Savings = 0`n    }`n}")
         # E: an override on an untagged rec falls back to the scenario tag, and the pair stays too.
         Set-Content -Path (Join-Path $dir '175-E.ps1') -Value (($head -f 'E', 5) + "        `$rec.Priority = 9999`n    }`n}")
+        # F: one rec overrides, a second one is built and never tagged (it takes both defaults) -> both pairs.
+        Set-Content -Path (Join-Path $dir '176-F.ps1') -Value (($head -f 'F', 6) + "        `$one = [Recommendation]::new()`n        `$one.Tag = 'T_F'`n        `$one.Priority = 9999`n        `$two = [Recommendation]::new()`n    }`n}")
         $pairs = @(Get-ScenarioTagPriorityPairs -ScenarioDir $dir | ForEach-Object { "$($_.Tag)=$($_.Priority)" } | Sort-Object)
-        ($pairs -join ',') | Should -BeExactly 'T_A=9999,T_B=172,T_C=173,T_C=9999,T_D=174,T_E=175,T_E=9999'
+        ($pairs -join ',') | Should -BeExactly 'T_A=9999,T_B=172,T_C=173,T_C=9999,T_D=174,T_E=175,T_E=9999,T_F=176,T_F=9999'
         (@(Get-OutrankedByAnyPeerTags -ScenarioDir $dir) -join ',') | Should -BeExactly 'T_A'
         # The real file: its only pair is the deferred one.
         $real = @(Get-ScenarioTagPriorityPairs -ScenarioDir "$PSScriptRoot\..\scenarios" | Where-Object { $_.Tag -eq 'PBI_PPU_ACCESS_REVIEW' } | ForEach-Object { [int]$_.Priority })

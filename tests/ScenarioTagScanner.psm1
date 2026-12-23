@@ -141,9 +141,11 @@ function Get-ScenarioTagPriorityPairs {
         # NOT an emission when the file tags its recs with the scenario-level tag itself and
         # every such rec sets its own Priority (174: the scenario runs at 174, its one card is
         # emitted at the deferred 9999). One tagged rec without an override keeps the pair, and
-        # so does a file that never tags a rec with the scenario-level tag (the backfill case).
+        # so does a file that never tags a rec with the scenario-level tag (the backfill case) or
+        # that builds more recs than it tags (the untagged one takes both defaults).
+        $recCount = @($lines | Where-Object { $_ -match '\[Recommendation\]::new\(' }).Count
         $topSites = @($tagSites | Where-Object { $topTag -and $_.Tag -eq $topTag })
-        $everyTopRecOverrides = ($topSites.Count -gt 0) -and ($topOverrides -ge $topSites.Count)
+        $everyTopRecOverrides = ($topSites.Count -gt 0) -and ($topOverrides -ge $topSites.Count) -and ($recCount -le $tagSites.Count)
         if ($topTag -and $null -ne $topPri -and -not $everyTopRecOverrides) {
             $pairs.Add([PSCustomObject]@{ Tag = $topTag; Priority = $topPri; File = $file.Name; Line = 0 })
         }
