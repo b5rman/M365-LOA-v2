@@ -88,7 +88,7 @@ Pester test count the change was gated on. The current release is summarised in
 
 - Limits: use is read per tenant, not per account. The sign-in log covers at most 30 days and needs Entra ID P1 or P2. Sign-ins of Cloud PC holders are set aside. The F3 to F1 card does not read the tenant.
 
-- Shared or non-human accounts moved to Exchange Online plans and guests are not on this check. It is not confirmed that the app is absent in every tenant where the service was never set up.
+- The card that moves a shared or non-human account to an Exchange Online plan and the guest review are not on this check. The replacement of every license on a legacy-protocol mailbox is. It is not confirmed that the app is absent in every tenant where the service was never set up.
 
 - Measured: CI suite 23,725 passed, 0 failed, 3 skipped of 23,728 across 152 test files. Seat sweep PASS, 666,204 synthetic seats, 2,622 differ: 2,268 rows lower by EUR 762,687.36 in total, none higher, all on the synthetic accounts added for this check.
 
