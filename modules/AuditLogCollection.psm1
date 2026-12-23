@@ -1544,6 +1544,72 @@ function Get-AuditLogFamilyResult {
     }
 }
 
+function Get-LoaAuditCollectionOutcome {
+    <#
+    .SYNOPSIS
+        Describe a finished audit-log run without changing the collector's evidence.
+        The synchronous drain can warn even after the last successful read.
+    #>
+    [OutputType([hashtable])]
+    param(
+        [Parameter(Mandatory)][hashtable]$Handle,
+        [Parameter(Mandatory)][hashtable]$Result,
+        [Parameter(Mandatory)][bool]$Requested,
+        [Parameter(Mandatory)][bool]$DrainWarned
+    )
+    $outcome = @{
+        State = 'NotRequested'; RecoveredSubmission = $false; SkipReason = 'SkipAuditLog'
+        Planned = 0; Drained = 0; CompleteFamilies = 0; RequiredWarnings = 0
+    }
+    if (-not $Requested) { return $outcome }
+    if (-not $Handle.Submitted) {
+        # The result still holds the deliberately skipped default in this case.
+        $outcome.State = 'Unavailable'
+        $outcome.SkipReason = [string]$Handle.SkipReason
+        return $outcome
+    }
+
+    $outcome.SkipReason = [string]$Result.SkipReason
+    if ($Handle.SkipReason) { $outcome.SkipReason = $Handle.SkipReason }
+    $expected = @(Get-AuditLogFamilies)
+    $outcome.Planned = @($Handle.Slices).Count
+    $returned = 0
+    foreach ($name in $expected) {
+        if ($null -eq $Result.Families) { break }
+        $family = $Result.Families[$name]
+        $planned = @($Handle.Slices | Where-Object { $_.Family -eq $name }).Count
+        $outcome.Drained += [int]$family.SlicesDrained
+        $returned += [int]$family.ReturnedCount
+        if ($planned -gt 0 -and $family.Loaded -and $family.Complete -and
+            $family.SliceCount -eq $planned -and $family.SlicesDrained -eq $planned) {
+            $outcome.CompleteFamilies++
+        }
+    }
+
+    # Write-AuditLogDrainWarning emits one notice per incomplete family and
+    # another for an unverified empty result. Never retire an unexplained gap.
+    $outcome.RequiredWarnings = $expected.Count - $outcome.CompleteFamilies
+    $unverified = $outcome.SkipReason -eq 'no-records-unverified' -or
+        ($outcome.Drained -gt 0 -and $returned -eq 0 -and $Handle.IngestionEnabled -ne $true)
+    if ($unverified) {
+        $outcome.RequiredWarnings++
+        $outcome.State = 'Unverified'
+    }
+    elseif (-not $Result.AuditLogLoaded) { $outcome.State = 'Failed' }
+    elseif (-not $Result.AuditLogComplete -or $outcome.SkipReason -or $outcome.RequiredWarnings -or
+        $outcome.Drained -ne $outcome.Planned -or $Handle.Pending.Count -or
+        @($Handle.Slices | Where-Object { $_.Status -ne 'submitted' }).Count) {
+        $outcome.State = 'Partial'
+    }
+    elseif ($DrainWarned) { $outcome.State = 'Fault' }
+    elseif ($Handle.SubmitThrottled) {
+        $outcome.State = 'Recovered'
+        $outcome.RecoveredSubmission = $true
+    }
+    else { $outcome.State = 'Complete' }
+    return $outcome
+}
+
 function Get-AuditLogDefaultResult {
     <#
     .SYNOPSIS
@@ -1724,13 +1790,14 @@ function Get-AuditLogQueryProgress {
     return @{ Status = $text; Capped = (($flag -is [bool]) -and $flag) }
 }
 
-# The next page's URI, '' when there is none.
+# Return the URI unchanged, an empty string at the end, or null for a malformed continuation.
 function Get-AuditLogNextLink {
     [OutputType([string])]
     param($Page)
 
     $next = Get-AuditLogMember -Source $Page -Name '@odata.nextLink'
-    if ($next -is [string] -and -not [string]::IsNullOrWhiteSpace($next)) { return $next }
+    if ($null -ne $next -and $next -isnot [string]) { return $null }
+    if (-not [string]::IsNullOrWhiteSpace($next)) { return $next }
     return ''
 }
 
@@ -1944,10 +2011,14 @@ function Read-AuditLogSliceRecord {
             break
         }
         $records = Get-AuditLogMember -Source $page -Name 'value'
+        # A missing or malformed collection cannot establish absence. Still process a singleton
+        # record and follow usable links so a partial read keeps every reachable observation.
+        if ($records -isnot [System.Collections.IList]) { $readToTheEnd = $false }
         foreach ($record in $records) {
             if (-not (Add-AuditLogDrainedRecord -State $State -Family $Item.Family -Record $record)) { $readToTheEnd = $false }
         }
         $uri = Get-AuditLogNextLink -Page $page
+        if ($null -eq $uri) { $readToTheEnd = $false }
     }
 
     $result = 'drained'
@@ -2931,4 +3002,4 @@ Export-ModuleMember Get-AuditLogWindow, Get-AuditLogSlices, Get-AuditLogQueryBod
     Get-AuditLogRecordClass, Test-AuditLogUserActor, New-AuditLogProfileStore, Add-AuditLogRecord, Complete-AuditLogProfile,
     Get-AuditLogCopilotHosts, Get-AuditLogLaunchOperations, Get-AuditLogFlowAuthoringOperations,
     Start-AuditLogQueries, Complete-AuditLogQueries, Get-AuditLogDefaultResult, Get-AuditLogProbeSummary, Test-AuditLogErrorHandling,
-    Get-AuditLogConfirmedFamilies
+    Get-AuditLogConfirmedFamilies, Get-LoaAuditCollectionOutcome

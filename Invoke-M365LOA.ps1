@@ -466,6 +466,8 @@ $SkippedWarnings = [System.Collections.Generic.List[string]]::new()
 # and $AuditLogData is the default result until the drain replaces it. -PowerPlatformAuditCoverageConfirmed is the operator's statement that the
 # customer confirmed every relevant production environment logs to Purview for the window; the collector cannot establish that itself, and
 # without it no zero in the audit log is ever read as a measured zero.
+$AuditLogOutcome = $null
+$_delayEntry = $null
 $AuditLogIngestion = $null
 $AuditLogHandle = @{ Submitted = $false }
 $AuditLogData = Get-AuditLogDefaultResult
@@ -475,7 +477,12 @@ if ($PowerPlatformAuditCoverageConfirmed) {
 if ($OutputProfile -eq 'Secure' -and -not $SkipAuditLog) { Write-Host "`n[*] Preparing audit-log searches (period=$ReportPeriod); this can take a few minutes ..." -ForegroundColor Cyan }
 if (-not $SkipAuditLog) {
     $AuditLogIngestion = Get-UnifiedAuditLogIngestionState -ExoConnected $ConnectionState.ExoConnected -SkippedWarnings $SkippedWarnings
+    $_submissionWarnings = $SkippedWarnings
+    $_delayIndex = $SkippedWarnings.Count
     $AuditLogHandle = Start-AuditLogQueries -ReportPeriod $ReportPeriod -Now ([datetime]::UtcNow) -IngestionEnabled $AuditLogIngestion -MaxInFlight $AuditLogMaxInFlight -SkippedWarnings $SkippedWarnings
+    if ($AuditLogHandle.Submitted -and $AuditLogHandle.SubmitThrottled -and $SkippedWarnings.Count -eq ($_delayIndex + 1)) {
+        $_delayEntry = $SkippedWarnings[$_delayIndex]
+    }
 } else {
     Write-Log "Audit log collection skipped (-SkipAuditLog)" -Level WARN
 }
@@ -544,12 +551,35 @@ $AvdEvidence = Get-AvdTenantEvidence -CloudPcUpns (Get-LoaCloudPcHolderUpns -Use
 # 3h. Purview unified audit log: drain the searches submitted at the top of this stage (3-0). Last on purpose: they have been running at the service
 # through everything above, and the drain's own deadline (-AuditLogWaitMinutes) starts here. Only a handle that was submitted is drained; a skipped,
 # switched-off, refused or failed submission leaves the default result in place (nothing loaded, nothing measured).
+$_beforeDrain = $SkippedWarnings.Count
 if ($AuditLogHandle.Submitted -eq $true) {
     $AuditLogData = Complete-AuditLogQueries -Handle $AuditLogHandle -WaitMinutes $AuditLogWaitMinutes -SkippedWarnings $SkippedWarnings
 }
 
-if ($SkippedWarnings.Count -gt 0) {
-    Write-Log "Data collection completed with $($SkippedWarnings.Count) warning(s)" -Level WARN
+# Reconcile the single notice owned by submission. Other collectors share
+# this list and may have appended identical messages in the meantime.
+if (-not $SkipAuditLog -and $AuditLogHandle -is [hashtable] -and $AuditLogData -is [hashtable]) {
+    $_drainWarnings = $SkippedWarnings.Count - $_beforeDrain
+    $AuditLogOutcome = Get-LoaAuditCollectionOutcome -Handle $AuditLogHandle -Result $AuditLogData `
+        -Requested $true -DrainWarned ($_drainWarnings -gt 0)
+    # Only the synchronous drain writes in this interval. Write-AuditLogDrainWarning
+    # emits a separate entry for each incomplete family, unverified read and fault.
+    $_explained = $_drainWarnings -gt 0 -and $_drainWarnings -ge $AuditLogOutcome.RequiredWarnings
+    if ($null -ne $_delayEntry -and [object]::ReferenceEquals($_submissionWarnings, $SkippedWarnings) -and
+        $_delayIndex -lt $SkippedWarnings.Count -and [object]::ReferenceEquals($_delayEntry, $SkippedWarnings[$_delayIndex]) -and
+        ($AuditLogOutcome.RecoveredSubmission -or $_explained)) {
+        $SkippedWarnings.RemoveAt($_delayIndex)
+        if ($AuditLogOutcome.RecoveredSubmission) {
+            Write-Log "Audit log: all $($AuditLogOutcome.Drained) searches completed after an initial submission delay." -Level INFO
+        }
+        elseif ($AuditLogOutcome.State -eq 'Fault') {
+            Write-Log "Audit log: submission resumed, but the drain reported an error. See the warning above." -Level INFO
+        }
+    }
+    elseif ($AuditLogOutcome.RecoveredSubmission) {
+        # Ambiguous ownership. Do not print a recovery beside an unresolved notice.
+        $AuditLogOutcome = $null
+    }
 }
 
 # ==============================================================================
@@ -572,6 +602,9 @@ if ($allUPNs.Count -eq 0) {
     $emptyInventoryWarning = Get-LoaMembershipWarning -Gaps $EntraData.MembershipGaps -EmptyInventory
     if ($emptyInventoryWarning) { Write-Warning $emptyInventoryWarning; [void]$SkippedWarnings.Add($emptyInventoryWarning) }
     # A requested privacy close-out runs in the Stage 3-6 finally this throw unwinds into.
+    if ($SkippedWarnings.Count -gt 0) {
+        Write-Log "Data collection stopped with $($SkippedWarnings.Count) warning(s) before analysis" -Level WARN
+    }
     throw "ABORT: no users found in tenant inventory -- aborting. This likely indicates a Graph permission gap, wrong tenant connection, or an upstream data-collection failure."
 }
 
@@ -1336,6 +1369,10 @@ if ($_roleEvidenceOpenCount -gt 0) {
     Write-Host "  WARNING: $_roleEvidenceMsg." -ForegroundColor Yellow
     [void]$SkippedWarnings.Add($_roleEvidenceMsg)
 }
+if ($SkippedWarnings.Count -gt 0) {
+    Write-Log "Data collection completed with $($SkippedWarnings.Count) warning(s)" -Level WARN
+}
+
 if ($userFailCount -gt 0) {
     Write-Log "Per-user analysis: $userFailCount of $userCount user(s) failed and were skipped -- see WARN entries above." -Level WARN
     Write-Host "  WARNING: $userFailCount user(s) failed analysis and were skipped (details in log)." -ForegroundColor Yellow
@@ -1523,7 +1560,7 @@ Export-OptimizationSummaryText -UserRows $userRows -SummaryRows $summaryRows `
     -OutputFolder $OutputFolder -TenantDisplayName $tenantDisplayName `
     -ReportPeriod $ReportPeriod -InactiveSignInDays $InactiveSignInDays -Timestamp $ts `
     -SkuInventoryData $SkuInventoryData -SubscribedSkus @($SkuInventoryData.SubscribedSkus) `
-    -SkippedWarnings $SkippedWarnings `
+    -SkippedWarnings $SkippedWarnings -AuditLogOutcome $AuditLogOutcome `
     -AtpSpoTeamsOdbEnabled ($TenantContext.AtpSpoTeamsOdbEnabled -eq $true) `
     -AtpPolicyLoaded ($TenantContext.AtpPolicyLoaded -eq $true) `
     -SpoAccessNoMdoCount $exSpoNoMdoCount `
