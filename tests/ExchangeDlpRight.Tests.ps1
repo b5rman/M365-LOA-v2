@@ -74,7 +74,7 @@ BeforeAll {
     }
     function script:New-DlpTenant {
         param($Compliance, [switch]$NoComplianceKey, [switch]$NoOffMaps, [string]$MissingMap, [hashtable]$OffTokens = @{}, [bool]$ExoConnected = $true)
-        $t = @{ SkuData = $script:sku; AvailableData = @('ActivityData', 'EmailAppUsageData'); Lookups = @{ Activations = @{} }
+        $t = @{ AvdEvidence = @{ Loaded = $true; AppPresent = $false }; SkuData = $script:sku; AvailableData = @('ActivityData', 'EmailAppUsageData'); Lookups = @{ Activations = @{} }
                 BusinessFamilyProvisioned = 0; ExoConnected = $ExoConnected }
         if (-not $NoComplianceKey) { $t.ComplianceData = if ($null -ne $Compliance) { $Compliance } else { script:New-DlpData } }
         if (-not $NoOffMaps) { $t.UserDisabledPlansMap = @{}; $t.UserLicenseOffTokensMap = $OffTokens }
@@ -2260,7 +2260,7 @@ Describe 'Test-LoaHoldsExchangeDlpRight reads each way a licence carries the rig
         }
     }
     It 'holds a part number the catalogue does not know at all' {
-        $tenant = @{ SkuData = $script:sku }
+        $tenant = @{ AvdEvidence = @{ Loaded = $true; AppPresent = $false }; SkuData = $script:sku }
         Test-LoaHoldsExchangeDlpRight -Skus @('MICROSOFT_365_E7_(no_Teams)') -Tenant $tenant | Should -BeTrue
         Test-LoaHoldsExchangeDlpRight -Skus @('SYNTHETIC_UNLISTED') -Tenant $tenant | Should -BeTrue
     }

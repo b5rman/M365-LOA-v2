@@ -103,7 +103,7 @@ BeforeAll {
         $ctx.HasTeamsEntitlement = [bool]($ctx.HasTeamsEntitlement -and $ctx.EffectiveSkuSet.Contains('TEAMS1'))
         $ctx.Capabilities = Merge-UserCapabilities -SkuList $ctx.SkuList
         $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
-        $tenant = @{}
+        $tenant = @{ AvdEvidence = @{ Loaded = $true; AppPresent = $false } }
         foreach ($k in $script:esGrid.Tenant.Keys) {
             $v = $script:esGrid.Tenant[$k]
             if ($v -is [System.Collections.IDictionary]) { $v = $v.Clone() } elseif ($v -is [array]) { $v = @($v) }
@@ -282,7 +282,7 @@ Describe 'Get-LoaLicenseEffectiveSet -- one held licence''s own part of the set'
             param([string[]]$Skus, [hashtable]$Off = @{}, [switch]$NoMap, [switch]$MapWithoutUser)
             $m = Get-EsMaps -Skus $Skus -Off $Off
             $ctx = [UserContext]::new(); $ctx.UPN = $script:esUpn; $ctx.SkuList = [string[]]$Skus
-            $tenant = @{ SkuData = $script:esSkuData }
+            $tenant = @{ AvdEvidence = @{ Loaded = $true; AppPresent = $false }; SkuData = $script:esSkuData }
             if ($MapWithoutUser) { $tenant.UserLicenseOffTokensMap = @{ 'someone.else@contoso.com' = $m.ByLicence } }
             elseif (-not $NoMap) {
                 $tenant.UserLicenseOffTokensMap = @{}
@@ -462,7 +462,7 @@ Describe 'A held licence whose Exchange Online (Plan 2) plan is switched off is 
     It 'Get-LicensesWithPlanSwitchedOff names the licences carrying the plan with it switched off, and only those' {
         $a = Get-EsMaps -Skus @('ENTERPRISEPACK', 'EXCHANGESTANDARD') -Off @{ ENTERPRISEPACK = @('EXCHANGE_S_ENTERPRISE') }
         $ctx = [UserContext]::new(); $ctx.UPN = $script:esUpn; $ctx.SkuList = [string[]]@('ENTERPRISEPACK', 'EXCHANGESTANDARD')
-        $tenant = @{ SkuData = $script:esSkuData; UserLicenseOffTokensMap = @{ $script:esUpn = $a.ByLicence } }
+        $tenant = @{ AvdEvidence = @{ Loaded = $true; AppPresent = $false }; SkuData = $script:esSkuData; UserLicenseOffTokensMap = @{ $script:esUpn = $a.ByLicence } }
         @(Get-LicensesWithPlanSwitchedOff -Ctx $ctx -Tenant $tenant -Token 'EXCHANGEENTERPRISE') | Should -Be @('ENTERPRISEPACK')
         @(Get-LicensesWithPlanSwitchedOff -Ctx $ctx -Tenant $tenant -Token 'EXCHANGESTANDARD') | Should -Be @('ENTERPRISEPACK') -Because 'Plan 1 coverage rides on the same plan; the standalone Plan 1 is live'
         $standalone = Get-EsMaps -Skus @('EXCHANGEENTERPRISE') -Off @{ EXCHANGEENTERPRISE = @('EXCHANGE_S_ENTERPRISE') }

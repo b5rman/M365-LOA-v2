@@ -108,7 +108,7 @@ BeforeAll {
             if ($null -eq $ctx.PSObject.Properties[$key]) { throw "UserContext has no property '$key' (grid Base)" }
             $ctx.$key = $grid.Base[$key]
         }
-        $tenant = @{}
+        $tenant = @{ AvdEvidence = @{ Loaded = $true; AppPresent = $false } }
         foreach ($key in @($grid.Tenant.Keys)) { $tenant[$key] = Copy-RlpPlain -Value $grid.Tenant[$key] }
         $tenant.SkuData = $script:rlpSku
         # A completed DLP read with no policy: unread, a suite or Plan 2 downgrade is held (Get-LoaExchangeDlpGate).

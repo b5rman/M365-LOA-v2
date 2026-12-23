@@ -2502,7 +2502,7 @@ Describe 'Task 4 -- 125 and 095 name what the CONFIRMED audit log shows: 125 the
             $available = @('SignInData', 'ActivityData', 'ActivationsData', 'CopilotData', 'M365AppUsageData', 'EmailAppUsageData', 'TeamsDeviceData') + @($With)
             foreach ($token in $Without) { $available = @($available | Where-Object { $_ -ne $token }) }
             $base = @{
-                SkuData = $script:t4Sku; AvailableData = $available; ReportPeriod = 'D90'; InactiveSignInDays = 30; MdoCoverageChecked = $true; BusinessFamilyProvisioned = 0
+                AvdEvidence = @{ Loaded = $true; AppPresent = $false }; SkuData = $script:t4Sku; AvailableData = $available; ReportPeriod = 'D90'; InactiveSignInDays = 30; MdoCoverageChecked = $true; BusinessFamilyProvisioned = 0
                 UserDisabledPlansMap = @{ $script:ciUpn = @() }; Lookups = @{ Activations = @{} }; ExoConnected = $true; ExoDataPopulated = $true
                 # A complete, empty DLP read: without one a move that removes the Exchange DLP right is held (audit finding 37).
                 ComplianceData = @{ Loaded = $true; DlpPoliciesLoaded = $true; DlpReadState = 'Complete'; DlpPolicies = @() }
@@ -2805,7 +2805,7 @@ Describe 'Task 4 -- D1: a confirmed agent AUTHORING event keeps the seat off Mic
             $available = @('SignInData', 'ActivityData', 'ActivationsData', 'CopilotData', 'M365AppUsageData', 'EmailAppUsageData', 'TeamsDeviceData')
             if ($AppsUnmeasured) { $available = @($available | Where-Object { $_ -ne 'M365AppUsageData' }) }
             $base = @{
-                SkuData = $script:t4fSku; AvailableData = $available; ReportPeriod = 'D90'; InactiveSignInDays = 30; MdoCoverageChecked = $true; BusinessFamilyProvisioned = 0
+                AvdEvidence = @{ Loaded = $true; AppPresent = $false }; SkuData = $script:t4fSku; AvailableData = $available; ReportPeriod = 'D90'; InactiveSignInDays = 30; MdoCoverageChecked = $true; BusinessFamilyProvisioned = 0
                 UserDisabledPlansMap = @{ $script:ciUpn = @() }; Lookups = @{ Activations = @{} }; ExoConnected = (-not $ExoUnverified)
                 # A complete, empty DLP read, also on the -NoAudit tenant: without one the Frontline move is held (audit finding 37).
                 ComplianceData = @{ Loaded = $true; DlpPoliciesLoaded = $true; DlpReadState = 'Complete'; DlpPolicies = @() }

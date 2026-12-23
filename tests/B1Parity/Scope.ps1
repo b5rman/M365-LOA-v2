@@ -31,6 +31,13 @@ function Compare-B1ScopeResults($Reference,$Observed,$Shape) {
     $candidate=$Observed.Clone()
     if ($candidate.Views.Count -ne 10) { throw 'Missing mapped positions' }
     $candidate.Remove('Views')
+    # The one export column added after the frozen baseline: Azure Virtual Desktop Evidence. Its value is checked, then it is set aside.
+    $candidate.Export=@(foreach ($exported in $Observed.Export) {
+        if ($exported['Azure Virtual Desktop Evidence'] -cne 'Not set up') { throw 'Unexpected Azure Virtual Desktop evidence' }
+        $copy=[ordered]@{}
+        foreach ($name in $exported.psbase.Keys) { if ($name -ne 'Azure Virtual Desktop Evidence') { $copy[$name]=$exported[$name] } }
+        $copy
+    })
     $changes=[Collections.Generic.List[string]]::new()
     $states=@{
         Inclusion='UUNN'; Unverified='UUNN'; Unavailable='UUUU'

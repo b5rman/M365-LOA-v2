@@ -57,7 +57,7 @@ using module .\modules\Classes.psm1
     The Secure profile does not generate Word reports.
 .PARAMETER AssessmentTextMode
     Reviewed is the default. It appends two display columns and uses the reviewed report wording.
-    Legacy keeps the original 126-column CSV and report presentation.
+    Legacy keeps the original 127-column CSV and report presentation.
 .PARAMETER NoHeatmap
     Skip automatic heatmap HTML generation after CSV export.
 .PARAMETER RestorePrivacySetting
@@ -334,6 +334,7 @@ $_requiredCtxProps = @(
     'ArchiveSizeMB',
     'TelephoneActivityEvidence',
     'CopilotPlanEvidence',
+    'AvdEvidence',
     'UnassessedAnnualCost',
     'UnassessedSkus',
     'PpAppLaunches',
@@ -535,6 +536,10 @@ if ($SkuInventoryData.SignInDataLoaded -eq $true) {
 } else {
     Write-Log "Sign-in log profiling skipped -- signInActivity data was not loaded (candidate selection depends on it)" -Level WARN
 }
+
+# 3g-2. Azure Virtual Desktop: is the app in the directory, and did an account without a Cloud PC sign in to it (audit finding 17)? Two or a few
+# requests for the whole tenant. Never fatal: a failed read leaves the question unknown, and an unknown answer holds the saving.
+$AvdEvidence = Get-AvdTenantEvidence -CloudPcUpns (Get-LoaCloudPcHolderUpns -UserLicenseMap $SkuInventoryData.UserLicenseMap) -SkippedWarnings $SkippedWarnings
 
 # 3h. Purview unified audit log: drain the searches submitted at the top of this stage (3-0). Last on purpose: they have been running at the service
 # through everything above, and the drain's own deadline (-AuditLogWaitMinutes) starts here. Only a handle that was submitted is drained; a skipped,
@@ -788,6 +793,8 @@ $TenantContext = @{
     ManagedDevicesLoaded = if ($EntraData.ManagedDevicesLoaded) { $true } else { $false }
     IntuneAppProtection  = $_intuneAppProtection
     EntraGovernance      = $_entraGovernance
+    # Azure Virtual Desktop in this tenant (SignInLogCollection's Get-AvdTenantEvidence); read only through Helpers' Get-LoaAvdTenantState.
+    AvdEvidence          = if ($AvdEvidence -is [System.Collections.IDictionary]) { $AvdEvidence } else { @{ Family = 'AvdEvidence'; Loaded = $false; FailureReason = 'NotRun' } }
     # PIM/admin-role/CA fetch success flags (RC2 finding #69) -- each $true only when that
     # specific Graph fetch reached its success point, so 200-EntraP2Downgrade can tell a
     # genuinely-empty result apart from a failed one instead of asserting confirmed absence.
@@ -1039,6 +1046,8 @@ foreach ($upn in $allUPNs) {
         $ctx.TelephoneActivityEvidence = Get-LoaTelephoneActivityEvidence -Ctx $ctx -Tenant $TenantContext
         # -- Recent Copilot use (audit finding 31): the 'Copilot Plan Evidence' cell, after the audit-log fields it reads --
         $ctx.CopilotPlanEvidence = Get-LoaCopilotPlanEvidence -Ctx $ctx -Tenant $TenantContext
+        # -- Azure Virtual Desktop in the tenant: the 'Azure Virtual Desktop Evidence' cell, the same on every row --
+        $ctx.AvdEvidence = Get-LoaAvdEvidenceLabel -Tenant $TenantContext
 
         # -- Power BI activity evidence (pre-computed, Stage 3f-bis) --
         # Assigned HERE and not in Build-UserContext, which receives no Power BI data: adding

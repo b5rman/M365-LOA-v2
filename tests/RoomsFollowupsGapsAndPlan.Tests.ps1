@@ -144,7 +144,7 @@ BeforeAll {
         $lookups.Email[$upn] = if ($isRoomKind -or $Quiet) { [pscustomobject]@{ 'Send Count' = 0; 'Receive Count' = 0; 'Read Count' = 0 } } else { [pscustomobject]@{ 'Send Count' = 25; 'Receive Count' = 120; 'Read Count' = 90 } }
         $lookups.Mailbox[$upn] = [pscustomobject]@{ 'Storage Used (Byte)' = ($MailboxMb * 1MB); 'Item Count' = 10; 'Has Archive' = 'False' }
         $tenant = @{
-            SkuData = $script:rfcSku; AvailableData = [string[]]@('SignInData', 'ActivityData', 'ActivationsData', 'CopilotData', 'M365AppUsageData', 'EmailAppUsageData', 'TeamsDeviceData')
+            AvdEvidence = @{ Loaded = $true; AppPresent = $false }; SkuData = $script:rfcSku; AvailableData = [string[]]@('SignInData', 'ActivityData', 'ActivationsData', 'CopilotData', 'M365AppUsageData', 'EmailAppUsageData', 'TeamsDeviceData')
             ReportPeriod = 'D90'; InactiveSignInDays = 90; MdoCoverageChecked = $true; BusinessFamilyProvisioned = 10; TenantFamily = 'Enterprise'
             ComplianceData = @{ Loaded = $true; DlpPoliciesLoaded = $true; DlpReadState = 'Complete'; DlpPolicies = @() }
             UserDisabledPlansMap = $inventory.UserDisabledPlansMap; Lookups = $lookups; ExoConnected = (-not $NoExchange); ExoDataPopulated = (-not $NoExchange); CaDataLoaded = $true
@@ -170,6 +170,7 @@ BeforeAll {
         Reset-ScenarioErrorTotal
         $recs = @(Invoke-Scenarios -Scenarios $script:rfcScenarios -Context $Seat.Ctx -TenantContext $Seat.Tenant)
         if ((Get-ScenarioErrorTotal) -gt 0) { throw 'a scenario threw on this seat, which would read as no card' }
+        $Seat.Ctx.AvdEvidence = Get-LoaAvdEvidenceLabel -Tenant $Seat.Tenant   # as Invoke-M365LOA.ps1 stamps it
         $row = Build-UserRow -Context $Seat.Ctx -Recommendations $recs -PrimaryCategory (Get-PrimaryCategory -Results $recs) -SkuInventoryData $Seat.Inventory
         return @{ Recs = $recs; Row = $row }
     }
@@ -420,7 +421,7 @@ Describe 'C1 -- Get-LoaPersonalEffectiveSkuSet: the account''s entitlements with
         $held.UPN = 'handbuilt@contoso.com'; $held.SkuList = [string[]]@('SPE_E3')
         $held.EffectiveSkuSet = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
         [void]$held.EffectiveSkuSet.Add('AAD_PREMIUM')
-        $tenant = @{ SkuData = $script:rfcSku }
+        $tenant = @{ AvdEvidence = @{ Loaded = $true; AppPresent = $false }; SkuData = $script:rfcSku }
         $result = Get-LoaPersonalEffectiveSkuSet -Ctx $held -Tenant $tenant
         $result.SetEquals([string[]]@('AAD_PREMIUM')) | Should -BeTrue -Because 'no Teams Rooms licence: the context''s own set is the answer, not a rebuild that would add the whole E3 row'
         $withRooms = [UserContext]::new()

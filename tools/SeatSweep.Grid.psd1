@@ -38,8 +38,8 @@
 #
 # The grid started as the PR #255 review sweep (laneE-adv7, 16,168 seats), ported verbatim except
 # for two shape names (gNoMbxOd5g / gNoMbxCaOd5g, which the prototype called *BigOd* while
-# setting 5 GB), and has been extended since. CURRENT TOTAL: 657,052 seats
-# (574 shapes x 286 stacks x 2 families x 2 PstnData states) + 396 policy controls -- audit finding 07, partial admin-role coverage (three traits with the role-evidence stamps and four shapes: a confirmed admin whose role-based policy scope is open, an account of unresolved membership, active and dormant, and one beside an open low-privilege role; no stack; 652,080 seats before it) -- the service-name arm of 030 (one trait with a service account's sign-in name and six shapes on the
+# setting 5 GB), and has been extended since. CURRENT TOTAL: 666,204 seats
+# (582 shapes x 286 stacks x 2 families x 2 PstnData states) + 396 policy controls -- audit finding 07, partial admin-role coverage (three traits with the role-evidence stamps and four shapes: a confirmed admin whose role-based policy scope is open, an account of unresolved membership, active and dormant, and one beside an open low-privilege role; no stack; 652,080 seats before it) -- the service-name arm of 030 (one trait with a service account's sign-in name and six shapes on the
 # never signed in seat: measured zeros, a blank send cell, one message sent and one read, each beside seven received, a Teams web client and a mailbox that receives 150 messages; no stack; 645,216 seats before it)
 # -- audit finding 45 (two stacks, no shape and no trait: a Teams trial beside Microsoft 365 E3 with
 # and without Teams; 640,704 seats before it) -- audit finding 17, Azure Virtual Desktop rights before F3 to F1 (four stacks: Microsoft 365 F3 and its no-Teams
@@ -433,6 +433,9 @@
         # A completed Exchange DLP policy read with no policies (audit finding 37): an unread one holds every removal that
         # takes the only right away, and the sweep would then see no booked removal. The dlp* traits below set the other states.
         ComplianceData            = @{ Loaded = $true; DlpPoliciesLoaded = $true; DlpReadState = 'Complete'; DlpPolicyCount = 0; DlpPolicies = @(); DlpUserScope = @{}; DlpSenderGroups = @{}; DlpIdentityUpns = @('testuser@contoso.com') }
+        # A read tenant without Azure Virtual Desktop (audit finding 17, second part): an unread one holds every move from a plan that carries its
+        # access rights, and the sweep would then see no booked move. The avd* traits below set the other states.
+        AvdEvidence               = @{ Loaded = $true; AppPresent = $false }
         E1ToBasicEligible         = $true
         E3ToBpEligible            = $true
         AppsEntToBizEligible      = $true
@@ -721,6 +724,10 @@
         calConvInteracted = @{ Email = @{ 'User Principal Name' = 'testuser@contoso.com'; 'Send Count' = 0; 'Receive Count' = 150; 'Read Count' = 0; 'Meeting Created Count' = 0; 'Meeting Interacted Count' = 35 }; EmailSend = 0; EmailReceive = 150; EmailRead = 0; EmailTotal = 150; EmailIntensity = 'Medium'; HasAnyActivity = $true }
         # A service account by its sign-in name, with the name in the DLP identity list as the Base seat has its own. Goes LAST in its shape.
         svcName        = @{ UPN = 'svc_scan@contoso.com'; _Tenant = @{ ComplianceData = @{ Loaded = $true; DlpPoliciesLoaded = $true; DlpReadState = 'Complete'; DlpPolicyCount = 0; DlpPolicies = @(); DlpUserScope = @{}; DlpSenderGroups = @{}; DlpIdentityUpns = @('svc_scan@contoso.com') } } }
+        # Azure Virtual Desktop in the tenant: not read, sign-ins by an account without a Cloud PC, and the log read to its end without one.
+        avdUnread      = @{ _Tenant = @{ AvdEvidence = @{ Loaded = $false; FailureReason = 'NotRun' } } }
+        avdInUse       = @{ _Tenant = @{ AvdEvidence = @{ Loaded = $true; AppPresent = $true; SignInsRead = $true; SignInsComplete = $false; WindowDays = 30; OtherUserSignIns = 1 } } }
+        avdNoUse       = @{ _Tenant = @{ AvdEvidence = @{ Loaded = $true; AppPresent = $true; SignInsRead = $true; SignInsComplete = $true; WindowDays = 30; OtherUserSignIns = 0 } } }
         spRow          = @{ SharePoint = @{ 'User Principal Name' = 'testuser@contoso.com' } }
         teamsLow       = @{ Teams = @{ 'User Principal Name' = 'testuser@contoso.com' }; TeamsIntensity = 'Low'; TeamsTotal = 0 }
         # The positive twins: a SharePoint row that reads 2 files (220's "Low SharePoint activity (2 files
@@ -1634,6 +1641,16 @@
         gMbxB2bBig         = @('guest', 'ca', 'b2bInvited', 'bigMbx')
         nonGuestActive     = @('active')
         nonGuestEmailOnly  = @('emailOnly')
+        # The tenant's Azure Virtual Desktop reading on the seats cards 255, 256 and 260 move: held where unread or in use, booked with a note on no use.
+        nonGuestEmailOnlyAvdUnread = @('emailOnly', 'avdUnread')
+        nonGuestEmailOnlyAvdInUse  = @('emailOnly', 'avdInUse')
+        nonGuestEmailOnlyAvdNoUse  = @('emailOnly', 'avdNoUse')
+        nonGuestActiveAvdUnread    = @('active', 'avdUnread')
+        # 050's move of an idle account to Office 365 E1 and 130's replacement of every license by an Exchange Online plan.
+        nonGuestNoActAvdUnread     = @('avdUnread')
+        nonGuestNoActAvdInUse      = @('avdInUse')
+        exMeasuredLegacyAvdUnread  = @('exchangeRows','emailOnly','legacyPop','avdUnread')
+        exMeasuredLegacyAvdInUse   = @('exchangeRows','emailOnly','legacyPop','avdInUse')
         # Audit finding 26: the email-only member crossed with each OneDrive storage state (nonGuestEmailOnly itself is the no-usage-row seat).
         nonGuestEmailOnlyOdEmpty = @('emailOnly', 'odEmpty')
         nonGuestEmailOnlyOdOneByte = @('emailOnly', 'odOneByte')

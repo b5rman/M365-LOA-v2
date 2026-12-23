@@ -247,7 +247,7 @@ BeforeAll {
         $available = @('SignInData', 'ActivityData', 'ActivationsData', 'CopilotData', 'M365AppUsageData', 'EmailAppUsageData', 'TeamsDeviceData')
         if ($CopilotUnavailable) { $available = @($available | Where-Object { $_ -ne 'CopilotData' }) }
         $tenant = @{
-            SkuData = $script:idfSkuData; AvailableData = $available; ReportPeriod = 'D90'; InactiveSignInDays = 30; MdoCoverageChecked = $true; BusinessFamilyProvisioned = 0
+            AvdEvidence = @{ Loaded = $true; AppPresent = $false }; SkuData = $script:idfSkuData; AvailableData = $available; ReportPeriod = 'D90'; InactiveSignInDays = 30; MdoCoverageChecked = $true; BusinessFamilyProvisioned = 0
             UserDisabledPlansMap = @{ $script:idfUpn = @() }; UserLicenseOffTokensMap = @{}; Lookups = @{ Activations = @{} }; ExoConnected = (-not $ExoUnverified)
             # A completed DLP read with no policy: unread, a suite or Plan 2 downgrade is held (Get-LoaExchangeDlpGate).
             ComplianceData = @{ Loaded = $true; DlpPoliciesLoaded = $true; DlpReadState = 'Complete'; DlpPolicies = @(); DlpPolicyCount = 0; DlpUserScope = @{}; DlpSenderGroups = @{}; SensitivityLabelsLoaded = $false; RetentionPoliciesLoaded = $false }
@@ -908,15 +908,16 @@ Describe 'Column 122 -- Microsoft First-Party Agent Interactions is written for 
         Assert-IdfBlank (New-IdfSeat -Tenant $unmeasured -Kind $Kind).Row.'Microsoft First-Party Agent Interactions' 'nothing read'
     }
 
-    It 'the row has 126 columns, column 122 follows Copilot Other Interactions directly and only the routing marker and the three evidence columns follow it' {
+    It 'the row has 127 columns, column 122 follows Copilot Other Interactions directly and only the routing marker and the four evidence columns follow it' {
         $seat = New-IdfSeat -Tenant (New-IdfTenant -Entry (New-IdfEntry -Agent 6) -Confirmed @())
         $names = @($seat.Row.PSObject.Properties.Name)
-        $names.Count | Should -Be 126
+        $names.Count | Should -Be 127
         $names[121] | Should -BeExactly 'Microsoft First-Party Agent Interactions'
         $names[122] | Should -BeExactly 'Remediation Ineligible Tags'
         $names[123] | Should -BeExactly 'Mailbox Hold Evidence'
         $names[124] | Should -BeExactly 'Telephone Activity Evidence'
         $names[125] | Should -BeExactly 'Copilot Plan Evidence'
+        $names[126] | Should -BeExactly 'Azure Virtual Desktop Evidence'
         $names[120] | Should -BeExactly 'Copilot Other Interactions'
     }
 
@@ -931,7 +932,7 @@ Describe 'Column 122 -- Microsoft First-Party Agent Interactions is written for 
         )
         $path = Export-LicenseOptimizationCsv -Rows $rows -OutputFolder $folder -Timestamp '20261024_100000'
         $header = [System.IO.File]::ReadAllLines($path)[0]
-        $header | Should -Match '"Copilot Other Interactions","Microsoft First-Party Agent Interactions","Remediation Ineligible Tags","Mailbox Hold Evidence","Telephone Activity Evidence","Copilot Plan Evidence"$'
+        $header | Should -Match '"Copilot Other Interactions","Microsoft First-Party Agent Interactions","Remediation Ineligible Tags","Mailbox Hold Evidence","Telephone Activity Evidence","Copilot Plan Evidence","Azure Virtual Desktop Evidence"$'
         $back = @(Import-Csv -LiteralPath $path)
         $back.Count | Should -Be 3
         $back[0].'Microsoft First-Party Agent Interactions' | Should -BeExactly '' -Because 'row zero read nothing'
@@ -951,17 +952,20 @@ Describe 'Column 122 -- Microsoft First-Party Agent Interactions is written for 
         $names = @($seat.Row.PSObject.Properties.Name)
         $after = [array]::IndexOf($names, 'Unassessed Licence Claimed (EUR)') + 1
         # The customer workbook keeps two columns after 108: 'Mailbox Hold Evidence' (124) explains 'Litigation Hold', and the owner approved
-        # 'Telephone Activity Evidence' (125) for the customer on 2026-12-15. 'Copilot Plan Evidence' (126, last) feeds the right-sizing view.
-        $names[-3] | Should -BeExactly 'Mailbox Hold Evidence'
-        $names[-2] | Should -BeExactly 'Telephone Activity Evidence'
-        $names[-1] | Should -BeExactly 'Copilot Plan Evidence'
-        $hidden[-1] | Should -BeExactly 'Copilot Plan Evidence'
+        # 'Telephone Activity Evidence' (125) for the customer on 2026-12-15. 'Copilot Plan Evidence' (126) and
+        # 'Azure Virtual Desktop Evidence' (127, last) feed the right-sizing view.
+        $names[-4] | Should -BeExactly 'Mailbox Hold Evidence'
+        $names[-3] | Should -BeExactly 'Telephone Activity Evidence'
+        $names[-2] | Should -BeExactly 'Copilot Plan Evidence'
+        $names[-1] | Should -BeExactly 'Azure Virtual Desktop Evidence'
+        $hidden[-2] | Should -BeExactly 'Copilot Plan Evidence'
+        $hidden[-1] | Should -BeExactly 'Azure Virtual Desktop Evidence'
         $hidden | Should -Not -Contain 'Telephone Activity Evidence'
-        $auditColumns = @($names[$after..($names.Count - 4)])
+        $auditColumns = @($names[$after..($names.Count - 5)])
         $auditColumns.Count | Should -Be 15 -Because 'non-vacuity: the thirteen of audit-log PR 1, the first-party agent column and the routing marker of audit finding 01'
         $auditColumns | Should -Contain 'Microsoft First-Party Agent Interactions'
         $auditColumns[-1] | Should -BeExactly 'Remediation Ineligible Tags'
-        $hidden.Count | Should -Be 17
+        $hidden.Count | Should -Be 18
         $hidden[0] | Should -BeExactly 'Savings Breakdown'
         @($hidden[1..15]) | Should -Be $auditColumns -Because 'a column the row builder appends after column 108 is hidden from the customer by decision: add it to the list, or change this pin on purpose'
     }

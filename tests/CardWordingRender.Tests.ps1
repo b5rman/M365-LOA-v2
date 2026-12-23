@@ -358,7 +358,7 @@ BeforeAll {
     function script:New-CwTenant {
         param([switch]$ExoUnverified, [switch]$MdoUnchecked, [hashtable]$Off = @{})
         $t = @{
-            SkuData = $script:cwSku
+            AvdEvidence = @{ Loaded = $true; AppPresent = $false }; SkuData = $script:cwSku
             AvailableData = @('SignInData', 'ActivityData', 'ActivationsData', 'CopilotData', 'M365AppUsageData', 'EmailAppUsageData', 'TeamsDeviceData')
             ReportPeriod = 'D90'; InactiveSignInDays = 30; MdoCoverageChecked = (-not $MdoUnchecked); BusinessFamilyProvisioned = 0
             UserDisabledPlansMap = @{ $script:cwUpn = @() }; UserLicenseOffTokensMap = @{}; Lookups = @{ Activations = @{} }

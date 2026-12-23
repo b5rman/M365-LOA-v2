@@ -109,7 +109,7 @@ BeforeAll {
 
 Describe 'Build-UserRow' {
     Context 'Column contract' {
-        It 'Returns PSCustomObject with 126 properties' {
+        It 'Returns PSCustomObject with 127 properties' {
             # 103 -> 104 in spec D item D3: column 104 'Power BI Entitlement'.
             # 104 -> 105 on 2026-09-07: column 105 'Guest Invitation'.
             # 105 -> 106: column 106 'Archive Size (MB)'.
@@ -120,7 +120,7 @@ Describe 'Build-UserRow' {
             $ctx = New-MinimalUserContext
             $row = Build-UserRow -Context $ctx -Recommendations @() -PrimaryCategory '' -SkuInventoryData (New-MinimalSkuInventoryData)
             $propCount = ($row.PSObject.Properties | Measure-Object).Count
-            $propCount | Should -Be 126 -Because '125 -> 126 (audit finding 31, 2026-12-16): column 126 ''Copilot Plan Evidence'''
+            $propCount | Should -Be 127 -Because '126 -> 127 (2026-12-20): column 127 ''Azure Virtual Desktop Evidence'''
         }
 
         It 'Emits Unassessed Licence Cost (EUR) as column 107: the context''s UnassessedAnnualCost, unconditionally, 0 for an account that holds no Dynamics 365 app licence' {
@@ -284,7 +284,7 @@ Describe 'Build-UserRow' {
             [array]::IndexOf($names, 'Unassessed Licence Claimed (EUR)') | Should -Be ($base + 9)
             # And these nine are followed by exactly the fourteen audit-log columns (the thirteen of 2026-10-19, audit-log collector PR 1, and column 122 of the
             # Copilot identity fix, 2026-10-24) and nothing else, so this stays an append rather than an insert.
-            $names.Count | Should -Be ($base + 10 + 14 + 4) -Because 'and only the routing marker of audit finding 01 and the hold, telephone and Copilot evidence columns close the row'
+            $names.Count | Should -Be ($base + 10 + 14 + 5) -Because 'and only the routing marker of audit finding 01 and the hold, telephone, Copilot and Azure Virtual Desktop evidence columns close the row'
         }
 
         It 'emits Archive Size after Guest Invitation for a trimmed context that lacks the property' {
@@ -926,10 +926,11 @@ Describe 'Build-UserRow -- the fourteen audit-log evidence columns, 109-122 (aud
         [array]::IndexOf($names, $cols[0]) | Should -Be ([array]::IndexOf($names, 'Unassessed Licence Claimed (EUR)') + 1)
         for ($i = 1; $i -lt $cols.Count; $i++) { [array]::IndexOf($names, $cols[$i]) | Should -Be ([array]::IndexOf($names, $cols[$i-1]) + 1) }
         [array]::IndexOf($names, 'Microsoft First-Party Agent Interactions') | Should -Be 121 -Because 'column 122 is the 122nd property'
-        $names[$names.Count - 4] | Should -BeExactly 'Remediation Ineligible Tags' -Because 'column 123 (audit finding 01) follows column 122'
-        $names[$names.Count - 3] | Should -BeExactly 'Mailbox Hold Evidence' -Because 'column 124 (hold wording)'
-        $names[$names.Count - 2] | Should -BeExactly 'Telephone Activity Evidence' -Because 'column 125 (audit finding 32)'
-        $names[$names.Count - 1] | Should -BeExactly 'Copilot Plan Evidence' -Because 'column 126 (audit finding 31) closes the row'
+        $names[$names.Count - 5] | Should -BeExactly 'Remediation Ineligible Tags' -Because 'column 123 (audit finding 01) follows column 122'
+        $names[$names.Count - 4] | Should -BeExactly 'Mailbox Hold Evidence' -Because 'column 124 (hold wording)'
+        $names[$names.Count - 3] | Should -BeExactly 'Telephone Activity Evidence' -Because 'column 125 (audit finding 32)'
+        $names[$names.Count - 2] | Should -BeExactly 'Copilot Plan Evidence' -Because 'column 126 (audit finding 31)'
+        $names[$names.Count - 1] | Should -BeExactly 'Azure Virtual Desktop Evidence' -Because 'column 127 closes the row'
         foreach ($c in $cols) { $row.$c | Should -Be '' }
     }
     It 'Round-trips Power Platform values for any holder, and Copilot values only for a Copilot licence holder' {
@@ -1081,7 +1082,7 @@ Describe 'Build-UserRow -- the fourteen audit-log evidence columns, 109-122 (aud
         $path = Export-LicenseOptimizationCsv -Rows @($zeroRow, $holderRow) -OutputFolder $folder -Timestamp '20261019_100000'
         $header = [System.IO.File]::ReadAllLines($path)[0]
         $quoted = ($script:alColumns.Keys | ForEach-Object { '"' + [regex]::Escape($_) + '"' }) -join ','
-        $header | Should -Match ('"Unassessed Licence Claimed \(EUR\)",' + $quoted + ',"Remediation Ineligible Tags","Mailbox Hold Evidence","Telephone Activity Evidence","Copilot Plan Evidence"$') -Because 'the fourteen headers follow column 108 in order, and only the routing marker and the three evidence columns follow them'
+        $header | Should -Match ('"Unassessed Licence Claimed \(EUR\)",' + $quoted + ',"Remediation Ineligible Tags","Mailbox Hold Evidence","Telephone Activity Evidence","Copilot Plan Evidence","Azure Virtual Desktop Evidence"$') -Because 'the fourteen headers follow column 108 in order, and only the routing marker and the three evidence columns follow them'
         $back = @(Import-Csv -LiteralPath $path)
         $back.Count | Should -Be 2
         foreach ($column in $script:alColumns.Keys) { $back[0].$column | Should -BeExactly '' -Because "row zero read nothing in $column" }
@@ -1138,7 +1139,7 @@ Describe 'Export-LicenseOptimizationCsv' {
         @($bytes[0], $bytes[1], $bytes[2]) | Should -Be @(0xEF, 0xBB, 0xBF)
     }
 
-    It 'Header row has 126 columns' {
+    It 'Header row has 127 columns' {
         # 103 -> 104 in spec D item D3: column 104 'Power BI Entitlement'.
         # 104 -> 105 on 2026-09-07: column 105 'Guest Invitation'.
         # 105 -> 106: column 106 'Archive Size (MB)'.
@@ -1151,8 +1152,8 @@ Describe 'Export-LicenseOptimizationCsv' {
         $firstLine = [System.IO.File]::ReadAllLines($path)[0]
         # Count quoted column headers
         $columnCount = ($firstLine -split '","').Count
-        $columnCount | Should -Be 126
-        $firstLine | Should -Match '"Microsoft First-Party Agent Interactions","Remediation Ineligible Tags","Mailbox Hold Evidence","Telephone Activity Evidence","Copilot Plan Evidence"$' -Because 'columns 122 to 126 close the header even when row zero holds no Copilot licence and nothing was read from the audit log'
+        $columnCount | Should -Be 127
+        $firstLine | Should -Match '"Microsoft First-Party Agent Interactions","Remediation Ineligible Tags","Mailbox Hold Evidence","Telephone Activity Evidence","Copilot Plan Evidence","Azure Virtual Desktop Evidence"$' -Because 'columns 122 to 127 close the header even when row zero holds no Copilot licence and nothing was read from the audit log'
         $firstLine | Should -Match '"Copilot Other Interactions","Microsoft First-Party Agent Interactions",' -Because 'column 122 follows column 121 directly: nothing is wedged between them'
         $firstLine | Should -Match '"Unassessed Licence Cost \(EUR\)","Unassessed Licence Claimed \(EUR\)","Power Apps Launches"' -Because 'columns 107 and 108 stay where they were, and column 109 follows 108 directly, even when row zero claims no Dynamics licence'
         $firstLine | Should -Match '"Archive Size \(MB\)","Unassessed Licence Cost \(EUR\)"' -Because 'column 106 stays where it was'
@@ -1902,7 +1903,7 @@ Describe 'Build-UserRow -- the Intune app-protection leg reaches the row as book
             $ctx = New-MinimalUserContext -AssignedSkus $sku -AnnualCost $annual -MonthlyCost ([decimal](Get-SkuMonthlyPrice $sku)) -LicenseFriendly (Resolve-SkuFriendlyName $sku)
             $ctx.IsAccountEnabled = $true; $ctx.UsesDesktop = $false; $ctx.MailboxSizeMB = 5000; $ctx.ManagedDeviceCount = 0; $ctx.MatchedScopedCaPolicy = $false
             $tenant = @{
-                SkuData = (& (Get-Module Helpers) { $script:SkuData })
+                AvdEvidence = @{ Loaded = $true; AppPresent = $false }; SkuData = (& (Get-Module Helpers) { $script:SkuData })
                 AvailableData = @('SignInData', 'ActivityData', 'ActivationsData', 'CopilotData', 'M365AppUsageData', 'EmailAppUsageData', 'TeamsDeviceData')
                 ReportPeriod = 'D90'; InactiveSignInDays = 30; MdoCoverageChecked = $true; BusinessFamilyProvisioned = 0
                 UserDisabledPlansMap = @{}; Lookups = @{ Activations = @{} }; ManagedDevicesLoaded = $true
@@ -2030,7 +2031,7 @@ Describe 'Build-UserRow -- the Intune app-protection leg of the 256 card reaches
             $ctx.SPTotal = 0; $ctx.ODTotal = 0; $ctx.EmailTotal = 20; $ctx.HasAnyActivity = $true
             $ctx.HasArchiveMailbox = $false; $ctx.IsLitigationHold = $false; $ctx.ArchiveStatus = 'None'; $ctx.MailboxSizeMB = 1000
             $tenant = @{
-                SkuData = (& (Get-Module Helpers) { $script:SkuData })
+                AvdEvidence = @{ Loaded = $true; AppPresent = $false }; SkuData = (& (Get-Module Helpers) { $script:SkuData })
                 AvailableData = @('SignInData', 'ActivityData', 'ActivationsData', 'CopilotData', 'M365AppUsageData', 'EmailAppUsageData', 'TeamsDeviceData')
                 ReportPeriod = 'D90'; InactiveSignInDays = 30; MdoCoverageChecked = $true; BusinessFamilyProvisioned = 0
                 UserDisabledPlansMap = @{}; Lookups = @{ Activations = @{} }
@@ -2193,7 +2194,7 @@ Describe 'Build-UserRow -- the row of a card a licence''s per-window grace holds
         function script:New-GdTenant {
             param([string]$Upn, [switch]$Pbi, [string[]]$DropToken = @(), [switch]$Truncated)
             $t = @{
-                SkuData = $script:gdSku; TenantFamily = 'Enterprise'; ReportPeriod = 'D90'; InactiveSignInDays = 30
+                AvdEvidence = @{ Loaded = $true; AppPresent = $false }; SkuData = $script:gdSku; TenantFamily = 'Enterprise'; ReportPeriod = 'D90'; InactiveSignInDays = 30
                 AvailableData = [string[]]@('SignInData', 'ActivityData', 'ActivationsData', 'M365AppUsageData')
                 Lookups = @{ Activations = @{} }; UserLicenseOffTokensMap = @{}; UserDisabledPlansMap = @{ $Upn = @() }
                 ExoConnected = $true; MdoCoverageChecked = $true; BusinessFamilyProvisioned = 0

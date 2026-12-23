@@ -87,7 +87,7 @@ BeforeAll {
         if ($CaScoped) { $ctx.CaPolicies = 'Require MFA'; $ctx.MatchedScopedCaPolicy = $true }
         if ($Devices -gt 0) { $ctx.ManagedDeviceCount = $Devices }
         $tenant = @{
-            SkuData = $SkuData
+            AvdEvidence = @{ Loaded = $true; AppPresent = $false }; SkuData = $SkuData
             AvailableData = @('SignInData', 'ActivityData', 'ActivationsData', 'CopilotData', 'M365AppUsageData', 'EmailAppUsageData', 'TeamsDeviceData')
             ReportPeriod = 'D90'; InactiveSignInDays = 30; MdoCoverageChecked = $true; BusinessFamilyProvisioned = 0; TenantFamily = 'Enterprise'
             UserDisabledPlansMap = @{}; UserLicenseOffTokensMap = @{ $Upn = $offMap }; CaDataLoaded = $true; ExoConnected = $true; ExoDataPopulated = $true
@@ -237,7 +237,7 @@ Describe 'Finding 27 -- the catalogue and the plan figure' {
 Describe 'Finding 27 -- Get-LoaOneDriveFitAfterSwap' {
     BeforeAll {
         function script:Get-FitUnit {
-            param($Bytes, $Row = @{ 'Storage Used (Byte)' = 'x'; 'File Count' = '1' }, [string[]]$Pool = @('ENTERPRISEPACK'), [string]$Target = 'STANDARDPACK', [hashtable]$Tenant = @{ SkuData = $script:fitSkuData })
+            param($Bytes, $Row = @{ 'Storage Used (Byte)' = 'x'; 'File Count' = '1' }, [string[]]$Pool = @('ENTERPRISEPACK'), [string]$Target = 'STANDARDPACK', [hashtable]$Tenant = @{ AvdEvidence = @{ Loaded = $true; AppPresent = $false }; SkuData = $script:fitSkuData })
             $ctx = [UserContext]::new(); $ctx.UPN = $script:fitUpn; $ctx.ODUsage = $Row; $ctx.ODUsedBytes = $Bytes
             Get-LoaOneDriveFitAfterSwap -Ctx $ctx -Tenant $Tenant -SurvivorPool $Pool -RemovedSku 'ENTERPRISEPACK' -TargetSku $Target
         }
@@ -319,14 +319,14 @@ Describe 'Finding 27 -- Get-LoaOneDriveFitAfterSwap' {
     }
 
     It 'the target is a new assignment: the user''s flat switched-off SharePoint plans do not take its allowance away' {
-        $tenant = @{ SkuData = $script:fitSkuData; UserDisabledPlansMap = @{ $script:fitUpn = @('SHAREPOINTSTANDARD', 'SHAREPOINTENTERPRISE') } }
+        $tenant = @{ AvdEvidence = @{ Loaded = $true; AppPresent = $false }; SkuData = $script:fitSkuData; UserDisabledPlansMap = @{ $script:fitUpn = @('SHAREPOINTSTANDARD', 'SHAREPOINTENTERPRISE') } }
         (Get-FitUnit -Bytes ([long]1000) -Tenant $tenant).Outcome | Should -BeExactly 'Fits'
     }
 
     It 'a kept licence whose SharePoint plan is switched off supplies nothing (synthetic catalogue)' {
         $small = New-FitCatalogue -OneDriveLabels @{ STANDARDPACK = '2GB' }
         $off = @{ SPE_E3 = [System.Collections.Generic.HashSet[string]]::new([string[]]@('SHAREPOINTENTERPRISE', 'SHAREPOINTSTANDARD')) }
-        $tenant = @{ SkuData = $small; UserLicenseOffTokensMap = @{ $script:fitUpn = $off } }
+        $tenant = @{ AvdEvidence = @{ Loaded = $true; AppPresent = $false }; SkuData = $small; UserLicenseOffTokensMap = @{ $script:fitUpn = $off } }
         (Get-FitUnit -Bytes ([long]53687091200) -Pool @('ENTERPRISEPACK', 'SPE_E3') -Tenant $tenant).Outcome | Should -BeExactly 'Blocked'
     }
 }

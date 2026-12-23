@@ -90,7 +90,7 @@ Describe 'C5 confidence follows each finding' {
         $r.Csv.'CA Policy Scope' | Should -BeNullOrEmpty
         $r.Csv.'Missing Data Sources' | Should -Match 'EntraCAGeneral'
         $r.Csv.'Missing Data Sources' | Should -Match 'EntraCAScopedGeneral'
-        $r.Csv.PSObject.Properties.Name.Count | Should -Be 128
+        $r.Csv.PSObject.Properties.Name.Count | Should -Be 129
         $r.Plan.Phases.Packages.Users.AssessmentDetails | Should -Contain $r.Csv.'Assessment Details'
     }
     It 'keeps the reviewed 110 charge and exclusion when it is <_>' -ForEach 'primary','supporting' {
