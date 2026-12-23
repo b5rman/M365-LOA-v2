@@ -6,6 +6,186 @@ Newest first. Every entry records what changed for the assessments a customer se
 Pester test count the change was gated on. The current release is summarised in
 [README.md](README.md#version); everything else lives here.
 
+### Unreleased -- A Power BI Pro account that uses Premium Per User content can now get a new assessment
+
+- No new permission, no new data, and no new CSV column.
+
+- Before: an account with Power BI Pro and no Premium Per User license that used Premium Per User content got no assessment of that gap.
+
+- Now: a new assessment, category "Power BI PPU Access Review", appears where the account has an active Power BI Pro license (standalone or in a suite) and no Premium Per User license.
+
+- The Power BI activity log must also hold a confirmed event in a workspace that is a Premium Per User workspace today, or a confirmed report view whose data model sits in one.
+
+- The assessment asks whether continued access is needed and what covers it. It states the yearly price of the Premium Per User add-on as compliance cost: EUR 102.00 per account at the catalog price. It never books a saving.
+
+- Confidence: Medium on a complete log with no license change in the period; otherwise Review with the same amount.
+
+- No cost (EUR 0, Review, no remediation package) where the add-on has no price, or where another booked assessment may take away the Power BI Pro license. Where an earlier assessment already books the removal of all licenses, the card does not appear.
+
+- The card says that a trial, or a change in licensing or workspace configuration, may explain the activity. It does not claim a past breach.
+
+- The card on Power BI viewers that cannot move to Fabric (Free) no longer repeats the Premium Per User reason for the content the new card covers. Where that was its only reason, it no longer appears. Its other reasons stay, without an offer of Fabric (Free), and it then enters no remediation package.
+
+- Where the account has another finding, the row keeps the category of that finding. Look for `PBI_PPU_ACCESS_REVIEW` in `All Tags`.
+
+- The executive summary counts the accounts with a stated cost in the licensing compliance total and lists the accounts without one on their own row. The row for Power BI viewers that could move to Fabric (Free) after a capacity change no longer counts either group.
+
+- The card on Power BI use without a Power BI license: High becomes Medium where its cost rests on Premium Per User use. No amount changes.
+
+- Limits: the license data does not show whether a trial is running. There is no card for guests, shared mailboxes, rooms, disabled accounts, accounts that hold the Power BI self-service trial license, or accounts with a license the audit does not know.
+
+- The cost is also withheld where a booked change replaces the license that carries Power BI Pro by one that includes it too, for example Microsoft 365 E5 to E5 without Audio Conferencing, so the stated compliance cost can be too low.
+
+- Measured: CI suite 23,923 passed, 0 failed, 3 skipped of 23,926 across 152 test files. Seat sweep PASS, 666,204 synthetic seats, 684 differ: no saving moved; compliance cost EUR 3,468.00 higher (34 seats at EUR 102.00).
+
+### Unreleased -- A malformed audit-log page or next-page link no longer counts as a complete read, and a search-delay warning is removed once it no longer applies
+
+- No new permission and no new CSV column. No scenario rule, price or savings formula changes.
+
+- Before: a malformed page of audit-log results, or a malformed link to the next page, could count as a complete read.
+
+- Now: the activity family concerned is marked incomplete. The records that were read are kept, and valid links are still followed.
+
+- Before: when Microsoft delayed the start of the searches, the warning stayed in the run's warning list even when all searches completed later.
+
+- Now: the warning is removed when all searches have completed, or when a later warning explains what is still missing. The log file keeps the history.
+
+- Consequence: an incomplete read cannot show that a service was unused, so such a card may describe missing activity differently.
+
+- The executive summary text of a Standard run states a full recovery or a partial read, for example: "All N audit-log searches completed across three activity families after an initial submission delay." or "N of M audit-log searches were read completely. Any recorded activity is kept, but missing activity cannot establish that a service was unused."
+
+- These sentences are not in the Word report. A Secure run does not write this summary text.
+
+- The warnings block of that summary no longer ends with the advice to check the Graph permissions, because a warning can have another cause.
+
+- Measured: CI suite 23,803 passed, 0 failed, 3 skipped of 23,806 across 152 test files. Seat sweep PASS, 666,204 synthetic seats, none differ. The sweep does not reach the paging and the warnings; tests cover them.
+
+### Unreleased -- More cards ask whether Azure Virtual Desktop access rights stay before they book a move to a plan without them
+
+- No new permission. Two new read-only reads for the whole tenant: whether the directory holds the Azure Virtual Desktop app, and, only if so, the successful sign-ins to it.
+
+- One new CSV column, 127, `Azure Virtual Desktop Evidence`. Its values are `Not set up`, `No sign-ins recorded`, `Sign-ins recorded` or blank (not established). The value is the same on every row, and the column is not in the customer workbook.
+
+- In Reviewed mode, `Assessment Summary` and `Assessment Details` move to columns 128 and 129. In Legacy mode there are now 127 columns.
+
+- Before: only the Microsoft 365 F3 to F1 card asked whether the Azure Virtual Desktop access rights stay. Other cards that move an account to a plan without those rights booked the saving without mentioning it.
+
+- Now the question is also asked for: Microsoft 365 E3 to Office 365 E1; the Exchange-only move; Business Premium to Business Standard; the frontline moves and the archive rescue whose target lacks the rights; an account without activity moved to Office 365 E1; the replacement of every license by one Exchange Online plan. It is asked only where a license that goes includes the rights, for example Microsoft 365 E3, E5 or Business Premium. The same moves from Office 365 E3 are unchanged.
+
+- Case 1: the app is not in the directory. The move is booked as before, and the text is unchanged.
+
+- Case 2: the app is in the directory, the log is read to its end, and there is no successful sign-in by an account without a Cloud PC. The move is booked, and the card states the days read.
+
+- Case 3: a successful sign-in by an account without a Cloud PC is recorded, or a read failed or was cut off. The card is at Review, books EUR 0, shows the amount for comparison only, and enters no remediation package.
+
+- In case 3 the card still books where another license on the account is shown to keep the rights, and names that license. The replacement of every license has no such exception.
+
+- Example: Microsoft 365 E3, web use only, Azure Virtual Desktop in use: EUR 371.64 per year before, EUR 0 now.
+
+- The right-sizing view follows the column, except for Microsoft 365 F3 to F1. With `Sign-ins recorded`, a blank value or an older export without the column, it keeps the current plan unless another license is shown to keep the rights.
+
+- Windows Education A3 and A5 now count as licenses that keep the rights, also for the F3 to F1 card. An account that holds one of them beside Microsoft 365 F3 can book that move again (EUR 76.32 per year). This removes the known limit stated in v0.9.242.
+
+- Limits: use is read per tenant, not per account. The sign-in log covers at most 30 days and needs Entra ID P1 or P2. Sign-ins of Cloud PC holders are set aside. The F3 to F1 card does not read the tenant.
+
+- The card that moves a shared or non-human account to an Exchange Online plan and the guest review are not on this check. The replacement of every license on a legacy-protocol mailbox is. It is not confirmed that the app is absent in every tenant where the service was never set up.
+
+- Measured: CI suite 23,725 passed, 0 failed, 3 skipped of 23,728 across 152 test files. Seat sweep PASS, 666,204 synthetic seats, 2,622 differ: 2,268 rows lower by EUR 762,687.36 in total, none higher, all on the synthetic accounts added for this check.
+
+### Unreleased -- New read-only permission `Member.Read.Hidden`: Conditional Access scope that cannot be confirmed is no longer read as in or out of a policy
+
+- **New permission: the read-only Microsoft Graph application permission `Member.Read.Hidden`. An existing app registration needs it added and admin consent renewed. Without it the audit still runs and warns that hidden group membership may be incomplete. README.md, section "Graph API Permissions", describes the two ways to do it. Start a new session after consent.**
+
+- No price changes. No new CSV column.
+
+- Before: a group list that was read only in part could look like an empty group or like a confirmed policy match.
+
+- Now: a list that ends short of the count Microsoft reports is read once more. If it is still short, or a hidden group could not be verified, the accounts concerned are marked as not confirmed instead of as in or out of the policy.
+
+- Now: Conditional Access groups with more than 10,000 members are read name by name. Before, such a group counted as the whole tenant. Where that list cannot be completed, the amounts still treat the group as the whole tenant.
+
+- Cards whose change would take away the Entra ID P1 or P2 that an unconfirmed policy may need go to Review and say why, for example: "The audit could not confirm whether a group includes this account in Conditional Access."
+
+- For an unconfirmed Conditional Access scope the amount usually stays. A compliance cost on an unread exclusion stays, at Review, as provisional. An Entra ID P2 to P1 downgrade moves to Review and normally keeps its amount where the audit could not confirm whether a group brings the account into a risk-based policy.
+
+- One of those amounts can go down: the move of a shared or non-human account to an Exchange Online plan (card 025) now sets aside the price of Entra ID P1 (EUR 76.92) where an inclusion is open. Where that would use up the whole saving, the card keeps the original amount at Review.
+
+- The same check covers the groups behind Defender for Office 365, DLP and Intune app protection policies, admin roles and Entra governance. Where such a group is hidden and the permission is missing, savings that depend on it can be lower or withheld (EUR 0, Review).
+
+- More complete lists can move savings and compliance costs in either direction.
+
+- The columns `CA Policy Scope` and `Risk-based CA Policies` list only confirmed policies. An amount can still include a provisional license cost.
+
+- `Missing Data Sources` shows new markers: `EntraCAGeneral`, `EntraCAScopedGeneral`, `EntraCARisk`, `EntraCAScopedRisk`. The executive summary text shows a block "Conditional Access collection gaps".
+
+- A licensing group whose member count is not known shows `Unknown` in the workbook.
+
+- The app registration setup script, run again on an existing registration, keeps the existing certificates and permissions, or stops without uploading when it cannot read the existing certificates.
+
+- The account summary says "A supporting finding needs review." (or "Some supporting findings need review.") where the main finding is firm and another one is at Review.
+
+- Measured: CI suite 23,531 passed, 0 failed, 3 skipped of 23,534 across 151 test files. Seat sweep PASS, 657,052 synthetic seats, 185 differ: 2 rows lower by EUR 153.84 in total, none higher, compliance cost unchanged. The sweep does not reach the reading of groups; tests cover it.
+
+### Unreleased -- The Business Standard bundle card books no saving for an account with a confirmed or possible high-privilege admin role
+
+- No new permission, no new data, and no new CSV column.
+
+- Before: the bundle card that replaces Exchange Online Kiosk or Plan 1 plus Microsoft 365 Apps for enterprise by Business Standard booked its saving also for an account with a high-privilege admin role, or one where such a role could not be ruled out. Other cards had already stood down there.
+
+- Now: for such an account the card stays visible at Review, EUR 0, and says why.
+
+- Example: for the Exchange Online pairs, EUR 83.16 (Plan 1) or EUR 61.92 (Kiosk) per year before, EUR 0 now.
+
+- Microsoft 365 Apps for business is unchanged.
+
+- In the remediation plan such an account, where it books no other saving, stays in the consolidation package as "under review with no savings included", apart from the accounts that contribute savings.
+
+- For an account with a confirmed or possible high-privilege role, the policy licensing cards and the never-activated card no longer suggest taking the account out of the policy. The policy licensing cards ask to keep the existing sign-in or mail protection while the gap is resolved. The never-activated card names the license the policies require.
+
+- Where a booked license removal already covers such an account, the card says that the saving includes the removal and that no compliance cost is included.
+
+- Measured: CI suite 23,019 passed, 0 failed, 3 skipped of 23,022 across 142 test files. Seat sweep PASS, 656,656 synthetic seats, 2,892 differ in the wording of the never-activated card only; no amount changed. The sweep has no account with Apps for enterprise beside one of these Exchange plans; tests and a separate comparison cover it.
+
+### Unreleased -- An Office 365 E3 license no longer carries both an E5 consolidation saving and an E1 move
+
+- No new permission, no new data, and no new CSV column.
+
+- Before: an account with Office 365 E3 and add-ons that an E5 covers could book two savings on the same Office 365 E3 license: the consolidation into one E5, and the move from E3 to Office 365 E1.
+
+- Now: the E3 to E1 move of the license arbitrage card is not shown where a consolidation with a saving above zero names the same Office 365 E3 license.
+
+- A consolidation at EUR 0, or of another license, changes nothing.
+
+- The consolidation is kept also where the E1 move would save more.
+
+- Example: Office 365 E3, Teams Phone and Power BI Pro: EUR 285.24 per year before (226.56 and 58.68), EUR 58.68 now. Office 365 E3 alone stays at EUR 226.56.
+
+- The never-activated card (always EUR 0) names no smaller plan beside such a consolidation and enters no remediation package.
+
+- Measured: CI suite 22,909 passed, 0 failed, 3 skipped of 22,912 across 142 test files. Seat sweep PASS, 656,656 synthetic seats, 76 differ: 28 rows lower by EUR 6,343.68 in total, none higher.
+
+### Unreleased -- A move from Office 365 E1 or Business Basic to a Frontline plan is not booked over an archive
+
+- No new permission is needed, no new data is collected, and no CSV column is added or removed. The checks used synthetic data.
+
+- Before: the card saw an archive only through the Microsoft 365 usage report's archive flag, the Exchange archive status or a hold. With those clear, it booked the move from Office 365 E1 or Business Basic to a Frontline plan (F3 or F1) over an archive that Exchange had measured (also at 0 MB) or an auto-expanding archive. Over a cross-premises archive it booked nothing, but still named the plan. Frontline plans include no archive. For example, Office 365 E1 booked EUR 60.24 per year (retail, excluding VAT), and Business Basic booked EUR 32.28.
+
+- Now, where any of these, or a cross-premises archive, is found and the account has no hold: the card is Review, books EUR 0, names no target plan and enters no remediation package. The card names what was found, for example "an archive mailbox, measured at 0 MB". Where only the newly read evidence shows the archive and the seat would not suit the move anyway (mailbox or OneDrive over 2 GB, or no price gain), there is no card.
+
+- Now, where Exchange data was read but the sources do not all agree that there is no archive: nothing is booked, and the card says: "Archive status could not be verified this run -- confirm no active archive applies before considering a downgrade." A card already held because the mailbox is used over IMAP gives that reason only.
+
+- Where every source agrees that there is no archive: the amount and confidence are as before. An account without an Exchange Online mailbox is as before, unless it has a cloud archive.
+
+- The archive review that existed before already booked EUR 0; it now also stays out of the remediation packages. Without the Microsoft 365 Apps usage report, the card no longer says that the user uses web and mobile apps only.
+
+- The right-sizing view no longer offers a Frontline plan to such an Office 365 E1 or Business Basic account, nor where the card is held because the mailbox is used over IMAP.
+
+- Other cards can now book their own amount on such an account, for example Office 365 E1 to Business Basic, EUR 27.96.
+
+- Unchanged: the hold card, and Microsoft 365 E3/E5 to Frontline.
+
+- Measured: CI suite 22,875 passed, 0 failed, 3 skipped of 22,878 across 141 test files. Seat sweep: PASS, 656,656 synthetic seats, 220 differ; 120 rows lower (EUR 4,985.52), 12 rows higher (EUR 358.56).
+
 ### v0.9.242 -- Calendar use, admin roles held through a group, telephone service, recent Copilot use and IMAP now hold back or change savings that were booked before; Teams trials, Azure Virtual Desktop rights and service-named accounts with activity are checked first; Power BI Premium Per User is priced for the license it needs; reviewed assessment wording is the default
 
 - Amounts are EUR per year, retail excluding VAT, on synthetic data. No new permission is needed, and an existing app registration needs no change. New audits default to the reviewed assessment text mode, which adds the `Assessment Summary` and `Assessment Details` columns to the reviewed CSV files.
