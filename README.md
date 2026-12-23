@@ -235,7 +235,7 @@ asks for it, and send that password by a different channel than the package.
 |-----------|---------|-------------|
 | `-ReportPeriod` | D90 | Usage window: D7, D30, D90, D180 |
 | `-WordStyle` | Classic | Both Word reports use the July text cover, Axiforma, purple headings and shaded tables. Select `Current` for artwork and a table of contents. Secure runs omit Word documents. |
-| `-AssessmentTextMode` | Reviewed | Select `Legacy` to retain the original presentation and 126-column CSV. |
+| `-AssessmentTextMode` | Reviewed | Select `Legacy` to retain the original presentation and 127-column CSV. |
 | `-OutputFolder` | `<script folder>\output` | Folder for output files (created if missing) |
 | `-OutputProfile` | Standard | `Standard` or `Secure`. `Secure` writes a separate run folder with three customer deliverables, prints a concise console and needs the ImportExcel module; see [Standard and Secure output profiles](#standard-and-secure-output-profiles) |
 | `-InactiveSignInDays` | 30 | Days without sign-in before an account counts as dormant (1-365) |
@@ -259,18 +259,18 @@ asks for it, and send that password by a different channel than the package.
 
 New audits use `Reviewed` by default. Use a new output folder to keep prior deliverables intact. The setting controls both Standard and Secure reports. The audit evaluates the same rules and uses the same prices, account totals, target licences and remediation assignments in both modes.
 
-The original CSV fields stay in their existing order, including `Assessment` and `All Tags`. Reviewed mode appends two fields after column 126, `Copilot Plan Evidence`.
+The original CSV fields stay in their existing order, including `Assessment` and `All Tags`. Reviewed mode appends two fields after column 127, `Azure Virtual Desktop Evidence`.
 
 | Column | Contents |
 | --- | --- |
-| 127 · `Assessment Summary` | A short account overview. Conditions, alternatives and excluded amounts qualify the estimate. |
-| 128 · `Assessment Details` | One supporting segment per tagged finding, in its original order, including repeated findings. |
+| 128 · `Assessment Summary` | A short account overview. Conditions, alternatives and excluded amounts qualify the estimate. |
+| 129 · `Assessment Details` | One supporting segment per tagged finding, in its original order, including repeated findings. |
 
 Use the existing numeric columns for totals. Keep the original `Assessment` field for integrations. The dashboard can expand the evidence, and Excel places the two text fields next to each other. A filtered view may show only the applicable details. If an account has an unsupported finding, the summary stays blank and the evidence remains available. Older exports still render without these columns. Both new fields can contain account information and need the same protection as the original assessment. Demo mode is a display aid. Use synthetic data for shareable examples.
 
 The remediation dashboard and Word proposal show checks before actions. When rebuilding these reports separately, pass `-AssessmentTextMode Reviewed` to both `postprocess/M365-RemediationPlan.ps1` and `postprocess/M365-RemediationDoc.ps1`. The two scripts default to Legacy. Progress is keyed to the original run and action. Both Word scripts accept `-WordStyle Classic` (default) or `-WordStyle Current` independently of the assessment wording. Supplying a custom `-LogoPath` selects Current when no style is specified. Both styles run the Word finalisation step. Both documents display headline amounts in whole euros (for example €4.479). The assessment report also shows the reconciliation total to the cent (€4.479,25).
 
-For consumers that require exactly 126 columns, run the audit with `-AssessmentTextMode Legacy`. To render an existing reviewed export with the older presentation, work on a copy in a separate folder, omit the two appended fields and use Legacy for both remediation scripts. No historical export needs to be updated.
+For consumers that require exactly 127 columns, run the audit with `-AssessmentTextMode Legacy`. To render an existing reviewed export with the older presentation, work on a copy in a separate folder, omit the two appended fields and use Legacy for both remediation scripts. No historical export needs to be updated.
 
 **Audit-log options**
 
@@ -312,7 +312,7 @@ others in a run folder (see
 
 | # | File | Description |
 |---|------|-------------|
-| 1 | **M365_LicenseOptimization_{ts}.csv** | The per-user assessment data: usage, platform flags, intensity, capability levels, cost, assessment text, `Estimated Annual Savings (EUR)`, `Estimated Compliance Cost (EUR)`, archive size and the audit-log evidence (126 columns in Legacy, 128 in Reviewed) |
+| 1 | **M365_LicenseOptimization_{ts}.csv** | The per-user assessment data: usage, platform flags, intensity, capability levels, cost, assessment text, `Estimated Annual Savings (EUR)`, `Estimated Compliance Cost (EUR)`, archive size and the audit-log evidence (127 columns in Legacy, 129 in Reviewed) |
 | 2 | **M365_ServicePlanDetail_{ts}.csv** | SKU and service plan per user, with provisioning status |
 | 3 | **M365_SkuInventory_{ts}.csv** | Tenant licence inventory: friendly names, consumed and available counts, prices, subscription status, expiry dates, the month a licence was withdrawn from sale (`Retired`), and the paid and trial seats where the subscriptions show them (`Seat Split`; only seats shown to be paid enter the unassigned pool) |
 | 4 | **M365_OptimizationSummary_{ts}.txt** | Readable summary: tiered savings, cost analysis, assessment distribution, Copilot reclaim pipeline, data collection warnings, and the manual checklist from the rule pack |

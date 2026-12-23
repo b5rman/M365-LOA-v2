@@ -392,6 +392,8 @@ Describe 'Accuracy fold -- Get-TargetLicenseBlockers + measured gates (R1/B1/A1/
                 'OneDrive: Files'='0'; 'OneDrive: Synced'='0'; 'OneDrive: Shared'='0'
                 'SharePoint: Files'='0'; 'SharePoint: Shared'='0'; 'SharePoint: Pages'='0'
                 'Assigned Licenses'='SPE_E3'; 'Risk-based CA Policies'=''; 'Missing Data Sources'=''
+                # A tenant read without Azure Virtual Desktop: a base that carries its access rights is held at its tier otherwise.
+                'Azure Virtual Desktop Evidence'='Not set up'
             }
             foreach ($k in $Over.Keys) { $base[$k] = $Over[$k] }
             [PSCustomObject]$base
@@ -1753,6 +1755,8 @@ Describe 'Build-TargetLicenseModel (money model + Appendix A -- spec 3.0/3.1/3.3
                 'Teams Intensity'='None'; 'Exchange Intensity'='Low'
                 # Two complete call logs without a call: an E5 is held at its tier otherwise (audit finding 32).
                 'Disabled Plans'=''; 'Telephone Activity Evidence'="No calls recorded $([char]0x2014) complete"
+                # A tenant read without Azure Virtual Desktop: a base that carries its access rights is held at its tier otherwise.
+                'Azure Virtual Desktop Evidence'='Not set up'
             }
             foreach ($k in $Over.Keys) { $base[$k] = $Over[$k] }
             [PSCustomObject]$base
@@ -2372,6 +2376,7 @@ Describe 'Get-TargetLicenseAggregate (X-Y=C+A + buckets + mix -- spec 2c/3.0)' {
                 'Teams: Team Chat'='0'; 'Teams: Private Chat'='0'; 'Teams: Calls'='0'
                 'Teams: Meetings'='0'; 'Teams Intensity'='None'; 'Exchange Intensity'='Low'
                 'Disabled Plans'=''; 'Telephone Activity Evidence'="No calls recorded $([char]0x2014) complete"   # finding 32
+                'Azure Virtual Desktop Evidence'='Not set up'   # as in New-URow
             }
             foreach ($k in $Over.Keys) { $base[$k] = $Over[$k] }
             [PSCustomObject]$base

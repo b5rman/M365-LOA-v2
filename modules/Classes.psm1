@@ -205,6 +205,7 @@ class UserContext {
     [string[]]$HoldEvidenceKinds = @()       # 'LitigationHold', 'eDiscovery', 'Retention'; Affirmative only
     [string]$TelephoneActivityEvidence = ''  # Get-LoaTelephoneActivityEvidence, stamped per user; '' = not stamped, never a zero
     [string]$CopilotPlanEvidence = ''        # Get-LoaCopilotPlanEvidence, stamped per user; '' = not stamped or report not collected
+    [string]$AvdEvidence = ''                # Get-LoaAvdEvidenceLabel, the tenant's answer stamped per user; '' = nothing established
     [string]$ArchiveStatus
     [bool]$AutoExpandingArchive
     [string]$ForwardingTarget

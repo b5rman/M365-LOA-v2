@@ -102,7 +102,7 @@ function Get-TenantSkuInventory {
         ExoCollection='function Get-ExoData { $global:B1Exo }'
         PstnCollection='function Get-PstnData { @{ UserPstnProfile=@{} } }'
         PbiActivityCollection='function Get-PbiData { @{} }'
-        SignInLogCollection='function Get-NiCandidateUpns { ,@() }; function Get-SignInLogData { @{} }'
+        SignInLogCollection='function Get-NiCandidateUpns { ,@() }; function Get-SignInLogData { @{} }; function Get-AvdTenantEvidence { @{Loaded=$true; AppPresent=$false} }'
         ComplianceCollection='function Get-CompliancePosture { @{Loaded=$true; DlpPoliciesLoaded=$true; DlpReadState="Complete"; DlpPolicies=@()} }'
         ScenarioEngine=@'
 function Import-Scenarios { ,@() }

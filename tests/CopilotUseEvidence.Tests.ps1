@@ -173,7 +173,7 @@ BeforeAll {
         }
         if ($Copilot) { $lookups.CopilotUsage[$upn] = $Copilot }
         $tenant = @{
-            SkuData = $script:cueSku; ReportPeriod = 'D90'; InactiveSignInDays = 90; MdoCoverageChecked = $true; BusinessFamilyProvisioned = 10
+            AvdEvidence = @{ Loaded = $true; AppPresent = $false }; SkuData = $script:cueSku; ReportPeriod = 'D90'; InactiveSignInDays = 90; MdoCoverageChecked = $true; BusinessFamilyProvisioned = 10
             UserDisabledPlansMap = $inventory.UserDisabledPlansMap; UserLicenseOffTokensMap = $inventory.UserLicenseOffTokensMap; Lookups = $lookups
             ExoConnected = $true; ExoDataPopulated = $true; CaDataLoaded = $true; TenantFamily = 'Enterprise'; ManagedDevicesLoaded = $true
             ComplianceData = @{ Loaded = $true; DlpPoliciesLoaded = $true; DlpReadState = $(if ($DlpCovered) { 'Partial' } else { 'Complete' })
@@ -198,6 +198,7 @@ BeforeAll {
         Reset-ScenarioErrorTotal
         # As the orchestrator stamps it. A tree without the function has no such column, and its rows read as before.
         if (Get-Command Get-LoaCopilotPlanEvidence -ErrorAction SilentlyContinue) { $Seat.Ctx.CopilotPlanEvidence = Get-LoaCopilotPlanEvidence -Ctx $Seat.Ctx -Tenant $Seat.Tenant }
+        $Seat.Ctx.AvdEvidence = Get-LoaAvdEvidenceLabel -Tenant $Seat.Tenant   # as the orchestrator stamps it: the view reads the cell
         $set = if ($Only) { @($script:cueScenarios | Where-Object { $_.Tag -in $Only }) } else { $script:cueScenarios }
         $recs = @(Invoke-Scenarios -Scenarios $set -Context $Seat.Ctx -TenantContext $Seat.Tenant)
         if ((Get-ScenarioErrorTotal) -gt 0) { throw 'a scenario threw on this seat' }

@@ -65,7 +65,7 @@ function New-B1Seat {
     $available = [System.Collections.Generic.List[string]]::new()
     foreach ($token in @('SignInData', 'ActivityData', 'ActivationsData', 'CopilotData', 'M365AppUsageData', 'EmailAppUsageData', 'TeamsDeviceData', 'PstnData')) { $available.Add($token) }
     $tenant = @{
-        SkuData = $script:catalog; ReportPeriod = 'D90'; InactiveSignInDays = 90; PimDataLoaded=$true; AdminRolesLoaded=$true; MdoCoverageChecked = $true; BusinessFamilyProvisioned = 10
+        AvdEvidence = @{ Loaded = $true; AppPresent = $false }; SkuData = $script:catalog; ReportPeriod = 'D90'; InactiveSignInDays = 90; PimDataLoaded=$true; AdminRolesLoaded=$true; MdoCoverageChecked = $true; BusinessFamilyProvisioned = 10
         UserDisabledPlansMap = $inventory.UserDisabledPlansMap; Lookups = $lookups; ExoConnected = $true; ExoDataPopulated = $true; CaDataLoaded = $true
         TenantFamily = $Family; ManagedDevicesLoaded = $true; ComplianceData = @{ Loaded = $true; DlpPoliciesLoaded = $true; DlpReadState = 'Complete'; DlpPolicies = @() }
         PstnCallProfile = @{ $upn = @{ Domestic = 0; International = 0; Unknown = 0; Total = 0; Conference = 0; DirectRouting = 0 } }
@@ -76,6 +76,8 @@ function New-B1Seat {
     $tenant.AvailableData = [string[]]$available.ToArray()
     $ctx = Build-UserContext -UPN $upn -Lookups $lookups -SkuInventoryData $inventory -EntraData $entra -ExoData $exo -SkuData $script:catalog -Thresholds $thresholds -Now $script:instant
     if ($null -eq $ctx) { throw "Build-UserContext returned no context for $upn" }
+    # The orchestrator stamps the tenant's Azure Virtual Desktop answer. The frozen baseline has no such field.
+    if ($ctx.PSObject.Properties['AvdEvidence']) { $ctx.AvdEvidence = 'Not set up' }
     # The seat is what the tests say it is, or the run stops here.
     if ($ctx.UsesDesktop -or $ctx.UsesWeb -eq [bool]$MailOnly) { throw 'Unexpected application activity' }
     if ([bool]$ctx.IsLitigationHold -ne [bool]$Hold) { throw "the seat's hold is not $([bool]$Hold)" }

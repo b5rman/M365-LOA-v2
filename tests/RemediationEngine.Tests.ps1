@@ -1443,6 +1443,7 @@ Describe 'Build-RemediationPlan TargetLicense wiring (T2b)' {
                 'Estimated Annual Savings (EUR)'='32.40'; 'Estimated Compliance Cost (EUR)'='0'
                 'Uses Desktop Apps'='No'; 'No Desktop Apps'='Yes'; 'Mailbox Size (MB)'='1229'
                 'Teams: Team Chat'='0'; 'Teams Intensity'='None'; 'Exchange Intensity'='Low'
+                'Azure Virtual Desktop Evidence'='Not set up'   # a read tenant without the service: the view holds a base that carries its rights otherwise
             }
             foreach ($k in $Over.Keys) { $r[$k] = $Over[$k] }
             return [PSCustomObject]$r
@@ -2543,7 +2544,7 @@ Describe 'Build-RemediationPlan -- a held-back card is no member of a package th
         function script:New-GdTenant {
             param([string]$Upn, [switch]$Pbi, [string[]]$DropToken = @(), [switch]$Truncated)
             $t = @{
-                SkuData = $script:gdSku; TenantFamily = 'Enterprise'; ReportPeriod = 'D90'; InactiveSignInDays = 30
+                AvdEvidence = @{ Loaded = $true; AppPresent = $false }; SkuData = $script:gdSku; TenantFamily = 'Enterprise'; ReportPeriod = 'D90'; InactiveSignInDays = 30
                 AvailableData = [string[]]@('SignInData', 'ActivityData', 'ActivationsData', 'M365AppUsageData')
                 Lookups = @{ Activations = @{} }; UserLicenseOffTokensMap = @{}; UserDisabledPlansMap = @{ $Upn = @() }
                 ExoConnected = $true; MdoCoverageChecked = $true; BusinessFamilyProvisioned = 0
@@ -2740,7 +2741,7 @@ Describe 'Build-RemediationPlan -- 281''s hygiene package directs the removal of
         function script:New-OrPlan {
             param([Parameter(Mandatory)][string]$Name)
             $ctx = New-OrCaseContext $Name
-            $recs = @(Invoke-Scenarios -Scenarios $script:orDef281 -Context $ctx -TenantContext @{ SkuData = $script:orSkuData; AvailableData = [string[]]@() })
+            $recs = @(Invoke-Scenarios -Scenarios $script:orDef281 -Context $ctx -TenantContext @{ AvdEvidence = @{ Loaded = $true; AppPresent = $false }; SkuData = $script:orSkuData; AvailableData = [string[]]@() })
             $row = Build-UserRow -Context $ctx -Recommendations $recs -PrimaryCategory (Get-PrimaryCategory -Results $recs) -SkuInventoryData @{}
             $script:orPlanCount++
             $folder = Join-Path $TestDrive "or-$($script:orPlanCount)"

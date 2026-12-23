@@ -207,6 +207,7 @@ Describe 'Card 265 books where another license keeps the Azure Virtual Desktop r
     It 'books EUR 76.32 beside <Sku> and names it as the license to keep' -ForEach @(
         @{ Sku = 'WIN10_VDA_E3' }, @{ Sku = 'WIN10_VDA_E5' }, @{ Sku = 'WIN10_PRO_ENT_SUB' }, @{ Sku = 'E3_VDA_only' }, @{ Sku = 'WIN_ENT_E5' }
         @{ Sku = 'SPB' }, @{ Sku = 'SPE_E3' }, @{ Sku = 'SPE_E5' }
+        @{ Sku = 'WIN10_ENT_A3_FAC' }, @{ Sku = 'WIN10_ENT_A3_STU' }, @{ Sku = 'WIN10_ENT_A5_FAC' }
     ) {
         $rec = script:Invoke-265 (script:New-AvdCtx @('SPE_F1', $Sku))
         $rec.Savings | Should -Be 76.32d

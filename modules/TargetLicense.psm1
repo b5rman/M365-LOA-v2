@@ -730,12 +730,24 @@ function Get-TargetLicenseBlockers {
     }
 
     # -- Audit finding 17: Microsoft 365 F3 gives access rights to Windows Enterprise on Azure Virtual Desktop, F1 does not, and the audit has
-    # no record of that use. Where card 265 booked the move it has answered the question. Otherwise F1 is withheld unless another held license
+    # no record of that use. Where card 265 booked the move and named the license to keep, the question is answered. Otherwise F1 is withheld unless another held license
     # keeps the rights, and also where the card asks the question itself or any other card books: the row does not say which license that card
     # takes. The row names the switched-off plans without their license, so a Windows plan switched off anywhere counts against every license.
     # An export without that column verifies nothing; an empty cell is a measured "nothing off" (the inventory builds it with the license list).
     $breakdown = Get-TlCell $UserRow 'Savings Breakdown'
-    if ($CandidateTier -eq 'F1' -and $breakdown -notmatch '(^|;)\s*F3_TO_F1=' -and (Resolve-SkuCanonicalBase -Sku $CurrentBaseSku -SkuData $SkuData) -eq 'SPE_F1') {
+    # The same question for every base that carries the rights and every lower rung that does not (Microsoft 365 E3, E5 or Business Premium to
+    # Office 365 E1, Business Standard or Basic, a Frontline F1 or an Exchange plan alone): the cards ask it in Helpers' Set-LoaAvdRightsHold,
+    # and a booked card has answered it only where its text says that a license which stays keeps the rights of this very base.
+    $avdCandidateSku = if ($script:TlTierQuotaSku.ContainsKey($CandidateTier)) { $script:TlTierQuotaSku[$CandidateTier] }
+                       elseif ($script:TlTierPlanSku.ContainsKey($CandidateTier)) { $script:TlTierPlanSku[$CandidateTier] } else { '' }
+    $avdIsF3 = (Resolve-SkuCanonicalBase -Sku $CurrentBaseSku -SkuData $SkuData) -eq 'SPE_F1'
+    $avdAnswered = $breakdown -match ('(^|;)\s*(' + ((@('F3_TO_F1') + @(Get-LoaAvdMoveCardTags) | ForEach-Object { [regex]::Escape($_) }) -join '|') + ')=(?!0+([.,]0+)?\s*(;|$))') -and
+        (Get-TlCell $UserRow 'Assessment').Contains((Get-LoaAvdKeptClause -Sku $CurrentBaseSku))
+    # The tenant answers first, as on the cards: where the run found Azure Virtual Desktop not set up, or no sign-in to it by an account
+    # without a Cloud PC, the question is not asked. Card 265 does not ask the tenant, so neither does the step from Microsoft 365 F3.
+    $avdTenantClear = -not $avdIsF3 -and (ConvertFrom-LoaAvdEvidenceLabel -Text (Get-TlCell $UserRow 'Azure Virtual Desktop Evidence')) -in @('NotSetUp', 'NoUse')
+    if ($CandidateTier -and $CandidateTier -ne $CurrentTier -and -not $avdAnswered -and -not $avdTenantClear -and (Test-LoaSkuCarriesAvdRight -Sku $CurrentBaseSku -SkuData $SkuData) -and
+        -not (Test-LoaSkuCarriesAvdRight -Sku $avdCandidateSku -SkuData $SkuData)) {
         $avdTenant = @{ SkuData = $SkuData }
         if ($UserRow.PSObject.Properties['Disabled Plans']) {
             $offPlans = @("$($UserRow.'Disabled Plans')" -split '\s*;\s*' | Where-Object { $_ })
@@ -747,7 +759,8 @@ function Get-TargetLicenseBlockers {
             (Get-TlCell $UserRow 'Assessment') -match 'The audit cannot see Azure Virtual Desktop use') {
             $blocked = $true
             [void]$codes.Add('AVD_RIGHTS')
-            [void]$notes.Add('Microsoft 365 F1 does not include the Azure Virtual Desktop access rights of Microsoft 365 F3, and this view cannot confirm that another license keeps them -- target base kept as current')
+            [void]$notes.Add($(if ($avdIsF3) { 'Microsoft 365 F1 does not include the Azure Virtual Desktop access rights of Microsoft 365 F3, and this view cannot confirm that another license keeps them -- target base kept as current' }
+                else { 'the current base includes Azure Virtual Desktop access rights that the lower plan does not, and this view cannot confirm that another license keeps them -- target base kept as current' }))
         }
     }
 

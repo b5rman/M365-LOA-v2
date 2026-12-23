@@ -51,7 +51,7 @@ function Build-UserRow {
         nor any window this tool chooses, and a period-derived label asserted otherwise.
         Optional -- defaults to 'D90'.
     .OUTPUTS
-        PSCustomObject with all 126 CSV columns (column 94 is 'All Tags', column 95 is 'Assessment Tier', columns 96-97 are 'CA Policy Scope' / 'DLP User Scope', column 98 is 'Savings Breakdown', column 99 is 'Mailbox Location', columns 100-103 are 'Power BI Role' / 'Power BI Events' / 'Power BI Last Activity' / 'Power BI Clients', column 104 is 'Power BI Entitlement', column 105 is 'Guest Invitation', column 106 is 'Archive Size (MB)', column 107 is 'Unassessed Licence Cost (EUR)', column 108 is 'Unassessed Licence Claimed (EUR)', columns 109-121 are the thirteen audit-log evidence columns, 'Power Apps Launches' to 'Copilot Other Interactions', column 122 is 'Microsoft First-Party Agent Interactions', column 123 is 'Remediation Ineligible Tags', column 124 is 'Mailbox Hold Evidence', column 125 is 'Telephone Activity Evidence' and column 126 is 'Copilot Plan Evidence').
+        PSCustomObject with all 127 CSV columns (column 94 is 'All Tags', column 95 is 'Assessment Tier', columns 96-97 are 'CA Policy Scope' / 'DLP User Scope', column 98 is 'Savings Breakdown', column 99 is 'Mailbox Location', columns 100-103 are 'Power BI Role' / 'Power BI Events' / 'Power BI Last Activity' / 'Power BI Clients', column 104 is 'Power BI Entitlement', column 105 is 'Guest Invitation', column 106 is 'Archive Size (MB)', column 107 is 'Unassessed Licence Cost (EUR)', column 108 is 'Unassessed Licence Claimed (EUR)', columns 109-121 are the thirteen audit-log evidence columns, 'Power Apps Launches' to 'Copilot Other Interactions', column 122 is 'Microsoft First-Party Agent Interactions', column 123 is 'Remediation Ineligible Tags', column 124 is 'Mailbox Hold Evidence', column 125 is 'Telephone Activity Evidence', column 126 is 'Copilot Plan Evidence' and column 127 is 'Azure Virtual Desktop Evidence').
     #>
     [CmdletBinding()]
     param(
@@ -568,6 +568,9 @@ function Build-UserRow {
         # Column 126 (audit finding 31, owner decision 2026-12-16): the recent Copilot use a smaller plan must fit, with what could not
         # be read. TargetLicense reads it back (ConvertFrom-LoaCopilotPlanEvidence). The customer workbook leaves it out.
         'Copilot Plan Evidence'            = $ctx.CopilotPlanEvidence
+        # Column 127 (owner decision 2026-12-20): what the run established about Azure Virtual Desktop in the tenant, the same on every
+        # row. TargetLicense reads the exact strings (ConvertFrom-LoaAvdEvidenceLabel); a blank cell is unknown. Not in the customer workbook.
+        'Azure Virtual Desktop Evidence'   = $ctx.AvdEvidence
     }
 }
 
