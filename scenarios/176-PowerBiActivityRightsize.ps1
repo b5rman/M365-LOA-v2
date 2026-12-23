@@ -327,7 +327,7 @@
             # answers 'PpuCovered' with CanUseFree false, so this arm goes silent.
             # $ppuCovered176 is read below as well, whatever the blocker: an account that uses
             # Premium Per User content cannot move to Fabric (Free) by moving some OTHER
-            # workspace, so beside 174 this card offers no such move and quotes no figure.
+            # workspace, so beside 174 this card offers no such move and no amount it would free.
             $ppuCovered176 = $false
             if ($null -ne $priorResults -and $priorResults.ContainsKey('PBI_PPU_ACCESS_REVIEW') -and $null -ne $priorResults['PBI_PPU_ACCESS_REVIEW']) {
                 $covered176 = @()
@@ -624,6 +624,9 @@
             # codes and a truncated log all reach this same card, and none of them is one. Nor is a
             # seat that also uses Premium Per User content: PbiPpuCovered tells the count so.
             $rec.Metadata = @{ PbiBlockerCode = $blockerCode; PbiLogComplete = [bool]$complete; PbiPpuCovered = $ppuCovered176 }
+            # This tag's remediation package offers Fabric (Free) once the content is on qualifying capacity. That does not
+            # hold for an account that also uses Premium Per User content, so no package may act on its card.
+            if ($ppuCovered176) { $rec.Metadata['RemediationIneligible'] = $true }
             if ($tenant -and $tenant['IncludeAssessmentText']) { $rec.Metadata.Presentation = @{ Days=$days; Complete=$complete; EvidenceGap=$isEvidenceGap; PpuCovered=$ppuCovered176; Comparison=$(if ($priced -and -not $isEvidenceGap -and -not $ppuCovered176) { $proAnnual }) } }
             return $rec
         }

@@ -1297,7 +1297,9 @@ function Get-PbiPpuAccessEvidence {
     }
     $confirmedWs = & $readSet 'ConfirmedWorkspaceIds'
     $consumedWs = & $readSet 'ViewerWorkspaceIds'
-    foreach ($authorId in @(& $readSet 'AuthorWorkspaceIds')) { [void]$consumedWs.Add($authorId) }
+    # Assigned first: $readSet hands its set over whole, and @() around the call would hold that set as ONE element.
+    $authorWs = & $readSet 'AuthorWorkspaceIds'
+    foreach ($authorId in $authorWs) { [void]$consumedWs.Add($authorId) }
     $confirmedDs = & $readSet 'ConfirmedViewedDatasetIds'
 
     # $true only for an entry the inventory positively resolves as Premium Per User.

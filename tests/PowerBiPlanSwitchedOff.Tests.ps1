@@ -1238,7 +1238,62 @@ Describe 'Finding 34 follow-up -- 174 reviews a Power BI Pro holder with confirm
                 $claim.Metadata.Count | Should -Be $Other.Meta.Count
             }
         }
-        It 'every tag on the neutral list changes a license that carries no Power BI Pro, and booked unnamed it keeps the cost' {
+        It 'the producer of each neutral tag books an amount that no license carrying Power BI Pro decides, and names none' {
+            # Each producing scenario alone, on a seat that also holds Power BI Pro, at today's prices and with every
+            # license that carries Power BI Pro at three times its price: a card that took one away would move.
+            $list = [string[]](& (Get-Module Helpers) { $script:LoaPbiBaseNeutralTags })
+            $cloudPc = @('SPE_E3', 'CPC_E_2C_8GB_128GB'); $hours = { param($H) @{ LkpCloudPcUsageHours = @{ $script:pbUpn = $H } } }
+            $cases = @(
+                @{ Tag = 'VISIO_SEEDED'; File = '220-VisioSeeded.ps1'; Skus = @('SPE_E3', 'VISIOONLINE_PLAN1') }
+                @{ Tag = 'CPC_DORMANT'; File = '150-CloudPcUtilization.ps1'; Skus = $cloudPc; Traits = @('active', 'cpcIdle'); Tenant = (& $hours 0) }
+                @{ Tag = 'CPC_NEVER_SIGNED_IN'; File = '150-CloudPcUtilization.ps1'; Skus = $cloudPc; Traits = @('active', 'cpcIdle'); Tenant = (& $hours 0); Props = @{ CpcNeverSignedIn = $true } }
+                @{ Tag = 'CPC_LOW_USAGE'; File = '150-CloudPcUtilization.ps1'; Skus = $cloudPc; Traits = @('active', 'cpcIdle'); Tenant = (& $hours 5) }
+                @{ Tag = 'INTUNE_DEVICE_STALE'; File = '226-IntuneDeviceStale.ps1'; Skus = @('SPE_E3', 'INTUNE_A_D'); Tenant = @{ ManagedDevicesLoaded = $true }; Props = @{ ManagedDeviceCount = 1; ManagedDeviceStaleCount = 1 } }
+                @{ Tag = 'INTUNE_DEVICE_NEVER_SYNCED'; File = '226-IntuneDeviceStale.ps1'; Skus = @('SPE_E3', 'INTUNE_A_D'); Tenant = @{ ManagedDevicesLoaded = $true }; Props = @{ ManagedDeviceCount = 1; ManagedDeviceNeverSyncedCount = 1 } }
+                @{ Tag = 'WINDOWS_WASTE'; File = '215-WindowsLicenseWaste.ps1'; Skus = @('ENTERPRISEPACK', 'WIN10_PRO_ENT_SUB'); Tenant = @{ Lookups = @{ Activations = @{ $script:pbUpn = @([pscustomobject]@{ Windows = '0'; Mac = '1'; iOS = '0'; Android = '0' }) } } } }
+                @{ Tag = 'ENTRA_BUNDLE'; File = '232-EntraSuiteOverlap.ps1'; Skus = @('SPE_E3', 'AAD_PREMIUM_P2', 'ENTRA_ID_GOVERNANCE') }
+                @{ Tag = 'DEFENDER_REVIEW'; File = '140-SecurityGap.ps1'; Skus = @('SPE_E3', 'MDATP_XPLAT', 'THREAT_INTELLIGENCE', 'ATA', 'ADALLOM_STANDALONE') }
+                @{ Tag = 'F3_TO_F1'; File = '265-F3ToF1Downgrade.ps1'; Skus = @('DESKLESSPACK'); Traits = @('f1Fit') }
+                @{ Tag = 'BIZ_PREMIUM_WASTE'; File = '260-BizPremiumSecurityWaste.ps1'; Skus = @('SPB') }
+                @{ Tag = 'BIZ_PURVIEW_WASTE'; File = '260-BizPremiumSecurityWaste.ps1'; Skus = @('SPB', 'M365_PURVIEW_SUITE_BUSINESS'); Tenant = @{ ComplianceData = @{ Loaded = $true; HasAnyPurviewConfig = $false } } }
+            )
+            ((@($cases.Tag) | Sort-Object) -join ';') | Should -BeExactly ((@($list) | Sort-Object) -join ';') -Because 'a tag joins the list with a seat that proves it'
+            # No other scenario file writes one of these tags.
+            $writers = @{}
+            foreach ($file in Get-ChildItem -LiteralPath (Join-Path $PSScriptRoot '..' 'scenarios') -Filter '*.ps1') {
+                $errs = $null
+                $ast = [System.Management.Automation.Language.Parser]::ParseFile($file.FullName, [ref]$null, [ref]$errs)
+                @($errs).Count | Should -Be 0
+                $sources = @($ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.AssignmentStatementAst] -and $n.Left.Extent.Text -match '\.Tag$' }, $true) | ForEach-Object { $_.Right })
+                $sources += @($ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.HashtableAst] }, $true) | ForEach-Object { $_.KeyValuePairs } | Where-Object { $_.Item1.Extent.Text -eq 'Tag' } | ForEach-Object { $_.Item2 })
+                foreach ($text in @($sources | ForEach-Object { $_.FindAll({ param($n) $n -is [System.Management.Automation.Language.StringConstantExpressionAst] }, $true) } | ForEach-Object { $_.Value })) {
+                    if ($list -contains $text) { $writers["$text|$($file.Name)"] = $true }
+                }
+            }
+            ((@($writers.Keys) | Sort-Object) -join ';') | Should -BeExactly ((@($cases | ForEach-Object { "$($_.Tag)|$($_.File)" }) | Sort-Object) -join ';')
+            $carriers = [string[]]@(@('POWER_BI_PRO', 'PBI_PREMIUM_PER_USER') + @($script:pbRows.Keys | Where-Object { @($script:pbRows[$_]) -contains 'POWER_BI_PRO' }) | Sort-Object -Unique)
+            $carriers | Should -Contain 'SPE_E5'; $carriers | Should -Contain 'ENTERPRISEPREMIUM'
+            $raised = @{}; foreach ($sku in $carriers) { if ($script:pbSkuData.MonthlyPrices.ContainsKey($sku)) { $raised[$sku] = [decimal]$script:pbSkuData.MonthlyPrices[$sku] * 3 } }
+            $raised.Count | Should -BeGreaterThan 2
+            $saved = $script:pbScenarios
+            try {
+                foreach ($case in $cases) {
+                    $script:pbScenarios = @(& (Join-Path $PSScriptRoot '..' 'scenarios' $case.File))
+                    foreach ($beside in @(@('POWER_BI_PRO'), @('SPE_E5'))) {
+                        $seatArgs = @{ Skus = [string[]]@($case.Skus + $beside); Traits = $(if ($case.Traits) { $case.Traits } else { @('active') }) }
+                        if ($case.Tenant) { $seatArgs.TenantOver = $case.Tenant }
+                        if ($case.Props) { $seatArgs.Props = $case.Props }
+                        $why = "$($case.Tag) beside $($beside[0])"
+                        $now = @(Get-PbTag (Invoke-PbSeat @seatArgs) $case.Tag | Where-Object { $_.Savings -gt 0 })
+                        if ($beside[0] -eq 'POWER_BI_PRO') { $now.Count | Should -Be 1 -Because "non-vacuity: $why books" }
+                        $then = @(Invoke-ArPriced -Prices $raised -Body { Get-PbTag (Invoke-PbSeat @seatArgs) $case.Tag | Where-Object { $_.Savings -gt 0 } })
+                        ((@($then | ForEach-Object { [decimal]$_.Savings }) | Sort-Object) -join ';') | Should -BeExactly ((@($now | ForEach-Object { [decimal]$_.Savings }) | Sort-Object) -join ';') -Because $why
+                        foreach ($card in $now) { @(@($card.Metadata['FlaggedSkus']) | Where-Object { $_ -and $carriers -contains $_ }).Count | Should -Be 0 -Because $why }
+                    }
+                }
+            } finally { $script:pbScenarios = $saved }
+        }
+        It 'a booked card with a neutral tag that names no license keeps the cost' {
             $list = & (Get-Module Helpers) { $script:LoaPbiBaseNeutralTags }
             $list | Should -Not -Contain 'PBI_PRO_WASTE'
             $list.Count | Should -Be 12
@@ -1336,6 +1391,23 @@ Describe 'Finding 34 follow-up -- 174 reviews a Power BI Pro holder with confirm
             $r = Invoke-Ar -Skus @('SPE_E5') -Rows @((New-ArRow -Activity 'CreateReport')) -Workspaces $script:arPpuMap
             "$($r.Seat.Tenant.PbiActivityProfile[$script:pbUpn].Role)" | Should -Be 'Author' -Because 'non-vacuity'
             $r.Review.Count | Should -Be 1
+        }
+        It 'an author who worked in several workspaces keeps each of them as evidence (Premium Per User row first: <First>)' -ForEach @(@{ First = $true }, @{ First = $false }) {
+            $second = '00000000-0000-4000-8000-0000000000a9'
+            $ws = @{ $script:arWsPpu = (New-ArWs Ppu); $script:arWsOrd = (New-ArWs Shared -Name 'Contoso Finance'); $second = (New-ArWs Ppu -Name 'Contoso Lab') }
+            $rows = @((New-ArRow -Activity 'CreateReport'), (New-ArRow -Activity 'CreateReport' -WorkspaceId $script:arWsOrd))
+            if (-not $First) { [array]::Reverse($rows) }
+            $r = Invoke-Ar -Skus @('SPE_E5') -Rows $rows -Workspaces $ws
+            $entry = $r.Seat.Tenant.PbiActivityProfile[$script:pbUpn]
+            @($entry.AuthorWorkspaceIds).Count | Should -Be 2 -Because 'non-vacuity: two author workspaces'
+            @($entry.ViewerWorkspaceIds).Count | Should -Be 0 -Because 'non-vacuity: no view carries the evidence'
+            $r.Review.Count | Should -Be 1
+            Assert-ArPriced $r.Review[0]
+            ($r.Review[0].Metadata['CoveredPpuWorkspaceIds'] -join ';') | Should -BeExactly $script:arWsPpu
+            $both = ConvertTo-PbiUserProfile -Rows @($rows + (New-ArRow -Activity 'CreateReport' -WorkspaceId $second))
+            $ev = Get-PbiPpuAccessEvidence -UserProfile $both[$script:pbUpn] -WorkspaceMap $ws -DatasetMap @{}
+            ((@($ev.DirectWorkspaceIds) | Sort-Object) -join ';') | Should -BeExactly "$($script:arWsPpu);$second"
+            $ev.DirectWorkspaceCount | Should -Be 2
         }
     }
 
@@ -1540,11 +1612,17 @@ Describe 'Finding 34 follow-up -- 174 reviews a Power BI Pro holder with confirm
             $c.Text | Should -Not -Match 'would free|could move|would settle|F64'
             [decimal]$c.Savings | Should -Be 0
             Test-ArCapacityCandidate $r.Seat.Recs | Should -Be 0 -Because 'moving the ordinary content frees no seat'
+            # The plan: that package offers Fabric (Free), which would not cover this account, so only the access review takes it.
+            $c.Metadata['RemediationIneligible'] | Should -BeTrue
+            $r.Row.'Remediation Ineligible Tags' | Should -BeExactly 'PBI_VIEWER_BLOCKED'
+            ($r.Actions -join '|') | Should -BeExactly $script:arAction
             # CONTROL: the ordinary content alone keeps the offer, its figure and its place in the count.
             $alone = Invoke-Ar -Skus @('SPE_E3', 'POWER_BI_PRO') -Rows @((New-ArRow -WorkspaceId $script:arWsOrd)) -Workspaces $ws
             $alone.Review.Count | Should -Be 0
             $alone.Blocked[0].Text | Should -Match 'would free about'
             $alone.Blocked[0].Metadata['PbiPpuCovered'] | Should -BeFalse
+            $alone.Blocked[0].Metadata.ContainsKey('RemediationIneligible') | Should -BeFalse
+            ($alone.Actions -join '|') | Should -BeExactly 'Not Free-eligible until content is on F64+/P'
             Test-ArCapacityCandidate $alone.Seat.Recs | Should -Be 1
         }
         It 'a second Premium Per User workspace reached only through unreadable events stays 176 business' {
@@ -1683,6 +1761,22 @@ Describe 'Finding 34 follow-up -- 174 reviews a Power BI Pro holder with confirm
             $none.MoneyKind | Should -Be 'None'
             $none.Summary | Should -Match 'No cost is stated, because the add-on has no price or Power BI Pro may not remain'
             $none.Summary | Should -Not -Match '\d+\.\d{2}'
+        }
+        It 'the short text of a covered 176 card keeps its own sentence although no package may act on it' {
+            Import-Module "$PSScriptRoot\..\modules\AssessmentText.psm1" -Force -DisableNameChecking
+            $ws = @{ $script:arWsPpu = (New-ArWs Ppu); $script:arWsOrd = (New-ArWs Shared -Name 'Contoso Finance') }
+            $r = Invoke-Ar -Skus @('SPE_E3', 'POWER_BI_PRO') -Rows @((New-ArRow), (New-ArRow -WorkspaceId $script:arWsOrd)) -Workspaces $ws -TenantOver @{ IncludeAssessmentText = $true }
+            $card = $r.Blocked[0]
+            $card.Metadata['RemediationIneligible'] | Should -BeTrue -Because 'non-vacuity'
+            $said = & (Get-Module AssessmentText) { param($c, $r, $w) Get-LoaFindingText -Context $c -Recommendation $r -Ordinal 1 -Row $w -ReportPeriod 'D90' -Evidence @{} } $r.Seat.Ctx $card ([pscustomobject]@{ Assessment = $card.Text; 'All Tags' = 'PBI_VIEWER_BLOCKED' })
+            $said.Summary | Should -Match ([regex]::Escape('Keep Pro. The account also uses Premium Per User content, which is assessed separately.'))
+            $said.Summary | Should -Not -Match 'Check the conditions in the'
+        }
+        It 'the dashboard guide says which events are left out, as the collector reads them' {
+            $guide = @(Get-Content -LiteralPath (Join-Path $PSScriptRoot '..' 'postprocess' 'M365-Heatmap.ps1') | Where-Object { $_ -match "^\s*'Power BI PPU Access Review':'This account" })
+            $guide.Count | Should -Be 1
+            $guide[0] | Should -Match ([regex]::Escape('An event whose success status in the log cannot be read is not counted as evidence.'))
+            $guide[0] | Should -Not -Match 'does not state' -Because 'an event without the field is a confirmed one'
         }
     }
 }

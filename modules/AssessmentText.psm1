@@ -841,7 +841,7 @@ function Get-LoaFindingText {
                        elseif (!$c.ForwardingIsExternal) { 'The forwarding destination is internal. A mail contact cannot replace this mailbox.' }
                        else { 'Forwarding alone does not establish that the mailbox is unused. Keep the mailbox until its use is clear.' }
                    }
-                   elseif ($tag -in 'WORKLOAD_DATA_RISK','TEAMS_TRIAL_TRANSITION','FRONTLINE_BLOCKED','DISABLED_ACCOUNT_REVIEW','PBI_PPU_ACCESS_REVIEW') { $message }
+                   elseif ($tag -in 'WORKLOAD_DATA_RISK','TEAMS_TRIAL_TRANSITION','FRONTLINE_BLOCKED','DISABLED_ACCOUNT_REVIEW','PBI_PPU_ACCESS_REVIEW','PBI_VIEWER_BLOCKED') { $message }
                    else { "Check the conditions in the $($rec.Category) finding before considering any change." }
         $rank = 0
     } elseif ($meta.GraceDeferred) {
