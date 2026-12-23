@@ -60,57 +60,52 @@ function Get-EntraData {
     }
 
     # ── PIM role eligibility / assignment ──
-    $pimDataLoaded = $false
-    try {
-        function Resolve-PimPrincipal {
-            param([string]$PrincipalId, [string]$MemberType)
-            if ($idToUpn.ContainsKey($PrincipalId)) { return @($idToUpn[$PrincipalId]) }
-            $members = Resolve-GroupMembersWithCache -GroupId $PrincipalId -NoCircuitBreaker
-            return @($members)
-        }
-
-        # Eligibility schedule instances
-        $uri = "https://graph.microsoft.com/v1.0/roleManagement/directory/roleEligibilityScheduleInstances?`$select=principalId,roleDefinitionId,memberType&`$top=999"
-        while ($uri) {
-            $resp = Invoke-GraphWithRetry -Method GET -Uri $uri
-            if (-not $resp) { break }
-            foreach ($inst in $resp['value']) {
-                $principalId = $inst['principalId']; if (-not $principalId) { continue }
-                $rid = $inst['roleDefinitionId']
-                $roleName = if ($rid -and $roleDefName.ContainsKey($rid)) { $roleDefName[$rid] } else { $rid }
-                $resolvedUpns = Resolve-PimPrincipal -PrincipalId $principalId -MemberType $inst['memberType']
-                foreach ($pimUpn in $resolvedUpns) { Add-ToHashSetLookup -Lookup $lkpPimEligibleRoles -Key $pimUpn -Value $roleName }
+    # Keep raw observations separate from policy pricing and staged admin status.
+    $groupReads = @{}
+    $roleGroups = @{}
+    $roleFailures = @{}
+    $pimGroups = @{}
+    $pimDataLoaded = $true
+    $pimScheduleGap = $false
+    function Resolve-PimPrincipal {
+        param($Instance)
+        $key = $Instance.principalId
+        if (-not $key) { return @{ Complete=$false } }
+        if ($idToUpn.ContainsKey($key)) { return @{ Complete=$true; Members=@($idToUpn[$key]) } }
+        switch ($Instance.principal.'@odata.type') {
+            '#microsoft.graph.group' {
+                if (-not $groupReads.ContainsKey($key)) { $groupReads[$key] = Get-LoaGroupReadEvidence -GroupId $key }
+                $pimGroups[$key] = $true
+                return $groupReads[$key]
             }
-            $uri = $resp['@odata.nextLink']
+            '#microsoft.graph.servicePrincipal' { return @{ Complete=$true } }
+            default { return @{ Complete=$false } }
         }
-
-        # Assignment schedule instances (only Activated)
-        $uri = "https://graph.microsoft.com/v1.0/roleManagement/directory/roleAssignmentScheduleInstances?`$select=principalId,roleDefinitionId,assignmentType,memberType&`$top=999"
-        while ($uri) {
-            $resp = Invoke-GraphWithRetry -Method GET -Uri $uri
-            if (-not $resp) { break }
-            foreach ($inst in $resp['value']) {
-                if ($inst['assignmentType'] -ne 'Activated') { continue }
-                $principalId = $inst['principalId']; if (-not $principalId) { continue }
-                $rid = $inst['roleDefinitionId']
-                $roleName = if ($rid -and $roleDefName.ContainsKey($rid)) { $roleDefName[$rid] } else { $rid }
-                $resolvedUpns = Resolve-PimPrincipal -PrincipalId $principalId -MemberType $inst['memberType']
-                foreach ($pimUpn in $resolvedUpns) { Add-ToHashSetLookup -Lookup $lkpPimActiveRoles -Key $pimUpn -Value $roleName }
-            }
-            $uri = $resp['@odata.nextLink']
-        }
-
-        $pimDataLoaded = $true
-        if ($env:LOA_OUTPUT_PROFILE -eq 'Secure') {
-            Write-Verbose -Message "  PIM eligible: $($lkpPimEligibleRoles.Count) user(s); Active: $($lkpPimActiveRoles.Count) user(s)."
-        } else {
-            Write-Host "  PIM eligible: $($lkpPimEligibleRoles.Count) user(s); Active: $($lkpPimActiveRoles.Count) user(s)." -ForegroundColor Green
-        }
-    } catch {
-        Write-Log "PIM not available (requires Entra P2)" -Level WARN -ErrorRecord $_
-        Write-Host "  PIM not available (requires Entra ID P2) - skipping." -ForegroundColor DarkGray
-        if ($null -ne $SkippedWarnings) { [void]$SkippedWarnings.Add("PIM role schedule instances - requires Entra ID P2") }
     }
+    foreach ($kind in 'Eligibility','Assignment') {
+        $fields = 'principalId,roleDefinitionId,memberType'
+        if ($kind -eq 'Assignment') { $fields += ',assignmentType' }
+        $uri = "https://graph.microsoft.com/v1.0/roleManagement/directory/role${kind}ScheduleInstances?`$select=$fields&`$expand=principal(`$select=id)&`$top=999"
+        try { $schedule = Read-GraphListComplete -Uri $uri -ValidateOrigin }
+        catch { $pimScheduleGap = $true; continue }
+        if (-not $schedule.Complete) { $pimScheduleGap = $true }
+        foreach ($inst in $schedule.Items) {
+            if ($kind -eq 'Assignment' -and $inst.assignmentType -ne 'Activated') {
+                if ($inst.assignmentType -notin 'Assigned','AssignedOutsidePim') { $pimScheduleGap = $true }
+                continue
+            }
+            $rid = $inst.roleDefinitionId
+            $roleName = if ($rid -and $roleDefName.ContainsKey($rid)) { $roleDefName[$rid] } else { $rid }
+            try { $principal = Resolve-PimPrincipal $inst }
+            catch { $pimScheduleGap = $true; continue }
+            if (-not $roleName -or (-not $principal.Complete -and -not $principal.ContainsKey('Cause'))) { $pimScheduleGap = $true }
+            if (-not $principal.Complete) { $pimDataLoaded = $false }
+            $lookup = if ($kind -eq 'Eligibility') { $lkpPimEligibleRoles } else { $lkpPimActiveRoles }
+            foreach ($pimUpn in $principal.Members) { Add-ToHashSetLookup -Lookup $lookup -Key $pimUpn -Value $roleName }
+        }
+    }
+    if ($pimScheduleGap) { $pimDataLoaded = $false }
+    Write-Verbose "PIM eligible: $($lkpPimEligibleRoles.Count) user(s). Active: $($lkpPimActiveRoles.Count) user(s)."
 
     # ── [8/12] Admin role assignments ──
     Write-Host "`n[8/12] Fetching admin role assignments ..." -ForegroundColor Cyan
@@ -118,40 +113,72 @@ function Get-EntraData {
     $lkpAdminRoles = @{}
     $lkpRoleTemplateMembers = @{}
     $adminRolesLoaded = $false
+    # Audit finding 07: a role can be held through a role-assignable group. Each group is read once per run (the cache), through the reader that
+    # says whether it read ALL of the group; a role whose member list or group could not be read to the end is INCOMPLETE: the holders that were
+    # read stay (they are real holders), and nobody else can be shown not to hold that role. The template ids feed the role-targeted Conditional
+    # Access scope below; the names feed the run warning and the high-privilege test in Build-UserContext.
+    $incompleteRoleTemplates = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    $incompleteRoleNames = [System.Collections.Generic.List[string]]::new()
     try {
         $directoryRoles = @(Get-MgDirectoryRole -All)
         foreach ($role in $directoryRoles) {
-            $members = @(Get-MgDirectoryRoleMember -DirectoryRoleId $role.Id -All)
             $rtId = $role.RoleTemplateId
             if ($rtId -and -not $lkpRoleTemplateMembers.ContainsKey($rtId)) {
                 $lkpRoleTemplateMembers[$rtId] = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
             }
+            # The member list is read like every other list (Read-GraphListComplete): a page that fails leaves the role incomplete and
+            # keeps the members of the pages before it, where the SDK cmdlet threw the whole list away.
+            $memberRead = Read-GraphListComplete -Uri ('v1.0/directoryRoles/' + [string]$role.Id + '/members')
+            $roleComplete = ($memberRead.Complete -eq $true)
+            if ($rtId -and -not $roleComplete) { $roleFailures[$rtId] = $true }
+            $members = @($memberRead.Items)
             foreach ($member in $members) {
                 try {
-                    $odataType = $null
-                    if ($member.AdditionalProperties -and $member.AdditionalProperties.ContainsKey('@odata.type')) {
-                        $odataType = $member.AdditionalProperties['@odata.type']
+                    $odataType = Get-IntuneAppItemValue -Item $member -Key '@odata.type'
+                    $holderUpns = [System.Collections.Generic.List[string]]::new()
+                    if ($odataType -eq '#microsoft.graph.group') {
+                        # Role-assignable groups cannot be nested, so the transitive user members ARE the direct ones; the shared reader is reused as it is.
+                        $groupId = [string](Get-IntuneAppItemValue -Item $member -Key 'id')
+                        if ([string]::IsNullOrWhiteSpace($groupId)) { $roleComplete = $false; if ($rtId) { $roleFailures[$rtId] = $true }; continue }
+                        if (-not $groupReads.ContainsKey($groupId)) { $groupReads[$groupId] = Get-LoaGroupReadEvidence -GroupId $groupId }
+                        if ($rtId) {
+                            if (-not $roleGroups[$rtId]) { $roleGroups[$rtId] = @{} }
+                            $roleGroups[$rtId][$groupId] = $true
+                        }
+                        $groupRead = $groupReads[$groupId]
+                        if (-not $groupRead.Complete) { $roleComplete = $false }
+                        foreach ($groupUpn in $groupRead.Members) { $holderUpns.Add([string]$groupUpn) }
+                    } elseif ($odataType -and $odataType -ne '#microsoft.graph.user') {
+                        continue
+                    } else {
+                        $memberUpn = Get-IntuneAppItemValue -Item $member -Key 'userPrincipalName'
+                        # A user (or a member of unstated kind) without a principal name is a holder this run cannot name.
+                        if ([string]::IsNullOrWhiteSpace([string]$memberUpn)) { $roleComplete = $false; if ($rtId) { $roleFailures[$rtId] = $true }; continue }
+                        $holderUpns.Add($memberUpn.ToString())
                     }
-                    if ($odataType -and $odataType -ne '#microsoft.graph.user') { continue }
-                    $memberUpn = $null
-                    if ($member.AdditionalProperties -and $member.AdditionalProperties.ContainsKey('userPrincipalName')) {
-                        $memberUpn = $member.AdditionalProperties['userPrincipalName']
-                    }
-                    if ($memberUpn) {
-                        $memberUpnKey = $memberUpn.ToString().Trim().ToLower()
+                    foreach ($holderUpn in $holderUpns) {
+                        $memberUpnKey = $holderUpn.Trim().ToLower()
+                        if ($memberUpnKey -eq '') { continue }
                         if (-not $lkpAdminRoles.ContainsKey($memberUpnKey)) {
                             $lkpAdminRoles[$memberUpnKey] = [System.Collections.Generic.List[string]]::new()
                         }
-                        $lkpAdminRoles[$memberUpnKey].Add($role.DisplayName)
+                        # One role name per holder, however many paths (direct and through a group) lead to it.
+                        if ($lkpAdminRoles[$memberUpnKey] -notcontains $role.DisplayName) { $lkpAdminRoles[$memberUpnKey].Add($role.DisplayName) }
                         if ($rtId) { [void]$lkpRoleTemplateMembers[$rtId].Add($memberUpnKey) }
                     }
                 } catch {
                     # This feeds admin classification (110/060/etc. treat a role holder as
                     # privileged) -- a silently swallowed per-member parse failure would
                     # under-count admins with no trace in the log. Non-fatal: continue to
-                    # the next member/role.
+                    # the next member/role; the role counts as incomplete.
                     Write-Log "Admin role member parse failed for role '$($role.DisplayName)' (member skipped)" -Level WARN -ErrorRecord $_
+                    $roleComplete = $false
+                    if ($rtId) { $roleFailures[$rtId] = $true }
                 }
+            }
+            if (-not $roleComplete) {
+                if ($rtId) { [void]$incompleteRoleTemplates.Add([string]$rtId) }
+                $incompleteRoleNames.Add([string]$role.DisplayName)
             }
         }
         $adminRolesLoaded = $true
@@ -160,20 +187,25 @@ function Get-EntraData {
         } else {
             Write-Host "  $($lkpAdminRoles.Count) user(s) with admin roles." -ForegroundColor Green
         }
+        if ($incompleteRoleNames.Count -gt 0) {
+            Write-Log "Admin role membership incomplete for $($incompleteRoleNames.Count) role(s): $(($incompleteRoleNames | Sort-Object -Unique) -join ', ')" -Level WARN
+            Write-Warning "  $($incompleteRoleNames.Count) admin role(s) could not be read completely; assessments that need a confirmed non-admin account are withheld."
+            if ($null -ne $SkippedWarnings) { [void]$SkippedWarnings.Add("Admin role membership - incomplete for: $(($incompleteRoleNames | Sort-Object -Unique) -join ', '). Assessments that need a confirmed non-admin account or a definite role-based Conditional Access scope were withheld") }
+        }
     } catch {
         Write-Log "Admin role assignments retrieval failed" -Level ERROR -ErrorRecord $_
         Write-Warning "  Could not retrieve admin roles: $($_.Exception.Message)"
-        if ($null -ne $SkippedWarnings) { [void]$SkippedWarnings.Add("Admin role assignments - $($_.Exception.Message)") }
+        if ($null -ne $SkippedWarnings) { [void]$SkippedWarnings.Add("Admin role assignments - $($_.Exception.Message). Assessments that need a confirmed non-admin account or a definite role-based Conditional Access scope were withheld") }
     }
+    # Every role's holders are known only when the role list was read and no role is incomplete.
+    $adminRolesComplete = ($adminRolesLoaded -and $incompleteRoleNames.Count -eq 0)
 
     # ── Conditional Access policies ──
     $caDataLoaded = $false
+    $caSkipped = 0
+    $policyGroups = @{}
+    $openPolicies = @{ Include=@{}; Exclude=@{} }
     try {
-        function Get-GroupUserUpns {
-            param([string]$GroupId)
-            return ,(Resolve-GroupMembersWithCache -GroupId $GroupId)
-        }
-
         function New-UpnHashSet { return ,[System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase) }
 
         function Add-UpnsFromUserIds {
@@ -191,12 +223,26 @@ function Get-EntraData {
                 if ($lkpRoleTemplateMembers.ContainsKey($s)) { foreach ($u in $lkpRoleTemplateMembers[$s]) { [void]$Set.Add($u) } }
             }
         }
+        function Test-RoleIdsIncomplete {
+            # True when the holders of one of these roles are not all known: the role list was not read, or the role is incomplete. A policy that
+            # includes or excludes such a role has a definite scope only for the holders that were read.
+            param($RoleIds)
+            foreach ($rid in @($RoleIds)) {
+                if (-not $rid) { continue }; $s = $rid.ToString()
+                if ($s -notmatch '^[0-9a-fA-F-]{36}$') { continue }
+                if (-not $adminRolesLoaded -or $incompleteRoleTemplates.Contains($s)) { return $true }
+            }
+            return $false
+        }
         function Add-UpnsFromGroupIds {
             param([System.Collections.Generic.HashSet[string]]$Set, $GroupIds)
             foreach ($gid in @($GroupIds)) {
                 if (-not $gid) { continue }; $s = $gid.ToString()
                 if ($s -notmatch '^[0-9a-fA-F-]{36}$') { continue }
-                $members = Get-GroupUserUpns -GroupId $s
+                $read = $groupReads[$s]
+                # Size controls only the failed large-group pricing fallback.
+                if (-not $read.Complete -and $read.Large) { [void]$Set.Add('[ALL_TENANT]'); continue }
+                $members = $read.Members
                 foreach ($mUpn in $members) { [void]$Set.Add($mUpn) }
             }
         }
@@ -204,96 +250,170 @@ function Get-EntraData {
         $uri = "https://graph.microsoft.com/v1.0/identity/conditionalAccess/policies?`$top=200"
         $riskPolicyCount = 0; $caPolicyCount = 0
 
-        while ($uri) {
-            $resp = Invoke-GraphWithRetry -Method GET -Uri $uri
-            if (-not $resp) { break }
-            $policies = $resp['value']; if (-not $policies) { break }
-            foreach ($p in $policies) {
-                try {
-                    $polState = $p['state']; if ($polState -ne 'enabled') { continue }
-                    $conds = $p['conditions']; if (-not $conds) { continue }
-                    $polName = if ($p['displayName']) { $p['displayName'] } else { $p['id'] }
-                    $usersCond = $conds['users']; if (-not $usersCond) { continue }
-
-                    $includeUsers  = @(if ($usersCond['includeUsers'])  { $usersCond['includeUsers'] }  else { @() })
-                    $excludeUsers  = @(if ($usersCond['excludeUsers'])  { $usersCond['excludeUsers'] }  else { @() })
-                    $includeGroups = @(if ($usersCond['includeGroups']) { $usersCond['includeGroups'] } else { @() })
-                    $excludeGroups = @(if ($usersCond['excludeGroups']) { $usersCond['excludeGroups'] } else { @() })
-                    $includeRoles  = @(if ($usersCond['includeRoles'])  { $usersCond['includeRoles'] }  else { @() })
-                    $excludeRoles  = @(if ($usersCond['excludeRoles'])  { $usersCond['excludeRoles'] }  else { @() })
-
-                    $excluded = New-UpnHashSet
-                    Add-UpnsFromUserIds  -Set $excluded -UserIds $excludeUsers
-                    Add-UpnsFromGroupIds -Set $excluded -GroupIds $excludeGroups
-                    Add-UpnsFromRoleIds  -Set $excluded -RoleIds $excludeRoles
-
-                    $targetsAll = ($includeUsers -contains "All")
-
-                    # Guest / external-user CA scope. Graph exposes this granular targeting via
-                    # users.includeGuestsOrExternalUsers / excludeGuestsOrExternalUsers (each a
-                    # {guestOrExternalUserTypes; externalTenants} object), distinct from the legacy
-                    # "GuestsOrExternalUsers" string token inside includeUsers/excludeUsers. A
-                    # non-empty, non-'none' guestOrExternalUserTypes means the policy targets guests.
-                    # These flags let the orchestrator avoid two guest-only assessment errors:
-                    # (a) an All-users policy that EXCLUDES guests must not be credited to a guest;
-                    # (b) a guest-TARGETED policy must be credited to guests, whom the member
-                    # include-set (users/groups/roles) never enumerates.
-                    $incGuestObj = $usersCond['includeGuestsOrExternalUsers']
-                    $excGuestObj = $usersCond['excludeGuestsOrExternalUsers']
-                    $incGuestTypes = if ($incGuestObj) { "$($incGuestObj['guestOrExternalUserTypes'])".Trim() } else { '' }
-                    $excGuestTypes = if ($excGuestObj) { "$($excGuestObj['guestOrExternalUserTypes'])".Trim() } else { '' }
-                    $includesGuests = ($includeUsers -contains 'GuestsOrExternalUsers') -or
-                                      ($incGuestTypes -and $incGuestTypes -ne 'none' -and $incGuestTypes -ne 'unknownFutureValue')
-                    $excludesGuests = ($excludeUsers -contains 'GuestsOrExternalUsers') -or
-                                      ($excGuestTypes -and $excGuestTypes -ne 'none' -and $excGuestTypes -ne 'unknownFutureValue')
-
-                    $sir = $conds['signInRiskLevels']; $usr = $conds['userRiskLevels']
-                    $hasRisk = ($sir -and ($sir -is [System.Collections.IEnumerable]) -and @($sir).Count -gt 0) -or
-                               ($usr -and ($usr -is [System.Collections.IEnumerable]) -and @($usr).Count -gt 0)
-
-                    if ($hasRisk) {
-                        $riskPolicyCount++
-                        if ($targetsAll) {
-                            [void]$riskPoliciesIncludeAll.Add(@{ Name = $polName; ExcludedUpns = $excluded; IncludesGuests = $includesGuests; ExcludesGuests = $excludesGuests })
-                        } else {
-                            $included = New-UpnHashSet
-                            Add-UpnsFromUserIds  -Set $included -UserIds $includeUsers
-                            Add-UpnsFromGroupIds -Set $included -GroupIds $includeGroups
-                            Add-UpnsFromRoleIds  -Set $included -RoleIds $includeRoles
-                            if ($included.Contains("[ALL_TENANT]")) {
-                                [void]$included.Remove("[ALL_TENANT]")
-                                [void]$riskPoliciesIncludeAll.Add(@{ Name = $polName; ExcludedUpns = $excluded; IncludesGuests = $includesGuests; ExcludesGuests = $excludesGuests })
-                            } else {
-                                [void]$riskPoliciesScoped.Add(@{ Name = $polName; IncludedUpns = $included; ExcludedUpns = $excluded; IncludesGuests = $includesGuests; ExcludesGuests = $excludesGuests })
-                            }
-                        }
-                    } else {
-                        $caPolicyCount++
-                        if ($targetsAll) {
-                            [void]$caPoliciesIncludeAll.Add(@{ Name = $polName; ExcludedUpns = $excluded; IncludesGuests = $includesGuests; ExcludesGuests = $excludesGuests })
-                        } else {
-                            $included = New-UpnHashSet
-                            Add-UpnsFromUserIds  -Set $included -UserIds $includeUsers
-                            Add-UpnsFromGroupIds -Set $included -GroupIds $includeGroups
-                            Add-UpnsFromRoleIds  -Set $included -RoleIds $includeRoles
-                            if ($included.Contains("[ALL_TENANT]")) {
-                                [void]$included.Remove("[ALL_TENANT]")
-                                [void]$caPoliciesIncludeAll.Add(@{ Name = $polName; ExcludedUpns = $excluded; IncludesGuests = $includesGuests; ExcludesGuests = $excludesGuests })
-                            } else {
-                                [void]$caPoliciesScoped.Add(@{ Name = $polName; IncludedUpns = $included; ExcludedUpns = $excluded; IncludesGuests = $includesGuests; ExcludesGuests = $excludesGuests })
-                            }
-                        }
-                    }
-                } catch {
-                    $pName = if ($p -and $p['displayName']) { $p['displayName'] } else { "unknown" }
-                    Write-Warning "  Skipped CA policy '$pName': $($_.Exception.Message)"
+        function Test-WorkloadOnlyPolicy {
+            param($Conditions)
+            # Ignore a service-principal target only when there is no user
+            # scope to parse. Never turn malformed user evidence into success.
+            $users = $Conditions.users
+            if ($null -ne $users) {
+                if ($users -isnot [Collections.IDictionary]) { return $false }
+                foreach ($field in $users.Keys) {
+                    if ($null -eq $users[$field]) { continue }
+                    if ($field -notin 'includeUsers','excludeUsers','includeGroups','excludeGroups','includeRoles','excludeRoles' -or
+                        $users[$field] -isnot [Collections.IList] -or $users[$field].Count) { return $false }
                 }
             }
-            $uri = $resp['@odata.nextLink']
+            $apps = $Conditions.clientApplications
+            if ($apps -isnot [Collections.IDictionary]) { return $false }
+            $targets = $apps.includeServicePrincipals
+            if ($targets -isnot [Collections.IList] -or -not $targets.Count) { return $false }
+            foreach ($target in $targets) {
+                if ($target -isnot [string] -or ($target -ne 'ServicePrincipalsInMyTenant' -and
+                    $target -notmatch '^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$')) { return $false }
+            }
+            return $true
         }
 
-        $caDataLoaded = $true
-        if ($riskPolicyCount -gt 0 -or $caPolicyCount -gt 0) {
+        $listing = Read-GraphListComplete -Uri $uri -ValidateOrigin
+        $policies = [Collections.Generic.List[object]]::new()
+        $seenPolicies = @{}
+        foreach ($p in $listing.Items) {
+            if ($p -isnot [Collections.IDictionary] -or $p.state -isnot [string]) { $caSkipped++; continue }
+            if ($p.state -in 'disabled','enabledForReportingButNotEnforced') { continue }
+            if ($p.conditions -isnot [Collections.IDictionary]) { $caSkipped++; continue }
+            $scope = $p.conditions.users
+            $valid = $p.state -eq 'enabled' -and $p.id -is [string] -and $p.id.Trim()
+            if ($valid -and $p.conditions.clientApplications -and (Test-WorkloadOnlyPolicy $p.conditions)) { continue }
+            $valid = $valid -and $scope -is [Collections.IDictionary] -and ($scope.includeUsers -or $scope.includeGroups -or $scope.includeRoles -or $scope.includeGuestsOrExternalUsers.guestOrExternalUserTypes)
+            foreach ($field in 'includeUsers','excludeUsers','includeGroups','excludeGroups','includeRoles','excludeRoles') {
+                if (-not $valid) { break }
+                if ($null -eq $scope[$field]) { continue }
+                if ($scope[$field] -isnot [Collections.IList]) { $valid = $false; break }
+                foreach ($token in $scope[$field]) {
+                    if ($token -isnot [string] -or -not $token.Trim() -or
+                        ($field -like '*Groups' -and $token -notmatch '^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$')) { $valid = $false; break }
+                }
+            }
+            foreach ($field in 'includeGuestsOrExternalUsers','excludeGuestsOrExternalUsers') {
+                if (-not $valid) { break }
+                $guestScope = $scope[$field]
+                if ($null -eq $guestScope) { continue }
+                if ($guestScope -isnot [Collections.IDictionary] -or $guestScope.guestOrExternalUserTypes -isnot [string] -or
+                    -not $guestScope.guestOrExternalUserTypes.Trim()) { $valid = $false }
+            }
+            foreach ($field in 'signInRiskLevels','userRiskLevels') {
+                if ($null -ne $p.conditions[$field] -and $p.conditions[$field] -isnot [Collections.IList]) { $valid = $false }
+            }
+            if (-not $valid) { $caSkipped++; continue }
+            if ($seenPolicies.ContainsKey($p.id)) { continue }
+            $seenPolicies[$p.id] = $true
+            $policies.Add($p)
+            # Collect every group before applying any policy. Keep the legacy
+            # exclusion-first order for reproducible requests.
+            foreach ($gid in @($scope.excludeGroups) + @($scope.includeGroups)) {
+                if ($gid -and -not $policyGroups.ContainsKey($gid)) {
+                    $groupReads[$gid] = Get-LoaGroupReadEvidence -GroupId $gid -Policy
+                    $policyGroups[$gid] = $true
+                }
+            }
+        }
+        foreach ($p in $policies) {
+            try {
+                $conds = $p.conditions
+                $polName = if ($p.displayName) { $p.displayName } else { 'Unnamed policy' }
+                $usersCond = $conds.users
+
+                $includeUsers  = @(if ($usersCond['includeUsers'])  { $usersCond['includeUsers'] }  else { @() })
+                $excludeUsers  = @(if ($usersCond['excludeUsers'])  { $usersCond['excludeUsers'] }  else { @() })
+                $includeGroups = @(if ($usersCond['includeGroups']) { $usersCond['includeGroups'] } else { @() })
+                $excludeGroups = @(if ($usersCond['excludeGroups']) { $usersCond['excludeGroups'] } else { @() })
+                $includeRoles  = @(if ($usersCond['includeRoles'])  { $usersCond['includeRoles'] }  else { @() })
+                $excludeRoles  = @(if ($usersCond['excludeRoles'])  { $usersCond['excludeRoles'] }  else { @() })
+
+                $excluded = New-UpnHashSet
+                Add-UpnsFromUserIds  -Set $excluded -UserIds $excludeUsers
+                Add-UpnsFromGroupIds -Set $excluded -GroupIds $excludeGroups
+                Add-UpnsFromRoleIds  -Set $excluded -RoleIds $excludeRoles
+                $excludeRolesIncomplete = Test-RoleIdsIncomplete -RoleIds $excludeRoles
+                # An include-all policy reads no include roles, so only a scoped policy can have an open include side.
+                $includeRolesIncomplete = Test-RoleIdsIncomplete -RoleIds $includeRoles
+
+                $targetsAll = ($includeUsers -contains "All")
+
+                # Guest / external-user CA scope. Graph exposes this granular targeting via
+                # users.includeGuestsOrExternalUsers / excludeGuestsOrExternalUsers (each a
+                # {guestOrExternalUserTypes; externalTenants} object), distinct from the legacy
+                # "GuestsOrExternalUsers" string token inside includeUsers/excludeUsers. A
+                # non-empty, non-'none' guestOrExternalUserTypes means the policy targets guests.
+                # These flags let the orchestrator avoid two guest-only assessment errors:
+                # (a) an All-users policy that EXCLUDES guests must not be credited to a guest;
+                # (b) a guest-TARGETED policy must be credited to guests, whom the member
+                # include-set (users/groups/roles) never enumerates.
+                $incGuestObj = $usersCond['includeGuestsOrExternalUsers']
+                $excGuestObj = $usersCond['excludeGuestsOrExternalUsers']
+                $incGuestTypes = if ($incGuestObj) { "$($incGuestObj['guestOrExternalUserTypes'])".Trim() } else { '' }
+                $excGuestTypes = if ($excGuestObj) { "$($excGuestObj['guestOrExternalUserTypes'])".Trim() } else { '' }
+                $includesGuests = ($includeUsers -contains 'GuestsOrExternalUsers') -or
+                                  ($incGuestTypes -and $incGuestTypes -ne 'none' -and $incGuestTypes -ne 'unknownFutureValue')
+                $excludesGuests = ($excludeUsers -contains 'GuestsOrExternalUsers') -or
+                                  ($excGuestTypes -and $excGuestTypes -ne 'none' -and $excGuestTypes -ne 'unknownFutureValue')
+
+                $sir = $conds['signInRiskLevels']; $usr = $conds['userRiskLevels']
+                $hasRisk = ($sir -and ($sir -is [System.Collections.IEnumerable]) -and @($sir).Count -gt 0) -or
+                           ($usr -and ($usr -is [System.Collections.IEnumerable]) -and @($usr).Count -gt 0)
+
+                $policy = @{
+                    ScopedTarget=(-not $targetsAll); EvidenceIncludeRolesIncomplete=$includeRolesIncomplete
+                    PolicyKey=$p.id; Name=$polName; ExcludedUpns=$excluded
+                    IncludesGuests=$includesGuests; ExcludesGuests=$excludesGuests
+                    IncludeGroups=$includeGroups; ExcludeGroups=$excludeGroups
+                    IncludeRoles=$includeRoles; ExcludeRoles=$excludeRoles
+                    IncludeRolesIncomplete=$includeRolesIncomplete; ExcludeRolesIncomplete=$excludeRolesIncomplete
+                }
+                foreach ($direction in 'Include','Exclude') {
+                    $references = @($policy[$direction+'Groups'])
+                    foreach ($roleKey in $policy[$direction+'Roles']) {
+                        if ($roleGroups[$roleKey]) { $references += @($roleGroups[$roleKey].Keys) }
+                    }
+                    foreach ($gid in $references) {
+                        if (-not $groupReads[$gid].Complete) { $openPolicies[$direction][$p.id] = $true }
+                    }
+                }
+                if (-not $targetsAll) {
+                    $included = New-UpnHashSet
+                    Add-UpnsFromUserIds -Set $included -UserIds $includeUsers
+                    Add-UpnsFromGroupIds -Set $included -GroupIds $includeGroups
+                    Add-UpnsFromRoleIds -Set $included -RoleIds $includeRoles
+                    $targetsAll = $included.Remove('[ALL_TENANT]')
+                    if ($targetsAll) {
+                        foreach ($gid in $includeGroups) { $included.UnionWith($groupReads[$gid].Members) }
+                        $policy.ConfirmedInclude = $included
+                    }
+                    if (-not $targetsAll) { $policy.IncludedUpns = $included }
+                }
+                if ($excluded.Contains('[ALL_TENANT]')) {
+                    $verified = New-UpnHashSet
+                    $verified.UnionWith($excluded)
+                    [void]$verified.Remove('[ALL_TENANT]')
+                    foreach ($gid in $excludeGroups) { $verified.UnionWith($groupReads[$gid].Members) }
+                    $policy.ConfirmedExclude = $verified
+                }
+                if ($targetsAll) { $policy.IncludeRolesIncomplete = $false }
+                if ($hasRisk) {
+                    $riskPolicyCount++
+                    if ($targetsAll) { $riskPoliciesIncludeAll.Add($policy) } else { $riskPoliciesScoped.Add($policy) }
+                } else {
+                    $caPolicyCount++
+                    if ($targetsAll) { $caPoliciesIncludeAll.Add($policy) } else { $caPoliciesScoped.Add($policy) }
+                }
+            } catch { $caSkipped++ }
+        }
+        $caDataLoaded = $listing.Complete -and $caSkipped -eq 0
+        if (-not $caDataLoaded) {
+            $message = "Conditional Access policy list incomplete. Skipped policies: $caSkipped. Valid policies were retained."
+            Write-Warning $message
+            if ($null -ne $SkippedWarnings) { [void]$SkippedWarnings.Add($message) }
+        } elseif ($riskPolicyCount -gt 0 -or $caPolicyCount -gt 0) {
             if ($env:LOA_OUTPUT_PROFILE -eq 'Secure') {
                 Write-Verbose -Message "  CA policies: $caPolicyCount general (P1), $riskPolicyCount risk-based (P2)."
             } else {
@@ -307,9 +427,10 @@ function Get-EntraData {
             }
         }
     } catch {
-        Write-Log "Conditional Access policies retrieval failed" -Level ERROR -ErrorRecord $_
-        Write-Warning "  Could not retrieve CA policies: $($_.Exception.Message)"
-        if ($null -ne $SkippedWarnings) { [void]$SkippedWarnings.Add("Conditional Access policies - $($_.Exception.Message)") }
+        $caDataLoaded = $false
+        Write-Log "Conditional Access policies retrieval failed" -Level ERROR
+        Write-Warning "  Could not retrieve all CA policies."
+        if ($null -ne $SkippedWarnings) { [void]$SkippedWarnings.Add("Conditional Access policies - incomplete") }
     }
 
     # ── [8c/12] Intune managed devices ──
@@ -457,7 +578,25 @@ function Get-EntraData {
         # fetches fail independently and 200-EntraP2Downgrade needs all three specifically.
         PimDataLoaded          = $pimDataLoaded
         AdminRolesLoaded       = $adminRolesLoaded
+        # Audit finding 07: AdminRolesLoaded says the role LIST was read; AdminRolesComplete says every role's holders are known too (each member
+        # list and each role group read to its end). IncompleteRoleTemplates / IncompleteRoleNames name the roles whose holders are not all known.
+        AdminRolesComplete      = $adminRolesComplete
+        IncompleteRoleTemplates = $incompleteRoleTemplates
+        IncompleteRoleNames     = [string[]]@($incompleteRoleNames | Sort-Object -Unique)
         CaDataLoaded           = $caDataLoaded
+        CaPolicyListComplete    = $caDataLoaded
+        CaPoliciesSkipped       = $caSkipped
+        GroupReadEvidence       = $groupReads
+        RoleGroups              = $roleGroups
+        RoleReadFailures        = $roleFailures
+        PimGroups               = $pimGroups
+        MembershipGaps          = @{
+            PimSchedule = $pimScheduleGap
+            Groups = @($groupReads.Values | Where-Object { -not $_.Complete }).Count
+            Inclusions = $openPolicies.Include.Count
+            Exclusions = $openPolicies.Exclude.Count
+            Pim = @($pimGroups.Keys | Where-Object { -not $groupReads[$_].Complete }).Count
+        }
     }
 }
 
@@ -531,14 +670,12 @@ function Test-IntuneAppTargetFiltered {
 }
 
 function Get-IntuneAppGroupMember {
-    # The transitive USER members of one group as a NEW lower-case set, and whether the read failed. A group is read like every other list,
-    # through Read-GraphListComplete, never through Resolve-GroupMembersWithCache: that loop takes a null page, or a page without members, for the
-    # END of a good read, so a group Graph could not answer for would arrive as a small one. A read that did not complete (a refused, malformed
-    # or cut-off page) is Failed, and the members it did return are kept: they are real members. A member whose principal name cannot be read
-    # fails the read too, because who that member is stays unknown. There is no circuit breaker: a big group is read in full over its pages.
-    param([string]$GroupId)
-    $read = Read-GraphListComplete -Uri ('v1.0/groups/' + $GroupId + '/transitiveMembers/microsoft.graph.user?$select=userPrincipalName&$top=999')
-    $failed = ($read.Complete -ne $true)
+    # Intune and governance use the same counted traversal as role and policy collection.
+    param([string]$GroupId, [switch]$CheckCount)
+    $uri = 'v1.0/groups/' + $GroupId + '/transitiveMembers/microsoft.graph.user?$select=userPrincipalName&$top=999'
+    $read = if ($CheckCount) { Read-GraphListComplete -Uri $uri -MembershipKey userPrincipalName }
+            else { Read-GraphListComplete -Uri $uri }
+    $failed = ($read.Complete -ne $true -and $read.FailureReason -ne 'MembershipAccess')
     $members = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
     foreach ($member in $read.Items) {
         $upn = Get-IntuneAppItemValue -Item $member -Key 'userPrincipalName'
@@ -547,7 +684,8 @@ function Get-IntuneAppGroupMember {
         if ($name -eq '') { $failed = $true; continue }
         [void]$members.Add($name)
     }
-    return @{ Members = $members; Failed = $failed }
+    $accessGap = Test-LoaMembershipUnavailable $GroupId
+    return @{ Members = $members; Failed = ($failed -or $accessGap); ReadFailed = $failed; AccessUncertain = $accessGap }
 }
 
 function Get-IntuneAppProtectionEvidence {
@@ -652,8 +790,8 @@ function Get-IntuneAppProtectionEvidence {
 
     try {
         # -- Reads 1 and 2: the union list, and Windows app protection (a beta-only type) with its assignments --
-        $unionRead = Read-GraphListComplete -Uri 'v1.0/deviceAppManagement/managedAppPolicies'
-        $windowsRead = Read-GraphListComplete -Uri 'beta/deviceAppManagement/windowsManagedAppProtections?$expand=assignments'
+        $unionRead = Read-GraphListComplete -ValidateOrigin -Uri 'v1.0/deviceAppManagement/managedAppPolicies'
+        $windowsRead = Read-GraphListComplete -ValidateOrigin -Uri 'beta/deviceAppManagement/windowsManagedAppProtections?$expand=assignments'
         # Every list read, in reading order: its collection name, the read, whether it is the union list, and the type whose assignments it carries.
         $reads = [System.Collections.Generic.List[hashtable]]::new()
         $reads.Add(@{ Name = 'managedAppPolicies'; Read = $unionRead; IsUnion = $true; CarrierType = '' })
@@ -669,7 +807,7 @@ function Get-IntuneAppProtectionEvidence {
             if (-not $list.Always -and -not $unionTypes.Contains($list.Type)) { continue }
             $listUri = 'beta/deviceAppManagement/' + $list.Collection
             if ($list.Expand) { $listUri += '?$expand=assignments' }
-            $reads.Add(@{ Name = $list.Collection; Read = (Read-GraphListComplete -Uri $listUri); IsUnion = $false; CarrierType = $list.Type })
+            $reads.Add(@{ Name = $list.Collection; Read = (Read-GraphListComplete -ValidateOrigin -Uri $listUri); IsUnion = $false; CarrierType = $list.Type })
         }
 
         # -- The lists that did not complete, in reading order; the first one's reason is the reason. A refusal (403) of any list after the union
@@ -714,10 +852,11 @@ function Get-IntuneAppProtectionEvidence {
         if ($unsupported.Count -gt 0 -and $evidence.FailureReason -eq '') { $evidence.FailureReason = 'UnsupportedType' }
         $evidence.Complete = ($evidence.FailureReason -eq '')
         $scopeOk = $true
+        $accessGap = $false
 
         # -- Read 4: the app registrations, only when a policy was observed. A registration that carries an applied policy puts its user in use. --
         if ($policies.Count -gt 0) {
-            $registrationsRead = Read-GraphListComplete -Uri 'v1.0/deviceAppManagement/managedAppRegistrations?$expand=appliedPolicies'
+            $registrationsRead = Read-GraphListComplete -ValidateOrigin -Uri 'v1.0/deviceAppManagement/managedAppRegistrations?$expand=appliedPolicies'
             $evidence.RegistrationsRead = [bool]$registrationsRead.Complete
             foreach ($registration in $registrationsRead.Items) {
                 $applied = Get-IntuneAppItemValue -Item $registration -Key 'appliedPolicies'
@@ -793,9 +932,11 @@ function Get-IntuneAppProtectionEvidence {
             $excluded = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
             $exclusionsKnown = $true
             foreach ($groupId in $excludes) {
-                $group = Get-IntuneAppGroupMember -GroupId $groupId
+                $group = Get-IntuneAppGroupMember -GroupId $groupId -CheckCount
                 # An exclusion group that was not read to its end leaves who is excluded unknown (the members it did return are excluded).
-                if ($group.Failed) { $exclusionsKnown = $false; $scopeOk = $false }
+                if ($group.AccessUncertain) { $accessGap = $true }
+                if ($group.ReadFailed) { $scopeOk = $false }
+                if ($group.Failed) { $exclusionsKnown = $false }
                 foreach ($member in $group.Members) { [void]$excluded.Add($member) }
             }
             $certain = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
@@ -803,8 +944,10 @@ function Get-IntuneAppProtectionEvidence {
             $includeFailed = $false
             $unfilteredIncludeFailed = $false
             foreach ($include in $includes) {
-                $group = Get-IntuneAppGroupMember -GroupId $include.GroupId
-                if ($group.Failed) { $scopeOk = $false; $includeFailed = $true; if (-not $include.Filtered) { $unfilteredIncludeFailed = $true } }
+                $group = Get-IntuneAppGroupMember -GroupId $include.GroupId -CheckCount
+                if ($group.AccessUncertain) { $accessGap = $true }
+                if ($group.ReadFailed) { $scopeOk = $false }
+                if ($group.Failed) { $includeFailed = $true; if (-not $include.Filtered) { $unfilteredIncludeFailed = $true } }
                 foreach ($member in $group.Members) {
                     # Owner, 2026-11-07 (B-Unknown clarified): a member the group returned IS in it, so with no filter and every exclusion of this
                     # policy known the policy reaches it for certain, even when a later page failed (the accounts the group never listed are this
@@ -838,7 +981,7 @@ function Get-IntuneAppProtectionEvidence {
         }
         foreach ($member in $possibleUpns) { if (-not $evidence.CoveredUpns.Contains($member)) { [void]$evidence.PossiblyCoveredUpns.Add($member) } }
         # A failed enumeration never reports a complete scope: a policy the lists could not show may carry assignments nobody read.
-        $evidence.ScopeComplete = ($scopeOk -and $evidence.Complete)
+        $evidence.ScopeComplete = ($scopeOk -and -not $accessGap -and $evidence.Complete)
     } catch {
         # Never rethrown, and the message is neither printed nor logged: it can carry a tenant, a person or an id. The type and the line are enough.
         $evidence.Complete = $false
@@ -864,7 +1007,7 @@ function Get-IntuneAppProtectionEvidence {
             } else {
                 $note = "Intune app protection policies - not fully read ($($evidence.FailureReason))"
             }
-        } elseif (-not $evidence.ScopeComplete -or ($evidence.PolicyCount -gt 0 -and -not $evidence.RegistrationsRead)) {
+        } elseif (-not $scopeOk -or ($evidence.PolicyCount -gt 0 -and -not $evidence.RegistrationsRead)) {
             $note = 'Intune app protection policies - assignments or app registrations not fully read, so who the policies reach is a lower bound'
         }
         if ($null -ne $note) { [void]$SkippedWarnings.Add($note) }
@@ -981,6 +1124,8 @@ function Get-EntraGovernanceEvidence {
     }
     # Groups whose members could not all be read, per feature (settled per subject at the end), and the features whose reading finished.
     $openGroups = @{}
+    $accessGaps = @{}
+    $independentGaps = @{}
     $finished = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
     foreach ($feature in $features) {
         $evidence.FeatureReasons[$feature] = ''
@@ -991,7 +1136,8 @@ function Get-EntraGovernanceEvidence {
 
     function Register-GovReason {
         # The first reason a feature is not complete is the one it reports.
-        param([string]$Feature, [string]$Reason)
+        param([string]$Feature, [string]$Reason, [switch]$AccessOnly)
+        if (-not $AccessOnly) { $independentGaps[$Feature] = $true }
         if ($evidence.FeatureReasons[$Feature] -eq '') { $evidence.FeatureReasons[$Feature] = $Reason }
     }
     function Add-GovOpenAll {
@@ -1031,9 +1177,13 @@ function Get-EntraGovernanceEvidence {
     function Add-GovGroupMember {
         # A group's transitive user members are positives; a group whose members were not all read is open for the accounts it might hold.
         param([string]$Feature, [string]$GroupId)
-        $group = Get-IntuneAppGroupMember -GroupId $GroupId
+        $group = Get-IntuneAppGroupMember -GroupId $GroupId -CheckCount
         foreach ($member in $group.Members) { [void]$evidence.DependentUpns[$Feature].Add($member) }
-        if ($group.Failed) { Register-GovReason $Feature 'Partial'; [void]$openGroups[$Feature].Add($GroupId) }
+        if ($group.AccessUncertain) { $accessGaps[$Feature] = $true }
+        if ($group.Failed) {
+            Register-GovReason $Feature 'Partial' -AccessOnly:($group.AccessUncertain -and -not $group.ReadFailed)
+            [void]$openGroups[$Feature].Add($GroupId)
+        }
     }
     function Add-GovPrincipal {
         # One PIM for Groups instance's principal: a user counts, a group counts its members, a service principal or another directory object counts nobody.
@@ -1104,7 +1254,7 @@ function Get-EntraGovernanceEvidence {
         $groupsRead = @{ Items = @(); Complete = $true }
         if ($gated.ContainsKey('PimGroups')) { $discoveryOk = $false }
         else {
-            $groupsRead = Read-GraphListComplete -Uri 'v1.0/groups?$select=id,groupTypes,securityEnabled,mailEnabled,onPremisesSyncEnabled&$top=999'
+            $groupsRead = Read-GraphListComplete -ValidateOrigin -Uri 'v1.0/groups?$select=id,groupTypes,securityEnabled,mailEnabled,onPremisesSyncEnabled&$top=999'
             if ($groupsRead.Complete -ne $true) {
                 $discoveryOk = $false
                 if ($groupsRead.FailureReason -eq 'MissingScope') { Add-GovOpenAll 'PimGroups' 'MissingScope' } else { Add-GovOpenAll 'PimGroups' 'GroupDiscovery' }
@@ -1133,7 +1283,7 @@ function Get-EntraGovernanceEvidence {
             foreach ($list in 'Eligibility', 'Assignment') {
                 if ($refused[$list]) { continue }
                 $collection = if ($list -eq 'Eligibility') { 'eligibilityScheduleInstances' } else { 'assignmentScheduleInstances' }
-                $read = Read-GraphListComplete -DeferPimWarning -Uri ("v1.0/identityGovernance/privilegedAccess/group/$collection" + '?$filter=groupId eq ''' + $groupId + '''&$expand=principal')
+                $read = Read-GraphListComplete -ValidateOrigin -DeferPimWarning -Uri ("v1.0/identityGovernance/privilegedAccess/group/$collection" + '?$filter=groupId eq ''' + $groupId + '''&$expand=principal')
                 $read.ItemCount = $read.Items.Count
                 $reads[$list] = $read
                 # Preserve known positives even if the other read fails.
@@ -1177,7 +1327,7 @@ function Get-EntraGovernanceEvidence {
         [void]$finished.Add('PimGroups')
 
         # -- Approvers: directory roles, then every PIM-managed group with an eligible assignment --
-        $directoryPolicies = Read-GraphListComplete -Uri 'v1.0/policies/roleManagementPolicies?$filter=scopeId eq ''/'' and scopeType eq ''DirectoryRole''&$expand=rules'
+        $directoryPolicies = Read-GraphListComplete -ValidateOrigin -Uri 'v1.0/policies/roleManagementPolicies?$filter=scopeId eq ''/'' and scopeType eq ''DirectoryRole''&$expand=rules'
         if ($directoryPolicies.Complete -ne $true) { Add-GovOpenAll 'Approvers' (Get-GovListReason $directoryPolicies $true) }
         foreach ($policy in $directoryPolicies.Items) { Add-GovApprover $policy }
         # Approvers of a PIM-managed group nobody found are approvers nobody read.
@@ -1186,7 +1336,7 @@ function Get-EntraGovernanceEvidence {
         # The directory-role policies above need only RoleManagement.Read.Directory; the group policies need the PIM for Groups policy permission.
         if (-not $gated.ContainsKey('Approvers')) {
             foreach ($groupId in $pimGroups) {
-                $read = Read-GraphListComplete -Uri ('v1.0/policies/roleManagementPolicies?$filter=scopeId eq ''' + $groupId + ''' and scopeType eq ''Group''&$expand=rules')
+                $read = Read-GraphListComplete -ValidateOrigin -Uri ('v1.0/policies/roleManagementPolicies?$filter=scopeId eq ''' + $groupId + ''' and scopeType eq ''Group''&$expand=rules')
                 if ($read.Complete -ne $true) {
                     $reason = Get-GovListReason $read $policyFirst
                     Add-GovOpenAll 'Approvers' $reason
@@ -1201,13 +1351,13 @@ function Get-EntraGovernanceEvidence {
         # -- AccessReviews: definitions, instances, and for every instance that is not idle its reviewers and reviewed users --
         $definitions = @{ Items = @(); Complete = $true }
         if (-not $gated.ContainsKey('AccessReviews')) {
-            $definitions = Read-GraphListComplete -Uri 'v1.0/identityGovernance/accessReviews/definitions?$select=id,status'
+            $definitions = Read-GraphListComplete -ValidateOrigin -Uri 'v1.0/identityGovernance/accessReviews/definitions?$select=id,status'
             if ($definitions.Complete -ne $true) { Add-GovOpenAll 'AccessReviews' (Get-GovListReason $definitions $true) }
         }
         foreach ($definition in $definitions.Items) {
             $definitionId = Get-GovId (Get-IntuneAppItemValue -Item $definition -Key 'id')
             if ($definitionId -eq '') { Add-GovOpenAll 'AccessReviews' 'Unidentified'; continue }
-            $instances = Read-GraphListComplete -Uri ('v1.0/identityGovernance/accessReviews/definitions/' + $definitionId + '/instances?$select=id,status')
+            $instances = Read-GraphListComplete -ValidateOrigin -Uri ('v1.0/identityGovernance/accessReviews/definitions/' + $definitionId + '/instances?$select=id,status')
             if ($instances.Complete -ne $true) { Add-GovOpenAll 'AccessReviews' (Get-GovListReason $instances $false) }
             foreach ($instance in $instances.Items) {
                 $status = ([string](Get-IntuneAppItemValue -Item $instance -Key 'status')).Trim()
@@ -1215,7 +1365,7 @@ function Get-EntraGovernanceEvidence {
                 $instanceId = Get-GovId (Get-IntuneAppItemValue -Item $instance -Key 'id')
                 if ($instanceId -eq '') { Add-GovOpenAll 'AccessReviews' 'Unidentified'; continue }
                 $instanceBase = 'v1.0/identityGovernance/accessReviews/definitions/' + $definitionId + '/instances/' + $instanceId
-                $reviewers = Read-GraphListComplete -Uri ($instanceBase + '/contactedReviewers?$select=id,userPrincipalName')
+                $reviewers = Read-GraphListComplete -ValidateOrigin -Uri ($instanceBase + '/contactedReviewers?$select=id,userPrincipalName')
                 if ($reviewers.Complete -ne $true) { Add-GovOpenAll 'AccessReviews' (Get-GovListReason $reviewers $false) }
                 foreach ($reviewer in $reviewers.Items) {
                     $upn = Get-IntuneAppItemValue -Item $reviewer -Key 'userPrincipalName'
@@ -1225,7 +1375,7 @@ function Get-EntraGovernanceEvidence {
                     $upn = Get-GovUpnById $reviewerId
                     if ($upn -ne '') { [void]$evidence.DependentUpns['AccessReviews'].Add($upn) }
                 }
-                $decisions = Read-GraphListComplete -Uri ($instanceBase + '/decisions?$select=id,principal')
+                $decisions = Read-GraphListComplete -ValidateOrigin -Uri ($instanceBase + '/decisions?$select=id,principal')
                 if ($decisions.Complete -ne $true) { Add-GovOpenAll 'AccessReviews' (Get-GovListReason $decisions $false) }
                 foreach ($decision in $decisions.Items) {
                     $principal = Get-IntuneAppItemValue -Item $decision -Key 'principal'
@@ -1245,7 +1395,7 @@ function Get-EntraGovernanceEvidence {
         # -- AccessPackages: delivered assignments and their target --
         $assignments = @{ Items = @(); Complete = $true }
         if (-not $gated.ContainsKey('AccessPackages')) {
-            $assignments = Read-GraphListComplete -Uri 'v1.0/identityGovernance/entitlementManagement/assignments?$filter=state eq ''Delivered''&$expand=target'
+            $assignments = Read-GraphListComplete -ValidateOrigin -Uri 'v1.0/identityGovernance/entitlementManagement/assignments?$filter=state eq ''Delivered''&$expand=target'
             if ($assignments.Complete -ne $true) { Add-GovOpenAll 'AccessPackages' (Get-GovListReason $assignments $true) }
         }
         foreach ($assignment in $assignments.Items) {
@@ -1280,7 +1430,7 @@ function Get-EntraGovernanceEvidence {
                 $subjectId = ''
                 if ($upnToId.ContainsKey($subject)) { $subjectId = Get-GovId $upnToId[$subject] }
                 if ($subjectId -eq '') { continue }
-                $memberOf = Read-GraphListComplete -Uri ('v1.0/users/' + $subjectId + '/transitiveMemberOf/microsoft.graph.group?$select=id&$top=999')
+                $memberOf = Read-GraphListComplete -MembershipKey id -Uri ('v1.0/users/' + $subjectId + '/transitiveMemberOf/microsoft.graph.group?$select=id&$top=999')
                 if ($memberOf.Complete -ne $true) { continue }
                 $groupIds = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
                 foreach ($group in $memberOf.Items) { $id = Get-GovId (Get-IntuneAppItemValue -Item $group -Key 'id'); if ($id -ne '') { [void]$groupIds.Add($id) } }
@@ -1288,7 +1438,8 @@ function Get-EntraGovernanceEvidence {
                     $inOpenGroup = @($openGroups[$feature] | Where-Object { $groupIds.Contains($_) }).Count -gt 0
                     # A member of an unfinished group IS a member: a positive. A subject outside every unfinished group is settled.
                     if ($inOpenGroup) { [void]$evidence.DependentUpns[$feature].Add($subject) }
-                    [void]$settled[$feature].Add($subject)
+                    # Reverse omission cannot disprove membership of a hidden group.
+                    if ($inOpenGroup -or -not $accessGaps[$feature]) { [void]$settled[$feature].Add($subject) }
                 }
             }
             foreach ($feature in $openFeatures) { $evidence.UnresolvedAllExcept.Add(@{ Feature = $feature; Except = $settled[$feature] }) }
@@ -1306,19 +1457,20 @@ function Get-EntraGovernanceEvidence {
     $evidence.UnreadSources = [string[]]$unread
     if ($unread.Count -gt 0) { $evidence.FailureReason = $evidence.FeatureReasons[$unread[0]] }
     $evidence.Complete = ($unread.Count -eq 0)
+    $warningFeatures = @($unread | Where-Object { -not $accessGaps[$_] -or $independentGaps[$_] })
 
     if ($evidence.Complete) {
         Write-Host "  Entra governance read completely ($($evidence.PimGroupCount) PIM-managed group(s) of $($evidence.CandidateGroupCount) candidate(s))." -ForegroundColor Green
-    } else {
-        Write-Warning "  Entra governance not fully read: $(($unread | ForEach-Object { "$_ ($($evidence.FeatureReasons[$_]))" }) -join ', ')."
+    } elseif ($warningFeatures.Count) {
+        Write-Warning "  Entra governance not fully read: $(($warningFeatures | ForEach-Object { "$_ ($($evidence.FeatureReasons[$_]))" }) -join ', ')."
     }
     $counts = ($features | ForEach-Object { "$_=$($evidence.DependentUpns[$_].Count)" }) -join ' '
     Write-Log "Entra governance evidence: complete=$($evidence.Complete) reason=$($evidence.FailureReason) candidates=$($evidence.CandidateGroupCount) pimGroups=$($evidence.PimGroupCount) notPimCapable=$($notPimCapable.Count) discovery=$($evidence.GroupDiscoveryComplete) dependents: $counts"
-    if ($null -ne $SkippedWarnings -and -not $evidence.Complete) {
-        if (@($unread | Where-Object { $evidence.FeatureReasons[$_] -eq 'MissingScope' }).Count -gt 0) {
+    if ($null -ne $SkippedWarnings -and $warningFeatures.Count) {
+        if (@($warningFeatures | Where-Object { $evidence.FeatureReasons[$_] -eq 'MissingScope' }).Count -gt 0) {
             [void]$SkippedWarnings.Add('Entra governance (PIM for Groups, approvers, access reviews, access packages) - the app registration lacks a governance read permission; re-run the setup script and grant admin consent')
         } else {
-            [void]$SkippedWarnings.Add("Entra governance (PIM for Groups, approvers, access reviews, access packages) - not fully read ($($unread -join ', '))")
+            [void]$SkippedWarnings.Add("Entra governance (PIM for Groups, approvers, access reviews, access packages) - not fully read ($($warningFeatures -join ', '))")
         }
     }
     return $evidence
@@ -1352,4 +1504,160 @@ function ConvertTo-UtcDate {
     return $null
 }
 
-Export-ModuleMember -Function Get-EntraData, Get-IntuneAppProtectionEvidence, Get-EntraGovernanceEvidence, ConvertTo-UtcDate
+# A role that master already knew was incomplete must never acquire a credit.
+# Only a structurally successful read with one of the two new gaps qualifies.
+function Test-LoaRetainedRoleExclusion {
+    param($Policy,$Data)
+    if (-not $Policy.ExcludeRolesIncomplete -or -not $Data.AdminRolesLoaded -or
+        -not $Data.IncompleteRoleTemplates) { return $false }
+    $eligible = $false
+    foreach ($role in $Policy.ExcludeRoles) {
+        if (-not $Data.IncompleteRoleTemplates.Contains($role)) { continue }
+        if ($Data.RoleReadFailures[$role] -or -not $Data.RoleGroups[$role]) { return $false }
+        $gap = $false
+        foreach ($group in $Data.RoleGroups[$role].Keys) {
+            $read = $Data.GroupReadEvidence[$group]
+            if ($read.Complete) { continue }
+            if (-not $read.FirstComplete) { return $false }
+            $short = $read.FirstCause -eq 'CountShortfall' -and $null -ne $read.FirstCount -and
+                     -not $read.AccessGap -and $read.Recovery -ne 'Recovered'
+            $access = $read.AccessGap -and $read.Grant -ne 'Granted' -and
+                      $read.Visibility -in 'Hidden','Unresolved' -and $read.Cause -eq 'MembershipAccess'
+            if (-not ($short -or $access)) { return $false }
+            $gap = $true
+        }
+        if (-not $gap) { return $false }
+        $eligible = $true
+    }
+    return $eligible
+}
+
+function Get-LoaCaScopeEvidence {
+    # No directory calls here. The four legacy outputs price the account.
+    # Only verified inclusions with settled exclusions populate the display view.
+    param($EntraData, $AllUPNs, $GuestUpns)
+    $map = @{General=@{}; Risk=@{}; ScopedGeneral=@{}; ScopedRisk=@{}
+             UnknownGeneral=@{}; UnknownRisk=@{}; Evidence=@{}}
+    $listGap = if ($EntraData.CaPoliciesSkipped) { 'MalformedPolicy' }
+               elseif (-not $EntraData.CaDataLoaded) { 'PolicyList' }
+    $dims = 'General','ScopedGeneral','Risk','ScopedRisk'
+    foreach ($u in $AllUPNs) {
+        $record = @{Source='Mapped'; Markers=@()}
+        foreach ($dim in $dims) {
+            $record[$dim] = @{Matches=@{}; Causes=@()}
+            if ($listGap) { $record[$dim].Causes += $listGap }
+        }
+        $map.Evidence[$u] = $record
+    }
+
+    foreach ($kind in 'General','Risk') {
+        $prefix = if ($kind -eq 'General') { 'Ca' } else { 'Risk' }
+        $pricing = @{}
+        $sequence = 0
+        foreach ($bucket in 'IncludeAll','Scoped') {
+            $all = $bucket -eq 'IncludeAll'
+            foreach ($policy in $EntraData[$prefix+'Policies'+$bucket]) {
+                $sequence++
+                $key = if ($policy.PolicyKey) { $policy.PolicyKey } else { "fixture-$sequence" }
+                $label = if ([string]::IsNullOrWhiteSpace($policy.Name)) { 'Unnamed policy' } else { $policy.Name }
+                $retain = Test-LoaRetainedRoleExclusion $policy $EntraData
+                $open = @{}
+                foreach ($side in 'Include','Exclude') {
+                    foreach ($group in $policy[$side+'Groups']) {
+                        if (-not $EntraData.GroupReadEvidence[$group].Complete) { $open[$side]=$true }
+                    }
+                }
+                # A failed large expansion can put a scoped policy in the pricing
+                # blanket. Its verified people still belong to the scoped evidence.
+                $scoped = -not $all -or $policy.ScopedTarget
+                $include = $policy.ConfirmedInclude ?? $policy.IncludedUpns
+                $exclude = $policy.ConfirmedExclude ?? $policy.ExcludedUpns
+                $dimensions = @($kind)
+                if ($scoped) { $dimensions += "Scoped$kind" }
+                $targets = $AllUPNs
+                if (-not ($all -or $open.Include -or $policy.IncludeRolesIncomplete -or $policy.IncludesGuests)) {
+                    $targets = $policy.IncludedUpns
+                }
+                foreach ($u in $targets) {
+                    if (-not $AllUPNs.Contains($u) -or $policy.ExcludedUpns.Contains($u)) { continue }
+                    $guest = $GuestUpns.Contains($u)
+                    if ($guest -and $policy.ExcludesGuests) { continue }
+                    $guestMatch = $guest -and $policy.IncludesGuests
+                    $priced = $all -or $policy.IncludedUpns.Contains($u) -or $guestMatch
+                    if ($priced -and (-not $policy.ExcludeRolesIncomplete -or $retain)) {
+                        if (-not $pricing[$u]) { $pricing[$u] = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase) }
+                        # A guest already credited by name did not acquire a scoped flag on the guest-only pass.
+                        $newName = $pricing[$u].Add($policy.Name)
+                        if (-not $all -and ($newName -or $policy.IncludedUpns.Contains($u))) { $map["Scoped$kind"][$u]=$true }
+                    }
+                    if (($priced -and $policy.ExcludeRolesIncomplete) -or (-not $priced -and $policy.IncludeRolesIncomplete)) {
+                        $map["Unknown$kind"][$u]=$true
+                    }
+
+                    if ($exclude.Contains($u)) {
+                        # A member verified before a failed large exclusion is outside.
+                        # The legacy size shortcut can still retain a charge for pricing.
+                        if ($priced -and (-not $policy.ExcludeRolesIncomplete -or $retain)) {
+                            foreach ($dim in $dimensions) { $map.Evidence[$u][$dim].RetainedExclusion = $true }
+                        }
+                        continue
+                    }
+                    $inside = -not $scoped -or $guestMatch -or $include.Contains($u)
+                    $causes = @()
+                    if (-not $inside) {
+                        if ($open.Include) { $causes += 'DirectInclusion' }
+                        if ($policy.EvidenceIncludeRolesIncomplete -or $policy.IncludeRolesIncomplete) { $causes += 'RoleInclusion' }
+                        if (-not $causes.Count) { continue }
+                    }
+                    if ($open.Exclude) { $causes += 'DirectExclusion' }
+                    if ($policy.ExcludeRolesIncomplete) { $causes += 'RoleExclusion' }
+                    foreach ($dim in $dimensions) {
+                        $entry = $map.Evidence[$u][$dim]
+                        if ($causes.Count) {
+                            foreach ($reason in $causes) {
+                                if ($reason -notin $entry.Causes) { $entry.Causes += $reason }
+                            }
+                        } else { $entry.Matches[$key]=$label }
+                    }
+                }
+            }
+        }
+        foreach ($kv in $pricing.GetEnumerator()) { $map[$kind][$kv.Key] = ($kv.Value | Sort-Object) -join '; ' }
+    }
+    foreach ($record in $map.Evidence.Values) {
+        foreach ($dim in $dims) {
+            $entry = $record[$dim]
+            $entry.Count = $entry.Matches.Count
+            $entry.Labels = if ($entry.Count) { ($entry.Matches.Values | Sort-Object) -join '; ' } else { '' }
+            $entry.Remove('Matches')
+            $entry.State = if ($entry.Count) { 'Covered' } elseif ($entry.Causes.Count) { 'Unknown' } else { 'NotCovered' }
+            if ($entry.RetainedExclusion -and $entry.State -eq 'NotCovered') {
+                $entry.Note = 'The account is excluded from a policy whose group list was incomplete. The estimate retains a provisional licensing allowance.'
+            } elseif ($entry.State -eq 'Unknown') {
+                $subject = if ($dim -like '*Risk') { 'risk-based Conditional Access' } else { 'Conditional Access' }
+                $entry.Note = if ('RoleExclusion' -in $entry.Causes) {
+                    'The audit could not confirm whether this account is excluded through its role.'
+                } elseif ('DirectExclusion' -in $entry.Causes) {
+                    "The audit could not confirm whether a group excludes this account from $subject."
+                } elseif ('DirectInclusion' -in $entry.Causes) {
+                    "The audit could not confirm whether a group includes this account in $subject."
+                } elseif ('RoleInclusion' -in $entry.Causes) {
+                    'The audit could not confirm whether a role brings this account into Conditional Access scope.'
+                } elseif ($EntraData.CaPoliciesSkipped -or $EntraData.CaPoliciesScoped.Count -or $EntraData.CaPoliciesIncludeAll.Count -or
+                          $EntraData.RiskPoliciesScoped.Count -or $EntraData.RiskPoliciesIncludeAll.Count) {
+                    'The policy list was incomplete, so Conditional Access coverage is uncertain.'
+                } else { 'The audit could not read the Conditional Access policy list.' }
+            }
+            # Enumeration already has its own whole-source token.
+            if (($entry.State -eq 'Unknown' -and $entry.Causes.Count -gt [int][bool]$listGap) -or
+                # EntraCA retains P1 on an incomplete list. Only a specific risk
+                # marker preserves the unpriced P2 disclosure on a retained exclusion.
+                ($entry.RetainedExclusion -and -not $entry.Count -and ($dim -eq 'Risk' -or ($dim -eq 'General' -and -not $listGap)))) {
+                $record.Markers += "EntraCA$dim"
+            }
+        }
+    }
+    return $map
+}
+
+Export-ModuleMember -Function Get-EntraData, Get-LoaCaScopeEvidence, Get-IntuneAppProtectionEvidence, Get-EntraGovernanceEvidence, ConvertTo-UtcDate

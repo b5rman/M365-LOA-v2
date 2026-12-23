@@ -123,15 +123,30 @@
         if ($naMailboxOpen -and -not $naExoVerified -and -not $naArchive) { $naUnchecked.Add('archive') }
         if ($naArchive)                       { [void]$tradeoffs.Add("archive is capped at 50 GB on E1/Business Basic (no auto-expanding archive) -- add Exchange Online Archiving or keep a plan with expandable archive if more capacity is needed") }
         if ($ctx.HasCpcEnterprise)            { [void]$tradeoffs.Add("Cloud PC Enterprise assigned (requires E3+ as base; downgrade would unbind it)") }
-        if ($ctx.CaPolicies) {
-            $caCount = @($ctx.CaPolicies -split ';' | Where-Object { $_.Trim() }).Count
-            [void]$tradeoffs.Add("$caCount CA $(if ($caCount -eq 1) { 'policy' } else { 'policies' }) require Entra ID P1 (add via EMS or scope-exclude)")
+        # A smaller plan must not suggest withdrawing protection from a potential administrator.
+        $protectPolicies = ($ctx.IsAdmin -and -not $ctx.IsLowPrivAdmin) -or
+            (Test-LoaAdminStatusUnresolved -Ctx $ctx -HighPrivilegeOnly)
+        if ((Get-LoaCaEvidenceView $ctx).General.Count) {
+            $caCount = (Get-LoaCaEvidenceView $ctx).General.Count
+            $requirement = if ($caCount -eq 1) { 'policy requires' } else { 'policies require' }
+            if ($protectPolicies) {
+                [void]$tradeoffs.Add("$caCount Conditional Access $requirement at least Microsoft Entra ID P1")
+            } else {
+                [void]$tradeoffs.Add("$caCount CA $requirement Entra ID P1 (add via EMS or scope-exclude)")
+            }
         }
         if ($ctx.MdoCoverageNonBuiltIn -and $ctx.MdoPolicyCoverage) {
             $mdoCount = @($ctx.MdoPolicyCoverage -split ';\s*' | Where-Object { $_.Trim() -and $_.Trim() -ne 'BuiltInProtection' }).Count
             # A partly read policy list shows this user in scope, but not of how many policies.
             $mdoAtLeast = if ($tenant.ContainsKey('MdoCoverageChecked') -and -not $tenant.MdoCoverageChecked) { 'at least ' } else { '' }
-            if ($mdoCount -gt 0) { [void]$tradeoffs.Add("$mdoAtLeast$mdoCount MDO $(if ($mdoCount -eq 1) { 'policy' } else { 'policies' }) require MDO P1 (add standalone or scope-exclude)") }
+            if ($mdoCount -gt 0) {
+                $requirement = if ($mdoCount -eq 1) { 'policy requires' } else { 'policies require' }
+                if ($protectPolicies) {
+                    [void]$tradeoffs.Add("$mdoAtLeast$mdoCount Defender for Office 365 $requirement Plan 1 coverage")
+                } else {
+                    [void]$tradeoffs.Add("$mdoAtLeast$mdoCount MDO $requirement MDO P1 (add standalone or scope-exclude)")
+                }
+            }
         }
         if ($tenant.ContainsKey('CaDataLoaded') -and -not $tenant.CaDataLoaded) { $naUnchecked.Add('Conditional Access policies') }
         # A partly read Defender policy list that shows this user in scope is the "at least" trade-off above.
@@ -404,12 +419,32 @@
         # Audit finding 31: neither named target has desktop apps. The question is the same for both, so one of them answers.
         $naCopilotGate = Get-LoaCopilotPlanGateForUser -Ctx $ctx -Tenant $tenant -TargetSku 'STANDARDPACK'
 
+        # ONE CLAIM PER LICENSE (2026-12-19): 085's booked consolidation moves a license UP to E5, so it is no right-size target and
+        # the prior-target sentence below ("the no-activation evidence supports that assessment") would be false beside it. Where
+        # one booked SUITE_INVERSION card names a license this card matched and none of the three gates (telephone, Exchange DLP,
+        # Copilot use) answers first, the closing is its own branch: no smaller plan, no co-held removal note, and the card stays
+        # out of remediation packages (a blocked gate marks it too). It comes before the prior-target branch, so another card's
+        # booked target does not bring the removal note back. (On Office 365 E3, 190's E3 to E1 arm and 255 stand down beside the
+        # same claim.)
+        $naConsolidationSkus = if ($priorResults.ContainsKey('SUITE_INVERSION')) {
+            @($priorResults['SUITE_INVERSION'] | Where-Object { $_.Savings -gt 0 } |
+                ForEach-Object { if ($_.Metadata -and $_.Metadata.ContainsKey('FlaggedSkus')) { $_.Metadata.FlaggedSkus } })
+        } else { @() }
+        $naConsolidationClaimed = @($naMatchedAppsSkus | Where-Object { $naConsolidationSkus -contains $_ }).Count -gt 0
+
+        # A separate assessment or a hold owns the decision on these paths.
+        # The generic E1/Basic comparison only depends on CA if it loses P1.
+        $naOffersPlan = -not ($naPhoneGate.Blocked -or $naDlpGate.Blocked -or $naCopilotGate.Blocked -or $naConsolidationClaimed -or $naPriorTarget)
+        $naConsolidationShown = $false
         $closingText = if ($naPhoneGate.Blocked) {
             " No right-size to $naE1Name or $naBasicName is named while the telephone service is open.$($naPhoneGate.Note)$($naDlpGate.Note)"
         } elseif ($naDlpGate.Blocked) {
             " No right-size to $naE1Name or $naBasicName is named: neither carries the Exchange data loss prevention right.$($naDlpGate.Note)"
         } elseif ($naCopilotGate.Blocked) {
             " $(Get-LoaCopilotEvidenceSentence -Ctx $ctx -Tenant $tenant) No right-size to $naE1Name or $naBasicName is named until that use is reviewed: neither has desktop apps."
+        } elseif ($naConsolidationClaimed) {
+            $naConsolidationShown = $true
+            " A consolidation of this suite and its add-ons into one E5 license is assessed separately on this user's card, so no smaller plan is named here. The no-activation evidence above is a separate observation -- consider it when reviewing that consolidation.$verifyClause"
         } elseif ($naPriorTarget) {
             " A specific right-size target for this user is assessed separately on this user's card -- the no-activation evidence above supports that assessment; review the two together rather than choosing a target from this finding alone.$verifyClause$naCoHeldNote"
         } elseif ($tradeoffs.Count -gt 0) {
@@ -418,18 +453,35 @@
             " Right-size candidates, if desktop apps are not needed: $naE1Label or $naBasicLabel -- the two differ in price and family, so compare both against current cost.$naUncheckedNote$verifyClause$naCoHeldNote"
         }
         # A proven zero keeps the candidates, with the same request to check the numbers first as on the cards that book. Also where
-        # another card names the target: not every one of those reads the telephone evidence (080 does not).
+        # another card names the target: not every one of those reads the telephone evidence (080 does not). The note follows
+        # whichever closing was taken unless the telephone or the Exchange DLP gate blocked, so the Copilot and the consolidation
+        # closings carry it too.
         $naPhoneQuiet = $naPhoneGate.State -eq 'Quiet' -and -not $naDlpGate.Blocked
         if ($naPhoneQuiet) { $closingText += $naPhoneGate.Note }
 
         $rec = [Recommendation]::new()
         $rec.Tag        = 'NEVER_ACTIVATED'
+        $naGeneral = (Get-LoaCaEvidenceView $ctx).General
+        if ($naOffersPlan -and $naGeneral.State -eq 'Unknown' -and $naGeneral.Note -and
+            -not $naUnchecked.Contains('Conditional Access policies')) {
+            $naKept = @($ctx.SkuList | Where-Object {
+                $_ -notin $naMatchedAppsSkus -and
+                -not (Test-SkuClaimedByPrior -PriorResults $priorResults -Tags @('DUPLICATE','DUPLICATE_REVIEW') -Sku $_)
+            })
+            $naCheck = @{Token='AAD_PREMIUM'; SkuData=$tenant.SkuData; RemovedSku=''
+                LicenseOffTokens=(Get-LoaUserLicenseOffEntry -Ctx $ctx -Tenant $tenant)
+                DisabledPlans=$(if ($tenant.UserDisabledPlansMap) { $tenant.UserDisabledPlansMap[$ctx.UPN] })}
+            if ((Test-ComplianceTokenSurvives -SkuList $naMatchedAppsSkus @naCheck) -and
+                -not (Test-ComplianceTokenSurvives -SkuList $naKept @naCheck)) {
+                $rec.Metadata.CaScopeNote = $naGeneral.Note
+            }
+        }
         $rec.Category   = 'Never Activated'
         $rec.Text       = "No desktop Office activations on any tracked platform.$webMobileStatement$licenseAge$naAgeUnknownNote$closingText"
         $rec.Savings    = 0
         # Audit finding 37: this tag's remediation step right-sizes to one of those two plans.
-        if ($naDlpGate.Blocked -or $naPhoneGate.Blocked -or $naCopilotGate.Blocked) { $rec.Metadata['RemediationIneligible'] = $true }
-        if ($tenant -and $tenant['IncludeAssessmentText']) { $rec.Metadata.Presentation = @{ DlpBlocked=$naDlpGate.Blocked; PhoneBlocked=$naPhoneGate.Blocked; CopilotBlocked=$naCopilotGate.Blocked; Unchecked=$naUnchecked.ToArray() } }
+        if ($naDlpGate.Blocked -or $naPhoneGate.Blocked -or $naCopilotGate.Blocked -or $naConsolidationClaimed) { $rec.Metadata['RemediationIneligible'] = $true }
+        if ($tenant -and $tenant['IncludeAssessmentText']) { $rec.Metadata.Presentation = @{ ConsolidationShown=$naConsolidationShown; DlpBlocked=$naDlpGate.Blocked; PhoneBlocked=$naPhoneGate.Blocked; CopilotBlocked=$naCopilotGate.Blocked; Unchecked=$naUnchecked.ToArray() } }
         # BF-032: an unmeasured assignment age is an evidence gap, which is what Confidence
         # measures in this repo -- the finding may simply be premature.
         $rec.Confidence = if ($naAgeUnknown) { 'Review' } else { 'Medium' }

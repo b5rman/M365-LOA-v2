@@ -100,14 +100,14 @@ BeforeAll {
         elseif ($OwaClient) { $lookups.EmailApp[$Upn] = [pscustomobject]@{ 'Outlook For Web' = 'True' } }
         $policies = @(if ($DlpCovered) { [pscustomobject]@{ Name = 'Mail policy'; Mode = 'Enable'; Enabled = $true; ExchangeLocation = @('All') } })
         $tenant = @{
-            SkuData = $script:fmeSku; ReportPeriod = 'D90'; InactiveSignInDays = 30; MdoCoverageChecked = $true; BusinessFamilyProvisioned = 10
+            AvdEvidence = @{ Loaded = $true; AppPresent = $false }; SkuData = $script:fmeSku; ReportPeriod = 'D90'; InactiveSignInDays = 30; MdoCoverageChecked = $true; BusinessFamilyProvisioned = 10
             UserDisabledPlansMap = $inventory.UserDisabledPlansMap; Lookups = $lookups; ExoConnected = $true; ExoDataPopulated = $true; CaDataLoaded = $true
             TenantFamily = 'Enterprise'; ManagedDevicesLoaded = $true
             ComplianceData = @{ Loaded = $true; DlpPoliciesLoaded = $true; DlpReadState = $(if ($DlpCovered) { 'Partial' } else { 'Complete' }); DlpPolicies = $policies }
             AvailableData = [string[]]@('SignInData', 'ActivityData', 'ActivationsData', 'CopilotData', 'M365AppUsageData', 'EmailAppUsageData', 'TeamsDeviceData')
         }
         $context = Build-UserContext -UPN $Upn -Lookups $lookups -SkuInventoryData $inventory -SkuData $script:fmeSku -Thresholds $thresholds -Now $script:fmeNow `
-            -EntraData @{ AdminRoles = @{}; PimEligibleRoles = $null; PimActiveRoles = $null; CaDataLoaded = $true } `
+            -EntraData @{ AdminRoles = @{}; AdminRolesLoaded = $true; AdminRolesComplete = $true; PimEligibleRoles = $null; PimActiveRoles = $null; CaDataLoaded = $true } `
             -ExoData @{ MdoCoverageByUpn = @{}; MdoPolicyDomains = @{}; MdoAllTenantSources = @{} }
         if ($null -eq $context) { throw 'Build-UserContext returned no context' }
         $context.CaPolicies = ''; $context.RiskPolicies = ''; $context.MdoPolicyCoverage = ''; $context.MdoCoverageNonBuiltIn = $false

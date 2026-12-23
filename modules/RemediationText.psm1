@@ -76,7 +76,7 @@ $script:templates = @{
     VIRAL_CLEANUP = @{
         Title = 'Review trial and self-service licenses'
         Lead = 'Compare each trial or self-service license with the paid suite.'
-        Action = 'Remove only redundant assignments to reduce provisioning conflicts.'
+        Action = 'Remove only the licenses named in each viral/exploratory assessment. Keep a Teams trial that a Teams Trial Transition review names.'
         Verify = 'Check provisioning and access through the suite.'
         Question = 'Which services would remain enabled?'
     }
@@ -421,7 +421,7 @@ $script:templates = @{
     F3_TO_F1 = @{
         Title = 'Compare F3 and F1'
         Lead = 'Check delegates, forwarding and shared access.'
-        Action = 'Consider F1 only if it meets requirements. Retain any separate mailbox license named in the assessment.'
+        Action = 'Consider F1 only if it meets requirements. Retain any separate mailbox or Azure Virtual Desktop license named in the assessment.'
         Verify = 'Test access and mail routing.'
     }
     ENTRA_P2_DOWNGRADE = @{
@@ -666,6 +666,28 @@ function Get-LoaRemediationText {
         }
     }
 
+    # Keep the protected steps in both the raw plan and its customer-facing copy.
+    if ($evidence.PrivilegeReview) {
+        $review = $evidence.PrivilegeReview
+        $bundle = $review.Bundle
+        $checks = @(foreach ($check in $checks) {
+            if ($bundle -and $check -eq 'Business-family seat headroom (300-seat cap)') {
+                'The proposed Business Standard licenses must fit within the 300-seat limit.'
+            } elseif ($script:checkWording.ContainsKey($check)) { $script:checkWording[$check] }
+            else { $check }
+        })
+        return [pscustomobject]@{
+            Title = if ($bundle) { $Package.Action } else { $template.Title }
+            Lead = $review.Lead
+            Checks = $checks
+            Question = $question
+            Actions = [string[]]@($review.Advice)
+            Verify = if ($bundle) { 'Any change should preserve application access and security controls.' }
+                     else { 'Coverage costs are separate from savings.' }
+            ScopeUnit = $unit
+            Status = 'Reviewed'
+        }
+    }
     $lead = $template.Lead
     $actions = [string[]]@($templates.Action | Select-Object -Unique)
     $verify = $template.Verify
@@ -940,7 +962,7 @@ function Copy-LoaDisplayPackage {
         # Both renderers reject a view whose final question or prerequisites differ
         # from its display text. Align the display clone only, after retaining custom
         # instructions and the engine's Exchange verification warnings.
-        if (($Package.DisplayEvidence.Counts -or $text.ScopeUnit -eq 'license product') -and $text.Status -eq 'Reviewed') {
+        if (($Package.DisplayEvidence.Counts -or $Package.DisplayEvidence.PrivilegeReview -or $text.ScopeUnit -eq 'license product') -and $text.Status -eq 'Reviewed') {
             $copy.VerificationQuestion = $text.Question
             $copy.Prerequisites = $text.Checks
         }

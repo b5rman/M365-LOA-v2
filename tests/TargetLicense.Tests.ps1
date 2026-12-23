@@ -392,6 +392,8 @@ Describe 'Accuracy fold -- Get-TargetLicenseBlockers + measured gates (R1/B1/A1/
                 'OneDrive: Files'='0'; 'OneDrive: Synced'='0'; 'OneDrive: Shared'='0'
                 'SharePoint: Files'='0'; 'SharePoint: Shared'='0'; 'SharePoint: Pages'='0'
                 'Assigned Licenses'='SPE_E3'; 'Risk-based CA Policies'=''; 'Missing Data Sources'=''
+                # A tenant read without Azure Virtual Desktop: a base that carries its access rights is held at its tier otherwise.
+                'Azure Virtual Desktop Evidence'='Not set up'
             }
             foreach ($k in $Over.Keys) { $base[$k] = $Over[$k] }
             [PSCustomObject]$base
@@ -611,6 +613,22 @@ Describe 'Accuracy fold -- Get-TargetLicenseBlockers + measured gates (R1/B1/A1/
         }
         It 'A4: no risk-based CA in scope -> no disclosure even on a P2-bundling SPE_E5 base (the gate is the policy, not the bundle)' {
             (Get-BlkTier @{ 'Assigned Licenses'='SPE_E5'; 'Mailbox Size (MB)'='9000' } -Cur 'E5' -Base 'SPE_E5').BlockCodes | Should -Not -Contain 'RISK_CA_P2'
+        }
+
+        It 'C3 risk gap discloses an unpriced and unconfirmed P2 requirement' {
+            $u = Get-BlkTier @{ 'Assigned Licenses'='SPE_E5'; 'Mailbox Size (MB)'='9000'; 'Missing Data Sources'='EntraCARisk' } -Cur 'E5' -Base 'SPE_E5'
+            $u.Review | Should -BeTrue
+            $u.BlockCodes | Should -Contain 'RISK_CA_P2'
+            $u.BlockReason | Should -Match 'could not be confirmed'
+        }
+        It 'A4 (audit finding 07): a risk-based scope that could not be confirmed discloses the P2 strip, and says the scope is unconfirmed' {
+            $u = Get-BlkTier @{ 'Assigned Licenses'='SPE_E5'; 'Mailbox Size (MB)'='9000'; 'Missing Data Sources'='EntraCARoles; EntraRiskCARoles' } -Cur 'E5' -Base 'SPE_E5'
+            $u.Blocked    | Should -BeFalse
+            $u.Review     | Should -BeTrue
+            $u.BlockCodes | Should -Contain 'RISK_CA_P2'
+            $u.BlockReason | Should -Match 'could not be confirmed this run'
+            # The general policy-scope token alone says nothing about a risk-based policy.
+            (Get-BlkTier @{ 'Assigned Licenses'='SPE_E5'; 'Mailbox Size (MB)'='9000'; 'Missing Data Sources'='EntraCARoles' } -Cur 'E5' -Base 'SPE_E5').BlockCodes | Should -Not -Contain 'RISK_CA_P2'
         }
 
         # -- E2: emit EVERY firing blocker, not just the first ----------------------------------
@@ -1288,6 +1306,17 @@ Describe 'Get-TargetComplianceAddon (directional net -- spec 2.4)' {
         $r.Parts      | Should -Contain 'Conditional Access (Entra ID P1)'
         $r.Review     | Should -BeFalse
     }
+    It 'C3 general gap retains one P1 charge even with overlapping markers' -ForEach 'EntraCAGeneral','EntraCAGeneral; EntraCA' {
+        $r = Get-CompAddon @{ 'Missing Data Sources'=$_; 'CA Policy Scope'=' ' }
+        $r.MonthlyEUR | Should -Be (Get-SkuMonthlyPrice 'AAD_PREMIUM')
+        $r.Review | Should -BeTrue
+    }
+    It 'audit finding 07: a policy scope that is unknown for the account keeps Entra P1 conservatively, at Review' {
+        $r = Get-CompAddon @{ 'Missing Data Sources' = 'EntraCARoles' }
+        $r.MonthlyEUR | Should -Be (Get-SkuMonthlyPrice 'AAD_PREMIUM')
+        $r.Review     | Should -BeTrue
+        (Get-CompAddon @{}).MonthlyEUR | Should -Be ([decimal]0) -Because 'the control: a measured empty scope adds nothing'
+    }
     It 'a surviving co-held standalone AAD_PREMIUM SUPPRESSES the CA net (third conjunct)' {
         $r = Get-CompAddon @{ 'Assigned Licenses' = 'SPE_E3; AAD_PREMIUM'; 'CA Policy Scope' = 'Require MFA' }
         $r.MonthlyEUR | Should -Be ([decimal]0)
@@ -1726,6 +1755,8 @@ Describe 'Build-TargetLicenseModel (money model + Appendix A -- spec 3.0/3.1/3.3
                 'Teams Intensity'='None'; 'Exchange Intensity'='Low'
                 # Two complete call logs without a call: an E5 is held at its tier otherwise (audit finding 32).
                 'Disabled Plans'=''; 'Telephone Activity Evidence'="No calls recorded $([char]0x2014) complete"
+                # A tenant read without Azure Virtual Desktop: a base that carries its access rights is held at its tier otherwise.
+                'Azure Virtual Desktop Evidence'='Not set up'
             }
             foreach ($k in $Over.Keys) { $base[$k] = $Over[$k] }
             [PSCustomObject]$base
@@ -2345,6 +2376,7 @@ Describe 'Get-TargetLicenseAggregate (X-Y=C+A + buckets + mix -- spec 2c/3.0)' {
                 'Teams: Team Chat'='0'; 'Teams: Private Chat'='0'; 'Teams: Calls'='0'
                 'Teams: Meetings'='0'; 'Teams Intensity'='None'; 'Exchange Intensity'='Low'
                 'Disabled Plans'=''; 'Telephone Activity Evidence'="No calls recorded $([char]0x2014) complete"   # finding 32
+                'Azure Virtual Desktop Evidence'='Not set up'   # as in New-URow
             }
             foreach ($k in $Over.Keys) { $base[$k] = $Over[$k] }
             [PSCustomObject]$base
@@ -2688,6 +2720,22 @@ Describe 'Get-TargetLicenseAggregate (X-Y=C+A + buckets + mix -- spec 2c/3.0)' {
         $a.AdditionalAnnualEUR  | Should -Be (11.4d)    # (3.68 - 2.73) x 12, the residual
         $a.OpportunityAnnualEUR | Should -Be (71.64d)    # (8.70 - 2.73) x 12
         $a.OpportunityAnnualEUR | Should -Be ($a.CommittedAnnualEUR + $a.AdditionalAnnualEUR)
+    }
+    It 'keeps the Intune reach caveat on a committed row with an additional residual' {
+        Import-Module "$script:RepoRoot/modules/ReportSnapshot.psm1" -DisableNameChecking
+        $r = New-ARow @{
+            'Assigned Licenses'='STANDARDPACK'; 'Mailbox Size (MB)'='2'
+            'Exchange: Sent'='0'; 'Exchange: Received'='0'
+            'OneDrive: Files'='0'; 'OneDrive: Synced'='0'; 'OneDrive: Shared'='0'
+            'SharePoint: Files'='0'; 'SharePoint: Shared'='0'; 'SharePoint: Pages'='0'
+            'All Tags'='FRONTLINE_DOWNGRADE; E3_TO_E1'; 'Estimated Annual Savings (EUR)'='43.32'
+            'Assessment'='Example | '+(Get-IntuneAppProtectionSentence -Leg @{Kind='UnknownReach'}).Trim()
+        }
+        $m = Build-TargetLicenseModel -UserRow $r -SkuData $script:Sku -PlanContext @{ Family='Enterprise'; RealizedSavingsTag='FRONTLINE_DOWNGRADE'; RealizedSavingsEUR=43.32d }
+        $m.Realization | Should -Be Committed
+        $m.Slices.Bucket | Should -Contain Additional
+        $m.Evidence | Should -Match 'Intune app protection could not be confirmed'
+        Get-LoaRightSizingNote @{Users=@($m)} @{} | Should -Match 'Intune app protection could not be confirmed.*additional'
     }
     It 'P7 compliance-lane disjointness: a 110 Compliance Cost + CA_COMPLIANCE tag never enters X-Y/C/A (spec 2.4)' {
         # The model reads ONLY base monthly figures + slices; it never reads the 110-lane column

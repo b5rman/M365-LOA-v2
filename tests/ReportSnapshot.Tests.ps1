@@ -22,6 +22,32 @@ Describe 'LOA report snapshots and archived evidence' {
             @{Phases=@([pscustomobject]@{Number=1;Packages=$pkg});ComplianceLane=@();Unplanned=@()
               Totals=@{UserCount=1;SavingsEUR=$(if ($Original) {3642.48d} else {152.88d});ComplianceCostEUR=0;EffortHours=$pkg.Count}}
         }
+        function New-SampleArchive([string]$Path,[string]$Stamp) {
+            $dir=(New-Item -ItemType Directory -Path $Path).FullName
+            $account=[pscustomobject]@{
+                'User Principal Name'='test@example.invalid';'Display Name'='Test';Department='IT'
+                'Annual License Cost (EUR)'=152.88d;'Monthly License Cost (EUR)'=12.74d
+                'Assessment Confidence'='High';'Uses Desktop Apps'='False';'No Desktop Apps'='True'
+                'Assigned Licenses'='SPE_E3';'License Friendly Names'='Microsoft 365 E3'
+                'Estimated Annual Savings (EUR)'=152.88d;'Estimated Compliance Cost (EUR)'=0
+                'Admin Privilege Level'='';'Copilot Active Apps'='';'Has Exchange License'='True';'Has Teams License'='True'
+                'Has OneDrive License'='True';'Has SharePoint License'='True';'Savings Breakdown'='DISABLED_ACCOUNT=152.88'
+                'Assessment Category'='Disabled Account';'Assessment Tier'=1;'All Tags'='DISABLED_ACCOUNT'
+                'Assessment'='Sign-in is blocked.';'Assessment Summary'='Sign-in is blocked.';'Assessment Details'='Sign-in is blocked.'
+                'Exchange Intensity'='Low';'Teams Intensity'='Low';'OneDrive Intensity'='Low';'SharePoint Intensity'='Low'
+            }
+            $account | Export-Csv "$dir/M365_LicenseOptimization_$stamp.csv"
+            New-SampleInventory @{SkuPartNumber='SPE_E3';Total=1;ConsumedUnits=1;Available=0;'Monthly Unit Price (EUR)'=12.74d
+                'Friendly Name'='Microsoft 365 E3';'Annual Total Cost (EUR)'=152.88d;'Next Lifecycle Date'=''} |
+                Export-Csv "$dir/M365_SkuInventory_$stamp.csv"
+            @(
+                [pscustomobject]@{Tier='Overview';Category='Tenant';Users='Synthetic';'Annual Amount (EUR)'='';'Pct of Spend'=''}
+                [pscustomobject]@{Tier='Overview';Category='Total Annual M365 Spend';Users=1;'Annual Amount (EUR)'='152.88';'Pct of Spend'='100'}
+                [pscustomobject]@{Tier='Overview';Category='Estimated Optimization Potential';Users=1;'Annual Amount (EUR)'='152.88';'Pct of Spend'='100'}
+            ) | Export-Csv "$dir/M365_ExecutiveSummary_$stamp.csv"
+            "Tenant: Synthetic`nReport Period: D90" | Set-Content "$dir/M365_OptimizationSummary_$stamp.txt"
+            $dir
+        }
     }
     BeforeEach {
         $row=[pscustomobject]@{'User Principal Name'='test@example.invalid';'Estimated Annual Savings (EUR)'='152,88';'Estimated Compliance Cost (EUR)'='0'}
@@ -33,6 +59,7 @@ Describe 'LOA report snapshots and archived evidence' {
         )
         $opts=@{Stamp='20260721_124546';Period='D90';Rows=@($row);Inventory=@($inv);Summary=$summary}
     }
+    AfterAll { Remove-Variable LoaHoldTest -Scope Global -ErrorAction SilentlyContinue }
     It 'limits the trial notice to positive savings on the relevant assignment in <_> mode' -ForEach @('Live','Reproduce','Reassess') {
         $mode=$_
         $plan=New-SamplePlan -Original
@@ -360,30 +387,11 @@ Describe 'LOA report snapshots and archived evidence' {
     }
     It 'publishes a validated archived report set with the original account and amount' -Skip:(-not (Get-Module -ListAvailable ImportExcel)) {
         $stamp=$opts.Stamp
-        $dir=(New-Item -ItemType Directory -Path "$TestDrive/archive").FullName
+        $dir=New-SampleArchive "$TestDrive/archive" $stamp
+        @(foreach ($count in -1,0) {
+            [pscustomobject]@{'Group Name'="Group $count";'Member Count'=$count;'Assigned Licenses'='SPE_E3';'Also Direct'=0;'Membership Type'='Assigned';'License Count'=1}
+        }) | Export-Csv "$dir/M365_LicenseGroups_$stamp.csv"
         $dest=Join-Path $TestDrive 'regenerated'
-        $account=[pscustomobject]@{
-            'User Principal Name'='test@example.invalid';'Display Name'='Test';Department='IT'
-            'Annual License Cost (EUR)'=152.88d;'Monthly License Cost (EUR)'=12.74d
-            'Assessment Confidence'='High';'Uses Desktop Apps'='False';'No Desktop Apps'='True'
-            'Assigned Licenses'='SPE_E3';'License Friendly Names'='Microsoft 365 E3'
-            'Estimated Annual Savings (EUR)'=152.88d;'Estimated Compliance Cost (EUR)'=0
-            'Admin Privilege Level'='';'Copilot Active Apps'='';'Has Exchange License'='True';'Has Teams License'='True'
-            'Has OneDrive License'='True';'Has SharePoint License'='True';'Savings Breakdown'='DISABLED_ACCOUNT=152.88'
-            'Assessment Category'='Disabled Account';'Assessment Tier'=1;'All Tags'='DISABLED_ACCOUNT'
-            'Assessment'='Sign-in is blocked.';'Assessment Summary'='Sign-in is blocked.';'Assessment Details'='Sign-in is blocked.'
-            'Exchange Intensity'='Low';'Teams Intensity'='Low';'OneDrive Intensity'='Low';'SharePoint Intensity'='Low'
-        }
-        $account | Export-Csv "$dir/M365_LicenseOptimization_$stamp.csv"
-        New-SampleInventory @{SkuPartNumber='SPE_E3';Total=1;ConsumedUnits=1;Available=0;'Monthly Unit Price (EUR)'=12.74d
-            'Friendly Name'='Microsoft 365 E3';'Annual Total Cost (EUR)'=152.88d;'Next Lifecycle Date'=''} |
-            Export-Csv "$dir/M365_SkuInventory_$stamp.csv"
-        @(
-            [pscustomobject]@{Tier='Overview';Category='Tenant';Users='Synthetic';'Annual Amount (EUR)'='';'Pct of Spend'=''}
-            [pscustomobject]@{Tier='Overview';Category='Total Annual M365 Spend';Users=1;'Annual Amount (EUR)'='152.88';'Pct of Spend'='100'}
-            [pscustomobject]@{Tier='Overview';Category='Estimated Optimization Potential';Users=1;'Annual Amount (EUR)'='152.88';'Pct of Spend'='100'}
-        ) | Export-Csv "$dir/M365_ExecutiveSummary_$stamp.csv"
-        "Tenant: Synthetic`nReport Period: D90" | Set-Content "$dir/M365_OptimizationSummary_$stamp.txt"
         & "$root/Invoke-LOAReportRegeneration.ps1" -RunStamp $stamp -SourceFolder $dir -Destination $dest -Mode Reassess -OutputProfile Secure *> $null
         $out=Join-Path $dest 'Reassessed'
         @(Get-ChildItem $out -File).Count | Should -Be 3
@@ -402,10 +410,155 @@ Describe 'LOA report snapshots and archived evidence' {
         (Read-LoaEmbeddedData (Get-Content "$original/M365_OptimizationHeatmap_$stamp.html" -Raw) USERS).UPN | Should -Be 'test@example.invalid'
         (Read-LoaEmbeddedData (Get-Content "$original/M365_RemediationPlan_$stamp.html" -Raw) REMPLAN).Totals.SavingsEUR | Should -Be 152.88
         Test-Path "$original/M365_LicenseAssessment_$stamp.xlsx" | Should -BeTrue
+        foreach ($folder in $out,$original) {
+            $groups=Import-Excel -Path "$folder/M365_LicenseAssessment_$stamp.xlsx" -WorksheetName 'Group Licensing'
+            $groups.'Member Count' | Should -Be @('Unknown',0)
+        }
+    }
+
+    It 'publishes the set when Windows holds a report, the finished folder and the workspace for a moment' -Skip:(-not (Get-Module -ListAvailable ImportExcel)) {
+        $dir=New-SampleArchive "$TestDrive/brief" $opts.Stamp
+        $dest=Join-Path $TestDrive 'brief-out'
+        # Global: the pause is mocked inside the module, where this file's variables are out of reach.
+        $global:LoaHoldTest=@{Holds=[Collections.Generic.Queue[IO.FileStream]]::new();Held=[Collections.Generic.List[string]]::new();Released=0
+            HashFile=Get-Command Microsoft.PowerShell.Utility\Get-FileHash}
+        Mock Get-FileHash {
+            & $global:LoaHoldTest.HashFile -LiteralPath $LiteralPath
+            $working=@(Get-ChildItem -LiteralPath $dest -Directory -Filter '.working-*' -ErrorAction SilentlyContinue)
+            if (!$working) { return }
+            $inReports=(Split-Path (Split-Path "$LiteralPath") -Leaf) -eq 'reports'
+            # First a rendered report that is about to be moved; then a published file (its folder cannot be moved) and a workspace file.
+            $targets=if (!$inReports -and $global:LoaHoldTest.Held.Count -eq 0) { (Get-ChildItem -LiteralPath $working[0].FullName -File -Filter '*Heatmap*.html').FullName }
+                elseif ($inReports -and $global:LoaHoldTest.Held.Count -eq 1 -and @(Get-ChildItem -LiteralPath (Split-Path "$LiteralPath") -File).Count -eq 3) {
+                    "$LiteralPath"; (Get-ChildItem -LiteralPath $working[0].FullName -File -Filter '*.csv')[0].FullName
+                }
+            foreach ($target in $targets) {
+                $global:LoaHoldTest.Holds.Enqueue([IO.File]::Open($target,'Open','Read','Read'))
+                $global:LoaHoldTest.Held.Add($target)
+            }
+        }
+        # Each pause ends one of these holds. With none left, Windows itself holds a file: then the pause is a real one.
+        Mock Start-Sleep {
+            if ($global:LoaHoldTest.Holds.Count) { $global:LoaHoldTest.Holds.Dequeue().Dispose(); $global:LoaHoldTest.Released++ }
+            else { [Threading.Thread]::Sleep($Milliseconds) }
+        } -ModuleName ReportSnapshot
+        try {
+            & "$root/Invoke-LOAReportRegeneration.ps1" -RunStamp $opts.Stamp -SourceFolder $dir -Destination $dest -Mode Reassess -OutputProfile Secure *> $null
+        } finally { while ($global:LoaHoldTest.Holds.Count) { $global:LoaHoldTest.Holds.Dequeue().Dispose() } }
+        $global:LoaHoldTest.Held.Count | Should -Be 3
+        $global:LoaHoldTest.Released | Should -Be 3
+        @(Get-ChildItem -LiteralPath $dest -Force).Name | Should -Be 'Reassessed'
+        @(Get-ChildItem -LiteralPath "$dest/Reassessed" -File).Count | Should -Be 3
+    }
+
+    It 'reports the failed move, not the cleanup, and publishes nothing when a file stays held' -Skip:(-not (Get-Module -ListAvailable ImportExcel)) {
+        $dir=New-SampleArchive "$TestDrive/lasting" $opts.Stamp
+        $dest=Join-Path $TestDrive 'lasting-out'
+        $global:LoaHoldTest=@{Hold=$null;HashFile=Get-Command Microsoft.PowerShell.Utility\Get-FileHash}
+        Mock Get-FileHash {
+            & $global:LoaHoldTest.HashFile -LiteralPath $LiteralPath
+            if (!$global:LoaHoldTest.Hold -and (Split-Path (Split-Path "$LiteralPath") -Leaf) -eq 'reports') {
+                $global:LoaHoldTest.Hold=[IO.File]::Open("$LiteralPath",'Open','Read','Read')
+            }
+        }
+        Mock Start-Sleep { [Threading.Thread]::Sleep($Milliseconds) } -ModuleName ReportSnapshot
+        $attemptLimit=& (Get-Module ReportSnapshot) { $script:FileRetryAttempts }
+        $failure=$null
+        $warnings=@()
+        try {
+            & "$root/Invoke-LOAReportRegeneration.ps1" -RunStamp $opts.Stamp -SourceFolder $dir -Destination $dest -Mode Reassess -OutputProfile Secure -WarningVariable warnings *> $null
+        } catch { $failure=$_ } finally { if ($global:LoaHoldTest.Hold) { $global:LoaHoldTest.Hold.Dispose() } }
+        $global:LoaHoldTest.Hold | Should -Not -BeNullOrEmpty
+        $failure.Exception.Message | Should -BeLike '*"Move"*denied*'
+        @($warnings | Where-Object { "$_" -like 'Could not delete the working folder*' }).Count | Should -Be 1
+        # Every attempt of the move, then every attempt of the cleanup; more when Windows itself held another file for a moment.
+        Should -Invoke Start-Sleep -ModuleName ReportSnapshot -Times (2*($attemptLimit-1))
+        @(Get-ChildItem -LiteralPath $dest -Directory -Force).Name | Should -BeLike '.working-*'
+    }
+
+    It 'still fails when the set is published but the working folder cannot be deleted' -Skip:(-not (Get-Module -ListAvailable ImportExcel)) {
+        $dir=New-SampleArchive "$TestDrive/cleanup" $opts.Stamp
+        $dest=Join-Path $TestDrive 'cleanup-out'
+        $global:LoaHoldTest=@{Hold=$null;HashFile=Get-Command Microsoft.PowerShell.Utility\Get-FileHash}
+        Mock Get-FileHash {
+            & $global:LoaHoldTest.HashFile -LiteralPath $LiteralPath
+            $folder=Split-Path "$LiteralPath"
+            if (!$global:LoaHoldTest.Hold -and (Split-Path $folder -Leaf) -eq 'reports') {
+                $spare=(Get-ChildItem -LiteralPath (Split-Path $folder) -File -Filter '*.csv')[0].FullName
+                $global:LoaHoldTest.Hold=[IO.File]::Open($spare,'Open','Read','Read')
+            }
+        }
+        $failure=$null
+        try {
+            & "$root/Invoke-LOAReportRegeneration.ps1" -RunStamp $opts.Stamp -SourceFolder $dir -Destination $dest -Mode Reassess -OutputProfile Secure *> $null
+        } catch { $failure=$_ } finally { if ($global:LoaHoldTest.Hold) { $global:LoaHoldTest.Hold.Dispose() } }
+        $failure.Exception.Message | Should -BeLike '*being used by another process*'
+        @(Get-ChildItem -LiteralPath "$dest/Reassessed" -File).Count | Should -Be 3
     }
 
     It 'does not silently use a newer or partial run' {
         { & "$root/Invoke-LOAReportRegeneration.ps1" -RunStamp 20260721_124546 -SourceFolder $TestDrive } | Should -Throw '*Missing matching*'
+    }
+}
+
+Describe 'A file Windows holds for a moment during report regeneration' {
+    BeforeAll {
+        $root=Split-Path $PSScriptRoot
+        Import-Module "$root/modules/ReportSnapshot.psm1" -DisableNameChecking
+        $script:attemptLimit=& (Get-Module ReportSnapshot) { $script:FileRetryAttempts }
+        $script:retryDelay=& (Get-Module ReportSnapshot) { $script:FileRetryDelayMilliseconds }
+    }
+    BeforeEach {
+        $script:tries=0
+        Mock Start-Sleep {} -ModuleName ReportSnapshot
+    }
+    It 'tries a sharing violation and a denied access again, with a pause before each new attempt' {
+        Invoke-LoaFileRetry {
+            $script:tries++
+            if ($script:tries -eq 1) { throw [IO.IOException]::new('simulated: sharing violation') }
+            if ($script:tries -eq 2) { throw [UnauthorizedAccessException]::new('simulated: access denied') }
+        }
+        $script:tries | Should -Be 3
+        Should -Invoke Start-Sleep -ModuleName ReportSnapshot -Times 2 -Exactly -ParameterFilter { $Milliseconds -eq $retryDelay }
+    }
+    It 'stops after the last attempt and reports its error' {
+        $script:attemptLimit | Should -Be 5
+        $script:retryDelay | Should -Be 100
+        { Invoke-LoaFileRetry { $script:tries++; throw [IO.IOException]::new("simulated: attempt $($script:tries)") } } |
+            Should -Throw "simulated: attempt $attemptLimit"
+        $script:tries | Should -Be $attemptLimit
+        Should -Invoke Start-Sleep -ModuleName ReportSnapshot -Times ($attemptLimit-1) -Exactly
+    }
+    It 'does not try a missing <what> again' -ForEach @(
+        @{what='file';move={ param($from,$to) [IO.File]::Move($from,$to) };type=[IO.FileNotFoundException]}
+        @{what='folder';move={ param($from,$to) [IO.Directory]::Move($from,$to) };type=[IO.DirectoryNotFoundException]}
+    ) {
+        $caught=$null
+        try { Invoke-LoaFileRetry $move "$TestDrive/absent" "$TestDrive/target" } catch { $caught=$_.Exception.GetBaseException() }
+        $caught | Should -BeOfType $type
+        Should -Invoke Start-Sleep -ModuleName ReportSnapshot -Times 0 -Exactly
+    }
+    It 'does not try any other kind of error again' {
+        { Invoke-LoaFileRetry { $script:tries++; throw [ArgumentException]::new('simulated: bad argument') } } | Should -Throw 'simulated: bad argument'
+        $script:tries | Should -Be 1
+        Should -Invoke Start-Sleep -ModuleName ReportSnapshot -Times 0 -Exactly
+    }
+    It 'runs every move and the workspace cleanup of the regeneration script through the retry' {
+        # The Supporting files are moved in the Standard profile only, which needs the Word generators; the parsed script covers that move too.
+        $errors=$null
+        $ast=[Management.Automation.Language.Parser]::ParseFile("$root/Invoke-LOAReportRegeneration.ps1",[ref]$null,[ref]$errors)
+        @($errors).Count | Should -Be 0
+        $sites=@($ast.FindAll({ param($node)
+            ($node -is [Management.Automation.Language.InvokeMemberExpressionAst] -and "$($node.Member)" -eq 'Move') -or
+            ($node -is [Management.Automation.Language.CommandAst] -and $node.GetCommandName() -in 'Move-Item','Remove-Item')
+        },$true))
+        $sites.Count | Should -Be 4
+        foreach ($site in $sites) {
+            $parent=$site.Parent
+            while ($parent -and $parent -isnot [Management.Automation.Language.ScriptBlockExpressionAst]) { $parent=$parent.Parent }
+            $parent | Should -Not -BeNullOrEmpty -Because "line $($site.Extent.StartLineNumber) must not move or delete a file without the retry"
+            $parent.Parent.GetCommandName() | Should -Be 'Invoke-LoaFileRetry'
+        }
     }
 }
 

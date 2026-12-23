@@ -1442,7 +1442,8 @@ Describe 'Kiosk already held -- the cards that read 205''s claim' {
         $silent = @{ EmailSend = 0; EmailReceive = 0; EmailTotal = 0; EmailRead = 0
                      Email = [PSCustomObject]@{ 'Send Count' = '0'; 'Receive Count' = '0'; 'Read Count' = '0' }
                      Mailbox = [PSCustomObject]@{ 'Storage Used (Byte)' = '1048576' } }
-        $seat = New-KhOwaSeat -Skus $script:khF3P1 -Override $silent
+        # A Windows VDA license keeps the Azure Virtual Desktop rights, so the F3 to F1 card books (finding 17).
+        $seat = New-KhOwaSeat -Skus (@($script:khF3P1) + 'E3_VDA_only') -Override $silent
         $recs = Invoke-KhSet -Seat $seat
         (Get-KhRec $recs 'EXO_KIOSK').Count | Should -Be 0
         $shelf = Get-KhRec $recs 'EXO_SHELFWARE'

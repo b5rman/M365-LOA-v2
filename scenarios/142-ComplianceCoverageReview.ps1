@@ -14,7 +14,8 @@
         # they aren't authoring business content, aren't the subject of eDiscovery,
         # and aren't a meaningful DLP scope target. Firing here was producing
         # upsell-noise on identities that don't handle the data Purview protects.
-        if ($ctx.IsAdmin) { return $null }
+        # Audit finding 07: an account whose admin status this run could not confirm is not shown to be a non-admin, so the card stands down for it too.
+        if ($ctx.IsAdmin -or (Test-LoaAdminStatusUnresolved -Ctx $ctx)) { return $null }
         # Kiosk-shape accounts (covered by 028-DeviceAccount) are not productivity
         # users; Purview/compliance coverage analysis does not apply.
         if ($priorResults.ContainsKey('DEVICE_ACCOUNT')) { return $null }

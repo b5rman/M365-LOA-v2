@@ -208,7 +208,7 @@ BeforeAll {
         $ctx.EffectiveSkuSet = Get-LoaEffectiveSkuSet -SkuList $Skus -SuiteIncludes $script:paSkuData.SuiteIncludes -DisabledPlans $null
         $ctx.Capabilities = Merge-UserCapabilities -SkuList $ctx.SkuList
         $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
-        $tenant = @{}
+        $tenant = @{ AvdEvidence = @{ Loaded = $true; AppPresent = $false } }
         foreach ($key in $script:paGrid.Tenant.Keys) { $tenant[$key] = Copy-PaValue -Value $script:paGrid.Tenant[$key] }
         $tenant.SkuData = $script:paSkuData; $tenant.TenantFamily = 'Enterprise'
         # A completed DLP read with no policy: unread, a suite or Plan 2 downgrade is held (Get-LoaExchangeDlpGate).

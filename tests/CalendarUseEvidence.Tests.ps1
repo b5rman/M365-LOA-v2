@@ -101,7 +101,7 @@ BeforeAll {
             AvailableData = [string[]]@('SignInData', 'ActivityData', 'ActivationsData', 'CopilotData', 'M365AppUsageData', 'EmailAppUsageData', 'TeamsDeviceData')
         }
         $context = Build-UserContext -UPN $Upn -Lookups $lookups -SkuInventoryData $inventory -SkuData $script:calSku -Thresholds $thresholds -Now $script:calNow `
-            -EntraData @{ AdminRoles = @{}; PimEligibleRoles = $null; PimActiveRoles = $null; CaDataLoaded = $true } `
+            -EntraData @{ AdminRoles = @{}; AdminRolesLoaded = $true; AdminRolesComplete = $true; PimEligibleRoles = $null; PimActiveRoles = $null; CaDataLoaded = $true } `
             -ExoData @{ MdoCoverageByUpn = @{}; MdoPolicyDomains = @{}; MdoAllTenantSources = @{} }
         if ($null -eq $context) { throw 'Build-UserContext returned no context' }
         $context.CaPolicies = ''; $context.RiskPolicies = ''; $context.MdoPolicyCoverage = ''; $context.MdoCoverageNonBuiltIn = $false
@@ -462,6 +462,197 @@ Describe 'Finding 28 card 030: the account with no sign-in on record and a calen
     It '(control) a verdict that reads automation books the whole account on a measured-zero calendar' {
         $run = Invoke-CalSet (New-CalSeat -Skus 'ENTERPRISEPACK' -Arm never -Verdict 'Automation')
         (Get-CalTags $run) | Should -Contain 'AUTOMATION_ACCOUNT'
+    }
+    It 'a service-pattern account is not booked as an automation account beside a calendar: <Name>' -ForEach $script:calUsed {
+        $run = Invoke-CalSet (New-CalSeat -Skus 'ENTERPRISEPACK' -Arm never -Upn 'svc_scan@contoso.com' -Mail @{ Send = 0; Receive = 0; Read = 0; Created = $Created; Interacted = $Interacted })
+        (Get-CalTags $run) | Should -Not -Contain 'AUTOMATION_ACCOUNT'
+        $card = Get-CalCard $run 'NEVER_SIGNED_IN'
+        $card.Count | Should -Be 1
+        Assert-CalMoney $card[0].Savings 0 'NEVER_SIGNED_IN'
+        $card[0].Tier | Should -Be 2
+        $card[0].Metadata['RemediationIneligible'] | Should -BeTrue
+        Assert-CalMoney (Get-CalRowMoney $run) 0 'the row'
+    }
+    It 'the service name does not book what the automation reading leaves beside a calendar' {
+        $run = Invoke-CalSet (New-CalSeat -Skus 'ENTERPRISEPACK' -Arm never -Upn 'svc_scan@contoso.com' -Verdict 'Automation' -Mail @{ Send = 0; Receive = 0; Read = 0; Created = 9; Interacted = 0 })
+        (Get-CalTags $run) | Should -Not -Contain 'AUTOMATION_ACCOUNT'
+        Assert-CalMoney (Get-CalRowMoney $run) 0 'the row'
+    }
+    It 'sent mail beside the calendar does not restore the service-name booking, and no package acts on the card' {
+        $run = Invoke-CalSet (New-CalSeat -Skus 'ENTERPRISEPACK' -Arm never -Upn 'svc_scan@contoso.com' -Mail @{ Send = 20; Receive = 30; Read = 0; Created = 9; Interacted = 0 })
+        (Get-CalTags $run) | Should -Not -Contain 'AUTOMATION_ACCOUNT'
+        Assert-CalMoney (Get-CalRowMoney $run) 0 'the row'
+        (Get-CalCard $run 'NEVER_SIGNED_IN')[0].Metadata['RemediationIneligible'] | Should -BeTrue
+        (Get-CalPackages $run).Keys | Should -Not -Contain 'Reclaim never-used licenses'
+    }
+    It 'a service name with an automation reading and a calendar is offered no conversion: <MailboxMB> MB' -ForEach @(
+        @{ MailboxMB = 200 }
+        @{ MailboxMB = 52000 }
+    ) {
+        $seat = New-CalSeat -Skus 'ENTERPRISEPACK' -Arm never -Upn 'svc_scan@contoso.com' -Verdict 'Automation' -MailboxMB $MailboxMB -Mail @{ Send = 0; Receive = 150; Read = 0; Created = 9; Interacted = 0 }
+        # Two sentences after a leading space, the shape SignInLogCollection builds for an Automation reading.
+        $seat.Ctx.NiEvidence = ' Non-interactive sign-in log (last 7 days): 40 events across 1 app. This pattern is consistent with unattended automation.'
+        $run = Invoke-CalSet $seat
+        (Get-CalTags $run) | Should -Not -Contain 'SHARED_MBX_CANDIDATE'
+        $card = Get-CalCard $run 'NEVER_SIGNED_IN'
+        $card.Count | Should -Be 1
+        $card[0].Tier | Should -Be 2
+        $card[0].Metadata['RemediationIneligible'] | Should -BeTrue
+        $card[0].Text | Should -Match 'consistent with unattended automation'
+        # Seven bullets is a card's maximum (owner).
+        @($card[0].Text -split '(?<=\.)\s+(?=[A-Z])').Count | Should -BeLessOrEqual 7
+        $card[0].Text | Should -Match 'calendar activity: 9 meetings created'
+        $card[0].Text | Should -Not -Match 'shared-mailbox conversion|conversion to a shared mailbox'
+        Assert-CalMoney (Get-CalRowMoney $run) 0 'the row'
+    }
+    It 'a held seat quotes the sign-in reading and says nothing about a conversion: <Name>' -ForEach @(
+        @{ Name = 'no mail';               Seat = @{ Mail = @{ Send = 0;  Receive = 0;   Read = 0; Created = 9; Interacted = 0 } };                    Quoted = $true }
+        @{ Name = 'sent mail';             Seat = @{ Mail = @{ Send = 20; Receive = 150; Read = 0; Created = 9; Interacted = 0 }; MailboxMB = 200 };   Quoted = $true }
+        @{ Name = 'oversize, little mail'; Seat = @{ Mail = @{ Send = 0;  Receive = 30;  Read = 0; Created = 9; Interacted = 0 }; MailboxMB = 52000 }; Quoted = $true }
+        @{ Name = 'Teams client';          Seat = @{ Mail = @{ Send = 0;  Receive = 150; Read = 0; Created = 9; Interacted = 0 }; MailboxMB = 200; TeamsWeb = $true }; Quoted = $false }
+    ) {
+        $splat = $Seat
+        $held = New-CalSeat -Skus 'ENTERPRISEPACK' -Arm never -Upn 'svc_scan@contoso.com' -Verdict 'Automation' @splat
+        $held.Ctx.NiEvidence = ' This pattern is consistent with unattended automation.'
+        $run = Invoke-CalSet $held
+        (Get-CalTags $run) | Should -Not -Contain 'AUTOMATION_ACCOUNT'
+        (Get-CalTags $run) | Should -Not -Contain 'SHARED_MBX_CANDIDATE'
+        $card = Get-CalCard $run 'NEVER_SIGNED_IN'
+        $card.Count | Should -Be 1
+        $card[0].Metadata['RemediationIneligible'] | Should -BeTrue
+        $card[0].Text.Contains('consistent with unattended automation') | Should -Be $Quoted
+        $card[0].Text | Should -Not -Match 'shared-mailbox conversion|conversion to a shared mailbox'
+        Assert-CalMoney (Get-CalRowMoney $run) 0 'the row'
+    }
+    It '(control) the same automation reading without a service name keeps the conversion: <MailboxMB> MB' -ForEach @(
+        @{ MailboxMB = 200 }
+        @{ MailboxMB = 52000 }
+    ) {
+        $run = Invoke-CalSet (New-CalSeat -Skus 'ENTERPRISEPACK' -Arm never -Verdict 'Automation' -MailboxMB $MailboxMB -Mail @{ Send = 0; Receive = 150; Read = 0; Created = 9; Interacted = 0 })
+        (Get-CalTags $run) | Should -Contain 'SHARED_MBX_CANDIDATE'
+    }
+    It 'a received-only service-pattern mailbox with a calendar takes the shared-mailbox conversion, which keeps the calendar' {
+        $run = Invoke-CalSet (New-CalSeat -Skus 'ENTERPRISEPACK' -Arm never -Upn 'svc_scan@contoso.com' -MailboxMB 200 -Mail @{ Send = 0; Receive = 150; Read = 0; Created = 9; Interacted = 0 })
+        (Get-CalTags $run) | Should -Be @('SHARED_MBX_CANDIDATE')
+        $card = (Get-CalCard $run 'SHARED_MBX_CANDIDATE')[0]
+        Assert-CalMoney $card.Savings 330.96d 'the conversion'
+        $card.Tier | Should -Be 1
+        $card.Confidence | Should -BeExactly 'High'
+        Assert-CalMoney (Get-CalRowMoney $run) 330.96d 'the row'
+        $card.Text | Should -Match 'confirm that delegates use this calendar'
+    }
+    It '(control) a service-pattern account with no measured activity is still booked: <Name>' -ForEach @(
+        @{ Name = 'measured zero';          Mail = @{ Send = 0;  Receive = 0;  Read = 0;  Created = 0;  Interacted = 0 } }
+        @{ Name = 'blank created';          Mail = @{ Send = 0;  Receive = 0;  Read = 0;  Created = ''; Interacted = 0 } }
+        @{ Name = 'blank mail cells';       Mail = @{ Send = ''; Receive = ''; Read = ''; Created = 0;  Interacted = 0 } }
+        @{ Name = 'no activity columns';    Mail = @{} }
+        @{ Name = 'no email report row';    Mail = $null }
+    ) {
+        $run = Invoke-CalSet (New-CalSeat -Skus 'ENTERPRISEPACK' -Arm never -Upn 'svc_scan@contoso.com' -Mail $Mail)
+        $card = Get-CalCard $run 'AUTOMATION_ACCOUNT'
+        $card.Count | Should -Be 1
+        $card[0].Tier | Should -Be 1
+        Assert-CalMoney $card[0].Savings 330.96d 'AUTOMATION_ACCOUNT'
+        Assert-CalMoney (Get-CalRowMoney $run) 330.96d 'the row'
+    }
+    # The same arm beside every other measured activity: a name explains none of it away, as on the dormant card.
+    It 'a service-pattern account with measured activity is reviewed, not booked: <Name>' -ForEach @(
+        @{ Name = 'sent mail';            Says = 'email activity';               Set = { param($c) $c.EmailSend = 20; $c.EmailTotal = 20 } }
+        @{ Name = 'one message sent';     Says = 'email activity';               Set = { param($c) $c.EmailSend = 1; $c.EmailTotal = 1 } }
+        @{ Name = 'a little mail in';     Says = 'received mail in the last 90'; Set = { param($c) $c.EmailReceive = 30; $c.EmailTotal = 30 } }
+        @{ Name = 'mail read';            Says = 'mailbox read activity';        Set = { param($c) $c.EmailRead = 4 } }
+        @{ Name = 'Teams activity';       Says = 'Teams activity';               Set = { param($c) $c.TeamsTotal = 5; $c.TeamsChatMsg = 5 } }
+        @{ Name = 'a meeting organized';  Says = 'organized Teams meetings';     Set = { param($c) $c.TeamsMeetingsOrganized = 1 } }
+        @{ Name = 'Teams desktop client'; Says = 'Teams client usage: desktop';  Set = { param($c) $c.TeamsUsesDesktop = $true } }
+        @{ Name = 'Teams web client';     Says = 'Teams client usage: web';      Set = { param($c) $c.TeamsUsesWeb = $true } }
+        @{ Name = 'Teams mobile client';  Says = 'Teams client usage: mobile';   Set = { param($c) $c.TeamsUsesMobile = $true } }
+        @{ Name = 'OneDrive sync';        Says = 'OneDrive activity';            Set = { param($c) $c.ODTotal = 5; $c.ODSynced = 5 } }
+        @{ Name = 'SharePoint files';     Says = 'SharePoint activity';          Set = { param($c) $c.SPTotal = 5; $c.SPViewed = 5 } }
+        @{ Name = 'desktop apps';         Says = 'desktop app usage';            Set = { param($c) $c.UsesDesktop = $true } }
+        @{ Name = 'web apps';             Says = 'web app usage';                Set = { param($c) $c.UsesWeb = $true } }
+        @{ Name = 'mobile apps';          Says = 'mobile app usage';             Set = { param($c) $c.UsesMobile = $true } }
+        @{ Name = 'Power BI report view'; Says = 'Power BI';                     Set = { param($c) $c.PbiRole = 'Viewer'; $c.PbiEventCount = 3 } }
+    ) {
+        $seat = New-CalSeat -Skus 'ENTERPRISEPACK' -Arm never -Upn 'svc_scan@contoso.com'
+        & $Set $seat.Ctx
+        # As Build-UserContext sums it: a read, an organized meeting and a Power BI view are not in it.
+        $c = $seat.Ctx
+        $c.HasAnyActivity = ($c.EmailTotal -gt 0 -or $c.TeamsTotal -gt 0 -or $c.ODTotal -gt 0 -or $c.SPTotal -gt 0 -or $c.UsesDesktop -or $c.UsesWeb -or $c.UsesMobile -or
+            $c.TeamsUsesDesktop -or $c.TeamsUsesWeb -or $c.TeamsUsesMobile)
+        $run = Invoke-CalSet $seat
+        (Get-CalTags $run) | Should -Not -Contain 'AUTOMATION_ACCOUNT'
+        $card = Get-CalCard $run 'NEVER_SIGNED_IN'
+        $card.Count | Should -Be 1
+        Assert-CalMoney $card[0].Savings 0 'NEVER_SIGNED_IN'
+        $card[0].Tier | Should -Be 2
+        $card[0].Confidence | Should -BeExactly 'Review'
+        $card[0].Text.Contains($Says) | Should -BeTrue -Because "the card names the activity: $($card[0].Text)"
+        $card[0].Metadata['RemediationIneligible'] | Should -BeTrue
+        Assert-CalMoney (Get-CalRowMoney $run) 0 'the row'
+        (Get-CalPackages $run).Keys | Should -Not -Contain 'Convert automation to workload identity'
+        (Get-CalPackages $run).Keys | Should -Not -Contain 'Reclaim never-used licenses'
+    }
+    It 'the Directory Synchronization role explains sent mail away no more than a name does' {
+        $seat = New-CalSeat -Skus 'ENTERPRISEPACK' -Arm never
+        $seat.Ctx.IsAdmin = $true; $seat.Ctx.AdminRoles = 'Directory Synchronization Accounts'
+        (Get-CalTags (Invoke-CalSet $seat)) | Should -Contain 'AUTOMATION_ACCOUNT' -Because 'without activity the role still books'
+        $seat.Ctx.EmailSend = 20; $seat.Ctx.EmailTotal = 20; $seat.Ctx.HasAnyActivity = $true
+        $run = Invoke-CalSet $seat
+        (Get-CalTags $run) | Should -Not -Contain 'AUTOMATION_ACCOUNT'
+        Assert-CalMoney (Get-CalRowMoney $run) 0 'the row'
+    }
+    It 'the summary text gives a synchronization account with sent mail no advice meant for a person: <Role>' -ForEach @(
+        @{ Role = 'Directory Synchronization Accounts'; Person = $false }
+        @{ Role = 'Global Administrator';               Person = $true }
+    ) {
+        Import-Module "$PSScriptRoot\..\modules\AssessmentText.psm1" -Force -DisableNameChecking
+        $seat = New-CalSeat -Skus 'ENTERPRISEPACK' -Arm never -Mail @{ Send = 20; Receive = 0; Read = 0; Created = 0; Interacted = 0 }
+        $seat.Ctx.IsAdmin = $true; $seat.Ctx.AdminRoles = $Role; $seat.Ctx.AdminRolesDisplay = $Role
+        $run = Invoke-CalSet $seat
+        (Get-CalTags $run) | Should -Contain 'ADMIN_REVIEW'
+        $shown = New-LoaAssessmentPresentation -Context $seat.Ctx -Recommendations $run.Recs -Row $run.Row -Evidence @{}
+        $shown.Status | Should -Not -Be 'Legacy' -Because 'the fallback renders no details'
+        $shown.Details.Contains('separate non-admin account') | Should -Be $Person
+        $shown.Details.Contains('Verify which services depend on this administrator account.') | Should -Be (-not $Person)
+        $shown.Summary | Should -Match 'Preserve administrator access and any mailbox used for alerts\.'
+        $shown.Summary | Should -Not -Match 'separate account'
+    }
+    It 'a service-named room with recorded calls is reviewed and stays out of every package, reading <Verdict>' -ForEach @(@{ Verdict = '' }, @{ Verdict = 'Automation' }) {
+        $seat = New-CalSeat -Skus 'ENTERPRISEPACK' -Arm never -Upn 'conf_lobby@contoso.com' -Verdict $Verdict
+        if ($Verdict) { $seat.Ctx.NiEvidence = ' This pattern is consistent with unattended automation.' }
+        $seat.Tenant.AvailableData += 'PstnData'; $seat.Tenant.PstnDataComplete = $true; $seat.Tenant.PstnWindowDays = 90
+        $seat.Tenant.PstnDirectRoutingLoaded = $true; $seat.Tenant.PstnDirectRoutingComplete = $true
+        $seat.Tenant.PstnCallProfile = @{ 'conf_lobby@contoso.com' = @{ Domestic = 12; International = 0; Unknown = 0; Conference = 0; DirectRouting = 0; Total = 12 } }
+        $run = Invoke-CalSet $seat
+        (Get-CalTags $run) | Should -Not -Contain 'AUTOMATION_ACCOUNT'
+        $card = Get-CalCard $run 'NEVER_SIGNED_IN'
+        $card.Count | Should -Be 1
+        $card[0].Text | Should -Match '12 calls recorded'
+        $card[0].Text | Should -Not -Match 'unattended automation' -Because 'the reading does not explain the calls'
+        $card[0].Metadata['RemediationIneligible'] | Should -BeTrue
+        (Get-CalPackages $run).Count | Should -Be 0
+        Assert-CalMoney (Get-CalRowMoney $run) 0 'the row'
+    }
+    It 'a received-only service-pattern mailbox takes the shared-mailbox conversion at the same figure' {
+        $run = Invoke-CalSet (New-CalSeat -Skus 'ENTERPRISEPACK' -Arm never -Upn 'svc_scan@contoso.com' -MailboxMB 200 -Mail @{ Send = 0; Receive = 150; Read = 0; Created = 0; Interacted = 0 })
+        (Get-CalTags $run) | Should -Be @('SHARED_MBX_CANDIDATE')
+        Assert-CalMoney (Get-CalCard $run 'SHARED_MBX_CANDIDATE')[0].Savings 330.96d 'the conversion'
+        Assert-CalMoney (Get-CalRowMoney $run) 330.96d 'the row'
+    }
+    It 'a service name does not book what Teams use takes from the automation reading' {
+        $seat = New-CalSeat -Skus 'ENTERPRISEPACK' -Arm never -Upn 'svc_scan@contoso.com' -Verdict 'Automation'
+        $seat.Ctx.TeamsTotal = 5; $seat.Ctx.TeamsPrivateMsg = 5; $seat.Ctx.HasAnyActivity = $true
+        $run = Invoke-CalSet $seat
+        (Get-CalTags $run) | Should -Not -Contain 'AUTOMATION_ACCOUNT'
+        (Get-CalTags $run) | Should -Not -Contain 'SHARED_MBX_CANDIDATE'
+        Assert-CalMoney (Get-CalRowMoney $run) 0 'the row'
+    }
+    It '(control) inside the onboarding window the service name changes nothing: the watch card, no mark' {
+        $run = Invoke-CalSet (New-CalSeat -Skus 'ENTERPRISEPACK' -Arm never -Upn 'svc_scan@contoso.com' -AccountAgeDays 45 -Mail @{ Send = 20; Receive = 0; Read = 0; Created = 0; Interacted = 0 })
+        $card = Get-CalCard $run 'ONBOARDING_WATCH'
+        $card.Count | Should -Be 1
+        $card[0].Metadata.ContainsKey('RemediationIneligible') | Should -BeFalse
+        Assert-CalMoney (Get-CalRowMoney $run) 0 'the row'
     }
     It '(control) the mail-read twin is the same card, unmarked' {
         $run = Invoke-CalSet (New-CalSeat -Skus 'ENTERPRISEPACK' -Arm never -Mail @{ Send = 0; Receive = 0; Read = 4; Created = 0; Interacted = 0 })

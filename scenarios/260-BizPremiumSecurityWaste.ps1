@@ -355,6 +355,9 @@
         $licenseOff260 = Get-LoaUserLicenseOffEntry -Ctx $ctx -Tenant $tenant
         $survivesCa260  = Test-ComplianceTokenSurvives -SkuList $survivorPool260 -RemovedSku $userBizPrem -Token 'AAD_PREMIUM' -SkuData $tenant.SkuData -DisabledPlans $disabledPlans260 -LicenseOffTokens $licenseOff260
         $survivesMdo260 = Test-ComplianceTokenSurvives -SkuList $survivorPool260 -RemovedSku $userBizPrem -Token 'ATP_ENTERPRISE' -SkuData $tenant.SkuData -DisabledPlans $disabledPlans260 -LicenseOffTokens $licenseOff260
+        # Audit finding 07: a Conditional Access policy names a role whose holders are not all known, and this account is confirmed for no policy. Whether
+        # it needs the Entra ID P1 this change takes away is unknown, so the base change is not proposed (the add-on findings below still are).
+        $caScopeOpen260 = ((Test-LoaCaScopeUnresolved -Ctx $ctx) -and -not $inCaScope -and $srcBundlesCa260 -and -not $survivesCa260)
         $addCa  = $inCaScope  -and $srcBundlesCa260  -and -not $survivesCa260
         $addMdo = $inMdoScope -and $srcBundlesMdo260 -and -not $survivesMdo260
         $mdoPrecaution260 = ((-not $mdoChecked260) -and $srcBundlesMdo260 -and -not $survivesMdo260)
@@ -468,10 +471,14 @@
         # Only the MONEY claim ($complianceNote above, gated on the netted amount) follows the
         # netting variables.
         $caLoaded260 = if ($tenant -and $tenant.ContainsKey('CaDataLoaded')) { [bool]$tenant.CaDataLoaded } else { $true }
-        $caStatusNote = if ($inCaScope) {
+        # Audit finding 07: a scope that is unknown for this account is not "no policy scope", and has its own sentence.
+        $caUnchecked260 = Get-LoaCaUncheckedSentence -Ctx $ctx -CaLoaded $caLoaded260
+        $caStatusNote = if ((Get-LoaCaEvidenceView $ctx).ScopedGeneral.Note -or (Get-LoaCaEvidenceView $ctx).General.Note) {
+            ''
+        } elseif ($inCaScope) {
             " A tenant-wide Conditional Access policy applies to this user, though none is individually scoped."
-        } elseif (-not $caLoaded260) {
-            " Conditional Access policies could not be collected this run, so CA dependency could not be checked."
+        } elseif ($caUnchecked260) {
+            $caUnchecked260
         } else {
             " No Conditional Access policy scoped to this user was detected."
         }
@@ -512,7 +519,7 @@
         # keeps the card at Savings 0 / Review: the figure is decided HERE, before the sentence
         # that quotes it, so the voice and the booking agree (the zero-fork rule). The money
         # sentence then carries no label the euro badge matches.
-        if ($netAnnualSave -gt 0 -and -not $needsArchiving260 -and -not $baseRemoved260) {
+        if ($netAnnualSave -gt 0 -and -not $needsArchiving260 -and -not $baseRemoved260 -and -not $caScopeOpen260) {
             $archiveHedged260 = ($holdUnverified260 -or $archiveSizeOpen260)
             $archiveNote260 = if ($holdUnverified260) {
                 " Hold and archive state could not be verified this run (Exchange Online mailbox data is not available for this account). Before downgrading, check other holds and retention policies, and confirm the mailbox has no litigation hold, no auto-expanding archive and no archive of 50 GB or more, since $stdName260 supports none of these."
@@ -580,6 +587,11 @@
             $rec.Savings = if ($archiveHedged260 -or $mamWithhold260 -or $mamNoFigure260 -or $dlpBlocked260) { 0 } else { $quotedAnnual260 }
             $rec.Confidence = if ($archiveHedged260 -or $compAddon -gt 0 -or $spbBaseDependents.Count -gt 0 -or $mamLeg260.Review -or $mamWithhold260 -or $dlpBlocked260 -or $copilotNote260) { 'Review' } else { 'Medium' }
             $rec.Tier = 2
+            $scopeView = Get-LoaCaEvidenceView $ctx
+            $rec.Metadata.CaReplacement = $addCa -and (Get-SkuMonthlyPrice 'AAD_PREMIUM') -gt 0
+            $rec.Metadata.CaScopeNote = if ($rec.Metadata.CaReplacement -and $scopeView.General.Note) {
+                $scopeView.General.Note
+            } else { $scopeView.ScopedGeneral.Note ?? $scopeView.General.Note }
             $results.Add($rec)
         }
 

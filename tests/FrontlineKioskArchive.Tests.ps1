@@ -75,7 +75,7 @@ BeforeAll {
     function script:New-FkaTenant {
         param([string[]]$Disabled = @(), [switch]$NoDisabledMap)
         $tenant = @{
-            SkuData = $script:fkaSkuData
+            AvdEvidence = @{ Loaded = $true; AppPresent = $false }; SkuData = $script:fkaSkuData
             AvailableData = @('SignInData','ActivityData','ActivationsData','M365AppUsageData','EmailAppUsageData')
             ExoConnected = $true; ExoDataPopulated = $true; CaDataLoaded = $true; MdoCoverageChecked = $true
             TenantFamily = 'Enterprise'; CombinedArbitrageSeats = 100

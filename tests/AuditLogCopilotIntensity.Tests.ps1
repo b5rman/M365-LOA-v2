@@ -2502,7 +2502,7 @@ Describe 'Task 4 -- 125 and 095 name what the CONFIRMED audit log shows: 125 the
             $available = @('SignInData', 'ActivityData', 'ActivationsData', 'CopilotData', 'M365AppUsageData', 'EmailAppUsageData', 'TeamsDeviceData') + @($With)
             foreach ($token in $Without) { $available = @($available | Where-Object { $_ -ne $token }) }
             $base = @{
-                SkuData = $script:t4Sku; AvailableData = $available; ReportPeriod = 'D90'; InactiveSignInDays = 30; MdoCoverageChecked = $true; BusinessFamilyProvisioned = 0
+                AvdEvidence = @{ Loaded = $true; AppPresent = $false }; SkuData = $script:t4Sku; AvailableData = $available; ReportPeriod = 'D90'; InactiveSignInDays = 30; MdoCoverageChecked = $true; BusinessFamilyProvisioned = 0
                 UserDisabledPlansMap = @{ $script:ciUpn = @() }; Lookups = @{ Activations = @{} }; ExoConnected = $true; ExoDataPopulated = $true
                 # A complete, empty DLP read: without one a move that removes the Exchange DLP right is held (audit finding 37).
                 ComplianceData = @{ Loaded = $true; DlpPoliciesLoaded = $true; DlpReadState = 'Complete'; DlpPolicies = @() }
@@ -2751,6 +2751,8 @@ Describe 'Task 4 -- D1: a confirmed agent AUTHORING event keeps the seat off Mic
         # report rows present (the F1 gate of all three wants all of it).
         function script:New-T4FSeat {
             param([string[]]$Skus, [hashtable]$Set = @{})
+            # A Windows VDA license (no list price) keeps the Azure Virtual Desktop rights, so card 265's other guards stay the subject here (finding 17).
+            if (-not $Set['HasCpcEnterprise'] -and @($Skus | Where-Object { $_ -in 'SPE_F1', 'Microsoft_365_F3_EEA_(no_Teams)' }).Count -gt 0) { $Skus = @($Skus) + 'E3_VDA_only' }
             $seat = [UserContext]::new()
             $seat.HoldEvidenceState = 'Affirmative'; $seat.HoldEvidenceKinds = [string[]]@('LitigationHold')   # a set hold flag means a measured litigation hold
             $seat.UPN = $script:ciUpn
@@ -2803,12 +2805,13 @@ Describe 'Task 4 -- D1: a confirmed agent AUTHORING event keeps the seat off Mic
             $available = @('SignInData', 'ActivityData', 'ActivationsData', 'CopilotData', 'M365AppUsageData', 'EmailAppUsageData', 'TeamsDeviceData')
             if ($AppsUnmeasured) { $available = @($available | Where-Object { $_ -ne 'M365AppUsageData' }) }
             $base = @{
-                SkuData = $script:t4fSku; AvailableData = $available; ReportPeriod = 'D90'; InactiveSignInDays = 30; MdoCoverageChecked = $true; BusinessFamilyProvisioned = 0
+                AvdEvidence = @{ Loaded = $true; AppPresent = $false }; SkuData = $script:t4fSku; AvailableData = $available; ReportPeriod = 'D90'; InactiveSignInDays = 30; MdoCoverageChecked = $true; BusinessFamilyProvisioned = 0
                 UserDisabledPlansMap = @{ $script:ciUpn = @() }; Lookups = @{ Activations = @{} }; ExoConnected = (-not $ExoUnverified)
                 # A complete, empty DLP read, also on the -NoAudit tenant: without one the Frontline move is held (audit finding 37).
                 ComplianceData = @{ Loaded = $true; DlpPoliciesLoaded = $true; DlpReadState = 'Complete'; DlpPolicies = @() }
             }
             if (-not $ExoUnverified) { $base['ExoDataPopulated'] = $true }
+            if ($null -eq $OffMap) { $base['UserLicenseOffTokensMap'] = @{} }
             if ($NoAudit) { return $base }
             return (New-CiTenant -Entry $Entry -Confirmed $Confirmed -OffMap $OffMap -Extra $base @TenantArgs)
         }

@@ -63,7 +63,7 @@
         $profileNote = if ($actProfile.Count -gt 0) { " Activity in report period: $($actProfile -join ', ')." } else { "" }
 
         # Low-activity flag: minimal email, no external sharing, negligible Teams chat, non-admin
-        $isLowActivity = ($ctx.EmailTotal -lt 30 -and $totalExtShared -eq 0 -and $ctx.TeamsChatMsg -lt 10 -and -not $ctx.IsAdmin)
+        $isLowActivity = ($ctx.EmailTotal -lt 30 -and $totalExtShared -eq 0 -and $ctx.TeamsChatMsg -lt 10 -and -not $ctx.IsAdmin -and -not (Test-LoaAdminStatusUnresolved -Ctx $ctx))
 
         # -- E5 workload usage detection (beyond Purview) --
         # RC6 ord 92/93: split genuine PER-USER USAGE evidence ($e5Workloads, which feeds the
@@ -140,8 +140,9 @@
             $pimDetail = if ($ctx.PimActiveRoles) { $ctx.PimActiveRoles } elseif ($ctx.PimEligibleRoles) { $ctx.PimEligibleRoles } else { "" }
             [void]$e5Workloads.Add("PIM roles ($pimDetail)")
         }
-        if ($ctx.RiskPolicies) {
-            $riskCount = ($ctx.RiskPolicies -split '; ').Count
+        $riskView = (Get-LoaCaEvidenceView $ctx).Risk
+        $riskCount = $riskView.Count
+        if ($riskCount) {
             [void]$e5Workloads.Add("$riskCount Risk-based CA $(if ($riskCount -eq 1) {'policy'} else {'policies'}) (requires Entra P2)")
         }
         # RC7 ordinal 91: MDO non-built-in coverage is STALE as an "E5-exclusive workload
@@ -305,6 +306,7 @@
 
             $rec = [Recommendation]::new()
             $rec.Tag        = 'PURVIEW_UNDERUTILIZED'
+            if ($riskView.State -eq 'Unknown' -and $riskView.Note) { $rec.Metadata.CaScopeNote = $riskView.Note }
             $rec.Category   = 'Compliance Posture Review'
             $rec.Text       = "No proactive compliance configured ($configSummary).$measurementNote$profileNote$riskNote$usageWarning$lowActNote$e5WorkloadNote"
             $rec.Savings    = 0
@@ -459,7 +461,7 @@
                 # including them made this suppression fire on a near-tautology ("your E5 is
                 # justified because you hold E5") and made this branch structurally
                 # unreachable for most E5 suite users.
-                if ($e5Workloads.Count -gt 0) { return $null }
+                if ($e5Workloads.Count -gt 0 -or $ctx.RiskPolicies) { return $null }
 
                 # Audit finding 37: the scope lookup does not read the settings that narrow an All entry. Where
                 # such a policy covers or may cover this account, nothing below is shown.
@@ -625,8 +627,11 @@
                 # ONE token read, hoisted into a boolean; every arm's wording AND arm 2's
                 # list separator derive from it (BF-112's one-source-of-truth pin counts the
                 # read and the measured literal exactly once each).
-                $riskCaUnmeasured = @($ctx.MissingDataSources) -contains 'EntraCA'
-                $riskCaClause = if ($riskCaUnmeasured) {
+                $riskCaUnmeasured = (@($ctx.MissingDataSources) -contains 'EntraCA') -or ((Test-LoaCaScopeUnresolved -Ctx $ctx -Risk) -and [string]::IsNullOrWhiteSpace([string]$ctx.RiskPolicies))   # finding 07: an open role scope is not a measured zero
+                $riskGap285 = $riskView.State -eq 'Unknown' -and $riskView.Note
+                $riskCaClause = if ($riskGap285) {
+                    "Risk-based CA coverage could not be confirmed"
+                } elseif ($riskCaUnmeasured) {
                     "Risk-based CA was not measured on this run"
                 } else {
                     "no Risk-based CA"
@@ -638,7 +643,7 @@
                 # noun list). Keyed on the hoisted boolean, not on the wording (Optibot's
                 # follow-up: a wording-derived switch would flip if the clause were ever
                 # recapitalised); the token-absent rendering is byte-identical to before.
-                $riskCaListSep = if ($riskCaUnmeasured) { '; ' } else { ', ' }
+                $riskCaListSep = if ($riskCaUnmeasured -or $riskGap285) { '; ' } else { ', ' }
                 $callingNegative = if ($voipProxyCalls -gt 0) {
                     " No confirmed E5-exclusive workload usage was found for this user$riskCaNegative.$voipProxyNote"
                 } elseif ($pstnEvidence.Authoritative) {

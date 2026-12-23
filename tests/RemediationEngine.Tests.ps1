@@ -1443,6 +1443,7 @@ Describe 'Build-RemediationPlan TargetLicense wiring (T2b)' {
                 'Estimated Annual Savings (EUR)'='32.40'; 'Estimated Compliance Cost (EUR)'='0'
                 'Uses Desktop Apps'='No'; 'No Desktop Apps'='Yes'; 'Mailbox Size (MB)'='1229'
                 'Teams: Team Chat'='0'; 'Teams Intensity'='None'; 'Exchange Intensity'='Low'
+                'Azure Virtual Desktop Evidence'='Not set up'   # a read tenant without the service: the view holds a base that carries its rights otherwise
             }
             foreach ($k in $Over.Keys) { $r[$k] = $Over[$k] }
             return [PSCustomObject]$r
@@ -2082,7 +2083,8 @@ Describe 'Spec Lane B -- RemediationActions.json EX-07(a)/EX-14 text sweep' {
         # A fourth, same shape (audit finding 33): OVERLAPPING's Steps now scope the removal to the licence each assessment names, because a row
         # can hold one direct assignment that is proven removable beside one that is not. Its Action, Prerequisites and effort are untouched, so
         # only Steps is excused, and the companion non-vacuity It below pins the new wording whole.
-        $stackMateSteps = @('ONBOARDING_WATCH', 'EXO_KIOSK', 'OVERLAPPING')
+        # A fifth, same shape (audit finding 45): VIRAL_CLEANUP, because a row can hold a Power Apps trial that can go beside a Teams trial that may not.
+        $stackMateSteps = @('ONBOARDING_WATCH', 'EXO_KIOSK', 'OVERLAPPING', 'VIRAL_CLEANUP')
         # ADDITIONS ARE INVISIBLE TO THE LOOP BELOW, which walks MASTER's keys: a brand-new
         # entry in the live JSON is never visited, so it slips past a gate whose name promises
         # "every other Actions entry". Compare the key sets first.
@@ -2130,7 +2132,7 @@ Describe 'Spec Lane B -- RemediationActions.json EX-07(a)/EX-14 text sweep' {
             , @('verify no litigation hold;', 'verify that no hold or retention policy applies;')
             , @('verify no litigation hold or active archive;', 'verify that no hold or retention policy applies and there is no active archive;')
             , @('Verify hold status in EXO; remove license where no hold applies', 'Verify hold and retention status; remove license where no hold or retention policy applies')
-            , @('Confirm zero usage pattern; reassign F1', 'Check delegates, forwarding and shared mailbox access; keep any mailbox license the assessment names; reassign F1')
+            , @('Confirm zero usage pattern; reassign F1', 'Check delegates, forwarding and shared mailbox access; keep any mailbox or Azure Virtual Desktop license the assessment names; reassign F1')
         )
         $drift = [System.Collections.Generic.List[string]]::new()
         foreach ($p in $script:sweepMasterRaw.Actions.PSObject.Properties) {
@@ -2210,6 +2212,18 @@ Describe 'Spec Lane B -- RemediationActions.json EX-07(a)/EX-14 text sweep' {
         (@($overlap.Prerequisites) -join '|') | Should -Be (@($baseOverlap.Prerequisites) -join '|') -Because 'the exclusion is scoped to Steps ONLY; Prerequisites drift on this entry must still be caught'
         foreach ($field in @('Hygiene', 'Action', 'Phase', 'EffortBaseMin', 'EffortPerUserMin', 'RiskClass')) {
             [string]$overlap.$field | Should -BeExactly ([string]$baseOverlap.$field) -Because "OVERLAPPING $field is untouched by audit finding 33"
+        }
+    }
+
+    It 'GATE NON-VACUITY: the VIRAL_CLEANUP Steps exclusion is load-bearing, correctly scoped, and the new wording is pinned whole' {
+        $viral = $script:sweepRaw.Actions.VIRAL_CLEANUP
+        $baseViral = $script:sweepMasterRaw.Actions.VIRAL_CLEANUP
+        $viral | Should -Not -BeNullOrEmpty -Because 'the excluded entry must still exist'
+        $baseViral.Steps | Should -Be 'Remove viral SKUs that overlap the paid suite; prevents provisioning conflicts' -Because 'non-vacuity: the immutable baseline carries the wording this change replaces'
+        $viral.Steps | Should -BeExactly 'Remove each license the viral/exploratory assessment names, and no other; keep a Teams trial that a Teams Trial Transition review names; prevents provisioning conflicts'
+        (@($viral.Prerequisites) -join '|') | Should -Be (@($baseViral.Prerequisites) -join '|') -Because 'the exclusion is scoped to Steps ONLY; Prerequisites drift on this entry must still be caught'
+        foreach ($field in @('Hygiene', 'Action', 'Phase', 'EffortBaseMin', 'EffortPerUserMin', 'RiskClass')) {
+            [string]$viral.$field | Should -BeExactly ([string]$baseViral.$field) -Because "VIRAL_CLEANUP $field is untouched by audit finding 45"
         }
     }
 
@@ -2530,7 +2544,7 @@ Describe 'Build-RemediationPlan -- a held-back card is no member of a package th
         function script:New-GdTenant {
             param([string]$Upn, [switch]$Pbi, [string[]]$DropToken = @(), [switch]$Truncated)
             $t = @{
-                SkuData = $script:gdSku; TenantFamily = 'Enterprise'; ReportPeriod = 'D90'; InactiveSignInDays = 30
+                AvdEvidence = @{ Loaded = $true; AppPresent = $false }; SkuData = $script:gdSku; TenantFamily = 'Enterprise'; ReportPeriod = 'D90'; InactiveSignInDays = 30
                 AvailableData = [string[]]@('SignInData', 'ActivityData', 'ActivationsData', 'M365AppUsageData')
                 Lookups = @{ Activations = @{} }; UserLicenseOffTokensMap = @{}; UserDisabledPlansMap = @{ $Upn = @() }
                 ExoConnected = $true; MdoCoverageChecked = $true; BusinessFamilyProvisioned = 0
@@ -2727,7 +2741,7 @@ Describe 'Build-RemediationPlan -- 281''s hygiene package directs the removal of
         function script:New-OrPlan {
             param([Parameter(Mandatory)][string]$Name)
             $ctx = New-OrCaseContext $Name
-            $recs = @(Invoke-Scenarios -Scenarios $script:orDef281 -Context $ctx -TenantContext @{ SkuData = $script:orSkuData; AvailableData = [string[]]@() })
+            $recs = @(Invoke-Scenarios -Scenarios $script:orDef281 -Context $ctx -TenantContext @{ AvdEvidence = @{ Loaded = $true; AppPresent = $false }; SkuData = $script:orSkuData; AvailableData = [string[]]@() })
             $row = Build-UserRow -Context $ctx -Recommendations $recs -PrimaryCategory (Get-PrimaryCategory -Results $recs) -SkuInventoryData @{}
             $script:orPlanCount++
             $folder = Join-Path $TestDrive "or-$($script:orPlanCount)"

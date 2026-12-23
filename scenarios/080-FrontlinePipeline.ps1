@@ -117,6 +117,9 @@
 
         # Skip admins (need full suite capabilities)
         if ($ctx.IsAdmin -and -not $ctx.IsLowPrivAdmin) { return $null }
+        # Audit finding 07: a high-privilege role whose holders are not all known could apply to this account (a low-privilege admin included), so
+        # nothing shows the account may take this change. An unread low-privilege role alone does not stop it.
+        if (Test-LoaAdminStatusUnresolved -Ctx $ctx -HighPrivilegeOnly) { return $null }
 
         # Skip if the M365 Apps usage REPORT is missing (not actionable without data).
         # FU-14: this was `if (-not $ctx.M365App)`, a PER-USER row test standing in for a
@@ -254,12 +257,10 @@
         $activationsVerifiable = ($tenant.ContainsKey('AvailableData') -and @($tenant.AvailableData) -contains 'ActivationsData')
         $winActTotal = Get-DesktopActivationCount -Lookups $tenant.Lookups -Upn $ctx.UPN
 
-        $archiveReading080 = Get-ArchiveSizeReading -Ctx $ctx
-        $archiveProvisioned080 = ($ctx.HasArchiveMailbox -or $ctx.ArchiveStatus -eq 'Active' -or
-            $ctx.HasCrossPremisesArchive -or $ctx.AutoExpandingArchive -or $archiveReading080.Measured)
-        $archiveMissingSources080 = @($ctx.PSObject.Properties['MissingDataSources'].Value)
-        $archiveStateUnresolved080 = ($archiveReading080.Malformed -or
-            ($archiveReading080.Unmeasured -and $archiveMissingSources080 -contains 'ArchiveSize'))
+        $archiveState080 = Get-LoaArchiveProvisioning -Ctx $ctx
+        $archiveReading080 = $archiveState080.Reading
+        $archiveProvisioned080 = $archiveState080.Provisioned
+        $archiveStateUnresolved080 = $archiveState080.Unresolved
         $archivePresent080 = ($archiveProvisioned080 -or $archiveStateUnresolved080)
         $archiveSizeSentence080 = if ($archiveReading080.Measured) {
             [decimal]$archiveMb080 = $archiveReading080.Mb
@@ -581,6 +582,9 @@
                 $rescueSurvivesCa  = Test-ComplianceTokenSurvives -SkuList $survivorPool080 -RemovedSku $userPremiumSku -Token 'AAD_PREMIUM'   -SkuData $tenant.SkuData -DisabledPlans $disabledPlans080 -LicenseOffTokens $licenseOff080
                 $rescueBundlesMdo = [bool]($rescueSrcBundlesMdo -and -not $rescueSurvivesMdo)
                 $rescueCaInScope  = [bool]($ctx.CaPolicies -and $ctx.CaPolicies -ne '' -and $rescueSrcBundlesCa -and -not $rescueSurvivesCa)
+                # Audit finding 07: a Conditional Access policy names a role whose holders are not all known, and this account is confirmed for no policy.
+                # Whether it needs the Entra ID P1 the rescue target lacks is unknown, so the move is not proposed.
+                if ((Test-LoaCaScopeUnresolved -Ctx $ctx) -and [string]::IsNullOrWhiteSpace([string]$ctx.CaPolicies) -and $rescueSrcBundlesCa -and -not $rescueSurvivesCa) { return $null }
                 $rescueMdoInScope = [bool]($rescueBundlesMdo -and ($ctx.MdoCoverageNonBuiltIn -or -not $mdoChecked080))
                 # Derived from the amount ACTUALLY netted, never from the branch alone (256's
                 # rule): an unpriced ATP_ENTERPRISE row would add nothing, and narrating a
@@ -604,9 +608,8 @@
                 # note on the entitlement would hide the fetch failure on exactly the seats
                 # whose CA dependency could not be checked. Pinned by test.
                 $caLoaded080 = if ($tenant -and $tenant.ContainsKey('CaDataLoaded')) { [bool]$tenant.CaDataLoaded } else { $true }
-                $caUnknownNote080 = if (($rescueSuiteIncludes -contains 'AAD_PREMIUM') -and -not $caLoaded080) {
-                    " Conditional Access policies could not be collected this run, so CA dependency could not be checked."
-                } else { "" }
+                # Audit finding 07: a scope that is unknown for this account has its own sentence (Get-LoaCaUncheckedSentence).
+                $caUnknownNote080 = if ($rescueSuiteIncludes -contains 'AAD_PREMIUM') { Get-LoaCaUncheckedSentence -Ctx $ctx -CaLoaded $caLoaded080 } else { "" }
                 $mdoBasisNote080 = if ($mdoPrecaution080) {
                     " Defender for Office 365 policy coverage could not be evaluated this run, so the target price includes MDO P1 as a precaution rather than on confirmed coverage."
                 } else { "" }
@@ -765,6 +768,10 @@
                     $rec.Tag = 'FRONTLINE_RESCUE'; $rec.Category = 'Frontline Right-Sizing'
                     if ($f3ImapNote080) { $rec.Metadata['MailProtocolUnchecked'] = $f3ImapGate080.Reading }
                     $rec.Metadata['PlanTargetSku'] = [string]$selected080.BaseSku   # the plan itself: F3 can win over E1 or Business Basic
+                    if ($ctx.CaScopeEvidence -and $rescueSrcBundlesCa -and -not $rescueSurvivesCa -and $selected080.BaseSku -ne $f3TargetSku) {
+                        $rec.Metadata.CaScopeNote = (Get-LoaCaEvidenceView $ctx).General.Note
+                        $rec.Metadata.CaReplacement = $selected080.PurchaseSkus -contains 'AAD_PREMIUM' -and (Get-SkuMonthlyPrice 'AAD_PREMIUM') -gt 0
+                    }
                     $rec.Text = "Has $currentSuiteName ($([char]0x20AC)$($currentPrice.ToString('N2', [cultureinfo]::InvariantCulture))/mo) but only uses web/mobile apps. $capacityText080. $targetCostSentence080$retainedEoaCostDisclosure080$complianceText080$($dlpGate080.Note)$f3ImapNote080 A downgrade may be worth considering."
                     if ($winActTotal -gt 1) {
                         $rec.Text += " Office is activated on $winActTotal Windows/Mac devices; confirm this account's desktop Office needs before changing licences."

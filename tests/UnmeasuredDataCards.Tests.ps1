@@ -75,7 +75,7 @@ BeforeAll {
         foreach ($report in 'emailActivity', 'teamsActivity', 'oneDriveActivity', 'sharePointActivity', 'activations', 'copilotUsage', 'emailAppUsage') { $status[$report] = $true }
         $status.m365AppDetail = 'AppUsage' -notin $Failed
         $status.teamsDeviceUsage = 'TeamsDevice' -notin $Failed
-        $entra = @{ AdminRoles = @{}; PimEligibleRoles = $null; PimActiveRoles = $null; CaDataLoaded = ('Ca' -notin $Failed); ManagedDeviceCount = @{}; ManagedDevices = @{} }
+        $entra = @{ AdminRoles = @{}; AdminRolesLoaded = $true; AdminRolesComplete = $true; PimEligibleRoles = $null; PimActiveRoles = $null; CaDataLoaded = ('Ca' -notin $Failed); ManagedDeviceCount = @{}; ManagedDevices = @{} }
         if ($Devices -and 'Devices' -notin $Failed) {
             $entra.ManagedDeviceCount[$upn] = $Devices
             $entra.ManagedDevices[$upn] = @{ OldestSync = $script:udcNow.AddDays(-2); NewestSync = $script:udcNow.AddDays(-2); StaleCount = 0; NeverSyncedCount = 0 }
@@ -142,9 +142,17 @@ Describe 'Card 271 names the trade-offs it could not check' {
     }
     It 'counts Defender policies as a minimum on a partly read list, and as a number on a whole one' {
         $partly = (Get-Udc271 @{ Failed = 'Mdo'; MdoCoverage = 'SafeLinks:Standard' }).Text
-        $partly | Should -BeLike '*Trade-offs vs. that class of target: at least 1 MDO policy require MDO P1*'
+        $partly | Should -BeLike '*Trade-offs vs. that class of target: at least 1 MDO policy requires MDO P1*'
         $partly | Should -Not -Match 'not checked'
-        (Get-Udc271 @{ MdoCoverage = 'SafeLinks:Standard' }).Text | Should -BeLike '*Trade-offs vs. that class of target: 1 MDO policy require MDO P1*'
+        (Get-Udc271 @{ MdoCoverage = 'SafeLinks:Standard' }).Text | Should -BeLike '*Trade-offs vs. that class of target: 1 MDO policy requires MDO P1*'
+    }
+    It 'uses the correct verb for <Count> policies in both ordinary trade-offs' -ForEach @(
+        @{Count=1; Policies='A'; Phrase='policy requires'}
+        @{Count=2; Policies='A; B'; Phrase='policies require'}
+    ) {
+        $text = (Get-Udc271 @{CaPolicies=$Policies; MdoCoverage=$Policies}).Text
+        $text | Should -BeLike "*$Count CA $Phrase Entra ID P1*"
+        $text | Should -BeLike "*$Count MDO $Phrase MDO P1*"
     }
     It 'says nothing of a check that <Why> (control)' -ForEach @(
         @{ Why = 'was made';                                         With = @{} }

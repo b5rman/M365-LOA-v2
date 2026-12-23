@@ -213,6 +213,8 @@ function Invoke-Scenarios {
                 Add-LoaTeamsPhoneRemovalNote -Rec $rec -Ctx $Context -Tenant $TenantContext -PriorResults $priorResults   # finding 32
                 Set-LoaCopilotUseHold -Rec $rec -Ctx $Context -Tenant $TenantContext   # finding 31: after the notes above, so it sees what the other questions left
                 Set-LoaCopilotPlanHold -Rec $rec -Ctx $Context -Tenant $TenantContext   # finding 31: the cards that propose a smaller plan
+                Set-LoaAvdRightsHold -Rec $rec -Ctx $Context -Tenant $TenantContext -PriorResults $priorResults   # finding 17: a booked move off a suite with Azure Virtual Desktop rights
+                Set-LoaAdminEvidenceHold -Rec $rec -Ctx $Context -ScenarioTag $scenario.Tag   # finding 07: last, so it holds whatever the others left booked
 
                 $allResults.Add($rec)
                 $scenariosFired++
@@ -235,9 +237,42 @@ function Invoke-Scenarios {
         }
     }
 
+    # Audit finding 17: a later card can take the license an earlier booked card relied on for the Azure Virtual Desktop rights, so
+    # every booked card that named such a license is asked once more against all the other cards, in order. A card held here counts as
+    # booking nothing for the cards asked after it. The ones asked before it saw it as booked, which can only hold more, never less.
+    foreach ($rec in $allResults) {
+        if ($rec.Savings -le 0 -or $null -eq $rec.Metadata -or -not $rec.Metadata.ContainsKey('AvdKeeperSku')) { continue }
+        $others = @{}
+        foreach ($other in $allResults) {
+            if ([object]::ReferenceEquals($other, $rec)) { continue }
+            if (-not $others.ContainsKey($other.Tag)) { $others[$other.Tag] = [System.Collections.Generic.List[Recommendation]]::new() }
+            $others[$other.Tag].Add($other)
+        }
+        Set-LoaAvdRightsHold -Rec $rec -Ctx $Context -Tenant $TenantContext -PriorResults $others -Recheck
+    }
+
     # Audit finding 34 follow-up: the one assessment whose wording depends on what LATER scenarios propose.
     # Wording of that tag only; no figure, tier or other card is touched.
     Complete-LoaPbiPpuAccessReview -Results $allResults
+
+    # All claims and amounts have been decided. Qualify only routes that
+    # depend on the unresolved dimension. Keep the existing role-only gates.
+    if ($allResults.Count -and $Context.CaScopeEvidence) {
+        foreach ($card in $allResults) {
+            # Producers know which right the selected route loses. Do not
+            # qualify unrelated findings from the same scenario.
+            $note = $card.Metadata.CaScopeNote
+            if ($card.Tag -eq 'FRONTLINE_BLOCKED') { continue }
+            if (-not $note) { continue }
+            $card.Confidence = 'Review'
+            $card.Metadata.CaScopeNote = $note
+            if (-not $card.Text.Contains($note)) {
+                $lead = $card.Text.TrimEnd()
+                if ($lead -notmatch '[.!?]$') { $lead += '.' }
+                $card.Text = "$lead $note"
+            }
+        }
+    }
 
     # Summary log for this user
     if ($allResults.Count -gt 0) {

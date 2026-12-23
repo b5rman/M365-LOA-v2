@@ -74,7 +74,7 @@ BeforeAll {
     }
     function script:New-DlpTenant {
         param($Compliance, [switch]$NoComplianceKey, [switch]$NoOffMaps, [string]$MissingMap, [hashtable]$OffTokens = @{}, [bool]$ExoConnected = $true)
-        $t = @{ SkuData = $script:sku; AvailableData = @('ActivityData', 'EmailAppUsageData'); Lookups = @{ Activations = @{} }
+        $t = @{ AvdEvidence = @{ Loaded = $true; AppPresent = $false }; SkuData = $script:sku; AvailableData = @('ActivityData', 'EmailAppUsageData'); Lookups = @{ Activations = @{} }
                 BusinessFamilyProvisioned = 0; ExoConnected = $ExoConnected }
         if (-not $NoComplianceKey) { $t.ComplianceData = if ($null -ne $Compliance) { $Compliance } else { script:New-DlpData } }
         if (-not $NoOffMaps) { $t.UserDisabledPlansMap = @{}; $t.UserLicenseOffTokensMap = $OffTokens }
@@ -1164,6 +1164,7 @@ Describe 'Exchange DLP from the collector to the remediation plan' {
                     if ($kind -eq 'two-entries') { [void]$raw."${prefix}Location".Add('other@test.invalid') }
                 }
                 $accountId = 'u-1'
+                Reset-LoaGroupMembershipState -Access Granted
                 $memberId = if ($Read -eq 'group-other') { 'u-2' } else { 'u-1' }
                 Mock Get-MgOrganization { [pscustomobject]@{ VerifiedDomains = @([pscustomobject]@{ Name = 'contoso.onmicrosoft.com'; IsInitial = $true }) } }
                 Mock Connect-IPPSSession { }
@@ -1173,6 +1174,12 @@ Describe 'Exchange DLP from the collector to the remediation plan' {
                     [pscustomobject]@{ Id = 'u-2'; UserPrincipalName = 'two@test.invalid'; DisplayName = 'Two' } }
                 Mock Get-MgGroupMember { [pscustomobject]@{ Id = $memberId } }
                 Mock Get-MgGroupTransitiveMember { [pscustomobject]@{ Id = $memberId } }
+                if ($Read -eq 'group-hidden') {
+                    Reset-LoaGroupMembershipState -Access Missing
+                    Set-LoaGroupVisibility @{Id=$GroupId;Visibility='HiddenMembership'}
+                    Mock Get-MgGroupMember {}
+                    Mock Get-MgGroupTransitiveMember {}
+                }
                 switch ($Read) {
                     'empty'   { Mock Get-DlpCompliancePolicy { } }
                     'broken'  { Mock Get-DlpCompliancePolicy { Write-Error 'the service returned nothing' } }
@@ -1221,6 +1228,7 @@ Describe 'Exchange DLP from the collector to the remediation plan' {
     It '<ProfileName> output: a <Read> read books <Money> and files <Packages> package(s)' -ForEach @(
         foreach ($profileName in 'Standard', 'Secure') {
             @{ ProfileName = $profileName; Read = 'empty'; Money = '40.80'; Packages = 1; Sentence = '' }
+            @{ ProfileName = $profileName; Read = 'group-hidden'; Money = '0'; Packages = 0; Sentence = 'The audit could not determine whether an Exchange data loss prevention policy covers this mailbox.' }
             @{ ProfileName = $profileName; Read = 'group-other'; Money = '40.80'; Packages = 1; Sentence = '' }
             @{ ProfileName = $profileName; Read = 'all'; Money = '0'; Packages = 0; Sentence = 'An Exchange data loss prevention policy covers this mailbox.' }
             @{ ProfileName = $profileName; Read = 'group-member'; Money = '0'; Packages = 0; Sentence = 'An Exchange data loss prevention policy covers this mailbox.' }
@@ -1937,6 +1945,7 @@ Describe '260 and 285 keep premium DLP in simulation mode apart from enforced pr
                 Mock Get-Label { }
                 Mock Get-RetentionCompliancePolicy { }
                 Mock Get-MgUser { [pscustomobject]@{ Id = 'u-1'; UserPrincipalName = $Upn; DisplayName = 'One' } }
+                Reset-LoaGroupMembershipState -Access Granted
                 Mock Get-MgGroup { if ("$Filter" -like "*'Pilot group'*") { [pscustomobject]@{ Id = 'g-1'; DisplayName = 'Pilot group' } } }
                 Mock Get-MgGroupMember { [pscustomobject]@{ AdditionalProperties = @{ userPrincipalName = $Upn } } }
                 Mock Get-DlpCompliancePolicy { $Policies; if ($PartlyRead) { Write-Error 'the service stopped answering' } }
@@ -2251,7 +2260,7 @@ Describe 'Test-LoaHoldsExchangeDlpRight reads each way a licence carries the rig
         }
     }
     It 'holds a part number the catalogue does not know at all' {
-        $tenant = @{ SkuData = $script:sku }
+        $tenant = @{ AvdEvidence = @{ Loaded = $true; AppPresent = $false }; SkuData = $script:sku }
         Test-LoaHoldsExchangeDlpRight -Skus @('MICROSOFT_365_E7_(no_Teams)') -Tenant $tenant | Should -BeTrue
         Test-LoaHoldsExchangeDlpRight -Skus @('SYNTHETIC_UNLISTED') -Tenant $tenant | Should -BeTrue
     }
@@ -3250,6 +3259,8 @@ Describe '265 and 275 keep a mailbox for a guest whose review is held over the D
         $script:s275 = $script:all | Where-Object Tag -eq 'EXO_SHELFWARE'
         $script:f5Stack = @('SPE_F1', 'EXCHANGESTANDARD', 'SPE_F5_COMP')
         function script:New-FrontGuest([string[]]$Skus = $script:f5Stack) {
+            # A Windows VDA license (no list price) keeps the Azure Virtual Desktop rights, so card 265's other guards stay the subject here (finding 17).
+            $Skus = @($Skus) + 'E3_VDA_only'
             $c = script:New-DlpCtx -Skus $Skus -Silent
             $c.IsGuest = $true; $c.UserType = 'Guest'; $c.IsGuestWithLicense = $true
             # A measured idle mailbox (card 265, owner 2026-12-14), so only the guest's DLP right asks to keep it.
@@ -3290,11 +3301,14 @@ Describe '265 and 275 keep a mailbox for a guest whose review is held over the D
             $jobPath = Join-Path $TestDrive 'front-job.json'
             $outPath = Join-Path $TestDrive 'front-seats.json'
             $wrapper = Join-Path $TestDrive 'front-wrapper.ps1'
-            @{ Root = $root; GridPath = "$root\tools\SeatSweep.Grid.psd1"; OutPath = $outPath; Label = 'front'
+            # The grid's F3 stacks with a Windows VDA license beside them, so finding 17 leaves the DLP question to decide.
+            $gridPath = Join-Path $TestDrive 'front-grid.psd1'
+            (Get-Content -LiteralPath "$root\tools\SeatSweep.Grid.psd1" -Raw).Replace("@('SPE_F1', ", "@('SPE_F1', 'E3_VDA_only', ") | Set-Content -LiteralPath $gridPath -Encoding utf8
+            @{ Root = $root; GridPath = $gridPath; OutPath = $outPath; Label = 'front'
                ScannerPath = "$root\tests\ScenarioTagScanner.psm1"; Families = @('Enterprise', 'Business'); PstnData = @($true, $false)
                Shapes = @('gMbxDlpCovered', 'gMbxB2bDlpCovered', 'gMbxDlpClear', 'gMbxCa', 'gMbxB2bArchive')
-               Stacks = @('SPE_F1+EXCHANGESTANDARD+SPE_F5_COMP', 'SPE_F1+EXCHANGESTANDARD+SPE_F5_COMP+EXCHANGEARCHIVE_ADDON',
-                          'SPE_F1+PURVIEW_SUITE_FLW+EXCHANGEARCHIVE_ADDON') } | ConvertTo-Json | Set-Content -LiteralPath $jobPath -Encoding utf8
+               Stacks = @('SPE_F1+E3_VDA_only+EXCHANGESTANDARD+SPE_F5_COMP', 'SPE_F1+E3_VDA_only+EXCHANGESTANDARD+SPE_F5_COMP+EXCHANGEARCHIVE_ADDON',
+                          'SPE_F1+E3_VDA_only+PURVIEW_SUITE_FLW+EXCHANGEARCHIVE_ADDON') } | ConvertTo-Json | Set-Content -LiteralPath $jobPath -Encoding utf8
             # The classes are loaded by 'using module' before the worker, as tools/Invoke-SeatSweep.ps1 starts it.
             Set-Content -LiteralPath $wrapper -Encoding utf8 -Value @(
                 "using module '$root\modules\Classes.psm1'"
@@ -3312,8 +3326,8 @@ Describe '265 and 275 keep a mailbox for a guest whose review is held over the D
             $script:front.scenarioErrors | Should -Be 0
         }
         It 'keeps the downgrade and holds the Plan 1 removal on the 16 seats of <Stack>' -ForEach @(
-            @{ Stack = 'SPE_F1+EXCHANGESTANDARD+SPE_F5_COMP'; Row = 87.96 }
-            @{ Stack = 'SPE_F1+EXCHANGESTANDARD+SPE_F5_COMP+EXCHANGEARCHIVE_ADDON'; Row = 119.16 }
+            @{ Stack = 'SPE_F1+E3_VDA_only+EXCHANGESTANDARD+SPE_F5_COMP'; Row = 87.96 }
+            @{ Stack = 'SPE_F1+E3_VDA_only+EXCHANGESTANDARD+SPE_F5_COMP+EXCHANGEARCHIVE_ADDON'; Row = 119.16 }
         ) {
             $seats = script:Get-Seats @('gMbxDlpCovered', 'gMbxB2bDlpCovered') $Stack
             $seats.Count | Should -Be 8
@@ -3329,7 +3343,7 @@ Describe '265 and 275 keep a mailbox for a guest whose review is held over the D
             }
         }
         It 'holds the downgrade on the 8 seats with no Exchange plan beside F3' {
-            $seats = script:Get-Seats @('gMbxDlpCovered', 'gMbxB2bDlpCovered') 'SPE_F1+PURVIEW_SUITE_FLW+EXCHANGEARCHIVE_ADDON'
+            $seats = script:Get-Seats @('gMbxDlpCovered', 'gMbxB2bDlpCovered') 'SPE_F1+E3_VDA_only+PURVIEW_SUITE_FLW+EXCHANGEARCHIVE_ADDON'
             $seats.Count | Should -Be 8
             foreach ($seat in $seats) {
                 $front = (script:Get-SeatRec $seat 'F3_TO_F1')[0]
@@ -3341,7 +3355,7 @@ Describe '265 and 275 keep a mailbox for a guest whose review is held over the D
         It 'holds the downgrade for the mailbox alone beside a guest review at EUR 0 for another reason (<Shape>)' -ForEach @(
             @{ Shape = 'gMbxCa' }, @{ Shape = 'gMbxB2bArchive' }
         ) {
-            $seats = script:Get-Seats @($Shape) 'SPE_F1+PURVIEW_SUITE_FLW+EXCHANGEARCHIVE_ADDON'
+            $seats = script:Get-Seats @($Shape) 'SPE_F1+E3_VDA_only+PURVIEW_SUITE_FLW+EXCHANGEARCHIVE_ADDON'
             $seats.Count | Should -Be 4
             foreach ($seat in $seats) {
                 (script:Get-SeatRec $seat 'GUEST_REVIEW')[0].savings | Should -Be 0 -Because $seat.seat
@@ -3351,7 +3365,9 @@ Describe '265 and 275 keep a mailbox for a guest whose review is held over the D
             }
         }
         It 'leaves the clear twins on the guest review alone' {
-            foreach ($seat in (script:Get-Seats @('gMbxDlpClear') 'SPE_F1+PURVIEW_SUITE_FLW+EXCHANGEARCHIVE_ADDON')) {
+            $clear = script:Get-Seats @('gMbxDlpClear') 'SPE_F1+E3_VDA_only+PURVIEW_SUITE_FLW+EXCHANGEARCHIVE_ADDON'
+            @($clear).Count | Should -Be 4
+            foreach ($seat in $clear) {
                 (script:Get-SeatRec $seat 'F3_TO_F1').Count | Should -Be 0 -Because $seat.seat
                 $seat.rowSav | Should -Be 98.28 -Because $seat.seat
             }

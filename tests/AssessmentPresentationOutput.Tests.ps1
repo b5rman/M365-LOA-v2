@@ -34,7 +34,7 @@ Describe 'Final account export' {
         }
         foreach ($seat in $seats) {
             $r=$seat.Row
-            @($r.PSObject.Properties).Count | Should -Be 126
+            @($r.PSObject.Properties).Count | Should -Be 127
             if ($seat.Shape -eq 'gMbxCaMdo') {
                 $r.'Savings Breakdown' | Should -BeExactly 'E3_TO_E1=273.96'
                 $r.'Remediation Ineligible Tags' | Should -Match 'GUEST_REVIEW'
@@ -45,7 +45,7 @@ Describe 'Final account export' {
             $r.'Estimated Annual Savings (EUR)' | Should -Be $expected[$seat.Shape][0]
             $r.'Assessment Summary' | Should -Match $expected[$seat.Shape][1]
             $r.'Assessment Summary' | Should -Match $expected[$seat.Shape][2]
-            @($r.PSObject.Properties).Count | Should -Be 128
+            @($r.PSObject.Properties).Count | Should -Be 129
             ($r | Select-Object -Property * -ExcludeProperty 'Assessment Summary','Assessment Details' | ConvertTo-Json -Depth 4 -Compress) | Should -BeExactly $snapshot
         }
         $export = Export-LicenseOptimizationCsv -Rows $seats.Row -OutputFolder $TestDrive

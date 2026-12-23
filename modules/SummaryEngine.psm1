@@ -1722,6 +1722,7 @@ function Build-ExecutiveSummary {
 
     & $addRow "Risk" "Never Signed In (provisioned, no sign-in)" (& $catCount "Never Signed In") "" ""
     & $addRow "Risk" "Viral/Exploratory SKU Alongside Paid Suite" (& $tagCount @('VIRAL_CLEANUP')) "" ""
+    & $addRow "Risk" "Teams Trial Transition (Teams on a paid license absent or not established)" (& $tagCount @('TEAMS_TRIAL_TRANSITION')) "" ""
     & $addRow "Risk" "Room/Equipment on Premium Suite" (& $tagCount @('ROOM_EQUIPMENT')) "" ""
     & $addRow "Risk" "Unlicensed Data Risk (orphaned mailbox/OneDrive)" (& $tagCount @('UNLICENSED_DATA','UNLICENSED_OD_DATA','INACTIVE_MAILBOX_FREE')) "" ""
     & $addRow "Risk" "Workload Data Risk (licensed, right to keep mailbox/OneDrive data absent or not established)" (& $tagCount @('WORKLOAD_DATA_RISK')) "" ""
@@ -2195,6 +2196,7 @@ function Export-OptimizationSummaryText {
     $e5DataHoarder       = 0   # 'inactive hold with license' was a text variant of INACTIVE_HOLD
     $inactiveHold        = & $tagCount @('INACTIVE_HOLD')
     $viralCleanup        = & $tagCount @('VIRAL_CLEANUP')
+    $teamsTrialChange    = & $tagCount @('TEAMS_TRIAL_TRANSITION')
     $highRiskSharing     = & $tagCount @('EXTERNAL_SHARING')
     $noDesktopCount      = & $tagCount @('WEB_MOBILE_ONLY')
     $mobileOnly          = 0   # text sub-classification, no tag
@@ -2245,11 +2247,19 @@ function Export-OptimizationSummaryText {
     # when 235 of those were unlicensed. Licensed rows with a missing source still
     # count. The suffix that claimed a fetch failure is gone: a missing per-user
     # row is not the same as a report that did not download.
+    # Each figure counts affected accounts once, even with multiple gaps.
+    # A row can have both unresolved scope and an absent workload report.
+    $scopeMarkers = 'EntraCAGeneral','EntraCAScopedGeneral','EntraCARisk','EntraCAScopedRisk'
+    $roleMarkers = 'EntraCARoles','EntraRiskCARoles'
+    $nonReportMarkers = $scopeMarkers + $roleMarkers + @('ArchiveSize','EntraCA','AdminRoles','AdminRolesHighPriv')
+    $policyGaps = $scopeGaps = $roleGaps = 0
     $missingSourceUsers  = @($UserRows | Where-Object {
         $missingSources = @([string]$_.'Missing Data Sources' -split ';' |
-            ForEach-Object { $_.Trim() } |
-            Where-Object { $_ -and $_ -cne 'ArchiveSize' })
-        $missingSources.Count -gt 0 -and
+            ForEach-Object { $_.Trim() })
+        if ('EntraCA' -cin $missingSources) { $policyGaps++ }
+        if ($missingSources.Where({ $_ -cin $scopeMarkers }, 'First').Count) { $scopeGaps++ }
+        if ($missingSources.Where({ $_ -cin $roleMarkers }, 'First').Count) { $roleGaps++ }
+        $missingSources.Where({ $_ -and $_ -cnotin $nonReportMarkers }, 'First').Count -gt 0 -and
         $_.'Assigned Licenses' -ne '[UNLICENSED]' -and
         $_.'Assigned Licenses' -ne '[NOT IN DIRECTORY]'
     }).Count
@@ -2855,6 +2865,7 @@ function Export-OptimizationSummaryText {
     [void]$sb.AppendLine("  E5 data hoarder               : $e5DataHoarder <- expensive license retained needlessly for litigation hold (free Inactive Mailbox)")
     [void]$sb.AppendLine("  Inactive hold (cheap SKU)    : $inactiveHold <- cheaper license on held mailbox; review whether account deletion would trigger free Inactive Mailbox conversion")
     [void]$sb.AppendLine("  Viral/exploratory cleanup    : $viralCleanup <- free trial SKUs alongside paid suites (provisioning conflict risk)")
+    [void]$sb.AppendLine("  Teams trial transition       : $teamsTrialChange <- Teams trial or free license, Teams on a paid license absent or not established")
     [void]$sb.AppendLine("  High risk sharing             : $highRiskSharing <- heavy external file sharing without DLP/Purview coverage")
     [void]$sb.AppendLine("")
 
@@ -2972,6 +2983,12 @@ function Export-OptimizationSummaryText {
     # ── DATA QUALITY ──
     [void]$sb.AppendLine("DATA QUALITY:")
     [void]$sb.AppendLine("  Users with missing sources  : $missingSourceUsers$(if ($missingSourceUsers -gt 0) { ' <- per-user report rows absent' } else { '' })")
+    if ($policyGaps -or $scopeGaps -or $roleGaps) {
+        [void]$sb.AppendLine("  Conditional Access collection gaps (accounts, counts can overlap)")
+        [void]$sb.AppendLine("    Policy list incomplete     : $policyGaps")
+        [void]$sb.AppendLine("    Scope unresolved           : $scopeGaps")
+        [void]$sb.AppendLine("    Role scope unresolved      : $roleGaps")
+    }
     # DATA_GAP is the Cloud PC usage-collection gap, not an unrecognised SKU: the licence is
     # named and priced, the usage API is what did not answer. The old label had never been seen
     # by a customer because the card could not fire until the collection failure became

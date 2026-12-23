@@ -112,7 +112,7 @@ BeforeAll {
     }
     function script:New-TestTenantContext {
         return @{
-            SkuData              = $script:minimalSkuData
+            AvdEvidence = @{ Loaded = $true; AppPresent = $false }; SkuData              = $script:minimalSkuData
             # RC2: M365AppUsageData/EmailAppUsageData default to present here (matching every
             # other token in this default fixture) so existing tests -- which predate these
             # two tokens -- keep their pre-RC2 "measured" behavior unchanged. Tests targeting
@@ -127,6 +127,8 @@ BeforeAll {
             AvailableData        = @('SignInData', 'ActivityData', 'ActivationsData', 'CopilotData', 'M365AppUsageData', 'EmailAppUsageData', 'TeamsDeviceData')
             ReportPeriod         = 'D90'
             InactiveSignInDays   = 30
+            # The orchestrator sets both switched-off-plan maps on every run; an empty one means no account has a plan switched off.
+            UserLicenseOffTokensMap = @{}
             MdoCoverageChecked   = $true
             # PR #233: 190/278 now BLOCK on an unmeasured provisioned-seat figure (unknown
             # must not be what lets a saving through). The orchestrator sets this key
@@ -432,7 +434,7 @@ Describe 'Scenario 200 missing Entra ID P1 target price' {
 
         function script:New-E200Tenant {
             return @{
-                SkuData = $script:minimalSkuData
+                AvdEvidence = @{ Loaded = $true; AppPresent = $false }; SkuData = $script:minimalSkuData
                 PimDataLoaded = $true
                 AdminRolesLoaded = $true
                 CaDataLoaded = $true
@@ -627,7 +629,7 @@ Describe 'Scenario evaluation -- unlicensed user returns null' {
         $ctx.IsAccountEnabled = $true
 
         $tenant = @{
-            SkuData = $script:minimalSkuData
+            AvdEvidence = @{ Loaded = $true; AppPresent = $false }; SkuData = $script:minimalSkuData
             AvailableData = @('SignInData', 'ActivityData')
             ReportPeriod = 'D90'
         }
@@ -652,7 +654,7 @@ Describe 'Scenario evaluation -- disabled account' {
         $ctx.SkuList = @('SPE_E3')
         $ctx.EffectiveSkuSet = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
 
-        $tenant = @{ ComplianceData = (New-ClearDlpRead); SkuData = $script:minimalSkuData; AvailableData = @('SignInData', 'ActivityData') }
+        $tenant = @{ ComplianceData = (New-ClearDlpRead); AvdEvidence = @{ Loaded = $true; AppPresent = $false }; SkuData = $script:minimalSkuData; AvailableData = @('SignInData', 'ActivityData') }
         $disabledScenario = $script:allScenarios | Where-Object { $_.Tag -eq 'DISABLED_ACCOUNT' }
         $results = Invoke-Scenarios -Scenarios @($disabledScenario) -Context $ctx -TenantContext $tenant
         $results.Count | Should -BeGreaterThan 0
@@ -679,7 +681,7 @@ Describe 'Scenario evaluation -- 050-NoActivity' {
         # not download -- a bespoke AvailableData array that happens to omit the token would
         # silently retarget the test onto the hedge instead (the BF-139/BF-109 fixture lesson
         # recorded on New-TestTenantContext).
-        $tenant = @{ ComplianceData = (New-ClearDlpRead); SkuData = $script:minimalSkuData; AvailableData = @('SignInData', 'ActivityData', 'M365AppUsageData') }
+        $tenant = @{ ComplianceData = (New-ClearDlpRead); AvdEvidence = @{ Loaded = $true; AppPresent = $false }; SkuData = $script:minimalSkuData; AvailableData = @('SignInData', 'ActivityData', 'M365AppUsageData') }
         $results = Invoke-Scenarios -Scenarios @($noActScenario) -Context $ctx -TenantContext $tenant
         $results.Count | Should -Be 1
         $results[0].Tier | Should -Be 1
@@ -698,7 +700,7 @@ Describe 'Scenario evaluation -- 050-NoActivity' {
         $ctx.EffectiveSkuSet = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
 
         $noActScenario = $script:allScenarios | Where-Object { $_.Tag -eq 'NO_ACTIVITY' }
-        $tenant = @{ SkuData = $script:minimalSkuData; AvailableData = @('SignInData', 'ActivityData') }
+        $tenant = @{ AvdEvidence = @{ Loaded = $true; AppPresent = $false }; SkuData = $script:minimalSkuData; AvailableData = @('SignInData', 'ActivityData') }
         $results = Invoke-Scenarios -Scenarios @($noActScenario) -Context $ctx -TenantContext $tenant
         $results.Count | Should -Be 0
     }
@@ -717,7 +719,7 @@ Describe 'Scenario evaluation -- 090-TeamsUnbundling' {
         $ctx.EffectiveSkuSet = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
 
         $tuScenario = $script:allScenarios | Where-Object { $_.Tag -eq 'TEAMS_UNBUNDLING' }
-        $tenant = @{ SkuData = $script:minimalSkuData; AvailableData = @('ActivityData') }
+        $tenant = @{ AvdEvidence = @{ Loaded = $true; AppPresent = $false }; SkuData = $script:minimalSkuData; AvailableData = @('ActivityData') }
         $results = Invoke-Scenarios -Scenarios @($tuScenario) -Context $ctx -TenantContext $tenant
         $results.Count | Should -Be 0
     }
@@ -3750,7 +3752,7 @@ Describe 'Scenario evaluation -- 095-Shelfware' {
 
         It 'Still demotes to Review with Savings=0 when ActivationsData is unavailable (unchanged pre-existing path)' {
             $tNoAct = @{
-                SkuData = $script:minimalSkuData
+                AvdEvidence = @{ Loaded = $true; AppPresent = $false }; SkuData = $script:minimalSkuData
                 AvailableData = @('SignInData', 'ActivityData')   # NO ActivationsData
                 ReportPeriod = 'D90'
                 Lookups = @{ Activations = @{} }
@@ -6216,6 +6218,8 @@ Describe 'Scenario evaluation -- 165-ViralCleanup' {
     BeforeAll {
         $script:scenario165 = $script:allScenarios | Where-Object { $_.Tag -eq 'VIRAL_CLEANUP' }
         $script:tenant = New-TestTenantContext
+        # Audit finding 45: 165 reads both switched-off-plan maps, as the orchestrator always passes them.
+        $script:tenant.UserLicenseOffTokensMap = @{}
     }
 
     It 'Fires for viral SKU alongside paid suite' {
@@ -8037,6 +8041,42 @@ Describe 'Scenario evaluation -- 080-FrontlinePipeline extended' {
         $rescue = $results | Where-Object { $_.Tag -eq 'FRONTLINE_RESCUE' }
         $rescue | Should -Not -BeNullOrEmpty
         $rescue.Savings | Should -BeGreaterThan 0
+    }
+
+    It 'Audit finding 07: no FRONTLINE_RESCUE off the only Entra ID P1 while the policy scope of the account is unknown; a surviving plan keeps it' {
+        $seat = {
+            param([string[]]$Skus, [string[]]$Missing = @(), [string]$Ca = '')
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = $Skus
+            $ctx.EffectiveSkuSet = [System.Collections.Generic.HashSet[string]]::new([string[]]@($Skus + 'AAD_PREMIUM'), [StringComparer]::OrdinalIgnoreCase)
+            $ctx.HasAnyActivity = $true
+            $ctx.UsesDesktop = $false; $ctx.UsesWeb = $true; $ctx.UsesMobile = $false
+            $ctx.TeamsUsesDesktop = $false; $ctx.TeamsUsesWeb = $true
+            $ctx.HasArchiveMailbox = $true; $ctx.ArchiveSizeMB = 100
+            $ctx.MailboxSizeMB = 5000; $ctx.ODStorageMB = 200
+            $ctx.M365App = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+            $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+            $ctx.CaPolicies = $Ca
+            if ($Missing.Count -gt 0) { $ctx.MissingDataSources = [string[]]$Missing }
+            @(Invoke-Scenarios -Scenarios @($script:scenario080ext) -Context $ctx -TenantContext $script:tenant | Where-Object { $_.Tag -eq 'FRONTLINE_RESCUE' })
+        }
+        $control = & $seat @('SPE_E3')
+        $control.Count | Should -Be 1
+        $control[0].Savings | Should -BeGreaterThan 0
+        (& $seat @('SPE_E3') @('EntraCARoles')).Count | Should -Be 0
+        # Confirmed in scope of another policy: the card nets Entra ID P1 as it always did, the open role adds nothing.
+        $scoped = & $seat @('SPE_E3') @('EntraCARoles') 'Test CA Policy'
+        $scoped.Count | Should -Be 1
+        $scoped[0].Savings | Should -Be (& $seat @('SPE_E3') @() 'Test CA Policy')[0].Savings
+        # A standalone Entra ID P1 stays after the move, so nothing the scope could need is lost.
+        $kept = & $seat @('SPE_E3', 'AAD_PREMIUM') @('EntraCARoles')
+        $kept.Count | Should -Be 1
+        $kept[0].Savings | Should -Be (& $seat @('SPE_E3', 'AAD_PREMIUM'))[0].Savings
+        # The policies were collected: the card says what is open, and says nothing where the account is confirmed for a policy.
+        $kept[0].Text | Should -Match 'scoped to an admin role whose membership was not read completely, so the CA dependency of this account could not be checked\.'
+        $kept[0].Text | Should -Not -Match 'could not be collected this run'
+        $scoped[0].Text | Should -Not -Match 'could not be collected this run|membership was not read completely'
+        $control[0].Text | Should -Not -Match 'could not be collected this run|membership was not read completely'
     }
 
     It 'Rescue text sizes the mailbox per target: E1 keeps 50 GB, Business Basic reads 100 GB (packaging 2026)' {
@@ -10258,6 +10298,26 @@ Describe 'Scenario evaluation -- 190-Arbitrage' {
         $rec.Savings | Should -BeGreaterThan 0
     }
 
+    It 'Audit finding 07: no E3_TO_E1 while a high-privilege role is open for the account; the lower-privilege token alone keeps the card' {
+        $seat = {
+            param([string[]]$Missing)
+            $ctx = New-BaseUserContext
+            $ctx.SkuList = @('ENTERPRISEPACK')
+            $ctx.UsesDesktop = $false; $ctx.UsesWeb = $true; $ctx.UsesMobile = $false
+            $ctx.MailboxSizeMB = 5000; $ctx.IsAdmin = $false
+            $ctx.M365App = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
+            if ($Missing.Count -gt 0) { $ctx.MissingDataSources = [string[]]$Missing }
+            @(Invoke-Scenarios -Scenarios @($script:scenario190) -Context $ctx -TenantContext (New-TestTenantContext) | Where-Object { $_.Tag -eq 'E3_TO_E1' })
+        }
+        $control = & $seat @()
+        $control.Count | Should -Be 1
+        $control[0].Savings | Should -BeGreaterThan 0
+        (& $seat @('AdminRoles', 'AdminRolesHighPriv')).Count | Should -Be 0
+        $low = & $seat @('AdminRoles')
+        $low.Count | Should -Be 1 -Because 'a low-privilege admin gets this card, so an open low-privilege role does not withhold it'
+        $low[0].Savings | Should -Be $control[0].Savings
+    }
+
     It 'Nets MDO P1 out of the O365 E3->E1 delta when in Defender for Office 365 scope (ENTERPRISEPACK bundles MDO P1, E1 does not)' {
         $ctx = New-BaseUserContext
         $ctx.SkuList = @('ENTERPRISEPACK')
@@ -10355,6 +10415,27 @@ Describe 'Scenario evaluation -- 255-E3ToE1Downgrade compliance netting' {
             $ctx.ArchiveStatus = 'None'
             return $ctx
         }
+    }
+
+    It 'Audit finding 07: beside a kept Entra ID P1, an open role scope is named as such -- not as an uncollected policy list, and not as "no policy scope"' {
+        $seat = {
+            param([string[]]$Missing = @(), [string]$Ca = '')
+            $ctx = New-E3E1Ctx
+            $ctx.SkuList = @('SPE_E3', 'AAD_PREMIUM'); $ctx.CaPolicies = $Ca
+            if ($Missing.Count -gt 0) { $ctx.MissingDataSources = [string[]]$Missing }
+            @(Invoke-Scenarios -Scenarios @($script:scenario255) -Context $ctx -TenantContext $script:tenant | Where-Object { $_.Tag -eq 'E3_TO_E1' })
+        }
+        $plain = & $seat
+        $plain.Count | Should -Be 1
+        $plain[0].Text | Should -Match 'no Conditional Access policy scope' -Because 'control: a measured empty scope is stated'
+        $open = & $seat @('EntraCARoles')
+        $open.Count | Should -Be 1
+        $open[0].Savings | Should -Be $plain[0].Savings
+        $open[0].Text | Should -Match 'scoped to an admin role whose membership was not read completely, so the CA dependency of this account could not be checked\.'
+        $open[0].Text | Should -Not -Match 'could not be collected this run|no Conditional Access policy scope'
+        $confirmed = & $seat @('EntraCARoles') 'Test CA Policy'
+        $confirmed.Count | Should -Be 1
+        $confirmed[0].Text | Should -Not -Match 'could not be collected this run|membership was not read completely|no Conditional Access policy scope'
     }
 
     It 'Nets Entra ID P1 out of the delta when the user is in CA policy scope (SPE_E3)' {
@@ -12025,20 +12106,21 @@ Describe 'Scenario evaluation -- 200-EntraP2Downgrade' {
             $rec.Text | Should -Match 'is not in scope for Risk-Based CA'
         }
 
-        It 'Names admin role assignments specifically when AdminRolesLoaded is false, without contradicting itself' {
-            $ctx = New-Entra200Ctx
+        # Audit finding 07 (owner ruling 2026-12-18) supersedes RC2 #69 for the admin-role read only: a failed admin-role read withholds the
+        # card, alone or beside another failed read. A failed PIM or Conditional Access read keeps the demote-and-name treatment.
+        It 'Withholds the card when AdminRolesLoaded is false (combination <Name>), with the complete-read card as the control' -ForEach @(
+            @{ Name = 'A';   Pim = $true;  Ca = $true }
+            @{ Name = 'PA';  Pim = $false; Ca = $true }
+            @{ Name = 'AC';  Pim = $true;  Ca = $false }
+            @{ Name = 'PAC'; Pim = $false; Ca = $false }
+        ) {
             $tenant = New-TestTenantContext
+            $tenant.PimDataLoaded = $Pim; $tenant.CaDataLoaded = $Ca
+            $control = @(Invoke-Scenarios -Scenarios @($script:scenario200) -Context (New-Entra200Ctx) -TenantContext $tenant)
+            $control.Count | Should -Be 1 -Because 'non-vacuity: the same seat books with the admin roles read'
+            $control[0].Savings | Should -BeGreaterThan 0
             $tenant.AdminRolesLoaded = $false
-            $results = Invoke-Scenarios -Scenarios @($script:scenario200) -Context $ctx -TenantContext $tenant
-            $rec = $results | Where-Object { $_.Tag -eq 'ENTRA_P2_DOWNGRADE' }
-            $rec.Confidence | Should -Be 'Review'
-            $rec.Text | Should -Match 'admin role assignments'
-            # The failed-check list starts its own sentence, so it starts with a capital: both dashboards split a body on a
-            # stop followed by a capital, and the lowercase start glued this sentence onto the previous bullet (lane A, 2026-11-02).
-            $rec.Text | Should -MatchExactly '\. Admin role assignments could not be verified'
-            $rec.Text | Should -Not -Match 'is not an admin' -Because 'admin role assignments could not be verified -- must not also assert "not an admin" as confirmed fact'
-            $rec.Text | Should -Match 'has no directory-role PIM eligibility'
-            $rec.Text | Should -Match 'is not in scope for Risk-Based CA'
+            @(Invoke-Scenarios -Scenarios @($script:scenario200) -Context (New-Entra200Ctx) -TenantContext $tenant).Count | Should -Be 0
         }
 
         It 'Names Risk-Based CA scope specifically when CaDataLoaded is false, without contradicting itself' {
@@ -12052,17 +12134,18 @@ Describe 'Scenario evaluation -- 200-EntraP2Downgrade' {
             $rec.Text | Should -Not -Match 'is not in scope for Risk-Based CA' -Because 'Risk-Based CA scope could not be verified -- must not also assert it as confirmed fact'
         }
 
-        It 'Names all three checks when all three fetches failed, with no confirmed-negative clause at all' {
+        It 'Names both checks when the PIM and the Conditional Access fetch failed, and still states the admin read as a fact' {
             $ctx = New-Entra200Ctx
             $tenant = New-TestTenantContext
-            $tenant.PimDataLoaded = $false; $tenant.AdminRolesLoaded = $false; $tenant.CaDataLoaded = $false
+            $tenant.PimDataLoaded = $false; $tenant.CaDataLoaded = $false
             $results = Invoke-Scenarios -Scenarios @($script:scenario200) -Context $ctx -TenantContext $tenant
             $rec = $results | Where-Object { $_.Tag -eq 'ENTRA_P2_DOWNGRADE' }
+            $rec | Should -Not -BeNullOrEmpty
             $rec.Text | Should -Match 'PIM role eligibility'
-            $rec.Text | Should -Match 'admin role assignments'
+            $rec.Text | Should -Not -Match 'admin role assignments'
             $rec.Text | Should -Match 'Risk-Based Conditional Access scope'
             $rec.Text | Should -Not -Match 'no directory-role PIM eligibility'
-            $rec.Text | Should -Not -Match 'is not an admin'
+            $rec.Text | Should -Match 'is not an admin'
             $rec.Text | Should -Not -Match 'is not in scope for Risk-Based CA'
         }
 
@@ -12080,12 +12163,8 @@ Describe 'Scenario evaluation -- 200-EntraP2Downgrade' {
         # "admin role assignments could not be verified" onto the previous bullet, measured on the render chain).
         It 'Fetch-failed combination <Name>: the same Savings at Review, stamped, each loaded check a confirmed fact in its own words, and the failed-check sentence starts with a capital' -ForEach @(
             @{ Name = 'P';   Pim = $false; Admin = $true;  Ca = $true }
-            @{ Name = 'A';   Pim = $true;  Admin = $false; Ca = $true }
             @{ Name = 'C';   Pim = $true;  Admin = $true;  Ca = $false }
-            @{ Name = 'PA';  Pim = $false; Admin = $false; Ca = $true }
             @{ Name = 'PC';  Pim = $false; Admin = $true;  Ca = $false }
-            @{ Name = 'AC';  Pim = $true;  Admin = $false; Ca = $false }
-            @{ Name = 'PAC'; Pim = $false; Admin = $false; Ca = $false }
         ) {
             $ctx = New-Entra200Ctx
             $tenant = New-TestTenantContext
@@ -16075,7 +16154,7 @@ Describe 'Batch C -- missing-data guards' {
         }
         It 'Demotes to Review / savings=0 when ActivationsData is unavailable (failed report)' {
             $tNoAct = @{
-                SkuData = $script:minimalSkuData
+                AvdEvidence = @{ Loaded = $true; AppPresent = $false }; SkuData = $script:minimalSkuData
                 AvailableData = @('SignInData', 'ActivityData')   # NO ActivationsData
                 ReportPeriod = 'D90'
                 Lookups = @{ Activations = @{} }
@@ -16090,7 +16169,7 @@ Describe 'Batch C -- missing-data guards' {
             # The demotion is scoped to the Visio/Project branch; Teams Premium reads
             # TeamsMeetingsOrganized (not activations) and must be unaffected.
             $tNoAct = @{
-                SkuData = $script:minimalSkuData
+                AvdEvidence = @{ Loaded = $true; AppPresent = $false }; SkuData = $script:minimalSkuData
                 AvailableData = @('SignInData', 'ActivityData')   # NO ActivationsData
                 ReportPeriod = 'D90'
                 Lookups = @{ Activations = @{} }
@@ -16123,7 +16202,7 @@ Describe 'Batch C -- missing-data guards' {
         }
         It 'Demotes reclaim to Review / savings=0 when the Copilot report failed (no CopilotData)' {
             $tNoCopilot = @{
-                SkuData = $script:minimalSkuData
+                AvdEvidence = @{ Loaded = $true; AppPresent = $false }; SkuData = $script:minimalSkuData
                 AvailableData = @('SignInData', 'ActivityData', 'ActivationsData')   # NO CopilotData
                 ReportPeriod = 'D90'
                 Lookups = @{ Activations = @{} }
@@ -16371,7 +16450,7 @@ Describe 'Scenario evaluation -- 110-ComplianceGaps (audit-fix regressions)' {
         $script:s110fix = $script:allScenarios | Where-Object { $_.Tag -eq 'COMPLIANCE_GAP' }
         $script:tenant110fix = New-TestTenantContext
         # A copy of 'Batch B''s stub, the one file order handed this Describe before. Plain, not script:, so it stays in
-        # this block: three Describes define a script: New-StubScenario of their own, and a BeforeAll-defined helper exists
+        # this block. Only Batch B defines script:New-StubScenario, and a BeforeAll-defined helper exists
         # only once its block has run (Pester 6's Run.Shuffle ran this Describe before 'Batch B').
         function New-StubScenario {
             param([string]$Tag, [int]$Priority = 1)
@@ -22198,7 +22277,7 @@ Describe 'Scenario evaluation -- 272-ExternalSharingReview' {
         It 'Falls back to the 90-day default window when tenant.ReportPeriod is absent' {
             $ctx = New-ExternalSharingContext -OdShared 20 -SpShared 10
             $tenantNoReportPeriod = @{
-                SkuData              = $script:minimalSkuData
+                AvdEvidence = @{ Loaded = $true; AppPresent = $false }; SkuData              = $script:minimalSkuData
                 AvailableData        = @('SignInData', 'ActivityData', 'ActivationsData', 'CopilotData')
                 InactiveSignInDays   = 30
                 MdoCoverageChecked   = $true
@@ -23685,6 +23764,26 @@ Describe 'PR4a -- new scenario: EXO-only downgrade (2026-07-05)' {
             $rKnown[0].Text | Should -Not -Match 'Conditional Access policies could not be collected'
             $rKnown[0].Savings | Should -BeGreaterThan 0 -Because 'the twin must actually book money or the equality below is vacuous'
             $rUnknown[0].Savings | Should -Be $rKnown[0].Savings -Because 'the Entra-fetch class hedges in text and never moves the figure (200/255/260 convention)'
+        }
+
+        It 'Audit finding 07: beside a kept Entra ID P1, an open role scope is named as such, and a confirmed scope gets no hedge' {
+            $seat = {
+                param([string[]]$Skus, [string[]]$Missing = @(), [string]$Ca = '')
+                $ctx = New-Bf022Ctx
+                $ctx.SkuList = $Skus; $ctx.CaPolicies = $Ca
+                $ctx.MissingDataSources = [string[]]$Missing
+                Invoke-Bf022 -Ctx $ctx -Tenant (New-TestTenantContext)
+            }
+            $plain = & $seat @('SPE_E3', 'AAD_PREMIUM')
+            $plain.Count | Should -Be 1
+            $open = & $seat @('SPE_E3', 'AAD_PREMIUM') @('EntraCARoles')
+            $open.Count | Should -Be 1
+            $open[0].Savings | Should -Be $plain[0].Savings
+            $open[0].Text | Should -Match 'scoped to an admin role whose membership was not read completely, so the CA dependency of this account could not be checked\.'
+            $open[0].Text | Should -Not -Match 'could not be collected this run'
+            $plain[0].Text | Should -Not -Match 'could not be collected this run|membership was not read completely'
+            (& $seat @('SPE_E3', 'AAD_PREMIUM') @('EntraCARoles') 'Test CA Policy')[0].Text | Should -Not -Match 'could not be collected this run|membership was not read completely'
+            (& $seat @('SPE_E3') @('EntraCARoles')).Count | Should -Be 0 -Because 'the only Entra ID plan would go while the scope is unknown'
         }
 
         It 'BF-022a: the CA disclosure also reaches the hedged (else) branch, not just the confident one' {
@@ -31631,7 +31730,7 @@ Describe 'Task C4 Part 2 -- "Current annual cost:" whole-account sites dropped; 
             $ctx.SkuList = @('SPE_E3', 'Microsoft_365_Copilot')
             $ctx.HasAnyActivity = $false; $ctx.CopilotUsage = $null
             $tNoCopilot = @{
-                SkuData = $script:minimalSkuData
+                AvdEvidence = @{ Loaded = $true; AppPresent = $false }; SkuData = $script:minimalSkuData
                 AvailableData = @('SignInData', 'ActivityData', 'ActivationsData')   # NO CopilotData
                 ReportPeriod = 'D90'
                 Lookups = @{ Activations = @{} }
@@ -32143,11 +32242,14 @@ Describe '255-E3ToE1Downgrade -- dependency findings replace the reader-side ask
         # guarantee is unchanged and slightly stronger: the claim must come from the scope
         # flag, and the negative-parts block must never reference the netted amount.
         $src = Get-Content -LiteralPath "$PSScriptRoot\..\scenarios\255-E3ToE1Downgrade.ps1" -Raw
-        $src | Should -Match 'if \(-not \$inCaScope -and \$caLoaded255\)'
+        # 2026-12-18 (audit finding 07): the claim is now gated on the unchecked-sentence helper, which is given the CaDataLoaded flag and
+        # also answers for a role-based scope that is unknown for the account; the sentence itself lives in Helpers.
+        $src | Should -Match 'if \(-not \$inCaScope -and -not \$caUnknownNote\)'
+        $src | Should -Match '\$caUnknownNote = Get-LoaCaUncheckedSentence -Ctx \$ctx -CaLoaded \$caLoaded255'
         $src | Should -Match 'if \(-not \$inMdoScope\)'
         $src | Should -Not -Match 'if \(-not \$compAddon' -Because 'the original guarantee: never key the negative finding off the money'
         $src | Should -Match 'CaDataLoaded'
-        $src | Should -Match 'Conditional Access policies could not be collected this run'
+        (Get-Content -LiteralPath "$PSScriptRoot\..\modules\Helpers.psm1" -Raw) | Should -Match 'Conditional Access policies could not be collected this run'
     }
 
     It 'Leaves AIP as the only reader-side ask, and says why it cannot be determined' {
@@ -32395,12 +32497,10 @@ Describe '081-BusinessToFrontline: no-cloud-mailbox determination on both legs' 
         $rec[0].Confidence | Should -Be 'Medium'
     }
 
-    It 'Keeps hedging on a cross-premises archive' {
+    It 'Blocks on a cross-premises archive (audit finding 11: it hedged before)' {
         $rec = Get-F3Rec -Ctx (New-F3Ctx -Location 'OnPremises' -Archive $true)
-        $rec[0].Text | Should -BeLike '*could not be verified*'
-        $rec[0].Text | Should -BeLike '*If clear*' -Because 'the hedge branch is byte-identical and keeps the conditional framing'
-        # Negative control: a genuinely unmeasured account must stay withheld, not fall through
-        # to the confident leg by accident.
+        $rec[0].Text | Should -BeLike '*but this account has a cloud archive, and Frontline plans provide only a 2 GB kiosk mailbox with no archive or hold rights*'
+        $rec[0].Text | Should -Not -BeLike '*If clear*' -Because 'the archive is known, so no amount is put forward'
         $rec[0].Savings    | Should -Be 0
         $rec[0].Confidence | Should -Be 'Review'
     }
@@ -32440,13 +32540,13 @@ Describe '081-BusinessToFrontline: no-cloud-mailbox determination on both legs' 
         $rec[0].Confidence | Should -Be 'Review'
     }
 
-    It 'Keeps the size hedge when a cross-premises archive keeps the question live (real shape)' {
+    It 'Blocks on a cross-premises archive in the real shape too, before the size hedge (audit finding 11)' {
         $ctx = New-F3Ctx -Location 'OnPremises' -Archive $true
         $ctx.MailboxSizeMB      = $null
         $ctx.MissingDataSources = @('EmailActivity', 'MailboxUsage', 'EmailAppUsage')
         $rec = Get-F3Rec -Ctx $ctx
         $rec.Count | Should -BeGreaterThan 0
-        $rec[0].Text       | Should -BeLike '*could not be measured*'
+        $rec[0].Text       | Should -BeLike '*but this account has a cloud archive, and Frontline plans*'
         $rec[0].Savings    | Should -Be 0
         $rec[0].Confidence | Should -Be 'Review'
     }
@@ -33574,6 +33674,121 @@ Describe 'Same-seat fix -- 278-BundleOpportunity defers to 190-Arbitrage APPS_AR
         }
     }
 
+    It '278 privilege guard for <Apps> with <Exchange> and <Role>' -ForEach @(
+        foreach ($exchange in 'EXCHANGESTANDARD', 'EXCHANGEDESKLESS') {
+            foreach ($apps in 'OFFICESUBSCRIPTION', 'O365_BUSINESS', 'SMB_BUSINESS') {
+                foreach ($role in 'None', 'High', 'Low', 'OpenHigh', 'OpenLow', 'LowWithOpenHigh', 'CaOnly') {
+                    @{ Apps = $apps; Exchange = $exchange; Role = $role }
+                }
+            }
+        }
+    ) {
+        $ctx = New-BaseUserContext
+        $ctx.IsAccountEnabled = $true
+        $ctx.SkuList = @($Apps, $Exchange)
+        $ctx.IsAdmin = $Role -in 'High', 'Low', 'LowWithOpenHigh'
+        $ctx.IsLowPrivAdmin = $Role -in 'Low', 'LowWithOpenHigh'
+        $ctx.MissingDataSources = switch ($Role) {
+            { $_ -like '*OpenHigh' } { 'AdminRoles'; 'AdminRolesHighPriv' }
+            'OpenLow' { 'AdminRoles' }
+            'CaOnly' { 'EntraCARoles'; 'EntraRiskCARoles' }
+        }
+        $tenant = New-Ssf278Tenant
+        $tenant.BusinessFamilyProvisioned = 10
+        $card = & $script:ssf278f.Evaluate $ctx @{} $tenant
+        if ($Apps -eq 'OFFICESUBSCRIPTION' -and $Role -in 'High', 'OpenHigh', 'LowWithOpenHigh') {
+            $card.Tag | Should -Be 'BUNDLE_OPPORTUNITY'
+            $card.Savings | Should -Be 0
+            $card.Confidence | Should -Be 'Review'
+            $card.Text | Should -Match 'Business Standard'
+            $card.Text | Should -Match 'high-privilege'
+            $card.Text | Should -Not -Match 'saves|83[.,]16|61[.,]92'
+        } else {
+            $card.Tag | Should -Be 'BUNDLE_OPPORTUNITY'
+            $card.Savings | Should -BeGreaterThan 0
+        }
+    }
+
+    It '278 privilege guard follows the selected Apps license when both are held' {
+        $ctx = New-BaseUserContext
+        $ctx.IsAccountEnabled = $true
+        $ctx.IsAdmin = $true
+        $ctx.IsLowPrivAdmin = $false
+        $tenant = New-Ssf278Tenant
+        $tenant.BusinessFamilyProvisioned = 10
+        $ctx.SkuList = @('O365_BUSINESS', 'OFFICESUBSCRIPTION', 'EXCHANGESTANDARD')
+        (& $script:ssf278f.Evaluate $ctx @{} $tenant).Savings | Should -Be 27.72d
+        $ctx.SkuList = @('OFFICESUBSCRIPTION', 'O365_BUSINESS', 'EXCHANGESTANDARD')
+        (& $script:ssf278f.Evaluate $ctx @{} $tenant).Confidence | Should -Be 'Review'
+    }
+
+    It '278 privilege guard preserves <_> eligibility checks' -ForEach @('Capacity','Claim','NoExchange','Enterprise') {
+        $ctx = New-BaseUserContext
+        $ctx.IsAccountEnabled = $true
+        $ctx.IsAdmin = $true
+        $ctx.IsLowPrivAdmin = $false
+        $ctx.SkuList = @('OFFICESUBSCRIPTION','EXCHANGESTANDARD')
+        $tenant = New-Ssf278Tenant
+        $tenant.BusinessFamilyProvisioned = 10
+        $prior = @{}
+        switch ($_) {
+            'Capacity' { $tenant.BusinessFamilyProvisioned = 300 }
+            'Claim' { $prior.APPS_ARBITRAGE = @(@{ Savings = 55.44d }) }
+            'NoExchange' { $ctx.SkuList = @('OFFICESUBSCRIPTION') }
+            'Enterprise' { $tenant.TenantFamily = 'Enterprise' }
+        }
+        & $script:ssf278f.Evaluate $ctx $prior $tenant | Should -BeNullOrEmpty
+    }
+
+    It '278 privilege guard preserves CA protection for <_>' -ForEach @('General','Risk','Combined','Unlicensed') {
+        $ctx = New-BaseUserContext
+        $ctx.IsAccountEnabled = $true
+        $ctx.IsAdmin = $true
+        $ctx.IsLowPrivAdmin = $false
+        $ctx.IsLicensed = $_ -ne 'Unlicensed'
+        $ctx.SkuList = @('OFFICESUBSCRIPTION','EXCHANGESTANDARD')
+        $ctx.CaPolicies = 'Policy A'
+        $ctx.MatchedScopedCaPolicy = $true
+        if ($_ -eq 'Risk') {
+            $ctx.RiskPolicies = 'Risk policy'
+            $ctx.MatchedScopedRiskPolicy = $true
+        }
+        if ($_ -eq 'Combined') {
+            $ctx.MdoPolicyCoverage = 'SafeLinks'
+            $ctx.MdoCoverageNonBuiltIn = $true
+        }
+        $scenario = $script:allScenarios | Where-Object Priority -eq 110
+        $cards = @(& $scenario.Evaluate $ctx @{} (New-Ssf278Tenant))
+        $tag = switch ($_) {
+            Risk { 'RISK_CA_COMPLIANCE' }
+            Combined { 'CA_MDO_COMBINED' }
+            default { 'CA_COMPLIANCE' }
+        }
+        $card = $cards | Where-Object Tag -eq $tag
+        $card.Text | Should -Match 'sign-in protection'
+        $card.Text | Should -Not -Match 'exclud|removing the account'
+        if ($_ -eq 'General') { $card.ComplianceCost | Should -Be 76.92d }
+        if ($_ -eq 'Risk') { $card.ComplianceCost | Should -Be 109.68d }
+        if ($_ -eq 'Unlicensed') { $card.ComplianceCost | Should -Be 0 }
+    }
+
+    It '278 privilege guard explains a booked removal for <_>' -ForEach @('High','OpenHigh') {
+        $ctx = New-BaseUserContext
+        $ctx.IsAccountEnabled = $true
+        $ctx.IsAdmin = $_ -eq 'High'
+        $ctx.IsLowPrivAdmin = $false
+        if (!$ctx.IsAdmin) { $ctx.MissingDataSources = @('AdminRoles','AdminRolesHighPriv') }
+        $ctx.SkuList = @('EXCHANGESTANDARD')
+        $ctx.CaPolicies = 'Policy A'
+        $scenario = $script:allScenarios | Where-Object Priority -eq 110
+        $prior = @{DORMANT_ADMIN=@(@{Savings=42d})}
+        $rec = @(& $scenario.Evaluate $ctx $prior (New-Ssf278Tenant))[0]
+        $rec.ComplianceCost | Should -Be 0
+        $rec.Text | Should -Match 'sign-in protection'
+        $rec.Text | Should -Match 'savings.*license removal'
+        $rec.Text | Should -Not -Match 'removal is under review|excluding'
+    }
+
     It 'Defers when APPS_ARBITRAGE fired WITH real savings off the SAME Apps-for-Enterprise SKU' {
         $ctx = New-BaseUserContext
         $ctx.IsAccountEnabled = $true
@@ -34082,6 +34297,29 @@ Describe 'Data fix -- 260-BizPremiumSecurityWaste CaDataLoaded gate (BF-038)' {
         $ctx.CaPolicies = ''
         $ctx.MdoCoverageNonBuiltIn = $false
         return $ctx
+    }
+
+    It 'Audit finding 07: beside a kept Entra ID P1, an open role scope is named as such (not "could not be collected", not "no CA scoped")' {
+        $seat = {
+            param([string[]]$Skus, [string[]]$Missing = @())
+            $ctx = New-B2BizPremCtx
+            $ctx.SkuList = $Skus
+            [void]$ctx.EffectiveSkuSet.Add('AAD_PREMIUM')   # the suite's own Entra ID P1 plan is on: that is what the move would take away
+            if ($Missing.Count -gt 0) { $ctx.MissingDataSources = [string[]]$Missing }
+            $tenant = New-TestTenantContext
+            $tenant.ManagedDevicesLoaded = $true
+            @(Invoke-Scenarios -Scenarios @($script:b2s260) -Context $ctx -TenantContext $tenant | Where-Object { $_.Tag -eq 'BIZ_PREMIUM_WASTE' })
+        }
+        $plain = & $seat @('SPB', 'AAD_PREMIUM')
+        $plain.Count | Should -Be 1
+        $plain[0].Text | Should -BeLike '*No Conditional Access policy scoped*' -Because 'control: a measured empty scope is stated'
+        $open = & $seat @('SPB', 'AAD_PREMIUM') @('EntraCARoles')
+        $open.Count | Should -Be 1
+        $open[0].Savings | Should -Be $plain[0].Savings
+        $open[0].Text | Should -Match 'scoped to an admin role whose membership was not read completely, so the CA dependency of this account could not be checked\.'
+        $open[0].Text | Should -Not -Match 'could not be collected this run|No Conditional Access policy scoped'
+        (& $seat @('SPB') @('EntraCARoles')).Count | Should -Be 0 -Because 'the only Entra ID plan would go while the scope is unknown'
+        (& $seat @('SPB')).Count | Should -Be 1
     }
 
     It 'States CA could not be collected (not "no CA scoped") when CaDataLoaded is false' {
@@ -35871,7 +36109,8 @@ Describe 'BF-028 / BF-024 -- alias-resolved triggers and variant-aware targets' 
             function script:New-F3Ctx {
                 param([string]$Sku)
                 $c = New-BaseUserContext
-                $c.SkuList = @($Sku)
+                # A Windows VDA license keeps the Azure Virtual Desktop rights (finding 17), so this test stays about its own guard.
+                $c.SkuList = @($Sku, 'E3_VDA_only')
                 $c.EmailTotal = 0; $c.ODTotal = 0; $c.SPTotal = 0
                 $c.TeamsTotal = 10; $c.TeamsChatMsg = 10
                 $c.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $c.UPN }
@@ -38435,7 +38674,8 @@ Describe 'BF-020 -- E3 and F3 downgrades never quote a saving that breaks a Clou
         function script:New-B20F3Ctx {
             param([string]$Sku, [bool]$Cpc)
             $c = New-BaseUserContext
-            $c.SkuList = @($Sku)
+            # A Windows VDA license keeps the Azure Virtual Desktop rights (finding 17), so this test stays about its own guard.
+            $c.SkuList = @(if ($Cpc) { $Sku } else { $Sku, 'E3_VDA_only' })
             $c.EmailTotal = 0; $c.EmailRead = 0; $c.ODTotal = 0; $c.SPTotal = 0
             $c.TeamsTotal = 10; $c.TeamsChatMsg = 10
             $c.HasCpcEnterprise = $Cpc
@@ -39963,7 +40203,7 @@ Describe 'ChromeOS-only Teams users reach the right scenarios (BF-060)' {
                 InactiveSignInDays = 30
             }
             $ctx = Build-UserContext -UPN 'user@contoso.com' -Lookups $lookups -SkuInventoryData $inv `
-                -EntraData @{ AdminRoles = @{}; PimEligibleRoles = $null; PimActiveRoles = $null; CaDataLoaded = $true } `
+                -EntraData @{ AdminRoles = @{}; AdminRolesLoaded = $true; AdminRolesComplete = $true; PimEligibleRoles = $null; PimActiveRoles = $null; CaDataLoaded = $true } `
                 -ExoData @{ MdoCoverageByUpn = @{}; MdoPolicyDomains = @{}; MdoAllTenantSources = @{} } `
                 -SkuData $script:minimalSkuData -Thresholds $thresholds
             # A real recent interactive sign-in, mirroring New-BaseUserContext. The sign-in
@@ -43230,7 +43470,9 @@ Describe 'Batch C1 -- BF-092: 255 and 265 name the target they actually priced' 
 
     Context '265 -- the main rec follows the resolved F1 target SKU' {
         It 'A no-Teams F3 holder is offered Microsoft 365 F1 EEA (no Teams) by name' {
-            $res = Invoke-Scenarios -Scenarios @($script:c1s265) -Context (New-C1F3Ctx 'Microsoft_365_F3_EEA_(no_Teams)') -TenantContext $script:c1Tenant265
+            # A Windows VDA license keeps the Azure Virtual Desktop rights (finding 17), so this test stays about its own guard.
+            $c = New-C1F3Ctx 'Microsoft_365_F3_EEA_(no_Teams)'; $c.SkuList = @($c.SkuList) + 'E3_VDA_only'
+            $res = Invoke-Scenarios -Scenarios @($script:c1s265) -Context $c -TenantContext $script:c1Tenant265
             $rec = @($res | Where-Object { $_.Tag -eq 'F3_TO_F1' })[0]
             $rec | Should -Not -BeNullOrEmpty
             $rec.Text | Should -Match 'Microsoft 365 F1 EEA \(no Teams\) provides calendar-only Exchange access'
@@ -45434,6 +45676,25 @@ Describe 'BF-102 (a) -- unmeasured CA and MDO signals in 050 and 080' {
         }
     }
 
+    It '050 (audit finding 07): on a suite without Entra ID P1 an open role scope keeps the money and is named as such' {
+        $seat = {
+            param([string[]]$Missing = @())
+            $ctx = New-D2E1RightSizeCtx
+            $ctx.SkuList = @('ENTERPRISEPACK')
+            if ($Missing.Count -gt 0) { $ctx.MissingDataSources = [string[]]$Missing }
+            @(Invoke-Scenarios -Scenarios @($script:d2b102aS050) -Context $ctx -TenantContext (New-TestTenantContext) | Where-Object { $_.Tag -eq 'NO_ACTIVITY' })
+        }
+        $plain = & $seat
+        $plain.Count | Should -Be 1
+        $plain[0].Savings | Should -BeGreaterThan 0
+        $open = & $seat @('EntraCARoles')
+        $open.Count | Should -Be 1
+        $open[0].Savings | Should -Be $plain[0].Savings
+        $open[0].Text | Should -Match 'scoped to an admin role whose membership was not read completely, so the CA dependency of this account could not be checked\.'
+        $open[0].Text | Should -Not -Match 'could not be collected this run'
+        $plain[0].Text | Should -Not -Match 'could not be collected this run|membership was not read completely'
+    }
+
     It '050: a failed CA collection keeps the money and discloses the gap' {
         $ctx = New-D2E1RightSizeCtx
         $baseTenant = New-TestTenantContext
@@ -46339,6 +46600,22 @@ Describe 'Wave 1 / BF-112 -- 285 negatives share one token-gated Risk-based-CA f
         $rec.Text | Should -Not -Match 'no Risk-based CA'
         $rec.Text | Should -Match 'VoIP' -Because 'the proxy disclosure is untouched by the CA gate'
         $rec.Savings | Should -Be 0
+    }
+
+    It 'Audit finding 07: a risk-based scope that is unknown for the account reads as UNMEASURED too, and a known risk-based policy still wins' {
+        $ctx = New-W1PurviewCtx -TeamsCalls 7
+        $ctx.MissingDataSources = [string[]]@('EntraRiskCARoles')
+        $tenant = New-TestTenantContext
+        $tenant.ComplianceData = New-W1PurviewComplianceData
+        $rec = Invoke-Scenarios -Scenarios @($script:w1s285) -Context $ctx -TenantContext $tenant | Where-Object { $_.Tag -eq 'PURVIEW_DLP_EXCLUDED' }
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -Match ([regex]::Escape('for this user (Risk-based CA was not measured on this run).'))
+        $rec.Text | Should -Not -Match 'no Risk-based CA'
+        # The general policy-scope token alone leaves the measured negative standing.
+        $ctx = New-W1PurviewCtx -TeamsCalls 7
+        $ctx.MissingDataSources = [string[]]@('EntraCARoles')
+        $rec = Invoke-Scenarios -Scenarios @($script:w1s285) -Context $ctx -TenantContext $tenant | Where-Object { $_.Tag -eq 'PURVIEW_DLP_EXCLUDED' }
+        $rec.Text | Should -Match ([regex]::Escape('for this user (no Risk-based CA).'))
     }
 
     It 'Proxy-present arm NON-VACUITY: without the token the measured negative stands byte-identical' {
@@ -53671,7 +53948,7 @@ Describe 'BF-163 -- a Frontline / Shared Use Cloud PC blocks the same swaps an E
         }
 
         It 'REGRESSION pair: the identical fixture without the Frontline SKU still books the full delta' {
-            $rec = @(@(Invoke-Scenarios -Scenarios @($script:b163s265) -Context (New-B163F3Ctx @('SPE_F1')) -TenantContext $script:b163Tenant265) |
+            $rec = @(@(Invoke-Scenarios -Scenarios @($script:b163s265) -Context (New-B163F3Ctx @('SPE_F1', 'E3_VDA_only')) -TenantContext $script:b163Tenant265) |
                 Where-Object { $_.Tag -eq 'F3_TO_F1' })[0]
             $rec.Savings | Should -BeGreaterThan 0
             $rec.Text | Should -Not -Match 'Cloud PC'
@@ -55712,8 +55989,9 @@ Describe 'Task S3 -- dormancy-family compaction (010/030/040/050, text-only)' {
             # Live shape: a reference-run seat -- workload-active but interactively silent, profiled
             # Automation verdict, mailbox content. Renders through 040's verdict-Automation
             # branch inside the interactive-activity arm.
-            param([string]$NiEvidence = $script:s3NiEvidence, [switch]$Admin)
+            param([string]$NiEvidence = $script:s3NiEvidence, [switch]$Admin, [string[]]$Missing = @())
             $ctx = New-BaseUserContext
+            if ($Missing.Count -gt 0) { $ctx.MissingDataSources = [string[]]$Missing }
             $ctx.IsDormant = $true; $ctx.DaysSinceSignIn = 1924
             $ctx.EmailSend = 173; $ctx.EmailReceive = 11
             $ctx.HasAnyActivity = $true
@@ -55839,6 +56117,16 @@ Describe 'Task S3 -- dormancy-family compaction (010/030/040/050, text-only)' {
             # CA policies and CA data reads loaded, so the clause states the measured zero.
             $rec.Text | Should -Match 'no Conditional Access policy currently targets this account'
             (& $script:s3Sentences $rec.Text).Count | Should -BeLessOrEqual 7
+        }
+
+        It 'Audit finding 07: beside an open role-based policy scope the admin twin does not state that no policy targets the account' {
+            $rec = Get-S3Rec040Verdict -Admin -Missing 'EntraCARoles'
+            $rec | Should -Not -BeNullOrEmpty
+            $rec.Text | Should -Match 'on admin account \(Global Administrator\)'
+            $rec.Text | Should -Not -Match 'no Conditional Access policy currently targets this account'
+            $rec.Text | Should -Match 'the policy scope of this account is unknown'
+            # The risk-based token alone says nothing about the scope this sentence reads.
+            (Get-S3Rec040Verdict -Admin -Missing 'EntraRiskCARoles').Text | Should -Match 'no Conditional Access policy currently targets this account'
         }
 
         It 'The restatement SURVIVES as the claim carrier when NiEvidence is absent' {
@@ -57532,8 +57820,8 @@ Describe 'Task S6 -- compliance + remainder compaction (110/232/255/256/265/271/
             $t | Should -Match 'exceeds the 50 GB cap on E1'
             $t | Should -Match 'no auto-expanding archive'
             $t | Should -Match 'Cloud PC Enterprise assigned'
-            $t | Should -Match 'require Entra ID P1'
-            $t | Should -Match 'require MDO P1'
+            $t | Should -Match '1 CA policy requires Entra ID P1'
+            $t | Should -Match '2 MDO policies require MDO P1'
         }
 
         It 'MONEY: Savings / Tier / Confidence / Tag survive the text pass' {
@@ -60382,9 +60670,21 @@ Describe 'PR-B -- coherence-logic fixes (B5 / B1 / A2 / A3)' {
                 $r[0].Text | Should -Not -Match 'Possible automation account'
             }
 
-            It 'CONTROL: the same service-account UPN at 90 days DOES take it, at full cost' {
+            It 'the same service-account UPN with the same activity at 90 days is reviewed too, and no package acts on it' {
                 $ctx = New-PrbLiveBandCtx -Days 90
                 $ctx.UPN = 'svc_backup@contoso.com'
+                $r = @(Invoke-Scenarios -Scenarios @($script:prb030) -Context $ctx -TenantContext (New-TestTenantContext))
+                $r.Count | Should -Be 1
+                $r[0].Tag | Should -Be 'NEVER_SIGNED_IN'
+                $r[0].Savings | Should -Be 0
+                $r[0].Tier | Should -Be 2
+                $r[0].Metadata['RemediationIneligible'] | Should -BeTrue
+            }
+
+            It 'CONTROL: the same service-account UPN at 90 days WITHOUT activity does take it, at full cost' {
+                $ctx = New-PrbLiveBandCtx -Days 90
+                $ctx.UPN = 'svc_backup@contoso.com'
+                $ctx.EmailSend = 0; $ctx.EmailReceive = 0; $ctx.EmailRead = 0; $ctx.EmailTotal = 0; $ctx.HasAnyActivity = $false
                 $r = @(Invoke-Scenarios -Scenarios @($script:prb030) -Context $ctx -TenantContext (New-TestTenantContext))
                 $r[0].Text | Should -Match 'Possible automation account'
                 $r[0].Savings | Should -BeGreaterThan 0
@@ -61895,7 +62195,8 @@ Describe 'Owner decision 2026-08-28 -- 260 suppresses the netted-to-zero downgra
         # 2026-10-02: the predicate gained the hold-and-archive term (the Describe below); the
         # netted figure is still its first operand, so a netted-to-zero seat is suppressed by the
         # figure itself, as before. 2026-12-05: and the term for a Business Premium that duplicate coverage removes (DoubleClaimPairs, P4).
-        @($lines | Where-Object { $_ -match '^\s*if \(\$netAnnualSave -gt 0 -and -not \$needsArchiving260 -and -not \$baseRemoved260\) \{' }).Count |
+        # 2026-12-18 (audit finding 07): and the term for a policy scope that is unknown for the account.
+        @($lines | Where-Object { $_ -match '^\s*if \(\$netAnnualSave -gt 0 -and -not \$needsArchiving260 -and -not \$baseRemoved260 -and -not \$caScopeOpen260\) \{' }).Count |
             Should -Be 1 -Because 'the netted figure itself is the suppression predicate'
     }
 }
@@ -63149,7 +63450,10 @@ Describe 'Task L -- distribution-shape cards state mail-flow recency' {
                 $body = (& $script:atxAmount $r.Text).Body
                 foreach ($s in @($body -csplit '(?<=[.!?])\s+(?=[A-Z0-9])')) {
                     if ($s -match $script:atxCalloutLead) { continue }
-                    (& $script:atxWordCount $s) | Should -BeLessOrEqual 40 -Because "$arm / $state renders an over-budget bullet: '$s'"
+                    # The one allowed exception to the 40-word budget (owner, 2026-12-19): the Defender-scoped conversion card of 030 and 040 states
+                    # its two paths as ONE bullet. Same ceiling as Assert-CwWholeBullets in CardWordingRender.Tests.ps1 (66, the longest form).
+                    $tlLimit = if ($s -clike 'Two paths worth considering: Path A: *[;,] Path B: *') { 66 } else { 40 }
+                    (& $script:atxWordCount $s) | Should -BeLessOrEqual $tlLimit -Because "$arm / $state renders an over-budget bullet ($tlLimit words): '$s'"
                 }
                 $r.Text | Should -Not -CMatch '[.!?]\s+[a-z]' -Because "$arm / $state must not glue a lowercase follow-on onto the previous bullet"
                 $r.Text | Should -Not -Match '\s\s' -Because "$arm / $state must not double-space at the splice point"
@@ -63203,6 +63507,8 @@ Describe 'Signal sweep batch 1 -- determinations replace answered asks' {
         $script:sw1s040 = $script:allScenarios | Where-Object { $_.Tag -eq 'DORMANT' }
         $script:sw1s271 = $script:allScenarios | Where-Object { $_.Tag -eq 'NEVER_ACTIVATED' }
         $script:sw1s165 = $script:allScenarios | Where-Object { $_.Tag -eq 'VIRAL_CLEANUP' }
+        $script:sw1Tenant165 = New-TestTenantContext
+        $script:sw1Tenant165.UserLicenseOffTokensMap = @{}   # audit finding 45: both switched-off-plan maps, as a real run has them
         $script:sw1s105 = $script:allScenarios | Where-Object { $_.Tag -eq 'TEAMS_PHONE' }
         $script:sw1s025 = $script:allScenarios | Where-Object { $_.Tag -eq 'NON_HUMAN_PREMIUM' }
         $script:sw1s085 = $script:allScenarios | Where-Object { $_.Tag -eq 'SUITE_INVERSION' }
@@ -63439,7 +63745,7 @@ Describe 'Signal sweep batch 1 -- determinations replace answered asks' {
             $ctx = New-BaseUserContext
             $ctx.SkuList = @('SPE_E3', 'TEAMS_EXPLORATORY')
             $ctx.LicenseErrors = 'TEAMS_EXPLORATORY: MutuallyExclusiveViolation'
-            $results = Invoke-Scenarios -Scenarios @($script:sw1s165) -Context $ctx -TenantContext (New-TestTenantContext)
+            $results = Invoke-Scenarios -Scenarios @($script:sw1s165) -Context $ctx -TenantContext $script:sw1Tenant165
             $r = $results | Select-Object -First 1
             $r | Should -Not -BeNullOrEmpty
             $r.Text | Should -Match 'Microsoft Teams Exploratory: MutuallyExclusiveViolation'
@@ -63450,7 +63756,7 @@ Describe 'Signal sweep batch 1 -- determinations replace answered asks' {
             $ctx = New-BaseUserContext
             $ctx.SkuList = @('SPE_E3', 'POWERAPPS_VIRAL')
             $ctx.LicenseErrors = 'POWER_BI_PRO: CountViolation'
-            $results = Invoke-Scenarios -Scenarios @($script:sw1s165) -Context $ctx -TenantContext (New-TestTenantContext)
+            $results = Invoke-Scenarios -Scenarios @($script:sw1s165) -Context $ctx -TenantContext $script:sw1Tenant165
             $r = $results | Select-Object -First 1
             $r.Text | Should -Match 'These can cause provisioning conflicts in Entra ID'
             $r.Text | Should -Not -Match 'being observed now'
@@ -63458,7 +63764,7 @@ Describe 'Signal sweep batch 1 -- determinations replace answered asks' {
         It 'No error: keeps the hypothesis and NEVER claims a measured clean read (empty LicenseErrors is ambiguous)' {
             $ctx = New-BaseUserContext
             $ctx.SkuList = @('SPE_E3', 'TEAMS_FREE')
-            $results = Invoke-Scenarios -Scenarios @($script:sw1s165) -Context $ctx -TenantContext (New-TestTenantContext)
+            $results = Invoke-Scenarios -Scenarios @($script:sw1s165) -Context $ctx -TenantContext $script:sw1Tenant165
             $r = $results | Select-Object -First 1
             $r.Text | Should -Match 'These can cause provisioning conflicts in Entra ID'
             $r.Text | Should -Not -Match 'no assignment error'
@@ -63467,7 +63773,7 @@ Describe 'Signal sweep batch 1 -- determinations replace answered asks' {
             $ctx = New-BaseUserContext
             $ctx.SkuList = @('SPE_E3', 'TEAMS_FREE')
             $ctx.LicenseAssignmentPath = 'Group'; $ctx.LicenseGroups = 'LIC-Grp-1'
-            $results = Invoke-Scenarios -Scenarios @($script:sw1s165) -Context $ctx -TenantContext (New-TestTenantContext)
+            $results = Invoke-Scenarios -Scenarios @($script:sw1s165) -Context $ctx -TenantContext $script:sw1Tenant165
             $r = $results | Select-Object -First 1
             $r.Text | Should -Match 'on the assigning group, not on this user'
             # PR #221 finding 3: the group arm must lead with the house advisory
@@ -63480,7 +63786,7 @@ Describe 'Signal sweep batch 1 -- determinations replace answered asks' {
             $ctx = New-BaseUserContext
             $ctx.SkuList = @('SPE_E3', 'TEAMS_FREE')
             $ctx.LicenseAssignmentPath = 'Direct'
-            $results = Invoke-Scenarios -Scenarios @($script:sw1s165) -Context $ctx -TenantContext (New-TestTenantContext)
+            $results = Invoke-Scenarios -Scenarios @($script:sw1s165) -Context $ctx -TenantContext $script:sw1Tenant165
             $r = $results | Select-Object -First 1
             $r.Text | Should -Match 'Removing the viral assignment\(s\) is worth considering\.$'
         }
@@ -64095,7 +64401,8 @@ Describe 'Signal-sweep Batch 2 -- money-safety same-figure guards (SIG-03/04/10/
     Context 'SIG-11 -- 265-F3ToF1Downgrade: the mailbox-removal target discloses hold/archive/content' {
         BeforeEach {
             $script:sb2f3 = New-BaseUserContext
-            $script:sb2f3.SkuList = @('SPE_F1')
+            # A Windows VDA license keeps the Azure Virtual Desktop rights (finding 17), so this test stays about its own guard.
+            $script:sb2f3.SkuList = @('SPE_F1', 'E3_VDA_only')
             $script:sb2f3.EmailTotal = 0; $script:sb2f3.EmailRead = 0; $script:sb2f3.ODTotal = 0
             Set-IdleMailboxFacts $script:sb2f3
         }
@@ -74664,7 +74971,7 @@ Describe 'Same-seat sweep 2026-09-03 -- 125-GuestReview owns the licensed guest,
         @{ Name = '210 redundant archive add-on';    Def = 'ARCHIVE_WASTE';        Rec = 'REDUNDANT_ARCHIVE';    Skus = @('SPE_E3', 'EXCHANGEARCHIVE_ADDON'); Biz = $false; Active = $false }
         @{ Name = '255 E3 to E1';                    Def = 'E3_TO_E1';             Rec = 'E3_TO_E1';             Skus = @('SPE_E3'); Biz = $false; Active = $false }
         @{ Name = '260 Business Premium downgrade';  Def = 'BIZ_PREMIUM_WASTE';    Rec = 'BIZ_PREMIUM_WASTE';    Skus = @('SPB'); Biz = $false; Active = $false }
-        @{ Name = '265 F3 to F1';                    Def = 'F3_TO_F1';             Rec = 'F3_TO_F1';             Skus = @('SPE_F1'); Biz = $false; Active = $false }
+        @{ Name = '265 F3 to F1';                    Def = 'F3_TO_F1';             Rec = 'F3_TO_F1';             Skus = @('SPE_F1', 'WIN10_VDA_E3'); Biz = $false; Active = $false }
         @{ Name = '180 E5 voice swap';               Def = 'E5_VOICE';             Rec = 'E5_VOICE';             Skus = @('SPE_E5'); Biz = $false; Active = $false }
         @{ Name = '250 audio-conferencing swap';     Def = 'AUDIO_CONF_SHELFWARE'; Rec = 'AUDIO_CONF_SHELFWARE'; Skus = @('SPE_E5'); Biz = $false; Active = $false }
         @{ Name = '278 bundle opportunity';          Def = 'BUNDLE_OPPORTUNITY';   Rec = 'BUNDLE_OPPORTUNITY';   Skus = @('OFFICESUBSCRIPTION', 'EXCHANGESTANDARD'); Biz = $true; Active = $false }
@@ -76046,6 +76353,8 @@ Describe 'Same-seat sweep 2026-09-03 -- THE MATRIX GUARD: no removal claim co-fi
     It 'ZERO unexplained pairs across the reduced matrix' {
         $stacks = @(
             @('SPE_E3'), @('SPE_E5'), @('SPB'), @('STANDARDPACK'), @('ENTERPRISEPACK'), @('SPE_F1'),
+            # Finding 17: F3 books its move to F1 only beside a license that keeps the Azure Virtual Desktop rights.
+            @('SPE_F1', 'WIN10_VDA_E3'), @('SPE_F1', 'WIN10_PRO_ENT_SUB'),
             @('SPE_E3', 'AAD_PREMIUM_P2'), @('SPE_E3', 'VISIOCLIENT'), @('SPE_E3', 'EXCHANGESTANDARD'),
             @('SPE_E5', 'MDATP_XPLAT'), @('SPE_E3', 'MCOEV', 'MCOPSTN2'),
             @('ENTERPRISEPACK', 'EMS', 'WIN10_VDA_E3'), @('OFFICESUBSCRIPTION', 'EXCHANGESTANDARD'),
@@ -83394,6 +83703,17 @@ Describe '025-NonHumanPremium -- compliance netting' {
         $rec.Confidence | Should -Be 'High' -Because 'both scopes were observed for this user, so the measured legs decide'
     }
 
+    It 'PRECAUTION (audit finding 07) -- a policy scope that is unknown for the account is netted the same way, and the sentence names the scope, not the collection' {
+        $t = New-TestTenantContext
+        $ctx = New-MnCtx025 -InMdoScope $true
+        $ctx.MissingDataSources = [string[]]@('EntraCARoles')
+        $rec = Invoke-Mn025 -Ctx $ctx -Tenant $t
+        $rec.Savings | Should -Be $script:mnNetBoth
+        $rec.Text | Should -Match ([regex]::Escape('The Conditional Access scope of this account could not be evaluated this run'))
+        $rec.Text | Should -Not -Match ([regex]::Escape('Conditional Access policies could not be evaluated this run')) -Because 'the policies were collected'
+        $rec.Confidence | Should -Be 'Review'
+    }
+
     It 'PRECAUTION -- one leg measured, the other precautionary: two sentences, two bases, Review' {
         $t = New-TestTenantContext
         $t.CaDataLoaded = $false
@@ -83644,7 +83964,9 @@ Describe '025-NonHumanPremium -- compliance netting' {
 
     It 'SOURCE -- both legs are priced through the shared helper, per token' {
         $code = @(Get-Content (Join-Path $script:scenarioDir '025-NonHumanPremium.ps1') | Where-Object { $_ -notmatch '^\s*#' })
-        @($code | Where-Object { $_ -match 'Get-ComplianceNettingAddon -AddCaLeg' }).Count | Should -Be 2 -Because 'measured and precautionary, each with both legs'
+        @($code | Where-Object { $_ -match '\$net(Measured|Precaution)025\s+= Get-ComplianceNettingAddon -AddCaLeg .+ -AddMdoLeg ' }).Count | Should -Be 2
+        @($code | Where-Object { $_ -match '\$p1Price025 = \(Get-ComplianceNettingAddon -AddCaLeg \$true -AddMdoLeg \$false\)\.MonthlyAddon' }).Count | Should -Be 1 -Because 'the unread inclusion is priced separately so it cannot exhaust a booked route'
+        @($code | Where-Object { $_ -match 'Get-ComplianceNettingAddon' }).Count | Should -Be 3
         @($code | Where-Object { $_ -match "Get-SkuMonthlyPrice ['`"](ATP_ENTERPRISE|AAD_PREMIUM)" }) | Should -BeNullOrEmpty -Because 'the helper owns both prices and both labels (RC5)'
         # The in-scope tests are 020's and 260's idioms, and neither list is ever split here.
         @($code | Where-Object { $_ -match '\$ctx\.MdoCoverageNonBuiltIn -and \$ctx\.MdoSharedDomainOk' }).Count | Should -Be 1
@@ -85350,6 +85672,7 @@ Describe 'Lane B B2 -- 260, 255 and 225 read the Intune app-protection evidence,
         It 'reads the flat switched-off set when the inventory has no per-licence map: a co-held EMS whose Intune plan is off for this account keeps nothing (the zero card)' {
             $seat = New-LbSeat260 -Skus @('SPB', 'EMS') -Evidence 'Covered'
             $seat.Tenant.UserDisabledPlansMap = @{ 'testuser@contoso.com' = [System.Collections.Generic.HashSet[string]]::new([string[]]@('INTUNE_A')) }
+            $seat.Tenant.Remove('UserLicenseOffTokensMap')
             $seat.Tenant.ContainsKey('UserLicenseOffTokensMap') | Should -BeFalse -Because 'non-vacuity: only the flat set is in play'
             $card = @(Get-Lb260Card $seat)
             $card.Count | Should -Be 1
@@ -85583,6 +85906,7 @@ Describe 'Lane B B2 -- 260, 255 and 225 read the Intune app-protection evidence,
         It 'reads the flat switched-off set when the inventory has no per-licence map: a co-held EMS whose Intune plan is off for this account keeps nothing (the net is booked)' {
             $seat = New-LbSeat255 -Skus @('SPE_E3', 'EMS') -Evidence 'Covered'
             $seat.Tenant.UserDisabledPlansMap = @{ 'testuser@contoso.com' = [System.Collections.Generic.HashSet[string]]::new([string[]]@('INTUNE_A')) }
+            $seat.Tenant.Remove('UserLicenseOffTokensMap')
             $seat.Tenant.ContainsKey('UserLicenseOffTokensMap') | Should -BeFalse -Because 'non-vacuity: only the flat set is in play'
             $card = @(Get-Lb255Card $seat)
             $card.Count | Should -Be 1
@@ -86741,6 +87065,7 @@ Describe 'Lane B round 2 -- 256 follows the app-protection rule, the add-on note
             $net = $pinned.Savings - 12 * (ConvertTo-StableDecimal (Get-SkuMonthlyPrice 'INTUNE_A'))
             $seat = New-R2Seat256 -Skus @('SPE_E3', 'EMS') -Mdo -Evidence 'Covered'
             $seat.Tenant.UserDisabledPlansMap = @{ 'testuser@contoso.com' = [System.Collections.Generic.HashSet[string]]::new([string[]]@('INTUNE_A')) }
+            $seat.Tenant.Remove('UserLicenseOffTokensMap')
             $seat.Tenant.ContainsKey('UserLicenseOffTokensMap') | Should -BeFalse -Because 'non-vacuity: only the flat set is in play'
             $card = @(Invoke-R2One 'EXO_ONLY_DOWNGRADE' $seat)
             $card.Count | Should -Be 1

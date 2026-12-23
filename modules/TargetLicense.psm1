@@ -646,7 +646,7 @@ function Get-TargetLicenseBlockers {
         }
     }
 
-    $missing = @((Get-TlCell $UserRow 'Missing Data Sources') -split '\s*;\s*' | Where-Object { $_ })
+    $missing = @((Get-TlCell $UserRow 'Missing Data Sources').Trim() -split '\s*;\s*' | Where-Object { $_ })
 
     # -- Hold marker / active archive (spec 2.6). Moved here from Get-UsageBaseTier so every blocker emits a code:
     # one hold code, chosen by the evidence cell, and / or ARCHIVE_PRESENT, in one note that states the same facts.
@@ -655,6 +655,11 @@ function Get-TargetLicenseBlockers {
     $hold = Test-TlFlag (Get-TlCell $UserRow 'Litigation Hold')
     $archive = (Test-TlFlag (Get-TlCell $UserRow 'Has Archive Mailbox')) -or
                ((Get-TlCell $UserRow 'Archive Status') -match '(?i)^\s*active\s*$')
+    # Audit finding 11: for an Office 365 E1 or Business Basic base a measured archive size (0 MB included) or an auto-expanding archive
+    # withholds a Frontline plan too, also where card 081 is silent. Other bases keep the two fields above.
+    if (-not $archive -and $CurrentTier -in @('E1', 'BusinessBasic') -and ($script:TlKioskTiers -contains $CandidateTier)) {
+        $archive = (Get-TlCell $UserRow 'Archive Size (MB)').Trim() -ne '' -or (Test-TlFlag (Get-TlCell $UserRow 'Auto-Expanding Archive'))
+    }
     if (($hold -or $archive) -and ($script:TlHoldBlockedTiers -contains $CandidateTier)) {
         $blocked = $true
         $holdCodes = @(
@@ -669,6 +674,11 @@ function Get-TargetLicenseBlockers {
     # -- A1: never certify a rung-relevant signal whose source was not measured this run.
     $needed = if ($script:TlRungSources.ContainsKey($CandidateTier)) { @($script:TlRungSources[$CandidateTier]) } else { @('ActiveUserDetail') }
     if ($script:TlHoldBlockedTiers -contains $CandidateTier) { $needed = @($needed) + 'EXOConfig' }
+    # Audit finding 11: the row marks ArchiveSize as missing where the run did not establish that there is no archive, a cross-premises archive of
+    # unread size included. That withholds a Frontline plan for an Office 365 E1 or Business Basic base, unless card 081 booked the move: it has
+    # then answered the question (an account without an Exchange Online mailbox always carries the mark).
+    if ($CurrentTier -in @('E1', 'BusinessBasic') -and ($script:TlKioskTiers -contains $CandidateTier) -and
+        (Get-TlCell $UserRow 'Savings Breakdown') -notmatch '(^|;)\s*FRONTLINE_DOWNGRADE=') { $needed = @($needed) + 'ArchiveSize' }
     $unmeasured = @($needed | Where-Object { $missing -contains $_ })
     if ($unmeasured.Count -gt 0) {
         $blocked = $true
@@ -719,6 +729,52 @@ function Get-TargetLicenseBlockers {
         [void]$notes.Add('a Windows 365 Cloud PC license is held, which requires Intune, Entra ID P1 and Windows Enterprise -- the lowest rungs carry none of them')
     }
 
+    # -- Audit finding 17: Microsoft 365 F3 gives access rights to Windows Enterprise on Azure Virtual Desktop, F1 does not, and the audit has
+    # no record of that use. Where card 265 booked the move and named the license to keep, the question is answered. Otherwise F1 is withheld unless another held license
+    # keeps the rights, and also where the card asks the question itself or any other card books: the row does not say which license that card
+    # takes. The row names the switched-off plans without their license, so a Windows plan switched off anywhere counts against every license.
+    # An export without that column verifies nothing; an empty cell is a measured "nothing off" (the inventory builds it with the license list).
+    $breakdown = Get-TlCell $UserRow 'Savings Breakdown'
+    # The same question for every base that carries the rights and every lower rung that does not (Microsoft 365 E3, E5 or Business Premium to
+    # Office 365 E1, Business Standard or Basic, a Frontline F1 or an Exchange plan alone): the cards ask it in Helpers' Set-LoaAvdRightsHold,
+    # and a booked card has answered it only where its text says that a license which stays keeps the rights of this very base.
+    $avdCandidateSku = if ($script:TlTierQuotaSku.ContainsKey($CandidateTier)) { $script:TlTierQuotaSku[$CandidateTier] }
+                       elseif ($script:TlTierPlanSku.ContainsKey($CandidateTier)) { $script:TlTierPlanSku[$CandidateTier] } else { '' }
+    $avdIsF3 = (Resolve-SkuCanonicalBase -Sku $CurrentBaseSku -SkuData $SkuData) -eq 'SPE_F1'
+    $avdAnswered = $breakdown -match ('(^|;)\s*(' + ((@('F3_TO_F1') + @(Get-LoaAvdMoveCardTags) | ForEach-Object { [regex]::Escape($_) }) -join '|') + ')=(?!0+([.,]0+)?\s*(;|$))') -and
+        (Get-TlCell $UserRow 'Assessment').Contains((Get-LoaAvdKeptClause -Sku $CurrentBaseSku))
+    # The tenant answers first, as on the cards: where the run found Azure Virtual Desktop not set up, or no sign-in to it by an account
+    # without a Cloud PC, the question is not asked. Card 265 does not ask the tenant, so neither does the step from Microsoft 365 F3.
+    $avdTenantClear = -not $avdIsF3 -and (ConvertFrom-LoaAvdEvidenceLabel -Text (Get-TlCell $UserRow 'Azure Virtual Desktop Evidence')) -in @('NotSetUp', 'NoUse')
+    if ($CandidateTier -and $CandidateTier -ne $CurrentTier -and -not $avdAnswered -and -not $avdTenantClear -and (Test-LoaSkuCarriesAvdRight -Sku $CurrentBaseSku -SkuData $SkuData) -and
+        -not (Test-LoaSkuCarriesAvdRight -Sku $avdCandidateSku -SkuData $SkuData)) {
+        $avdTenant = @{ SkuData = $SkuData }
+        if ($UserRow.PSObject.Properties['Disabled Plans']) {
+            $offPlans = @("$($UserRow.'Disabled Plans')" -split '\s*;\s*' | Where-Object { $_ })
+            $offByLicense = @{}; foreach ($license in $held) { $offByLicense[$license] = $offPlans }
+            $avdTenant.UserLicenseOffTokensMap = @{ row = $offByLicense }
+        }
+        $avdKeeper = Get-LoaAvdSurvivor -Ctx @{ UPN = 'row'; SkuList = [string[]]$held } -Tenant $avdTenant -PriorResults @{} -RemovedSku $CurrentBaseSku
+        if (-not $avdKeeper -or -not [string]::IsNullOrWhiteSpace($breakdown) -or
+            (Get-TlCell $UserRow 'Assessment') -match 'The audit cannot see Azure Virtual Desktop use') {
+            $blocked = $true
+            [void]$codes.Add('AVD_RIGHTS')
+            [void]$notes.Add($(if ($avdIsF3) { 'Microsoft 365 F1 does not include the Azure Virtual Desktop access rights of Microsoft 365 F3, and this view cannot confirm that another license keeps them -- target base kept as current' }
+                else { 'the current base includes Azure Virtual Desktop access rights that the lower plan does not, and this view cannot confirm that another license keeps them -- target base kept as current' }))
+        }
+    }
+
+    # -- Audit finding 11: card 081 holds the move to a Frontline plan for this account (an archive, an archive state the run could not read, or
+    # IMAP use) and the row says no package may act on it, so this view does not offer the same move. Only that card's hold is read here.
+    # Recent Copilot use holds the card as well, and Build-TargetLicenseModel withholds a Frontline plan over it with its own reason (finding 31).
+    $ineligible = @((Get-TlCell $UserRow 'Remediation Ineligible Tags') -split '\s*;\s*')
+    $copilotHolds = (ConvertFrom-LoaCopilotPlanEvidence -Text (Get-TlCell $UserRow 'Copilot Plan Evidence')).InUse
+    if (($script:TlKioskTiers -contains $CandidateTier) -and ($ineligible -contains 'FRONTLINE_DOWNGRADE') -and -not $copilotHolds) {
+        $blocked = $true
+        [void]$codes.Add('FRONTLINE_HELD')
+        [void]$notes.Add('the Frontline finding for this account is held for review, so a Frontline plan is not offered -- target base kept as current')
+    }
+
     # -- A6 (evidence half ONLY; the "floor at E1" rule is rejected -- F1 and F3 both include the
     # Teams desktop client). 'Uses Desktop Apps' covers the five OFFICE apps only, so a frontline
     # target must never be described as web-only/mobile-only while the Teams device report shows a
@@ -738,11 +794,15 @@ function Get-TargetLicenseBlockers {
     $tgtCanon = if ($script:TlTierQuotaSku.ContainsKey($CandidateTier)) { $script:TlTierQuotaSku[$CandidateTier] }
                 elseif ($script:TlTierPlanSku.ContainsKey($CandidateTier)) { $script:TlTierPlanSku[$CandidateTier] } else { '' }
     $others = @($held | Where-Object { $_ -ne $CurrentBaseSku })
+    $riskConfirmed = [bool]((Get-TlCell $UserRow 'Risk-based CA Policies').Trim())
+    $riskScope = if ($riskConfirmed) { 'risk-based Conditional Access is in scope' }
+                 else { 'the risk-based Conditional Access scope of this account could not be confirmed this run' }
     $disclosures = @(
         @{ Plan='INTUNE_A'; Code='INTUNE_ENTITLEMENT'; Gate=$true
            Note='the identified target does not carry the Intune device management the current base provides -- enrollment coverage is not priced into this view' }
-        @{ Plan='AAD_PREMIUM_P2'; Code='RISK_CA_P2'; Gate=[bool]((Get-TlCell $UserRow 'Risk-based CA Policies').Trim())
-           Note='risk-based Conditional Access is in scope and the identified target does not carry Entra ID P2 -- P2 coverage is not priced into this view' }
+        @{ Plan='AAD_PREMIUM_P2'; Code='RISK_CA_P2'
+           Gate=$riskConfirmed -or 'EntraRiskCARoles' -in $missing -or 'EntraCARisk' -in $missing
+           Note="$riskScope and the identified target does not carry Entra ID P2 -- P2 coverage is not priced into this view" }
     )
     foreach ($d in $disclosures) {
         if (-not $d.Gate) { continue }
@@ -977,6 +1037,11 @@ function Get-UserPopulation {
     if ($tagSet.Contains('DEVICE_ACCOUNT')) {
         return [PSCustomObject]@{ Population = 'Excluded'; ExclusionReason = 'Device / kiosk'; NotAssessedReason = '' }
     }
+    # Audit finding 07: the run could not confirm that this account holds no admin role (the 'AdminRoles' token Build-UserContext writes when a role
+    # group, a role's member list or the role read itself was incomplete). An admin is excluded above, so an account that may be one gets no target.
+    if (@((Get-RowField $UserRow 'Missing Data Sources').Trim() -split '\s*;\s*') -contains 'AdminRoles') {
+        return [PSCustomObject]@{ Population = 'NotAssessed'; ExclusionReason = ''; NotAssessedReason = 'insufficient data: admin role membership was not read completely' }
+    }
 
     # Insufficient data: only the two whole-row usage reports block here (see the
     # $script:TlPopulationBlockers note above for why every finer-grained source stays Assessed and
@@ -989,7 +1054,7 @@ function Get-UserPopulation {
     # 'ActivityData', 'M365AppUsageData' and 'PstnData' are
     # IN-PROCESS ONLY (Get-AvailableDataTokens) and appear on ZERO CSV rows, so testing for them
     # here does not merely under-block, it makes this entire gate unreachable.
-    $missing = @((Get-RowField $UserRow 'Missing Data Sources') -split '\s*;\s*' | Where-Object { $_ })
+    $missing = @((Get-RowField $UserRow 'Missing Data Sources').Trim() -split '\s*;\s*' | Where-Object { $_ })
     $blockers = @($missing | Where-Object { $_ -in $script:TlPopulationBlockers })
     if ($blockers.Count -gt 0) {
         return [PSCustomObject]@{ Population = 'NotAssessed'; ExclusionReason = ''; NotAssessedReason = "insufficient data: $($blockers -join ',')" }
@@ -1040,8 +1105,10 @@ function Get-TargetComplianceAddon {
     # rather than mistaken for an independent provider that survives.
     $heldOthers = @($held | Where-Object { (Resolve-SkuCanonical -Held $_ -SkuData $SkuData) -ne $CurrentCanonical })
 
-    $missing = @((Get-RowField $UserRow 'Missing Data Sources') -split '\s*;\s*' | Where-Object { $_ })
-    $caUnmeasured  = $missing -contains 'EntraCA'
+    $missing = @((Get-RowField $UserRow 'Missing Data Sources').Trim() -split '\s*;\s*' | Where-Object { $_ })
+    # Audit finding 07: 'EntraCARoles' says a policy names a role whose holders are not all known and this account's place in its scope is unknown.
+    # Unknown is unmeasured, so the same conservative leg applies.
+    $caUnmeasured  = ($missing -contains 'EntraCA') -or ($missing -contains 'EntraCARoles') -or ($missing -contains 'EntraCAGeneral')
     $dlpUnmeasured = $missing -contains 'ComplianceDLP'
 
     $caScope  = (Get-RowField $UserRow 'CA Policy Scope').Trim()
@@ -1063,7 +1130,14 @@ function Get-TargetComplianceAddon {
     # that was never in question.
     if ($addCa -and $caUnmeasured -and ($caScope -eq '')) {
         $review = $true
-        [void]$notes.Add('CA scope was not measured this run -- the required add-on is retained conservatively; verify before acting.')
+        $scopeNote = if ('EntraCAGeneral' -in $missing -and 'EntraCA' -in $missing) {
+            'The audit could not confirm Conditional Access coverage.'
+        } elseif ('EntraCAGeneral' -in $missing) {
+            'Conditional Access scope could not be fully confirmed.'
+        } else {
+            'Conditional Access scope was not measured for this account.'
+        }
+        [void]$notes.Add("$scopeNote The estimate retains the Entra ID P1 cost.")
     }
 
     # -- MDO leg (Defender for Office 365 P1 / ATP_ENTERPRISE). Measured on the CSV; no RC2 token. --
@@ -1610,6 +1684,21 @@ function Build-TargetLicenseModel {
     $unpackagedNote = if ($row.Realization -eq 'Additional') {
         ' Usage model identifies a lower base candidate that this plan does not yet package as a remediation action -- review before acting.'
     } else { '' }
+    # Match the generated disclosure only on its own card. Never copy
+    # free text or infer a policy failure from a missing package alone.
+    # A committed row can still have an additional, uncommitted residual.
+    if (@($row.Slices | Where-Object { $_.Bucket -eq 'Additional' -and $_.MonthlyEUR -gt 0 }).Count) {
+        $tags = @((Get-TlCell $UserRow 'All Tags') -split '\s*;\s*')
+        $cards = @((Get-TlCell $UserRow 'Assessment') -split ' \| ')
+        if ($tags.Count -eq $cards.Count) {
+            for ($i=0; $i -lt $tags.Count; $i++) {
+                if (Test-LoaIntuneReachGap $tags[$i] $cards[$i]) {
+                    $unpackagedNote += ' Intune app protection could not be confirmed because policy assignments or group membership were incomplete.'
+                    break
+                }
+            }
+        }
+    }
     # Identifier-free by contract (SKU / tier / EUR only): the T3 leak test reads this field, and a
     # UPN or display name here would put a person's identity on a customer-facing card.
     $row.Evidence = "Current base $(Format-LoaLicenseList $cur.BaseSku) ($($cur.Tier), $($cur.Teams)) at EUR $(Format-TlAmount $cur.MonthlyEUR)/mo -- usage indicates $($usage.Tier) ($($usage.Teams)). Target $(Format-LoaLicenseList $tgt.TargetSku) at EUR $(Format-TlAmount $targetTotal)/mo -- base delta EUR $(Format-TlAmount $delta)/mo (EUR $(Format-TlAmount ($delta*12))/yr).$altNote$addNote$secNote$blkNote$unpackagedNote"

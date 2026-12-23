@@ -21,6 +21,41 @@
         }).Count -gt 0
         if (-not $hasPaidSuite) { return $null }
 
+        # Audit finding 45: a trial with Teams is safe to remove only where a paid license that stays is shown to keep Teams. Otherwise
+        # those licenses leave the cleanup card, whose remediation package removes what it names, for a review card that has no package.
+        # Teams activity is not read: an account without a meeting can still need Teams.
+        $teamsTrials = @($userViralSkus | Where-Object { $_ -in @('TEAMS_EXPLORATORY', 'TEAMS_FREE') })
+        $transition = $null
+        if ($teamsTrials.Count -gt 0) {
+            $retained = Get-LoaRetainedTeamsState -Ctx $ctx -Tenant $tenant -PriorResults $priorResults -RemovedSkus $userViralSkus
+            if ($retained.State -ne 'Kept') {
+                $userViralSkus = @($userViralSkus | Where-Object { $_ -notin $teamsTrials })
+                $transitionParts = @(
+                    "The account holds $(Format-LicenseNameList -Skus $teamsTrials), $(if ($teamsTrials.Count -eq 1) { 'a trial or free license' } else { 'trial or free licenses' }) with Teams."
+                    if ($retained.PlanOff.Count -gt 0) { "$(Get-SwitchedOffPlanClause -Skus $retained.PlanOff -Token 'TEAMS1')." }
+                    if ($retained.Claimed.Count -gt 0) { "Another assessment on this account proposes to remove or replace $(Format-LicenseNameList -Skus $retained.Claimed)." }
+                    if ($retained.Unread.Count -gt 0) { "The audit did not read which plans are switched off in $(Format-LicenseNameList -Skus $retained.Unread)." }
+                    if ($retained.Undescribed.Count -gt 0) { "The audit has no complete plan list for $(Format-LicenseNameList -Skus $retained.Undescribed)." }
+                    if ($retained.State -eq 'Unknown') { 'Whether a paid license that stays provides Teams could not be established.' }
+                    else {
+                        if ($retained.RoomDevice.Count -gt 0) { 'A Teams Rooms license covers a meeting-room device, not a person.' }
+                        'No paid license that stays is shown to provide Teams.'
+                    }
+                    'If the account still needs Teams, consider verifying or assigning a license with Teams first, and removing the trial only after that.'
+                    'Check also which license gives the account its OneDrive and SharePoint rights, because these can end with the trial.'
+                )
+                $transition = [Recommendation]::new()
+                $transition.Tag = 'TEAMS_TRIAL_TRANSITION'
+                $transition.Category = 'Teams Trial Transition'
+                $transition.Text = $transitionParts -join ' '
+                $transition.Savings = 0; $transition.Confidence = 'Review'; $transition.Tier = 2
+                # 165 runs before the cards that book money: at its own priority this card would name the row over a real saving.
+                $transition.Priority = 9999
+                $transition.Metadata['RemediationIneligible'] = $true
+                if ($userViralSkus.Count -eq 0) { return $transition }
+            }
+        }
+
         $viralNames = ($userViralSkus | ForEach-Object { Resolve-SkuFriendlyName $_ }) -join "; "
 
         # SIG-09 (signal sweep 2026-08-28): "can cause provisioning conflicts" is a
@@ -58,6 +93,7 @@
         $rec = [Recommendation]::new()
         $rec.Text = "Viral/exploratory license(s) ($viralNames) are assigned alongside a paid productivity suite. $vcConflictSentence $vcActionSentence"
         $rec.Savings = 0; $rec.Confidence = 'High'; $rec.Tier = 2
+        if ($transition) { return @($rec, $transition) }
         return $rec
     }
 }

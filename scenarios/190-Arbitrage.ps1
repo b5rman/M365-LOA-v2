@@ -7,6 +7,9 @@
     DependsOn = @('ActivityData')
     Evaluate = {
         param([UserContext]$ctx, $priorResults, [hashtable]$tenant)
+        # Audit finding 07: the three arms that keep a high-privilege admin on the Enterprise suite also stand down where an unread high-privilege role
+        # could apply to the account (Helpers' Test-LoaAdminStatusUnresolved).
+        $adminOpen190 = Test-LoaAdminStatusUnresolved -Ctx $ctx -HighPrivilegeOnly
         if (-not $ctx.IsLicensed) { return $null }
         if (-not $ctx.IsAccountEnabled) { return $null }
         # Shared mailboxes and room/equipment mailboxes shouldn't carry user licenses
@@ -213,7 +216,7 @@
             Select-Object -First 1
         if (-not $e1Sku) { $e1Sku = @($e1Unclaimed190 | Sort-Object) | Select-Object -First 1 }
         $hasE1 = $null -ne $e1Sku
-        if ($hasE1 -and $e1ToBasicEligible -and (-not $ctx.IsAdmin -or $ctx.IsLowPrivAdmin) -and $tenantFamily -ne 'Enterprise') {
+        if ($hasE1 -and $e1ToBasicEligible -and (-not $ctx.IsAdmin -or $ctx.IsLowPrivAdmin) -and -not $adminOpen190 -and $tenantFamily -ne 'Enterprise') {
             $enterpriseAddOns = @($ctx.SkuList | Where-Object { $_ -in $e5AddOns })
             if ($enterpriseAddOns.Count -eq 0) {
                 # Variant-aware target (BF-071 / the RC4 rule): a Teams-unbundled E1 holder must be
@@ -334,6 +337,18 @@
                 ForEach-Object { if ($_.Metadata -and $_.Metadata.ContainsKey('FlaggedSkus')) { $_.Metadata.FlaggedSkus } })
         } else { @() }
         $bundleClaimed190 = $bundleClaimedSkus190 -contains 'ENTERPRISEPACK'
+        # ONE CLAIM PER OFFICE 365 E3 (owner decision 2026-12-19, register item 4): 085-SuiteInversion (Priority 85,
+        # runs first) can book folding this ENTERPRISEPACK and its add-ons into one E5 license. That consolidation and
+        # this downgrade are two uses of the same license, and OutputWriter sums every Tier 2 card, so the booked
+        # consolidation keeps the seat, as it does beside 255 -- also where this downgrade would save more.
+        # SAVINGS-AWARE and SKU-PRECISE on ONE card: the Where-Object filters each card on its own figure before its
+        # own stamp is read, so a card at EUR 0 that names this license and a booked card that names another one do
+        # not add up to a claim. E5_CONSOLIDATION is not read: 085 books 0 and stamps nothing under that tag.
+        $suiteInversionClaimedSkus190 = if ($priorResults.ContainsKey('SUITE_INVERSION')) {
+            @($priorResults['SUITE_INVERSION'] | Where-Object { $_.Savings -gt 0 } |
+                ForEach-Object { if ($_.Metadata -and $_.Metadata.ContainsKey('FlaggedSkus')) { $_.Metadata.FlaggedSkus } })
+        } else { @() }
+        $suiteInversionClaimed190 = $suiteInversionClaimedSkus190 -contains 'ENTERPRISEPACK'
         # No active archive (E1 has limited archive vs E3/E5 Plan 2's auto-expanding
         # up to 1.5 TB) -- mirrors 255-E3ToE1Downgrade's guard. Priority 190 runs
         # before 255, and 255 defers to an already-fired E3_TO_E1, so this scenario
@@ -345,7 +360,7 @@
         # RC3: E1 (STANDARDPACK) carries no EXCHANGEENTERPRISE/EXCHANGE_ARCHIVE entitlement,
         # which is what authorizes Litigation/In-Place Hold -- downgrading a hold-bound
         # mailbox to E1 would break the hold. Mirrors the ArchiveStatus guard just above.
-        if ($hasO365E3 -and -not $frontlineClaimed -and -not $bundleClaimed190 -and -not ($teamsUnbundlingClaimedSkus -contains 'ENTERPRISEPACK') -and -not ($ctx.HasArchiveMailbox -or $ctx.ArchiveStatus -eq 'Active') -and -not $ctx.IsLitigationHold -and -not $ctx.UsesDesktop -and ($ctx.UsesWeb -or $ctx.UsesMobile) -and $ctx.M365App -and (-not $ctx.IsAdmin -or $ctx.IsLowPrivAdmin)) {
+        if ($hasO365E3 -and -not $frontlineClaimed -and -not $bundleClaimed190 -and -not $suiteInversionClaimed190 -and -not ($teamsUnbundlingClaimedSkus -contains 'ENTERPRISEPACK') -and -not ($ctx.HasArchiveMailbox -or $ctx.ArchiveStatus -eq 'Active') -and -not $ctx.IsLitigationHold -and -not $ctx.UsesDesktop -and ($ctx.UsesWeb -or $ctx.UsesMobile) -and $ctx.M365App -and (-not $ctx.IsAdmin -or $ctx.IsLowPrivAdmin) -and -not $adminOpen190) {
             if ($null -ne $ctx.MailboxSizeMB -and $ctx.MailboxSizeMB -lt 45000) {
                 $o365E3Price = Get-SkuMonthlyPrice "ENTERPRISEPACK"
                 $o365E1Price = Get-SkuMonthlyPrice "STANDARDPACK"
@@ -427,8 +442,9 @@
                     # scenario, so $priorResults genuinely can already carry its tags here. When
                     # it does, the same assessment shows a move UP to an E5 suite beside this
                     # move DOWN to E1, and nothing tells the reader they are alternatives rather
-                    # than a sum. Unlike 255, this branch carries no 085 deference at all, so a
-                    # savings-bearing SUITE_INVERSION really can land next to this card.
+                    # than a sum. Since 2026-12-19 this arm stands down beside a booked SUITE_INVERSION
+                    # that names this ENTERPRISEPACK (the gate above), so the tag reaches this line only
+                    # at EUR 0 or with a claim on another license.
                     #
                     # The reference is one-sided by construction: 085 cannot see later scenarios
                     # and is deliberately left alone. PRESENCE-gated only -- it reads no amount
@@ -652,7 +668,7 @@
         # host), so it keeps the confident path (PR #131's "book it" decision).
         $bpHoldBlocked = ($ctx.HasArchiveMailbox -or $ctx.ArchiveStatus -eq 'Active' -or $ctx.IsLitigationHold)
         $bpHoldMeasured = (Test-ExoDataVerified -Tenant $tenant -Ctx $ctx) -or (Test-HoldQuestionAnswered -Ctx $ctx)
-        if ($hasM365E3 -and -not $bpHoldBlocked -and -not ($teamsUnbundlingClaimedSkus -contains $m365E3Held) -and $e3ToBpEligible -and (-not $ctx.IsAdmin -or $ctx.IsLowPrivAdmin) -and ($ctx.UsesDesktop -or $ctx.TeamsUsesDesktop) -and $tenantFamily -ne 'Enterprise') {
+        if ($hasM365E3 -and -not $bpHoldBlocked -and -not ($teamsUnbundlingClaimedSkus -contains $m365E3Held) -and $e3ToBpEligible -and (-not $ctx.IsAdmin -or $ctx.IsLowPrivAdmin) -and -not $adminOpen190 -and ($ctx.UsesDesktop -or $ctx.TeamsUsesDesktop) -and $tenantFamily -ne 'Enterprise') {
             $enterpriseAddOnsE3 = @($ctx.SkuList | Where-Object { $_ -in $e5AddOns })
             # Threshold derived from Business Premium's real mailbox quota (90% margin,
             # matching 170-StorageWarnings' convention) rather than a hardcoded 45000 MB
@@ -756,7 +772,7 @@
         # migration advice it has no Business-tier presence to receive.
         $hasAppsEnt = @($ctx.SkuList | Where-Object { $_ -eq "OFFICESUBSCRIPTION" }).Count -gt 0 -and
                       -not (Test-SkuClaimedByPrior -PriorResults $priorResults -Tags $dupTags -Sku 'OFFICESUBSCRIPTION')
-        if ($hasAppsEnt -and $appsEntToBizEligible -and $tenantFamily -ne 'Enterprise' -and (-not $ctx.IsAdmin -or $ctx.IsLowPrivAdmin)) {
+        if ($hasAppsEnt -and $appsEntToBizEligible -and $tenantFamily -ne 'Enterprise' -and (-not $ctx.IsAdmin -or $ctx.IsLowPrivAdmin) -and -not $adminOpen190) {
             $entAppPrice = Get-SkuMonthlyPrice "OFFICESUBSCRIPTION"
             $bizAppPrice = Get-SkuMonthlyPrice "O365_BUSINESS"
             $appArbSavings = [math]::Round(($entAppPrice - $bizAppPrice) * 12, 2)

@@ -358,10 +358,10 @@ BeforeAll {
     function script:New-CwTenant {
         param([switch]$ExoUnverified, [switch]$MdoUnchecked, [hashtable]$Off = @{})
         $t = @{
-            SkuData = $script:cwSku
+            AvdEvidence = @{ Loaded = $true; AppPresent = $false }; SkuData = $script:cwSku
             AvailableData = @('SignInData', 'ActivityData', 'ActivationsData', 'CopilotData', 'M365AppUsageData', 'EmailAppUsageData', 'TeamsDeviceData')
             ReportPeriod = 'D90'; InactiveSignInDays = 30; MdoCoverageChecked = (-not $MdoUnchecked); BusinessFamilyProvisioned = 0
-            UserDisabledPlansMap = @{ $script:cwUpn = @() }; Lookups = @{ Activations = @{} }
+            UserDisabledPlansMap = @{ $script:cwUpn = @() }; UserLicenseOffTokensMap = @{}; Lookups = @{ Activations = @{} }
             # A completed DLP read with no policy: unread, a suite or Plan 2 downgrade is held (Get-LoaExchangeDlpGate).
             ComplianceData = @{ Loaded = $true; DlpPoliciesLoaded = $true; DlpReadState = 'Complete'; DlpPolicies = @(); DlpPolicyCount = 0; DlpUserScope = @{}; DlpSenderGroups = @{}; SensitivityLabelsLoaded = $false; RetentionPoliciesLoaded = $false }
             ExoConnected = (-not $ExoUnverified)
@@ -887,7 +887,8 @@ BeforeAll {
     #    so -none-agent renders what -none-obs renders (the same seat on the same tenant with a quiet entry); -none-copilot / -none-copilot-unc are the same pair on a Copilot interaction, the path -none-agent covered before.
     function script:New-CwF3Seat {
         param([int]$Sharepoint = 0, [int]$Chat = 0, [switch]$Hold, [switch]$NoActivity)
-        $c = New-CwF1Seat @('SPE_F1')
+        # A Windows VDA license (no list price) keeps the Azure Virtual Desktop rights, so card 265's other guards stay the subject here (finding 17).
+        $c = New-CwF1Seat @('SPE_F1', 'E3_VDA_only')
         if ($Sharepoint -gt 0) { $c.SPTotal = $Sharepoint }
         if ($Chat -gt 0) { $c.TeamsChatMsg = $Chat }
         if ($Hold) { $c.IsLitigationHold = $true }
@@ -1201,14 +1202,11 @@ BeforeAll {
         return $t
     }
     New-CwCase 'la-200-normal' '200-EntraP2Downgrade.ps1' (New-CwCtx @('AAD_PREMIUM_P2')) (New-La200Tenant)
+    # Audit finding 07 (2026-12-18): a failed admin-role read withholds the card, so the four combinations with it render nothing and are not cases.
     foreach ($laFetch in @(
             @{ K = 'P';   Pim = $false; Admin = $true;  Ca = $true }
-            @{ K = 'A';   Pim = $true;  Admin = $false; Ca = $true }
             @{ K = 'C';   Pim = $true;  Admin = $true;  Ca = $false }
-            @{ K = 'PA';  Pim = $false; Admin = $false; Ca = $true }
-            @{ K = 'PC';  Pim = $false; Admin = $true;  Ca = $false }
-            @{ K = 'AC';  Pim = $true;  Admin = $false; Ca = $false }
-            @{ K = 'PAC'; Pim = $false; Admin = $false; Ca = $false })) {
+            @{ K = 'PC';  Pim = $false; Admin = $true;  Ca = $false })) {
         New-CwCase "la-200-ff-$($laFetch.K)" '200-EntraP2Downgrade.ps1' (New-CwCtx @('AAD_PREMIUM_P2')) (New-La200Tenant -Pim $laFetch.Pim -Admin $laFetch.Admin -Ca $laFetch.Ca)
     }
     # The arm with no Entra ID P1 price: its gate is the loaded price map, so the tenant carries a copy of the catalogue without that one row.
@@ -1244,7 +1242,8 @@ BeforeAll {
     New-CwCase 'lc-200-unknown' '200-EntraP2Downgrade.ps1' (New-CwCtx @('AAD_PREMIUM_P2')) (New-LcTenant (New-LcGovEvidence -Reasons @{ PimGroups = 'GroupDiscovery'; AccessReviews = 'MissingScope' }))
     New-CwCase 'lc-200-unknown-all' '200-EntraP2Downgrade.ps1' (New-CwCtx @('AAD_PREMIUM_P2')) (New-LcTenant (New-LcGovEvidence -Reasons @{ PimGroups = 'MissingScope'; Approvers = 'UnresolvedApprover'; AccessReviews = 'PagingFailure'; AccessPackages = 'Unidentified' }))
     $lcFfTenant = New-LcTenant (New-LcGovEvidence -Reasons @{ AccessPackages = 'PagingFailure' })
-    $lcFfTenant.PimDataLoaded = $false; $lcFfTenant.AdminRolesLoaded = $false; $lcFfTenant.CaDataLoaded = $false
+    # Audit finding 07 (2026-12-18): a failed admin-role read withholds the card, so this case fails the two reads that still demote it.
+    $lcFfTenant.PimDataLoaded = $false; $lcFfTenant.CaDataLoaded = $false
     New-CwCase 'lc-200-unknown-ff' '200-EntraP2Downgrade.ps1' (New-CwCtx @('AAD_PREMIUM_P2')) $lcFfTenant
     # A booked dormancy removal ahead of 200 (the stub is a prior card, not part of the row): the governance risk stays as a caveat.
     $lcRoute = @{ Tag = 'DORMANT'; Category = 'Stub'; Tier = 1; Confidence = 'High'; Priority = 1; DependsOn = @(); Evaluate = { param($ctx, $pr, $tenant) $r = [Recommendation]::new(); $r.Tag = 'DORMANT'; $r.Text = 'prior stub'; $r.Savings = 100; $r.Tier = 1; $r.Confidence = 'High'; return $r } }
@@ -1788,7 +1787,11 @@ BeforeAll {
             if (($KnownPronounLed -notcontains $b) -and ($KnownIrregular -notcontains $b)) {
                 $b | Should -Not -Match '^(It|Its|They|Their|This|That|These|Those)\b' -Because "$Name : a pronoun subject must not become its own bullet: $b"
             }
-            @($b -split '\s+' | Where-Object { $_ }).Count | Should -BeLessOrEqual 40 -Because "$Name : rendered bullet over 40 words: $b"
+            # The one allowed exception to the 40-word budget (owner, 2026-12-19): the Defender-scoped conversion card of 030 and 040 states its two
+            # paths as ONE bullet, so that the card stays within seven (the dashboard shows the semicolon between the paths as a comma). 47 words on a priced card; 66 is the longest the sentence can get (Path A
+            # frees nothing AND the license has no price to quote), counted from the strings in the two scenario files.
+            $wordLimit = if ($b -clike 'Two paths worth considering: Path A: *, Path B: *') { 66 } else { 40 }
+            @($b -split '\s+' | Where-Object { $_ }).Count | Should -BeLessOrEqual $wordLimit -Because "$Name : rendered bullet over $wordLimit words: $b"
         }
     }
 
@@ -2517,12 +2520,15 @@ Describe 'The wording batch through the real dashboard chain (node, the emitted 
         It '<Case>: the note stays ONE sentence and a callout (narrowed on a measured zero, never dropped), and the absence is not inside it' -Skip:(-not $script:cwHasNode) -ForEach $cwF3NoteCases {
             $lead = 'Note: F1''s Office web and mobile apps are view-only (not full edit like F3), and Power Apps/Power Automate for Microsoft 365, Forms, and To Do are not included in F1, confirm the user does not rely on'
             $confirm = if ($State -eq 'meas') { 'editing in the Office web and mobile apps, on Forms or To Do, or on flow runs or model-driven apps, before downgrading.' } else { 'these before downgrading.' }
-            $callouts = @(Get-CwCallouts $script:cwCards[$Case])
-            $callouts.Count | Should -Be 1 -Because "$Case : the F1 caution is the card's one callout"
+            # The seat holds a Windows VDA license, and the card names it in a callout of its own (finding 17).
+            $all = @(Get-CwCallouts $script:cwCards[$Case])
+            @($all | Where-Object { $_ -like 'NOTE: keep *Azure Virtual Desktop access rights*' }).Count | Should -Be 1
+            $callouts = @($all | Where-Object { $_ -notlike 'NOTE: keep *' })
+            $callouts.Count | Should -Be 1 -Because "$Case : the F1 caution is the card's one other callout"
             $callouts[0] | Should -BeExactly "$lead $confirm"
             $callouts[0] | Should -Not -BeLike '*audit log*' -Because "$Case : the absence is a bullet of its own, not part of the callout"
             @($callouts[0] -split '(?<=[.!?])\s+(?=[A-Z0-9])').Count | Should -Be 1 -Because "$Case : the callout is one sentence for the splitter"
-            $twinCallouts = @(Get-CwCallouts $script:cwCards[$Twin])
+            $twinCallouts = @(Get-CwCallouts $script:cwCards[$Twin] | Where-Object { $_ -notlike 'NOTE: keep *' })
             $twinCallouts.Count | Should -Be 1
             $twinCallouts[0] | Should -BeExactly "$lead these before downgrading." -Because "$Twin : non-vacuity, today's callout"
         }
@@ -3445,12 +3451,8 @@ $la200Verify = ' could not be verified this run (Graph fetch failed), confirm be
 $la200Rows = @(
     @{ Case = 'la-200-normal'; Confidence = 'Medium'; PronounLed = 0; Bullets = @('Has standalone Entra ID P2 ({E}{P2}/mo) but is not an admin (no directory-role PIM eligibility) and not in scope for Risk-Based CA.', 'A downgrade to Entra ID P1 ({E}{P1}/mo) may be worth considering.') }
     @{ Case = 'la-200-ff-P';   Confidence = 'Review'; PronounLed = 1; Bullets = @($la200Lead, 'This account is not an admin and is not in scope for Risk-Based CA.', ('PIM role eligibility' + $la200Verify), $la200Tail) }
-    @{ Case = 'la-200-ff-A';   Confidence = 'Review'; PronounLed = 1; Bullets = @($la200Lead, 'This account has no directory-role PIM eligibility and is not in scope for Risk-Based CA.', ('Admin role assignments' + $la200Verify), $la200Tail) }
     @{ Case = 'la-200-ff-C';   Confidence = 'Review'; PronounLed = 1; Bullets = @($la200Lead, 'This account has no directory-role PIM eligibility and is not an admin.', ('Risk-Based Conditional Access scope' + $la200Verify), $la200Tail) }
-    @{ Case = 'la-200-ff-PA';  Confidence = 'Review'; PronounLed = 1; Bullets = @($la200Lead, 'This account is not in scope for Risk-Based CA.', ('PIM role eligibility and admin role assignments' + $la200Verify), $la200Tail) }
     @{ Case = 'la-200-ff-PC';  Confidence = 'Review'; PronounLed = 1; Bullets = @($la200Lead, 'This account is not an admin.', ('PIM role eligibility and Risk-Based Conditional Access scope' + $la200Verify), $la200Tail) }
-    @{ Case = 'la-200-ff-AC';  Confidence = 'Review'; PronounLed = 1; Bullets = @($la200Lead, 'This account has no directory-role PIM eligibility.', ('Admin role assignments and Risk-Based Conditional Access scope' + $la200Verify), $la200Tail) }
-    @{ Case = 'la-200-ff-PAC'; Confidence = 'Review'; PronounLed = 0; Bullets = @($la200Lead, ('PIM role eligibility and admin role assignments and Risk-Based Conditional Access scope' + $la200Verify), $la200Tail) }
 )
 
 # 255: the zero-device card against its 3-device twin on three shapes; the bullet counts are the ones master renders (plain 7, scoped 8, Conditional Access unread 9).
@@ -3499,7 +3501,7 @@ Describe 'Lane A (2026-11-02) -- three assessment texts say only what the audit 
     It 'the data of this Describe is all there and its checks can FAIL: a 45-word bullet and a pronoun-led bullet are both refused, and the over-bar exception holds only for the exact text at the exact length' -Skip:(-not $script:cwHasNode) -ForEach @(@{ OverBar = $la225SuiteE5; Rows225 = @($la225Rows).Count; Rows200 = @($la200Rows).Count; Rows255 = @($la255Rows).Count }) {
         # The rows are read at DISCOVERY: a renamed or emptied row list would generate no test at all, silently. 225: the five cards whose text changes; 200: the normal arm and the seven fetch-failed combinations; 255: the three shapes.
         $Rows225 | Should -Be 5
-        $Rows200 | Should -Be 8
+        $Rows200 | Should -Be 4 -Because 'eight before audit finding 07 withheld the four combinations with a failed admin-role read'
         $Rows255 | Should -Be 3
         { Assert-LaWholeBullets 'syn-long-bullet' } | Should -Throw -Because 'a first bullet of 45 words is over the bar'
         { Assert-LaWholeBullets 'syn-pronoun' } | Should -Throw -Because 'a bullet opening on "It" is a sentence cut loose from its subject'

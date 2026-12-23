@@ -232,6 +232,22 @@
         }
 
         if ($results.Count -eq 0) { return $null }
+        # Only a genuinely eligible bundle reaches this point. Like 190, do not
+        # price a replacement of enterprise Apps on confirmed or open high privilege.
+        $high = $ctx.IsAdmin -and -not $ctx.IsLowPrivAdmin
+        if ($appSku -eq 'OFFICESUBSCRIPTION' -and ($high -or (Test-LoaAdminStatusUnresolved -Ctx $ctx -HighPrivilegeOnly))) {
+            $reason = if ($high) {
+                'This account holds a high-privilege role. Consolidation could be reconsidered if administrative responsibilities move to a separate account.'
+            } else {
+                'The audit could not rule out a high-privilege role. Consolidation depends on confirming that no such role applies.'
+            }
+            $mail = if ($hasKiosk) { 'Exchange Online Kiosk' } else { 'Exchange Online Plan 1' }
+            foreach ($bundle in $results) {
+                $bundle.Savings = 0
+                $bundle.Confidence = 'Review'
+                $bundle.Text = "$reason Replacing $mail and Microsoft 365 Apps for enterprise with Microsoft 365 Business Standard would also require equivalent application support. No savings are included.$appsScaNote"
+            }
+        }
         return $results.ToArray()
     }
 }

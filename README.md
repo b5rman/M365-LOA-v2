@@ -2,7 +2,7 @@
 
 A consultant-led assessment of Microsoft 365 licence use. A read-only run collects usage, sign-in,
 licence, mailbox, security and compliance data from a customer's tenant, assesses every licensed
-account against 169 checks, and produces the per-user assessments, the executive summary and the
+account against 172 checks, and produces the per-user assessments, the executive summary and the
 Word and HTML deliverables a consultant reviews with the customer. Every assessment is advisory: it
 names the option and the evidence, and the decision stays with the customer.
 
@@ -78,12 +78,12 @@ licence (`Microsoft First-Party Agent Interactions` is filled for every account)
 
 ### Optimization Checks
 
-169 checks across 72 scenario files (including two tenant-level findings), plus compliance cost tracking -- the full catalogue, check by check, is in [SCENARIOS.md](SCENARIOS.md).
+172 checks across 72 scenario files (including two tenant-level findings), plus compliance cost tracking -- the full catalogue, check by check, is in [SCENARIOS.md](SCENARIOS.md).
 
 | Area | Checks |
 |---|---|
-| Tier 0 — Unlicensed & Non-Human Accounts | 10 |
-| Tier 1 — Quick Wins | 22 |
+| Tier 0 — Unlicensed & Non-Human Accounts | 12 |
+| Tier 1 — Quick Wins | 23 |
 | Tier 2 — Right-Sizing Opportunities | 45 |
 | Activity & Behavioral Analysis | 35 |
 | Security & Compliance Coverage | 13 |
@@ -93,7 +93,7 @@ licence (`Microsoft First-Party Agent Interactions` is filled for every account)
 | Operational Review | 11 |
 | Cloud PC Optimization | 4 |
 | Tenant-Level Optimization | 2 |
-| **Total** | **168** |
+| **Total** | **171** |
 
 ## Requirements
 
@@ -137,13 +137,22 @@ Table of Contents after generation (see [Notes](#notes)).
 
 ### Graph API Permissions
 
-The setup script grants these application permissions; all are read-only except
+**Existing registrations need renewed admin consent before the next assessment.**
+Choose one upgrade route.
+
+- Rerun setup on the existing registration and grant consent. Setup preserves existing permissions and certificates, adds a new certificate and generates a new audit package.
+- In the Entra admin center, open the registration's API permissions, add the Microsoft Graph **application** permission `Member.Read.Hidden` and grant admin consent. This route keeps the current certificate and package. The package's `App-Registration-Details.txt` lists permissions at setup time and will still show the old list. The audit uses the connection file and checks the current consent.
+
+Start a fresh session after consent. The assessment can still run without verified access. In that case, hidden groups and groups whose visibility could not be established may have incomplete membership, even if a query returns no members. The audit uses this read permission for groups only. The permission also allows reading hidden administrative unit memberships.
+
+The setup script grants these application permissions. All are read-only except
 `ReportSettings.ReadWrite.All`.
 
 | Permission | Required For |
 |------------|-------------|
 | User.Read.All | User properties and assigned licences |
 | Group.Read.All | Licensing group names and members |
+| Member.Read.Hidden | Hidden group memberships for assignments and policy scope |
 | Organization.Read.All | Subscribed SKUs, subscriptions |
 | ReportSettings.ReadWrite.All | Microsoft 365 usage reports hide user names by default; this permission lets the run show real names so usage can be matched to accounts (see [Notes](#notes)) |
 | Reports.Read.All | The usage and Copilot reports |
@@ -226,7 +235,7 @@ asks for it, and send that password by a different channel than the package.
 |-----------|---------|-------------|
 | `-ReportPeriod` | D90 | Usage window: D7, D30, D90, D180 |
 | `-WordStyle` | Classic | Both Word reports use the July text cover, Axiforma, purple headings and shaded tables. Select `Current` for artwork and a table of contents. Secure runs omit Word documents. |
-| `-AssessmentTextMode` | Reviewed | Select `Legacy` to retain the original presentation and 126-column CSV. |
+| `-AssessmentTextMode` | Reviewed | Select `Legacy` to retain the original presentation and 127-column CSV. |
 | `-OutputFolder` | `<script folder>\output` | Folder for output files (created if missing) |
 | `-OutputProfile` | Standard | `Standard` or `Secure`. `Secure` writes a separate run folder with three customer deliverables, prints a concise console and needs the ImportExcel module; see [Standard and Secure output profiles](#standard-and-secure-output-profiles) |
 | `-InactiveSignInDays` | 30 | Days without sign-in before an account counts as dormant (1-365) |
@@ -250,18 +259,18 @@ asks for it, and send that password by a different channel than the package.
 
 New audits use `Reviewed` by default. Use a new output folder to keep prior deliverables intact. The setting controls both Standard and Secure reports. The audit evaluates the same rules and uses the same prices, account totals, target licences and remediation assignments in both modes.
 
-The original CSV fields stay in their existing order, including `Assessment` and `All Tags`. Reviewed mode appends two fields after column 126, `Copilot Plan Evidence`.
+The original CSV fields stay in their existing order, including `Assessment` and `All Tags`. Reviewed mode appends two fields after column 127, `Azure Virtual Desktop Evidence`.
 
 | Column | Contents |
 | --- | --- |
-| 127 · `Assessment Summary` | A short account overview. Conditions, alternatives and excluded amounts qualify the estimate. |
-| 128 · `Assessment Details` | One supporting segment per tagged finding, in its original order, including repeated findings. |
+| 128 · `Assessment Summary` | A short account overview. Conditions, alternatives and excluded amounts qualify the estimate. |
+| 129 · `Assessment Details` | One supporting segment per tagged finding, in its original order, including repeated findings. |
 
 Use the existing numeric columns for totals. Keep the original `Assessment` field for integrations. The dashboard can expand the evidence, and Excel places the two text fields next to each other. A filtered view may show only the applicable details. If an account has an unsupported finding, the summary stays blank and the evidence remains available. Older exports still render without these columns. Both new fields can contain account information and need the same protection as the original assessment. Demo mode is a display aid. Use synthetic data for shareable examples.
 
 The remediation dashboard and Word proposal show checks before actions. When rebuilding these reports separately, pass `-AssessmentTextMode Reviewed` to both `postprocess/M365-RemediationPlan.ps1` and `postprocess/M365-RemediationDoc.ps1`. The two scripts default to Legacy. Progress is keyed to the original run and action. Both Word scripts accept `-WordStyle Classic` (default) or `-WordStyle Current` independently of the assessment wording. Supplying a custom `-LogoPath` selects Current when no style is specified. Both styles run the Word finalisation step. Both documents display headline amounts in whole euros (for example €4.479). The assessment report also shows the reconciliation total to the cent (€4.479,25).
 
-For consumers that require exactly 126 columns, run the audit with `-AssessmentTextMode Legacy`. To render an existing reviewed export with the older presentation, work on a copy in a separate folder, omit the two appended fields and use Legacy for both remediation scripts. No historical export needs to be updated.
+For consumers that require exactly 127 columns, run the audit with `-AssessmentTextMode Legacy`. To render an existing reviewed export with the older presentation, work on a copy in a separate folder, omit the two appended fields and use Legacy for both remediation scripts. No historical export needs to be updated.
 
 **Audit-log options**
 
@@ -303,7 +312,7 @@ others in a run folder (see
 
 | # | File | Description |
 |---|------|-------------|
-| 1 | **M365_LicenseOptimization_{ts}.csv** | The per-user assessment data: usage, platform flags, intensity, capability levels, cost, assessment text, `Estimated Annual Savings (EUR)`, `Estimated Compliance Cost (EUR)`, archive size and the audit-log evidence (126 columns in Legacy, 128 in Reviewed) |
+| 1 | **M365_LicenseOptimization_{ts}.csv** | The per-user assessment data: usage, platform flags, intensity, capability levels, cost, assessment text, `Estimated Annual Savings (EUR)`, `Estimated Compliance Cost (EUR)`, archive size and the audit-log evidence (127 columns in Legacy, 129 in Reviewed) |
 | 2 | **M365_ServicePlanDetail_{ts}.csv** | SKU and service plan per user, with provisioning status |
 | 3 | **M365_SkuInventory_{ts}.csv** | Tenant licence inventory: friendly names, consumed and available counts, prices, subscription status, expiry dates, the month a licence was withdrawn from sale (`Retired`), and the paid and trial seats where the subscriptions show them (`Seat Split`; only seats shown to be paid enter the unassigned pool) |
 | 4 | **M365_OptimizationSummary_{ts}.txt** | Readable summary: tiered savings, cost analysis, assessment distribution, Copilot reclaim pipeline, data collection warnings, and the manual checklist from the rule pack |
@@ -487,6 +496,7 @@ savings the assessment reports, so the script warns about every addition that ha
 ```
 Invoke-M365LOA.ps1                       # The orchestrator: imports modules, runs the per-user
                                           # scenario engine, runs the post-processors
+Invoke-LOAReportRegeneration.ps1         # Rebuilds the reports of an archived run without connecting to a tenant
 modules/
   Classes.psm1                           # Core types: UserContext, Recommendation
   ScenarioEngine.psm1                    # Scenario loader and runner (Import-Scenarios, Invoke-Scenarios)
@@ -509,6 +519,10 @@ modules/
   RemediationEngine.psm1                 # Phased remediation plan (pure CSV transform, no Graph)
   TargetLicense.psm1                     # Base-licence right-sizing model (pure CSV transform, no Graph)
   DocxFinalize.psm1                      # Word refresh of the two Word deliverables (Table of Contents, document properties)
+  AssessmentText.psm1                    # Wording of the reviewed Assessment Summary and Assessment Details
+  RemediationText.psm1                   # Aggregate wording of the remediation dashboard and proposal
+  ReportSnapshot.psm1                    # Reporting-only figures and checks shared by the report builders
+  SecureReports.psm1                     # Customer output policy of the Secure runtime (not used by a standard run)
 scenarios/                               # 72 scenario files, each returns a hashtable
                                           # definition (Tag, Category, Tier, Confidence, Priority, Evaluate)
 postprocess/
@@ -531,7 +545,7 @@ remediation/
 App registration/
   LOA-App-Registration-Setup.ps1         # App registration and certificate setup
 tools/
-  Invoke-SeatSweep.ps1                   # Differential seat sweep: the full check set over 400,304 synthetic seats on two trees, every difference classified -- the gate for any change to a figure
+  Invoke-SeatSweep.ps1                   # Differential seat sweep: the full check set over 657,052 synthetic seats (656,656 core plus 396 policy controls) on two trees, every difference classified -- the gate for any change to a figure
   SeatSweep.Worker.ps1                   # Its per-tree worker (runs in a child pwsh, one per tree)
   SeatSweep.Compare.psm1                 # Its comparator and markdown summary
   SeatSweep.Grid.psd1                    # Its seat grid as data: licence stacks, account shapes, traits, tenant axes
@@ -544,13 +558,22 @@ tools/
   Invoke-AuditLogProbe.ps1               # First-run probe of the audit-log collector: one small collection against a tenant; prints counts and the operation and host labels Microsoft returns
   Get-CiChangeScope.ps1                  # CI: a Markdown-only push skips the tests after a passing run, on a base that gained no code
   Watch-PrComments.ps1                   # Development: reports new pull request comments
+  Invoke-SeatSweepGate.ps1               # Fails or warns on a seat sweep's result
+  SeatSweep.Ci.ps1, SeatSweep.Store.psm1 # The sweep as CI runs it: on request, reusing a stored verdict
+  Compare-AssessmentOutputs.ps1          # Compares synthetic audit outputs of a commit and the working tree
+  Export-AssessmentSnapshot.ps1          # Its capture worker
+  AssessmentParity.ps1                   # Its comparison rules
+  Measure-AssessmentSummaries.ps1        # Screens reviewed summaries for wording issues, printing no account text
+  Export-LoaRuntime.ps1                  # Exports the runtime files for packaging
+  Invoke-GovernanceProbe.ps1             # First-run probe of the Entra governance reads
+  Invoke-MamPolicyProbe.ps1              # First-run probe of the Intune app protection reads
 tests/                                   # Pester test suite
-  js/                                    # Node test suite for the two Word builders, 207 tests
-.github/                                 # CI workflows (Pester suite, script analysis) and review guidelines
+  js/                                    # Node test suite for the two Word builders, 211 tests
+.github/                                 # CI workflows (Pester suite, script analysis, on-demand seat sweep) and review guidelines
 assets/                                  # Word artwork (header-allpages.jpg, header-frontpage.jpg, footer-frontpage.jpg); not tracked in git
 PSScriptAnalyzerSettings.psd1            # Script analysis settings
 README.md                                # This file: overview, setup, usage, outputs, current version
-SCENARIOS.md                             # Full catalogue of the 169 checks
+SCENARIOS.md                             # Full catalogue of the 172 checks
 CHANGELOG.md                             # Full version history (newest first)
 LICENSE                                  # Licence terms
 ```
@@ -615,7 +638,7 @@ LICENSE                                  # Licence terms
 
 ## Version
 
-Current: **v0.9.241**. Every release, newest first, is described in [CHANGELOG.md](CHANGELOG.md).
+Current: **v0.9.242**. Every release, newest first, is described in [CHANGELOG.md](CHANGELOG.md).
 
 ## License
 

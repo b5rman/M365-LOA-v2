@@ -2141,7 +2141,7 @@ Describe 'M365-RemediationPlan.ps1 -- License Right-Sizing per-user evidence vie
         foreach ($code in @('UNMEASURED_SOURCE', 'LITIGATION_HOLD', 'EDISCOVERY_HOLD', 'RETENTION_HOLD',
                             'HOLD_EXCLUSION_ONLY', 'HOLD_UNESTABLISHED', 'ARCHIVE_PRESENT', 'MAILBOX_QUOTA',
                             'TEAMS_ADDON_DEPENDENCY', 'VDI_OR_CLOUD_PC', 'TEAMS_DESKTOP_CLIENT',
-                            'INTUNE_ENTITLEMENT', 'RISK_CA_P2')) {
+                            'INTUNE_ENTITLEMENT', 'RISK_CA_P2', 'AVD_RIGHTS', 'FRONTLINE_HELD')) {
             $script:codeFnDd | Should -Match "'$code':" -Because "$code is emitted by modules/TargetLicense.psm1 and would otherwise reach the reader as the generic clause"
         }
         # The returns are CLAUSES, so a caller can write "N held because " + prose and get a

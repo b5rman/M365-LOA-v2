@@ -5,9 +5,8 @@ using module ..\modules\Classes.psm1
 # keeps its calendar. What changes is the advice: ONE sentence that names the calendar counts, each by its own name, and asks for the
 # delegates to be confirmed ("The mailbox recorded 2 meetings created and 7 meeting interactions during the report period, so confirm
 # that delegates use this calendar before converting the mailbox."; a count the report did not give has no label and no zero). One
-# sentence, and on the Defender-scoped card "Two paths worth considering: Path A: ..." as one bullet beside it, so that the sentence takes
-# no card past seven bullets (the one card that is over seven without a calendar is pinned near the end of the
-# file). On 030's secondary suggestion (a below-threshold receive-only mailbox) the profile no longer says "no other workload
+# sentence. The Defender-scoped card states its two paths as ONE sentence and one bullet, with and without calendar use (owner, 2026-12-19:
+# "Two paths worth considering: Path A: ...; Path B: ..."), so that no card of this file passes seven bullets. On 030's secondary suggestion (a below-threshold receive-only mailbox) the profile no longer says "no other workload
 # activity" beside a measured calendar use, and still reports that mail was received and still offers the conversion.
 #
 # HOW THE CARDS ARE BUILT. A raw email report row goes through the real Build-UserContext, the whole scenario set in order and the real
@@ -33,9 +32,9 @@ BeforeDiscovery {
     # route = scenario, tier and shape of the conversion card (the first line of each is the card the route is named for).
     $script:cadRoutes = @(
         @{ Route = 'p030'; Added = 1; Tag = 'SHARED_MBX_CANDIDATE'; Savings = 330.96d; Tier = 1; Confidence = 'High';   Blocked = $false; Convert = $true; Disclose = $true }
-        @{ Route = 'm030'; Added = 0; Tag = 'SHARED_MBX_CANDIDATE'; Savings = 310.20d; Tier = 2; Confidence = 'High';   Blocked = $false; Convert = $true; Disclose = $true }
+        @{ Route = 'm030'; Added = 1; Tag = 'SHARED_MBX_CANDIDATE'; Savings = 310.20d; Tier = 2; Confidence = 'High';   Blocked = $false; Convert = $true; Disclose = $true }
         @{ Route = 'p040'; Added = 1; Tag = 'SHARED_MBX_CANDIDATE'; Savings = 330.96d; Tier = 1; Confidence = 'High';   Blocked = $false; Convert = $true; Disclose = $true }
-        @{ Route = 'm040'; Added = 0; Tag = 'SHARED_MBX_CANDIDATE'; Savings = 310.20d; Tier = 2; Confidence = 'High';   Blocked = $false; Convert = $true; Disclose = $true }
+        @{ Route = 'm040'; Added = 1; Tag = 'SHARED_MBX_CANDIDATE'; Savings = 310.20d; Tier = 2; Confidence = 'High';   Blocked = $false; Convert = $true; Disclose = $true }
         @{ Route = 'b030'; Added = 0; Tag = 'SHARED_MBX_CANDIDATE'; Savings = 0;       Tier = 2; Confidence = 'Review'; Blocked = $true;  Convert = $false; Disclose = $false }
         @{ Route = 'b040'; Added = 0; Tag = 'SHARED_MBX_CANDIDATE'; Savings = 0;       Tier = 2; Confidence = 'Review'; Blocked = $true;  Convert = $false; Disclose = $false }
         @{ Route = 's030'; Added = 1; Tag = 'NEVER_SIGNED_IN';      Savings = 0;       Tier = 2; Confidence = 'Review'; Blocked = $false; Convert = $false; Disclose = $true }
@@ -48,17 +47,17 @@ BeforeDiscovery {
     $script:cadDiscloseRoutes = @($script:cadRoutes | Where-Object { $_.Disclose })
     # Microsoft 365 E5 with a complete call log and no call (the telephone check adds its one-sentence note to a booked card):
     # q = alone, qall = with a Dynamics license, no Teams device report and OneDrive content. Zero / With = the bullets of the card
-    # beside a measured-zero calendar and beside 2 created / 7 interacted. Over seven since the note became one sentence (2026-12-18):
-    # only the Defender-scoped 030 card with every optional sentence (quiet-m030-qall), at eight with and without a calendar.
+    # beside a measured-zero calendar and beside 2 created / 7 interacted. None is over seven since the Defender-scoped card states its
+    # two paths in one bullet (2026-12-19); before that quiet-m030-qall stood at eight with and without a calendar.
     $script:cadQuiet = @(
         @{ Id = 'quiet-p030-q';     Route = 'p030';  Extra = 'q';    Zero = 4; With = 5 }
         @{ Id = 'quiet-p030-qall';  Route = 'p030';  Extra = 'qall'; Zero = 6; With = 7 }
-        @{ Id = 'quiet-m030-q';     Route = 'm030';  Extra = 'q';    Zero = 6; With = 6 }
-        @{ Id = 'quiet-m030-qall';  Route = 'm030';  Extra = 'qall'; Zero = 8; With = 8 }
+        @{ Id = 'quiet-m030-q';     Route = 'm030';  Extra = 'q';    Zero = 4; With = 5 }
+        @{ Id = 'quiet-m030-qall';  Route = 'm030';  Extra = 'qall'; Zero = 6; With = 7 }
         @{ Id = 'quiet-p040-q';     Route = 'p040';  Extra = 'q';    Zero = 4; With = 5 }
         @{ Id = 'quiet-p040-qall';  Route = 'p040';  Extra = 'qall'; Zero = 5; With = 6 }
-        @{ Id = 'quiet-m040-q';     Route = 'm040';  Extra = 'q';    Zero = 6; With = 6 }
-        @{ Id = 'quiet-m040-qall';  Route = 'm040';  Extra = 'qall'; Zero = 7; With = 7 }
+        @{ Id = 'quiet-m040-q';     Route = 'm040';  Extra = 'q';    Zero = 4; With = 5 }
+        @{ Id = 'quiet-m040-qall';  Route = 'm040';  Extra = 'qall'; Zero = 5; With = 6 }
         @{ Id = 'quiet-s030-q';     Route = 's030';  Extra = 'q';    Zero = 5; With = 6 }
         @{ Id = 'quiet-s030-qall';  Route = 's030';  Extra = 'qall'; Zero = 6; With = 7 }
         @{ Id = 'quiet-sm030-q';    Route = 'sm030'; Extra = 'q';    Zero = 5; With = 6 }
@@ -191,7 +190,7 @@ BeforeAll {
             $tenant.UserLicenseOffTokensMap = @{}
         }
         $context = Build-UserContext -UPN $Upn -Lookups $lookups -SkuInventoryData $inventory -SkuData $script:cadSku -Thresholds $thresholds -Now $script:cadNow `
-            -EntraData @{ AdminRoles = @{}; PimEligibleRoles = $null; PimActiveRoles = $null; CaDataLoaded = $true } `
+            -EntraData @{ AdminRoles = @{}; AdminRolesLoaded = $true; AdminRolesComplete = $true; PimEligibleRoles = $null; PimActiveRoles = $null; CaDataLoaded = $true } `
             -ExoData @{ MdoCoverageByUpn = @{}; MdoPolicyDomains = @{}; MdoAllTenantSources = @{} }
         if ($null -eq $context) { throw 'Build-UserContext returned no context' }
         $context.CaPolicies = ''; $context.RiskPolicies = ''; $context.MdoPolicyCoverage = ''; $context.MdoCoverageNonBuiltIn = [bool]$MdoScope
@@ -710,7 +709,7 @@ Describe 'Finding 28 stage 2: the dashboard shows the sentence as one bullet of 
         ($card.Bullets -join ' ') | Should -Not -Match 'The mailbox recorded'
         ($card.Bullets -join ' ') | Should -Not -Match 'delegates'
     }
-    It 'the card keeps the 7-bullet budget and gains <Added> bullet(s) (the Defender-scoped card joins its opener to Path A): <Route>' -Skip:(-not $script:cadHasNode) -ForEach $script:cadDiscloseRoutes {
+    It 'the card keeps the 7-bullet budget and gains <Added> bullet (the calendar sentence): <Route>' -Skip:(-not $script:cadHasNode) -ForEach $script:cadDiscloseRoutes {
         $with = @((Get-CadRendered "$Route-c2i7" $Tag).Bullets).Count
         $without = @((Get-CadRendered "$Route-zero" $Tag).Bullets).Count
         $with | Should -Be ($without + $Added) -Because 'the calendar sentence is the only bullet added'
@@ -859,7 +858,7 @@ Describe 'Finding 28 stage 2b: a mailbox one megabyte under the cap is still con
     }
 }
 
-# Review round 1 (owner, 2026-12-18): the calendar wording is ONE sentence, the Defender-scoped card joins its opener to Path A beside it, and a
+# Review round 1 (owner, 2026-12-18): the calendar wording is ONE sentence, the Defender-scoped card states its two paths in one bullet (since 2026-12-19 on every such card), and a
 # secondary suggestion on a held card gets no calendar sentence. Seven bullets is the maximum of a card.
 Describe 'Finding 28 stage 2, review: no conversion card passes seven bullets beside a calendar, whatever else it carries' {
     It '<Id>: the card with a calendar has the sentence as one bullet, at most seven bullets, and the facts and the money of its measured-zero twin' -Skip:(-not $script:cadHasNode) -ForEach $script:cadLong {
@@ -868,7 +867,7 @@ Describe 'Finding 28 stage 2, review: no conversion card passes seven bullets be
         $zero.Count | Should -BeGreaterThan 2 -Because 'the twin has a card'
         Test-CadOne $with (Get-CadEvidence '2 meetings created and 7 meeting interactions') | Should -BeTrue -Because ($with -join ' // ')
         $with.Count | Should -BeLessOrEqual 7 -Because "$Id : $($with -join ' // ')"
-        $with.Count | Should -Be ($zero.Count + $(if ($Route -like 'm*') { 0 } else { 1 }))
+        $with.Count | Should -Be ($zero.Count + 1) -Because 'the calendar sentence is the only bullet added'
         $a = Get-CadFacts "$Id-zero" $Tag; $b = Get-CadFacts "$Id-c2i7" $Tag
         foreach ($name in $a.Keys) { $b[$name] | Should -BeExactly $a[$name] -Because "$Id : $name" }
     }
@@ -883,22 +882,28 @@ Describe 'Finding 28 stage 2, review: no conversion card passes seven bullets be
     }
 }
 
-Describe 'Finding 28 stage 2, review: the Defender-scoped card opens its two paths in one bullet beside a calendar' {
-    It '<Route>: beside a calendar "Two paths worth considering: Path A: ..." is one bullet and Path B the next' -Skip:(-not $script:cadHasNode) -ForEach @(@{ Route = 'm030' }, @{ Route = 'm040' }) {
-        $bullets = @((Get-CadRendered "$Route-c2i7" 'SHARED_MBX_CANDIDATE').Bullets)
-        $at = @(0..($bullets.Count - 1) | Where-Object { $bullets[$_] -clike 'Two paths worth considering: Path A: converting to a shared mailbox while keeping a standalone Defender for O365 P1 add-on*' })
-        $at.Count | Should -Be 1 -Because ($bullets -join ' // ')
-        $bullets[$at[0] + 1] | Should -BeLike 'Path B: excluding this mailbox from MDO policy scope and removing the license*'
-        $bullets | Should -Not -Contain 'Two paths worth considering.'
-        (Get-CadCard "$Route-c2i7" 'SHARED_MBX_CANDIDATE')[0].Text | Should -Match ([regex]::Escape('converting the mailbox. Two paths worth considering: Path A: converting to a shared mailbox'))
-    }
-    It '(control) <Route>, <Shape>: without calendar use the opener is its own sentence and its own bullet, as it was' -ForEach @(
-        foreach ($route in 'm030', 'm040') { foreach ($shape in 'zero', 'cblank0', 'bothmiss') { @{ Route = $route; Shape = $shape } } }
+# Owner, 2026-12-19: the opener and both paths are ONE sentence on every Defender-scoped conversion card ("Two paths worth considering: Path A:
+# ...; Path B: ..."), so one bullet, with and without calendar use. The bullet may pass the 40-word budget (47 words on a priced card): the
+# owner allowed that for this one bullet; tests/CardWordingRender.Tests.ps1 holds the ceiling.
+Describe 'The Defender-scoped conversion card states its two paths in one bullet' {
+    It '<Route>, <Shape>: the opener, Path A and Path B are one sentence of the card text' -ForEach @(
+        foreach ($route in 'm030', 'm040') { foreach ($shape in 'zero', 'cblank0', 'bothmiss', 'c2i7') { @{ Route = $route; Shape = $shape } } }
     ) {
         $text = (Get-CadCard "$Route-$Shape" 'SHARED_MBX_CANDIDATE')[0].Text
-        $text | Should -Match ([regex]::Escape('Two paths worth considering. Path A: converting to a shared mailbox'))
-        $text | Should -Not -Match 'Two paths worth considering:'
-        if ($script:cadHasNodeNow) { (Get-CadRendered "$Route-$Shape" 'SHARED_MBX_CANDIDATE').Bullets | Should -Contain 'Two paths worth considering.' }
+        $text | Should -Match ([regex]::Escape('Two paths worth considering: Path A: converting to a shared mailbox while keeping a standalone Defender for O365 P1 add-on'))
+        $text | Should -Match 'so the MDO policy remains enforceable -- potential net savings \S+/yr; Path B: excluding this mailbox from MDO policy scope and removing the license -- potential savings \S+/yr\.'
+        $text | Should -Not -Match 'Two paths worth considering\.'
+        $text | Should -Not -Match '\. Path [AB]:'
+        if ($Shape -eq 'c2i7') { $text | Should -Match ([regex]::Escape('converting the mailbox. Two paths worth considering: Path A: ')) }
+    }
+    It '<Route>, <Shape>: the dashboard shows the two paths as exactly one bullet, of 47 words' -Skip:(-not $script:cadHasNode) -ForEach @(
+        foreach ($route in 'm030', 'm040') { foreach ($shape in 'zero', 'c2i7') { @{ Route = $route; Shape = $shape } } }
+    ) {
+        $bullets = @((Get-CadRendered "$Route-$Shape" 'SHARED_MBX_CANDIDATE').Bullets)
+        $paths = @($bullets | Where-Object { $_ -match 'Path [AB]:|Two paths worth considering' })
+        $paths.Count | Should -Be 1 -Because ($bullets -join ' // ')
+        $paths[0] | Should -BeLike 'Two paths worth considering: Path A: converting to a shared mailbox while keeping a standalone Defender for O365 P1 add-on*, Path B: excluding this mailbox from MDO policy scope and removing the license*' -Because 'the dashboard shows the semicolon of the card text as a comma (its cleanBody)'
+        @($paths[0] -split '\s+' | Where-Object { $_ }).Count | Should -Be 47 -Because $paths[0]
     }
 }
 
@@ -969,11 +974,10 @@ Describe 'Finding 28 stage 2, review: beside the telephone note of a quiet E5 ac
         $a = Get-CadFacts "$Id-zero" $Tag; $b = Get-CadFacts "$Id-c2i7" $Tag
         foreach ($name in $a.Keys) { $b[$name] | Should -BeExactly $a[$name] -Because "$Id : $name" }
     }
-    It 'the calendar sentence takes no card past seven bullets, and the one card over seven is over seven without it' -ForEach @(@{ Rows = $script:cadQuiet }) {
+    It 'no card of the quiet E5 seats passes seven bullets, and the calendar sentence adds exactly one' -ForEach @(@{ Rows = $script:cadQuiet }) {
         $Rows.Count | Should -Be 12
-        @($Rows | Where-Object { $_.With -gt 7 -and $_.Zero -le 7 }).Count | Should -Be 0
-        @($Rows | Where-Object { $_.Zero -gt 7 } | ForEach-Object { $_.Id }) | Should -Be @('quiet-m030-qall')
-        foreach ($row in $Rows) { $row.With - $row.Zero | Should -Be $(if ($row.Route -like 'm*') { 0 } else { 1 }) -Because $row.Id }
+        @($Rows | Where-Object { $_.With -gt 7 -or $_.Zero -gt 7 }).Count | Should -Be 0
+        foreach ($row in $Rows) { $row.With - $row.Zero | Should -Be 1 -Because $row.Id }
     }
     It '(control) <Id>: a booked card carries the telephone note at Review, and the secondary suggestion (EUR 0) does not' -ForEach $script:cadQuiet {
         foreach ($shape in 'zero', 'c2i7') {

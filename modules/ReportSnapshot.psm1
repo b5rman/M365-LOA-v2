@@ -1,5 +1,26 @@
 # Reporting only. Never feed an illustration back into an engine or into a pool amount.
 # Helpers and RemediationEngine are loaded by the caller so all readers see the same catalogue.
+$script:FileRetryAttempts = 5
+$script:FileRetryDelayMilliseconds = 100
+
+function Invoke-LoaFileRetry {
+    # Tries a file operation again, a few times, while Windows refuses it because another process holds the file for a moment.
+    # A missing file or folder is permanent and is not tried again; neither is any other kind of error.
+    # Same rules as Invoke-WithFileRetry in tools/Update-SkuFriendlyNames.ps1, a standalone tool that loads no modules.
+    param([Parameter(Mandatory)][scriptblock]$Operation,[Parameter(ValueFromRemainingArguments)][object[]]$ArgumentList=@())
+    for ($attempt = 1; ; $attempt++) {
+        try {
+            & $Operation @ArgumentList
+            return
+        } catch [IO.FileNotFoundException],[IO.DirectoryNotFoundException] {
+            throw
+        } catch [IO.IOException],[UnauthorizedAccessException] {
+            if ($attempt -ge $script:FileRetryAttempts) { throw }
+            Start-Sleep -Milliseconds $script:FileRetryDelayMilliseconds
+        }
+    }
+}
+
 function ConvertTo-LoaReportMoney {
     param($Value)
     if ($null -eq $Value -or "$Value".Trim() -eq '') { return $null }
@@ -189,14 +210,21 @@ function Get-LoaRightSizingNote($TargetLicense,[hashtable]$Actions) {
     # does not change the engine's Committed or Additional amounts.
     $recovery=0
     $onboarding=0
+    $intuneGap=$false
     foreach ($u in $TargetLicense.Users) {
         if ($u.Population -ne 'Assessed' -or !$u.UPN -or
             ($u.CurrentBaseSku -ceq $u.TargetBaseSku -and $u.CurrentTier -ceq $u.TargetTier -and $u.CurrentTeams -ceq $u.TargetTeams)) { continue }
+        if ($u.Evidence -like '*Intune app protection could not be confirmed because policy assignments or group membership were incomplete.') {
+            $intuneGap=$true
+        }
         $tags=$Actions[$u.UPN] -split '\s*;\s*'
         if ($tags -contains 'ONBOARDING_WATCH') { $onboarding++ }
         if ($tags -match '^(NEVER_SIGNED_IN|DORMANT|DORMANT_ADMIN|DISABLED_ACCOUNT)$') { $recovery++ }
     }
     $lines=@(
+        if ($intuneGap) {
+            'Intune app protection could not be confirmed for some accounts. The additional opportunities for those accounts need review.'
+        }
         if ($onboarding) {
             $subject=if ($onboarding -eq 1) {'1 account is'} else {"$onboarding accounts are"}
             "$subject still in the onboarding period. Future workload needs will determine whether a smaller license fits."

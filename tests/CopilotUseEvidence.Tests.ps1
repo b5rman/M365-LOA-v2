@@ -173,7 +173,7 @@ BeforeAll {
         }
         if ($Copilot) { $lookups.CopilotUsage[$upn] = $Copilot }
         $tenant = @{
-            SkuData = $script:cueSku; ReportPeriod = 'D90'; InactiveSignInDays = 90; MdoCoverageChecked = $true; BusinessFamilyProvisioned = 10
+            AvdEvidence = @{ Loaded = $true; AppPresent = $false }; SkuData = $script:cueSku; ReportPeriod = 'D90'; InactiveSignInDays = 90; MdoCoverageChecked = $true; BusinessFamilyProvisioned = 10
             UserDisabledPlansMap = $inventory.UserDisabledPlansMap; UserLicenseOffTokensMap = $inventory.UserLicenseOffTokensMap; Lookups = $lookups
             ExoConnected = $true; ExoDataPopulated = $true; CaDataLoaded = $true; TenantFamily = 'Enterprise'; ManagedDevicesLoaded = $true
             ComplianceData = @{ Loaded = $true; DlpPoliciesLoaded = $true; DlpReadState = $(if ($DlpCovered) { 'Partial' } else { 'Complete' })
@@ -181,7 +181,7 @@ BeforeAll {
             AvailableData = [string[]]@('SignInData', 'ActivityData', 'ActivationsData', 'CopilotData', 'M365AppUsageData', 'EmailAppUsageData', 'TeamsDeviceData' | Where-Object { $_ -notin $Without })
         }
         $context = Build-UserContext -UPN $upn -Lookups $lookups -SkuInventoryData $inventory -SkuData $script:cueSku -Thresholds $thresholds -Now $script:cueNow `
-            -EntraData @{ AdminRoles = @{}; PimEligibleRoles = $null; PimActiveRoles = $null; CaDataLoaded = $true } -ExoData @{ MdoCoverageByUpn = @{}; MdoPolicyDomains = @{}; MdoAllTenantSources = @{} }
+            -EntraData @{ AdminRoles = @{}; AdminRolesLoaded = $true; AdminRolesComplete = $true; PimEligibleRoles = $null; PimActiveRoles = $null; CaDataLoaded = $true } -ExoData @{ MdoCoverageByUpn = @{}; MdoPolicyDomains = @{}; MdoAllTenantSources = @{} }
         if ($null -eq $context) { throw 'Build-UserContext returned no context' }
         $context.CaPolicies = ''; $context.RiskPolicies = ''; $context.MdoPolicyCoverage = ''; $context.MdoCoverageNonBuiltIn = $false
         if ($AuditPrompts) {
@@ -198,6 +198,7 @@ BeforeAll {
         Reset-ScenarioErrorTotal
         # As the orchestrator stamps it. A tree without the function has no such column, and its rows read as before.
         if (Get-Command Get-LoaCopilotPlanEvidence -ErrorAction SilentlyContinue) { $Seat.Ctx.CopilotPlanEvidence = Get-LoaCopilotPlanEvidence -Ctx $Seat.Ctx -Tenant $Seat.Tenant }
+        $Seat.Ctx.AvdEvidence = Get-LoaAvdEvidenceLabel -Tenant $Seat.Tenant   # as the orchestrator stamps it: the view reads the cell
         $set = if ($Only) { @($script:cueScenarios | Where-Object { $_.Tag -in $Only }) } else { $script:cueScenarios }
         $recs = @(Invoke-Scenarios -Scenarios $set -Context $Seat.Ctx -TenantContext $Seat.Tenant)
         if ((Get-ScenarioErrorTotal) -gt 0) { throw 'a scenario threw on this seat' }
@@ -250,7 +251,7 @@ BeforeAll {
             'cloudPcE3' { @{ Skus = @('SPE_E5', 'CPC_E_2C_8GB_128GB');      Set = @{ HasCpcEnterprise = $true } } }
             '081'       { @{ Skus = @('STANDARDPACK');                      Set = @{} } }
             '081f1'     { @{ Skus = @('STANDARDPACK');                      Set = $noMail } }
-            '265'       { @{ Skus = @('SPE_F1', 'EXCHANGESTANDARD');        Set = $noMail } }
+            '265'       { @{ Skus = @('SPE_F1', 'EXCHANGESTANDARD', 'E3_VDA_only'); Set = $noMail } }
             '275'       { @{ Skus = @('EXCHANGESTANDARD', 'O365_BUSINESS'); Set = $noMail } }
             '275alone'  { @{ Skus = @('EXCHANGESTANDARD');                  Set = $noMail } }
             '260'       { @{ Skus = @('SPB');                               Set = @{ MailboxSizeMB = 3000 }; Business = $true } }

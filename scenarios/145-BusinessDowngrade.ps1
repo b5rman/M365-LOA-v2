@@ -13,6 +13,9 @@
         if (Test-DisabledForRemoval $priorResults) { return $null }
         if ($ctx.IsSharedMailbox -or $ctx.IsRoomOrEquipment) { return $null }
         if ($ctx.IsAdmin -and -not $ctx.IsLowPrivAdmin) { return $null }
+        # Audit finding 07: a high-privilege role whose holders are not all known could apply to this account (a low-privilege admin included), so
+        # nothing shows the account may take this change. An unread low-privilege role alone does not stop it.
+        if (Test-LoaAdminStatusUnresolved -Ctx $ctx -HighPrivilegeOnly) { return $null }
         if (-not $tenant -or -not $tenant.SkuData) { return $null }
         # Deep-review DR-020e follow-up: 080-FrontlinePipeline now recognizes Business
         # Premium/Standard as a premium suite via Get-PremiumSuiteSet -IncludeBusinessFamily

@@ -22,7 +22,7 @@ using module .\Classes.psm1
 # paid/trial split) and Get-LoaHoldEvidenceLabel (Build-UserRow writes the Mailbox Hold Evidence column, 2026-11-29). A session that
 # holds a Helpers from before any one of them has the earlier ones, and a guard that names fewer would let it through to a call that
 # does not exist.
-if (-not (Get-Command Get-WinningRecommendation -ErrorAction SilentlyContinue) -or -not (Get-Command Test-SkuIsTenantLevel -ErrorAction SilentlyContinue) -or -not (Get-Command Get-SkuRetiredDate -ErrorAction SilentlyContinue) -or -not (Get-Command Test-HoldsCopilotLicence -ErrorAction SilentlyContinue) -or -not (Get-Command Get-LoaPaidPool -ErrorAction SilentlyContinue) -or -not (Get-Command Get-LoaHoldEvidenceLabel -ErrorAction SilentlyContinue)) {
+if (-not (Get-Command Get-WinningRecommendation -ErrorAction SilentlyContinue) -or -not (Get-Command Test-SkuIsTenantLevel -ErrorAction SilentlyContinue) -or -not (Get-Command Get-SkuRetiredDate -ErrorAction SilentlyContinue) -or -not (Get-Command Test-HoldsCopilotLicence -ErrorAction SilentlyContinue) -or -not (Get-Command Get-LoaPaidPool -ErrorAction SilentlyContinue) -or -not (Get-Command Get-LoaHoldEvidenceLabel -ErrorAction SilentlyContinue) -or -not (Get-Command Get-LoaCaEvidenceView -ErrorAction SilentlyContinue)) {
     if ($env:LOA_RUNTIME_HOST -eq 'MemoryV1') {
         Import-LoaMemoryModule 'modules/Helpers.psm1'
     } else {
@@ -51,7 +51,7 @@ function Build-UserRow {
         nor any window this tool chooses, and a period-derived label asserted otherwise.
         Optional -- defaults to 'D90'.
     .OUTPUTS
-        PSCustomObject with all 126 CSV columns (column 94 is 'All Tags', column 95 is 'Assessment Tier', columns 96-97 are 'CA Policy Scope' / 'DLP User Scope', column 98 is 'Savings Breakdown', column 99 is 'Mailbox Location', columns 100-103 are 'Power BI Role' / 'Power BI Events' / 'Power BI Last Activity' / 'Power BI Clients', column 104 is 'Power BI Entitlement', column 105 is 'Guest Invitation', column 106 is 'Archive Size (MB)', column 107 is 'Unassessed Licence Cost (EUR)', column 108 is 'Unassessed Licence Claimed (EUR)', columns 109-121 are the thirteen audit-log evidence columns, 'Power Apps Launches' to 'Copilot Other Interactions', column 122 is 'Microsoft First-Party Agent Interactions', column 123 is 'Remediation Ineligible Tags', column 124 is 'Mailbox Hold Evidence', column 125 is 'Telephone Activity Evidence' and column 126 is 'Copilot Plan Evidence').
+        PSCustomObject with all 127 CSV columns (column 94 is 'All Tags', column 95 is 'Assessment Tier', columns 96-97 are 'CA Policy Scope' / 'DLP User Scope', column 98 is 'Savings Breakdown', column 99 is 'Mailbox Location', columns 100-103 are 'Power BI Role' / 'Power BI Events' / 'Power BI Last Activity' / 'Power BI Clients', column 104 is 'Power BI Entitlement', column 105 is 'Guest Invitation', column 106 is 'Archive Size (MB)', column 107 is 'Unassessed Licence Cost (EUR)', column 108 is 'Unassessed Licence Claimed (EUR)', columns 109-121 are the thirteen audit-log evidence columns, 'Power Apps Launches' to 'Copilot Other Interactions', column 122 is 'Microsoft First-Party Agent Interactions', column 123 is 'Remediation Ineligible Tags', column 124 is 'Mailbox Hold Evidence', column 125 is 'Telephone Activity Evidence', column 126 is 'Copilot Plan Evidence' and column 127 is 'Azure Virtual Desktop Evidence').
     #>
     [CmdletBinding()]
     param(
@@ -64,6 +64,20 @@ function Build-UserRow {
     )
 
     $ctx = $Context
+    $caView = Get-LoaCaEvidenceView $ctx
+    $missingText = $ctx.MissingDataSourcesStr
+    if ($caView.Source -eq 'Mapped' -and $missingText) {
+        # Downstream CSV readers cannot recover missing general/risk evidence
+        # from a scoped marker. Validate the final string after DLP stamping.
+        $tokens = @($missingText -split ';' | ForEach-Object { $_.Trim() } | Where-Object { $_ } | Select-Object -Unique)
+        foreach ($kind in 'General','Risk') {
+            if ("EntraCAScoped$kind" -cin $tokens -and "EntraCA$kind" -cnotin $tokens -and
+                [string]::IsNullOrWhiteSpace($caView[$kind].Labels)) {
+                throw "Incomplete scoped $kind evidence at CSV export."
+            }
+        }
+        $missingText = $tokens -join '; '
+    }
     $upn = $ctx.UPN
 
     # -- Assessment text (pipe-joined) --
@@ -362,7 +376,7 @@ function Build-UserRow {
         'Admin Privilege Level'            = $ctx.AdminPrivilegeLevel
         'PIM Eligible Roles'               = $ctx.PimEligibleRoles
         'PIM Active Roles'                 = $ctx.PimActiveRoles
-        'Risk-based CA Policies'           = $ctx.RiskPolicies
+        'Risk-based CA Policies'           = $caView.Risk.Labels
         'MDO Policy Coverage'              = $ctx.MdoPolicyCoverage
         'Uses Desktop Apps'                = $ctx.UsesDesktop
         'No Desktop Apps'                  = $ctx.NoDesktopApps
@@ -415,7 +429,7 @@ function Build-UserRow {
         'Cloud License Errors'             = $userCloudErrors
         'Has Unknown SKU'                  = $ctx.HasUnknownSku
         'Disabled Plans'                   = $disabledPlansStr
-        'Missing Data Sources'             = $ctx.MissingDataSourcesStr
+        'Missing Data Sources'             = $missingText
         'Copilot Active Apps'              = $copilotActiveApps
         'Copilot Last Activity'            = $copilotLastActivity
         'Cloud PC Type'                    = $cpcType
@@ -437,7 +451,7 @@ function Build-UserRow {
         'Assessment Confidence'            = $recConfidence
         'All Tags'                         = $allRecTags
         'Assessment Tier'                  = $primaryTier
-        'CA Policy Scope'                  = $ctx.CaPolicies          # general/P1 CA; already on ctx (Invoke-M365LOA.ps1's $ctx.CaPolicies assignment)
+        'CA Policy Scope'                  = $caView.General.Labels
         'DLP User Scope'                   = $dlpUserScopeStr         # scoped DLP policies + workloads from tenant ComplianceData
         'Savings Breakdown'                = $savingsBreakdown        # per-rec TAG=amount pairs, Savings>0 only, All Tags order (raw, pre-cap/pre-Tier-1-override)
         # Where the mailbox lives: Cloud | OnPremises | None | Unknown (Helpers Get-LoaMailboxLocation).
@@ -554,6 +568,9 @@ function Build-UserRow {
         # Column 126 (audit finding 31, owner decision 2026-12-16): the recent Copilot use a smaller plan must fit, with what could not
         # be read. TargetLicense reads it back (ConvertFrom-LoaCopilotPlanEvidence). The customer workbook leaves it out.
         'Copilot Plan Evidence'            = $ctx.CopilotPlanEvidence
+        # Column 127 (owner decision 2026-12-20): what the run established about Azure Virtual Desktop in the tenant, the same on every
+        # row. TargetLicense reads the exact strings (ConvertFrom-LoaAvdEvidenceLabel); a blank cell is unknown. Not in the customer workbook.
+        'Azure Virtual Desktop Evidence'   = $ctx.AvdEvidence
     }
 }
 

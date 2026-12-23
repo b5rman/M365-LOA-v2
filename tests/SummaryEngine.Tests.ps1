@@ -6112,7 +6112,7 @@ Describe 'The Copilot watchlist wording end to end -- scenario 100, Build-UserRo
             $available = @('SignInData', 'ActivityData', 'ActivationsData', 'M365AppUsageData', 'EmailAppUsageData', 'TeamsDeviceData')
             if ($WithCopilotData) { $available += 'CopilotData' }
             $tenant = @{
-                SkuData = $script:wlSku; AvailableData = [string[]]$available; ReportPeriod = 'D90'; InactiveSignInDays = 30; MdoCoverageChecked = $true
+                AvdEvidence = @{ Loaded = $true; AppPresent = $false }; SkuData = $script:wlSku; AvailableData = [string[]]$available; ReportPeriod = 'D90'; InactiveSignInDays = 30; MdoCoverageChecked = $true
                 BusinessFamilyProvisioned = 0; UserDisabledPlansMap = @{}; Lookups = @{ Activations = @{} }
             }
             if ($null -ne $AuditEntry) {
@@ -6371,7 +6371,7 @@ Describe 'Build-ExecutiveSummary -- the Intune app-protection leg: the netted fi
             param([string]$Upn, [string]$Sku, [ValidateSet('E3_TO_E1', 'BIZ_PREMIUM_WASTE')][string]$Tag, [string]$Evidence = '')
             $ctx = New-LbsContext -Upn $Upn -Sku $Sku
             $tenant = @{
-                SkuData = (& (Get-Module Helpers) { $script:SkuData })
+                AvdEvidence = @{ Loaded = $true; AppPresent = $false }; SkuData = (& (Get-Module Helpers) { $script:SkuData })
                 AvailableData = @('SignInData', 'ActivityData', 'ActivationsData', 'CopilotData', 'M365AppUsageData', 'EmailAppUsageData', 'TeamsDeviceData')
                 ReportPeriod = 'D90'; InactiveSignInDays = 30; MdoCoverageChecked = $true; BusinessFamilyProvisioned = 0
                 UserDisabledPlansMap = @{}; Lookups = @{ Activations = @{} }; ManagedDevicesLoaded = $true
@@ -6513,7 +6513,7 @@ Describe 'Build-ExecutiveSummary -- the Intune app-protection leg of the 256 car
             param([string]$Upn, [string]$Sku, [string]$Evidence = '')
             $ctx = New-LbtContext -Upn $Upn -Sku $Sku
             $tenant = @{
-                SkuData = $script:lbtSku
+                AvdEvidence = @{ Loaded = $true; AppPresent = $false }; SkuData = $script:lbtSku
                 AvailableData = @('SignInData', 'ActivityData', 'ActivationsData', 'CopilotData', 'M365AppUsageData', 'EmailAppUsageData', 'TeamsDeviceData')
                 ReportPeriod = 'D90'; InactiveSignInDays = 30; MdoCoverageChecked = $true; BusinessFamilyProvisioned = 0
                 UserDisabledPlansMap = @{}; Lookups = @{ Activations = @{} }
@@ -6633,7 +6633,7 @@ Describe 'The owner''s regression fixture -- an all-users policy whose exclusion
         }
         function script:Get-YurGroupUri {
             param([string]$Id, [int]$Page = 1)
-            if ($Page -le 1) { return 'v1.0/groups/' + $Id + '/transitiveMembers/microsoft.graph.user?$select=userPrincipalName&$top=999' }
+            if ($Page -le 1) { return 'v1.0/groups/' + $Id + '/transitiveMembers/microsoft.graph.user?$select=userPrincipalName&$top=999&$count=true' }
             return 'https://graph.microsoft.com/v1.0/groups/' + $Id + '/transitiveMembers/microsoft.graph.user?$select=userPrincipalName&$top=999&$skiptoken=p' + $Page
         }
         function script:Set-YurGroup {
@@ -6663,6 +6663,7 @@ Describe 'The owner''s regression fixture -- an all-users policy whose exclusion
                 mdmWindowsInformationProtectionPolicy = 'beta/deviceAppManagement/mdmWindowsInformationProtectionPolicies?$expand=assignments'
                 defaultManagedAppProtection           = 'beta/deviceAppManagement/defaultManagedAppProtections'
             }
+            Reset-LoaGroupMembershipState -Access Granted
             $global:LoaYurRoutes = @{}
             $global:LoaYurRoutes['v1.0/deviceAppManagement/managedAppPolicies'] = @{ value = @($Policies | ForEach-Object { @{ id = $_.Id; '@odata.type' = "#microsoft.graph.$($_.Type)" } }) }
             $global:LoaYurRoutes['beta/deviceAppManagement/windowsManagedAppProtections?$expand=assignments'] = @{ value = @() }
@@ -6673,6 +6674,10 @@ Describe 'The owner''s regression fixture -- an all-users policy whose exclusion
             & $Groups
             $all = @(Get-IntuneAppProtectionEvidence -IdToUpn @{} *>&1)
             return @($all | Where-Object { $_ -is [hashtable] })[0]
+        }
+        & (Get-Module Helpers) {
+            function script:Get-MgContext { @{ Environment='Fixture' } }
+            function script:Get-MgEnvironment { param($Name) @{ Name=$Name; GraphEndpoint='https://graph.microsoft.com' } }
         }
         Mock Invoke-GraphWithRetry -ModuleName Helpers {
             if (-not $global:LoaYurRoutes.ContainsKey([string]$Uri)) { throw "ZZ-yur-unrouted $Uri" }
@@ -6733,7 +6738,7 @@ Describe 'The owner''s regression fixture -- an all-users policy whose exclusion
             param([string]$Upn, [string]$Sku, $Evidence = $null, [switch]$Idle)
             $ctx = New-YurContext -Upn $Upn -Sku $Sku -Idle:$Idle
             $tenant = @{
-                SkuData = $script:yurSku
+                AvdEvidence = @{ Loaded = $true; AppPresent = $false }; SkuData = $script:yurSku
                 AvailableData = @('SignInData', 'ActivityData', 'ActivationsData', 'CopilotData', 'M365AppUsageData', 'EmailAppUsageData', 'TeamsDeviceData')
                 ReportPeriod = 'D90'; InactiveSignInDays = 30; MdoCoverageChecked = $true; BusinessFamilyProvisioned = 0
                 UserDisabledPlansMap = @{}; Lookups = @{ Activations = @{} }; ManagedDevicesLoaded = $true
@@ -6998,7 +7003,7 @@ Describe 'Build-ExecutiveSummary and its .txt twin -- a card a licence''s per-wi
         function script:New-GdTenant {
             param([string]$Upn, [switch]$Pbi, [string[]]$DropToken = @(), [switch]$Truncated)
             $t = @{
-                SkuData = $script:gdSku; TenantFamily = 'Enterprise'; ReportPeriod = 'D90'; InactiveSignInDays = 30
+                AvdEvidence = @{ Loaded = $true; AppPresent = $false }; SkuData = $script:gdSku; TenantFamily = 'Enterprise'; ReportPeriod = 'D90'; InactiveSignInDays = 30
                 AvailableData = [string[]]@('SignInData', 'ActivityData', 'ActivationsData', 'M365AppUsageData')
                 Lookups = @{ Activations = @{} }; UserLicenseOffTokensMap = @{}; UserDisabledPlansMap = @{ $Upn = @() }
                 ExoConnected = $true; MdoCoverageChecked = $true; BusinessFamilyProvisioned = 0

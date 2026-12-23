@@ -61,7 +61,7 @@ BeforeAll {
     function script:Get-TpGate {
         param([string[]]$Skus, [string[]]$Removed, [string[]]$Targets = @(), [string]$Log = 'zero', [hashtable]$Off = @{}, [switch]$NoLicenseMap, [switch]$NoPlanMap, [hashtable]$Prior = @{})
         $ctx = [UserContext]::new(); $ctx.UPN = $script:tpUpn; $ctx.SkuList = $Skus
-        $tenant = @{ SkuData = $script:tpSku; AvailableData = [string[]]@('ActivityData') }
+        $tenant = @{ AvdEvidence = @{ Loaded = $true; AppPresent = $false }; SkuData = $script:tpSku; AvailableData = [string[]]@('ActivityData') }
         if (-not $NoPlanMap) { $tenant.UserDisabledPlansMap = @{} }
         if (-not $NoLicenseMap) { $tenant.UserLicenseOffTokensMap = $(if ($Off.Count) { @{ $script:tpUpn = $Off } } else { @{} }) }
         Set-TpLog -Tenant $tenant -Log $Log
@@ -93,7 +93,7 @@ BeforeAll {
             M365App = @{}; Teams = @{}; OneDrive = @{}; SharePoint = @{}; EmailApp = @{}; ODUsage = @{}; TeamsDevice = @{}; Activations = @{}; CopilotUsage = @{}
         }
         $tenant = @{
-            SkuData = $script:tpSku; ReportPeriod = 'D90'; InactiveSignInDays = 90; MdoCoverageChecked = $true; BusinessFamilyProvisioned = 10
+            AvdEvidence = @{ Loaded = $true; AppPresent = $false }; SkuData = $script:tpSku; ReportPeriod = 'D90'; InactiveSignInDays = 90; MdoCoverageChecked = $true; BusinessFamilyProvisioned = 10
             UserDisabledPlansMap = $inventory.UserDisabledPlansMap; Lookups = $lookups
             UserLicenseOffTokensMap = $(if ($Off.Count) { @{ $upn = $Off } } else { @{} })
             ExoConnected = $true; ExoDataPopulated = $true; CaDataLoaded = $true; TenantFamily = 'Enterprise'; ManagedDevicesLoaded = $true
@@ -103,7 +103,7 @@ BeforeAll {
         Set-TpLog -Tenant $tenant -Log $Log
         $build = @{
             UPN = $upn; Lookups = $lookups; SkuInventoryData = $inventory; SkuData = $script:tpSku; Now = $now
-            EntraData = @{ AdminRoles = @{}; PimEligibleRoles = $null; PimActiveRoles = $null; CaDataLoaded = $true }
+            EntraData = @{ AdminRoles = @{}; AdminRolesLoaded = $true; AdminRolesComplete = $true; PimEligibleRoles = $null; PimActiveRoles = $null; CaDataLoaded = $true }
             ExoData = @{ MdoCoverageByUpn = @{}; MdoPolicyDomains = @{}; MdoAllTenantSources = @{} }
             Thresholds = @{ ExchangeLow = 5; ExchangeHigh = 50; TeamsLow = 5; TeamsHigh = 50; OneDriveLow = 3; OneDriveHigh = 30; SharePointLow = 3; SharePointHigh = 30; InactiveSignInDays = 90 }
         }
@@ -291,7 +291,7 @@ Describe 'Get-LoaTeamsPhoneGate: which change may take Teams or Phone System awa
 
     It 'a flat per-user token does not switch the phone plan of one license off' {
         $ctx = [UserContext]::new(); $ctx.UPN = $script:tpUpn; $ctx.SkuList = @('SPE_E5')
-        $tenant = @{ SkuData = $script:tpSku; AvailableData = [string[]]@('ActivityData'); UserDisabledPlansMap = @{ $script:tpUpn = @('MCOEV') }; UserLicenseOffTokensMap = @{} }
+        $tenant = @{ AvdEvidence = @{ Loaded = $true; AppPresent = $false }; SkuData = $script:tpSku; AvailableData = [string[]]@('ActivityData'); UserDisabledPlansMap = @{ $script:tpUpn = @('MCOEV') }; UserLicenseOffTokensMap = @{} }
         (Get-LoaTeamsPhoneGate -Ctx $ctx -Tenant $tenant -PriorResults @{} -RemovedSkus @('SPE_E5')).State | Should -Be 'Held'
     }
 
@@ -665,7 +665,7 @@ Describe 'A removal asks the telephone gate too (finding 32, the remaining route
 
     It 'a Teams Rooms license keeps the telephone service of a room device (<Room>) and never that of a person' -ForEach @(@{ Room = $true; State = 'Kept' }, @{ Room = $false; State = 'Held' }) {
         $ctx = [UserContext]::new(); $ctx.UPN = $script:tpUpn; $ctx.SkuList = @('SPE_E5', 'Microsoft_Teams_Rooms_Pro'); $ctx.IsRoomOrEquipment = $Room
-        $tenant = @{ SkuData = $script:tpSku; AvailableData = [string[]]@('ActivityData'); UserDisabledPlansMap = @{}; UserLicenseOffTokensMap = @{} }
+        $tenant = @{ AvdEvidence = @{ Loaded = $true; AppPresent = $false }; SkuData = $script:tpSku; AvailableData = [string[]]@('ActivityData'); UserDisabledPlansMap = @{}; UserLicenseOffTokensMap = @{} }
         (Get-LoaTeamsPhoneGate -Ctx $ctx -Tenant $tenant -PriorResults @{} -RemovedSkus @('SPE_E5')).State | Should -BeExactly $State
     }
 
@@ -1110,8 +1110,8 @@ Describe 'Telephone Activity Evidence: its column of the export (finding 32)' {
         $seat.Ctx.TelephoneActivityEvidence = Get-LoaTelephoneActivityEvidence -Ctx $seat.Ctx -Tenant $seat.Tenant
         $row = Build-UserRow -Context $seat.Ctx -Recommendations @() -PrimaryCategory 'OK' -SkuInventoryData $seat.Inventory
         $names = @($row.PSObject.Properties.Name)
-        $names.Count | Should -Be 126
-        $names[-2] | Should -BeExactly $script:tpColumn
+        $names.Count | Should -Be 127
+        $names[-3] | Should -BeExactly $script:tpColumn
         $path = Join-Path $TestDrive 'phone.csv'
         @($row) | Export-Csv -LiteralPath $path -Encoding utf8BOM
         @(Import-Csv -LiteralPath $path)[0].$($script:tpColumn) | Should -BeExactly "No calls recorded $([char]0x2014) complete"

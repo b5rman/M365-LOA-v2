@@ -319,7 +319,8 @@ function Invoke-GraphWithRetry {
         # ArgumentTransformationMetadataException for every caller that omits this
         # parameter (i.e. all ~40 existing call sites). Omitting the default entirely
         # lets PowerShell's normal not-supplied-so-it's-$null behavior apply instead.
-        [ref]$LastAttemptStopwatch
+        [ref]$LastAttemptStopwatch,
+        [switch]$RedactRequest
     )
     # The Graph SDK writes a never-completed Write-Progress record per request, which pins a
     # banner to the bottom of the console for the whole run (see the orchestrator's console
@@ -356,7 +357,8 @@ function Invoke-GraphWithRetry {
                 if ($serverWait -gt 0) { $retryAfter = $serverWait }
                 if ($MinRetryDelaySeconds -gt 0) { $retryAfter = [math]::Max($retryAfter, $MinRetryDelaySeconds) }
                 $retryAfter = [math]::Min($retryAfter, 120)
-                Write-Log "Graph API throttled/error ($statusCode) on $Uri - retry $attempt/$MaxRetries in ${retryAfter}s" -Level WARN
+                $target = if ($RedactRequest) { 'a directory list' } else { $Uri }
+                Write-Log "Graph API throttled/error ($statusCode) on $target - retry $attempt/$MaxRetries in ${retryAfter}s" -Level WARN
                 Write-Host "    Graph API throttled/error ($statusCode) - retry $attempt/$MaxRetries in ${retryAfter}s ..." -ForegroundColor Yellow
                 Start-Sleep -Seconds $retryAfter
             } else {
@@ -465,6 +467,209 @@ function Get-LoaPimGroupReadState {
     return 'Incomplete'
 }
 
+# The run owns both successful and partial reads. A later consumer may use the
+# first traversal's positives, but may not turn a partial result into an absence.
+function Reset-LoaGroupMembershipState {
+    param([string]$Access)
+    $script:HiddenAccess = if ($Access -in 'Granted','Missing') { $Access } else { 'Unverified' }
+    $script:MembershipWarningSent = $false
+    $script:GroupVisibility = @{}
+    $script:__groupMemberCache = @{}
+    $script:MembershipReads = @{}
+    $script:MembershipGaps = @{}
+    $script:UnreadGroupMembers = @{}
+    $script:PolicySizeFallback = @{}
+    $script:MembershipSizes = @{}
+    $script:StagedGroupMembers = @{}
+}
+
+# Call only on a projection that requested visibility. A returned null is
+# ordinary, while an omitted property or failed lookup establishes nothing.
+function Set-LoaGroupVisibility {
+    param($Group)
+    if (-not $Group.Id) { return }
+    $present = if ($Group -is [Collections.IDictionary]) { $Group.Contains('visibility') }
+               else { $null -ne $Group.PSObject.Properties['visibility'] }
+    $class = 'Unresolved'
+    if ($present) {
+        if ($null -eq $Group.Visibility -or $Group.Visibility -in 'Public','Private') { $class = 'Ordinary' }
+        elseif ($Group.Visibility -eq 'HiddenMembership') { $class = 'Hidden' }
+    }
+    $script:GroupVisibility[[string]$Group.Id] = $class
+}
+
+function Test-LoaMembershipUnavailable {
+    param([string]$GroupId)
+    if ($script:HiddenAccess -eq 'Granted') { return $false }
+    if (-not $GroupId) { return $true }
+    if (-not $script:GroupVisibility.ContainsKey($GroupId)) {
+        $script:GroupVisibility[$GroupId] = 'Unresolved'
+        try {
+            $uri = 'v1.0/groups/' + [uri]::EscapeDataString($GroupId) + '?$select=id,visibility'
+            $group = Invoke-GraphWithRetry -Method GET -Uri $uri -RedactRequest
+            if ($group.Id -eq $GroupId) { Set-LoaGroupVisibility -Group $group }
+        } catch { } # Reuse Unresolved for this run. No per-group diagnostic.
+    }
+    if ($script:GroupVisibility[$GroupId] -ne 'Ordinary') { $script:MembershipGaps[$GroupId] = $true; return $true }
+    return $false
+}
+
+function Get-LoaMembershipWarning {
+    param($Gaps, [int]$PricedPimAccounts, [switch]$EmptyInventory)
+    if ($script:MembershipWarningSent) { return }
+    $parts = [Collections.Generic.List[string]]::new()
+    if ($script:HiddenAccess -ne 'Granted') {
+        $status = if ($script:HiddenAccess -eq 'Missing') { 'is missing from this session' } else { 'could not be confirmed for this session' }
+        $parts.Add("Member.Read.Hidden $status. Hidden group membership may be incomplete. After admin consent, run again in a new session.")
+    }
+    $groups = [Math]::Max([int]$Gaps.Groups, $script:MembershipGaps.Count)
+    if ($groups) {
+        $parts.Add("Membership could not be verified for $groups group(s). Conditional Access policies with unresolved inclusions: $([int]$Gaps.Inclusions). Unresolved exclusions: $([int]$Gaps.Exclusions).")
+    }
+    if ($Gaps.Pim) { $parts.Add('Directory-role PIM membership was incomplete.') }
+    if ($Gaps.PimSchedule) { $parts.Add('PIM role schedules or principal types could not be verified completely.') }
+    if (-not $EmptyInventory -and ($Gaps.Pim -or $Gaps.PimSchedule)) {
+        $parts.Add("Priced Entra ID P2 downgrade assessments requiring review: $PricedPimAccounts.")
+    }
+    if ($parts.Count) {
+        $script:MembershipWarningSent = $true
+        return $parts -join ' '
+    }
+}
+
+function Get-LoaListContinuation {
+    param([string]$Start, [string]$Link)
+    # Derive the trusted origin from the request, never from a continuation.
+    try {
+        $base = [uri]::new($Start, [UriKind]::RelativeOrAbsolute)
+        if (-not $base.IsAbsoluteUri) {
+            $environment = (Get-MgContext -ErrorAction Stop).Environment
+            if (-not $environment) { return }
+            $cloud = Get-MgEnvironment -Name $environment -ErrorAction Stop
+            if ($cloud.Name -ne $environment) { return }
+            $endpoint = $cloud.GraphEndpoint
+            if ($endpoint -isnot [string]) { return }
+            $base = [uri]::new([uri]::new($endpoint), $Start)
+        }
+        if ($Link -match '^(v1\.0|beta)/') { $Link = '/' + $Link }
+        $next = [uri]::new($base, $Link)
+        if ($base.Scheme -ne 'https' -or $next.Scheme -ne 'https' -or $next.UserInfo -or
+            $next.Fragment -or $next.IdnHost -ne $base.IdnHost -or $next.Port -ne $base.Port) { return }
+        return $next.AbsoluteUri
+    } catch { return }
+}
+
+function Get-LoaGroupSize {
+    param([string]$GroupId)
+    if (-not $script:MembershipSizes.ContainsKey($GroupId)) {
+        $size = $null
+        if ($script:PolicySizeFallback.ContainsKey($GroupId) -or
+            ($script:__groupMemberCache[$GroupId] -and $script:__groupMemberCache[$GroupId].Contains('[ALL_TENANT]'))) {
+            # Legacy marker proves the threshold only.
+            $size = 10001
+        } else {
+            try {
+                $countUri = 'v1.0/groups/' + $GroupId + '/transitiveMembers/$count'
+                $raw = Invoke-MgGraphRequest -Method GET -Uri $countUri -Headers @{ ConsistencyLevel = 'eventual' } -ErrorAction Stop
+                if ($null -ne $raw -and [string]$raw -match '^[0-9]+$') { $size = [long]$raw }
+            } catch { $size = $null }
+        }
+        $script:MembershipSizes[$GroupId] = $size
+    }
+    return $script:MembershipSizes[$GroupId]
+}
+
+function Get-LoaGroupReadEvidence {
+    param([string]$GroupId, [switch]$Policy)
+    $size = if ($Policy) { Get-LoaGroupSize $GroupId }
+    $uri = 'v1.0/groups/' + $GroupId + '/transitiveMembers/microsoft.graph.user?$select=userPrincipalName&$top=999'
+    $read = Read-GraphListComplete -Uri $uri -MembershipKey userPrincipalName
+    $first = if ($read.Recovery -eq 'Recovered') { $read.FirstTraversal } else { $read }
+    $members = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    $original = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    foreach ($pair in @(@{Read=$read;Set=$members},@{Read=$first;Set=$original})) {
+        foreach ($item in $pair.Read.Items) {
+            $name = $item.userPrincipalName
+            if ($name -is [string] -and $name.Trim() -and $name.Trim() -ne '[ALL_TENANT]') { [void]$pair.Set.Add($name.Trim().ToLowerInvariant()) }
+        }
+    }
+    $accessGap = Test-LoaMembershipUnavailable $GroupId
+    return @{
+        Members=$members; FirstMembers=$original; FirstCount=$first.FirstCount
+        FirstComplete=($first.Complete -or $first.FailureReason -in 'CountShortfall','MembershipAccess')
+        FirstCause=$first.FailureReason; Cause=$read.FailureReason; Recovery=$read.Recovery
+        Complete=$read.Complete; AccessGap=$accessGap; Grant=$script:HiddenAccess
+        Visibility=$script:GroupVisibility[$GroupId]; Large=($Policy -and $size -gt 10000)
+    }
+}
+
+function Read-LoaCountedMembership {
+    param([string]$Uri, [string]$Key, [int]$MaxPages)
+    $cacheKey = "$Key|$Uri"
+    if ($script:MembershipReads.ContainsKey($cacheKey)) { return $script:MembershipReads[$cacheKey] }
+    $request = @{
+        Uri = $Uri + '&$count=true'
+        Headers = @{ ConsistencyLevel = 'eventual' }
+        MaxPages = $MaxPages
+    }
+    # Count distinct, usable identities before any caller projects the result.
+    # Only a well formed, terminal, short list warrants one fresh traversal.
+    for ($pass = 1; $pass -le 2; $pass++) {
+        $read = Read-GraphListComplete @request
+        $seen = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+        foreach ($item in $read.Items) {
+            # A pipeline would unwrap a single-element array and falsely
+            # validate an id which Get-GovId later rejects as a non-string.
+            $identity = $null
+            if ($item -is [Collections.IDictionary]) { $identity = $item[$Key] }
+            elseif ($null -ne $item -and $item.PSObject.Properties[$Key]) { $identity = $item.PSObject.Properties[$Key].Value }
+            if ($identity -isnot [string] -or -not $identity.Trim() -or $identity.Trim() -eq '[ALL_TENANT]' -or
+                ($Key -eq 'id' -and $identity.Trim() -notmatch '^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$')) {
+                if ($read.Complete) { $read.FailureReason = 'InvalidIdentity'; $read.Complete = $false }
+                continue
+            }
+            [void]$seen.Add($identity.Trim())
+        }
+        $read.DistinctCount = $seen.Count
+        $short = $null -ne $read.FirstCount -and $seen.Count -lt $read.FirstCount
+        if ($pass -eq 1) {
+            $result = $read
+            $result.Recovery = 'None'
+            if ($read.Pages -gt 0 -and $null -eq $read.FirstCount) {
+                Write-Log 'Membership count unavailable. The number of returned members could not be verified.' -Level INFO
+            }
+            if ($read.Complete -and $null -ne $read.FirstCount -and $seen.Count -gt $read.FirstCount) {
+                Write-Log "Membership count surplus ($($seen.Count) against $($read.FirstCount))." -Level WARN
+            }
+            if (-not $read.Complete -or -not $short) { break }
+            $result.Complete = $false
+            $result.FailureReason = 'CountShortfall'
+            Write-Log "Membership count shortfall ($($seen.Count) of $($read.FirstCount)). Reading once more." -Level WARN
+        } else {
+            if ($read.Complete -and $null -ne $read.FirstCount -and -not $short) {
+                $read.FirstTraversal = $result
+                $result = $read
+                $result.Recovery = 'Recovered'
+            } else {
+                # Additional observations belong to the diagnostic record only.
+                $result.Recovery = if (-not $read.Complete) { $read.FailureReason } elseif ($short) { 'StillShort' } else { 'Unverified' }
+                $result.SecondTraversal = $read
+            }
+        }
+    }
+    # A terminal page can still omit every hidden member. Record the gap
+    # on the shared result so no later consumer sees a verified absence.
+    if ($Key -eq 'userPrincipalName' -and $Uri -match '^v1\.0/groups/([^/]+)/' -and (Test-LoaMembershipUnavailable $Matches[1])) {
+        if ($result.Complete) { $result.FailureReason = 'MembershipAccess' }
+        $result.Complete = $false
+    }
+    if (-not $result.Complete -and $Key -eq 'userPrincipalName' -and $Uri -match '^v1\.0/groups/([^/]+)/') {
+        $script:MembershipGaps[$Matches[1]] = $true
+    }
+    $script:MembershipReads[$cacheKey] = $result
+    return $result
+}
+
 function Read-GraphListComplete {
     <#
     .SYNOPSIS
@@ -494,6 +699,12 @@ function Read-GraphListComplete {
         the console. Callers reach the SDK only through this reader and Invoke-GraphWithRetry, never through the SDK request context.
     .PARAMETER Uri
         The first address, relative ('v1.0/...') or absolute, as Invoke-GraphWithRetry takes it.
+    .PARAMETER Headers
+        Additional headers repeated on each same-origin page.
+    .PARAMETER ValidateOrigin
+        Restrict a discovery list to the first Graph origin, including when headerless.
+    .PARAMETER MembershipKey
+        Compare a cast list with its first count and allow one recovery traversal.
     .PARAMETER DeferPimWarning
         Only for the paired PIM reads. Return the body state and let the caller report one group outcome.
     .PARAMETER MaxPages
@@ -504,8 +715,15 @@ function Read-GraphListComplete {
     param(
         [Parameter(Mandatory)][string]$Uri,
         [ValidateRange(1, [int]::MaxValue)][int]$MaxPages = $script:GraphListMaxPages,
-        [switch]$DeferPimWarning
+        [switch]$DeferPimWarning,
+        [hashtable]$Headers,
+        [switch]$ValidateOrigin,
+        [ValidateSet('userPrincipalName', 'id')][string]$MembershipKey
     )
+    if ($MembershipKey) { return Read-LoaCountedMembership -Uri $Uri -Key $MembershipKey -MaxPages $MaxPages }
+    $requestOptions = @{}
+    if ($ValidateOrigin -or $Headers) { $requestOptions.RedactRequest = $true }
+    if ($Headers) { $requestOptions.Headers = $Headers }
     $result = @{
         Items         = [System.Collections.Generic.List[object]]::new()
         Complete      = $false
@@ -515,6 +733,7 @@ function Read-GraphListComplete {
         FailedPage    = 0
         ErrorCode     = ''
     }
+    if ($Headers) { $result.FirstCount = $null; $result.FirstEmpty = $null }
     if ($DeferPimWarning) { $result.BodyState = 'Absent' }
     # Every address asked for: a next link that points back at one of them would make the list endless.
     $asked = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
@@ -525,7 +744,7 @@ function Read-GraphListComplete {
         if ($result.Pages -ge $MaxPages -or -not $asked.Add($next)) { $reason = 'Partial'; break }
         $page = $null
         try {
-            $page = Invoke-GraphWithRetry -Method GET -Uri $next
+            $page = Invoke-GraphWithRetry -Method GET -Uri $next @requestOptions
         } catch {
             $failure = Get-LoaGraphFailureInfo -ErrorRecord $_
             $errorType = $failure.ExceptionType
@@ -545,13 +764,31 @@ function Read-GraphListComplete {
             if (([System.Collections.IDictionary]$page).Contains('value')) { $values = ([System.Collections.IDictionary]$page)['value'] }
             if (([System.Collections.IDictionary]$page).Contains('@odata.nextLink')) { $link = ([System.Collections.IDictionary]$page)['@odata.nextLink'] }
         }
+        if ($Headers -and $null -eq $result.FirstEmpty -and
+            ($null -eq $values -or ($values -is [Collections.IList] -and $values.Count -eq 0))) {
+            # The staged legacy resolver stops here even with a continuation.
+            $result.FirstEmpty = $result.Items.Count
+        }
         if ($values -isnot [System.Collections.IList]) { $reason = 'MalformedPage'; break }
+        if ($Headers -and $result.Pages -eq 0) {
+            $count = $page['@odata.count']
+            if (($count -is [int] -or $count -is [long]) -and $count -ge 0) { $result.FirstCount = $count }
+        }
         foreach ($item in $values) { $result.Items.Add($item) }
         $result.Pages++
         if ($null -eq $link) { $result.Complete = $true; break }
         if ($link -isnot [string]) { $reason = 'MalformedPage'; break }
         if ([string]::IsNullOrWhiteSpace($link)) { $result.Complete = $true; break }
         $next = $link
+        if ($ValidateOrigin -or $Headers) {
+            $next = Get-LoaListContinuation -Start $Uri -Link $link
+            if (-not $next) { $reason = 'Partial'; break }
+            if ($result.Pages -eq 1 -and $Uri -notmatch '^https://') {
+                $canonical = Get-LoaListContinuation -Start $Uri -Link $Uri
+                if (!$canonical) { $reason = 'Partial'; break }
+                [void]$asked.Add($canonical)
+            }
+        }
     }
     if (-not $result.Complete) {
         $result.FailureReason = $reason
@@ -1530,6 +1767,14 @@ function Get-IntuneAppProtectionLeg {
         Kind          = $kind
         NetAnnual     = $netAnnual
     }
+}
+
+# Display only. Both reviewed copy and the CSV-based alternative must
+# recognize the same disclosure, without copying arbitrary account text.
+function Test-LoaIntuneReachGap([string]$Tag, [string]$Text) {
+    if ($Tag -notin 'E3_TO_E1','BIZ_PREMIUM_WASTE','EXO_ONLY_DOWNGRADE') { return $false }
+    $gap = (Get-IntuneAppProtectionSentence -Leg @{Kind='UnknownReach'}).Trim()
+    return $gap -and $Text.Contains($gap)
 }
 
 function Get-IntuneAppProtectionSentence {
@@ -2621,6 +2866,123 @@ function Test-LoaServiceAccount {
     return [bool]($Ctx.UPN -match "($names)" -or $Ctx.AdminRoles -match 'Directory Synchronization Accounts')
 }
 
+# Audit finding 07 -- role evidence that is not complete, carried per account in MissingDataSources (and so in the 'Missing Data Sources' CSV cell):
+#   AdminRoles          an admin role whose holders are not all known could apply to this account (it is not a known holder of that role)
+#   AdminRolesHighPriv  the same for a HIGH-privilege role: also blocks a card that lets a low-privilege admin through
+#   EntraCARoles        a Conditional Access policy names such a role and this account's place in its scope is unknown
+#   EntraRiskCARoles    the same for a risk-based policy
+# Unknown is never "not an admin" and never "no policy applies". It is not "an admin" either: IsAdmin and ADMIN_REVIEW need evidence.
+$script:LoaRoleEvidenceTokens = @{ Admin = 'AdminRoles'; HighPrivAdmin = 'AdminRolesHighPriv'; Ca = 'EntraCARoles'; RiskCa = 'EntraRiskCARoles' }
+
+function Get-LoaCaEvidenceView {
+    # Old saved contexts and scenario fixtures predate the mapping boundary.
+    # Preserve their strings and scoped flags without inventing policy names.
+    param($Ctx)
+    if ($null -ne $Ctx.CaScopeEvidence) { return $Ctx.CaScopeEvidence }
+    $view = @{Source='Legacy'; Markers=@($Ctx.MissingDataSources)}
+    foreach ($kind in 'General','Risk') {
+        $risk = $kind -eq 'Risk'
+        $labels = if ($risk) { $Ctx.RiskPolicies } else { $Ctx.CaPolicies }
+        $flag = if ($risk) { $Ctx.MatchedScopedRiskPolicy } else { $Ctx.MatchedScopedCaPolicy }
+        $role = if ($risk) { 'EntraRiskCARoles' } else { 'EntraCARoles' }
+        $unknown = 'EntraCA' -in $view.Markers -or $role -in $view.Markers -or "EntraCA$kind" -in $view.Markers
+        $count = 0
+        foreach ($part in ([string]$labels -split ';')) { if ($part.Trim()) { $count++ } }
+        $state = if ($count) { 'Covered' } elseif ($unknown) { 'Unknown' } else { 'NotCovered' }
+        $view[$kind] = @{State=$state; Labels=$labels; Count=$count; Causes=@()}
+        $state = if ($flag) { 'Covered' } elseif ($unknown -or "EntraCAScoped$kind" -in $view.Markers) { 'Unknown' } else { 'NotCovered' }
+        $view["Scoped$kind"] = @{State=$state; Labels=''; Count=[int][bool]$flag; Causes=@()}
+    }
+    return $view
+}
+
+function Get-LoaRoleEvidenceToken {
+    <#
+    .SYNOPSIS
+        The MissingDataSources token of one kind of incomplete role evidence (audit finding 07): Admin, HighPrivAdmin, Ca or RiskCa.
+    #>
+    param([Parameter(Mandatory)][ValidateSet('Admin', 'HighPrivAdmin', 'Ca', 'RiskCa')][string]$Kind)
+    return [string]$script:LoaRoleEvidenceTokens[$Kind]
+}
+
+function Get-LoaAdminRoleCertainty {
+    <#
+    .SYNOPSIS
+        Whether an admin role whose holders are not all known could apply to one account (audit finding 07). The ONE reading of the
+        collector's role completeness; Build-UserContext stamps its answer and every card reads the stamp.
+    .DESCRIPTION
+        Returns @{ Unresolved; HighPrivUnresolved }. Both $false only when the role list was read (AdminRolesLoaded a real $true) AND either
+        every role's holders are known (AdminRolesComplete a real $true) or the account is a known holder of every incomplete role. An absent
+        or non-Boolean flag is unknown, so it is unresolved: this value BLOCKS a saving, and it fails closed to $true. HighPrivUnresolved is
+        $true when one of the open roles is high-privilege, has no name, or the high-privilege list itself is missing. A complete, empty
+        role group leaves the role complete and opens nothing.
+    .PARAMETER HeldRoles
+        The permanent role names the account is known to hold (the collector's AdminRoles entry).
+    #>
+    [OutputType([hashtable])]
+    param([AllowNull()]$EntraData, [AllowNull()]$HeldRoles, [AllowNull()]$HighPrivRoles)
+    $open = @{ Unresolved = $true; HighPrivUnresolved = $true }
+    if ($EntraData -isnot [System.Collections.IDictionary]) { return $open }
+    if ($EntraData['AdminRolesLoaded'] -isnot [bool] -or -not $EntraData['AdminRolesLoaded']) { return $open }
+    if ($EntraData['AdminRolesComplete'] -is [bool] -and $EntraData['AdminRolesComplete']) { return @{ Unresolved = $false; HighPrivUnresolved = $false } }
+    $incomplete = @($EntraData['IncompleteRoleNames'] | Where-Object { $null -ne $_ })
+    # Not complete and no role named: which roles are open is unknown, so all are.
+    if ($incomplete.Count -eq 0) { return $open }
+    $held = @($HeldRoles | ForEach-Object { [string]$_ })
+    $answer = @{ Unresolved = $false; HighPrivUnresolved = $false }
+    foreach ($roleName in $incomplete) {
+        $name = [string]$roleName
+        if ($name.Trim() -ne '' -and $held -contains $name) { continue }
+        $answer.Unresolved = $true
+        $isHigh = ($name.Trim() -eq '') -or ($name -match '^[0-9a-fA-F-]{36}$') -or ($null -eq $HighPrivRoles) -or (@($HighPrivRoles) -contains $name)
+        if ($isHigh) { $answer.HighPrivUnresolved = $true }
+    }
+    return $answer
+}
+
+function Test-LoaAdminStatusUnresolved {
+    <#
+    .SYNOPSIS
+        True when this run could not show that the account holds no (further) admin role (audit finding 07): a card that needs a confirmed
+        non-admin account stands down. Not the same as IsAdmin: an unresolved account is not treated as an admin anywhere.
+    .PARAMETER HighPrivilegeOnly
+        For a card that lets a low-privilege admin through: true only when an unread HIGH-privilege role could apply.
+    #>
+    param([Parameter(Mandatory)] $Ctx, [switch]$HighPrivilegeOnly)
+    $kind = if ($HighPrivilegeOnly) { 'HighPrivAdmin' } else { 'Admin' }
+    return [bool](@($Ctx.MissingDataSources) -contains $script:LoaRoleEvidenceTokens[$kind])
+}
+
+function Get-LoaCaUncheckedSentence {
+    <#
+    .SYNOPSIS
+        The sentence a card prints when it could not check whether the account depends on Conditional Access, or '' when it could.
+    .DESCRIPTION
+        Two different gaps, two sentences (audit finding 07): the policies were not collected at all, or they were collected and one names an admin role whose
+        holders are not all known while this account is confirmed for no policy. An account confirmed for a policy has an answer, so it gets no sentence.
+        Both start with a space and a capital: the dashboards split a body on a stop followed by a capital.
+    #>
+    [OutputType([string])]
+    param([Parameter(Mandatory)] $Ctx, [bool]$CaLoaded = $true)
+    if (-not $CaLoaded) { return " Conditional Access policies could not be collected this run, so CA dependency could not be checked." }
+    if ((Test-LoaCaScopeUnresolved -Ctx $Ctx) -and [string]::IsNullOrWhiteSpace([string]$Ctx.CaPolicies)) {
+        return " A Conditional Access policy is scoped to an admin role whose membership was not read completely, so the CA dependency of this account could not be checked."
+    }
+    return ''
+}
+function Test-LoaCaScopeUnresolved {
+    <#
+    .SYNOPSIS
+        True when a Conditional Access policy names a role whose holders are not all known and this account's place in its scope is unknown
+        (audit finding 07). An empty CaPolicies / RiskPolicies beside it is NOT "no policy applies".
+    .PARAMETER Risk
+        The risk-based policies (Entra ID P2) instead of the general ones (Entra ID P1).
+    #>
+    param([Parameter(Mandatory)] $Ctx, [switch]$Risk)
+    $kind = if ($Risk) { 'RiskCa' } else { 'Ca' }
+    return [bool](@($Ctx.MissingDataSources) -contains $script:LoaRoleEvidenceTokens[$kind])
+}
+
 # The activity counts the dead-account test reads, per usage report. All must read 0.
 $script:LoaDeadAccountZeroColumns = [ordered]@{
     Email      = 'Send Count', 'Read Count', 'Meeting Created Count', 'Meeting Interacted Count'
@@ -3272,6 +3634,59 @@ function Get-TeamsContinuityForSwap {
         return $null
     }
     return $false
+}
+
+function Get-LoaRetainedTeamsState {
+    <#
+    .SYNOPSIS
+        Does the account keep Teams on a paid license once the named licenses are removed (audit finding 45)?
+    .DESCRIPTION
+        Asked by 165 before it calls a Teams trial safe to remove. A license stays when it is held, is not in RemovedSkus and no
+        earlier card that books a saving claims it (090 and 091 stamp the license they take). State:
+        - Kept:    a license that stays carries Teams, and both switched-off-plan maps were read and show its Teams plan on.
+        - Unknown: no license is shown to keep Teams, but one might: the maps were not read, or a paid license that stays has no
+                   plan list in the catalogue (Teams Essentials), or a list that contradicts its edition (the E5 developer suite).
+        - None:    no paid license that stays carries Teams with its plan on.
+        Never read Unknown as None: a card may not say that the account has no other license with Teams.
+        The trial is never its own replacement, because the caller names it in RemovedSkus. Another free license neither keeps Teams
+        nor makes the answer Unknown. A Teams Rooms license is a device license: it counts on a room or equipment account only.
+        The other members are part numbers for the card's wording: PlanOff (Teams plan switched off), Claimed (carries Teams, taken by an
+        earlier card), Unread (carries Teams, plan state not read), Undescribed (no usable plan list), RoomDevice.
+    #>
+    param(
+        [Parameter(Mandatory)] $Ctx,
+        [Parameter(Mandatory)][hashtable]$Tenant,
+        [AllowNull()] $PriorResults,
+        [AllowEmptyCollection()][AllowNull()][string[]]$RemovedSkus = @()
+    )
+    $clean = { param($Names) @($Names | ForEach-Object { ("$_" -replace '[\u200B\uFEFF]', '').Trim() } | Where-Object { $_ } | Select-Object -Unique) }
+    $removed = & $clean $RemovedSkus
+    # Assigned before use: the helper returns the set behind a unary comma.
+    $claimedRaw = Get-PriorClaimedSkus -PriorResults $(if ($null -eq $PriorResults) { @{} } else { $PriorResults })
+    $claimed = & $clean $claimedRaw
+    $skuData = Get-LoaDlpValue -Source $Tenant -Name 'SkuData'
+    $rows = Get-LoaDlpValue -Source $skuData -Name 'SuiteIncludes'
+    $mapsRead = (Get-LoaDlpValue -Source $Tenant -Name 'UserDisabledPlansMap') -is [System.Collections.IDictionary] -and
+                (Get-LoaDlpValue -Source $Tenant -Name 'UserLicenseOffTokensMap') -is [System.Collections.IDictionary]
+    $off = if ($mapsRead) { Get-LoaUserLicenseOffEntry -Ctx $Ctx -Tenant $Tenant } else { $null }
+    $room = [bool]$Ctx.IsRoomOrEquipment
+
+    $found = @{ Kept = @(); PlanOff = @(); Claimed = @(); Unread = @(); Undescribed = @(); RoomDevice = @() }
+    foreach ($sku in @(& $clean $Ctx.SkuList | Where-Object { $_ -notin $removed })) {
+        $carries = Test-LoaLicenseSupplies -Sku $sku -Token 'TEAMS1' -SkuData $skuData -RoomDevice:$room
+        if ($sku -in $claimed) { if ($carries) { $found.Claimed += $sku } }
+        elseif ($carries) {
+            if (-not $mapsRead) { $found.Unread += $sku }
+            elseif ($off -and $off.Contains($sku) -and @($off[$sku]) -contains 'TEAMS1') { $found.PlanOff += $sku }
+            else { $found.Kept += $sku }
+        }
+        elseif (Test-SkuIsTeamsRoomsLicense -Sku $sku) { $found.RoomDevice += $sku }
+        elseif ((Test-SkuRecognisedFree -Sku $sku -SkuData $skuData) -or (Test-SkuIsNoTeams -Sku $sku -SkuData $skuData)) { continue }
+        elseif (-not ($rows -and $rows.ContainsKey($sku)) -or
+            (Test-LoaLicenseSupplies -Sku (Resolve-SkuCanonicalBase -Sku $sku -SkuData $skuData) -Token 'TEAMS1' -SkuData $skuData)) { $found.Undescribed += $sku }
+    }
+    $found['State'] = if ($found.Kept.Count -gt 0) { 'Kept' } elseif ($found.Unread.Count -gt 0 -or $found.Undescribed.Count -gt 0) { 'Unknown' } else { 'None' }
+    return $found
 }
 
 function Get-AppsForBusinessScaNote {
@@ -5123,6 +5538,9 @@ function Set-LoaCopilotPlanHold {
 # The cards that propose removing or changing all licenses because the account looks idle: 030, 040 and 050, in every arm.
 $script:LoaIdleAccountCardTags = 'NEVER_SIGNED_IN', 'DORMANT', 'DORMANT_ADMIN', 'AUTOMATION_ACCOUNT', 'SHARED_MBX_CANDIDATE', 'NO_ACTIVITY', 'BACKGROUND_SYNC'
 
+# A question the Exchange DLP or the telephone gate left open on a card: a hold that rewrites the card keeps it, in its own words.
+$script:LoaOpenVerifyPattern = 'Verify the (remaining Exchange DLP licence|telephone service)[^.]*\.'
+
 function Set-LoaCopilotUseHold {
     <#
     .SYNOPSIS
@@ -5147,7 +5565,7 @@ function Set-LoaCopilotUseHold {
         default                { $signIn }
     }
     # A question the Exchange DLP or the telephone gate left open on this card stays on it, in its own words.
-    $open = @([regex]::Matches($Rec.Text, 'Verify the (remaining Exchange DLP licence|telephone service)[^.]*\.') | ForEach-Object { $_.Value } | Select-Object -Unique)
+    $open = @([regex]::Matches($Rec.Text, $script:LoaOpenVerifyPattern) | ForEach-Object { $_.Value } | Select-Object -Unique)
     $Rec.Text = (@($lead, $evidence, 'This card proposes no license change until that use is reviewed.') + $open) -join ' '
     $Rec.Savings = [decimal]0
     $Rec.Confidence = 'Review'
@@ -6197,6 +6615,34 @@ function Set-LoaTeamsPhoneHold {
     $Rec.Metadata['TeamsPhoneBlockedSkus'] = [string[]]@($RemovedSkus)
     # The license stays, so cards that keep it may speak: Test-SharedMbxConversionClaimed reads a conversion without this marker as still proposed.
     if ($Rec.Tag -eq 'SHARED_MBX_CANDIDATE') { $Rec.Metadata['ConversionBlocked'] = $true }
+}
+
+function Set-LoaAdminEvidenceHold {
+    <#
+    .SYNOPSIS
+        Holds a booked 040 card, and 030's shared-mailbox conversion, on an account whose admin status this run could not confirm (audit finding 07;
+        owner ruling 2026-12-18). Called by Invoke-Scenarios for every card.
+    .DESCRIPTION
+        Those are the cards of 030 and 040 that read IsAdmin: 040 books an admin's dormancy on another card with other advice, and neither file offers
+        an admin's mailbox for conversion. Withdrawing them would hand the seat to a later removal card, so they stay as a hold: Tier 2, Review, EUR 0,
+        no license claimed, not for remediation. Tier 2 is not a detail: the row builder fills a Tier-1 zero with the whole annual cost. A card that
+        books nothing, a known admin and an account whose role evidence is complete are left exactly as they were.
+    .PARAMETER ScenarioTag
+        The tag of the scenario that produced the card (its definition's Tag), which tells 040's cards from another file's with the same tag.
+    #>
+    param([Parameter(Mandatory)] $Rec, [Parameter(Mandatory)] $Ctx, [string]$ScenarioTag = '')
+    if ($Rec.Savings -le 0 -or $Ctx.IsAdmin -or -not (Test-LoaAdminStatusUnresolved -Ctx $Ctx)) { return }
+    $reads = ($ScenarioTag -eq 'DORMANT') -or ($ScenarioTag -eq 'NEVER_SIGNED_IN' -and $Rec.Tag -eq 'SHARED_MBX_CANDIDATE')
+    if (-not $reads) { return }
+    $Rec.Savings = [decimal]0
+    $Rec.Confidence = 'Review'
+    $Rec.Tier = 2
+    foreach ($key in 'FlaggedSkus', 'SwapTargetSku', 'WholeStackRemovedSkus', 'ExchangeTargetSkus', 'HoldBlocked', 'RightSizeTargetSku', 'ClaimsUnassessedCost') { [void]$Rec.Metadata.Remove($key) }
+    $Rec.Metadata['RemediationIneligible'] = $true
+    $Rec.Metadata['AdminEvidenceHeld'] = $true
+    # The license stays, so cards that keep it may speak: Test-SharedMbxConversionClaimed reads a conversion without this marker as still proposed.
+    if ($Rec.Tag -eq 'SHARED_MBX_CANDIDATE') { $Rec.Metadata['ConversionBlocked'] = $true }
+    $Rec.Text = 'This change is not proposed while the following is open. This run could not confirm whether the account holds an administrator role, because the admin role membership was not read completely. Verify the role assignments of this account first.'
 }
 
 function Get-LoaRemovalGate {
@@ -8212,7 +8658,7 @@ function Initialize-SkuData {
 
 #region Shared Group Member Cache
 
-$script:__groupMemberCache = @{}
+Reset-LoaGroupMembershipState
 
 function Resolve-GroupMembersWithCache {
     <#
@@ -8222,6 +8668,10 @@ function Resolve-GroupMembersWithCache {
         The Entra ID group object ID.
     .PARAMETER NoCircuitBreaker
         If set, skips the >10K member circuit breaker (used by PIM which needs full expansion).
+    .PARAMETER CheckCount
+        Use the counted Defender path. The directory role and policy callers keep their original first read.
+    .PARAMETER AccessOnly
+        True on a counted read when only the hidden membership permission is uncertain.
     .PARAMETER ResolutionFailed
         Optional [ref] to a bool. Set to $true ONLY when the expansion failed and the caller
         is therefore handed an empty/partial set that is NOT evidence of a small group
@@ -8237,15 +8687,82 @@ function Resolve-GroupMembersWithCache {
     param(
         [string]$GroupId,
         [switch]$NoCircuitBreaker,
-        [ref]$ResolutionFailed
+        [ref]$ResolutionFailed,
+        [switch]$CheckCount,
+        [ref]$AccessOnly
     )
     if (-not $GroupId) { return ,[System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase) }
+
+    $accessGap = Test-LoaMembershipUnavailable $GroupId
+    if ($PSBoundParameters.ContainsKey('ResolutionFailed')) { $ResolutionFailed.Value = $accessGap }
+    if ($CheckCount) {
+        # Size counts all directory objects. Only the cast list's own count
+        # can detect missing users. Remember failed size lookups too.
+        if (-not $accessGap) {
+            $newSize = -not $script:MembershipSizes.ContainsKey($GroupId)
+            $size = Get-LoaGroupSize $GroupId
+            if ($size -gt 10000 -and $newSize) { Write-Log "Large group ($size objects). Using approximate Defender coverage." -Level WARN }
+        }
+        $set = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+        if (-not $accessGap -and -not $NoCircuitBreaker -and $script:MembershipSizes[$GroupId] -gt 10000) {
+            [void]$set.Add('[ALL_TENANT]')
+            $script:__groupMemberCache[$GroupId] = $set
+            return ,$set
+        }
+        $uri = 'v1.0/groups/' + $GroupId + '/transitiveMembers/microsoft.graph.user?$select=userPrincipalName&$top=999'
+        $read = Read-GraphListComplete -Uri $uri -MembershipKey userPrincipalName
+        foreach ($member in $read.Items) {
+            $name = $member.userPrincipalName
+            if ($name -is [string] -and $name.Trim()) { [void]$set.Add($name.Trim().ToLowerInvariant()) }
+        }
+        # Exchange used to warm the CA/PIM resolver before those collectors ran.
+        # Keep its first-pass projection separate from the counted membership
+        # record. A thrown first page never warmed the original cache.
+        if (-not $accessGap -and -not $script:StagedGroupMembers.ContainsKey($GroupId)) {
+            $first = if ($read.Recovery -eq 'Recovered') { $read.FirstTraversal } else { $read }
+            if ($first.Complete -or $first.FailureReason -in 'CountShortfall','InvalidIdentity' -or $null -ne $first.FirstEmpty) {
+                $limit = if ($null -ne $first.FirstEmpty) { $first.FirstEmpty } else { $first.Items.Count }
+                $staged = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+                for ($i = 0; $i -lt $limit; $i++) {
+                    $name = $first.Items[$i].userPrincipalName
+                    # A missing name was skipped. A truthy non-string could make
+                    # the original Trim call fail, leaving no cached result.
+                    if ($name -and $name -isnot [string]) { $staged = $null; break }
+                    if ($name -is [string] -and $name.Trim()) { [void]$staged.Add($name.Trim().ToLowerInvariant()) }
+                }
+                if ($null -ne $staged) { $script:StagedGroupMembers[$GroupId] = $staged }
+            }
+        }
+        if ($PSBoundParameters.ContainsKey('ResolutionFailed')) { $ResolutionFailed.Value = $accessGap -or -not $read.Complete }
+        if ($PSBoundParameters.ContainsKey('AccessOnly')) { $AccessOnly.Value = $accessGap -and $read.FailureReason -eq 'MembershipAccess' }
+        return ,$set
+    }
+
+    # Share only observations across the uncounted callers. The failure
+    # signal above is set on every reuse, including a no-circuit-breaker call.
+    # A positive large size retains the legacy policy price only. Neither
+    # a failed expansion nor PIM's need for actual names can erase it.
+    if ($accessGap -and -not $NoCircuitBreaker -and $script:PolicySizeFallback.ContainsKey($GroupId)) {
+        return ,$script:PolicySizeFallback[$GroupId]
+    }
+    if ($accessGap -and $script:UnreadGroupMembers.ContainsKey($GroupId)) {
+        # An earlier principal lookup bypassed the size check. Keep its
+        # names separate from the policy fallback in either call order.
+        if (-not $NoCircuitBreaker -and (Get-LoaGroupSize $GroupId) -gt 10000) {
+            $marker = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+            [void]$marker.Add('[ALL_TENANT]')
+            $script:PolicySizeFallback[$GroupId] = $marker
+            return ,$marker
+        }
+        return ,$script:UnreadGroupMembers[$GroupId]
+    }
+    if (-not $accessGap -and $script:StagedGroupMembers.ContainsKey($GroupId)) { return ,$script:StagedGroupMembers[$GroupId] }
 
     # If cached and caller doesn't need full expansion, return cached result.
     # If cached result is [ALL_TENANT] but caller needs full expansion (-NoCircuitBreaker),
     # skip cache and do full resolution (then update cache for future callers).
     $wasCachedAsAllTenant = $false
-    if ($script:__groupMemberCache.ContainsKey($GroupId)) {
+    if (-not $accessGap -and $script:__groupMemberCache.ContainsKey($GroupId)) {
         $cached = $script:__groupMemberCache[$GroupId]
         if (-not ($NoCircuitBreaker -and $cached.Contains("[ALL_TENANT]"))) {
             return ,$cached
@@ -8265,6 +8782,11 @@ function Resolve-GroupMembersWithCache {
                 $memberCount = Invoke-MgGraphRequest -Method GET -Uri $countUri -Headers @{ 'ConsistencyLevel' = 'eventual' }
             } catch { }
             if ($null -ne $memberCount -and [int]$memberCount -gt 10000) {
+                if ($accessGap) {
+                    [void]$set.Add("[ALL_TENANT]")
+                    $script:PolicySizeFallback[$GroupId] = $set
+                    return ,$set
+                }
                 Write-Log "Group $GroupId is massive ($memberCount members). Using [ALL_TENANT] marker." -Level WARN
                 [void]$set.Add("[ALL_TENANT]")
                 $script:__groupMemberCache[$GroupId] = $set
@@ -8286,10 +8808,11 @@ function Resolve-GroupMembersWithCache {
         $success = $true
     } catch {
         $expansionFailed = $true
-        Write-Log "Group member expansion failed for $GroupId" -Level WARN
+        if (-not $accessGap) { Write-Log "Group member expansion failed" -Level WARN }
     }
 
-    if ($success) { $script:__groupMemberCache[$GroupId] = $set }
+    if ($accessGap) { $script:UnreadGroupMembers[$GroupId] = $set }
+    elseif ($success) { $script:__groupMemberCache[$GroupId] = $set }
     elseif ($wasCachedAsAllTenant) {
         # The group was previously identified as massive (>10K members, [ALL_TENANT]
         # sentinel) and this -NoCircuitBreaker full re-expansion just threw partway
@@ -9391,6 +9914,264 @@ function Get-CpcPrereqSurvivors {
     return $survivors
 }
 
+# The service plans that give a person Windows 10/11 Enterprise (or Business) on the licenses Get-LoaAvdSurvivor accepts, as Microsoft's
+# service plan reference spells them (read 2026-12-19).
+$script:LoaAvdWindowsPlans = @('WIN10_PRO_ENT_SUB', 'Virtualization Rights for Windows 10 (E3/E5+VDA)', 'WIN10_ENT_LOC_F1', 'WINBIZ')
+# The catalogue reads these as Microsoft 365 E5; the same reference lists no Windows plan on them.
+$script:LoaAvdNoWindowsSkus = @('DEVELOPERPACK_E5', 'M365_E5_SUITE_COMPONENTS')
+# Windows Education A3 and A5 as a tenant names them (Windows 10/11 Enterprise A3 for faculty, A3 for students, A5 for faculty). Microsoft's
+# list of eligible licenses names them, and each carries the plan 'Virtualization Rights for Windows 10 (E3/E5+VDA)' (Learn, read 2026-12-22).
+# Kept for the Azure Virtual Desktop question only: Get-WindowsStandaloneSkus also feeds card 215 and the Cloud PC prerequisite checks.
+$script:LoaAvdEducationSkus = @('WIN10_ENT_A3_FAC', 'WIN10_ENT_A3_STU', 'WIN10_ENT_A5_FAC')
+# Cards that can book without naming the license in FlaggedSkus, and that only ever take a Visio, Power BI, Cloud PC or Intune license.
+$script:LoaAvdNeutralTags = @('VISIO_SEEDED', 'PBI_PRO_WASTE', 'CPC_DORMANT', 'CPC_NEVER_SIGNED_IN', 'CPC_LOW_USAGE', 'INTUNE_DEVICE_STALE', 'INTUNE_DEVICE_NEVER_SYNCED')
+
+function Get-LoaAvdSurvivor {
+    <#
+    .SYNOPSIS
+        The first license that keeps a person's access rights to Windows 10/11 Enterprise on Azure Virtual Desktop once $RemovedSku goes,
+        or $null where none is verified.
+    .DESCRIPTION
+        Audit finding 17. Microsoft's eligible licenses (learn.microsoft.com/azure/virtual-desktop/licensing, read 2026-12-19): Microsoft 365
+        E3, E5, F3, A3, A5, Business Premium and Student Use Benefit; Windows Enterprise E3 and E5; Windows Education A3 and A5; Windows VDA
+        per user. Each license is asked of Test-LoaSkuCarriesAvdRight: Get-CpcPrereqSurvivors' Windows leg, which skips a Teams Rooms license,
+        and the Windows Education list above. Not counted on top of that: a license that an earlier booked card names (FlaggedSkus), an
+        unattended license (it is no person's), an E5 spelling without a Windows plan, and a license with one of the Windows plans above
+        switched off. Nothing is verified where the tenant carries no per-license switched-off map, or where an earlier card books without
+        naming its license (215's ordinary arm, 130 and 260 among them) and is not on the neutral list. A caller that passes a map it built
+        itself answers for what is in it.
+    .OUTPUTS
+        System.String (the held spelling) or $null.
+    #>
+    param(
+        [Parameter(Mandatory)] $Ctx,
+        [Parameter(Mandatory)] $Tenant,
+        [AllowNull()] $PriorResults,
+        [AllowEmptyString()] [AllowNull()] [string]$RemovedSku
+    )
+    if ((Get-LoaDlpValue -Source $Tenant -Name 'UserLicenseOffTokensMap') -isnot [System.Collections.IDictionary]) { return $null }
+    $skuData = Get-LoaDlpValue -Source $Tenant -Name 'SkuData'
+    $off = Get-LoaUserLicenseOffEntry -Ctx $Ctx -Tenant $Tenant
+    # Assigned before use: the helper returns the set behind a unary comma.
+    $claimed = Get-PriorClaimedSkus -PriorResults $PriorResults
+    if ($null -ne $PriorResults) {
+        foreach ($tag in @($PriorResults.Keys)) {
+            if ($script:LoaAvdNeutralTags -contains $tag) { continue }
+            foreach ($rec in @($PriorResults[$tag])) {
+                if ($null -ne $rec -and $rec.Savings -gt 0 -and @(if ($rec.Metadata) { $rec.Metadata['FlaggedSkus'] | Where-Object { $_ } }).Count -eq 0) { return $null }
+            }
+        }
+    }
+    $dropped = $false
+    foreach ($sku in @($Ctx.SkuList)) {
+        if (-not $dropped -and $sku -eq $RemovedSku) { $dropped = $true; continue }
+        if ($claimed -contains $sku) { continue }
+        if ($off -and $off.Contains("$sku") -and @($off["$sku"] | Where-Object { $script:LoaAvdWindowsPlans -contains $_ }).Count -gt 0) { continue }
+        if (Test-LoaSkuCarriesAvdRight -Sku $sku -SkuData $skuData) { return $sku }
+    }
+    return $null
+}
+
+# The booked cards that replace a suite with a smaller plan, and the plan each moves to where the card does not state it in
+# Metadata.PlanTargetSku ('' = no plan with a Windows license replaces it). Card 265 (F3_TO_F1) asks the question itself.
+$script:LoaAvdMoveCardTargets = @{
+    E3_TO_E1 = 'STANDARDPACK'; E3_TO_BP = 'SPB'; E1_TO_BASIC = 'O365_BUSINESS_ESSENTIALS'
+    BIZ_PREMIUM_WASTE = 'O365_BUSINESS_PREMIUM'; BIZ_DOWNGRADE = 'O365_BUSINESS_ESSENTIALS'; BIZ_BASIC_REVIEW = 'O365_BUSINESS_ESSENTIALS'
+    EXO_ONLY_DOWNGRADE = ''; FRONTLINE = ''; FRONTLINE_RESCUE = ''; FRONTLINE_DOWNGRADE = 'DESKLESSPACK'
+}
+$script:LoaAvdNoTeamsTargets = @{ STANDARDPACK = 'Office_365_E1_(no_Teams)'; O365_BUSINESS_PREMIUM = 'MICROSOFT_365_BUSINESS_STANDARD_NO_TEAMS' }
+
+function Get-LoaCloudPcHolderUpns {
+    # The accounts that hold a Windows 365 Cloud PC license, for Get-AvdTenantEvidence: the Windows App signs such an account in to the
+    # Azure Virtual Desktop app as well, so its sign-in says nothing about Azure Virtual Desktop.
+    param([AllowNull()] $UserLicenseMap)
+    $out = [System.Collections.Generic.List[string]]::new()
+    if ($UserLicenseMap -is [System.Collections.IDictionary]) {
+        foreach ($upn in @($UserLicenseMap.Keys)) {
+            if ("$($UserLicenseMap[$upn])" -match '(^|[;,\s])(CPC_|Windows_365)') { $out.Add([string]$upn) }
+        }
+    }
+    return , [string[]]$out.ToArray()
+}
+
+function Get-LoaAvdTenantState {
+    <#
+    .SYNOPSIS
+        What the run established about Azure Virtual Desktop in the tenant: NotSetUp, NoUse, InUse or Unknown.
+    .DESCRIPTION
+        The one reader of TenantContext.AvdEvidence. NotSetUp: the directory was read and holds no Azure Virtual Desktop app. InUse: an
+        account without a Cloud PC signed in to it in the window (a positive counts whatever else was read). NoUse: the app exists and
+        the sign-in log was read to its end without a successful sign-in by such an account. Everything else is Unknown: no key, a collector that did not run,
+        a failed or cut-off read, a value of the wrong type. Unknown and InUse hold a saving; only NotSetUp and NoUse let one through.
+    .OUTPUTS
+        @{ State; WindowDays }
+    #>
+    param([AllowNull()] $Tenant)
+    $answer = @{ State = 'Unknown'; WindowDays = 0 }
+    $ev = Get-LoaDlpValue -Source $Tenant -Name 'AvdEvidence'
+    if ($ev -isnot [System.Collections.IDictionary] -or $ev['Loaded'] -isnot [bool] -or -not $ev['Loaded'] -or $ev['AppPresent'] -isnot [bool]) { return $answer }
+    if (-not $ev['AppPresent']) { $answer.State = 'NotSetUp'; return $answer }
+    if ($ev['WindowDays'] -is [int] -and $ev['WindowDays'] -gt 0) { $answer.WindowDays = $ev['WindowDays'] }
+    if ($ev['SignInsRead'] -isnot [bool] -or -not $ev['SignInsRead'] -or $ev['OtherUserSignIns'] -isnot [int]) { return $answer }
+    if ($ev['OtherUserSignIns'] -gt 0) { $answer.State = 'InUse'; return $answer }
+    if ($ev['SignInsComplete'] -is [bool] -and $ev['SignInsComplete'] -and $answer.WindowDays -gt 0) { $answer.State = 'NoUse' }
+    return $answer
+}
+
+# The 'Azure Virtual Desktop Evidence' column: the tenant's answer on every row, for the right-sizing view, which reads the export alone.
+$script:LoaAvdEvidenceLabels = [ordered]@{ NotSetUp = 'Not set up'; NoUse = 'No sign-ins recorded'; InUse = 'Sign-ins recorded' }
+
+function Get-LoaAvdEvidenceLabel {
+    <#
+    .SYNOPSIS
+        The 'Azure Virtual Desktop Evidence' CSV cell: 'Not set up', 'No sign-ins recorded', 'Sign-ins recorded', or '' where nothing was established.
+    #>
+    param([AllowNull()] $Tenant)
+    $state = (Get-LoaAvdTenantState -Tenant $Tenant).State
+    if ($script:LoaAvdEvidenceLabels.Contains($state)) { return $script:LoaAvdEvidenceLabels[$state] }
+    return ''
+}
+
+function ConvertFrom-LoaAvdEvidenceLabel {
+    <#
+    .SYNOPSIS
+        Reads the 'Azure Virtual Desktop Evidence' cell back to NotSetUp, NoUse, InUse or Unknown. The exact text only: a blank cell, an
+        export without the column or any other text is Unknown, which lets no lower plan through.
+    #>
+    param([AllowNull()][string] $Text)
+    foreach ($state in $script:LoaAvdEvidenceLabels.Keys) { if ($Text -ceq $script:LoaAvdEvidenceLabels[$state]) { return $state } }
+    return 'Unknown'
+}
+
+function Get-LoaAvdMoveCardTags {
+    # The tags of the table above, for the right-sizing view. A booked card of this list may never have been asked (a move that keeps the
+    # rights, or off a license without them), so the view also looks for the clause below.
+    return [string[]]@($script:LoaAvdMoveCardTargets.Keys | Sort-Object)
+}
+
+function Get-LoaAvdKeptClause {
+    # What a booked card says about the license that keeps the rights once $Sku goes. The right-sizing view looks for it in the row's
+    # assessment text: found for the current base, a license that stays was verified to keep the rights of that base.
+    param([Parameter(Mandatory)][string]$Sku)
+    return "it carries the Azure Virtual Desktop access rights that would leave with $(Resolve-SkuFriendlyName $Sku)."
+}
+
+function Test-LoaSkuCarriesAvdRight {
+    <#
+    .SYNOPSIS
+        Does this license give a person access rights to Windows 10/11 Enterprise on Azure Virtual Desktop?
+    .DESCRIPTION
+        The list Get-LoaAvdSurvivor reads (learn.microsoft.com/azure/virtual-desktop/licensing, read again 2026-12-20: Microsoft 365 E3, E5,
+        F3, A3, A5, Business Premium and Student Use Benefit; Windows Enterprise E3 and E5; Windows Education A3 and A5; Windows VDA per user),
+        asked of ONE part number: the Windows Education list, else the Windows leg of Get-CpcPrereqSurvivors. An unattended license, a Teams
+        Rooms license and the two E5 spellings without a Windows plan answer no, and so does every other part number the catalogue does not place.
+        It reads no switched-off plan: asked of the license a card takes away, a plan switched off today does not show the right is not needed.
+    .OUTPUTS
+        System.Boolean
+    #>
+    param([AllowEmptyString()] [AllowNull()] [string]$Sku, $SkuData)
+    if ([string]::IsNullOrWhiteSpace($Sku)) { return $false }
+    if ($Sku -match '_RPA|unattended' -or $script:LoaAvdNoWindowsSkus -contains $Sku) { return $false }
+    if ($script:LoaAvdEducationSkus -contains $Sku) { return $true }
+    return [bool](Get-CpcPrereqSurvivors -SkuList @($Sku) -RemovedSku '' -SkuData $SkuData).Windows
+}
+
+function Set-LoaAvdRightsHold {
+    <#
+    .SYNOPSIS
+        A booked card that replaces a suite carrying Azure Virtual Desktop access rights with a plan that has none: held unless another
+        license is verified to keep them (audit finding 17, the routes beside card 265).
+    .DESCRIPTION
+        Called by Invoke-Scenarios for every card, after the telephone, Exchange DLP and Copilot holds and before the one for unread admin
+        roles. When all cards are in, every booked card that named a license to keep is asked once more (-Recheck), because a later card
+        can take that license; where another one still keeps the rights, the card names that one instead. The card's own source (the license it names in
+        FlaggedSkus; for 260 the held Business Premium) and target (Metadata.PlanTargetSku, else the table above) decide: no question where
+        the source has no such right or the target keeps it. Get-LoaAvdSurvivor names the license that keeps the rights; with one the card
+        keeps its amount and confidence and names it (Metadata.AvdKeeperSku). Without one: Tier 2, Review, EUR 0, no claim, not for
+        remediation, Metadata.AvdRightsBlockedSkus, and the amount as a comparison only. The held card keeps its own first sentence (what was
+        observed) and any question the Exchange DLP or telephone gate left open. A card another question already holds books nothing and is
+        not asked. The right-sizing view finds the held card by "The audit cannot see Azure Virtual Desktop use": change both together.
+    #>
+    param([Parameter(Mandatory)] $Rec, [Parameter(Mandatory)] $Ctx, [AllowNull()] $Tenant, [AllowNull()] $PriorResults, [switch]$Recheck)
+    $tag = "$($Rec.Tag)"
+    if ($Rec.Savings -le 0 -or $null -eq $Rec.Metadata) { return }
+    # Two more booked moves name their target in their own stamp and no license in FlaggedSkus: 050's move of an idle account's suite to a
+    # smaller one (the hatch and its target; the flat removal and a card without the stamp are not asked) and 130's replacement of every
+    # license by one Exchange plan. Neither tag is in the table: a booked 050 or 130 does not answer the question for the right-sizing view.
+    $idleMove = $tag -eq 'NO_ACTIVITY' -and $Rec.Metadata.ContainsKey('NoActRightsizeSave') -and -not [string]::IsNullOrWhiteSpace([string]$Rec.Metadata['RightSizeTargetSku'])
+    $stackMove = $tag -eq 'LEGACY_SERVICE' -and $Rec.Metadata.ContainsKey('WholeStackRemovedSkus')
+    if (-not ($idleMove -or $stackMove -or $script:LoaAvdMoveCardTargets.ContainsKey($tag))) { return }
+    $skuData = Get-LoaDlpValue -Source $Tenant -Name 'SkuData'
+    $candidates = if ($tag -eq 'BIZ_PREMIUM_WASTE') {
+        $premium = if ($skuData -is [System.Collections.IDictionary]) { @($skuData['BusinessPremiumSkus']) } else { @() }
+        @($Ctx.SkuList | Where-Object { $_ -in $premium } | Select-Object -First 1)
+    } elseif ($idleMove) {
+        # 050's own pick of the suite it replaces: the first held premium suite, Business Premium included.
+        $premiumSet = if ($skuData -is [System.Collections.IDictionary]) { Get-PremiumSuiteSet -SkuData $skuData -IncludeBusinessFamily } else { $null }
+        if ($premiumSet) { @($Ctx.SkuList | Where-Object { Test-IsPremiumSuite -Sku $_ -Set $premiumSet -SkuData $skuData } | Select-Object -First 1) } else { @() }
+    } elseif ($stackMove) { @($Rec.Metadata['WholeStackRemovedSkus']) }
+    else { @($Rec.Metadata['FlaggedSkus']) }
+    $source = @($candidates | Where-Object { Test-LoaSkuCarriesAvdRight -Sku $_ -SkuData $skuData } | Select-Object -First 1)
+    if ($source.Count -eq 0) { return }
+    $source = [string]$source[0]
+    $target = if ($idleMove) { "$($Rec.Metadata['RightSizeTargetSku'])" }
+        elseif ($stackMove) { "$(@($Rec.Metadata['ExchangeTargetSkus']) | Select-Object -First 1)" }
+        elseif ($Rec.Metadata.ContainsKey('PlanTargetSku')) { "$($Rec.Metadata['PlanTargetSku'])" } else { $script:LoaAvdMoveCardTargets[$tag] }
+    # 255 and 260 price the edition without Teams for a suite without Teams, so the card names that edition.
+    if ($script:LoaAvdNoTeamsTargets.ContainsKey($target) -and (Test-SkuIsNoTeams -Sku $source -SkuData $skuData)) { $target = $script:LoaAvdNoTeamsTargets[$target] }
+    if (Test-LoaSkuCarriesAvdRight -Sku $target -SkuData $skuData) { return }
+    $sourceName = Resolve-SkuFriendlyName $source
+    $targetName = if ($target) { Resolve-SkuFriendlyName $target } else { 'a standalone Exchange Online plan' }
+    # In front of the first callout or the closing money sentence: the dashboards lift the one and read the amount from the other.
+    $mark = [regex]::Match($Rec.Text, ' (IMPORTANT: |CAUTION: |NOTE: |Note: |Potential (annual )?savings: |Savings: )')
+    $avdTenant = Get-LoaAvdTenantState -Tenant $Tenant
+    if ($avdTenant.State -in 'NotSetUp', 'NoUse') {
+        # The tenant shows no Azure Virtual Desktop to lose: the card books as it stands. Asked once, not on -Recheck. Where the service is
+        # not set up the card's text stays as it is (owner, 2026-12-20: the export's column carries the reading); where the app exists the
+        # card says what the sign-in log showed, because that reading covers a limited number of days.
+        if ($Recheck -or $Rec.Metadata.ContainsKey('AvdTenantState')) { return }
+        $Rec.Metadata['AvdTenantState'] = [string]$avdTenant.State
+        if ($avdTenant.State -eq 'NotSetUp') { return }
+        $note = " NOTE: $targetName carries no access rights to Windows 10/11 Enterprise on Azure Virtual Desktop -- the sign-in log shows no successful sign-in to Azure Virtual Desktop in the last $($avdTenant.WindowDays) days by an account without a Cloud PC."
+        $Rec.Text = if ($mark.Success) { $Rec.Text.Insert($mark.Index, $note) } else { "$($Rec.Text.TrimEnd())$note" }
+        return
+    }
+    # 130 takes every license of the account away, so none is left to keep the rights.
+    $keeper = if ($stackMove) { $null } else { Get-LoaAvdSurvivor -Ctx $Ctx -Tenant $Tenant -PriorResults $PriorResults -RemovedSku $source }
+    if ($keeper) {
+        $before = [string]$Rec.Metadata['AvdKeeperSku']
+        if ($Recheck -and $keeper -eq $before) { return }
+        $Rec.Metadata['AvdKeeperSku'] = [string]$keeper
+        $note = " NOTE: keep $(Resolve-SkuFriendlyName $keeper) -- $(Get-LoaAvdKeptClause -Sku $source)"
+        if ($Recheck) {
+            # A later card takes the license named first: the card names the one that still keeps the rights.
+            $Rec.Text = $Rec.Text.Replace(" NOTE: keep $(Resolve-SkuFriendlyName $before) -- $(Get-LoaAvdKeptClause -Sku $source)", $note)
+            return
+        }
+        $Rec.Text = if ($mark.Success) { $Rec.Text.Insert($mark.Index, $note) } else { "$($Rec.Text.TrimEnd())$note" }
+        return
+    }
+    # The card's own first sentence says what was observed, with the qualifications only the scenario knows. 260 opens with what the suite
+    # includes, so its observation is the sentence after that.
+    $lead = if ($tag -eq 'BIZ_PREMIUM_WASTE') { 'No managed devices were found.' } else { [regex]::Match($Rec.Text, '^.+?\.(?=\s|$)', 'Singleline').Value }
+    $open = @([regex]::Matches($Rec.Text, $script:LoaOpenVerifyPattern) | ForEach-Object { " $($_.Value)" } | Select-Object -Unique) -join ''
+    $seen = if ($avdTenant.State -eq 'InUse') { "Sign-ins to Azure Virtual Desktop were recorded in this tenant in the last $($avdTenant.WindowDays) days. The audit cannot see Azure Virtual Desktop use per account" } else { 'The audit cannot see Azure Virtual Desktop use' }
+    $amount = ([decimal]$Rec.Savings).ToString('N2', [cultureinfo]::InvariantCulture)
+    $Rec.Text = "$lead $sourceName includes access rights to Windows 10/11 Enterprise on Azure Virtual Desktop; $targetName does not, and no other license on this account is shown to keep them. " +
+        "$seen, so confirm that the user does not use it or holds another eligible license before any change. " +
+        "The change to $targetName would otherwise save about $([char]0x20AC)$amount/yr -- shown for comparison only and not booked here while that question is open.$open"
+    $Rec.Text = $Rec.Text.TrimStart()
+    $Rec.Savings = [decimal]0
+    $Rec.Confidence = 'Review'
+    $Rec.Tier = 2
+    foreach ($key in 'FlaggedSkus', 'SwapTargetSku', 'PlanTargetSku', 'ExchangeTargetSkus', 'WholeStackRemovedSkus', 'RightSizeTargetSku', 'ArchiveCapacityBasis', 'RequiredArchiveSkus', 'ClaimsUnassessedCost', 'HoldBlocked', 'AvdKeeperSku') { [void]$Rec.Metadata.Remove($key) }
+    # 050's exact-figure stamp stays, at zero: its readers tell the move from the flat removal by the key.
+    if ($idleMove) { $Rec.Metadata['NoActRightsizeSave'] = [decimal]0 }
+    $Rec.Metadata['RemediationIneligible'] = $true
+    $Rec.Metadata['AvdRightsBlockedSkus'] = [string[]]@($source)
+    if ($tag -in 'FRONTLINE', 'FRONTLINE_RESCUE') { $Rec.Tag = 'FRONTLINE_BLOCKED' }
+}
+
 function Test-ComplianceTokenSurvives {
     <#
     .SYNOPSIS
@@ -10240,6 +11021,30 @@ function Get-ArchiveSizeReading {
         Unmeasured = (-not $measured)
         Absent     = $absent
         Malformed  = $malformed
+    }
+}
+
+function Get-LoaArchiveProvisioning {
+    <#
+    .SYNOPSIS
+        Whether an archive is provisioned for this account, and whether the run could tell:
+        @{ Provisioned; Unresolved; Reading }.
+    .DESCRIPTION
+        Audit finding 11. The one answer for 080 and 081, whose Frontline targets include no archive.
+          Provisioned -- any one source says so: the Graph archive flag, the Exchange archive status, a cross-premises
+                         or auto-expanding archive, or a measured size. A measured 0 MB is an archive that exists.
+          Unresolved  -- the size is malformed, or it is absent and the run stamped ArchiveSize as missing, so not
+                         every source agreed that there is no archive. It can be true beside Provisioned.
+          Both false  -- the run established that there is no archive.
+        Reading is Get-ArchiveSizeReading's. An absent size is never read as auto-expansion (owner, 2026-12-15).
+        This says nothing about archive rights: Get-RetainedArchiveEntitlement answers those.
+    #>
+    param([Parameter(Mandatory)] $Ctx)
+    $reading = Get-ArchiveSizeReading -Ctx $Ctx
+    return @{
+        Provisioned = [bool]((Test-LoaArchiveInUse -Ctx $Ctx) -or $reading.Measured)
+        Unresolved  = [bool]($reading.Malformed -or ($reading.Unmeasured -and @($Ctx.MissingDataSources) -contains 'ArchiveSize'))
+        Reading     = $reading
     }
 }
 
@@ -14635,6 +15440,7 @@ function Resolve-LoaRunCompanion {
 #endregion
 
 Export-ModuleMember -Function @(
+    'Get-LoaCaEvidenceView', 'Get-LoaRoleEvidenceToken', 'Get-LoaAdminRoleCertainty', 'Test-LoaAdminStatusUnresolved', 'Test-LoaCaScopeUnresolved', 'Get-LoaCaUncheckedSentence', 'Set-LoaAdminEvidenceHold',
     'Get-LoaRunStamp',
     'Resolve-LoaRunCompanion',
     'ConvertTo-CsvLine',
@@ -14648,6 +15454,11 @@ Export-ModuleMember -Function @(
     'Get-LoaGraphFailureInfo',
     'Get-LoaPimGroupReadState',
     'Read-GraphListComplete',
+    'Reset-LoaGroupMembershipState',
+    'Set-LoaGroupVisibility',
+    'Test-LoaMembershipUnavailable',
+    'Get-LoaMembershipWarning',
+    'Get-LoaGroupReadEvidence',
     'Test-EvidenceEnumerationComplete',
     'Get-Intensity',
     'ConvertTo-NumericField',
@@ -14671,7 +15482,7 @@ Export-ModuleMember -Function @(
     'Get-IntuneDependencyFinding',
     'Get-IntuneAppProtectionState',
     'Get-IntuneAppProtectionLeg',
-    'Get-IntuneAppProtectionSentence',
+    'Get-IntuneAppProtectionSentence', 'Test-LoaIntuneReachGap',
     'Get-EntraGovernanceState',
     'Get-EntraGovernanceText',
     'Get-MdoDependencyFinding',
@@ -14680,6 +15491,7 @@ Export-ModuleMember -Function @(
     'Test-SkuListHasTeamsBase',
     'Get-TeamsDependentAddonNote',
     'Get-TeamsContinuityForSwap',
+    'Get-LoaRetainedTeamsState',
     'Get-AppsForBusinessScaNote',
     'Test-HasHumanTeamsSignal',
     'Test-HasHumanPbiSignal',
@@ -14758,6 +15570,7 @@ Export-ModuleMember -Function @(
     'Get-MailboxReplacementPlan',
     'Get-MailboxSizeReading',
     'Get-ArchiveSizeReading',
+    'Get-LoaArchiveProvisioning',
     'Test-ActivityReportRowAbsent',
     'Get-LoaSharePointCountReading',
     'Get-LoaMailCountReading',
@@ -14786,6 +15599,8 @@ Export-ModuleMember -Function @(
     'Complete-LoaPbiPpuAccessReview',
     'Test-SkuEntitlesWindowsEnterprise',
     'Get-CpcPrereqSurvivors',
+    'Get-LoaAvdSurvivor',
+    'Test-LoaSkuCarriesAvdRight', 'Set-LoaAvdRightsHold', 'Get-LoaAvdMoveCardTags', 'Get-LoaAvdKeptClause', 'Get-LoaAvdTenantState', 'Get-LoaCloudPcHolderUpns', 'Get-LoaAvdEvidenceLabel', 'ConvertFrom-LoaAvdEvidenceLabel',
     'Test-ComplianceTokenSurvives',
     'Get-SkuTokenSupply',
     'Test-SkuCarriesArchiveAddOnBase',

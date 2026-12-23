@@ -1162,7 +1162,7 @@ Describe 'EntraCollection.psm1 admin-role member parse catch is traceable (L4, s
         # at task-start) which already logs an ERROR for the whole role's retrieval.
         $memberLoopIdx = $script:entraCollectionSource.IndexOf('foreach ($member in $members)')
         $memberLoopIdx | Should -BeGreaterThan -1
-        $window = $script:entraCollectionSource.Substring($memberLoopIdx, [Math]::Min(1800, $script:entraCollectionSource.Length - $memberLoopIdx))
+        $window = $script:entraCollectionSource.Substring($memberLoopIdx, [Math]::Min(3600, $script:entraCollectionSource.Length - $memberLoopIdx))
         $window | Should -Match 'catch\s*\{\s*(?:#[^\n]*\n\s*)*Write-Log\s+"[^"]*"\s+-Level\s+WARN\s+-ErrorRecord\s+\$_'
     }
 
@@ -3469,5 +3469,17 @@ Describe 'The completion banner states analysis gaps (SF-2, orchestrator wiring,
         # A line that is a statement of no if answers $null: the green complete line is a bare statement of the try body.
         $script:agComplete.Count | Should -Be 1
         ($null -eq (Get-AgGuard $script:agComplete[0])) | Should -BeTrue
+    }
+}
+
+Describe 'Live Conditional Access mapping contract' {
+    It 'requires the typed stamp, checks the universe once and rethrows stamp failures' {
+        $orchestratorSource | Should -Match '(?s)\$_requiredCtxProps = @\(\s*''CaScopeEvidence'''
+        @($orchestratorAst.FindAll({param($n)
+            $n -is [Management.Automation.Language.CommandAst] -and $n.GetCommandName() -eq 'Get-LoaCaScopeEvidence'
+        },$true)).Count | Should -Be 1
+        $orchestratorSource | Should -Match '(?s)foreach \(\$account in \$allUPNs\).*?\$caMap.Evidence\[\$account\].Source -ne ''Mapped''.*?throw.*?Build-UserContext -UPN'
+        $orchestratorSource | Should -Match '(?s)\$stampingCa = \$true.*?\$ctx.CaScopeEvidence = \$caMap.Evidence\[\$upn\].*?Get-LoaCaEvidenceView \$ctx.*?\$caView.Source -ne ''Mapped''.*?throw.*?\$stampingCa = \$false.*?Invoke-Scenarios'
+        $orchestratorSource | Should -Match 'catch \{\s*if \(\$stampingCa\) \{ throw \}'
     }
 }

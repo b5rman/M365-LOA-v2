@@ -243,10 +243,17 @@ function Select-GridItems {
     return , @($All | Where-Object { $_ -in $Wanted })
 }
 $families = Select-GridItems -What 'Families' -All @($grid.Families) -Wanted $filterFamilies
-$shapeNames = @($grid.Shapes.Keys)
+$scopeCases = Get-SweepScopeMatrix $grid $filterShapes $filterStacks $filterFamilies $filterPstn
+$shapeNames = @($grid.Shapes.Keys) + @($scopeCases.Keys)
+foreach ($key in $scopeCases.Keys) { $grid.Shapes.Add($key,$scopeCases[$key].Traits) }
 [array]::Sort($shapeNames, [StringComparer]::Ordinal)
 $shapes = Select-GridItems -What 'Shapes' -All $shapeNames -Wanted $filterShapes
+$coreShapes = @($shapes | Where-Object { -not $scopeCases.ContainsKey($_) })
+$scopeShapes = @($shapes | Where-Object { $scopeCases.ContainsKey($_) })
 $stackKeys = @($grid.Stacks | ForEach-Object { @($_) -join '+' })
+if ($scopeCases.Count -and $filterStacks.Count) {
+    $stackKeys += @($scopeCases.Values | ForEach-Object { $_.Stack })
+}
 $stackWanted = Select-GridItems -What 'Stacks' -All $stackKeys -Wanted $filterStacks
 $stacks = @($grid.Stacks | Where-Object { (@($_) -join '+') -in $stackWanted })
 $pstnStates = @($grid.PstnData | ForEach-Object { [bool]$_ })
@@ -624,6 +631,39 @@ if ($null -ne (Get-Command -Name 'Get-LoaUnknownSkus' -CommandType Function -Err
 # orchestrator and the markdown name it). A misspelled key cannot hide behind this on the
 # candidate side: tests/SeatSweep.Tests.ps1 pins every trait key against the current class.
 $unsupportedTraitKeys = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+# The grid describes the post-mapping boundary. Do not infer or change the
+# pricing fields here. The direct parity harness exercises the real mapper.
+function Initialize-SweepScopeEvidence {
+    param($Context, [hashtable]$Overlay)
+    $view = @{ Source='Mapped'; Markers=@($Context.MissingDataSources -match '^EntraCA(Scoped)?(General|Risk)$') }
+    foreach ($dim in 'General','ScopedGeneral','Risk','ScopedRisk') {
+        $causes = if ($Overlay.ContainsKey($dim)) { $Overlay[$dim] }
+        $labels = if ($dim -like '*Risk') { $Context.RiskPolicies } else { $Context.CaPolicies }
+        if ($causes -or ($dim -eq 'ScopedGeneral' -and -not $Context.MatchedScopedCaPolicy) -or
+            ($dim -eq 'ScopedRisk' -and -not $Context.MatchedScopedRiskPolicy)) { $labels = '' }
+        # This adapter only models one policy per dimension. Use the mapper
+        # comparison for multiple policies, including identical display names.
+        if ($labels -like '*;*') { throw 'Scope control needs a single policy per dimension' }
+        $entry = @{ Labels=[string]$labels; Count=[int][bool]$labels; Causes=@(); State='NotCovered' }
+        if ($labels) { $entry.State = 'Covered' }
+        if ($causes) {
+            $entry.State = 'Unknown'
+            $entry.Causes = @($causes)
+            $subject = if ($dim -like '*Risk') { 'risk-based Conditional Access' } else { 'Conditional Access' }
+            $entry.Note = switch ($entry.Causes[0]) {
+                DirectInclusion { "The audit could not confirm whether a group includes this account in $subject." }
+                DirectExclusion { "The audit could not confirm whether a group excludes this account from $subject." }
+                RoleInclusion { 'The audit could not confirm whether a role brings this account into Conditional Access scope.' }
+                RoleExclusion { 'The audit could not confirm whether this account is excluded through its role.' }
+                PolicyList { 'The audit could not read the Conditional Access policy list.' }
+                default { throw 'Unexpected scope cause' }
+            }
+        }
+        $view[$dim] = $entry
+    }
+    $Context.CaScopeEvidence = $view
+}
+
 function New-SweepContext {
     param([string[]]$Skus, [string]$Shape)
     $ctx = [UserContext]::new()
@@ -643,6 +683,8 @@ function New-SweepContext {
     $pstnCalls = $null
     # The shape's licence-state table (_LicenseStates): part number -> spec, merged across its traits, a later trait's value for the
     # same key winning. '*' stands for every held part number the table does not name. Case-insensitive like the maps it feeds.
+    $scopeMarkers = [Collections.Generic.List[string]]::new()
+    $scopeOverlay = $null
     $licenseStates = @{}
     foreach ($traitName in @($grid.Shapes[$Shape])) {
         $bag = $grid.Traits[$traitName]
@@ -711,9 +753,20 @@ function New-SweepContext {
                     $licenseStates[[string]$statePart] = $stateSpec
                 }
             }
+            elseif ($k -eq '_ScopeMarkers') { foreach ($marker in $bag[$k]) { $scopeMarkers.Add($marker) } }
+            elseif ($k -eq '_Scope') { $scopeOverlay = $bag[$k] }
             elseif ($k.StartsWith('_')) { throw "Unknown worker op '$k' in trait '$traitName'" }
             elseif ($null -eq $ctx.PSObject.Properties[$k]) { [void]$unsupportedTraitKeys.Add("$traitName.$k") }
             else { $ctx.$k = $bag[$k] }
+        }
+    }
+    if ($null -ne $scopeOverlay) {
+        $ctx.MissingDataSources = @($ctx.MissingDataSources) + $scopeMarkers.ToArray()
+        $ctx.MissingDataSourcesStr = $ctx.MissingDataSources -join '; '
+        if ($null -eq $ctx.PSObject.Properties['CaScopeEvidence']) {
+            [void]$unsupportedTraitKeys.Add('scope.CaScopeEvidence')
+        } else {
+            Initialize-SweepScopeEvidence $ctx $scopeOverlay
         }
     }
     $ctx.SkuList = $Skus
@@ -832,6 +885,17 @@ function New-SweepContext {
               EntraGovernance = $entraGovernance; EntraGovernanceTrait = $entraGovernanceTrait; PstnCalls = $pstnCalls }
 }
 
+# A recommendation may carry a plan, an Exchange purchase list and a swap
+# simultaneously. Preserve the producer's keys and types, including empty values.
+function Get-SweepScopeTargetRecord {
+    param([hashtable]$Metadata)
+    $targets = [ordered]@{}
+    foreach ($key in 'RightSizeTargetSku','PlanTargetSku','ExchangeTargetSkus','SwapTargetSku') {
+        if ($Metadata -and $Metadata.ContainsKey($key)) { $targets[$key] = $Metadata[$key] }
+    }
+    return $targets
+}
+
 # The Dynamics 365 cost a Tier-1 sign-in route CLAIMED into the seat's figure (Metadata.ClaimsUnassessedCost, written by Helpers'
 # Add-UnassessedLicenceClaim), read the way OutputWriter's Build-UserRow reads it, because the comparator's ceiling for a row is the row
 # builder's: the MAX marker over the Tier-1 recs, and 0 when the seat's figure is the right-size hatch's (a claim is not in that figure).
@@ -870,20 +934,24 @@ function Get-SweepTextHash {
 }
 
 # -- the sweep --
-$seatCount = $families.Count * $pstnStates.Count * $shapes.Count * $stacks.Count
+$seatCount = $families.Count * $pstnStates.Count * $coreShapes.Count * $stacks.Count + $scopeShapes.Count
 # The seats at positions sliceIndex, sliceIndex + sliceCount, ... below seatCount (all of them for a whole-grid run).
 $sliceSeats = 0
 if ($seatCount -gt $sliceIndex) { $sliceSeats = [int][math]::Floor(($seatCount - 1 - $sliceIndex) / $sliceCount) + 1 }
 $sliceNote = ''
 if ($sliceCount -gt 1) { $sliceNote = ", slice $($sliceIndex + 1) of $sliceCount ($sliceSeats seats)" }
-Write-Host "[$Label] $Root : $($families.Count) families x $($pstnStates.Count) pstn x $($shapes.Count) shapes x $($stacks.Count) stacks = $seatCount seats, $($allScenarios.Count) scenarios$sliceNote"
+Write-Host "[$Label] $Root : $($families.Count) families x $($pstnStates.Count) pstn x $($coreShapes.Count) shapes x $($stacks.Count) stacks + $($scopeShapes.Count) policy controls = $seatCount seats, $($allScenarios.Count) scenarios$sliceNote"
 $seats = [System.Collections.Generic.List[object]]::new()
 $done = 0
 $position = 0
 foreach ($family in $families) {
     foreach ($withPstn in $pstnStates) {
-        foreach ($shape in $shapes) {
-            foreach ($stack in $stacks) {
+        $selected = $coreShapes
+        if ($withPstn) { $selected += @($scopeShapes | Where-Object { $scopeCases[$_].Family -eq $family }) }
+        foreach ($shape in $selected) {
+            $shapeStacks = $stacks
+            if ($scopeCases.ContainsKey($shape)) { $shapeStacks = ,($scopeCases[$shape].Stack.Split('+')) }
+            foreach ($stack in $shapeStacks) {
                 # Before any work on the seat: a seat of another slice costs nothing here, and no per-seat counter below moves for it.
                 $thisPosition = $position; $position++
                 if (($thisPosition % $sliceCount) -ne $sliceIndex) { continue }
@@ -976,7 +1044,7 @@ foreach ($family in $families) {
                     $price = [math]::Round([decimal](Get-SkuMonthlyPrice $s) * 12, 2)
                     if ($skuAnnual.Contains($s)) { $skuAnnual[$s] = [decimal]$skuAnnual[$s] + $price } else { $skuAnnual[$s] = $price }
                 }
-                $seats.Add([ordered]@{
+                $seatRecord = [ordered]@{
                     seat = "$family/pstn=$withPstn/$shape/$($skus -join '+')"
                     family = $family; pstn = $withPstn; shape = $shape; stack = ($skus -join '+')
                     disabledPlans = $seatDisabled
@@ -990,7 +1058,26 @@ foreach ($family in $families) {
                     primary = [string]$primary
                     tier = [string]$row.'Assessment Tier'
                     recs = $recList.ToArray()
-                })
+                }
+                if ($scopeCases.ContainsKey($shape)) {
+                    $view = $ctx.PSObject.Properties['CaScopeEvidence']
+                    # Keep these sparse. The core comparison format and signature
+                    # do not change. Keep the primary target for existing readers.
+                    $targets = @(foreach ($r in $recs) {
+                        if ($r.Metadata['RightSizeTargetSku']) { [string]$r.Metadata['RightSizeTargetSku'] }
+                        else { [string]$r.Metadata['PlanTargetSku'] }
+                    })
+                    $seatRecord.scope = [ordered]@{
+                        targets = $targets
+                        targetMetadata = @(foreach ($r in $recs) { Get-SweepScopeTargetRecord $r.Metadata })
+                        shared = @($ctx.CaPolicies,$ctx.RiskPolicies,$ctx.MatchedScopedCaPolicy,$ctx.MatchedScopedRiskPolicy,
+                            $tenant.CaDataLoaded,$tenant.PimDataLoaded,($ctx.MissingDataSources -join ';'))
+                        states = @(if ($view -and $view.Value) {
+                            foreach ($dim in 'General','ScopedGeneral','Risk','ScopedRisk') { $view.Value[$dim].State }
+                        })
+                    }
+                }
+                $seats.Add($seatRecord)
                 $done++
                 if (($done % 500) -eq 0) { Write-Host "[$Label] $done / $sliceSeats seats ($([int]$stopwatch.Elapsed.TotalSeconds) s)" }
             }
@@ -1006,7 +1093,7 @@ $run = [ordered]@{
     elapsedSeconds = [math]::Round($stopwatch.Elapsed.TotalSeconds, 2)
     scenarioErrors = [int](Get-ScenarioErrorTotal)
     grid = [ordered]@{
-        path = $GridPath; families = $families; pstn = $pstnStates; shapes = $shapes.Count; stacks = $stacks.Count; seats = $seats.Count
+        path = $GridPath; families = $families; pstn = $pstnStates; shapes = $coreShapes.Count; scopeSeats = $scopeShapes.Count; stacks = $stacks.Count; seats = $seats.Count
         filtered = (($filterFamilies.Count + $filterPstn.Count + $filterShapes.Count + $filterStacks.Count) -gt 0)
         unsupportedTraitKeys = @(@($unsupportedTraitKeys) | Sort-Object)
         disabledPlanResolver = $disabledPlanResolver

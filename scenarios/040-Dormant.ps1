@@ -30,7 +30,7 @@
         # MDO P1 required)" suffix for capabilities the user does NOT already have via
         # their current license stack; otherwise the note misleadingly implies missing
         # entitlement (e.g., F3 + F5 Security Add-on already includes Entra P2 + MDO P2).
-        $caCount = if ($ctx.CaPolicies) { @($ctx.CaPolicies -split ';' | Where-Object { $_.Trim() }).Count } else { 0 }
+        $caCount = (Get-LoaCaEvidenceView $ctx).General.Count
         $mdoCount = if ($ctx.MdoCoverageNonBuiltIn -and $ctx.MdoPolicyCoverage) {
             @($ctx.MdoPolicyCoverage -split ';\s*' | Where-Object { $_.Trim() -and $_.Trim() -ne 'BuiltInProtection' }).Count
         } else { 0 }
@@ -55,6 +55,11 @@
             "verify that Conditional Access covers non-interactive flows (CA policy data was not collected this run)"
         } elseif ($caCount -gt 0) {
             "verify that the $caCount Conditional Access $(if ($caCount -eq 1) { 'policy' } else { 'policies' }) in scope $(if ($caCount -eq 1) { 'covers' } else { 'cover' }) non-interactive flows"
+        } elseif (Test-LoaCaScopeUnresolved -Ctx $ctx) {
+            # Audit finding 07: a policy names a role whose holders are not all known, so no policy found is not a measured zero.
+            "verify that Conditional Access covers non-interactive flows (a policy is scoped to an admin role whose membership was not read completely, so the policy scope of this account is unknown)"
+        } elseif ((Get-LoaCaEvidenceView $ctx).General.Note) {
+            'consider whether Conditional Access also covers non-interactive flows'
         } else {
             "note that no Conditional Access policy currently targets this account"
         }
@@ -151,9 +156,6 @@
         # They name the counts and ask for the delegates to be confirmed first. $calLead040 splices before a sentence: it ends in a space.
         $calAdvice040 = Get-LoaCalendarConversionAdvice -Reading $calendar040
         $calLead040 = if ($calAdvice040) { "$calAdvice040 " } else { '' }
-        # Beside the calendar sentence the Defender-scoped card opens its two paths with a colon, so the opener and Path A are one bullet
-        # and the card stays within seven. Without calendar use the text is what it was.
-        $pathsLead040 = if ($calAdvice040) { 'Two paths worth considering: Path A: ' } else { 'Two paths worth considering. Path A: ' }
         # Initialize $baseRec so the post-sub-tag fallback at the end of this scenario
         # has a defined variable in either branch (STALE_SIGNIN never assigns it).
         $baseRec = $null
@@ -1047,9 +1049,11 @@
                 } else {
                     "current pricing data does not show an annual cost to quote"
                 }
+                # The opener and both paths are ONE sentence (a colon, then a semicolon between the paths), so the dashboard shows them as one
+                # bullet and the card stays within seven (owner, 2026-12-19).
                 # The Dynamics 365 sentence follows Path B: the two paths are ONE unit with two inline figures and no labelled
                 # money sentence, so the clause qualifies both and comes before the OneDrive callout. KEEP BYTE-TWINNED with 030.
-                $rec2.Text = "Distribution-shape mailbox -- 0 sent / $([int]$ctx.EmailReceive) received in ${rpDays}d, $mbDisplay retained, no sign-in for ${daysSinceSignIn}d -- currently in MDO policy scope. ${mailFlowRecency040}${calLead040}${pathsLead040}converting to a shared mailbox while keeping a standalone Defender for O365 P1 add-on ($([char]0x20AC)$($mdoP1Annual.ToString('N2', [cultureinfo]::InvariantCulture))/yr) so the MDO policy remains enforceable -- $pathANet. Path B: excluding this mailbox from MDO policy scope and removing the license -- $pathBNet.$unassessedClause040$odConversionNote"
+                $rec2.Text = "Distribution-shape mailbox -- 0 sent / $([int]$ctx.EmailReceive) received in ${rpDays}d, $mbDisplay retained, no sign-in for ${daysSinceSignIn}d -- currently in MDO policy scope. ${mailFlowRecency040}${calLead040}Two paths worth considering: Path A: converting to a shared mailbox while keeping a standalone Defender for O365 P1 add-on ($([char]0x20AC)$($mdoP1Annual.ToString('N2', [cultureinfo]::InvariantCulture))/yr) so the MDO policy remains enforceable -- $pathANet; Path B: excluding this mailbox from MDO policy scope and removing the license -- $pathBNet.$unassessedClause040$odConversionNote"
                 $rec2.Savings    = $netSavings
                 if ($tenant -and $tenant['IncludeAssessmentText']) { $rec2.Metadata.Presentation = @{ Alternative=$ctx.AnnualCost } }
                 $rec2.Confidence = 'High'

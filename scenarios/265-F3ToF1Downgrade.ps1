@@ -261,8 +261,23 @@
             $rec.Savings = 0
             $rec.Confidence = 'Review'
             $rec.Tier = 2
+            $rec.Metadata['RemediationIneligible'] = $true
             return $rec
         }
+
+        # Audit finding 17: Microsoft 365 F3 gives a person access rights to Windows 10/11 Enterprise on Azure Virtual Desktop; F1 and Office 365
+        # F3 do not (Microsoft Learn, "Licensing Azure Virtual Desktop", read 2026-12-19). The audit has no record of that use, so without another
+        # license verified to keep the rights the card books nothing and goes to review. It is asked after the mailbox and the Cloud PC, and the card
+        # keeps its hold, audit-log and SharePoint sentences. Not the Cloud PC question above: an account without a Cloud PC is asked too.
+        $avdKeeper265 = if ($f3IsSpeF1Family) { Get-LoaAvdSurvivor -Ctx $ctx -Tenant $tenant -PriorResults $priorResults -RemovedSku $userF3 }
+        $avdOpen265 = $f3IsSpeF1Family -and -not $avdKeeper265
+        $avdNote265 = if ($avdOpen265) {
+            # TargetLicense finds this card by "The audit cannot see Azure Virtual Desktop use": change both together.
+            " $f3Name includes access rights to Windows 10/11 Enterprise on Azure Virtual Desktop; $f1Name does not, and no other license on this account is shown to keep them. The audit cannot see Azure Virtual Desktop use, so confirm that the user does not use it or holds another eligible license before any change."
+        } elseif ($avdKeeper265) {
+            # A callout, so the license to keep is set apart and adds no bullet.
+            " NOTE: keep $(Resolve-SkuFriendlyName $avdKeeper265) -- it carries the Azure Virtual Desktop access rights that would leave with $f3Name."
+        } else { '' }
 
         # Activity contrast: show what the user does use (if anything). SPTotal is
         # deliberately NOT listed here -- when >0 it is the BLOCKING evidence for the hedged
@@ -373,13 +388,13 @@
         # the source's Copilot Studio for Teams plan is live, and agent or Copilot CHAT never does (owner decision 2026-10-23).
         if ($auditHumanUse265 -and $f3ActivityParts.Count -eq 0) { $f3ActivityNote = '' }
         # A positive reading demotes to Review whatever the risk notes say: the card books nothing and asks for a decision. So does a confirmed agent authoring event that blocks F1 (D1).
-        $confidence = if ($hasCollabActivity -or $f1RiskDemote -or $ppPositive265 -or $authoringBlocks265) { 'Review' } else { 'Medium' }
+        $confidence = if ($hasCollabActivity -or $f1RiskDemote -or $avdOpen265 -or $ppPositive265 -or $authoringBlocks265) { 'Review' } else { 'Medium' }
         # $hasCollabActivity zeroes (RC1 ord 87, contradicting evidence) and so does the
         # confirmed hold (ruling 3); the archive note on a relied card demotes and discloses
         # at the SAME booked figure, it never zeroes. A CONFIRMED Power Apps launch or flow
         # authoring event zeroes too (audit-log PR 2): the target lacks what that use needs. So does a confirmed agent authoring event while the source's Copilot Studio for Teams plan is
-        # live (PR 3, D1, above): F1 lacks that plan.
-        $bookedSavings = if ($hasCollabActivity -or $holdBlocks265 -or $ppPositive265 -or $authoringBlocks265) { [decimal]0 } else { $annualSave }
+        # live (PR 3, D1, above): F1 lacks that plan. So do Azure Virtual Desktop rights that no other license is shown to keep.
+        $bookedSavings = if ($hasCollabActivity -or $holdBlocks265 -or $avdOpen265 -or $ppPositive265 -or $authoringBlocks265) { [decimal]0 } else { $annualSave }
 
         # The note's Power Platform caution is THREE-state (spec 6.3), read from the Power Platform clause asked above ($ppUse265), which decides the savings together with the authoring block:
         #   Unread        the log cannot speak (no loaded collection, a family not confirmed or never observed, an unreadable count): TODAY'S note,
@@ -438,6 +453,9 @@
         } elseif ($ppPositive265) {
             $ppMoney265 = "The audit log shows $($ppUse265.Use), and F1 includes no Power Apps or Power Automate for Microsoft 365. The downgrade would otherwise save about $([char]0x20AC)$($annualSave.ToString('N2', [cultureinfo]::InvariantCulture))/yr -- shown for comparison only and not booked here while the account's Power Platform activity stands."
             if ($hasCollabActivity) { "$spEvidence265 $ppMoney265" } else { $ppMoney265 }
+        } elseif ($avdOpen265) {
+            $avdMoney265 = "The downgrade would otherwise save about $([char]0x20AC)$($annualSave.ToString('N2', [cultureinfo]::InvariantCulture))/yr -- shown for comparison only and not booked here while the Azure Virtual Desktop question is open."
+            if ($hasCollabActivity) { "$spEvidence265 $avdMoney265" } else { $avdMoney265 }
         } elseif ($hasCollabActivity) {
             "$spEvidence265 A confirmed downgrade would reduce spend by $([char]0x20AC)$($annualSave.ToString('N2', [cultureinfo]::InvariantCulture))/yr."
         } else {
@@ -448,7 +466,8 @@
 
         $rec = [Recommendation]::new()
         if ($relied265.Count -gt 0) { $rec.Metadata['ReliedUponSkus'] = [string[]]$relied265 }
-        $rec.Text = "Holds $f3Name ($([char]0x20AC)$($f3Price.ToString('N2', [cultureinfo]::InvariantCulture))/mo) which includes Exchange Kiosk (2 GB email) and OneDrive Kiosk (2 GB), but $activity265$f3ActivityNote $f1Name provides calendar-only Exchange access without email (OneDrive stays at the same 2 GB Kiosk allowance as F3) at a lower cost -- a downgrade may be worth considering$emailClause265.$downgradeImpactNote$f1RiskNote$keepNote265$manualNote265 $closingSentence"
+        if ($avdOpen265) { $rec.Metadata['RemediationIneligible'] = $true }
+        $rec.Text = "Holds $f3Name ($([char]0x20AC)$($f3Price.ToString('N2', [cultureinfo]::InvariantCulture))/mo) which includes Exchange Kiosk (2 GB email) and OneDrive Kiosk (2 GB), but $activity265$f3ActivityNote $f1Name provides calendar-only Exchange access without email (OneDrive stays at the same 2 GB Kiosk allowance as F3) at a lower cost -- a downgrade may be worth considering$emailClause265.$downgradeImpactNote$f1RiskNote$keepNote265$avdNote265$manualNote265 $closingSentence"
         $rec.Savings = $bookedSavings; $rec.Confidence = $confidence; $rec.Tier = 2
         return $rec
     }

@@ -19,6 +19,9 @@
         if (-not $ctx.IsAccountEnabled) { return $null }
         if ($ctx.IsSharedMailbox -or $ctx.IsRoomOrEquipment -or $ctx.IsPhoneResource) { return $null }
         if ($ctx.IsAdmin -and -not $ctx.IsLowPrivAdmin) { return $null }
+        # Audit finding 07: a high-privilege role whose holders are not all known could apply to this account (a low-privilege admin included), so
+        # nothing shows the account may take this change. An unread low-privilege role alone does not stop it.
+        if (Test-LoaAdminStatusUnresolved -Ctx $ctx -HighPrivilegeOnly) { return $null }
         # -- run-review item A (2026-07-24): a mobile-only frontline worker's INTERACTIVE
         #    sign-in naturally goes stale (their phone rides token refreshes), which is exactly
         #    the persona F3 targets -- a blanket IsDormant return excluded 5 of the reference
@@ -92,13 +95,33 @@
         # ArchiveStatus from EXO -- independent sources, so either alone can be the only one
         # populated, and the EXO-unverified hedge further down cannot catch the miss (it fires
         # only when ArchiveStatus was never collected in the first place).
-        if ($ctx.HasArchiveMailbox -or $ctx.ArchiveStatus -eq 'Active' -or $ctx.IsLitigationHold) {
+        # Audit finding 11: a measured size (0 MB included), a cross-premises archive and an auto-expanding archive are
+        # evidence of the same kind, read through the predicate 080 uses. The card keeps the current plan at EUR 0 and
+        # names no target: no Frontline plan this file prices includes an archive. Where only that evidence shows the
+        # archive, the card waits for the storage gate and the price guard below, which stay silent as they did: a seat
+        # over the 2 GB ceiling, or one where the move saves nothing, would not "otherwise suit" a Frontline plan. An archive the flag or the status shows keeps its earlier card there.
+        $archive081 = Get-LoaArchiveProvisioning -Ctx $ctx
+        # Without the Microsoft 365 Apps usage report desktop use is not measured, so the lead does not claim it.
+        $appsRead081 = $tenant -and $tenant.ContainsKey('AvailableData') -and (@($tenant.AvailableData) -contains 'M365AppUsageData')
+        $lead081 = if ($appsRead081) { 'uses web/mobile apps only, which would otherwise suit a Frontline (F3/F1) plan' } else { 'shows web/mobile use, which may suit a Frontline (F3/F1) plan (desktop app use was not measured this run)' }
+        $archiveCard081 = {
+            param([string]$What)
+            $card = [Recommendation]::new()
+            $card.Text = "Holds $sourceName ($([char]0x20AC)$($sourcePrice.ToString('N2', [cultureinfo]::InvariantCulture))/mo) and $lead081 -- but this account has $What, and Frontline plans provide only a 2 GB kiosk mailbox with no archive or hold rights. A Frontline downgrade is not a safe target here; review whether the hold or archive is still required before considering any change."
+            $card.Savings = [decimal]0; $card.Confidence = 'Review'; $card.Tier = 2
+            # No package may move this seat to a Frontline plan.
+            $card.Metadata = @{ FlaggedSkus = [string[]]@($sourceSku); RemediationIneligible = $true; ArchiveBlockedSkus = [string[]]@($sourceSku) }
+            return $card
+        }
+        $archiveFlagged081 = $ctx.HasArchiveMailbox -or $ctx.ArchiveStatus -eq 'Active'
+        if ($archiveFlagged081 -and -not $ctx.IsLitigationHold) { return (& $archiveCard081 'an active archive mailbox') }
+        if ($ctx.IsLitigationHold) {
             $hold081 = Get-LoaHoldWording -Ctx $ctx
-            $blocker = if ($hold081) { $hold081.AHold } else { 'an active archive mailbox' }
+            $blocker = $hold081.AHold
             # The marker wording is longer, so it takes sentences of its own (each stays within a rendered bullet),
-            # and it asks about an archive only where one is provisioned.
-            $block081 = if ($hold081 -and -not $hold081.Confirmed) {
-                $archiveAsk081 = if ($ctx.HasArchiveMailbox -or $ctx.ArchiveStatus -eq 'Active') { ', and whether the archive is still required,' } else { '' }
+            # and it asks about an archive only where the Graph flag or the archive status shows one.
+            $block081 = if (-not $hold081.Confirmed) {
+                $archiveAsk081 = if ($archiveFlagged081) { ', and whether the archive is still required,' } else { '' }
                 ". This account has $blocker. Frontline plans provide only a 2 GB kiosk mailbox with no archive or hold rights. A Frontline downgrade is not a safe target here; confirm which holds apply$archiveAsk081 before considering any change."
             } else {
                 " -- but this account has $blocker, and Frontline plans provide only a 2 GB kiosk mailbox with no archive or hold rights. A Frontline downgrade is not a safe target here; review whether the hold or archive is still required before considering any change."
@@ -109,6 +132,15 @@
             $rec.Metadata = @{ FlaggedSkus = [string[]]@($sourceSku) }
             return $rec
         }
+
+        # Audit finding 11: where Exchange Online data for this account was read but not every source agreed that there is
+        # no archive, the move is not booked. Every card below that quotes an amount says so and no package may act on it. An account with no
+        # Exchange Online mailbox has no open archive state unless its size is malformed (a cloud archive is provisioned, and the card below the price guard answers it), and an account Exchange
+        # Online returned no data for has the hold-and-archive wording further down.
+        $holdAnswered081 = Test-HoldQuestionAnswered -Ctx $ctx
+        $archiveOpen081 = $archive081.Unresolved -and ($holdAnswered081 -or (Test-ExoDataVerified -Tenant $tenant -Ctx $ctx)) -and
+                          ($archive081.Reading.Malformed -or -not $holdAnswered081)
+        $archiveNote081 = if ($archiveOpen081) { ' Archive status could not be verified this run -- confirm no active archive applies before considering a downgrade.' } else { '' }
 
         # -- Storage gate: F3/F1 cap BOTH mailbox and OneDrive at the 2 GB kiosk ceiling. A user over
         #    either ceiling is not a kiosk candidate. SILENT since the 2026-07-27 deliverable review
@@ -205,16 +237,27 @@
             return $null
         }
 
+        # Audit finding 11: the archive only a measured size, a cross-premises archive or an auto-expanding archive shows.
+        if ($archive081.Provisioned) {
+            $archiveWhat081 = if ($archive081.Reading.Measured) {
+                $archiveMb081 = [decimal]$archive081.Reading.Mb
+                $archiveSize081 = if ($archiveMb081 -gt 0 -and $archiveMb081 -lt 0.01d) { 'less than 0.01' } else { $archiveMb081.ToString('0.##', [cultureinfo]::InvariantCulture) }
+                "an archive mailbox, measured at $archiveSize081 MB"
+            } elseif ($ctx.HasCrossPremisesArchive) {
+                'a cloud archive'
+            } else {
+                'an auto-expanding archive'
+            }
+            return (& $archiveCard081 $archiveWhat081)
+        }
+
         # Audit finding 10: a Frontline kiosk mailbox has no IMAP access and F1 has no mailbox. Where the email app usage
         # report shows that access in use and no other license keeps an Exchange Online Plan 1 or 2 mailbox, the card
         # stays at Review, books nothing and names no target. An unread report keeps the decision below and says so.
         $imapGate081 = Get-LoaMailProtocolMoveGate -Ctx $ctx -Tenant $tenant -PriorResults $priorResults -RemovedSkus @($sourceSku) -TargetSkus @($targetSku)
         if ($imapGate081.Blocked) {
-            # Without the Microsoft 365 Apps usage report desktop use is not measured, so the lead does not claim it.
-            $imapAppsRead081 = $tenant -and $tenant.ContainsKey('AvailableData') -and (@($tenant.AvailableData) -contains 'M365AppUsageData')
-            $imapLead081 = if ($imapAppsRead081) { 'uses web/mobile apps only, which would otherwise suit a Frontline (F3/F1) plan' } else { 'shows web/mobile use, which may suit a Frontline (F3/F1) plan (desktop app use was not measured this run)' }
             $rec = [Recommendation]::new()
-            $rec.Text = "Holds $sourceName ($([char]0x20AC)$($sourcePrice.ToString('N2', [cultureinfo]::InvariantCulture))/mo) and $imapLead081.$($imapGate081.Note) A move to a Frontline plan is not proposed while that access is in use."
+            $rec.Text = "Holds $sourceName ($([char]0x20AC)$($sourcePrice.ToString('N2', [cultureinfo]::InvariantCulture))/mo) and $lead081.$($imapGate081.Note) A move to a Frontline plan is not proposed while that access is in use."
             $rec.Savings = [decimal]0; $rec.Confidence = 'Review'; $rec.Tier = 2
             $rec.Metadata = @{ RemediationIneligible = $true; MailProtocolBlockedSkus = [string[]]@($sourceSku) }
             return $rec
@@ -276,6 +319,7 @@
 
             $hedgeConds081 = [System.Collections.Generic.List[string]]::new()
             if (-not $hedgeExoOk081) { [void]$hedgeConds081.Add('no hold, retention policy or active archive applies') }
+            elseif ($archiveOpen081) { [void]$hedgeConds081.Add('no active archive applies') }
             if ($hedgeSizeParts081.Count -gt 0) { [void]$hedgeConds081.Add("the $hedgeSizeList081 $hedgeSizeVerb081 within the 2 GB Frontline kiosk ceiling") }
             if ($hedgeSpLive081) { [void]$hedgeConds081.Add('the SharePoint activity does not depend on capabilities the Frontline plan lacks') }
             $hedgeCondClause081 = if ($hedgeConds081.Count -gt 0) { " and " + ($hedgeConds081 -join ' and ') } else { "" }
@@ -302,12 +346,13 @@
             } else { "" }
 
             $rec = [Recommendation]::new()
-            $rec.Text = "Holds $sourceName ($([char]0x20AC)$($sourcePrice.ToString('N2', [cultureinfo]::InvariantCulture))/mo), but the Microsoft 365 Apps usage report was not collected this run, so Office desktop app usage could not be measured.$hedgeTeamsNote081$activityNote A move to $targetName ($([char]0x20AC)$($targetPrice.ToString('N2', [cultureinfo]::InvariantCulture))/mo) rests on this account using only web and mobile apps -- verify Office desktop app usage before considering it. If desktop apps are confirmed unused$hedgeCondClause081, the change would free up to approximately $([char]0x20AC)$($delta.ToString('N2', [cultureinfo]::InvariantCulture))/yr.$hedgeF1Note081$hedgeExoNote081$hedgeSizeNote081$hedgeSpNote081"
+            $rec.Text = "Holds $sourceName ($([char]0x20AC)$($sourcePrice.ToString('N2', [cultureinfo]::InvariantCulture))/mo), but the Microsoft 365 Apps usage report was not collected this run, so Office desktop app usage could not be measured.$hedgeTeamsNote081$activityNote A move to $targetName ($([char]0x20AC)$($targetPrice.ToString('N2', [cultureinfo]::InvariantCulture))/mo) rests on this account using only web and mobile apps -- verify Office desktop app usage before considering it. If desktop apps are confirmed unused$hedgeCondClause081, the change would free up to approximately $([char]0x20AC)$($delta.ToString('N2', [cultureinfo]::InvariantCulture))/yr.$hedgeF1Note081$hedgeExoNote081$archiveNote081$hedgeSizeNote081$hedgeSpNote081"
             $rec.Savings = [decimal]0; $rec.Confidence = 'Review'; $rec.Tier = 2
             # Stamped like the file's other Review/0 arms (:100, :161, :210). A zero stamp is
             # deliberately not a claim under PR #165's Get-PriorClaimedSkus, so no consumer
             # reads this as the seat being spoken for.
             $rec.Metadata = @{ FlaggedSkus = [string[]]@($sourceSku); PlanTargetSku = $targetSku }
+            if ($archiveOpen081) { $rec.Metadata['RemediationIneligible'] = $true }
             return $rec
         }
 
@@ -328,9 +373,10 @@
         #    ask already make. Every LIMIT and the review ask survive verbatim. --
         if (-not $isF1 -and $ctx.SPTotal -gt 0) {
             $rec = [Recommendation]::new()
-            $rec.Text = "Holds $sourceName ($([char]0x20AC)$($sourcePrice.ToString('N2', [cultureinfo]::InvariantCulture))/mo) and uses web/mobile apps only, which would otherwise suit $targetName ($([char]0x20AC)$($targetPrice.ToString('N2', [cultureinfo]::InvariantCulture))/mo).$activityNote SharePoint activity in the period ($(Get-LoaCountPhrase -Count $ctx.SPTotal -Singular 'action')) suggests the user is working with content. F3 web and mobile apps do support editing, but F3 provides only Kiosk-tier SharePoint and OneDrive (no personal site, no site mailbox, 2 GB OneDrive cap), so review that activity before treating this as a savings candidate. A confirmed downgrade would reduce spend by $([char]0x20AC)$($delta.ToString('N2', [cultureinfo]::InvariantCulture))/yr."
+            $rec.Text = "Holds $sourceName ($([char]0x20AC)$($sourcePrice.ToString('N2', [cultureinfo]::InvariantCulture))/mo) and uses web/mobile apps only, which would otherwise suit $targetName ($([char]0x20AC)$($targetPrice.ToString('N2', [cultureinfo]::InvariantCulture))/mo).$activityNote$archiveNote081 SharePoint activity in the period ($(Get-LoaCountPhrase -Count $ctx.SPTotal -Singular 'action')) suggests the user is working with content. F3 web and mobile apps do support editing, but F3 provides only Kiosk-tier SharePoint and OneDrive (no personal site, no site mailbox, 2 GB OneDrive cap), so review that activity before treating this as a savings candidate. A confirmed downgrade would reduce spend by $([char]0x20AC)$($delta.ToString('N2', [cultureinfo]::InvariantCulture))/yr."
             $rec.Savings = [decimal]0; $rec.Confidence = 'Review'; $rec.Tier = 2
             $rec.Metadata = @{ FlaggedSkus = [string[]]@($sourceSku); PlanTargetSku = $targetSku }
+            if ($archiveOpen081) { $rec.Metadata['RemediationIneligible'] = $true }
             return $rec
         }
 
@@ -346,9 +392,8 @@
         #    genuine on-prem account, not a data gap. The 2 GB kiosk ceiling applies to an EXO
         #    mailbox such an account does not have, so the size question is answered-inapplicable
         #    (same reasoning under which 255 drops its 50 GB ask when determined) and this hedge
-        #    must not intercept the determined leg below. Cross-premises-archive holders keep
-        #    hedging (Test-HoldQuestionAnswered is false for them -- F3 carries no archive at
-        #    all, so their question stays genuinely live). --
+        #    must not intercept the determined leg below. Cross-premises-archive holders
+        #    never reach this hedge: the archive card above answers them, unless the storage gate or the price guard already stopped (finding 11). --
         #    BF-087: the SAME hole exists on the OneDrive half of that storage gate, and 080
         #    already closed it ($odUnmeasured080, 080:183 -> its combined hedge). Both legs of
         #    081's gate are `$null -ne`-guarded, so a null ODStorageMB passes as "under 2 GB"
@@ -363,7 +408,6 @@
         #    precisely the hybrid population PR #132 was written for. No -not $isF1 on the OD leg
         #    either: F1's own gate requires zero OneDrive ACTIVITY, which is not a measured SIZE,
         #    and F1's OneDrive is the same 2 GB kiosk.
-        $holdAnswered081 = Test-HoldQuestionAnswered -Ctx $ctx
         $mailboxMeasured = ($null -ne $ctx.MailboxSizeMB) -or -not (@($ctx.MissingDataSources) -contains 'MailboxUsage')
         $mbxHedge081 = (-not $mailboxMeasured) -and (-not $isF1) -and (-not $holdAnswered081)
         $odHedge081  = ($null -eq $ctx.ODStorageMB) -and (@($ctx.MissingDataSources) -contains 'OneDriveUsage')
@@ -377,9 +421,10 @@
             $unmeasuredList081 = $unmeasuredParts081 -join ' and '
             $confirmClause081 = if ($unmeasuredParts081.Count -gt 1) { 'confirm both are under 2 GB' } else { "confirm the $unmeasuredList081 is under 2 GB" }
             $rec = [Recommendation]::new()
-            $rec.Text = "Holds $sourceName ($([char]0x20AC)$($sourcePrice.ToString('N2', [cultureinfo]::InvariantCulture))/mo) and uses web/mobile apps only, which would otherwise suit $targetName ($([char]0x20AC)$($targetPrice.ToString('N2', [cultureinfo]::InvariantCulture))/mo).$activityNote The $unmeasuredList081 could not be measured this run, so the 2 GB Frontline kiosk ceiling cannot be verified -- $confirmClause081 before considering any change. A confirmed downgrade would reduce spend by $([char]0x20AC)$($delta.ToString('N2', [cultureinfo]::InvariantCulture))/yr."
+            $rec.Text = "Holds $sourceName ($([char]0x20AC)$($sourcePrice.ToString('N2', [cultureinfo]::InvariantCulture))/mo) and uses web/mobile apps only, which would otherwise suit $targetName ($([char]0x20AC)$($targetPrice.ToString('N2', [cultureinfo]::InvariantCulture))/mo).$activityNote$archiveNote081 The $unmeasuredList081 could not be measured this run, so the 2 GB Frontline kiosk ceiling cannot be verified -- $confirmClause081 before considering any change. A confirmed downgrade would reduce spend by $([char]0x20AC)$($delta.ToString('N2', [cultureinfo]::InvariantCulture))/yr."
             $rec.Savings = [decimal]0; $rec.Confidence = 'Review'; $rec.Tier = 2
             $rec.Metadata = @{ FlaggedSkus = [string[]]@($sourceSku); PlanTargetSku = $targetSku }
+            if ($archiveOpen081) { $rec.Metadata['RemediationIneligible'] = $true }
             return $rec
         }
 
@@ -400,13 +445,13 @@
         # the SharePoint-activity hedge (:138) -- is an EARLY RETURN above this point, and the
         # unmeasured-mailbox hedge above exempts the determined state (its size question is
         # answered-inapplicable for a no-cloud account, see its own comment). By the time
-        # execution reaches here, EXO-unverified is the ONLY thing left withholding Savings,
+        # execution reaches here, EXO-unverified is the only thing left withholding Savings besides an open archive (finding 11),
         # exactly the same gap the five siblings already closed, so a determined account takes
         # the same confident leg an EXO-verified account would, not a text-only treatment.
-        # ($holdAnswered081 is computed once, above the unmeasured-mailbox hedge.)
+        # ($holdAnswered081 is computed once, below the hold card.)
 
         $rec = [Recommendation]::new()
-        if ($exoDataVerified -or $holdAnswered081) {
+        if (($exoDataVerified -or $holdAnswered081) -and -not $archiveOpen081) {
             # Determined and EXO-verified fold their clause into the same lead sentence (mirrors
             # 255's $holdNote255 idiom) -- $holdNote081 is empty for the plain EXO-verified case,
             # so that shape is byte-identical to before this fix.
@@ -418,14 +463,13 @@
             }
             $rec.Savings = $delta; $rec.Confidence = 'Medium'; $rec.Tier = 2
         } else {
-            # $holdAnswered081 is always false whenever this branch runs (the outer condition
-            # above already routes a determined-inapplicable account to the confident leg), so
-            # the unverified wording is a fixed literal rather than a live ternary -- mirrors
-            # 255-E3ToE1Downgrade's hardcoded else branch. Only a genuinely unmeasured account
+            # Two states reach this branch: an open archive (finding 11), which has its own sentence, and
+            # an account Exchange Online returned no data for. A determined-inapplicable account reaches it
+            # only with a malformed archive size, which is the first state. Only a genuinely unmeasured account
             # keeps this ask, including the "If clear, ..." conditional lead-in (the determined
             # branch above starts its follow-on sentence directly with the target plan, so it
             # never dangles a "clear of what?" off a sentence that already closed the question).
-            $holdClause081 = " Hold and archive state could not be verified this run (Exchange Online mailbox data is not available for this account) -- confirm no hold, retention policy or active archive applies before considering a downgrade."
+            $holdClause081 = if ($archiveOpen081) { $archiveNote081 } else { " Hold and archive state could not be verified this run (Exchange Online mailbox data is not available for this account) -- confirm no hold, retention policy or active archive applies before considering a downgrade." }
             $followOn081 = 'If clear, '
             if ($isF1) {
                 $rec.Text = "Holds $sourceName ($([char]0x20AC)$($sourcePrice.ToString('N2', [cultureinfo]::InvariantCulture))/mo) with no mailbox, OneDrive or SharePoint activity in the last $rpDays days.$holdClause081 $followOn081$targetName ($([char]0x20AC)$($targetPrice.ToString('N2', [cultureinfo]::InvariantCulture))/mo) would provide calendar-only Exchange access (no mailbox), a 2 GB OneDrive kiosk, and view-only Office web apps, freeing approximately $([char]0x20AC)$($delta.ToString('N2', [cultureinfo]::InvariantCulture))/yr. Note: F1 has NO mailbox rights and no Power Apps or Power Automate for Microsoft 365 -- confirm the user does not rely on $ppConfirm081 before any change.$ppFollow081"
@@ -435,6 +479,7 @@
             $rec.Savings = [decimal]0; $rec.Confidence = 'Review'; $rec.Tier = 2
         }
         $rec.Metadata = @{ FlaggedSkus = [string[]]@($sourceSku); PlanTargetSku = $targetSku }
+        if ($archiveOpen081) { $rec.Metadata['RemediationIneligible'] = $true }
         if ($imapGate081.Disclosure) {
             # Finding 10: the money sentence stays last (the euro chip reads it there).
             $moneyAt081 = $rec.Text.LastIndexOf(' Potential annual savings:')

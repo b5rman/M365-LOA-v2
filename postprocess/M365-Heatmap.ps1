@@ -603,6 +603,7 @@ $tileDefs = @(
     [PSCustomObject]@{ Label='Unlicensed With Data';   Desc='No license but has mailbox data';  CatKey='^unlicensed.data.risk$|^inactive.mailbox$'; TagKey=@('UNLICENSED_DATA','UNLICENSED_OD_DATA','INACTIVE_MAILBOX_FREE'); Color='#ff9f80'; Tier=3 }
     [PSCustomObject]@{ Label='Workload Data Risk';     Desc='Licensed, data right absent or not established'; CatKey='^workload.data.risk$'; TagKey=@('WORKLOAD_DATA_RISK'); Color='#ffb899'; Tier=3 }
     [PSCustomObject]@{ Label='Free License Overlap';    Desc='Self-service trial or free license'; CatKey='^viral.cleanup$';                 TagKey=@('VIRAL_CLEANUP');          Color='#ff9f80'; Tier=3 }
+    [PSCustomObject]@{ Label='Teams Trial Transition'; Desc='Teams trial, paid Teams absent or not established'; CatKey='^teams.trial.transition$'; TagKey=@('TEAMS_TRIAL_TRANSITION'); Color='#ffb899'; Tier=3 }
     [PSCustomObject]@{ Label='Windows License Review';  Desc='Windows E3/E5 with no activation';    CatKey='^windows.license.waste$';      TagKey=@('WINDOWS_WASTE');          Color='#ff9f80'; Tier=3 }
 )
 
@@ -657,6 +658,7 @@ $_autoTileDesc = @{
     'Never Activated'                  = 'Zero app activations'
     'Overlapping License'              = 'Redundant or duplicate SKU'
     'Viral Cleanup'                    = 'Viral or trial SKU beside a paid suite'
+    'Teams Trial Transition'           = 'Teams trial, paid Teams absent or not established'
     'Shared Mailbox Gap'               = 'Unlicensed mailbox in policy scope'
     'Stale Sign-In'                    = 'No sign-in but has M365 activity'
     'No Desktop'                       = 'Web-only Office usage detected'
@@ -1428,10 +1430,11 @@ $poolSkuRows = @($summaryRows | Where-Object { $_.'Tier' -eq 'Pool' -and $_.'Cat
 $_skuGroupTotals = @{}
 foreach ($gr in $groupRows) {
     $sk = ($gr.'Assigned Licenses' -replace '\s*\(\d+ plans? disabled\)', '').Trim()
-    if (-not $_skuGroupTotals.ContainsKey($sk)) { $_skuGroupTotals[$sk] = @{ Members = 0; Overlap = 0 } }
+    if (-not $_skuGroupTotals.ContainsKey($sk)) { $_skuGroupTotals[$sk] = @{ Members = 0; Overlap = 0; Unknown = $false } }
     # Sign-aware parse: a failed member-count lookup is exported as -1, and the old
-    # '\D' strip turned "-1" into 1 (inflated the per-SKU aggregate). Skip unknowns.
+    # '\D' strip turned "-1" into 1 (inflated the per-SKU aggregate). A single unknown also invalidates the direct-only estimate.
     $_grMembers = [int]($gr.'Member Count' -replace '[^-\d]','')
+    if ($_grMembers -lt 0) { $_skuGroupTotals[$sk].Unknown = $true }
     if ($_grMembers -gt 0) { $_skuGroupTotals[$sk].Members += $_grMembers }
     $_skuGroupTotals[$sk].Overlap += [int]($gr.'Also Direct' -replace '\D','')
 }
@@ -1447,7 +1450,7 @@ $groupJs = @($groupRows | ForEach-Object {
         $skuSeats = "$($inv.Consumed)/$($inv.Total)"
         # Direct-only = consumed - (group members across all groups for this SKU)
         # Member count already includes overlap users (they are group members who ALSO have direct)
-        if ($_skuGroupTotals.ContainsKey($skuClean)) {
+        if ($_skuGroupTotals.ContainsKey($skuClean) -and -not $_skuGroupTotals[$skuClean].Unknown) {
             $directOnly = [Math]::Max(0, $inv.Consumed - $_skuGroupTotals[$skuClean].Members)
         }
     }
@@ -4533,6 +4536,8 @@ const CAT_COLORS = {
   'unlicensed with data': '#ef6ea7',       // pink
   // 155's advisory on a licensed account (Savings 0): the tile's own colour. No earlier key is a substring of it.
   'workload data risk':   '#ffb899',       // soft peach
+  // 165's review card for a Teams trial (Savings 0). No earlier key is a substring of it.
+  'teams trial transition': '#ffb899',     // soft peach
   // EX-10 (274): 'Unattended License Review' matches no other key and would fall through
   // to the muted default; 'Unattended License Compliance' rides the 'compliance' key below.
   'unattended license review': '#5b89b6',  // navy (review family)
@@ -4966,7 +4971,7 @@ function showTileGuide() {
     'Exchange Shelfware':'Standalone Exchange Online plan assigned but zero email activity in the reporting period. Verify whether the mailbox is still in use.',
     'Exchange-Only Downgrade':'Suite user whose entire measured activity is email -- zero Teams, desktop apps, SharePoint, or OneDrive. A standalone Exchange Online plan (Plan 1, or Plan 2 when a hold/archive or a 50 GB+ mailbox requires it) may match the actual usage at a lower cost. Verify no Power Platform or other invisible workload dependency before downgrading.',
     'EXO Right-Sizing':'User holds Exchange Online Plan 2 (100 GB mailbox) but actual mailbox use is well below the Plan 1 ceiling (50 GB) and there is no archive or litigation hold. Plan 1 may suffice.',
-    'F3 to F1 Review':'F3 user with no recorded email or OneDrive activity. F1 (Teams + SharePoint read-only) may match the actual usage profile. F1 has no mailbox rights, so the move is held for review where the mailbox may still be needed.',
+    'F3 to F1 Review':'F3 user with no recorded email or OneDrive activity. F1 (Teams + SharePoint read-only) may match the actual usage profile. F1 has no mailbox rights, so the move is held for review where the mailbox may still be needed. Microsoft 365 F3 also includes Azure Virtual Desktop access rights, so the move is held where no other license is shown to keep them.',
     'Frontline Downgrade':'Office 365 E1 or Microsoft 365 Business Basic user whose activity is limited to web and mobile apps, with a small mailbox and no archive or hold. A Frontline (F3/F1) plan may provide equivalent access at a lower cost. Frontline plans cap the mailbox and OneDrive at 2 GB and include no desktop Office apps, so confirm the user does not need those before any change.',
     'Forwarding Mailbox':'The mailbox forwards its mail and shows low mail activity or no recent sign-in. Where the email activity report shows nothing sent and nothing read, a free Mail Contact may be an option for an external address. Otherwise this is a review: check who or what still uses the mailbox.',
     'Frankenstein Suite':'F-series license stacked with enough add-ons that the combined cost exceeds an E3 (or Business Basic + Apps exceeds Business Standard) suite. Consolidating into the bundled suite may be cheaper.',
@@ -4979,6 +4984,7 @@ function showTileGuide() {
     'SharePoint Underutilization':'E3/E5 user with no SharePoint activity in the reporting period. Verify whether the SharePoint entitlement is actually required for this user.',
     'Stale App Activation':'Office apps were activated long ago but no current usage was detected. Review whether the desktop entitlement is still needed, or whether the user has moved off the device.',
     'Unlicensed Data Risk':'Account is unlicensed but still has a mailbox and/or OneDrive with data. Microsoft purges unlicensed mailboxes after 30 days. Either re-license, convert to an Inactive Mailbox (requires Litigation Hold + qualifying license at the time of conversion), or accept the data loss timeline.',
+    'Teams Trial Transition':'Teams Exploratory or Teams (Free) is assigned, and no paid license that stays is shown to provide Teams, or the audit could not establish that. If Teams is still needed, consider verifying or assigning a license with Teams before the trial is removed, and check which license provides OneDrive and SharePoint. No saving is counted.',
     'Workload Data Risk':'Account holds a license, but none of its licenses includes an enabled plan for a mailbox or a OneDrive that holds data, or the audit could not establish that. Verify the current state in the Microsoft 365 admin center, then assign a license that covers the store or move the data. No saving is counted.',
     'Usage Observation':'Per-workload observation on a user with standalone (non-suite) licensing. Examples: low Exchange or Teams volume, web/mobile-only, no app client detected. Informational -- no automated savings, but worth a manual sanity check.',
     'Teams Standalone Shelfware':'Standalone Microsoft Teams SKU with zero Teams activity in the reporting period. The SKU also bundles an Exchange Online Kiosk mailbox, Office for the Web, and OneDrive -- verify those are unused too before reclaiming; if any is active, only a partial (Review) finding applies.',
