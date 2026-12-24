@@ -547,6 +547,7 @@ modules/
   SkuInventory.psm1                      # SKU maps, mailboxes and archives, Cloud PC usage, prices, licence assignment states
   ExoCollection.psm1                     # Defender for Office 365 policy coverage
   EntraCollection.psm1                   # PIM and admin roles, Entra governance, Conditional Access, Intune devices and app protection policies
+  CaConsultantDiagnostics.psm1           # Standard runs: one anonymous console explanation of unresolved Conditional Access assignments
   ComplianceCollection.psm1              # Purview: DLP policies, sensitivity labels, retention
   UserContext.psm1                       # Builds each account's UserContext from all lookups
   ExcelWriter.psm1                       # Internal XLSX workbook (up to 18 sheets)
@@ -582,7 +583,7 @@ remediation/
 App registration/
   LOA-App-Registration-Setup.ps1         # App registration and certificate setup
 tools/
-  Invoke-SeatSweep.ps1                   # Differential seat sweep: the full check set over 666,204 synthetic seats (665,808 core plus 396 policy controls) on two trees, every difference classified -- the gate for any change to a figure
+  Invoke-SeatSweep.ps1                   # Differential seat sweep: the full check set over 675,468 synthetic seats (675,072 core plus 396 policy controls) on two trees, every difference classified -- the gate for any change to a figure
   SeatSweep.Worker.ps1                   # Its per-tree worker (runs in a child pwsh, one per tree)
   SeatSweep.Compare.psm1                 # Its comparator and markdown summary
   SeatSweep.Grid.psd1                    # Its seat grid as data: licence stacks, account shapes, traits, tenant axes
@@ -604,6 +605,7 @@ tools/
   Export-LoaRuntime.ps1                  # Exports the runtime files for packaging
   Invoke-GovernanceProbe.ps1             # First-run probe of the Entra governance reads
   Invoke-MamPolicyProbe.ps1              # First-run probe of the Intune app protection reads
+  Invoke-CaReferenceDiagnostic.ps1       # Consultant check: do the users, groups and roles named in Conditional Access policies still exist
 tests/                                   # Pester test suite
   js/                                    # Node test suite for the two Word builders, 211 tests
 .github/                                 # CI workflows (Pester suite, script analysis, on-demand seat sweep) and review guidelines
@@ -675,7 +677,7 @@ LICENSE                                  # Licence terms
 
 ## Version
 
-Current: **v0.9.242**. Every release, newest first, is described in [CHANGELOG.md](CHANGELOG.md).
+Current: **v0.9.243**. Every release, newest first, is described in [CHANGELOG.md](CHANGELOG.md).
 
 ## License
 

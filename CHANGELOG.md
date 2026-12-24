@@ -1,12 +1,64 @@
 # Changelog
 
-Current: **v0.9.242**
+Current: **v0.9.243**
 
 Newest first. Every entry records what changed for the assessments a customer sees and the
 Pester test count the change was gated on. The current release is summarised in
 [README.md](README.md#version); everything else lives here.
 
-### Unreleased -- A Power BI Pro account that uses Premium Per User content can now get a new assessment
+### v0.9.243 -- New read-only Graph permission `Member.Read.Hidden`: an existing app registration needs it added and consent renewed; moves to plans without Azure Virtual Desktop rights, and three moves to plans without shared computer activation, can be held where the tenant or the account may use them; cards that depend on Conditional Access scope that could not be confirmed go to review; a new assessment for Power BI Pro accounts that use Premium Per User content; one new CSV column
+
+- **New permission: Microsoft Graph `Member.Read.Hidden` (read-only).** Add it to an existing app registration and renew admin consent. Without it the audit still runs and warns that hidden group membership may be incomplete.
+
+- One new CSV column, 127, `Azure Virtual Desktop Evidence`. In Reviewed mode, `Assessment Summary` and `Assessment Details` move to columns 128 and 129; Legacy mode has 127 columns.
+
+- Amounts are EUR per year, retail, excluding VAT, on synthetic data. No catalog price changes.
+
+#### A Conditional Access warning now gives a short reason, and a separate read-only tool checks policy references
+
+- No new permission and no new CSV column. No card, amount, report or workbook changes. An ordinary audit makes no extra request.
+
+- Before: a warning said that Conditional Access membership could not be read completely, without a cause.
+
+- Now, on a Standard run only: where the audit recorded a cause, the console shows one short explanation without names or ids next to that warning, which stays. It normally states how many enabled policies are concerned, whether an inclusion or an exclusion is concerned, and what the read returned. Example: "One enabled Conditional Access policy has an exclusion whose group membership could not be verified. The membership request returned 404. The read-only reference check can show whether the group still resolves."
+
+- A Secure run gives no such explanation. The warning stays.
+
+- New separate tool: `tools/Invoke-CaReferenceDiagnostic.ps1`. It checks whether the users, groups and role templates named directly in Conditional Access policies (enabled, report-only and disabled) still exist. It is offline unless `-Live` is given. With `-Live` it uses the existing read permissions, sends read requests only, changes nothing in the tenant and writes no file. By default the console summary is anonymous.
+
+- A group that no longer resolves, is not among the deleted objects and has no matching deletion event in the retained audit history is described as likely orphaned, with deletion unconfirmed, once the checks on it are complete. A missing user or role template is described as an unresolved reference.
+
+- Limits: the tool does not check who is effectively in a policy, nor role membership, and it gives no financial impact. It stops scheduling work at 285 seconds, so a scan can end as partial. It is not part of the exported runtime. The section "Consultant check for Conditional Access references" in README.md describes it.
+
+- Measured: CI suite 24,244 passed, 0 failed, 3 skipped of 24,247 across 156 test files. Seat sweep PASS, 675,468 synthetic seats, none differ. The sweep does not reach the console text or the tool; tests cover them.
+
+#### Three moves off a license with shared computer activation are held for review where the account uses it or may use it
+
+- Before: the Office activation report's column `Activated On Shared Computer` was downloaded and not read. Three cards booked a move to a plan without that right and did not check whether the account uses it. An account that uses Office only on shared computers can show zero activated devices, so the never-activated card could list its license as never activated.
+
+- Now: the three moves are checked for that right. They are Apps for enterprise to Apps for business; Business Premium to Business Standard; and Exchange Online Kiosk or Plan 1 with Apps for enterprise to Business Standard. Plans with the right are Microsoft 365 Apps for enterprise (alone or in a suite) and, of the business plans, Business Premium. Plans without it are Business Standard and Apps for business.
+
+- Where the report says Yes for the account, or its own value cannot be read and no Yes is shown, the card is at Review, books EUR 0, shows the amount for comparison only, and has no remediation package.
+
+- Exception: the move still books where another license on the account is shown to keep the right. The card then names that license.
+
+- Where the report says No, or a complete report has no row for the account, the move is booked as before.
+
+- Where the report failed or lacks the column, or where the account has no row and the report has rows that match no account, the amount books as before and the card says shared computer activation could not be checked, unless another license is shown to keep the right.
+
+- The never-activated card is not shown where the report says Yes. It is also not shown where the value cannot be read and the account uses Office on Windows. Where shared computer activation could not be checked, the card says so.
+
+- The right-sizing view keeps Business Premium where the Business Premium card is held for this reason.
+
+- Example, EUR per year, before to now (synthetic): Business Premium to Business Standard 76.32 to 0; Apps for enterprise to Apps for business 55.44 to 0; Exchange Online Kiosk plus Apps for enterprise 61.92 to 0; Exchange Online Plan 1 plus Apps for enterprise 83.16 to 0.
+
+- The move from Business Premium to Business Standard is also on the Azure Virtual Desktop check below. Either check can hold it.
+
+- Limits: the move from Business Premium to a Frontline plan is not on this check. The right-sizing view knows it only through the Business Premium card. The check was run with synthetic data only, not on a live tenant.
+
+- Measured: CI suite 24,051 passed, 0 failed, 3 skipped of 24,054 across 153 test files. Seat sweep PASS, 675,468 synthetic seats, 2,320 differ: 228 rows lower by EUR 15,874.56 in total, none higher, all on the synthetic accounts added for this check.
+
+#### A Power BI Pro account that uses Premium Per User content can now get a new assessment
 
 - No new permission, no new data, and no new CSV column.
 
@@ -38,7 +90,7 @@ Pester test count the change was gated on. The current release is summarised in
 
 - Measured: CI suite 23,923 passed, 0 failed, 3 skipped of 23,926 across 152 test files. Seat sweep PASS, 666,204 synthetic seats, 684 differ: no saving moved; compliance cost EUR 3,468.00 higher (34 seats at EUR 102.00).
 
-### Unreleased -- A malformed audit-log page or next-page link no longer counts as a complete read, and a search-delay warning is removed once it no longer applies
+#### A malformed audit-log page or next-page link no longer counts as a complete read, and a search-delay warning is removed once it no longer applies
 
 - No new permission and no new CSV column. No scenario rule, price or savings formula changes.
 
@@ -60,7 +112,7 @@ Pester test count the change was gated on. The current release is summarised in
 
 - Measured: CI suite 23,803 passed, 0 failed, 3 skipped of 23,806 across 152 test files. Seat sweep PASS, 666,204 synthetic seats, none differ. The sweep does not reach the paging and the warnings; tests cover them.
 
-### Unreleased -- More cards ask whether Azure Virtual Desktop access rights stay before they book a move to a plan without them
+#### More cards ask whether Azure Virtual Desktop access rights stay before they book a move to a plan without them
 
 - No new permission. Two new read-only reads for the whole tenant: whether the directory holds the Azure Virtual Desktop app, and, only if so, the successful sign-ins to it.
 
@@ -92,7 +144,7 @@ Pester test count the change was gated on. The current release is summarised in
 
 - Measured: CI suite 23,725 passed, 0 failed, 3 skipped of 23,728 across 152 test files. Seat sweep PASS, 666,204 synthetic seats, 2,622 differ: 2,268 rows lower by EUR 762,687.36 in total, none higher, all on the synthetic accounts added for this check.
 
-### Unreleased -- New read-only permission `Member.Read.Hidden`: Conditional Access scope that cannot be confirmed is no longer read as in or out of a policy
+#### New read-only permission `Member.Read.Hidden`: Conditional Access scope that cannot be confirmed is no longer read as in or out of a policy
 
 - **New permission: the read-only Microsoft Graph application permission `Member.Read.Hidden`. An existing app registration needs it added and admin consent renewed. Without it the audit still runs and warns that hidden group membership may be incomplete. README.md, section "Graph API Permissions", describes the two ways to do it. Start a new session after consent.**
 
@@ -126,7 +178,7 @@ Pester test count the change was gated on. The current release is summarised in
 
 - Measured: CI suite 23,531 passed, 0 failed, 3 skipped of 23,534 across 151 test files. Seat sweep PASS, 657,052 synthetic seats, 185 differ: 2 rows lower by EUR 153.84 in total, none higher, compliance cost unchanged. The sweep does not reach the reading of groups; tests cover it.
 
-### Unreleased -- The Business Standard bundle card books no saving for an account with a confirmed or possible high-privilege admin role
+#### The Business Standard bundle card books no saving for an account with a confirmed or possible high-privilege admin role
 
 - No new permission, no new data, and no new CSV column.
 
@@ -146,7 +198,7 @@ Pester test count the change was gated on. The current release is summarised in
 
 - Measured: CI suite 23,019 passed, 0 failed, 3 skipped of 23,022 across 142 test files. Seat sweep PASS, 656,656 synthetic seats, 2,892 differ in the wording of the never-activated card only; no amount changed. The sweep has no account with Apps for enterprise beside one of these Exchange plans; tests and a separate comparison cover it.
 
-### Unreleased -- An Office 365 E3 license no longer carries both an E5 consolidation saving and an E1 move
+#### An Office 365 E3 license no longer carries both an E5 consolidation saving and an E1 move
 
 - No new permission, no new data, and no new CSV column.
 
@@ -164,7 +216,7 @@ Pester test count the change was gated on. The current release is summarised in
 
 - Measured: CI suite 22,909 passed, 0 failed, 3 skipped of 22,912 across 142 test files. Seat sweep PASS, 656,656 synthetic seats, 76 differ: 28 rows lower by EUR 6,343.68 in total, none higher.
 
-### Unreleased -- A move from Office 365 E1 or Business Basic to a Frontline plan is not booked over an archive
+#### A move from Office 365 E1 or Business Basic to a Frontline plan is not booked over an archive
 
 - No new permission is needed, no new data is collected, and no CSV column is added or removed. The checks used synthetic data.
 
@@ -182,9 +234,11 @@ Pester test count the change was gated on. The current release is summarised in
 
 - Other cards can now book their own amount on such an account, for example Office 365 E1 to Business Basic, EUR 27.96.
 
-- Unchanged: the hold card, and Microsoft 365 E3/E5 to Frontline.
+- This check does not change the hold card or the move from Microsoft 365 E3 or E5 to Frontline. The Azure Virtual Desktop check above can hold that move where the target plan lacks those rights.
 
 - Measured: CI suite 22,875 passed, 0 failed, 3 skipped of 22,878 across 141 test files. Seat sweep: PASS, 656,656 synthetic seats, 220 differ; 120 rows lower (EUR 4,985.52), 12 rows higher (EUR 358.56).
+
+- **Verified at release scale.** Tests: 24,244 passed, 0 failed, 3 skipped of 24,247 across 156 test files, run in CI on the release code; the analyzer reports 133 files, 0 errors. The seat sweep over 675,468 synthetic cases, run against the previous release (v0.9.242), gave PASS with 0 scenario errors; 9,143 cases differ. 2,661 totals are lower (EUR 791,164.92 in all), each summed across the synthetic cases; 2,268 of them (EUR 762,687.36) are on the accounts added for the Azure Virtual Desktop check. 12 totals are higher (EUR 358.56 in all): on accounts with Business Basic and Apps for business and a possible archive, the Frontline move is now held and the Business Standard bundle books instead. The compliance cost total goes from EUR 2,524,778.28 to EUR 2,528,246.28, all from the new Power BI assessment (34 cases of EUR 102.00). The license cost total is unchanged, and no total is above the account's license cost. 10 pairs of removal-claim cards appear that were not on v0.9.242. In 8 of them one card is at EUR 0. The other 2 are the same two cards on one guest shared mailbox, and together they book exactly the cost of its license. The license ledger finds 1,064 cases in which two assessments together book more than the licenses they name cost, the same number as on v0.9.242 and none new. No card names a license the account does not hold. The sweep builds its accounts directly: it does not run the account builder, the summaries, the remediation plan, the reports, the console text or the new diagnostic tool, so those are covered by the direct tests, not by the sweep. Known: the shared computer activation check was tried on synthetic data only, not on a live tenant; inbox rules that forward mail are not read, so an account that looks dead but has such a rule can still be booked; and where archive auto-expansion is switched on for the whole organisation, the F3 to F1 downgrade stays held at EUR 0 for a mailbox with an active archive.
 
 ### v0.9.242 -- Calendar use, admin roles held through a group, telephone service, recent Copilot use and IMAP now hold back or change savings that were booked before; Teams trials, Azure Virtual Desktop rights and service-named accounts with activity are checked first; Power BI Premium Per User is priced for the license it needs; reviewed assessment wording is the default
 
