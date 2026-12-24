@@ -39,7 +39,8 @@ Describe 'Guest replacements through the full ordered pipeline' {
     It 'rejects <Bad> even when the guest is at zero' -ForEach @(
         @{Bad='lost Kiosk guard';Change={param($v) $v.Cards=@($v.Cards[0])};Match='tags'}
         @{Bad='guest offset';Change={param($v) $v.Cards[0].Savings=76.92};Match='guest'}
-        @{Bad='claim on P1';Change={param($v) $v.Cards[1].Claim+=@('AAD_PREMIUM')};Match='support'}
+        @{Bad='Kiosk claims P1';Change={param($v) ($v.Cards | Where-Object Tag -eq EXO_KIOSK).Claim+=@('AAD_PREMIUM')};Match='support'}
+        @{Bad='guest claims P1';Change={param($v) ($v.Cards | Where-Object Tag -eq GUEST_REVIEW).Claim+=@('AAD_PREMIUM')};Match='guest'}
         @{Bad='unapproved package';Change={param($v) $v.Packages+=$v.Packages[0]};Match='package'}
         @{Bad='reassigned package';Change={param($v) $v.Packages[0].Members[0].Position='other'};Match='package'}
         @{Bad='unapproved rate';Change={param($v) $v.Row='21.25'};Match='amount'}

@@ -72,10 +72,13 @@ Describe 'Guest claim readers' {
                 }
                 'Test-SkuClaimedByPrior' {
                     Test-SkuClaimedByPrior $prior $call.Tags SPE_E3 -HoldSafe:$safe | Should -BeFalse -Because $call.Card
-                    # A twin prior on a tag actually read here must be observable.
-                    $other=@{}
-                    $other[$call.Tags[0]]=@([pscustomobject]@{Savings=1d;Metadata=@{FlaggedSkus=@('SPE_E3');HoldBlocked=$Held}})
-                    Test-SkuClaimedByPrior $other $call.Tags SPE_E3 -HoldSafe:$safe | Should -Be (!($safe -and $Held))
+                    # Give each tag a sole claim while retaining the caller's full search scope.
+                    foreach ($tag in $call.Tags) {
+                        $other=@{}
+                        $other[$tag]=@([pscustomobject]@{Savings=1d;Metadata=@{FlaggedSkus=@('SPE_E3');HoldBlocked=$Held}})
+                        Test-SkuClaimedByPrior $other $call.Tags SPE_E3 -HoldSafe:$safe |
+                            Should -Be (!($safe -and $Held)) -Because "card $($call.Card) checks $tag"
+                    }
                 }
             }
         }

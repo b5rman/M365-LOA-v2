@@ -7073,21 +7073,16 @@ Describe 'C6 sparse policy controls' {
             $guest=@($old.cards | Where-Object { $_[1] -eq 'GUEST_REVIEW' })
             $guest.Count | Should -Be 1
             $guest[0][4] | Should -Be $(if ($offset) {76.92} else {434.04})
-            # Neither historic reader had mapped evidence. Only these two controls
-            # had a different baseline recommendation before the guest change.
+            # Rebuild each full historical record before mutating the current forecast.
+            $legacy=$old | ConvertTo-Json -Compress -Depth 10 | ConvertFrom-Json -AsHashtable
             if ($offset) {
-                $entry.legacy.cards[1][1] | Should -BeExactly NON_HUMAN_PREMIUM
-                $entry.legacy.cards[1][3] | Should -BeExactly High
-                $entry.legacy.cards[1][4] | Should -Be 393.24
-                $entry.legacy.cards[2][4] | Should -Be 0
+                $legacy.cards[1][3]='High'
+                $legacy.cards[1][4]=393.24
+                $legacy.cards[2][4]=0.0
             } elseif ($name -eq 'scope-125-MixedRiskOut') {
-                $entry.legacy.cards[0][1] | Should -BeExactly RISK_CA_COMPLIANCE
-                $entry.legacy.cards[0][3] | Should -BeExactly High
-                $entry.legacy.cards[0][5] | Should -Be 109.68
-                $entry.legacy.cards[1][4] | Should -Be 434.04
-            } else {
-                ($entry.legacy | ConvertTo-Json -Compress -Depth 10) | Should -BeExactly ($old | ConvertTo-Json -Compress -Depth 10)
+                $legacy.cards[0][3]='High'
             }
+            ($entry.legacy | ConvertTo-Json -Compress -Depth 10) | Should -BeExactly ($legacy | ConvertTo-Json -Compress -Depth 10) -Because $name
             # Reconstruct the current record from its old value. No unrelated
             # claim, charge, tier, target or confidence change is allowed.
             $old.savings=if ($offset) {316.32} else {357.12}

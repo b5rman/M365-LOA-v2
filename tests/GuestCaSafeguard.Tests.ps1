@@ -95,6 +95,12 @@ Describe 'H0 same replies through the real mapping and booking workers' -Tag Fin
         $expected=Get-GuestCaExpected $baseline $actual $ledger[$Name] $results.DirectOut
         @(Compare-GuestCaRecord $expected $actual) | Should -BeNullOrEmpty -Because $Name
         if ($ledger[$Name].Current -ne $ledger[$Name].Future) {
+            # Book exports the main row before presentation. Only the reviewed
+            # variants get split text, verified separately by Set-GuestCaWording.
+            foreach ($arm in $baseline,$actual) {
+                $arm.Export[3].'Assessment Summary' | Should -BeNullOrEmpty
+                $arm.Export[3].'Assessment Details' | Should -BeNullOrEmpty
+            }
             $delta=@(Compare-GuestCaRecord $baseline $actual)
             $delta | Should -Contain 'Rows'
             $delta | Should -Contain 'Summary'
@@ -236,6 +242,17 @@ Describe 'H1 guest eligibility and H2 isolated bookings' -Tag H1Parity {
                 $card.Metadata.RemediationIneligible | Should -BeNullOrEmpty
                 $card.ComplianceCost | Should -Be 0
                 $card.Text | Should -Match 'possible Entra ID P1'
+                # Engine defaults and post-processing must leave the declared guest booking intact.
+                foreach ($run in $before,$after) {
+                    $final=$run.Public[$id]
+                    $raw=$run.Original[$id].Cards[0]
+                    $final.Count | Should -Be 1 -Because $id
+                    $final[0].Tag | Should -BeExactly 'GUEST_REVIEW' -Because $id
+                    $final[0].Savings | Should -Be $raw.Savings -Because $id
+                    $final[0].Tier | Should -Be $raw.Tier -Because $id
+                    $final[0].ComplianceCost | Should -Be $raw.ComplianceCost -Because $id
+                }
+                $after.Public[$id][0].Confidence | Should -BeExactly Review -Because $id
                 $id
             }
             # H4. No financial changes on these seven controls. Specify the exact

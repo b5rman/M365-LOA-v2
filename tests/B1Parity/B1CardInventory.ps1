@@ -45,7 +45,9 @@ function Get-B1CardInventory($Root) {
             }
             return $false
         },$true)
-        foreach ($node in @($nodes)+@($extra)) {
+        # Both sets contribute to the same operand pin. Keep their relative order.
+        $ordered=(@($nodes)+@($extra)) | Sort-Object { $_.Extent.StartOffset } -Stable
+        foreach ($node in $ordered) {
             $cmd=if ($scenario) { 'Evaluate' } else { 'script' }
             $name=$node.Extent.Text.Trim([char[]]@('$',"'",'"'))
             $purpose=if ($name -match $legacy) { 'legacy' } elseif ($name -match $view) { 'evidence' }

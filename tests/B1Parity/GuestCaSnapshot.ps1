@@ -36,6 +36,7 @@ $readLocal = {
 
 $observed=[ordered]@{}
 $internal=[ordered]@{}
+$public=[ordered]@{}
 foreach ($profile in 'Standard','Secure') {
     foreach ($case in 'Inclusion','Exclusion','Blanket','Independent','Confirmed','Unavailable','Clear','RoleIn','RoleOut',
         'RoleBlanket','Mixed','ListRole','Partial','PartialMatch','Display','Legacy','Risk','NoMail','NoSupplier','P2',
@@ -133,9 +134,14 @@ foreach ($profile in 'Standard','Secure') {
                 $observed[$id].Final=@((Invoke-B1CardSeat $s @($rule)).Cards)
             } else {
                 $observed[$id]=$local.Original
+                # A single-rule engine has no seeded prior. Leave the two
+                # synthetic prior cases to the raw and ordered-route checks.
+                if (!$prior.Count) {
+                    $public[$id]=@((Invoke-B1CardSeat $s @($rule)).Cards)
+                }
                 $internal[$id]=@{Possible=$local.Possible;Suppliers=$local.Suppliers;Eligible=$local.Eligible}
             }
         } finally { $catalog.MonthlyPrices.EMS=$old }
     }
 }
-@{Original=$observed;Preflight=$internal} | ConvertTo-Json -Depth 40 -WarningAction Stop | Set-Content -LiteralPath $Destination
+@{Original=$observed;Preflight=$internal;Public=$public} | ConvertTo-Json -Depth 40 -WarningAction Stop | Set-Content -LiteralPath $Destination

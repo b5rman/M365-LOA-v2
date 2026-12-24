@@ -32,6 +32,20 @@ Describe 'C4 Conditional Access reader contract' {
             $allowed.Count | Should -Be 1 -Because $use.Extent.Text
         }
     }
+    It 'detects moving a guest operand across a financial operand' {
+        $folder=New-Item -ItemType Directory -Path "$TestDrive/scenarios"
+        $path=Join-Path $folder.FullName '125-Order.ps1'
+        $first='$a=$guestReserve125'
+        $second='$b=$hasCA'
+        Set-Content -LiteralPath $path -Value @($first,$second)
+        $before=@(Get-B1CardPin @(Get-B1CardInventory $TestDrive))
+        Set-Content -LiteralPath $path -Value @($second,$first)
+        $after=@(Get-B1CardPin @(Get-B1CardInventory $TestDrive))
+        $before.Count | Should -Be 1
+        $after.Count | Should -Be 1
+        $before[0] | Should -Match '\|operand\|read\|2\|'
+        $after[0] | Should -Not -BeExactly $before[0]
+    }
     It 'pins legacy, mapped and downstream reads and writes by command' {
         $pins=Get-Content "$PSScriptRoot/B1Parity/B1CardInventory.txt"
         $actual=@(Get-B1CardPin $records)
