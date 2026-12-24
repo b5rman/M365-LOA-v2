@@ -42367,14 +42367,15 @@ Describe 'Batch B wave 3 (BF-101) -- a guest''s alt-stack figure nets out licenc
     It 'The price-inversion prose is still reachable for its own, different reason' {
         # Non-vacuity for the branch above: with NO prior claims but an alt stack that is not
         # cheaper, the inversion wording must be what renders -- since PR #255 round 9 it names
-        # the replacement and its price (here Exchange Online Plan 1 at exactly the licence's own
+        # the replacement (here Exchange Online Plan 1 at exactly the licence's own
         # 42.00, and equal counts as inverted: a swap that saves nothing is not put forward).
         $c = New-B3wGuestCtx
         $c.SkuList = @('EXCHANGESTANDARD'); $c.MonthlyCost = 3.50; $c.AnnualCost = 42.00
         $guest = @(Invoke-Scenarios -Scenarios @($script:b3w101S125) -Context $c -TenantContext (New-TestTenantContext) |
                    Where-Object { $_.Tag -eq 'GUEST_REVIEW' })[0]
         $guest.Savings | Should -Be 0
-        $guest.Text | Should -Match 'The only replacement this assessment can price -- Exchange Online Plan 1 at .3[,.]50/mo \(.42[,.]00/yr\) -- costs more than the license itself, so no saving is put forward\.'
+        $guest.Text | Should -Match 'Exchange Online Plan 1 would cost the same as the current license\.'
+        $guest.Text | Should -Not -Match 'costs more than the license itself'
         $guest.Text | Should -Not -Match 'A lower-cost alternative may exist' -Because 'the vague hint is the fallback for an unnameable stack only'
         $guest.Text | Should -Not -Match 'already covered by separate assessments of their own'
     }
@@ -64233,13 +64234,29 @@ Describe 'Signal-sweep Batch 2 -- money-safety same-figure guards (SIG-03/04/10/
             $t.CaDataLoaded = $false
             $r = @(Invoke-Scenarios -Scenarios @($script:sb2s125) -Context $ctx -TenantContext $t | Where-Object { $_.Tag -eq 'GUEST_REVIEW' })
             $r.Count | Should -Be 1
-            $r[0].Text | Should -Match 'Conditional Access coverage was not measured on this run'
+            $r[0].Text | Should -Match 'The audit could not read the Conditional Access policy list\.'
+            $r[0].Text | Should -Not -Match 'possible Entra ID P1 replacement'
             $r[0].Text | Should -Not -Match 'No mailbox, Conditional Access, or Defender for Office 365 dependencies detected'
             $r[0].Confidence | Should -Be 'Review'
-            # SAME FIGURE (Batch-2 rule): full AnnualCost stays booked at Tier 1; zeroing
-            # the unmeasured arm is the escalated owner question, not this PR's change.
+            # The base fixture has an empty EffectiveSkuSet. Removing a
+            # license that carries no live P1 right needs no replacement.
             $r[0].Savings | Should -Be $ctx.AnnualCost
             $r[0].Tier | Should -Be 1
+        }
+
+        It 'allows once for P1 when the same guest would lose a live right on an unread list' {
+            $ctx = New-BaseUserContext
+            $ctx.IsGuest = $true
+            [void]$ctx.EffectiveSkuSet.Add('AAD_PREMIUM')
+            $t = New-TestTenantContext
+            $t.CaDataLoaded = $false
+            $r = @(Invoke-Scenarios -Scenarios @($script:sb2s125) -Context $ctx -TenantContext $t | Where-Object Tag -eq 'GUEST_REVIEW')
+            $r.Count | Should -Be 1
+            $r[0].Savings | Should -Be 323.08d
+            $r[0].Confidence | Should -Be 'Review'
+            $r[0].Tier | Should -Be 2
+            $r[0].Text | Should -Match 'The audit could not read the Conditional Access policy list\.'
+            [regex]::Matches($r[0].Text,'possible Entra ID P1 replacement').Count | Should -Be 1
         }
 
         It 'all three axes unmeasured -> no "dependencies detected" claim survives at all' {
@@ -64249,7 +64266,8 @@ Describe 'Signal-sweep Batch 2 -- money-safety same-figure guards (SIG-03/04/10/
             $t.CaDataLoaded = $false; $t.MdoCoverageChecked = $false; $t.ExoConnected = $false
             $r = @(Invoke-Scenarios -Scenarios @($script:sb2s125) -Context $ctx -TenantContext $t | Where-Object { $_.Tag -eq 'GUEST_REVIEW' })
             $r.Count | Should -Be 1
-            $r[0].Text | Should -Match 'Mailbox, Conditional Access, and Defender for Office 365 coverage was not measured on this run'
+            $r[0].Text | Should -Match 'mailbox and Defender for Office 365 coverage was not measured on this run'
+            $r[0].Text | Should -Match 'The audit could not read the Conditional Access policy list\.'
             $r[0].Text | Should -Not -Match 'dependencies detected'
             $r[0].Confidence | Should -Be 'Review'
             $r[0].Savings | Should -Be $ctx.AnnualCost
@@ -64265,13 +64283,8 @@ Describe 'Signal-sweep Batch 2 -- money-safety same-figure guards (SIG-03/04/10/
             $r[0].Savings | Should -Be $ctx.AnnualCost
         }
 
-        It 'the DEPENDENCY branch names an unmeasured axis too, at the identical figure (PR #222 F1)' {
-            # CodeRabbit finding 1, verified real: the axis flags used to be computed
-            # inside the no-dependency branch only, so a guest whose MEASURED mailbox
-            # selected the dependency branch got a priced Exchange-only replacement stack
-            # with no mention that the CA collection had failed. The flags are hoisted
-            # above the split now; the note is TEXT-ONLY -- both runs below must book the
-            # IDENTICAL figure (owner ruling 1: book at Review).
+        It 'names the missing policy list beside a measured mailbox without inventing a P1 supplier' {
+            # No live P1 plan in this control. The measured mailbox price stays the same.
             $sb2MkGuest = {
                 $c = New-BaseUserContext
                 $c.IsGuest = $true
@@ -64284,8 +64297,8 @@ Describe 'Signal-sweep Batch 2 -- money-safety same-figure guards (SIG-03/04/10/
             $tFailed.CaDataLoaded = $false
             $rF = @(Invoke-Scenarios -Scenarios @($script:sb2s125) -Context (& $sb2MkGuest) -TenantContext $tFailed | Where-Object { $_.Tag -eq 'GUEST_REVIEW' })
             $rF.Count | Should -Be 1
-            $rF[0].Text | Should -Match 'Conditional Access coverage was not measured on this run'
-            $rM[0].Text | Should -Not -Match 'coverage was not measured on this run'
+            $rF[0].Text | Should -Match 'The audit could not read the Conditional Access policy list\.'
+            $rM[0].Text | Should -Not -Match 'coverage was not measured on this run|could not read the Conditional Access policy list'
             $rF[0].Savings | Should -Be $rM[0].Savings
             $rF[0].Savings | Should -BeGreaterThan 0
             $rF[0].Confidence | Should -Be 'Review'
@@ -80913,7 +80926,8 @@ Describe '125 round-5 review -- an undetermined licence keeps its replacement pl
             $g.Count | Should -Be 1
             $g[0].Savings | Should -Be ([decimal]0)
             $g[0].Tier | Should -Be 2
-            $g[0].Text | Should -Match 'Entra ID P1 at .6[,.]41/mo \(.76[,.]92/yr\) -- costs more than the license itself'
+            $g[0].Text | Should -Match 'Entra ID P1 would cost the same as the current license\.'
+            $g[0].Text | Should -Not -Match 'costs more than the license itself'
             $g[0].Metadata.ContainsKey('FlaggedSkus') | Should -BeFalse
         }
 

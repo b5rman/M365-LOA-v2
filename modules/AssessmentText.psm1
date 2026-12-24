@@ -424,6 +424,15 @@ function Get-LoaFindingText {
             $unknown = if ($c.MailboxLocation -eq 'Unknown' -and -not $mb) { ' Mailbox coverage is unverified.' }
             $pricing = Get-LoaGuestComparison $c.AnnualCost $facts.GuestReplacement
             if ($pricing) { $cost = '' }
+            if ($c.MailboxType -eq 'None' -or 'EXO_KIOSK' -in $otherTags -or 'SHARED_MAILBOX_RETAIN' -in $otherTags) { $mail = '' }
+            $guestOption = 'The alternative with Exchange Online Plan 1 and a possible Entra ID P1 replacement would cost more.'
+            if ('MAILBOX_STORAGE' -in $otherTags -and $c.MailboxSizeMB -gt 2048 -and
+                $c.EffectiveSkuSet -and $c.EffectiveSkuSet.Contains('EXCHANGEDESKLESS') -and
+                !$c.EffectiveSkuSet.Contains('EXCHANGESTANDARD') -and !$c.EffectiveSkuSet.Contains('EXCHANGEENTERPRISE') -and
+                $rec.Text.Contains($guestOption)) {
+                $mail = ''
+                $pricing = " The mailbox exceeds the 2 GB limit. $guestOption"
+            }
             "The guest sponsor can assess continued access, mailbox and Power Platform needs.$mail$unknown$cost$pricing"
         }
         { $_ -in 'SHARED_MAILBOX','SHARED_MAILBOX_RETAIN','DISABLED_SHARED_MAILBOX' } {
@@ -902,7 +911,17 @@ function Get-LoaFindingText {
     } elseif ($scopeNote) {
         # Only describe an allowance on a priced route that actually nets it.
         # Keep independent holds and the role-specific wording intact.
-        if ($rec.Savings -gt 0 -and $scopeNote -eq $caView.General.Note -and
+        if ($tag -eq 'GUEST_REVIEW' -and 'DirectInclusion' -in $caView.General.Causes -and
+            $scopeNote.StartsWith('The audit could not confirm whether a group includes this account in Conditional Access.')) {
+            # Change only the cause. The producer's following sentence says
+            # whether the selected route actually includes a P1 allowance.
+            $scopeNote = $scopeNote.Replace('The audit could not confirm whether a group includes this account in Conditional Access.',
+                'The audit could not confirm whether this account belongs to the group targeted by Conditional Access.')
+            if ('NON_HUMAN_PREMIUM' -in $otherTags -and $rec.Savings -eq 0 -and $rec.Metadata.CaScopeNote -eq $caView.General.Note) {
+                $scopeNote += ' The estimate remains subject to review.'
+            }
+            $detail = $detail.Replace($rec.Metadata.CaScopeNote, $scopeNote)
+        } elseif ($rec.Savings -gt 0 -and $scopeNote -eq $caView.General.Note -and
             'RoleExclusion' -notin $caView.General.Causes) {
             if ('DirectExclusion' -in $caView.General.Causes -and $meta.CaReplacement) {
                 $scopeNote = 'The audit could not confirm whether this account is excluded from Conditional Access. '
@@ -1119,6 +1138,9 @@ function Get-LoaAccountText {
             } elseif ($hold -or $backup -or $phone) {
                 $source = if ($single) { " for $($earned[0].ActionName)" }
                 $parts.Add("The $amount annual estimate$source depends on protecting services and data.")
+            } elseif ($earned.Count -eq 1 -and $earned[0].Tag -eq 'EXO_KIOSK' -and
+                      $earned[0].Savings -eq $savings -and 'GUEST_REVIEW' -in $tags) {
+                $parts.Add("The $amount annual estimate applies only to the move to Exchange Online Kiosk.")
             } elseif ($single) {
                 $parts.Add("The $amount annual estimate applies to $($earned[0].ActionName).")
             } elseif ($earned.Count -gt 1 -and !$earned.Where({$_.Tier -eq 1},'First').Count -and !$earned.Where({!$_.ActionName},'First').Count) {

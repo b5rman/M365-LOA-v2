@@ -193,6 +193,21 @@ Describe 'C1 membership decisions through Build-UserRow' {
 }
 
 Describe 'C3 role exclusions through the scenario and CSV boundary' {
+    It 'preserves a missing role exclusion as unknown while pricing one guest replacement' {
+        $seat=New-B1Seat -Upn 'sample' -Skus SPE_E3 -MailboxMb 46000
+        $c=$seat.Ctx
+        $c.IsGuest=$c.IsGuestWithLicense=$true
+        $c.UserType='Guest'
+        $c.MissingDataSources=@('EntraCARoles')
+        $c.MissingDataSourcesStr='EntraCARoles'
+        $r=Invoke-ReaderSeat $seat
+        $card=$r.Cards | Where-Object Priority -eq 125
+        $card.Savings | Should -Be 357.12d
+        $card.Confidence | Should -Be Review
+        $r.Row.'CA Policy Scope' | Should -BeNullOrEmpty
+        $r.Row.'Estimated Compliance Cost (EUR)' | Should -Be 0
+        $r.Row.'Estimated Annual Savings (EUR)' | Should -Be 357.12d
+    }
     It 'keeps <Cost> compliance and <Saving> guest savings with <Kind> and <Cause>' -ForEach @(
         foreach ($cause in 'CountShortfall','MembershipAccess') {
             @{Kind='General';Cause=$cause;Cost=76.92d;Saving=357.12d}

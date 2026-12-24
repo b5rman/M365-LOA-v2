@@ -3034,6 +3034,35 @@ function Get-LoaCaUncheckedSentence {
     }
     return ''
 }
+function Get-LoaP1AllowanceSentence {
+    <#
+    .SYNOPSIS
+        Explain the monthly allowance for a possible Entra ID P1 replacement.
+    #>
+    param([Parameter(Mandatory)][decimal]$MonthlyPrice)
+    # Keep the monthly allowance separate from the dashboard's annual savings badge.
+    return " The estimate includes $([char]0x20AC)$($MonthlyPrice.ToString('N2', [cultureinfo]::InvariantCulture))/mo for a possible Entra ID P1 replacement."
+}
+
+function Get-LoaCaPrecautionCause {
+    <#
+    .SYNOPSIS
+        Classify gaps in general Conditional Access scope for a possible P1 replacement.
+    .DESCRIPTION
+        A failed list takes priority but must not hide an unresolved role
+        in the explanation. The caller checks actual coverage and suppliers.
+    #>
+    param([Parameter(Mandatory)] $Ctx, [AllowNull()] [hashtable] $Tenant)
+    $listFailed = $Tenant -and $Tenant.ContainsKey('CaDataLoaded') -and -not [bool]$Tenant.CaDataLoaded
+    $roleUnresolved = Test-LoaCaScopeUnresolved -Ctx $Ctx
+    $generalToken = $Ctx.MissingDataSources -contains 'EntraCAGeneral'
+    $cause = if ($listFailed) { 'List' }
+             elseif ($roleUnresolved) { 'Role' }
+             elseif ($generalToken) { 'Inclusion' }
+             else { 'None' }
+    return @{ ListFailed=$listFailed; RoleUnresolved=$roleUnresolved; GeneralToken=$generalToken; Cause=$cause }
+}
+
 function Test-LoaCaScopeUnresolved {
     <#
     .SYNOPSIS
@@ -15625,6 +15654,7 @@ function Resolve-LoaRunCompanion {
 #endregion
 
 Export-ModuleMember -Function @(
+    'Get-LoaCaPrecautionCause', 'Get-LoaP1AllowanceSentence',
     'Get-LoaCaEvidenceView', 'Get-LoaRoleEvidenceToken', 'Get-LoaAdminRoleCertainty', 'Test-LoaAdminStatusUnresolved', 'Test-LoaCaScopeUnresolved', 'Get-LoaCaUncheckedSentence', 'Set-LoaAdminEvidenceHold',
     'Get-LoaRunStamp',
     'Resolve-LoaRunCompanion',

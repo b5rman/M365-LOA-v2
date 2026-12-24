@@ -13,6 +13,11 @@ try {
     . "$PSScriptRoot/Directory.ps1"
     $global:B1Directory = New-B1Directory $Shape -Readable:($Mode -eq 'Readable')
     $d=$global:B1Directory
+    if ($Mode -like 'Guest-*') {
+        . "$PSScriptRoot/GuestCaCases.ps1"
+        $guestCase = $Mode.Substring(6)
+        Set-GuestCaDirectory $d $guestCase
+    }
     Assert-B1Fixture $d
     $global:B1Inventory=@{
         AllUPNs=$d.Users; SubscribedSkus=@(); SignInDataLoaded=$false; LkpMailboxType=@{}
@@ -205,6 +210,10 @@ function Export-DeltaReport {}
     if ($B1Evidence.Count) {
         if ($B1Evidence.Count -ne $d.Users.Count) { throw 'Incomplete evidence mapping' }
         $results.Views=@(foreach($account in $d.Users){ $B1Evidence[$account] })
+    }
+    if ($guestCase) {
+        $results.GuestCase = $guestCase
+        $results.ReadProof = Get-GuestCaReadProof $d $entra
     }
     $results | ConvertTo-Json -Depth 40 -WarningAction Stop | Set-Content "$Work/Map.json"
 } catch {

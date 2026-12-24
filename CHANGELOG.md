@@ -6,6 +6,10 @@ Newest first. Every entry records what changed for the assessments a customer se
 Pester test count the change was gated on. The current release is summarised in
 [README.md](README.md#version); everything else lives here.
 
+### Unreleased
+
+- **Guest license savings when Conditional Access is uncertain.** If the proposed change could remove the guest’s last Entra ID P1 coverage, the estimate can now include one possible replacement. This can reduce the guest saving to zero. The assessment explains what the audit could not confirm and whether the replacement cost is included. An independent move to Exchange Online Kiosk can still save money when the guest saving falls to zero. Collection, permissions and compliance cost rules are unchanged.
+
 ### v0.9.243 -- New read-only Graph permission `Member.Read.Hidden`: an existing app registration needs it added and consent renewed; moves to plans without Azure Virtual Desktop rights, and three moves to plans without shared computer activation, can be held where the tenant or the account may use them; cards that depend on Conditional Access scope that could not be confirmed go to review; a new assessment for Power BI Pro accounts that use Premium Per User content; one new CSV column
 
 - **New permission: Microsoft Graph `Member.Read.Hidden` (read-only).** Add it to an existing app registration and renew admin consent. Without it the audit still runs and warns that hidden group membership may be incomplete.

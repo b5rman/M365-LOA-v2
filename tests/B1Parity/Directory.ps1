@@ -39,6 +39,7 @@ function Invoke-B1Reply($Method,$Uri,$Headers,[switch]$Size) {
             }
             $reply.value=@(foreach ($i in $members) { @{ userPrincipalName=$d.Users[$i-1] } })
             $reply['@odata.count']=if ($group.Mode -in 'Partial','Continued') { $group.Members.Count } else { $reply.value.Count }
+            if ($group.Mode -eq 'Shortfall') { $reply['@odata.count']++ }
             return $reply
         }
     }
@@ -49,7 +50,7 @@ function Invoke-B1Reply($Method,$Uri,$Headers,[switch]$Size) {
         ) }
     }
     if (!$Size -and $path -match '/identity/conditionalAccess/policies\?') {
-        if ($d.Shape -eq 'Unavailable') { throw 'Scheduled policy failure' }
+        if ($d.Shape -eq 'Unavailable' -or $d.FailPolicyList) { throw 'Scheduled policy failure' }
         return @{ value=$d.Policies.ToArray() }
     }
     if (!$Size -and $path -match '/(roleManagement/directory/(roleDefinitions|roleEligibilityScheduleInstances|roleAssignmentScheduleInstances)|deviceManagement/managedDevices|deviceAppManagement/(managedAppPolicies|windowsManagedAppProtections|managedAppRegistrations|iosManagedAppProtections|androidManagedAppProtections|targetedManagedAppConfigurations|windowsInformationProtectionPolicies|mdmWindowsInformationProtectionPolicies|defaultManagedAppProtections))(\?|$)') {
