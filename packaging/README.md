@@ -1,5 +1,13 @@
 # Runtime packaging contract
 
+The consultant command `tools/Invoke-CaReferenceDiagnostic.ps1` runs only from a
+trusted repository checkout. It is never invoked by the assessment or included in
+the runtime export. Only its pure diagnostic module is shared with the LOA.
+Private details require an explicit local console request. The tool checks the
+final destination reported by the SDK. It cannot prevent every internal redirect.
+The supervising process enforces the overall deadline if an SDK call blocks.
+For offline and explicit live modes see the [usage guide](../README.md#consultant-check-for-conditional-access-references).
+
 The normal PowerShell CLI defaults to `-OutputProfile Standard` and keeps its report and console behavior.
 `-OutputProfile Secure` selects a concise console and a unique run folder with private working files
 and three customer deliverables: the HTML dashboard, Excel summary and HTML remediation plan.

@@ -70,6 +70,7 @@ function Get-TenantSkuInventory {
 function Get-ExoData { @{} }
 function Get-UnifiedAuditLogIngestionState { }
 '@
+            CaConsultantDiagnostics = 'function Get-LoaCaDiagnosticIssue {}'
             EntraCollection = @'
 function Get-EntraData {
     # The collector's answer as the test wrote it: four policy lists whose entries carry the scope sets and the two role-completeness flags.

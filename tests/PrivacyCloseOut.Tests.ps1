@@ -25,10 +25,48 @@ Describe 'Privacy close-out through the orchestrator' {
 
         # The stand-ins for the orchestrator's other modules. LOA_STUB_FAIL names the one step that throws.
         $appModules = @{
+            CaConsultantDiagnostics = @'
+if ($env:LOA_STUB_FAIL -eq 'diagnosticImport') {
+    Add-Content "$env:LOA_STUB_LOG.diagnostic" 'IMPORT FAILURE'
+    throw 'PRIVATE-IMPORT-CANARY'
+}
+function Get-LoaCaDiagnosticIssue {
+    param($EntraData,[ref]$LinkIndex,$ScopeMap,$GuestUpns)
+    if ($null -ne $EntraData) { Add-Content "$env:LOA_STUB_LOG.diagnostic" 'PROJECT' }
+    if ($LinkIndex -and $ScopeMap.Evidence -and $null -ne $GuestUpns) {
+        $LinkIndex.Value=@{Run='stub'}
+        if ($env:LOA_STUB_FAIL -eq 'cleanup') {
+            $LinkIndex.Value=[pscustomobject]@{Run='stub'}
+            $LinkIndex.Value | Add-Member ScriptMethod Clear {
+                Add-Content "$env:LOA_STUB_LOG.diagnostic" 'CLEAR-FAULT'
+                throw 'PRIVATE-CLEANUP'
+            }
+        }
+        Add-Content "$env:LOA_STUB_LOG.diagnostic" 'INDEX'
+    }
+    if ($env:LOA_STUB_FAIL -eq 'projection') { throw 'PRIVATE-PROJECTION' }
+    if ($env:LOA_STUB_FAIL -in 'schedule','format','rendering','emptyDirectory','analysis','link') {
+        @{State='Unverified'}
+    }
+}
+function Format-LoaCaConsultantNotice {
+    param($Issues)
+    Add-Content "$env:LOA_STUB_LOG.diagnostic" 'FORMAT'
+    if ($env:LOA_STUB_FAIL -in 'format','rendering') { throw 'PRIVATE-FORMAT' }
+    if ($Issues.Count) { 'Anonymous diagnostic.' }
+}
+function Get-LoaCaDiagnosticReviewInput {
+    param($Index,$Account,$Recommendations)
+    if ($Index.Run -eq 'stub' -and $Account -and $Recommendations.Count -eq 1) {
+        Add-Content "$env:LOA_STUB_LOG.diagnostic" 'INPUT'
+    }
+    throw 'PRIVATE-LINK'
+}
+'@
             ScenarioEngine          = @'
 function Import-Scenarios { , @() }
 function Invoke-Scenarios {
-    if ($env:LOA_STUB_FAIL -eq 'schedule') { return ,@(@{Tag='ENTRA_P2_DOWNGRADE'; Confidence='Review'; Savings=32.76}) }
+    if ($env:LOA_STUB_FAIL -in 'schedule','link') { return ,@(@{Tag='ENTRA_P2_DOWNGRADE'; Confidence='Review'; Savings=32.76}) }
     , @()
 }
 function Get-PrimaryCategory { 'No Findings' }
@@ -83,7 +121,18 @@ function Get-LoaCaScopeEvidence {
 }
 function Get-EntraData {
     param($SkippedWarnings)
-    if ($env:LOA_STUB_FAIL -in 'schedule','emptyDirectory','analysis') {
+    if ($env:LOA_STUB_FAIL -in 'caClean','caRecovered','caPartial','caUser') {
+        $key=[guid]::NewGuid().ToString()
+        $policy=@{PolicyKey=[guid]::NewGuid().ToString()}
+        $data=@{CaPolicyListComplete=$env:LOA_STUB_FAIL -ne 'caPartial';CaPoliciesIncludeAll=@($policy)}
+        if ($env:LOA_STUB_FAIL -eq 'caRecovered') {
+            $policy.ExcludeGroups=@($key)
+            $data.GroupReadEvidence=@{$key=@{Complete=$true;Diagnostic=@{Recovery='Recovered'}}}
+        }
+        if ($env:LOA_STUB_FAIL -eq 'caUser') { $policy.ExcludeUsers=@($key) }
+        return $data
+    }
+    if ($env:LOA_STUB_FAIL -in 'schedule','emptyDirectory','analysis','format','projection') {
         $SkippedWarnings.Add('Independent collection warning')
         return @{MembershipGaps=@{PimSchedule=$true; Pim=0; Groups=0}}
     }
@@ -102,6 +151,7 @@ function Build-UserContext {
 '@
             OutputWriter            = @'
 function Build-UserRow {
+    if ($env:LOA_STUB_FAIL -eq 'link') { Add-Content "$env:LOA_STUB_LOG.diagnostic" 'ROW' }
     [pscustomobject]@{ 'User Principal Name' = 'user@contoso.com'; 'Assessment Category' = 'No Findings'; 'Assigned Licenses' = '[UNLICENSED]'; 'Estimated Annual Savings (EUR)' = 0 }
 }
 function Export-LicenseOptimizationCsv {
@@ -309,6 +359,116 @@ exit 0
         $script:unverified = 'Privacy close-out unverified'
     }
 
+    It 'keeps the verified privacy close-out when the optional disk module is absent' {
+        $moduleFile=Join-Path $script:app 'modules/CaConsultantDiagnostics.psm1'
+        $temporary="$moduleFile.disabled"
+        Move-Item -LiteralPath $moduleFile -Destination $temporary
+        try {
+            $run=Invoke-CloseOutRun -Concealed $true -Switches RestorePrivacySetting
+            $run.ExitCode | Should -Be 0
+            $run.Text | Should -Match $script:banner
+            $run.Text | Should -Not -Match 'CaConsultantDiagnostics'
+            $run.Concealed | Should -BeTrue
+            $run.Log | Should -Contain 'DISCONNECT'
+            Assert-CallsWhileConnected $run
+        } finally { Move-Item -LiteralPath $temporary -Destination $moduleFile }
+    }
+
+    It 'keeps normal reporting and verified privacy close-out on an optional diagnostic import failure' {
+        $run = Invoke-CloseOutRun -Fail diagnosticImport -Concealed $true -Switches RestorePrivacySetting
+        Get-Content "$($run.Folder)/graph.log.diagnostic" | Should -BeExactly 'IMPORT FAILURE'
+        $run.ExitCode | Should -Be 0
+        $run.Text | Should -Match $script:banner
+        $run.Text | Should -Not -Match 'PRIVATE-IMPORT-CANARY'
+        $run.Calls -join ';' | Should -BeExactly 'GET True;PATCH False;PATCH True;GET True'
+        $run.Concealed | Should -BeTrue
+        $run.Log | Should -Contain 'DISCONNECT'
+        Assert-CallsWhileConnected $run
+    }
+
+    It 'uses the real formatter in Standard for <_> without writing a diagnostic to the run folder' -ForEach @(
+        'caClean','caRecovered','caPartial','caUser'
+    ) {
+        $case=$_
+        $moduleFile=Join-Path $script:app 'modules/CaConsultantDiagnostics.psm1'
+        $stub=Get-Content $moduleFile -Raw
+        try {
+            Copy-Item "$script:repo/modules/CaConsultantDiagnostics.psm1" $moduleFile -Force
+            $run=Invoke-CloseOutRun -Fail $case
+            $run.ExitCode | Should -Be 0
+            $sentence='The list of Conditional Access policies was incomplete.'
+            $expected=if ($case -eq 'caPartial') { 1 } else { 0 }
+            [regex]::Matches($run.Text,[regex]::Escape($sentence)).Count | Should -Be $expected
+            $run.Text | Should -Not -Match 'enabled Conditional Access|read-only reference|assignment check|user exclusion'
+            $files=@(Get-ChildItem $run.Folder -File -Recurse)
+            $files.Count | Should -BeGreaterThan 0
+            @($files | Select-String -SimpleMatch $sentence).Count | Should -Be 0
+        } finally { Set-Content $moduleFile -NoNewline -Value $stub }
+    }
+
+    It 'never turns a failed privacy close-out into success when the formatter also throws' {
+        $run=Invoke-CloseOutRun -Fail format -Switches RestorePrivacySetting -Mode patchFails
+        $run.ExitCode | Should -Be 1
+        $run.Threw | Should -Match $script:unverified
+        $run.Text | Should -Not -Match 'PRIVATE-FORMAT'
+        $run.Text | Should -Not -Match $script:banner
+        $run.Log | Should -Contain 'DISCONNECT'
+        (Get-Content "$($run.Folder)/graph.log.diagnostic") -join ' ' | Should -BeExactly 'PROJECT FORMAT'
+    }
+
+    It 'keeps the original outcome and cleanup when <Fail> fails' -ForEach @(
+        @{Fail='format';Trace='PROJECT FORMAT'}
+        @{Fail='projection';Trace='PROJECT'}
+        @{Fail='rendering';Trace='PROJECT FORMAT'}
+    ) {
+        $run=Invoke-CloseOutRun -Fail $Fail -Concealed $true -Switches RestorePrivacySetting
+        (Get-Content "$($run.Folder)/graph.log.diagnostic") -join ' ' | Should -BeExactly $Trace
+        $run.Text | Should -Not -Match 'PRIVATE-|Anonymous diagnostic'
+        if ($Fail -eq 'rendering') {
+            $run.ExitCode | Should -Be 1
+            $run.Threw | Should -Match 'stub: report rendering failed'
+            $run.Text | Should -Not -Match $script:banner
+        } else {
+            $run.ExitCode | Should -Be 0
+            [regex]::Matches($run.Text,'PIM role schedules or principal types').Count | Should -Be 1
+            $run.Log | Should -Contain 'DISCONNECT'
+        }
+        $run.Calls -join ';' | Should -BeExactly 'GET True;PATCH False;PATCH True;GET True'
+        $run.Concealed | Should -BeTrue
+        Assert-CallsWhileConnected $run
+    }
+
+    It 'isolates the synthetic post-row seam and clears its index in <Profile> on <Fail>' -ForEach @(
+        @{Profile='Standard';Fail='link';Trace='PROJECT INDEX ROW INPUT FORMAT CLEAR';Code=0}
+        @{Profile='Standard';Fail='analysis';Trace='PROJECT INDEX CLEAR';Code=1}
+        @{Profile='Standard';Fail='cleanup';Trace='PROJECT INDEX CLEAR-FAULT CLEAR';Code=0}
+        @{Profile='Secure';Fail='link';Trace='ROW CLEAR';Code=0}
+    ) {
+        # Only the disposable script is enabled. No operator setting can turn it on.
+        $entry=Join-Path $script:app 'Invoke-M365LOA.ps1'
+        $original=Get-Content $entry -Raw
+        $source=$original.Replace('$caLinkEnabled = $false','$caLinkEnabled = $true')
+        ($source -cne $original) | Should -BeTrue
+        $anchor='# PRIVACY CLOSE-OUT (opt-in)'
+        $probe='if ($null -eq $caLinkIndex) { Add-Content "$env:LOA_STUB_LOG.diagnostic" "CLEAR" }'
+        try {
+            Set-Content $entry -Value $source.Replace($anchor,$probe+[Environment]::NewLine+$anchor)
+            $run=Invoke-CloseOutRun -Fail $Fail -OutputProfile $Profile -Concealed $true -Switches RestorePrivacySetting
+            $run.ExitCode | Should -Be $Code
+            (Get-Content "$($run.Folder)/graph.log.diagnostic") -join ' ' | Should -BeExactly $Trace
+            $run.Text | Should -Not -Match 'PRIVATE-'
+            $run.Concealed | Should -BeTrue
+            if ($Code -eq 0) {
+                $run.Text | Should -Match $script:banner
+                $run.Text | Should -Not -Match 'failed analysis and were skipped'
+            } else {
+                $run.Threw | Should -Match 'failed per-user analysis'
+                $run.Text | Should -Not -Match 'Anonymous diagnostic'
+            }
+            if ($Profile -eq 'Secure') { $run.Text | Should -Not -Match 'Anonymous diagnostic' }
+        } finally { Set-Content $entry -Value $original -NoNewline }
+    }
+
     It 'reports the schedule gap once before the original <Fail> abort' -ForEach @(
         @{ Fail='emptyDirectory'; Reason='no users found in tenant inventory' }
         @{ Fail='analysis'; Reason='failed per-user analysis' }
@@ -316,6 +476,7 @@ exit 0
         $run = Invoke-CloseOutRun -Fail $Fail
         $run.ExitCode | Should -Be 1
         $run.Threw | Should -Match $Reason
+        $run.Text | Should -Not -Match 'Anonymous diagnostic|PRIVATE-'
         $notice = 'PIM role schedules or principal types could not be verified completely'
         [regex]::Matches($run.Text,$notice).Count | Should -Be 1
         $run.Text.IndexOf($notice) | Should -BeLessThan $run.Text.IndexOf('THREW: ABORT:')
@@ -351,6 +512,15 @@ exit 0
         $notice = 'PIM role schedules or principal types could not be verified completely\. Priced Entra ID P2 downgrade assessments requiring review: 1\.'
         [regex]::Matches($run.Text,$notice).Count | Should -Be 1
         $warnings = Get-Content "$($run.Folder)/graph.log.warnings" -Raw
+        $warnings | Should -Not -Match 'Anonymous diagnostic'
+        if ($testProfile -eq 'Secure') {
+            $run.Text | Should -Not -Match 'Anonymous diagnostic'
+            Test-Path "$($run.Folder)/graph.log.diagnostic" | Should -BeFalse
+        } else {
+            $run.Text | Should -Match ($notice+' Anonymous diagnostic\.')
+            [regex]::Matches($run.Text,'Anonymous diagnostic').Count | Should -Be 1
+            (Get-Content "$($run.Folder)/graph.log.diagnostic") -join ' ' | Should -BeExactly 'PROJECT FORMAT'
+        }
         [regex]::Matches($warnings,$notice).Count | Should -Be 1
         $warnings | Should -Not -Match 'Directory-role PIM membership was incomplete'
         $warnings | Should -Match 'Independent collection warning'
@@ -382,6 +552,9 @@ exit 0
 
         It 'with -RestorePrivacySetting: restored, read back and reported as verified' {
             $run = Invoke-CloseOutRun -OutputProfile $OutputProfile -Concealed $true -Switches 'RestorePrivacySetting'
+            $trace="$($run.Folder)/graph.log.diagnostic"
+            if ($OutputProfile -eq 'Standard') { @(Get-Content $trace) | Should -Be @('PROJECT') }
+            else { Test-Path $trace | Should -BeFalse }
 
             $run.ExitCode | Should -Be 0 -Because $run.Output
             $run.Text | Should -Match $script:banner

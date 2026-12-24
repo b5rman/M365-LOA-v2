@@ -297,6 +297,43 @@ $archive = @{
 - Regeneration uses the same Word and Excel defaults as a live audit. Choose `-WordStyle Current` to opt into the newer house template.
 - Each result goes into its own folder after validation. Existing results remain available. **Validation** contains the exact reconciliation and file hashes. For otherwise eligible products with a known positive price and unverified billing, reports show the number of unassigned seats and ask for billing confirmation. Products without a confirmed positive price are excluded from this follow-up. Reproduce discloses amounts already counted by the original assessment, including any gaps in price or seat evidence. **Secure** output publishes only the two HTML files and customer workbook. Treat all generated files as customer data.
 
+### Consultant check for Conditional Access references
+
+The separate checkout tool `tools/Invoke-CaReferenceDiagnostic.ps1` checks direct user,
+group and role template assignments in enabled, report-only and disabled policies. It
+works without previous LOA reports. It does not check effective access or role membership.
+
+```powershell
+pwsh -NoProfile -File ./tools/Invoke-CaReferenceDiagnostic.ps1 -CheckOnly
+pwsh -NoProfile -File ./tools/Invoke-CaReferenceDiagnostic.ps1 -DevPackage $package -Live
+```
+
+The default is offline. For an explicit owner-run scan, set `$package` to an existing
+trusted package folder with its certificate-based connection configuration. The command
+uses the existing application grants and a separate process. It sends Graph GET requests
+only, leaves the reporting privacy setting alone and creates no customer deliverable.
+The scan stops scheduling work at 285 seconds. It allows up to 300 seconds overall,
+250 logical reads and 100 pages per list. Attempts count tool dispatches, excluding
+any retries inside the SDK. A parent process enforces the deadline if an SDK call
+blocks. The tool validates continuation links before dispatch and rejects an unexpected
+final destination. It cannot prevent or observe every redirect inside the SDK.
+
+Exit 0 means the offline check passed or the requested scan completed, even with
+findings. Exit 2 means partial coverage. Exit 1 means a prerequisite, connection or
+cleanup could not be verified. An unresolved reference does not establish a deletion.
+
+The console shows an anonymous summary with one next check per shared cause.
+Aliases apply only to that scan. The tool cannot attribute directory findings to
+account Reviews. No current scenario supplies the necessary structured evidence.
+An incomplete scan can leave policy rechecks pending near the request limit.
+
+For private details use `-Live -ShowPrivate` on a trusted, unrecorded local console.
+Add `-PolicyAlias P001` to focus on an affected policy and see its original user,
+group and role assignment arrays. Confirm the policy key locally each time.
+Native output redirection blocks this mode. Transcripts, pipes, host recording
+and screenshots can still capture the screen. Keep all output confidential.
+The command has no file or clipboard export.
+
 ## Output Files
 
 Ranked report sections use a fixed English sort order for ties. Remediation packages keep their phase and exact savings or compliance cost rank, followed by the displayed action title, underlying action and tags. Category tiles use displayed savings, account count, then category name. Word and Excel use the paired heatmap order for tied categories. A blank amount remains distinct from €0. Detailed account exports keep their source order. Regeneration can change timestamps and document metadata even when the displayed order is identical.

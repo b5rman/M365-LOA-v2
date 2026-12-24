@@ -82,6 +82,9 @@ try {
     foreach ($real in 'Helpers','Classes','AssessmentText','EntraCollection') {
         Copy-Item "$Tree/modules/$real.psm1" "$app/modules"
     }
+    if (Test-Path "$Tree/modules/CaConsultantDiagnostics.psm1") {
+        Copy-Item "$Tree/modules/CaConsultantDiagnostics.psm1" "$app/modules"
+    }
     $modules=@{
         Connection=@'
 function Connect-LOA { @{ TenantDisplayName='Fixture'; ExoConnected=$true; HiddenMembershipAccess=$(if ($global:B1Directory.Consent) {'Granted'} else {'Missing'}) } }

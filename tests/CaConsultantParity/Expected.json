@@ -1,0 +1,18 @@
+{
+  "base": "27e9a16ccff096a5207c8bf142bda6dcd9ea48b8",
+  "clock": "20261223_120000",
+  "requests": { "Granted": 20, "Missing": 21, "Preloaded": 20 },
+  "visibility": { "Granted": 0, "Missing": 1, "Preloaded": 0 },
+  "warningCount": 2,
+  "positions": [
+    ["Covered", "Rule 2; Rule 3", "0", "76.92", "NO_ACTIVITY; CA_COMPLIANCE"],
+    ["Covered", "Rule 2; Rule 4", "0", "76.92", "NO_ACTIVITY; CA_COMPLIANCE"],
+    ["NotCovered", "", "0", "0", "NO_ACTIVITY"],
+    ["Unknown", "", "145.20", "76.92", "INACTIVE_ADDON; CA_COMPLIANCE; GUEST_REVIEW"],
+    ["Unknown", "", "0", "76.92", "NO_ACTIVITY; CA_COMPLIANCE"],
+    ["Unknown", "", "0", "0", "DISABLED_ACCOUNT_REVIEW"],
+    ["Unknown", "", "0", "76.92", "FRONTLINE_BLOCKED; CA_COMPLIANCE; E3_TO_E1"]
+  ],
+  "facts": { "Accounts": 7, "Packages": 3, "Potential": 145.20, "Compliance": 384.60, "Planned": 145.20, "PlannedCompliance": 384.60 },
+  "target": { "AssessedCount": 1, "CurrentBaseAnnualEUR": 330.96, "TargetBaseAnnualEUR": 330.96, "CommittedAnnualEUR": 0, "AdditionalAnnualEUR": 0, "OpportunityAnnualEUR": 0 }
+}
