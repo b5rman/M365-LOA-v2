@@ -113,6 +113,34 @@ Describe 'Inventory, typed keys and lifecycle' {
         (Read-Fixture).Result.Result | Should -Be COMPLETE
         $trace.Count | Should -Be 1
     }
+    It 'keeps known references but marks coverage partial for an unknown user selector' {
+        $rules[0].conditions.users.futureSelector=@('PRIVATE-SELECTOR')
+        $r=(Read-Fixture).Result
+        $r.Result | Should -BeExactly PARTIAL
+        $r.IncompletePolicies | Should -Be 1
+        $r.MissingObjects | Should -Be 1
+        $r.Issues[0].State | Should -Not -Be LikelyOrphan
+        ($r | ConvertTo-Json -Depth 10) | Should -Not -Match 'PRIVATE-SELECTOR|futureSelector'
+    }
+    It 'does not treat an unrecognized user selector as a workload-only policy' {
+        $rules[0].conditions=@{
+            users=@{includeGroup=@(Get-FixtureKey 171)}
+            clientApplications=@{includeServicePrincipals=@('ServicePrincipalsInMyTenant')}
+        }
+        $pair=Read-Fixture
+        $pair.Result.Result | Should -BeExactly PARTIAL
+        $pair.Result.IncompletePolicies | Should -Be 1
+        $pair.Scan.Policies[$rules[0].id].Workload | Should -BeFalse
+        $trace.Count | Should -Be 1
+    }
+    It 'ignores OData annotations alongside supported selectors' {
+        $rules[0].conditions.users['@odata.type']='#microsoft.graph.conditionalAccessUsers'
+        $rules[0].conditions.users['excludeGroups@odata.count']=1
+        $r=(Read-Fixture).Result
+        $r.Result | Should -BeExactly COMPLETE
+        $r.IncompletePolicies | Should -Be 0
+        $r.Reference404s | Should -Be 1
+    }
     It 'keeps known positives with lower bound coverage on a malformed <Field>' -ForEach @(
         @{Field='excludeGroups';Bad='bad'}
         @{Field='includeGroups';Bad=@('All')}

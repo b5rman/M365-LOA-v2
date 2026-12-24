@@ -194,18 +194,31 @@ Describe 'Standard consultant comparison against pinned master' {
             { Assert-CaParity $ref.Granted $changed } | Should -Throw "*$Message*"
         }
     }
-    It 'rejects <Fault> at the actual child boundary' -ForEach @(
+    It 'rejects a substituted <Fault> in the child process' -ForEach @(
         @{Fault='Collector';Message='Stage origin: Get-EntraData'}
         @{Fault='Mapper';Message='Stage origin: Get-LoaCaScopeEvidence'}
-        @{Fault='Method';Message='Denied offline request: method'}
-        @{Fault='Host';Message='Denied offline request: host'}
-        @{Fault='Process';Message='Denied offline request: transport'}
-        @{Fault='Scanner';Message='Denied offline request: transport'}
-        @{Fault='Fallback';Message='Denied offline request: transport'}
-        @{Fault='Privacy';Message='Denied offline request: route'}
     ) {
         $tree=Join-Path $TestDrive "fault-$Fault"
         Initialize-CaArm $tree -Candidate
         { Invoke-CaArm $tree Granted $Fault } | Should -Throw "*$Message*"
+    }
+    It 'detects a swallowed <Fault> denial inside the running audit' -ForEach @(
+        @{Fault='Method';Reason='method';Call='Invoke-MgGraphRequest POST v1.0/identity/conditionalAccess/policies'}
+        @{Fault='Host';Reason='host';Call='Invoke-MgGraphRequest GET https://outside.invalid/'}
+        @{Fault='Privacy';Reason='route';Call='Invoke-MgGraphRequest GET v1.0/admin/reportSettings'}
+        @{Fault='Process';Reason='transport';Call='Start-Process node'}
+        @{Fault='Scanner';Reason='transport';Call='Invoke-CaReferenceDiagnostic'}
+        @{Fault='Fallback';Reason='transport';Call='Invoke-WebRequest https://outside.invalid/'}
+    ) {
+        $tree=Join-Path $TestDrive "fault-$Fault"
+        Initialize-CaArm $tree -Candidate
+        $entry="$tree/Invoke-M365LOA.ps1"
+        $source=Get-Content $entry -Raw
+        $anchor='$membershipWarning = Get-LoaMembershipWarning'
+        $source.Split($anchor,[StringSplitOptions]::None).Count | Should -Be 2
+        # Exercise the post-run denial ledger even when the caller catches the error.
+        $insert='try { '+$Call+' } catch { $null=$_ }'+[Environment]::NewLine
+        Set-Content -LiteralPath $entry -NoNewline -Value $source.Replace($anchor,$insert+$anchor)
+        { Invoke-CaArm $tree Granted } | Should -Throw "*Denied offline request: $Reason*"
     }
 }

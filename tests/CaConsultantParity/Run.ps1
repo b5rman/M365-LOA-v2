@@ -91,21 +91,6 @@ foreach ($blocked in 'Start-Process','Invoke-RestMethod','Invoke-WebRequest','Co
     'Connect-ExchangeOnline','node','pwsh','powershell','Start-Job','Invoke-Command','curl','Invoke-CaReferenceDiagnostic','Invoke-LoaCaReferenceScan') {
     Set-Item "function:global:$blocked" { Stop-CaRequest transport }
 }
-if ($Fault -in 'Method','Host','Privacy','Process','Scanner','Fallback') {
-    try {
-        switch ($Fault) {
-            Method { Invoke-MgGraphRequest POST v1.0/identity/conditionalAccess/policies }
-            Host { Invoke-MgGraphRequest GET https://outside.invalid/ }
-            Privacy { Invoke-MgGraphRequest GET v1.0/admin/reportSettings }
-            Process { Start-Process node }
-            Scanner { Invoke-LoaCaReferenceScan }
-            Fallback { Invoke-WebRequest 'https://outside.invalid/' }
-        }
-    } catch {
-        # The collector can swallow a transport exception. The independent ledger must survive.
-        if (!$script:CaTest.Denied.Count) { throw }
-    }
-}
 $stages=@{
     'Get-EntraData'='EntraCollection'; 'Get-LoaCaScopeEvidence'='EntraCollection'
     'Invoke-GraphWithRetry'='Helpers'; 'Get-LoaGroupSize'='Helpers'; 'Test-LoaMembershipUnavailable'='Helpers'; 'Build-UserContext'='UserContext'
@@ -120,12 +105,12 @@ function Assert-CaOrigin {
     }
 }
 function Assert-CaSdk {
-    foreach ($cmd in 'Invoke-MgGraphRequest','Get-MgDirectoryRole','Get-MgContext','Get-MgEnvironment') {
+    foreach ($cmd in 'Invoke-MgGraphRequest','Get-MgDirectoryRole','Get-MgContext','Get-MgEnvironment',
+        'Start-Process','Invoke-WebRequest','Invoke-CaReferenceDiagnostic','Invoke-LoaCaReferenceScan') {
         if ((Get-Command $cmd).ScriptBlock.File -ne $PSCommandPath) { throw "Wrong SDK origin: $cmd" }
     }
 }
 try {
-    if ($script:CaTest.Denied.Count) { throw "Denied offline request: $($script:CaTest.Denied)" }
     Assert-CaSdk
     foreach ($name in $stages.Keys) {
         $path="$Tree/modules/$($stages[$name]).psm1"

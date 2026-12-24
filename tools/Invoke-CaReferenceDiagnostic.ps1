@@ -166,6 +166,14 @@ function ConvertTo-CaPolicy($Item) {
     $valid=$true
     $included=$false
     $hasScope=$false
+    # Keep readable references, but an unsupported selector prevents both a
+    # complete result and a workload-only classification. Skip OData metadata.
+    foreach ($key in $scope.psbase.Keys) {
+        if ($key -cmatch '^@odata\.' -or
+            $key -cmatch '^(include|exclude)(Users|Groups|Roles|GuestsOrExternalUsers)(\z|@odata\.)') { continue }
+        $valid=$false
+        $hasScope=$true
+    }
     foreach ($side in 'include','exclude') {
         foreach ($type in 'User','Group','Role') {
             $name=$side+$type+'s'
