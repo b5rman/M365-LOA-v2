@@ -101,6 +101,23 @@ Get-RootFixture | ConvertTo-Json -Compress
         $manifest.testModules.Pester | Should -Be '5.7.1';$manifest.testModules.ImportExcel | Should -Be '7.8.10'
         $row=(& $exporter -SourceRoot $repo -OutputDirectory (Join-Path $TestDrive 'actual-export') -Mode Memory) | ConvertFrom-Json -AsHashtable
         $row.files.ContainsKey('modules/SecureReports.psm1') | Should -BeTrue
+        $relative='modules/CaConsultantDiagnostics.psm1'
+        $row.files.ContainsKey($relative) | Should -BeTrue
+        $dest=Join-Path $TestDrive 'actual-export'
+        $entry=Get-Content (Join-Path $dest 'Invoke-M365LOA.ps1') -Raw
+        $entry | Should -Match "Import-LoaMemoryModule 'modules/CaConsultantDiagnostics.psm1'"
+        $entry | Should -Match 'Import-Module .*CaConsultantDiagnostics\.psm1.*-DisableNameChecking'
+        $memory=New-Module -Name DiagnosticProbe -ScriptBlock ([scriptblock]::Create([IO.File]::ReadAllText((Join-Path $dest $relative))))
+        $disk=Import-Module (Join-Path $repo $relative) -PassThru -Force
+        foreach ($module in $memory,$disk) {
+            $module.ExportedFunctions.Keys | Should -Contain 'Get-LoaCaDiagnosticIssue'
+            $module.ExportedFunctions.Keys | Should -Contain 'Get-LoaCaDiagnosticCandidate'
+            $module.ExportedFunctions.Keys | Should -Contain 'Format-LoaCaConsultantNotice'
+            $module.ExportedFunctions.Keys | Should -Contain 'Get-LoaCaDiagnosticReviewInput'
+            (& $module { Format-LoaCaConsultantNotice @(Get-LoaCaDiagnosticIssue @{CaPolicyListComplete=$false}) }) |
+                Should -BeExactly 'The list of Conditional Access policies was incomplete.'
+            (& $module { Get-LoaCaDiagnosticIssue @{CaPolicyListComplete=$false} }).Operation | Should -BeExactly PolicyList
+        }
         $row.files.ContainsKey('postprocess/M365-AssessmentDoc.ps1') | Should -BeFalse
         $row.scenarioCount | Should -Be @(Get-ChildItem (Join-Path $repo 'scenarios') -Filter '*.ps1' -File).Count
     }

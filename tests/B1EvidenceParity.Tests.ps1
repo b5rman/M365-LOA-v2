@@ -173,14 +173,30 @@ Describe 'B1 C0 evidence parity' {
         # C5 records five existing pricing operands in presentation metadata
         # (025 twice, 050, 255, 260). The Helpers export list also gained
         # the display-only Intune matcher. Keep every occurrence pinned.
-        $current.Count | Should -Be 226
+        $modulePath='modules/CaConsultantDiagnostics.psm1'
+        $prior=@($current | Where-Object { $_.Split('|')[0] -cne $modulePath })
+        $extra=@($current | Where-Object { $_.Split('|')[0] -ceq $modulePath })
+        $prior.Count | Should -Be 226
+        $priorBytes=[Text.Encoding]::UTF8.GetBytes(($prior -join [char]10))
+        [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($priorBytes)) | Should -BeExactly '2EBD8116FA875495EC15D966F0DAA16D14C53CE557393788056874BB2E80A015'
+        $extra.Count | Should -Be 6
+        $extra | Should -BeExactly @(
+            'modules/CaConsultantDiagnostics.psm1|Get-LoaCaDiagnosticIssue|''CaPoliciesIncludeAll''|''CaPoliciesIncludeAll'',''CaPoliciesScoped'',''RiskPoliciesIncludeAll'',''RiskPoliciesScoped'''
+            'modules/CaConsultantDiagnostics.psm1|Get-LoaCaDiagnosticIssue|''CaPoliciesScoped''|''CaPoliciesIncludeAll'',''CaPoliciesScoped'',''RiskPoliciesIncludeAll'',''RiskPoliciesScoped'''
+            'modules/CaConsultantDiagnostics.psm1|Get-LoaCaDiagnosticIssue|''RiskPoliciesIncludeAll''|''CaPoliciesIncludeAll'',''CaPoliciesScoped'',''RiskPoliciesIncludeAll'',''RiskPoliciesScoped'''
+            'modules/CaConsultantDiagnostics.psm1|Get-LoaCaDiagnosticIssue|''RiskPoliciesScoped''|''CaPoliciesIncludeAll'',''CaPoliciesScoped'',''RiskPoliciesIncludeAll'',''RiskPoliciesScoped'''
+            'modules/CaConsultantDiagnostics.psm1|Get-LoaCaDiagnosticIssue|CaPoliciesSkipped|$complete=$EntraData.CaPolicyListComplete -eq $true -and !$EntraData.CaPoliciesSkipped'
+            'modules/CaConsultantDiagnostics.psm1|Get-LoaCaDiagnosticIssue|CaPoliciesSkipped|$EntraData.CaPoliciesSkipped'
+        )
+        $current.Count | Should -Be 232
+        $current.Count | Should -Be ($prior.Count+$extra.Count)
         $masterHash='1F6D299D88A64D136C5CCBF5510768F38D3F1D322CB1D57FE69BF6BAC9F0F5BB'
         # 025/260 qualify the display flag by price. 040 prefers the role explanation.
         # The Azure Virtual Desktop hold lengthens three of these statements (the required context fields, the tenant
         # context and the Helpers export list) and changes no Conditional Access expression. The Premium Per User access
         # review (card 174) adds two names to that export list and changes no Conditional Access expression either.
         # Audit finding 36 adds names to the required context fields and to that export list, and changes no Conditional Access expression.
-        $mappedHash='2EBD8116FA875495EC15D966F0DAA16D14C53CE557393788056874BB2E80A015'
+        $mappedHash='8EF698147002A7830F4E6033AED8280628AE3D5F839270BB55E6B70FF578A584'
         [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes(($base -join "`n")))) | Should -BeExactly $masterHash
         $actual=[Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes(($current -join "`n"))))
         if ($actual -cne $mappedHash) { Compare-Object $base $current -CaseSensitive | Out-String | Write-Host }

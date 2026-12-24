@@ -273,6 +273,19 @@ if ($env:LOA_RUNTIME_HOST -eq 'MemoryV1') {
 } else {
     Import-Module "$PSScriptRoot\modules\EntraCollection.psm1" -Force -DisableNameChecking
 }
+# Collection diagnostics are optional. Never call a previously loaded copy
+# after an import failure or create consultant output in the Secure profile.
+$caDiagnosticsLoaded = $false
+if ($OutputProfile -eq 'Standard') {
+    try {
+        if ($env:LOA_RUNTIME_HOST -eq 'MemoryV1') {
+            Import-LoaMemoryModule 'modules/CaConsultantDiagnostics.psm1'
+        } else {
+            Import-Module "$PSScriptRoot\modules\CaConsultantDiagnostics.psm1" -Force -DisableNameChecking -ErrorAction Stop
+        }
+        $caDiagnosticsLoaded = $true
+    } catch { $caDiagnosticsLoaded = $false }
+}
 if ($env:LOA_RUNTIME_HOST -eq 'MemoryV1') {
     Import-LoaMemoryModule 'modules/UserContext.psm1'
 } else {
@@ -866,6 +879,21 @@ foreach ($account in $allUPNs) {
 $preCA = $caMap.General; $preRisk = $caMap.Risk
 $_scopedCa = $caMap.ScopedGeneral; $_scopedRisk = $caMap.ScopedRisk
 $_caUnknown = $caMap.UnknownGeneral; $_riskUnknown = $caMap.UnknownRisk
+# Only a disposable synthetic test copy enables this index. Release it before
+# reporting on every exit from analysis, independently of privacy close-out.
+$caLinkEnabled = $false
+$caLinkIndex = $null
+try {
+$caDiagnosticIssues = @()
+if ($caDiagnosticsLoaded) {
+    try {
+        if ($caLinkEnabled -and $OutputProfile -eq 'Standard') {
+            $caDiagnosticIssues = @(Get-LoaCaDiagnosticIssue -EntraData $EntraData -ScopeMap $caMap -GuestUpns $_guestUpns -LinkIndex ([ref]$caLinkIndex))
+        } else {
+            $caDiagnosticIssues = @(Get-LoaCaDiagnosticIssue -EntraData $EntraData)
+        }
+    } catch { $caDiagnosticIssues = @() }
+}
 
 # -- Pre-compute per-user MDO coverage (avoids per-user source merging + string ops) --
 $preMdo = @{}  # UPN -> @{ Coverage=; NonBuiltIn=; Summary= }
@@ -1360,13 +1388,31 @@ foreach ($upn in $allUPNs) {
         continue
     }
 
+    # Outside the account failure path. Do not retain or export the projection.
+    if ($caLinkIndex -and $caDiagnosticIssues.Count -and $recommendations.Count) {
+        try { $null = Get-LoaCaDiagnosticReviewInput -Index $caLinkIndex -Account $upn -Recommendations $recommendations }
+        catch { $null = $_ }
+    }
+
     # Progress indicator
     if ($userCount % 100 -eq 0) {
         Write-Host "    $userCount / $($allUPNs.Count) users processed ..." -ForegroundColor DarkGray
     }
 }
+} finally {
+    if ($null -ne $caLinkIndex) {
+        try { $caLinkIndex.Clear() } catch { $null = $_ }
+        $caLinkIndex = $null
+    }
+}
 $membershipWarning = Get-LoaMembershipWarning -Gaps $EntraData.MembershipGaps -PricedPimAccounts $_pricedPimAccounts.Count
 if ($membershipWarning) { Write-Warning $membershipWarning; [void]$SkippedWarnings.Add($membershipWarning) }
+if ($caDiagnosticIssues.Count -and $userRows.Count -and $OutputProfile -eq 'Standard') {
+    try {
+        $caNotice = Format-LoaCaConsultantNotice -Issues $caDiagnosticIssues
+        if ($caNotice) { Write-Host "  $caNotice" -ForegroundColor DarkCyan }
+    } catch { $null = $_ } # Optional explanation. Preserve all original warnings and failures.
+}
 if ($_roleEvidenceOpenCount -gt 0) {
     $_roleEvidenceMsg = "Admin role evidence incomplete - $_roleEvidenceOpenCount account(s) could not be confirmed as non-admin or as in or out of a role-based Conditional Access scope; the assessments that need that were withheld, so this run understates the optimization potential"
     Write-Log $_roleEvidenceMsg -Level WARN

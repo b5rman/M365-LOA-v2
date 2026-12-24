@@ -32,6 +32,7 @@
   "moduleFiles": [
     "modules/AssessmentText.psm1",
     "modules/AuditLogCollection.psm1",
+    "modules/CaConsultantDiagnostics.psm1",
     "modules/Classes.psm1",
     "modules/ComplianceCollection.psm1",
     "modules/Connection.psm1",

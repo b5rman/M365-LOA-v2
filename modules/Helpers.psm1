@@ -474,6 +474,8 @@ function Reset-LoaGroupMembershipState {
     $script:HiddenAccess = if ($Access -in 'Granted','Missing') { $Access } else { 'Unverified' }
     $script:MembershipWarningSent = $false
     $script:GroupVisibility = @{}
+    $script:VisibilityObservations = @{}
+    $script:ThresholdOnlySizes = @{}
     $script:__groupMemberCache = @{}
     $script:MembershipReads = @{}
     $script:MembershipGaps = @{}
@@ -504,11 +506,23 @@ function Test-LoaMembershipUnavailable {
     if (-not $GroupId) { return $true }
     if (-not $script:GroupVisibility.ContainsKey($GroupId)) {
         $script:GroupVisibility[$GroupId] = 'Unresolved'
+        $observation = @{State='Omitted'; Status=$null}
+        $script:VisibilityObservations[$GroupId] = $observation
         try {
             $uri = 'v1.0/groups/' + [uri]::EscapeDataString($GroupId) + '?$select=id,visibility'
             $group = Invoke-GraphWithRetry -Method GET -Uri $uri -RedactRequest
-            if ($group.Id -eq $GroupId) { Set-LoaGroupVisibility -Group $group }
-        } catch { } # Reuse Unresolved for this run. No per-group diagnostic.
+            if ($group.Id -eq $GroupId) {
+                Set-LoaGroupVisibility -Group $group
+                if ($script:GroupVisibility[$GroupId] -ne 'Unresolved') { $observation.State='Read' }
+            } else { $observation.State='Invalid' }
+        } catch {
+            # Keep only the status of this visibility GET. Never retry it for diagnostics.
+            $observation.State='Failed'
+            # Failure parsing is diagnostic only. Even a malformed SDK exception
+            # must leave the original unresolved visibility and cached gap intact.
+            try { $observation.Status=(Get-LoaGraphFailureInfo -ErrorRecord $_).Status }
+            catch { $observation.Status=$null }
+        }
     }
     if ($script:GroupVisibility[$GroupId] -ne 'Ordinary') { $script:MembershipGaps[$GroupId] = $true; return $true }
     return $false
@@ -566,6 +580,7 @@ function Get-LoaGroupSize {
         if ($script:PolicySizeFallback.ContainsKey($GroupId) -or
             ($script:__groupMemberCache[$GroupId] -and $script:__groupMemberCache[$GroupId].Contains('[ALL_TENANT]'))) {
             # Legacy marker proves the threshold only.
+            $script:ThresholdOnlySizes[$GroupId] = $true
             $size = 10001
         } else {
             try {
@@ -577,6 +592,18 @@ function Get-LoaGroupSize {
         $script:MembershipSizes[$GroupId] = $size
     }
     return $script:MembershipSizes[$GroupId]
+}
+
+function Get-LoaTraversalObservation($Traversal) {
+    $countState = if ($null -eq $Traversal.FirstCount) { 'Unavailable' }
+                  elseif ($Traversal.DistinctCount -lt $Traversal.FirstCount) { 'Short' }
+                  elseif ($Traversal.DistinctCount -gt $Traversal.FirstCount) { 'Surplus' }
+                  else { 'Matched' }
+    @{
+        Operation='Membership'; Status=$Traversal.Status; Pages=$Traversal.Pages
+        FailedPage=$Traversal.FailedPage; Complete=$Traversal.Complete
+        Reason=$Traversal.FailureReason; CountState=$countState
+    }
 }
 
 function Get-LoaGroupReadEvidence {
@@ -594,7 +621,26 @@ function Get-LoaGroupReadEvidence {
         }
     }
     $accessGap = Test-LoaMembershipUnavailable $GroupId
+    # Keep the independent size, visibility and membership operations separate.
+    # An unsuccessful repeat lives on SecondTraversal, never on the priced read.
+    $last = $read.SecondTraversal ?? $read
+    $lookup = $script:VisibilityObservations[$GroupId]
+    $sizeState = if (!$Policy) { 'NotRequested' }
+                 elseif ($script:ThresholdOnlySizes[$GroupId] -or $size -gt [int]::MaxValue) { 'ThresholdOnly' }
+                 elseif ($null -eq $size) { 'Unavailable' }
+                 else { 'Measured' }
     return @{
+        Diagnostic=@{
+            First=Get-LoaTraversalObservation $first
+            Last=Get-LoaTraversalObservation $last
+            Recovery=$read.Recovery
+            Size=@{ Operation='Size'; State=$sizeState; Count=$(if ($sizeState -eq 'Measured') { [int]$size }) }
+            Visibility=@{
+                Operation='Visibility'; Status=$lookup.Status
+                State=$(if ($script:HiddenAccess -eq 'Granted') { 'Granted' } elseif ($lookup) { $lookup.State } else { 'Preloaded' })
+                Classification=$script:GroupVisibility[$GroupId]; Access=$script:HiddenAccess; Gap=$accessGap
+            }
+        }
         Members=$members; FirstMembers=$original; FirstCount=$first.FirstCount
         FirstComplete=($first.Complete -or $first.FailureReason -in 'CountShortfall','MembershipAccess')
         FirstCause=$first.FailureReason; Cause=$read.FailureReason; Recovery=$read.Recovery

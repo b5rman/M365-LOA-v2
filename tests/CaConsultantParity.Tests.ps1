@@ -1,0 +1,211 @@
+Describe 'Consultant comparison boundary' {
+    BeforeAll {
+        . "$PSScriptRoot/B1Parity/Transfer.ps1"
+        . "$PSScriptRoot/CaConsultantFixtures.ps1"
+    }
+    It 'round trips each source independently and rejects a lost recovery field' {
+        foreach ($mode in 'Granted','Missing','Preloaded') {
+            $fixture = Get-CaFixture $mode
+            $source = $fixture.Metadata
+            Assert-CaProjection $source
+            $copy = Copy-B1Result $source
+            $copy.Recovery.GetType() | Should -Be $source.Recovery.GetType()
+            Assert-CaProjection $copy
+            $copy.Recovery.Attempts.GetType() | Should -Be ([object[]])
+            $copy.Recovery.Attempts[0].GetType() | Should -Be ([int])
+            $copy.Direct.GetType() | Should -Be ([bool])
+            $copy.Recovery.State.GetType() | Should -Be ([string])
+            $existing=Copy-B1Result @{Uses=$fixture.ExistingUses}
+            $existing.Uses.SetEquals($fixture.ExistingUses) | Should -BeTrue
+            { Assert-CaProjection @{ Recovery=@{ Bad=$fixture.ExistingUses } } } | Should -Throw '*Unsupported projection*'
+            ($null -eq $copy.Recovery.Status) | Should -BeTrue
+            $wire = $copy | ConvertTo-Json -Depth 10 | ConvertFrom-Json -AsHashtable
+            $wire.Recovery.Remove('Status')
+            { Restore-B1Value $source $wire } | Should -Throw '*key count changed*'
+        }
+    }
+}
+
+Describe 'Standard consultant comparison against pinned master' {
+    BeforeAll {
+        . "$PSScriptRoot/CaConsultantParity/Arms.ps1"
+        $ref=@{}
+        $actual=@{}
+        $modes='Granted','Missing','Preloaded'
+        # No candidate starts until all three independent self-checks pass.
+        foreach ($mode in $modes) {
+            $base=Join-Path $TestDrive "base-$mode"
+            $repeat=Join-Path $TestDrive "repeat-$mode"
+            Initialize-CaArm $base
+            Initialize-CaArm $repeat
+            $ref[$mode]=Invoke-CaArm $base $mode
+            Assert-CaBaseline $ref[$mode] $mode
+            Assert-CaParity $ref[$mode] (Invoke-CaArm $repeat $mode)
+        }
+        foreach ($mode in $modes) {
+            # Only the Standard information stream gains a line. Keep the master
+            # self-checks, comparator, warning streams and all export pins intact.
+            $notice='  One enabled Conditional Access policy has an exclusion whose group membership could not be verified. The membership request returned 404. The read-only reference check can show whether the group still resolves.'
+            if ($mode -eq 'Missing') {
+                $notice+=' An assignment check was incomplete for one enabled Conditional Access policy (direct exclusion). The group visibility lookup returned 404.'
+            }
+            $lines=$ref[$mode].Console
+            $anchor=@($lines -cmatch '^  7 users analyzed \(\d+ recommendations\) in <duration>$')
+            if ($anchor.Count -ne 1) { throw 'Expected one analysis completion message' }
+            $ref[$mode].Console=@(foreach ($line in $lines) {
+                if ($line -ceq $anchor[0]) { $notice }
+                $line
+            })
+            $tree=Join-Path $TestDrive "candidate-$mode"
+            Initialize-CaArm $tree -Candidate
+            $actual[$mode]=Invoke-CaArm $tree $mode
+        }
+    }
+
+    It 'matches every observation for <Mode>' -ForEach @('Granted','Missing','Preloaded' | ForEach-Object { @{Mode=$_} }) {
+        Assert-CaParity $ref[$Mode] $actual[$Mode]
+        Assert-CaBaseline $actual[$Mode] $Mode
+    }
+    It 'keeps one direct exclusion, two known matches and a separate restoration' {
+        $d=Get-CaFixture Granted
+        $d.Policies.Count | Should -Be 10
+        @($d.Policies | Where-Object state -eq enabled).Count | Should -Be 4
+        $d.Inventory.IdToUpn[$d.Policies[0].conditions.users.excludeUsers[0]] | Should -Be $d.Users[2]
+        $d.Policies[0].conditions.users.excludeGroups | Should -Be @($d.Groups.Missing)
+        @($d.Groups.Values | Sort-Object -Unique).Count | Should -Be 3
+        $actual.Granted.Cards[2].Tags | Should -Not -Contain CA_COMPLIANCE
+        $actual.Granted.Cards[0].Tags | Should -Contain CA_COMPLIANCE
+        $paid=@($actual.Granted.Cards[4].Recommendations | Where-Object Tag -eq CA_COMPLIANCE)
+        $paid.Count | Should -Be 1
+        $paid[0].Confidence | Should -BeExactly Review
+        $paid[0].ComplianceCost | Should -Be 76.92
+    }
+    It 'retains all book entries and clears the real synthetic index even if every post-row projection throws' {
+        $tree=Join-Path $TestDrive 'throwing-index'
+        Initialize-CaArm $tree -Candidate
+        $entry="$tree/Invoke-M365LOA.ps1"
+        $source=(Get-Content $entry -Raw).Replace('$caLinkEnabled = $false','$caLinkEnabled = $true')
+        $call='$null = Get-LoaCaDiagnosticReviewInput'
+        $source=$source.Replace($call,'$indexProbe=$caLinkIndex; $indexCalls++; '+$call)
+        $close='# PRIVACY CLOSE-OUT (opt-in)'
+        $check='if (!$indexCalls -or $null -eq $indexProbe -or $indexProbe.Count -or $caLinkIndex) { throw "Index lifetime" }'
+        $source=$source.Replace($close,$check+[Environment]::NewLine+$close)
+        Set-Content $entry -NoNewline -Value $source
+        $module="$tree/modules/CaConsultantDiagnostics.psm1"
+        $body=Get-Content $module -Raw
+        $anchor='$positions=@(for'
+        $body.Split($anchor,[StringSplitOptions]::None).Count | Should -Be 2
+        $fault='if ($Index.Run) { Add-Content "$PSScriptRoot/attempts.txt" "attempt" }; throw "PRIVATE-LINK"'
+        Set-Content $module -NoNewline -Value $body.Replace($anchor,$fault+[Environment]::NewLine+$anchor)
+        $arm=Invoke-CaArm $tree Granted
+        @(Get-Content "$tree/modules/attempts.txt").Count | Should -Be 7
+        Assert-CaParity $ref.Granted $arm
+    }
+
+    It 'detects <Fault> even if totals agree' -ForEach @(
+        @{Fault='balanced cents';Message='Different Rows'}
+        @{Fault='lost tag';Message='Different Cards'}
+        @{Fault='added warning';Message='Different Warnings'}
+        @{Fault='extra request';Message='Different Requests'}
+        @{Fault='private value';Message='Private export value'}
+        @{Fault='alternate estimate';Message='Different Plan'}
+        @{Fault='retry order';Message='Different Requests'}
+        @{Fault='lost marker';Message='Different Cards'}
+        @{Fault='added notice';Message='Different Console'}
+        @{Fault='duplicate notice';Message='Different Console'}
+        @{Fault='moved notice';Message='Different Console'}
+        @{Fault='missing notice';Message='Different Console'}
+        @{Fault='raw reference';Message='Different Console'}
+        @{Fault='duplicate warning';Message='Different StreamWarnings'}
+        @{Fault='confidence';Message='Different Rows'}
+    ) {
+        # Fresh wire copy for each fault. Never mutate the reference or another candidate.
+        $copy=Get-Content "$TestDrive/candidate-Granted.json" -Raw | ConvertFrom-Json -AsHashtable -DateKind String -Depth 80
+        switch ($Fault) {
+            'balanced cents' {
+                $col='Estimated Annual Savings (EUR)'
+                ($copy.Rows | Where-Object { $_.$col -eq '145.20' }).$col='145.19'
+                $copy.Rows[0][$col]='0.01'
+                ($copy.Rows | Measure-Object -Property $col -Sum).Sum | Should -Be 145.20
+            }
+            'lost tag' { $copy.Cards[0].Tags=@('NO_ACTIVITY') }
+            'added warning' { $copy.Warnings+=@('Unexpected') }
+            'extra request' { $copy.Requests+=@($copy.Requests[0]) }
+            'private value' { $copy.Exports.SummaryText+='PRIVATE-CANARY' }
+            'alternate estimate' { $copy.Plan.TargetLicense.AdditionalAnnualEUR=0.01 }
+            'retry order' { $copy.Requests[9],$copy.Requests[10]=$copy.Requests[10],$copy.Requests[9] }
+            'added notice' { $copy.Console+=@('Unexpected notice') }
+            'duplicate notice' { $copy.Console+=@($copy.Console -match 'membership request returned 404') }
+            'moved notice' {
+                $copy.Console=@($copy.Console -notmatch 'membership request returned 404')+@($copy.Console -match 'membership request returned 404')
+            }
+            'missing notice' { $copy.Console=@($copy.Console -notmatch 'membership request returned 404') }
+            'raw reference' { $copy.Console=$copy.Console -replace 'membership request',(Get-CaFixture Granted).Groups.Missing }
+            'duplicate warning' { $copy.StreamWarnings+=@($copy.StreamWarnings[0]) }
+            'confidence' {
+                $row=$copy.Rows | Where-Object 'Assessment Confidence' -eq Review | Select-Object -First 1
+                $row.'Assessment Confidence'='High'
+            }
+            'lost marker' { $copy.Cards[4].Stamp.CaScopeEvidence.Markers=@() }
+        }
+        { Assert-CaParity $ref.Granted $copy } | Should -Throw "*$Message*"
+    }
+    It 'detects <Fault> in a disposable product copy' -ForEach @(
+        @{Fault='row shift';Message='Different Rows'}
+        @{Fault='removed tag';Message='Different Rows'}
+        @{Fault='customer warning';Message='Different Warnings'}
+        @{Fault='directory read';Message='Different Requests'}
+        @{Fault='export leak';Message='Private export value'}
+        @{Fault='scanner call';Message='Denied offline request: transport'}
+    ) {
+        $tree=Join-Path $TestDrive ("product-"+$Fault.Replace(' ','-'))
+        Initialize-CaArm $tree -Candidate
+        $file="$tree/Invoke-M365LOA.ps1"
+        $anchor='$userRows.Add($row)'
+        $insert=switch ($Fault) {
+            'row shift' {
+                'if ($userCount -eq 4) { $row."Estimated Annual Savings (EUR)"="145.19" }'
+                'if ($userCount -eq 5) { $row."Estimated Annual Savings (EUR)"="0.01" }'
+            }
+            'removed tag' { 'if ($userCount -eq 1) { $row."All Tags"="NO_ACTIVITY" }' }
+            'customer warning' {
+                $anchor='$membershipWarning = Get-LoaMembershipWarning'
+                '$SkippedWarnings.Add("Unexpected customer warning")'
+            }
+            'directory read' {
+                $file="$tree/modules/EntraCollection.psm1"
+                $anchor='$listing = Read-GraphListComplete -Uri $uri -ValidateOrigin'
+                '$null=Invoke-MgGraphRequest -Method GET -Uri $uri'
+            }
+            'export leak' { 'if ($userCount -eq 5) { $row.Assessment="PRIVATE-CANARY" }' }
+            'scanner call' { 'if ($userCount -eq 1) { try { Invoke-LoaCaReferenceScan } catch { $null=$_ } }' }
+        }
+        $source=Get-Content $file -Raw
+        $source.Split($anchor,[StringSplitOptions]::None).Count | Should -Be 2
+        $lf=[Environment]::NewLine
+        Set-Content -NoNewline -LiteralPath $file -Value $source.Replace($anchor,($insert -join $lf)+$lf+$anchor)
+        if ($Fault -eq 'scanner call') {
+            { Invoke-CaArm $tree Granted } | Should -Throw "*$Message*"
+        } else {
+            $changed=Invoke-CaArm $tree Granted
+            if ($Fault -in 'row shift','removed tag') {
+                ($changed.Rows | Measure-Object -Property 'Estimated Annual Savings (EUR)' -Sum).Sum | Should -Be 145.20
+            }
+            { Assert-CaParity $ref.Granted $changed } | Should -Throw "*$Message*"
+        }
+    }
+    It 'rejects <Fault> at the actual child boundary' -ForEach @(
+        @{Fault='Collector';Message='Stage origin: Get-EntraData'}
+        @{Fault='Mapper';Message='Stage origin: Get-LoaCaScopeEvidence'}
+        @{Fault='Method';Message='Denied offline request: method'}
+        @{Fault='Host';Message='Denied offline request: host'}
+        @{Fault='Process';Message='Denied offline request: transport'}
+        @{Fault='Scanner';Message='Denied offline request: transport'}
+        @{Fault='Fallback';Message='Denied offline request: transport'}
+        @{Fault='Privacy';Message='Denied offline request: route'}
+    ) {
+        $tree=Join-Path $TestDrive "fault-$Fault"
+        Initialize-CaArm $tree -Candidate
+        { Invoke-CaArm $tree Granted $Fault } | Should -Throw "*$Message*"
+    }
+}
