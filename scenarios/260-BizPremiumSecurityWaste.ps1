@@ -222,6 +222,7 @@
             $rec = [Recommendation]::new()
             $rec.Text = "Holds $(Resolve-SkuFriendlyName $userBizPrem) ($([char]0x20AC)$($premPrice.ToString('N2', [cultureinfo]::InvariantCulture))/mo) which includes Intune, Defender for Business, Entra ID P1, and Defender for Office 365 (MDO P1). No managed devices were found. A downgrade to $stdName260 may be worth considering, but that edition is not in the current price catalogue, so the saving could not be quantified. Review once current pricing is confirmed."
             $rec.Savings = 0; $rec.Confidence = 'Review'; $rec.Tier = 2
+            $rec.Metadata.SharedActivationMove = @{ Source = $userBizPrem; Target = $stdSku260 }   # finding 36
             if ($dlpBlocked260) {
                 $rec.Text = "Holds $(Resolve-SkuFriendlyName $userBizPrem) and no managed devices were found. A downgrade to $stdName260 is not proposed while the Exchange data loss prevention right is open.$($dlpGate260.Note)"
                 $rec.Metadata['RemediationIneligible'] = $true
@@ -592,6 +593,7 @@
             $rec.Metadata.CaScopeNote = if ($rec.Metadata.CaReplacement -and $scopeView.General.Note) {
                 $scopeView.General.Note
             } else { $scopeView.ScopedGeneral.Note ?? $scopeView.General.Note }
+            $rec.Metadata.SharedActivationMove = @{ Source = $userBizPrem; Target = $stdSku260; Basis = "$(if ($mamLeg260.Kind -eq 'Netted') { $mamNote260 })$complianceNote$mdoPrecautionNote260" }   # finding 36: the engine asks, of this card only
             $results.Add($rec)
         }
 

@@ -891,6 +891,24 @@ function ConvertTo-DoubleField {
     return 0
 }
 
+function ConvertTo-LoaYesNo {
+    <#
+    .SYNOPSIS
+        A report cell that says Yes or No, as [bool], or $null where it says neither.
+    .DESCRIPTION
+        Audit finding 36. A Boolean, or the text Yes, No, True or False (trimmed, any letter case). Everything else, a blank and a number
+        included, reads $null: a cast would turn the text 'False' into $true and a blank into $false.
+    #>
+    param([AllowNull()] $Value)
+    if ($Value -is [bool]) { return $Value }
+    if ($Value -isnot [string]) { return $null }
+    switch ($Value.Trim()) {
+        { $_ -in 'Yes', 'True' }  { return $true }
+        { $_ -in 'No', 'False' }  { return $false }
+    }
+    return $null
+}
+
 function ConvertTo-LoaWholeNumber {
     <#
     .SYNOPSIS
@@ -9949,8 +9967,19 @@ function Get-LoaAvdSurvivor {
         [AllowNull()] $PriorResults,
         [AllowEmptyString()] [AllowNull()] [string]$RemovedSku
     )
-    if ((Get-LoaDlpValue -Source $Tenant -Name 'UserLicenseOffTokensMap') -isnot [System.Collections.IDictionary]) { return $null }
     $skuData = Get-LoaDlpValue -Source $Tenant -Name 'SkuData'
+    foreach ($sku in (Get-LoaStayingSkus -Ctx $Ctx -Tenant $Tenant -PriorResults $PriorResults -RemovedSku $RemovedSku -RequiredPlans $script:LoaAvdWindowsPlans)) {
+        if (Test-LoaSkuCarriesAvdRight -Sku $sku -SkuData $skuData) { return $sku }
+    }
+    return $null
+}
+
+function Get-LoaStayingSkus {
+    # The licenses shown to stay once $RemovedSku goes, for Get-LoaAvdSurvivor and Get-LoaSharedActivationSurvivor: held, not named by an
+    # earlier booked card, and with none of $RequiredPlans switched off. Nothing where the tenant carries no per-license switched-off map, or
+    # where an earlier card books without naming its license and is not on the neutral list.
+    param([Parameter(Mandatory)] $Ctx, [Parameter(Mandatory)] $Tenant, [AllowNull()] $PriorResults, [AllowEmptyString()] [AllowNull()] [string]$RemovedSku, [string[]]$RequiredPlans)
+    if ((Get-LoaDlpValue -Source $Tenant -Name 'UserLicenseOffTokensMap') -isnot [System.Collections.IDictionary]) { return }
     $off = Get-LoaUserLicenseOffEntry -Ctx $Ctx -Tenant $Tenant
     # Assigned before use: the helper returns the set behind a unary comma.
     $claimed = Get-PriorClaimedSkus -PriorResults $PriorResults
@@ -9958,7 +9987,7 @@ function Get-LoaAvdSurvivor {
         foreach ($tag in @($PriorResults.Keys)) {
             if ($script:LoaAvdNeutralTags -contains $tag) { continue }
             foreach ($rec in @($PriorResults[$tag])) {
-                if ($null -ne $rec -and $rec.Savings -gt 0 -and @(if ($rec.Metadata) { $rec.Metadata['FlaggedSkus'] | Where-Object { $_ } }).Count -eq 0) { return $null }
+                if ($null -ne $rec -and $rec.Savings -gt 0 -and @(if ($rec.Metadata) { $rec.Metadata['FlaggedSkus'] | Where-Object { $_ } }).Count -eq 0) { return }
             }
         }
     }
@@ -9966,10 +9995,117 @@ function Get-LoaAvdSurvivor {
     foreach ($sku in @($Ctx.SkuList)) {
         if (-not $dropped -and $sku -eq $RemovedSku) { $dropped = $true; continue }
         if ($claimed -contains $sku) { continue }
-        if ($off -and $off.Contains("$sku") -and @($off["$sku"] | Where-Object { $script:LoaAvdWindowsPlans -contains $_ }).Count -gt 0) { continue }
-        if (Test-LoaSkuCarriesAvdRight -Sku $sku -SkuData $skuData) { return $sku }
+        if ($off -and $off.Contains("$sku") -and @($off["$sku"] | Where-Object { $RequiredPlans -contains $_ }).Count -gt 0) { continue }
+        $sku
+    }
+}
+
+# Shared computer activation comes with Microsoft 365 Apps for enterprise, alone or inside a suite, and with Business Premium as the only
+# business plan (learn.microsoft.com/microsoft-365-apps/licensing-activation/overview-shared-computer-activation, read 2026-12-23). These
+# spellings of the standalone license have no suite row in the catalogue.
+$script:LoaSharedActivationAppsSkus = @('OFFICESUBSCRIPTION', 'OFFICESUBSCRIPTION_FACULTY', 'OFFICESUBSCRIPTION_STUDENT')
+$script:LoaSharedActivationPlans = @('OFFICESUBSCRIPTION', 'OFFICE_BUSINESS', 'O365_BUSINESS')
+
+function Test-LoaSkuCarriesSharedActivation {
+    <#
+    .SYNOPSIS
+        Does this license let a person activate Office on a shared computer? $false for a license the catalogue does not place.
+    .DESCRIPTION
+        Audit finding 36. An unattended license is no person's. The Visio and Project desktop plans carry the right for their own app only,
+        and a device license is not the user's, so neither counts.
+    #>
+    param([AllowEmptyString()] [AllowNull()] [string]$Sku, [AllowNull()] $SkuData)
+    if ([string]::IsNullOrWhiteSpace($Sku) -or $Sku -match '_RPA|unattended') { return $false }
+    if ($script:LoaSharedActivationAppsSkus -contains $Sku) { return $true }
+    if ($SkuData -isnot [System.Collections.IDictionary]) { return $false }
+    if (@($SkuData['BusinessPremiumSkus']) -contains $Sku) { return $true }
+    $suites = $SkuData['SuiteIncludes']
+    if ($suites -isnot [System.Collections.IDictionary]) { return $false }
+    if (-not $suites.ContainsKey($Sku)) { $Sku = Resolve-SkuCanonicalBase -Sku $Sku -SkuData $SkuData }
+    return $suites.ContainsKey($Sku) -and @($suites[$Sku]) -contains 'OFFICESUBSCRIPTION'
+}
+
+function Get-LoaSharedActivationSurvivor {
+    <#
+    .SYNOPSIS
+        The first license that keeps shared computer activation for a person once $RemovedSku goes, or $null where none is verified.
+    .DESCRIPTION
+        Audit finding 36. Only a license Get-LoaStayingSkus shows to stay counts, with its own Office plan on.
+    #>
+    param([Parameter(Mandatory)] $Ctx, [Parameter(Mandatory)] $Tenant, [AllowNull()] $PriorResults, [AllowEmptyString()] [AllowNull()] [string]$RemovedSku)
+    $skuData = Get-LoaDlpValue -Source $Tenant -Name 'SkuData'
+    foreach ($sku in (Get-LoaStayingSkus -Ctx $Ctx -Tenant $Tenant -PriorResults $PriorResults -RemovedSku $RemovedSku -RequiredPlans $script:LoaSharedActivationPlans)) {
+        if (Test-LoaSkuCarriesSharedActivation -Sku $sku -SkuData $skuData) { return $sku }
     }
     return $null
+}
+
+function Set-LoaSharedActivationHold {
+    <#
+    .SYNOPSIS
+        Holds a card that takes shared computer activation away from an account that uses it, or may use it (audit finding 36).
+    .DESCRIPTION
+        Called by Invoke-Scenarios for every card, after the Azure Virtual Desktop hold. Every booked card that named a license to keep is asked once more when all cards are in. A card
+        is asked only where its scenario states the move in Metadata.SharedActivationMove = @{ Source; Target } (190, 260, 278; 260 adds Basis, the replacement costs its amount already allows for, which either hold repeats): a NEW card that
+        replaces a desktop Office license has to state it too. No question where the source has no such right or the target keeps it.
+          - No on the activation report: the card stays as it is.
+          - Yes, or a value of this account that cannot be read: booked only where another license is verified to keep the right, which the card
+            names (Metadata.SharedActivationKeeperSku). Otherwise Tier 2, Review, EUR 0, no claim, not for remediation, with
+            Metadata.SharedActivationBlockedSkus and the amount as a comparison only. A card that already books nothing gets the question added.
+          - Not measured (a failed report, no column, rows that match no account): the amount stays and a booked card says so, unless another license
+            keeps the right whatever the report would have said. One bad report must not zero a tenant (owner).
+        The right-sizing view finds a held card by "includes shared computer activation;": change both together.
+    #>
+    param([Parameter(Mandatory)] $Rec, [Parameter(Mandatory)] $Ctx, [AllowNull()] $Tenant, [AllowNull()] $PriorResults)
+    if ($null -eq $Rec.Metadata -or $Rec.Metadata['SharedActivationMove'] -isnot [System.Collections.IDictionary]) { return }
+    $source = "$($Rec.Metadata['SharedActivationMove'].Source)"; $target = "$($Rec.Metadata['SharedActivationMove'].Target)"
+    $skuData = Get-LoaDlpValue -Source $Tenant -Name 'SkuData'
+    if (-not (Test-LoaSkuCarriesSharedActivation -Sku $source -SkuData $skuData) -or (Test-LoaSkuCarriesSharedActivation -Sku $target -SkuData $skuData)) { return }
+    $reading = $Ctx.SharedComputerActivated
+    if ($reading -is [bool] -and -not $reading) { return }
+    $used = $reading -is [bool]
+    $question = $used -or $Ctx.SharedActivationUnreadable -eq $true
+    $booked = $Rec.Savings -gt 0
+    if (-not $question -and -not $booked) { return }
+    $keeper = if ($null -ne $Tenant) { Get-LoaSharedActivationSurvivor -Ctx $Ctx -Tenant $Tenant -PriorResults $PriorResults -RemovedSku $source }
+    $before = "$($Rec.Metadata['SharedActivationKeeperSku'])"
+    # In front of the closing money sentence, else of the first callout: the dashboards read the amount from the one and lift the other.
+    $mark = [regex]::Match($Rec.Text, ' (Potential (annual )?savings: |Savings: )')
+    if (-not $mark.Success) { $mark = [regex]::Match($Rec.Text, ' (IMPORTANT: |CAUTION: |NOTE: |Note: )') }
+    $at = if ($mark.Success) { $mark.Index } else { $Rec.Text.TrimEnd().Length }
+    if ($keeper) {
+        if (-not $booked) { return }
+        $Rec.Metadata['SharedActivationKeeperSku'] = [string]$keeper
+        if (-not $question) { return }
+        $note = " NOTE: keep $(Resolve-SkuFriendlyName $keeper) -- it keeps shared computer activation for this user."
+        $Rec.Text = if ($before) { $Rec.Text.Replace(" NOTE: keep $(Resolve-SkuFriendlyName $before) -- it keeps shared computer activation for this user.", $note) } else { $Rec.Text.Insert($at, $note) }
+        return
+    }
+    [void]$Rec.Metadata.Remove('SharedActivationKeeperSku')
+    $sourceName = Resolve-SkuFriendlyName $source; $targetName = Resolve-SkuFriendlyName $target
+    if (-not $question) {
+        $Rec.Text = $Rec.Text.Insert($at, " Shared computer activation could not be checked for this account, and $targetName does not include it.")
+        $Rec.Metadata['SharedActivationUnchecked'] = $true   # for the short summary
+        return
+    }
+    $lost = "$sourceName includes shared computer activation; $targetName does not, and no other license on this account is shown to keep it."
+    $seen = if ($used) { 'The activation report shows shared computer activation for this account. Confirm how Office is deployed for this user before any change.' }
+        else { 'At least one row of this account in the activation report has no readable shared computer activation value. Verify whether this user works on a shared computer before any change.' }
+    $Rec.Metadata['RemediationIneligible'] = $true
+    $Rec.Metadata['SharedActivationBlockedSkus'] = [string[]]@($source)
+    $Rec.Confidence = 'Review'
+    $Rec.Tier = 2   # never a Tier 1 zero: the row builder would fill in the whole annual cost
+    if (-not $booked) {
+        $Rec.Text = "$($Rec.Text.TrimEnd()) $lost $seen"
+        return
+    }
+    # The card's own first sentence says what was observed. 260 opens with what the suite includes, so its observation is stated here.
+    $lead = if ($Rec.Tag -eq 'BIZ_PREMIUM_WASTE') { 'No managed devices were found.' } else { [regex]::Match($Rec.Text, '^.+?\.(?=\s|$)', 'Singleline').Value }
+    $open = @([regex]::Matches($Rec.Text, $script:LoaOpenVerifyPattern) | ForEach-Object { " $($_.Value)" } | Select-Object -Unique) -join ''
+    $amount = ([decimal]$Rec.Savings).ToString('N2', [cultureinfo]::InvariantCulture)
+    $Rec.Text = "$lead $lost $seen$($Rec.Metadata['SharedActivationMove'].Basis) The change to $targetName would otherwise save about $([char]0x20AC)$amount/yr -- shown for comparison only and not booked here while that question is open.$open".TrimStart()
+    $Rec.Savings = [decimal]0
+    foreach ($key in 'FlaggedSkus', 'SwapTargetSku', 'PlanTargetSku', 'AvdKeeperSku') { [void]$Rec.Metadata.Remove($key) }
 }
 
 # The booked cards that replace a suite with a smaller plan, and the plan each moves to where the card does not state it in
@@ -10158,7 +10294,7 @@ function Set-LoaAvdRightsHold {
     $seen = if ($avdTenant.State -eq 'InUse') { "Sign-ins to Azure Virtual Desktop were recorded in this tenant in the last $($avdTenant.WindowDays) days. The audit cannot see Azure Virtual Desktop use per account" } else { 'The audit cannot see Azure Virtual Desktop use' }
     $amount = ([decimal]$Rec.Savings).ToString('N2', [cultureinfo]::InvariantCulture)
     $Rec.Text = "$lead $sourceName includes access rights to Windows 10/11 Enterprise on Azure Virtual Desktop; $targetName does not, and no other license on this account is shown to keep them. " +
-        "$seen, so confirm that the user does not use it or holds another eligible license before any change. " +
+        "$seen, so confirm that the user does not use it or holds another eligible license before any change.$($Rec.Metadata['SharedActivationMove'].Basis) " +
         "The change to $targetName would otherwise save about $([char]0x20AC)$amount/yr -- shown for comparison only and not booked here while that question is open.$open"
     $Rec.Text = $Rec.Text.TrimStart()
     $Rec.Savings = [decimal]0
@@ -15466,7 +15602,7 @@ Export-ModuleMember -Function @(
     'Get-Intensity',
     'ConvertTo-NumericField',
     'ConvertTo-DoubleField',
-    'ConvertTo-LoaWholeNumber',
+    'ConvertTo-LoaWholeNumber', 'ConvertTo-LoaYesNo',
     'ConvertTo-StableDecimal',
     'Import-CsvStripBom',
     'Download-GraphReport',
@@ -15602,7 +15738,7 @@ Export-ModuleMember -Function @(
     'Complete-LoaPbiPpuAccessReview',
     'Test-SkuEntitlesWindowsEnterprise',
     'Get-CpcPrereqSurvivors',
-    'Get-LoaAvdSurvivor',
+    'Get-LoaAvdSurvivor', 'Test-LoaSkuCarriesSharedActivation', 'Get-LoaSharedActivationSurvivor', 'Set-LoaSharedActivationHold',
     'Test-LoaSkuCarriesAvdRight', 'Set-LoaAvdRightsHold', 'Get-LoaAvdMoveCardTags', 'Get-LoaAvdKeptClause', 'Get-LoaAvdTenantState', 'Get-LoaCloudPcHolderUpns', 'Get-LoaAvdEvidenceLabel', 'ConvertFrom-LoaAvdEvidenceLabel',
     'Test-ComplianceTokenSurvives',
     'Get-SkuTokenSupply',

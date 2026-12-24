@@ -1782,6 +1782,7 @@ function rsBlockCodeProse(c) {
     'TELEPHONE_SERVICE': 'the licenses held include Teams Phone, a calling plan or calling minutes beside Phone System, or Phone System with calls recorded or not ruled out, and the target is not shown to keep both Teams and Phone System',
     'VDI_OR_CLOUD_PC': 'a held Windows 365 Cloud PC license requires Intune, Entra ID P1 and Windows Enterprise, which the lowest rungs do not carry',
     'FRONTLINE_HELD': 'the Frontline finding for this account is held for review, so a Frontline plan is not offered as the target',
+    'SHARED_ACTIVATION': 'the current base includes shared computer activation, which the account may use and the lower base does not include',
     'AVD_RIGHTS': 'the current base includes Azure Virtual Desktop access rights that the lower base does not, and this view cannot confirm that another license keeps them',
     'TEAMS_DESKTOP_CLIENT': 'the Teams desktop client is in use, so this is not a web-only or mobile-only profile',
     'INTUNE_ENTITLEMENT': 'the lower base does not carry the Intune device management the current one provides',

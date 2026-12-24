@@ -318,6 +318,7 @@ BeforeAll {
     function script:New-CwCtx {
         param([string[]]$Skus, [hashtable]$Off = @{})
         $ctx = [UserContext]::new()
+        $ctx.SharedComputerActivated = $false   # audit finding 36: a measured No; not measured adds a disclosure
         $ctx.UPN = $script:cwUpn; $ctx.IsLicensed = $true; $ctx.IsAccountEnabled = $true
         # Audit finding 27: the base seat's stored OneDrive bytes are a measured zero, so the E3 to E1 cards read as they did before the storage check
         # (an unmeasured seat carries the disclosure sentence; the f27-* cases set their own bytes).

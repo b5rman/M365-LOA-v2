@@ -788,6 +788,7 @@
                 # literal 070-DuplicateDetection's claim is already tested against there, so
                 # the two now speak the same language in both directions.
                 $rec.Metadata.FlaggedSkus = [string[]]@('OFFICESUBSCRIPTION')
+                $rec.Metadata.SharedActivationMove = @{ Source = 'OFFICESUBSCRIPTION'; Target = 'O365_BUSINESS' }   # finding 36: the engine asks
                 $results.Add($rec)
             }
         }

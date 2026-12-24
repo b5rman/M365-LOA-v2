@@ -179,7 +179,8 @@ Describe 'B1 C0 evidence parity' {
         # The Azure Virtual Desktop hold lengthens three of these statements (the required context fields, the tenant
         # context and the Helpers export list) and changes no Conditional Access expression. The Premium Per User access
         # review (card 174) adds two names to that export list and changes no Conditional Access expression either.
-        $mappedHash='B3DA28D23251DE499A24ECCBC04EB1AA1CEC02EC7BB954C88697F5996D172F6D'
+        # Audit finding 36 adds names to the required context fields and to that export list, and changes no Conditional Access expression.
+        $mappedHash='2EBD8116FA875495EC15D966F0DAA16D14C53CE557393788056874BB2E80A015'
         [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes(($base -join "`n")))) | Should -BeExactly $masterHash
         $actual=[Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes(($current -join "`n"))))
         if ($actual -cne $mappedHash) { Compare-Object $base $current -CaseSensitive | Out-String | Write-Host }

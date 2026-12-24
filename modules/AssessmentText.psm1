@@ -826,6 +826,7 @@ function Get-LoaFindingText {
         if ($meta.MailProtocolBlockedSkus) { 'The mailbox is used over IMAP, which a Frontline plan does not include.' }
         if ($meta.ArchiveBlockedSkus) { 'The mailbox has an archive, which a Frontline plan does not include.' }
         if ($meta.AvdRightsBlockedSkus) { 'Confirm that the user does not need Azure Virtual Desktop, or that another license covers it.' }
+        if ($meta.SharedActivationBlockedSkus) { 'Confirm that the user does not need shared computer activation, or that another license covers it.' }
     )
     if ($blockers.Count) {
         $label = if ($action) { $action } elseif ($rec.Category) { "the $($rec.Category) option" } else { 'this license change' }
@@ -919,6 +920,8 @@ function Get-LoaFindingText {
         $message += ' ' + $scopeNote
     }
     if ($meta.AvdKeeperSku) { $message += " Keep $(Resolve-SkuFriendlyName $meta.AvdKeeperSku), which covers Azure Virtual Desktop access." }
+    if ($meta.SharedActivationKeeperSku -and $rec.Savings -gt 0 -and ($c.SharedComputerActivated -or $c.SharedActivationUnreadable)) { $message += " Keep $(Resolve-SkuFriendlyName $meta.SharedActivationKeeperSku), which covers shared computer activation." }
+    if ($meta.SharedActivationUnchecked -and $rec.Savings -gt 0) { $message += ' Shared computer activation could not be checked.' }
     if ($tag -eq 'DUPLICATE_PERSON') { $detail = $message }
     if ($tag -eq 'BIZ_DOWNGRADE' -and !$c.M365App -and !$c.WebApps -and !$c.MobileApps) {
         $detail = $detail -replace 'but shows no desktop Office app usage [^.]*(?=\.)','but the app report has no entry'

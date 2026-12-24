@@ -232,6 +232,8 @@ class UserContext {
     # â”€â”€ Activations â”€â”€
     [string]$ActivatedPlatforms
     [string]$ActivatedProducts
+    [Nullable[bool]]$SharedComputerActivated  # Activation report: $null = not measured (finding 36)
+    [bool]$SharedActivationUnreadable         # At least one own row has a blank or invalid value, and none says Yes
 
     # â”€â”€ Policy coverage â”€â”€
     [hashtable]$CaScopeEvidence               # Confirmed coverage and gaps for presentation

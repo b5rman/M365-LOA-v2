@@ -775,6 +775,14 @@ function Get-TargetLicenseBlockers {
         [void]$notes.Add('the Frontline finding for this account is held for review, so a Frontline plan is not offered -- target base kept as current')
     }
 
+    # -- Audit finding 36: card 260 holds the move off Business Premium for this account because no lower business plan has shared computer
+    # activation (Set-LoaSharedActivationHold writes the sentence, which this reads), so this view does not offer that move either.
+    if ((Get-TlCell $UserRow 'Assessment') -match 'Business Premium[^.;]* includes shared computer activation;') {
+        $blocked = $true
+        [void]$codes.Add('SHARED_ACTIVATION')
+        [void]$notes.Add('Business Premium includes shared computer activation, which this account may use and no lower business plan includes -- target base kept as current')
+    }
+
     # -- A6 (evidence half ONLY; the "floor at E1" rule is rejected -- F1 and F3 both include the
     # Teams desktop client). 'Uses Desktop Apps' covers the five OFFICE apps only, so a frontline
     # target must never be described as web-only/mobile-only while the Teams device report shows a

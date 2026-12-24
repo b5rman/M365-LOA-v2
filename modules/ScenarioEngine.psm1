@@ -214,6 +214,7 @@ function Invoke-Scenarios {
                 Set-LoaCopilotUseHold -Rec $rec -Ctx $Context -Tenant $TenantContext   # finding 31: after the notes above, so it sees what the other questions left
                 Set-LoaCopilotPlanHold -Rec $rec -Ctx $Context -Tenant $TenantContext   # finding 31: the cards that propose a smaller plan
                 Set-LoaAvdRightsHold -Rec $rec -Ctx $Context -Tenant $TenantContext -PriorResults $priorResults   # finding 17: a booked move off a suite with Azure Virtual Desktop rights
+                Set-LoaSharedActivationHold -Rec $rec -Ctx $Context -Tenant $TenantContext -PriorResults $priorResults   # finding 36: a move off a license with shared computer activation
                 Set-LoaAdminEvidenceHold -Rec $rec -Ctx $Context -ScenarioTag $scenario.Tag   # finding 07: last, so it holds whatever the others left booked
 
                 $allResults.Add($rec)
@@ -237,18 +238,19 @@ function Invoke-Scenarios {
         }
     }
 
-    # Audit finding 17: a later card can take the license an earlier booked card relied on for the Azure Virtual Desktop rights, so
-    # every booked card that named such a license is asked once more against all the other cards, in order. A card held here counts as
+    # Audit findings 17 and 36: a later card can take the license an earlier booked card relied on for the Azure Virtual Desktop rights or
+    # for shared computer activation, so every booked card that named such a license is asked once more against all the other cards, in order. A card held here counts as
     # booking nothing for the cards asked after it. The ones asked before it saw it as booked, which can only hold more, never less.
     foreach ($rec in $allResults) {
-        if ($rec.Savings -le 0 -or $null -eq $rec.Metadata -or -not $rec.Metadata.ContainsKey('AvdKeeperSku')) { continue }
+        if ($rec.Savings -le 0 -or $null -eq $rec.Metadata -or -not ($rec.Metadata.ContainsKey('AvdKeeperSku') -or $rec.Metadata.ContainsKey('SharedActivationKeeperSku'))) { continue }
         $others = @{}
         foreach ($other in $allResults) {
             if ([object]::ReferenceEquals($other, $rec)) { continue }
             if (-not $others.ContainsKey($other.Tag)) { $others[$other.Tag] = [System.Collections.Generic.List[Recommendation]]::new() }
             $others[$other.Tag].Add($other)
         }
-        Set-LoaAvdRightsHold -Rec $rec -Ctx $Context -Tenant $TenantContext -PriorResults $others -Recheck
+        if ($rec.Metadata.ContainsKey('AvdKeeperSku')) { Set-LoaAvdRightsHold -Rec $rec -Ctx $Context -Tenant $TenantContext -PriorResults $others -Recheck }
+        if ($rec.Metadata.ContainsKey('SharedActivationKeeperSku')) { Set-LoaSharedActivationHold -Rec $rec -Ctx $Context -Tenant $TenantContext -PriorResults $others }
     }
 
     # Audit finding 34 follow-up: card 174 books its add-on estimate only where a Power BI Pro license survives every other card.

@@ -256,11 +256,13 @@ function Build-UserRow {
     # Remediation Ineligible Tags (col 123, audit finding 01): the tags whose cards on THIS row are advisories no
     # remediation package may act on (Metadata.RemediationIneligible). Decided per tag from the cards themselves: a tag is
     # listed only when every card carrying it is marked and none books savings or compliance cost, so a priced variant
-    # or an unmarked card sharing the tag keeps its routing. Distinct tags in All Tags order; blank = no exclusion.
+    # or an unmarked card sharing the tag keeps its routing. Finding 36: a move held over shared computer activation is what the package
+    # would carry out, so the unmarked EUR 0 add-on card that 260 writes beside it does not keep the account in. Distinct tags in All Tags order; blank = no exclusion.
     $ineligibleTags = (@($taggedRecs | ForEach-Object { $_.Tag } | Select-Object -Unique | Where-Object {
         $tag = $_
+        $moveHeld = @($taggedRecs | Where-Object { $_.Tag -eq $tag -and $null -ne $_.Metadata -and $_.Metadata['SharedActivationBlockedSkus'] }).Count -gt 0
         @($taggedRecs | Where-Object {
-            $_.Tag -eq $tag -and ($null -eq $_.Metadata -or $_.Metadata['RemediationIneligible'] -ne $true -or $_.Savings -gt 0 -or $_.ComplianceCost -gt 0)
+            $_.Tag -eq $tag -and ((-not $moveHeld -and ($null -eq $_.Metadata -or $_.Metadata['RemediationIneligible'] -ne $true)) -or $_.Savings -gt 0 -or $_.ComplianceCost -gt 0)
         }).Count -eq 0
     }) -join '; ')
 

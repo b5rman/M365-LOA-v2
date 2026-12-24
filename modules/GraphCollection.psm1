@@ -704,13 +704,17 @@ function Build-ReportLookups {
     $lkpActivations = @{}
     $activations = $Reports["activations"]
     $_actUPNCol = 'User Principal Name'
+    # What the report as a whole can prove about an account WITHOUT a row (finding 36): whether the shared computer column is there
+    # (never in an empty or failed report) and the rows that name nobody. Build-UserContext adds AllJoined, once per run.
+    $activationsFeed = @{ HasSharedColumn = $false; NamelessRows = 0; AllJoined = $null }
     if ($activations -and $activations.Count -gt 0) {
         if ($_actUPNCol -notin $activations[0].PSObject.Properties.Name) {
             Write-Warning "    Activations report missing expected column '$_actUPNCol'."
         } else {
+            $activationsFeed.HasSharedColumn = 'Activated On Shared Computer' -in $activations[0].PSObject.Properties.Name
             foreach ($row in $activations) {
                 $upn = $row.$_actUPNCol
-                if (-not $upn) { continue }
+                if ([string]::IsNullOrWhiteSpace($upn)) { $activationsFeed.NamelessRows++; continue }
                 $upnKey = $upn.ToString().Trim().ToLower()
                 if (-not $lkpActivations.ContainsKey($upnKey)) {
                     $lkpActivations[$upnKey] = [System.Collections.Generic.List[PSCustomObject]]::new()
@@ -720,6 +724,7 @@ function Build-ReportLookups {
         }
     }
     $lookups["Activations"] = $lkpActivations
+    $lookups["ActivationsFeed"] = $activationsFeed
 
     return $lookups
 }
