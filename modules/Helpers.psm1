@@ -12957,6 +12957,56 @@ function Get-LoaPbiProBaseState {
 $script:LoaPbiBaseNeutralTags = @('VISIO_SEEDED', 'CPC_DORMANT', 'CPC_NEVER_SIGNED_IN', 'CPC_LOW_USAGE', 'INTUNE_DEVICE_STALE', 'INTUNE_DEVICE_NEVER_SYNCED',
     'WINDOWS_WASTE', 'ENTRA_BUNDLE', 'DEFENDER_REVIEW', 'F3_TO_F1', 'BIZ_PREMIUM_WASTE', 'BIZ_PURVIEW_WASTE')
 
+function Test-LoaPpuBaseSwap {
+    # Only for 174 after every current Pro base has been claimed. The proposal supplies
+    # a base for this estimate alone. It never becomes an assigned licence.
+    param($Others, $BaseSkus, $SkuData)
+
+    if ($SkuData -isnot [hashtable] -or $SkuData['SuiteIncludes'] -isnot [hashtable]) { return $false }
+    $compare = [StringComparer]::OrdinalIgnoreCase
+    $paid = @($Others | Where-Object { $_.Savings -gt 0 })
+    $swaps = @($paid | Where-Object {
+        $compare.Equals($_.Tag, 'E5_VOICE') -or $compare.Equals($_.Tag, 'AUDIO_CONF_SHELFWARE')
+    })
+    if ($swaps.Count -ne 1) { return $false }
+    $swap = $swaps[0]
+    $meta = $swap.Metadata
+    $pair = $meta['PpuBaseSwap']
+    if ($pair -isnot [hashtable] -or $pair['Source'] -isnot [string] -or $pair['Target'] -isnot [string]) { return $false }
+    $flags = @($meta['FlaggedSkus'])
+    if ($flags.Count -ne 1 -or $flags[0] -isnot [string] -or $meta['WholeStackRemovedSkus']) { return $false }
+    $source = ($pair.Source -replace '[\u200B\uFEFF]', '').Trim()
+    $target = ($pair.Target -replace '[\u200B\uFEFF]', '').Trim()
+    if (!$compare.Equals($source, ($flags[0] -replace '[\u200B\uFEFF]', '').Trim())) { return $false }
+
+    # Use the exact held spelling. Canonicalizing here could substitute another
+    # E5 variant, or silently extend the financial rule to an unreviewed route.
+    $routes = [System.Collections.Generic.Dictionary[string,string]]::new($compare)
+    $routes['SPE_E5'] = $routes['MICROSOFT365_E5'] = 'SPE_E5_NOPSTNCONF'
+    $routes['ENTERPRISEPREMIUM'] = 'ENTERPRISEPREMIUM_NOPSTNCONF'
+    $routes['Microsoft_365_E5_(no_Teams)'] = $routes['O365_w/o_Teams_Bundle_M5'] = 'Microsoft_365_E5_EEA_(no_Teams)_without_Audio_Conferencing'
+    if (!$compare.Equals($routes[$source], $target)) { return $false }
+    $live = [System.Collections.Generic.HashSet[string]]::new($compare)
+    foreach ($base in $BaseSkus) { [void]$live.Add(("$base" -replace '[\u200B\uFEFF]', '').Trim()) }
+    if (!$live.Contains($source)) { return $false }
+
+    # Inspect owners before deduplication. Another booking can take either side
+    # of the swap, even when it appears after the producer in scenario order.
+    foreach ($other in $paid) {
+        if ([object]::ReferenceEquals($other, $swap) -or $null -eq $other.Metadata) { continue }
+        foreach ($name in @($other.Metadata['FlaggedSkus']) + @($other.Metadata['WholeStackRemovedSkus'])) {
+            $claim = ("$name" -replace '[\u200B\uFEFF]', '').Trim()
+            if ($compare.Equals($source, $claim) -or $compare.Equals($target, $claim)) { return $false }
+        }
+    }
+
+    # The general predicate can fall back to a canonical alias. Require the
+    # replacement's own catalogue row before consulting it.
+    $row = $SkuData.SuiteIncludes[$target]
+    if ($row -isnot [System.Collections.IList] -or !$row.Count) { return $false }
+    return (Test-SkuGrantsPowerBiPro -Sku $target -SkuData $SkuData) -ceq 'Yes'
+}
+
 function Complete-LoaPbiPpuAccessReview {
     <#
     .SYNOPSIS
@@ -12976,8 +13026,8 @@ function Complete-LoaPbiPpuAccessReview {
           - no assessment books money without naming the licence it changes, unless its tag is in
             LoaPbiBaseNeutralTags (a suite change whose effect on the base cannot be read);
           - at least one base SKU is named by no money-booking assessment's FlaggedSkus or
-            WholeStackRemovedSkus. A suite swapped for one that also carries Power BI Pro still
-            counts as given up: the replacement is a proposal, not a licence the account holds.
+            WholeStackRemovedSkus, or a single booked replacement preserves Pro under
+            Test-LoaPpuBaseSwap. Callers without this run's catalogue get no replacement credit.
         A claim is an assessment that books savings, the repository's convention: a removal held
         at EUR 0 proposes no change today.
 
@@ -12989,7 +13039,8 @@ function Complete-LoaPbiPpuAccessReview {
         Narrow by design. It changes the one tag and no other card.
     #>
     param(
-        [AllowNull()] $Results
+        [AllowNull()] $Results,
+        [AllowNull()] $SkuData
     )
     if ($null -eq $Results) { return }
     $all = @($Results)
@@ -13027,7 +13078,8 @@ function Complete-LoaPbiPpuAccessReview {
             foreach ($n in $named) { [void]$claimed.Add(("$n" -replace '[\u200B\uFEFF]', '').Trim()) }
         }
         if (-not $survives) { continue }
-        if (@($baseSkus | Where-Object { -not $claimed.Contains("$_") }).Count -eq 0) { continue }
+        if (@($baseSkus | Where-Object { -not $claimed.Contains("$_") }).Count -eq 0 -and
+            !(Test-LoaPpuBaseSwap -Others $others -BaseSkus $baseSkus -SkuData $SkuData)) { continue }
 
         $card.ComplianceCost = $annualCost
         $card.Tier = 3

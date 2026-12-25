@@ -325,7 +325,10 @@
         # BOOKED PATH ONLY, keyed on the figure rather than on the branch: the VoIP-proxy arm
         # books 0 by construction since BF-085 (its verify note says the evidence cannot
         # establish dial-in either way), so it claims nothing and stays unstamped.
-        if ($bookedSavings -gt 0) { $rec.Metadata.FlaggedSkus = [string[]]@($e5Sku) }
+        if ($bookedSavings -gt 0) {
+            $rec.Metadata.FlaggedSkus = [string[]]@($e5Sku)
+            $rec.Metadata.PpuBaseSwap = @{ Source = $e5Sku; Target = $noVoiceSku }
+        }
         return $rec
     }
 }
