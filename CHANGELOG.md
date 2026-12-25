@@ -8,6 +8,8 @@ Pester test count the change was gated on. The current release is summarised in
 
 ### Unreleased
 
+- **Power BI Premium Per User estimates after an E5 change.** When a proposed change for unused voice or audio conferencing keeps Power BI Pro available, the assessment can now include the annual Premium Per User add-on cost for accounts with qualifying activity. Estimated license savings are unchanged.
+
 - **Guest license savings when Conditional Access is uncertain.** If the proposed change could remove the guest’s last Entra ID P1 coverage, the estimate can now include one possible replacement. This can reduce the guest saving to zero. The assessment explains what the audit could not confirm and whether the replacement cost is included. An independent move to Exchange Online Kiosk can still save money when the guest saving falls to zero. Collection, permissions and compliance cost rules are unchanged.
 
 ### v0.9.243 -- New read-only Graph permission `Member.Read.Hidden`: an existing app registration needs it added and consent renewed; moves to plans without Azure Virtual Desktop rights, and three moves to plans without shared computer activation, can be held where the tenant or the account may use them; cards that depend on Conditional Access scope that could not be confirmed go to review; a new assessment for Power BI Pro accounts that use Premium Per User content; one new CSV column

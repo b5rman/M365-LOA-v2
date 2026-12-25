@@ -1027,11 +1027,289 @@ Describe 'Finding 34 follow-up -- 174 reviews a Power BI Pro holder with confirm
                           $r = [Recommendation]::new(); $r.Tag = 'ZZ_LATER_CLAIM'; $r.Category = 'Test'; $r.Text = 'A later claim.'; $r.Savings = $s
                           $r.Confidence = 'High'; $r.Tier = 2; $r.Priority = 999; $r.Metadata['FlaggedSkus'] = [string[]]$f; return $r }.GetNewClosure() }
         }
+        function script:Get-SwapTenant([int]$Domestic, [bool]$Display) {
+            $t = @{ _TenantData = @('PstnData'); IncludeAssessmentText = $Display }
+            foreach ($k in $script:pbGrid.TenantWithPstn.Keys) {
+                $t[$k] = Copy-PbValue $script:pbGrid.TenantWithPstn[$k]
+            }
+            $t.PstnCallProfile[$script:pbUpn].Domestic = $Domestic
+            $t.PstnCallProfile[$script:pbUpn].Total = $Domestic
+            return $t
+        }
         $script:arNoFigure = 'The assessment could not confirm that a qualifying Power BI Pro license would remain after the proposed changes.'
         $script:arNoPrice = 'The current price list does not provide an add-on price.'
         $script:arAction = 'Premium Per User access for Power BI Pro holders'
         $script:arPpuMap = @{ $script:arWsPpu = (New-ArWs Ppu) }
         $script:arDirect = Invoke-Ar -Skus @('SPE_E3', 'POWER_BI_PRO') -Rows @((New-ArRow), (New-ArRow)) -Workspaces $script:arPpuMap
+    }
+
+    Context 'A19 booked E5 replacements' -Tag 'A19Swap' {
+
+        It 'prices 174 once after <Producer> with standalone Pro <Dual> and presentation <Display>' -Tag A19Price -ForEach @(
+            foreach ($domestic in 0, 1) {
+                foreach ($dual in $false, $true) {
+                    foreach ($display in $false, $true) {
+                        @{ Domestic = $domestic; Producer = @('E5_VOICE','AUDIO_CONF_SHELFWARE')[$domestic]; Dual = $dual; Display = $display }
+                    }
+                }
+            }
+        ) {
+            $skus = @('SPE_E5')
+            if ($Dual) { $skus += 'POWER_BI_PRO' }
+            $tenant = Get-SwapTenant $Domestic $Display
+            $tenant._TenantData += 'PbiActivityData'
+            $x = Invoke-Ar -Skus $skus -Rows @((New-ArRow), (New-ArRow)) -Workspaces $script:arPpuMap -TenantOver $tenant
+            $x.Review.Count | Should -Be 1
+            $swaps = @($x.Seat.Recs | Where-Object Tag -in 'E5_VOICE','AUDIO_CONF_SHELFWARE')
+            $swaps.Count | Should -Be 1
+            $swaps[0].Tag | Should -BeExactly $Producer
+            $swaps[0].Savings | Should -Be 77.28d
+            $swaps[0].Metadata.ContainsKey('Presentation') | Should -Be $Display
+            $row = Build-UserRow -Context $x.Seat.Ctx -Recommendations $x.Seat.Recs -PrimaryCategory (Get-PrimaryCategory -Results $x.Seat.Recs)
+            $row.'Estimated Annual Savings (EUR)' | Should -Be $(if ($Dual) { 222.48d } else { 77.28d })
+            Assert-ArPriced $x.Review[0]
+            $x.Review[0].Priority | Should -Be 9999
+            $x.Review[0].Metadata.CoveredPpuWorkspaceIds | Should -Be @($script:arWsPpu)
+            $row.'Estimated Compliance Cost (EUR)' | Should -Be 102d
+            $x.Actions | Should -Contain $script:arAction
+        }
+
+        It 'checks list pricing and isolated cheaper targets for <Source> on both routes' -Tag A19Price -ForEach @(
+            @{ Source = 'MICROSOFT365_E5'; Target = 'SPE_E5_NOPSTNCONF'; Difference = 77.28d }
+            @{ Source = 'ENTERPRISEPREMIUM'; Target = 'ENTERPRISEPREMIUM_NOPSTNCONF'; Difference = 0d }
+            @{ Source = 'Microsoft_365_E5_(no_Teams)'; Target = 'Microsoft_365_E5_EEA_(no_Teams)_without_Audio_Conferencing'; Difference = 0d }
+            @{ Source = 'O365_w/o_Teams_Bundle_M5'; Target = 'Microsoft_365_E5_EEA_(no_Teams)_without_Audio_Conferencing'; Difference = 0d }
+        ) {
+            foreach ($domestic in 0,1) {
+                $tenant = Get-SwapTenant $domestic $true
+                $tenant._TenantData += 'PbiActivityData'
+                $params = @{ Skus = @($Source); Rows = @((New-ArRow), (New-ArRow)); Workspaces = $script:arPpuMap; TenantOver = $tenant }
+                $x = Invoke-Ar @params
+                $paid = @($x.Seat.Recs | Where-Object { $_.Tag -in 'E5_VOICE','AUDIO_CONF_SHELFWARE' -and $_.Savings -gt 0 })
+                if ($Difference -eq 0) {
+                    $paid.Count | Should -Be 0
+                    Assert-ArPriced $x.Review[0]
+                    $prices = @{ $Target = (Get-SkuMonthlyPrice $Source) - 1d }
+                    $x = Invoke-ArPriced -Prices $prices -Body { Invoke-Ar @params }
+                    $paid = @($x.Seat.Recs | Where-Object { $_.Tag -in 'E5_VOICE','AUDIO_CONF_SHELFWARE' -and $_.Savings -gt 0 })
+                }
+                $paid.Count | Should -Be 1
+                $paid[0].Tag | Should -BeExactly @('E5_VOICE','AUDIO_CONF_SHELFWARE')[$domestic]
+                $paid[0].Savings | Should -Be $(if ($Difference) { $Difference } else { 12d })
+                $paid[0].Metadata.PpuBaseSwap.Source | Should -BeExactly $Source
+                $paid[0].Metadata.PpuBaseSwap.Target | Should -BeExactly $Target
+                $x.Review.Count | Should -Be 1
+                Assert-ArPriced $x.Review[0]
+            }
+        }
+
+        It 'distinguishes the standalone duplicate, suite duplicate and forced 240 on <_>' -Tag A19Boundary -ForEach @(
+            'DUPLICATE','DUPLICATE_REVIEW','forced 240'
+        ) {
+            $forced = $_ -eq 'forced 240'
+            $tag = if ($forced) { 'PBI_PRO_WASTE' } else { $_ }
+            foreach ($domestic in 0,1) {
+                $tenant = Get-SwapTenant $domestic $true
+                $tenant._TenantData += 'PbiActivityData'
+                $params = @{
+                    Rows = @((New-ArRow), (New-ArRow)); Workspaces = $script:arPpuMap; TenantOver = $tenant
+                    Props = @{ HasUnknownSku = ($tag -eq 'DUPLICATE_REVIEW') }
+                }
+                if ($forced) { $params.Without = @('DUPLICATE') }
+                $x = Invoke-Ar @params -Skus @('SPE_E5','POWER_BI_PRO')
+                $owner = @(Get-PbTag $x.Seat $tag)
+                $owner.Count | Should -Be 1
+                $owner[0].Savings | Should -Be 145.20d
+                $paid = @($x.Seat.Recs | Where-Object { $_.Savings -gt 0 })
+                $paid.Count | Should -Be 2
+                $swap = @($paid | Where-Object Tag -in 'E5_VOICE','AUDIO_CONF_SHELFWARE')
+                $swap.Count | Should -Be 1
+                $swap[0].Tag | Should -BeExactly @('E5_VOICE','AUDIO_CONF_SHELFWARE')[$domestic]
+                $swap[0].Savings | Should -Be 77.28d
+                $x.Review.Count | Should -Be 1
+                if ($forced) {
+                    $owner[0].Metadata.ContainsKey('FlaggedSkus') | Should -BeFalse
+                    Assert-ArWithheld $x.Review[0]
+                    continue
+                }
+                $owner[0].Metadata.FlaggedSkus | Should -Be @('POWER_BI_PRO')
+                $owner[0].Metadata.CoveredBy.POWER_BI_PRO | Should -BeExactly 'SPE_E5'
+                @(Get-PbTag $x.Seat 'PBI_PRO_WASTE').Count | Should -Be 0
+                Assert-ArPriced $x.Review[0]
+
+                $suite = Invoke-Ar @params -Skus @('SPE_E5','SPE_E5_CALLINGMINUTES')
+                $claim = @(Get-PbTag $suite.Seat $tag)
+                $claim.Count | Should -Be 1
+                $claim[0].Metadata.FlaggedSkus | Should -Be @('SPE_E5')
+                $claim[0].Metadata.CoveredBy.SPE_E5 | Should -BeExactly 'SPE_E5_CALLINGMINUTES'
+                $claim[0].Savings | Should -Be 732.48d
+                @($suite.Seat.Recs | Where-Object Tag -in 'E5_VOICE','AUDIO_CONF_SHELFWARE').Count | Should -Be 0
+                # A second mapped E5 must not be re-picked even when its replacement is cheaper.
+                $two = Invoke-PbSeat -Skus @('SPE_E5','ENTERPRISEPREMIUM') -TenantOver $tenant
+                $prior = @{ $tag = $claim }
+                $defs = @($script:pbScenarios | Where-Object Tag -in 'E5_VOICE','AUDIO_CONF_SHELFWARE')
+                $defs.Count | Should -Be 2
+                Invoke-ArPriced -Prices @{ ENTERPRISEPREMIUM_NOPSTNCONF = 40d } -Body {
+                    foreach ($def in $defs) {
+                        (& $def.Evaluate $two.Ctx $prior $two.Tenant) | Should -BeNullOrEmpty
+                        if ($def.Tag -eq $swap[0].Tag) {
+                            $control = & $def.Evaluate $two.Ctx @{} $two.Tenant
+                            $control.Metadata.PpuBaseSwap.Source | Should -BeExactly 'SPE_E5'
+                            $control.Savings | Should -Be 77.28d
+                        }
+                    }
+                }
+            }
+        }
+
+        It 'keeps the existing 174 pricing and evidence rules beside a paid swap for <_>' -Tag A19Boundary -ForEach @(
+            'incomplete log','recent change','model only','ordinary workspace','add-on','full PPU','trial','unknown bundle',
+            'disabled suite','ambiguous disabled','disabled standalone','unpriced','alternate price'
+        ) {
+            $tenant = Get-SwapTenant 0 $true
+            $tenant._TenantData += 'PbiActivityData'
+            $params = @{ Skus = @('SPE_E5'); Rows = @((New-ArRow), (New-ArRow)); Workspaces = $script:arPpuMap; TenantOver = $tenant; Off = @{} }
+            $prices = @{}
+            $amount = 102d
+            $confidence = 'Medium'
+            $expect = 'priced'
+            switch ($_) {
+                'incomplete log' { $tenant.PbiActivityComplete = $false; $confidence = 'Review' }
+                'recent change' { $params.Props = @{ LastLicenseChange = [datetime]::UtcNow.AddDays(-2).ToString('yyyy-MM-dd') }; $confidence = 'Review' }
+                'model only' {
+                    $params.Workspaces = @{ $script:arWsPpu = (New-ArWs Ppu); $script:arWsOrd = (New-ArWs F64) }
+                    $params.Datasets = @{ $script:arDsA = $script:arWsPpu }
+                    $params.Rows = @((New-ArRow -WorkspaceId $script:arWsOrd -DatasetId $script:arDsA -IsSuccess $true))
+                }
+                'ordinary workspace' {
+                    $params.Rows = @((New-ArRow -WorkspaceId $script:arWsOrd))
+                    $params.Workspaces = @{ $script:arWsOrd = (New-ArWs Shared) }
+                    $expect = 'absent'
+                }
+                'add-on' { $params.Skus += 'PBI_PREMIUM_PER_USER_ADDON'; $expect = 'absent' }
+                'full PPU' { $params.Skus += 'PBI_PREMIUM_PER_USER'; $expect = 'absent' }
+                'trial' { $params.Skus += 'POWER_BI_INDIVIDUAL_USER'; $expect = 'absent' }
+                'unknown bundle' { $params.Skus += 'UNKNOWN_PAID_BUNDLE'; $prices.UNKNOWN_PAID_BUNDLE = 20d; $expect = 'absent' }
+                'disabled suite' { $params.Off.SPE_E5 = @('BI_AZURE_P2'); $expect = '177' }
+                'ambiguous disabled' { $params.Skus += 'POWER_BI_PRO'; $params.Off.SPE_E5 = @('BI_AZURE_P2'); $expect = 'absent' }
+                'disabled standalone' { $params.Skus += 'POWER_BI_PRO'; $params.Off.POWER_BI_PRO = @('BI_AZURE_P2'); $expect = 'absent' }
+                'unpriced' { $prices.PBI_PREMIUM_PER_USER_ADDON = $null; $expect = 'no price' }
+                'alternate price' { $prices.PBI_PREMIUM_PER_USER_ADDON = 9.83d; $amount = 117.96d }
+            }
+            $x = Invoke-ArPriced -Prices $prices -Body { Invoke-Ar @params }
+            $swap = @(Get-PbTag $x.Seat 'E5_VOICE')
+            $swap.Count | Should -Be 1
+            $swap[0].Savings | Should -Be 77.28d
+            if ($params.Off.Count) {
+                $x.Seat.Maps.Flat.Contains('BI_AZURE_P2') | Should -BeTrue
+                $x.Seat.Maps.Flat.Contains('POWER_BI_PRO') | Should -Be ($params.Skus.Count -eq 1)
+                $x.Seat.Maps.ByLicence[@($params.Off.Keys)[0]].Contains('POWER_BI_PRO') | Should -BeTrue
+            }
+            if ($expect -eq '177') {
+                $x.Gap.Count | Should -Be 1
+                $x.Gap[0].ComplianceCost | Should -Be 102d
+                $x.Review.Count | Should -Be 0
+            } elseif ($expect -eq 'absent') {
+                $x.Review.Count | Should -Be 0
+            } else {
+                $x.Review.Count | Should -Be 1
+                $x.Gap.Count | Should -Be 0
+                if ($expect -eq 'no price') { Assert-ArWithheld $x.Review[0] -Reason $script:arNoPrice }
+                else { Assert-ArPriced $x.Review[0] -Amount $amount -Confidence $confidence }
+            }
+        }
+
+        It '<Producer> records the single booked source and target with display <Display>' -ForEach @(
+            @{ Producer = 'E5_VOICE'; Domestic = 0; Display = $true }
+            @{ Producer = 'E5_VOICE'; Domestic = 0; Display = $false }
+            @{ Producer = 'AUDIO_CONF_SHELFWARE'; Domestic = 1; Display = $true }
+            @{ Producer = 'AUDIO_CONF_SHELFWARE'; Domestic = 1; Display = $false }
+        ) {
+            $seat = Invoke-PbSeat -Skus @('SPE_E5', 'POWER_BI_PRO') -TenantOver (Get-SwapTenant $Domestic $Display)
+            $swaps = @($seat.Recs | Where-Object { $_.Tag -in 'E5_VOICE', 'AUDIO_CONF_SHELFWARE' })
+            $swaps.Count | Should -Be 1
+            $swap = $swaps[0]
+            $swap.Tag | Should -BeExactly $Producer
+            $swap.Savings | Should -Be 77.28d
+            $swap.Metadata.FlaggedSkus | Should -Be @('SPE_E5')
+            $swap.Metadata.ContainsKey('Presentation') | Should -Be $Display
+            $duplicate = @(Get-PbTag $seat 'DUPLICATE')
+            $duplicate.Count | Should -Be 1
+            $duplicate[0].Metadata.FlaggedSkus | Should -Be @('POWER_BI_PRO')
+            $duplicate[0].Metadata.ContainsKey('PpuBaseSwap') | Should -BeFalse
+            @(Get-PbTag $seat 'PBI_PRO_WASTE').Count | Should -Be 0
+            $swap.Metadata.ContainsKey('PpuBaseSwap') | Should -BeTrue
+            $swap.Metadata.PpuBaseSwap.Source | Should -BeExactly 'SPE_E5'
+            $swap.Metadata.PpuBaseSwap.Target | Should -BeExactly 'SPE_E5_NOPSTNCONF'
+        }
+
+        It 'retains the booked alias verbatim on <Producer> in both text modes' -ForEach @(
+            @{ Producer = 'E5_VOICE'; Domestic = 0 }
+            @{ Producer = 'AUDIO_CONF_SHELFWARE'; Domestic = 1 }
+        ) {
+            $rows = foreach ($display in $false, $true) {
+                $seat = Invoke-PbSeat -Skus @('MICROSOFT365_E5') -TenantOver (Get-SwapTenant $Domestic $display)
+                $cards = @(Get-PbTag $seat $Producer)
+                $cards.Count | Should -Be 1
+                $cards[0].Savings | Should -Be 77.28d
+                $meta = $cards[0].Metadata
+                $meta.FlaggedSkus | Should -Be @('MICROSOFT365_E5')
+                $meta.ContainsKey('Presentation') | Should -Be $display
+                if ($display) { $meta.Presentation.Target = 'unrelated-display-value' }
+                $meta.PpuBaseSwap.Source | Should -BeExactly 'MICROSOFT365_E5'
+                $meta.PpuBaseSwap.Target | Should -BeExactly 'SPE_E5_NOPSTNCONF'
+                Build-UserRow -Context $seat.Ctx -Recommendations $seat.Recs -PrimaryCategory (Get-PrimaryCategory -Results $seat.Recs)
+            }
+            foreach ($column in 'Estimated Annual Savings (EUR)', 'Estimated Compliance Cost (EUR)', 'Savings Breakdown', 'All Tags') {
+                $rows[0].$column | Should -Be $rows[1].$column -Because $column
+            }
+        }
+
+        It 'keeps both zero-value proxy cards free of claims and replacement evidence' {
+            $seat = Invoke-PbSeat -Skus @('SPE_E5') -TenantOver @{ IncludeAssessmentText = $true }
+            foreach ($tag in 'E5_VOICE', 'AUDIO_CONF_SHELFWARE') {
+                $cards = @(Get-PbTag $seat $tag)
+                $cards.Count | Should -Be 1
+                $cards[0].Savings | Should -Be 0
+                $cards[0].Metadata.Presentation.Proxy | Should -BeTrue
+                $cards[0].Metadata.ContainsKey('FlaggedSkus') | Should -BeFalse
+                $cards[0].Metadata.ContainsKey('PpuBaseSwap') | Should -BeFalse
+            }
+        }
+
+        It 'does not stamp the informational card when the target price is <Price>' -ForEach @(
+            @{ Price = $null }
+            @{ Price = 61.04d }
+            @{ Price = 62d }
+        ) {
+            $tenant = Get-SwapTenant 0 $true
+            $seat = Invoke-ArPriced -Prices @{ SPE_E5_NOPSTNCONF = $Price } -Body {
+                Invoke-PbSeat -Skus @('SPE_E5') -TenantOver $tenant
+            }
+            @(Get-PbTag $seat 'E5_VOICE').Count | Should -Be 0
+            $cards = @(Get-PbTag $seat 'AUDIO_CONF_SHELFWARE')
+            $cards.Count | Should -Be 1
+            $cards[0].Savings | Should -Be 0
+            $cards[0].Metadata.ContainsKey('PpuBaseSwap') | Should -BeFalse
+        }
+
+        It 'copies the selected variant rather than the first E5 for <Producer>' -ForEach @(
+            @{ Producer = 'E5_VOICE'; Domestic = 0 }
+            @{ Producer = 'AUDIO_CONF_SHELFWARE'; Domestic = 1 }
+        ) {
+            # Exercise the actual picker in isolation, with no prior removal of either suite.
+            $tenant = Get-SwapTenant $Domestic $false
+            $seat = Invoke-PbSeat -Skus @('SPE_E5', 'Microsoft_365_E5_(no_Teams)') -TenantOver $tenant
+            $target = 'Microsoft_365_E5_EEA_(no_Teams)_without_Audio_Conferencing'
+            $def = $script:pbScenarios | Where-Object Tag -eq $Producer
+            $swap = Invoke-ArPriced -Prices @{ SPE_E5_NOPSTNCONF = $null; $target = 50d } -Body {
+                & $def.Evaluate $seat.Ctx @{} $seat.Tenant
+            }
+            $swap.Savings | Should -Be 39d
+            $swap.Metadata.FlaggedSkus | Should -Be @('Microsoft_365_E5_(no_Teams)')
+            $swap.Metadata.PpuBaseSwap.Source | Should -BeExactly 'Microsoft_365_E5_(no_Teams)'
+            $swap.Metadata.PpuBaseSwap.Target | Should -BeExactly $target
+        }
     }
 
     It 'premise: the add-on is priced in the catalogue, and 174 runs before 176 and 177' {
@@ -1188,6 +1466,190 @@ Describe 'Finding 34 follow-up -- 174 reviews a Power BI Pro holder with confirm
                         PpuReview = @{ AnnualCost = [decimal]$script:arAddonAnnual; BaseSkus = [string[]]$Base; Complete = $true; LicenseChanged = $false; Lead = 'The lead.' } })
             }
         }
+        Context 'A19 final booked claims' -Tag A19Price {
+            BeforeAll {
+                function Get-WithheldReview([string[]]$Base = @('SPE_E5')) {
+                    $card = New-ArReviewCard -Base $Base
+                    $card.Text = $script:arNoFigure
+                    $card.Confidence = 'Review'
+                    return $card
+                }
+                function Get-ArSwap([string]$Source = 'SPE_E5', [string]$Target = 'SPE_E5_NOPSTNCONF', [string]$Producer = 'E5_VOICE') {
+                    New-ArCard -Tag $Producer -Savings 10d -Meta @{
+                        FlaggedSkus = [string[]]@($Source)
+                        PpuBaseSwap = @{ Source = $Source; Target = $Target }
+                    }
+                }
+            }
+
+            It 'checks all owners in either order for <_>' -Tag A19Boundary -ForEach @(
+                'source flagged','source removed','target flagged','target removed','two swaps','full removal',
+                'unnamed 240','late unnamed','zero 240','neutral','held twin','held alone','independent base',
+                'unrelated owner','independent veto','standalone duplicate','different live source'
+            ) {
+                $condition = $_
+                foreach ($first in $true,$false) {
+                    $swap = Get-ArSwap
+                    $base = @('SPE_E5')
+                    $other = New-ArCard -Tag DUPLICATE -Savings 10d -Meta @{ FlaggedSkus = @('SPE_E5') }
+                    $price = $false
+                    switch ($condition) {
+                        'source flagged' { $other.Metadata.FlaggedSkus = @(" spe_$([char]0x200B)e5 ") }
+                        'source removed' { $other.Metadata = @{ WholeStackRemovedSkus = @('SPE_E5') } }
+                        'target flagged' { $other.Metadata.FlaggedSkus = @('spe_e5_nopstnconf') }
+                        'target removed' { $other.Metadata = @{ WholeStackRemovedSkus = @('SPE_E5_NOPSTNCONF') } }
+                        'two swaps' {
+                            $base += 'ENTERPRISEPREMIUM'
+                            $other = Get-ArSwap -Source 'ENTERPRISEPREMIUM' -Target 'ENTERPRISEPREMIUM_NOPSTNCONF' -Producer 'AUDIO_CONF_SHELFWARE'
+                        }
+                        'full removal' { $other = New-ArCard -Tag NO_ACTIVITY -Savings 500d -Meta @{ FlaggedSkus = @('VISIOCLIENT') } }
+                        'unnamed 240' { $other = New-ArCard -Tag PBI_PRO_WASTE -Savings 145.20d }
+                        'late unnamed' { $other = New-ArCard -Tag OTHER -Savings 5d }
+                        'zero 240' { $other = New-ArCard -Tag PBI_PRO_WASTE; $price = $true }
+                        'neutral' { $other = New-ArCard -Tag WINDOWS_WASTE -Savings 5d; $price = $true }
+                        'held twin' {
+                            # Retained proof and claim on a zeroed card must not compete with the paid swap.
+                            $other = Get-ArSwap -Producer 'AUDIO_CONF_SHELFWARE'
+                            $other.Savings = 0d
+                            $price = $true
+                        }
+                        'held alone' { $swap.Savings = 0d; $swap.Metadata.Remove('FlaggedSkus'); $other.Savings = 0d; $price = $true }
+                        'independent base' { $base += 'POWER_BI_PRO'; $swap.Metadata.Remove('PpuBaseSwap'); $price = $true }
+                        'independent veto' { $base += 'POWER_BI_PRO'; $other = New-ArCard -Tag PBI_PRO_WASTE -Savings 1d }
+                        'unrelated owner' { $other.Metadata.FlaggedSkus = @('VISIOCLIENT'); $price = $true }
+                        'standalone duplicate' { $base += 'POWER_BI_PRO'; $other.Metadata.FlaggedSkus = @('POWER_BI_PRO'); $price = $true }
+                        'different live source' { $base = @('MICROSOFT365_E5'); $other.Metadata.FlaggedSkus = $base }
+                    }
+                    $review = Get-WithheldReview -Base $base
+                    $cards = if ($first) { @($swap,$review,$other) } else { @($other,$review,$swap) }
+                    Complete-LoaPbiPpuAccessReview -Results $cards -SkuData $script:pbSkuData
+                    if ($price) { Assert-ArPriced $review } else { Assert-ArWithheld $review }
+                    $before = $review.Text
+                    Complete-LoaPbiPpuAccessReview -Results @($review) -SkuData $script:pbSkuData
+                    $review.Text | Should -BeExactly $before
+                    $review.ComplianceCost | Should -Be $(if ($price) { 102d } else { 0d })
+                }
+            }
+
+            It 'rejects unsafe swap evidence in either order for <_>' -Tag A19Boundary -ForEach @(
+                'wrong source','different Pro suite','unknown target','HUB','stack','repeated flag','extra flag',
+                'empty row','absent proof','wrong tag','blank target','missing catalogue','bad row','wrong shape'
+            ) {
+                $fault = $_
+                foreach ($first in $true,$false) {
+                    $swap = Get-ArSwap
+                    $review = Get-WithheldReview
+                    $data = $script:pbSkuData
+                    switch ($fault) {
+                        'wrong source' { $swap.Metadata.PpuBaseSwap.Source = 'MICROSOFT365_E5' }
+                        'different Pro suite' { $swap.Metadata.PpuBaseSwap.Target = 'ENTERPRISEPREMIUM_NOPSTNCONF' }
+                        'unknown target' { $swap.Metadata.PpuBaseSwap.Target = 'UNKNOWN' }
+                        'HUB' {
+                            $sku = 'O365_w/o_Teams_Bundle_M5_(500_seats_min)_HUB'
+                            $target = 'Microsoft_365_E5_EEA_(no_Teams)_without_Audio_Conferencing_(500_seats_min)_HUB'
+                            $review = Get-WithheldReview -Base $sku
+                            $swap = Get-ArSwap -Source $sku -Target $target
+                            $data = @{ SuiteIncludes = @{ $target = @('POWER_BI_PRO') } }
+                        }
+                        'stack' { $swap.Metadata.WholeStackRemovedSkus = @('VISIOCLIENT') }
+                        'repeated flag' { $swap.Metadata.FlaggedSkus += 'SPE_E5' }
+                        'extra flag' { $swap.Metadata.FlaggedSkus += 'VISIOCLIENT' }
+                        'empty row' { $data = @{ SuiteIncludes = @{ SPE_E5_NOPSTNCONF = @() } } }
+                        'absent proof' { $swap.Metadata.Remove('PpuBaseSwap') }
+                        'wrong tag' { $swap.Tag = 'DUPLICATE' }
+                        'blank target' { $swap.Metadata.PpuBaseSwap.Target = ' ' }
+                        'missing catalogue' { $data = $null }
+                        'bad row' { $data = @{ SuiteIncludes = @{ SPE_E5_NOPSTNCONF = 'POWER_BI_PRO' } } }
+                        'wrong shape' { $swap.Metadata.PpuBaseSwap = @('SPE_E5','SPE_E5_NOPSTNCONF') }
+                        default { throw "Unknown fault $fault" }
+                    }
+                    $cards = if ($first) { @($review,$swap) } else { @($swap,$review) }
+                    Complete-LoaPbiPpuAccessReview -Results $cards -SkuData $data
+                    Assert-ArWithheld $review
+                }
+            }
+
+            It 'matches normalized spellings without merging aliases' -Tag A19Boundary {
+                $review = Get-WithheldReview
+                $swap = Get-ArSwap
+                $swap.Metadata.PpuBaseSwap.Source = " spe_$([char]0xFEFF)e5 "
+                $swap.Metadata.PpuBaseSwap.Target = " spe_e5_$([char]0x200B)nopstnconf "
+                Complete-LoaPbiPpuAccessReview -Results @($swap,$review) -SkuData $script:pbSkuData
+                Assert-ArPriced $review
+            }
+
+            It 'accepts the exact <Source> pair in both maps on either producer' -ForEach @(
+                @{ Source = 'SPE_E5'; Target = 'SPE_E5_NOPSTNCONF' }
+                @{ Source = 'MICROSOFT365_E5'; Target = 'SPE_E5_NOPSTNCONF' }
+                @{ Source = 'ENTERPRISEPREMIUM'; Target = 'ENTERPRISEPREMIUM_NOPSTNCONF' }
+                @{ Source = 'Microsoft_365_E5_(no_Teams)'; Target = 'Microsoft_365_E5_EEA_(no_Teams)_without_Audio_Conferencing' }
+                @{ Source = 'O365_w/o_Teams_Bundle_M5'; Target = 'Microsoft_365_E5_EEA_(no_Teams)_without_Audio_Conferencing' }
+            ) {
+                foreach ($producer in 'E5_VOICE','AUDIO_CONF_SHELFWARE') {
+                    $def = $script:pbScenarios | Where-Object Tag -eq $producer
+                    $map = $def.Evaluate.Ast.Find({
+                        param($n)
+                        $n -is [System.Management.Automation.Language.AssignmentStatementAst] -and
+                            $n.Left.Extent.Text -in '$noVoiceMap','$noAudioMap'
+                    }, $true)
+                    $map.Right.Expression.SafeGetValue()[$Source] | Should -BeExactly $Target
+                    $review = New-ArReviewCard -Base $Source
+                    $swap = Get-ArSwap -Source $Source -Target $Target -Producer $producer
+                    $swap.Metadata.Presentation = @{ Target = 'unrelated-display-value' }
+                    $cards = @($review,$swap)
+                    Complete-LoaPbiPpuAccessReview -Results $cards -SkuData $script:pbSkuData
+                    Assert-ArPriced $review
+                    $review.Metadata.CoveredPpuWorkspaceIds | Should -Be @('w1')
+                    $text = $review.Text
+                    Complete-LoaPbiPpuAccessReview -Results $cards -SkuData $script:pbSkuData
+                    Assert-ArPriced $review
+                    $review.Text | Should -BeExactly $text
+                }
+            }
+
+            It 'requires the target row itself even when the general predicate can fall back to Pro' {
+                $data = Copy-PbValue $script:pbSkuData
+                $target = 'SPE_E5_NOPSTNCONF'
+                $data.SuiteIncludes.Remove($target)
+                $data.PlanCapabilityAliases[$target] = 'SPE_E5'
+                Test-SkuGrantsPowerBiPro -Sku $target -SkuData $data | Should -BeExactly 'Yes'
+                foreach ($present in $false,$true,$false) {
+                    if ($present) { $data.SuiteIncludes[$target] = $script:pbRows[$target] }
+                    else { $data.SuiteIncludes.Remove($target) }
+                    $review = Get-WithheldReview
+                    Complete-LoaPbiPpuAccessReview -Results @($review,(Get-ArSwap)) -SkuData $data
+                    if ($present) { Assert-ArPriced $review } else { Assert-ArWithheld $review }
+                }
+            }
+
+            It 'withholds after <_> when the original base is claimed' -ForEach @(
+                'hold','cleared claim','no catalogue','empty catalogue','wrong capability','presentation only','malformed pair','conflicting claim'
+            ) {
+                $review = Get-WithheldReview
+                $swap = Get-ArSwap
+                $cards = @($review,$swap)
+                $args174 = @{ SkuData = $script:pbSkuData }
+                switch ($_) {
+                    'hold' {
+                        $swap.Savings = 0d
+                        $cards += New-ArCard -Tag DUPLICATE -Savings 10d -Meta @{ FlaggedSkus = @('SPE_E5') }
+                    }
+                    'cleared claim' { $swap.Metadata.Remove('FlaggedSkus') }
+                    'no catalogue' { $args174 = @{} }
+                    'empty catalogue' { $args174.SkuData = @{} }
+                    'wrong capability' { $args174.SkuData = @{ SuiteIncludes = @{ SPE_E5_NOPSTNCONF = @('EXCHANGEENTERPRISE') } } }
+                    'presentation only' {
+                        $swap.Metadata.Presentation = $swap.Metadata.PpuBaseSwap
+                        $swap.Metadata.Remove('PpuBaseSwap')
+                    }
+                    'malformed pair' { $swap.Metadata.PpuBaseSwap.Source = @('SPE_E5') }
+                    'conflicting claim' { $cards += New-ArCard -Tag DUPLICATE -Savings 10d -Meta @{ FlaggedSkus = @('SPE_E5') } }
+                }
+                Complete-LoaPbiPpuAccessReview -Results $cards @args174
+                Assert-ArWithheld $review
+            }
+        }
+
         It '<Name> -> <Expect>' -ForEach @(
             @{ Name = 'no other assessment'; Base = @('POWER_BI_PRO'); Other = $null; First = $false; Expect = 'PRICED' }
             @{ Name = 'an EARLIER booked removal of the only base'; Base = @('POWER_BI_PRO'); Other = @{ Tag = 'DUPLICATE'; Savings = 145.20d; Meta = @{ FlaggedSkus = @('POWER_BI_PRO') } }; First = $true; Expect = 'PLAIN' }
@@ -1701,6 +2163,110 @@ Describe 'Finding 34 follow-up -- 174 reviews a Power BI Pro holder with confirm
             (Invoke-Ar -Skus @('SPE_E5') -Rows @() -Workspaces $script:arPpuMap).Review.Count | Should -Be 0
             $seat = Invoke-PbSeat -Skus @('SPE_E5')
             @(Get-PbTag $seat $script:arTag).Count | Should -Be 0
+        }
+    }
+
+    Context 'A19 full report rows' -Tag A19Report {
+        BeforeAll {
+            Import-Module "$PSScriptRoot/../modules/AssessmentText.psm1" -DisableNameChecking
+            Import-Module "$PSScriptRoot/../modules/TagDisplay.psm1" -DisableNameChecking
+            Import-Module "$PSScriptRoot/../modules/SummaryEngine.psm1" -DisableNameChecking
+
+            function Get-ArReportRow([bool]$Reviewed, [switch]$ZeroPeer) {
+                foreach ($case in 'Voice','Existing','Withheld','Audio') {
+                    $params = @{
+                        Skus = @('SPE_E5')
+                        Rows = @((New-ArRow), (New-ArRow))
+                        Workspaces = $script:arPpuMap
+                        TenantOver = @{ IncludeAssessmentText = $Reviewed }
+                    }
+                    if ($case -ne 'Existing') {
+                        $tenant = Get-SwapTenant ([int]($case -eq 'Audio')) $Reviewed
+                        $tenant._TenantData += 'PbiActivityData'
+                        $params.TenantOver = $tenant
+                    }
+                    if ($case -eq 'Withheld') {
+                        # Forced 240 control. Production 070 would otherwise claim standalone Pro.
+                        $params.Skus += 'POWER_BI_PRO'
+                        $params.Without = @('DUPLICATE')
+                    }
+                    $x = Invoke-Ar @params
+                    if ($x.Review.Count -ne 1) { throw "Missing or duplicate 174 on $case" }
+                    $ctx = $x.Seat.Ctx
+                    $ctx.LicenseFriendly = (@($ctx.SkuList | ForEach-Object { Resolve-SkuFriendlyName $_ }) -join '; ')
+                    $cards = [Recommendation[]]@($x.Seat.Recs)
+                    if ($case -eq 'Audio' -or ($ZeroPeer -and $case -eq 'Voice')) {
+                        # Controlled second finding. Use the same priority and route as card 110.
+                        $gap = [Recommendation]::new()
+                        $gap.Tag = 'CA_COMPLIANCE'
+                        $gap.Category = 'Compliance Gap'
+                        $gap.Tier = 3
+                        $gap.Confidence = 'High'
+                        $gap.Priority = 110
+                        $gap.Text = 'Consider whether the existing license covers Conditional Access.'
+                        if ($case -eq 'Audio') { $gap.ComplianceCost = 72d }
+                        $cards = [Recommendation[]]@($gap) + $cards
+                    }
+                    $row = Build-UserRow -Context $ctx -Recommendations $cards -PrimaryCategory (Get-PrimaryCategory -Results $cards)
+                    if ($Reviewed) {
+                        $evidence = New-LoaPresentationEvidence -Inventory @{} -Tenant $x.Seat.Tenant
+                        $status = Add-LoaAssessmentPresentation -Context $ctx -Recommendations $cards -Evidence $evidence -Row $row -ReportPeriod D90
+                        if ($status -ne 'Reviewed') { throw "Unexpected presentation on $case" }
+                    }
+                    $row.'User Principal Name' = "$case-$script:pbUpn"
+                    $row.'Display Name' = $case
+                    $row
+                }
+            }
+        }
+
+        It 'reconciles all four rows with the two summaries and both remediation lanes in <_> mode' -ForEach 'Reviewed','Legacy' {
+            $reviewed = $_ -eq 'Reviewed'
+            $rows = @(Get-ArReportRow -Reviewed $reviewed)
+            $rows.Count | Should -Be 4
+            $path = Export-LicenseOptimizationCsv -Rows $rows -OutputFolder $TestDrive -Timestamp $_
+            $csv = @(Import-Csv -LiteralPath $path)
+            $csv.Count | Should -Be 4
+            $sum = Build-ExecutiveSummary -UserRows $rows -SkuInventoryData @{} 6>$null
+            $txt = Get-Content -Raw (Export-OptimizationSummaryText -UserRows $rows -SummaryRows $sum -OutputFolder $TestDrive -Timestamp $_ 6>$null)
+            $plan = Build-RemediationPlan -UserRows $csv -ActionData $script:arActions -Config @{ HourlyRateEUR = 125d } -SkuData $script:pbSkuData -IncludePresentation:$reviewed
+            $costs = @{ Voice = 102d; Existing = 102d; Withheld = 0d; Audio = 174d }
+            $savings = @{ Voice = 77.28d; Existing = 0d; Withheld = 222.48d; Audio = 77.28d }
+            foreach ($r in $csv) {
+                $name = $r.'Display Name'
+                $r.'All Tags' -split '; ' | Should -Contain $script:arTag
+                (ConvertTo-StableDecimal $r.'Estimated Annual Savings (EUR)') | Should -Be $savings[$name]
+                (ConvertTo-StableDecimal $r.'Estimated Compliance Cost (EUR)') | Should -Be $costs[$name]
+                ($r.'Remediation Ineligible Tags' -split '; ' -contains $script:arTag) | Should -Be ($name -eq 'Withheld')
+                ([regex]::Matches($r.Assessment, [regex]::Escape('assumes Power BI Pro is retained. ' + (Get-ArEstimate 102d)))).Count | Should -Be ([int]($name -ne 'Withheld'))
+            }
+            ($sum | Where-Object Category -match 'access to confirm, cost estimated').Users | Should -Be 3
+            ($sum | Where-Object Category -match 'access to confirm, no cost stated').Users | Should -Be 1
+            ($sum | Where-Object Category -like 'Licensing Compliance Gap (Total)*').Users | Should -Be 3
+            $txt | Should -Match 'Licensing check flags\s+: 3 total'
+            $txt | Should -Match 'Power BI PPU access\s+: 3 <-'
+            $txt | Should -Match 'Power BI PPU access, no cost : 1 <-'
+            $plan.Totals.SavingsEUR | Should -Be 377.04d
+            $plan.Totals.ComplianceCostEUR | Should -Be 378d
+            @($plan.Unplanned).Count | Should -Be 0
+            $plan.ComplianceLane.Count | Should -Be 2
+            $ppu = $plan.ComplianceLane | Where-Object Action -eq $script:arAction
+            $ppu.UserCount | Should -Be 2
+            $ppu.ComplianceCostEUR | Should -Be 204d
+            $other = $plan.ComplianceLane | Where-Object Action -eq $script:arActions.Actions.CA_COMPLIANCE.Action
+            $other.UserCount | Should -Be 1
+            $other.ComplianceCostEUR | Should -Be 174d
+        }
+
+        It 'assigns the full restored estimate to 174 beside an earlier zero charge in <_> mode' -ForEach 'Reviewed','Legacy' {
+            $reviewed = $_ -eq 'Reviewed'
+            $row = Get-ArReportRow -Reviewed $reviewed -ZeroPeer | Where-Object 'Display Name' -eq Voice
+            $row.'All Tags' | Should -Match 'CA_COMPLIANCE.*PBI_PPU_ACCESS_REVIEW'
+            $csv = @($row | ConvertTo-Csv | ConvertFrom-Csv)
+            $plan = Build-RemediationPlan -UserRows $csv -ActionData $script:arActions -Config @{ HourlyRateEUR = 125d } -SkuData $script:pbSkuData -IncludePresentation:$reviewed
+            $plan.ComplianceLane.Count | Should -Be 1
+            $plan.ComplianceLane[0].Action | Should -BeExactly $script:arAction
+            $plan.ComplianceLane[0].ComplianceCostEUR | Should -Be 102d
         }
     }
 
