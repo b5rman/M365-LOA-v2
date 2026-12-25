@@ -462,10 +462,10 @@
         # hedge only in prose is a filed follow-up on them, NOT a claim that they are broken
         # -- their own populations and figures are a separate call.
         $mdoChecked025 = if ($tenant -and $tenant.ContainsKey('MdoCoverageChecked')) { [bool]$tenant.MdoCoverageChecked } else { $true }
-        $caLoaded025   = if ($tenant -and $tenant.ContainsKey('CaDataLoaded')) { [bool]$tenant.CaDataLoaded } else { $true }
+        $caCause025 = Get-LoaCaPrecautionCause -Ctx $ctx -Tenant $tenant
         # Audit finding 07: a role-based policy scope that is unknown for this account is unmeasured too, so the same precaution applies (the measured
         # leg, where the account is confirmed for a policy, still wins: the two never stack).
-        if (Test-LoaCaScopeUnresolved -Ctx $ctx) { $caLoaded025 = $false }
+        $caLoaded025 = -not ($caCause025.ListFailed -or $caCause025.RoleUnresolved)
         $mdoPrecaution025 = ((-not $mdoChecked025) -and $srcBundlesMdo025 -and -not $survivesMdo025)
         $caPrecaution025  = ((-not $caLoaded025)   -and $srcBundlesCa025  -and -not $survivesCa025)
         # TWO helper calls, so the measured and precautionary amounts stay separable and can
@@ -497,7 +497,7 @@
         }
         if ($netPrecaution025.MonthlyAddon -gt 0) {
             $precChecks025 = [System.Collections.Generic.List[string]]::new()
-            if ($caPrecaution025  -and -not $addCa025)  { [void]$precChecks025.Add($(if (Test-LoaCaScopeUnresolved -Ctx $ctx) { 'The Conditional Access scope of this account' } else { 'Conditional Access policies' })) }
+            if ($caPrecaution025  -and -not $addCa025)  { [void]$precChecks025.Add($(if ($caCause025.RoleUnresolved) { 'The Conditional Access scope of this account' } else { 'Conditional Access policies' })) }
             if ($mdoPrecaution025 -and -not $addMdo025) { [void]$precChecks025.Add('Defender for Office 365 coverage') }
             $compNetNote025 += " $($precChecks025 -join ' and ') could not be evaluated this run, so the replacement cost ($([char]0x20AC)$($netPrecaution025.MonthlyAddon.ToString('N2', [cultureinfo]::InvariantCulture))/mo) is netted out as a precaution rather than on confirmed scope."
         }
@@ -534,16 +534,15 @@
             # An unread inclusion has no legacy credit. An exclusion that
             # still carries a credit, a failed list or an unresolved role
             # has already been priced above. Use the mapped token array.
-            $openInclusion025 = $caLoaded025 -and -not $inCaScope025 -and
-                $srcBundlesCa025 -and -not $survivesCa025 -and
-                ($ctx.MissingDataSources -contains 'EntraCAGeneral')
+            $openInclusion025 = $caCause025.Cause -eq 'Inclusion' -and -not $inCaScope025 -and
+                $srcBundlesCa025 -and -not $survivesCa025
             if ($openInclusion025 -and $nhSavingsAnnual -gt 0) {
                 $remaining025 = [math]::Round(($ctx.MonthlyCost - $exo2Price - $compAddon025 - $p1Price025) * 12, 2)
                 # O3 keeps the booked route and its claims if P1 would exhaust it.
                 if ($p1Price025 -gt 0 -and $remaining025 -gt 0) {
                     $nhSavingsAnnual = $remaining025
                     $rec.Metadata.CaReplacement = $true
-                    $compNetNote025 += " The estimate includes $([char]0x20AC)$($p1Price025.ToString('N2', [cultureinfo]::InvariantCulture))/mo for a possible Entra ID P1 replacement."
+                    $compNetNote025 += Get-LoaP1AllowanceSentence -MonthlyPrice $p1Price025
                 }
             }
             if ($nhSavingsAnnual -gt 0) {

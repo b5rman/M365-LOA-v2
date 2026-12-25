@@ -178,7 +178,7 @@ Describe 'B1 C0 evidence parity' {
         $extra=@($current | Where-Object { $_.Split('|')[0] -ceq $modulePath })
         $prior.Count | Should -Be 226
         $priorBytes=[Text.Encoding]::UTF8.GetBytes(($prior -join [char]10))
-        [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($priorBytes)) | Should -BeExactly '2EBD8116FA875495EC15D966F0DAA16D14C53CE557393788056874BB2E80A015'
+        [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($priorBytes)) | Should -BeExactly 'A94F654F2BA6D5B95A120A4A323AD79C75B63D794312F82758FFF7D215D2CE94'
         $extra.Count | Should -Be 6
         $extra | Should -BeExactly @(
             'modules/CaConsultantDiagnostics.psm1|Get-LoaCaDiagnosticIssue|''CaPoliciesIncludeAll''|''CaPoliciesIncludeAll'',''CaPoliciesScoped'',''RiskPoliciesIncludeAll'',''RiskPoliciesScoped'''
@@ -196,7 +196,11 @@ Describe 'B1 C0 evidence parity' {
         # context and the Helpers export list) and changes no Conditional Access expression. The Premium Per User access
         # review (card 174) adds two names to that export list and changes no Conditional Access expression either.
         # Audit finding 36 adds names to the required context fields and to that export list, and changes no Conditional Access expression.
-        $mappedHash='8EF698147002A7830F4E6033AED8280628AE3D5F839270BB55E6B70FF578A584'
+        # H1 shares the two list reads, changes the 025 inclusion predicate,
+        # adds two guest preflight reads and exports the cause classifier.
+        # H2 names the original three-way dependency predicate in 125.
+        # H4 exports the shared formatter and qualifies the two guest policy descriptions.
+        $mappedHash='A95D47DABAF3C9ECD866AF4F508AA90505C42447E85992D29F16437E43A42DD6'
         [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes(($base -join "`n")))) | Should -BeExactly $masterHash
         $actual=[Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes(($current -join "`n"))))
         if ($actual -cne $mappedHash) { Compare-Object $base $current -CaseSensitive | Out-String | Write-Host }
@@ -507,7 +511,9 @@ Describe 'C6 directional PolicyMapParity' {
             foreach ($n in 0..9) {
                 $before=$master.Rows[$n]
                 $after=$actual.Rows[$n]
-                $delta=if ($n -eq 7 -and -not $out) { 76.92d } else { 0d }
+                # Relative to 9bab5c6, H adds the guest allowance at position 4
+                # to the existing shared mailbox allowance at position 8.
+                $delta=if ($n -in 3,7 -and -not $out) { 76.92d } else { 0d }
                 ConvertTo-B1Money $after.Savings | Should -Be ((ConvertTo-B1Money $before.Savings)-$delta) -Because "$Shape position $($n+1)"
                 $after.Compliance | Should -Be $before.Compliance
                 $after.Cards.Count | Should -Be $before.Cards.Count -Because "$Shape position $($n+1) must retain every card exactly once"
@@ -523,7 +529,7 @@ Describe 'C6 directional PolicyMapParity' {
                 $actual.Export[$n].'CA Policy Scope' | Should -BeExactly $(if ($n -eq 2) { 'Independent' } else { '' })
             }
             $amounts=if ($out) { 294.72d,0d,273.96d,357.12d,76.44d,294.72d,0d,316.32d,277.44d,294.72d }
-                     else { 371.64d,76.32d,273.96d,434.04d,76.44d,371.64d,32.76d,316.32d,354.36d,371.64d }
+                     else { 371.64d,76.32d,273.96d,357.12d,76.44d,371.64d,32.76d,316.32d,354.36d,371.64d }
             @($actual.Rows | ForEach-Object { ConvertTo-B1Money $_.Savings }) | Should -Be $amounts
             ConvertTo-B1Money $actual.Rows[4].Compliance | Should -Be $(if ($out) { 76.92d } else { 0d })
             $expectedTags='E3_TO_E1','BIZ_PREMIUM_WASTE','E3_TO_E1','GUEST_REVIEW','','NO_ACTIVITY','ENTRA_P2_DOWNGRADE','NON_HUMAN_PREMIUM','EXO_ONLY_DOWNGRADE','FRONTLINE_RESCUE'

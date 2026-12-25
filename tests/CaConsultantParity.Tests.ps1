@@ -43,8 +43,31 @@ Describe 'Standard consultant comparison against pinned master' {
             Assert-CaParity $ref[$mode] (Invoke-CaArm $repeat $mode)
         }
         foreach ($mode in $modes) {
-            # Only the Standard information stream gains a line. Keep the master
-            # self-checks, comparator, warning streams and all export pins intact.
+            # After both reference runs agree, apply the exact guest wording change
+            # to the reference only. Keep the real CSV, plan and card comparisons.
+            $old='The dependencies detected on this account (Conditional Access policy scope) are not supplied by the licenses held on it, so review whether the license can be removed. Any licensing those dependencies require is a separate purchase rather than a replacement for this license. Entra ID P1 may be needed if the policy applies.'
+            $new='Entra ID P1 may be needed if the policy applies. Consider whether the license is still needed for other services.'
+            $book=$ref[$mode]
+            $guest=$book.Cards[3].Recommendations[2]
+            if ($guest.Tag -cne 'GUEST_REVIEW') { throw 'Expected the guest assessment' }
+            $csv="M365_LicenseOptimization_$($book.Facts.Run).csv"
+            $places=@(
+                @{Record=$guest; Fields=@('Text'); Count=1}
+                @{Record=$book.Rows[6]; Fields=@('Assessment','Assessment Details'); Count=1}
+                @{Record=$book.Plan.ComplianceLane[0].Users[4]; Fields=@('Rec','AssessmentDetails'); Count=1}
+                @{Record=$book.Plan.Phases[1].Packages[0].Users[0]; Fields=@('Rec','AssessmentDetails'); Count=1}
+                @{Record=$book.Exports; Fields=@($csv); Count=2}
+            )
+            foreach ($place in $places) {
+                foreach ($field in $place.Fields) {
+                    $value=$place.Record[$field]
+                    if (!$value -or $value.Split($old,[StringSplitOptions]::None).Length -ne (1+$place.Count)) {
+                        throw "Unexpected reference wording in $field"
+                    }
+                    $place.Record[$field]=$value.Replace($old,$new)
+                }
+            }
+            # The consultant notice belongs to the Standard information stream only.
             $notice='  One enabled Conditional Access policy has an exclusion whose group membership could not be verified. The membership request returned 404. The read-only reference check can show whether the group still resolves.'
             if ($mode -eq 'Missing') {
                 $notice+=' An assignment check was incomplete for one enabled Conditional Access policy (direct exclusion). The group visibility lookup returned 404.'
@@ -105,6 +128,7 @@ Describe 'Standard consultant comparison against pinned master' {
     It 'detects <Fault> even if totals agree' -ForEach @(
         @{Fault='balanced cents';Message='Different Rows'}
         @{Fault='lost tag';Message='Different Cards'}
+        @{Fault='changed guest wording';Message='Different Cards'}
         @{Fault='added warning';Message='Different Warnings'}
         @{Fault='extra request';Message='Different Requests'}
         @{Fault='private value';Message='Private export value'}
@@ -129,6 +153,7 @@ Describe 'Standard consultant comparison against pinned master' {
                 ($copy.Rows | Measure-Object -Property $col -Sum).Sum | Should -Be 145.20
             }
             'lost tag' { $copy.Cards[0].Tags=@('NO_ACTIVITY') }
+            'changed guest wording' { $copy.Cards[3].Recommendations[2].Text+=' Extra.' }
             'added warning' { $copy.Warnings+=@('Unexpected') }
             'extra request' { $copy.Requests+=@($copy.Requests[0]) }
             'private value' { $copy.Exports.SummaryText+='PRIVATE-CANARY' }

@@ -1232,7 +1232,7 @@ Describe 'Scenario 125 reads a Teams Rooms licence as no supplier of a guest''s 
         $run.Ctx.EffectiveSkuSet.Contains('AAD_PREMIUM') | Should -BeTrue -Because 'non-vacuity: the Premium row holds the P1 on the account'
         $card = Get-Rwa125Card -Run $run -Where 'Plan 1 + the legacy Premium, guest'
         $card.Savings | Should -Be ([decimal]0) -Because 'the legacy Premium has no price row, so the account costs what Plan 1 costs and the replacement costs as much'
-        $card.Text | Should -Match 'The only replacement this assessment can price -- Exchange Online Plan 1 at ' -Because $card.Text
+        $card.Text | Should -Match 'Exchange Online Plan 1 would cost the same as the current license\.' -Because $card.Text
         (Get-Rwa125ReplacementText $card.Text) | Should -Not -Match 'Entra ID P1' -Because $card.Text
     }
 

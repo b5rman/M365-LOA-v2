@@ -7054,6 +7054,68 @@ Describe 'C6 sparse policy controls' {
         $result.RightSizeTargetSku | Should -BeExactly ''
         (Get-SweepScopeTargetRecord @{}).Count | Should -Be 0
     }
+    It 'pins the field-capable guest baseline and only the 17 declared changes' -Tag H5 {
+        $book=Get-Content "$script:toolsDir/SeatSweep.Scope.json" -Raw | ConvertFrom-Json -AsHashtable
+        $reference=$book.references['6d3f393ea33728ee85655aeb8f80806942bae9fd889b48d4b950f619ec68b8d9']
+        $reference.commit | Should -BeExactly 'c5c98589192f85f2d766a661928ec66ff6d08a0e'
+        $reference.legacy | Should -BeFalse
+        $names=@('In','LowRoleIn','LowRoleOut','LowShortIn','MixedConfirmed','MixedIn','MixedRisk','MixedRiskOut',
+            'MixedScoped','MixedScopedRisk','MixedUnavailable','RoleIn','RoleOut','ScopedIn','ShortIn','Unavailable' |
+            ForEach-Object { "scope-125-$_" }) + 'scope-Offset-ScopedIn'
+        @($reference.overrides.Keys | Sort-Object) | Should -BeExactly @($names | Sort-Object)
+        foreach ($name in $names) {
+            $entry=$book.controls[$name]
+            $entry.states[0] | Should -BeExactly Unknown
+            $entry.shared[0] | Should -BeExactly ''
+            $old=$reference.overrides[$name]
+            $offset=$name -eq 'scope-Offset-ScopedIn'
+            $old.savings | Should -Be $(if ($offset) {393.24} else {434.04})
+            $guest=@($old.cards | Where-Object { $_[1] -eq 'GUEST_REVIEW' })
+            $guest.Count | Should -Be 1
+            $guest[0][4] | Should -Be $(if ($offset) {76.92} else {434.04})
+            # Rebuild each full historical record before mutating the current forecast.
+            $legacy=$old | ConvertTo-Json -Compress -Depth 10 | ConvertFrom-Json -AsHashtable
+            if ($offset) {
+                $legacy.cards[1][3]='High'
+                $legacy.cards[1][4]=393.24
+                $legacy.cards[2][4]=0.0
+            } elseif ($name -eq 'scope-125-MixedRiskOut') {
+                $legacy.cards[0][3]='High'
+            }
+            ($entry.legacy | ConvertTo-Json -Compress -Depth 10) | Should -BeExactly ($legacy | ConvertTo-Json -Compress -Depth 10) -Because $name
+            # Reconstruct the current record from its old value. No unrelated
+            # claim, charge, tier, target or confidence change is allowed.
+            $old.savings=if ($offset) {316.32} else {357.12}
+            $guest[0][4]=if ($offset) {0.0} else {357.12}
+            ($entry.current | ConvertTo-Json -Compress -Depth 10) | Should -BeExactly ($old | ConvertTo-Json -Compress -Depth 10) -Because $name
+        }
+    }
+    It 'rejects a guest comparison with <_>' -Tag H5 -ForEach 'unknown legacy','wrong target','missing control','one cent','reversed','wrong baseline' {
+        $id='6d3f393ea33728ee85655aeb8f80806942bae9fd889b48d4b950f619ec68b8d9'
+        $card=@{priority=125;tag='GUEST_REVIEW';tier=2;confidence='Review';savings=434.04;compliance=0;claim='';target='';targetMetadata=@{}}
+        $before=@{cards=@($card);savings=434.04;compliance=0;states=@('Unknown','NotCovered','NotCovered','NotCovered')}
+        $after=$before.Clone()
+        $after.cards=@($card.Clone())
+        $after.savings=$after.cards[0].savings=357.12
+        $diff=New-PolicyReport 'scope-125-In' $id $before $after
+        $pair=$diff.scopeCensus[0]
+        $pair.shared[6]='EntraCAGeneral'
+        (Get-SeatSweepGate $diff).errors | Should -BeNullOrEmpty
+        switch ($_) {
+            'unknown legacy' {
+                $diff.meta.baseline.scopeFingerprint='b'*64
+                $diff.meta.baseline.grid.unsupportedTraitKeys=@('scope.CaScopeEvidence')
+                $pair.baseline.states=@()
+                $errorText='Unrecognized legacy'
+            }
+            'wrong target' { $pair.candidate.cards[0].target='STANDARDPACK'; $errorText='candidate card 0 target' }
+            'missing control' { $diff.scopeCensus=@(); $errorText='Expected 1 Conditional Access controls' }
+            'one cent' { $pair.candidate.cards[0].savings=357.13; $errorText='candidate card 0 savings' }
+            'reversed' { $pair.baseline,$pair.candidate=$pair.candidate,$pair.baseline; $errorText='baseline savings' }
+            'wrong baseline' { $diff.meta.baseline.scopeFingerprint='c'*64; $errorText='baseline savings' }
+        }
+        ((Get-SeatSweepGate $diff).errors -join ' ') | Should -Match $errorText
+    }
     It 'allows a separately forecast field-capable reference only in the approved direction' {
         $card = @{priority=50;tag='NO_ACTIVITY';tier=1;confidence='Medium';savings=371.64;compliance=0;claim='';target='STANDARDPACK';targetMetadata=@{RightSizeTargetSku='STANDARDPACK'}}
         $arm = @{cards=@($card);savings=371.64;compliance=0;states=@('NotCovered')*4}
@@ -7324,11 +7386,13 @@ Describe 'C6 worker witnesses' {
         $card.claim | Should -BeExactly O365_BUSINESS_PREMIUM
         $card.confidence | Should -Be Review
         (Get-ScopeCard Unpriced-ScopedIn NON_HUMAN_PREMIUM).savings | Should -Be 0
-        (Get-ScopeCard Offset-ScopedIn GUEST_REVIEW).savings | Should -Be 76.92
+        (Get-ScopeCard Offset-ScopedIn GUEST_REVIEW).savings | Should -Be 0
+        (Get-ScopeCard Offset-ScopedIn NON_HUMAN_PREMIUM).savings | Should -Be 316.32
+        $script:observed6['scope-Offset-ScopedIn'].candidate.savings | Should -Be 316.32
         (Get-ScopeCard 025-ScopedIn NON_HUMAN_PREMIUM).savings | Should -Be 316.32
     }
     It 'retains O4 charges and protects the independent survivors and later claims' {
-        (Get-ScopeCard 125-RoleOut GUEST_REVIEW).savings | Should -Be 434.04
+        (Get-ScopeCard 125-RoleOut GUEST_REVIEW).savings | Should -Be 357.12
         (Get-ScopeCard 125-ShortOut GUEST_REVIEW).savings | Should -Be 357.12
         (Get-ScopeCard 110-ShortOut CA_COMPLIANCE).compliance | Should -Be 76.92
         (Get-ScopeCard 110-ShortOut CA_COMPLIANCE).confidence | Should -Be Review

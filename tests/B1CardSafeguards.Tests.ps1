@@ -10,6 +10,20 @@ BeforeAll {
     $script:rules=@(Import-Scenarios "$root/scenarios")
 }
 Describe 'C4 shared mailbox precaution' {
+    It 'keeps the role explanation when the policy list also failed for <Profile>' -ForEach @(
+        @{Profile='Standard';IncludeText=$true},@{Profile='Secure';IncludeText=$false}
+    ) {
+        $seat=New-B1CardSeat -Shared -Mode Unavailable
+        $seat.Tenant.OutputProfile=$Profile
+        $seat.Tenant.IncludeAssessmentText=$IncludeText
+        $seat.Ctx.MissingDataSources+='EntraCARoles'
+        $card=(Invoke-B1CardSeat $seat).Cards | Where-Object Priority -eq 25
+        $card.Savings | Should -Be 316.32d
+        $card.Metadata.CaReplacement | Should -BeTrue
+        $card.Metadata.FlaggedSkus | Should -Be @('SPE_E3')
+        $card.Confidence | Should -Be Review
+        if ($IncludeText) { $card.Text | Should -Match 'Conditional Access scope of this account' }
+    }
     It 'keeps the positive route at <Gross> and books <Net> on an unread inclusion' -ForEach @(
         @{Gross=26.88d;Net=26.88d},@{Gross=70.08d;Net=70.08d},@{Gross=76.92d;Net=76.92d},
         @{Gross=76.93d;Net=0.01d},@{Gross=80d;Net=3.08d},@{Gross=393.24d;Net=316.32d}
@@ -92,17 +106,17 @@ Describe 'C4 prior bookings and dependency controls' {
         $seat=New-B1CardSeat -Shared -Guest -Mode $Mode -Skus ($Stack.Split(';'))
         $result=Invoke-B1CardSeat $seat
         $total=$seat.Ctx.AnnualCost-82.80d
-        $guest=if ($Mode -in 'Inclusion','Unavailable') {76.92d} else {0d}
-        if ($Mode -eq 'Exclusion') { $total-=76.92d }
+        if ($Mode -ne 'Clear') { $total-=76.92d }
         $first=$result.Cards | Where-Object Priority -eq 25
         $second=$result.Cards | Where-Object Priority -eq 125
-        $first.Savings | Should -Be ($total-$guest)
+        $first.Savings | Should -Be $total
+        if ($Mode -in 'Inclusion','Unavailable') { $first.Metadata.CaReplacement | Should -BeTrue }
         $first.Metadata.FlaggedSkus | Should -Be ($Stack.Split(';'))
-        $second.Savings | Should -Be $guest
+        $second.Savings | Should -Be 0
         $second.Confidence | Should -Be Review
         $result.Row.'Estimated Annual Savings (EUR)' | Should -Be $total
         $result.Row.'Estimated Compliance Cost (EUR)' | Should -Be 0
-        if ($guest) { $result.Row.'Savings Breakdown' | Should -Match ';GUEST_REVIEW=76\.92$' }
+        $result.Row.'Savings Breakdown' | Should -Not -Match 'GUEST_REVIEW'
         $first.Tier | Should -Be 2
         $second.Tier | Should -Be 2
         $csv=@($result.Row | ConvertTo-Csv | ConvertFrom-Csv)
@@ -195,7 +209,7 @@ Describe 'C4 material policy directions' {
         $gap=$Mode -in 'Inclusion','Exclusion','Unavailable','Blanket'
         $hidden=$credit -and $Key -in '200','260'
         $amount=@{'050'=371.64d;'080'=371.64d;'125'=434.04d;'200'=32.76d;'255'=371.64d;'256'=354.36d;'260'=76.32d}[$Key]
-        if ($credit -and $amount -and !$hidden) { $amount-=76.92d }
+        if (($credit -or ($Key -eq '125' -and $gap)) -and $amount -and !$hidden) { $amount-=76.92d }
         $ordered=Invoke-B1CardSeat $seat
         $single=Invoke-B1CardSeat $seat @($script:rules | Where-Object Priority -eq ([int]$Key))
         foreach ($r in $single,$ordered) {
