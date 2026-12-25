@@ -156,6 +156,17 @@
         # They name the counts and ask for the delegates to be confirmed first. $calLead040 splices before a sentence: it ends in a space.
         $calAdvice040 = Get-LoaCalendarConversionAdvice -Reading $calendar040
         $calLead040 = if ($calAdvice040) { "$calAdvice040 " } else { '' }
+        # The mailbox terms of the shared-mailbox conversion ($sharedMbxShape below reads them). An automation reading beside
+        # calendar use keeps that conversion closed (owner ruling 2026-07-18: converting a mailbox automation still signs in to
+        # would break it), as in 030. The account keeps the STALE_SIGNIN card, which quotes the reading. Without calendar use
+        # the conversion is still offered beside an automation reading: a separate, open question.
+        $conversionMailbox040 = ($ctx.MailboxType -eq 'UserMailbox' -and
+            -not $ctx.IsAdmin -and
+            -not $ctx.IsLitigationHold -and
+            $ctx.EmailSend -eq 0 -and
+            [int]$ctx.EmailReceive -gt 100 -and
+            [decimal]$ctx.MailboxSizeMB -gt 100)
+        $heldAutomation040 = $ctx.NiSignatureVerdict -eq 'Automation' -and $calendar040.Used -and -not $hasInteractiveActivityExclReads -and $conversionMailbox040
         # Initialize $baseRec so the post-sub-tag fallback at the end of this scenario
         # has a defined variable in either branch (STALE_SIGNIN never assigns it).
         $baseRec = $null
@@ -488,13 +499,17 @@
                 # flag is passed too so the helper sees the whole picture; with it true the
                 # card is still discarded, exactly as BF-043 recorded.
                 $automationOverrideNote040 = Get-AutomationOverrideNote -Ctx $ctx -Tenant $tenant -HasHumanTeamsSignal $hasHumanTeamsSignal -HasHumanPbiSignal $hasHumanPbiSignal
+                # A held automation reading gets no conversion offer below, so the card quotes the reading as the sign-in log gave it.
+                if ($heldAutomation040 -and $automationOverrideNote040 -eq '') { $automationOverrideNote040 = $ctx.NiEvidence }
                 $rec.Text       = "No interactive sign-in for $daysSinceSignIn days -- yet M365 workload activity was detected in the last $rpDays days$activityStr.$wlSummary$staleNiNote$automationOverrideNote040 Review whether sign-in hygiene needs attention before considering any license changes."
                 $rec.Savings    = 0
                 $rec.Confidence = 'Review'
                 $rec.Tier       = 2
                 $rec.Priority   = 45
-                if ($calendarOnly040) { $rec.Metadata['RemediationIneligible'] = $true }
-                if (-not $clearlyActive) { $results.Add($rec) }
+                if ($calendarOnly040 -or $heldAutomation040) { $rec.Metadata['RemediationIneligible'] = $true }
+                # The conversion mailbox receives enough mail to count as clearly active. A held one keeps this card all the same:
+                # without it the account would have no card of this file and no word on why the conversion is not offered.
+                if (-not $clearlyActive -or $heldAutomation040) { $results.Add($rec) }
             }
         } else {
             # Truly dormant -- build base rec but defer adding until we know if a sub-tag fires
@@ -882,12 +897,7 @@
         # here would delete a correct finding, which is the larger of the two errors available.)
         # 030-NeverSignedIn's twin shape gate holds the same line, for the same reason.
         $sharedMbxShape = (-not $hasSubTag -and -not $hasInteractiveActivityExclReads -and
-            $ctx.MailboxType -eq 'UserMailbox' -and
-            -not $ctx.IsAdmin -and
-            -not $ctx.IsLitigationHold -and
-            $ctx.EmailSend -eq 0 -and
-            [int]$ctx.EmailReceive -gt 100 -and
-            [decimal]$ctx.MailboxSizeMB -gt 100)
+            $conversionMailbox040 -and -not $heldAutomation040)
         $sharedMbxArchiveBlocked = ($ctx.HasArchiveMailbox -or $ctx.ArchiveStatus -eq 'Active')
         $sharedMbxOversize = [decimal]$ctx.MailboxSizeMB -ge 51200
 

@@ -38,8 +38,9 @@
 #
 # The grid started as the PR #255 review sweep (laneE-adv7, 16,168 seats), ported verbatim except
 # for two shape names (gNoMbxOd5g / gNoMbxCaOd5g, which the prototype called *BigOd* while
-# setting 5 GB), and has been extended since. CURRENT TOTAL: 675,468 seats
-# (586 shapes x 288 stacks x 2 families x 2 PstnData states) + 396 policy controls -- audit finding 36, shared computer activation (four shapes of the
+# setting 5 GB), and has been extended since. CURRENT TOTAL: 685,836 seats
+# (595 shapes x 288 stacks x 2 families x 2 PstnData states) + 396 policy controls -- cards 030 and 040, register items 2 and 5 (two traits, the automation
+# reading and the conversion mailbox with a blank meeting cell, and nine shapes; 675,468 seats before them) -- audit finding 36, shared computer activation (four shapes of the
 # active member: Yes, unreadable, unreadable beside Windows app use, not measured; two stacks: Exchange Online Kiosk and Plan 1 beside Microsoft 365 Apps
 # for enterprise; 666,204 seats before it) -- audit finding 07, partial admin-role coverage (three traits with the role-evidence stamps and four shapes: a confirmed admin whose role-based policy scope is open, an account of unresolved membership, active and dormant, and one beside an open low-privilege role; no stack; 652,080 seats before it) -- the service-name arm of 030 (one trait with a service account's sign-in name and six shapes on the
 # never signed in seat: measured zeros, a blank send cell, one message sent and one read, each beside seven received, a Teams web client and a mailbox that receives 150 messages; no stack; 645,216 seats before it)
@@ -731,6 +732,11 @@
         calConvZero    = @{ Email = @{ 'User Principal Name' = 'testuser@contoso.com'; 'Send Count' = 0; 'Receive Count' = 150; 'Read Count' = 0; 'Meeting Created Count' = 0; 'Meeting Interacted Count' = 0 }; EmailSend = 0; EmailReceive = 150; EmailRead = 0; EmailTotal = 150; EmailIntensity = 'Medium'; HasAnyActivity = $true }
         calConvCreated = @{ Email = @{ 'User Principal Name' = 'testuser@contoso.com'; 'Send Count' = 0; 'Receive Count' = 150; 'Read Count' = 0; 'Meeting Created Count' = 9; 'Meeting Interacted Count' = 0 }; EmailSend = 0; EmailReceive = 150; EmailRead = 0; EmailTotal = 150; EmailIntensity = 'Medium'; HasAnyActivity = $true }
         calConvInteracted = @{ Email = @{ 'User Principal Name' = 'testuser@contoso.com'; 'Send Count' = 0; 'Receive Count' = 150; 'Read Count' = 0; 'Meeting Created Count' = 0; 'Meeting Interacted Count' = 35 }; EmailSend = 0; EmailReceive = 150; EmailRead = 0; EmailTotal = 150; EmailIntensity = 'Medium'; HasAnyActivity = $true }
+        # Register items 2 and 5 (cards 030 and 040, 2026-12-25). calConvBlank: the conversion mailbox with a blank meeting cell, which is not a zero;
+        # the conversion stays, because a shared mailbox keeps its calendar. niAutomation: the sign-in log reads the account as automation; no shape
+        # set that reading before, so no seat reached the branches that decide on it.
+        calConvBlank   = @{ Email = @{ 'User Principal Name' = 'testuser@contoso.com'; 'Send Count' = 0; 'Receive Count' = 150; 'Read Count' = 0; 'Meeting Created Count' = ''; 'Meeting Interacted Count' = 0 }; EmailSend = 0; EmailReceive = 150; EmailRead = 0; EmailTotal = 150; EmailIntensity = 'Medium'; HasAnyActivity = $true }
+        niAutomation   = @{ NiSignatureVerdict = 'Automation'; NiEvidence = ' Non-interactive sign-ins come from one application and no device.' }
         # A service account by its sign-in name, with the name in the DLP identity list as the Base seat has its own. Goes LAST in its shape.
         svcName        = @{ UPN = 'svc_scan@contoso.com'; _Tenant = @{ ComplianceData = @{ Loaded = $true; DlpPoliciesLoaded = $true; DlpReadState = 'Complete'; DlpPolicyCount = 0; DlpPolicies = @(); DlpUserScope = @{}; DlpSenderGroups = @{}; DlpIdentityUpns = @('svc_scan@contoso.com') } } }
         # Azure Virtual Desktop in the tenant: not read, sign-ins by an account without a Cloud PC, and the log read to its end without one.
@@ -2306,6 +2312,20 @@
         nonGuestNeverSvcRead               = @('never', 'fwdOneRead', 'svcName')
         nonGuestNeverSvcTeamsWeb           = @('never', 'fwdTeamsWeb', 'svcName')
         nonGuestNeverSvcReceives           = @('never', 'calConvZero', 'svcName')
+        # Register item 2 (2026-12-25): the conversion mailbox the sign-in log reads as automation. Beside calendar use neither 030 nor 040 offers the
+        # conversion (030 keeps its review card, 040 its stale sign-in card). The two controls have a measured-zero calendar: 030 books the automation
+        # card there, 040 still converts (left open, a separate register item).
+        nonGuestNeverCalConvCreatedAuto    = @('never', 'niAutomation', 'calConvCreated')
+        nonGuestDormantCalConvCreatedAuto  = @('dormant', 'niAutomation', 'calConvCreated')
+        nonGuestNeverCalConvZeroAuto       = @('never', 'niAutomation', 'calConvZero')
+        nonGuestDormantCalConvZeroAuto     = @('dormant', 'niAutomation', 'calConvZero')
+        # Register item 5 (2026-12-25): a blank meeting cell holds the whole-account card of 030 and 040 at EUR 0 (the plain account, and the service name
+        # that takes 030's automation card). The two conversion shapes are the controls: the conversion is not held, a shared mailbox keeps its calendar.
+        nonGuestNeverMeetingUnread         = @('never', 'calBlank')
+        nonGuestDormantMeetingUnread       = @('dormant', 'calBlank')
+        nonGuestSvcNeverMeetingUnread      = @('never', 'calBlank', 'svcName')
+        nonGuestNeverConvMeetingUnread     = @('never', 'calConvBlank')
+        nonGuestDormantConvMeetingUnread   = @('dormant', 'calConvBlank')
         # Audit finding 32, the remaining routes: the seat of each removal or downgrade card with recorded calls (the twin without the trait has none).
         nonGuestNoActCalls                 = @('pstnCalls')
         nonGuestOdSyncStaleCalls           = @('odSyncOnly', 'syncStaleSignIn', 'pstnCalls')

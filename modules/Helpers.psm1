@@ -6738,6 +6738,36 @@ function Set-LoaAdminEvidenceHold {
     $Rec.Text = 'This change is not proposed while the following is open. This run could not confirm whether the account holds an administrator role, because the admin role membership was not read completely. Verify the role assignments of this account first.'
 }
 
+function Set-LoaCalendarUnreadHold {
+    <#
+    .SYNOPSIS
+        Holds a booked whole-account card of 030 or 040 on an account whose meeting counts could not be read. Called by Invoke-Scenarios
+        for every card.
+    .DESCRIPTION
+        Calendar use takes these cards away (Get-LoaCalendarUseReading, state Used). A meeting cell that is blank or invalid on a present
+        column (state ValueUnread) is not a zero, so the card is held for that account: Tier 2, Review, EUR 0, no license claimed, not for
+        remediation. Tier 2 is not a detail: the row builder fills a Tier-1 zero with the whole annual cost. The card stays, so the cards
+        that stand down beside its tag stay down. A measured zero, a missing column and an account without a report row book as before,
+        and so does the shared-mailbox conversion, because a shared mailbox keeps its calendar. A question the Exchange DLP or the
+        telephone gate left open on the card stays on it, in its own words.
+    .PARAMETER ScenarioTag
+        The tag of the scenario that produced the card (its definition's Tag): only cards of 030 and 040 are held.
+    #>
+    param([Parameter(Mandatory)] $Rec, [Parameter(Mandatory)] $Ctx, [string]$ScenarioTag = '')
+    if ($ScenarioTag -notin 'NEVER_SIGNED_IN', 'DORMANT') { return }
+    if ($Rec.Savings -le 0 -or "$($Rec.Tag)" -eq 'SHARED_MBX_CANDIDATE') { return }
+    if ((Get-LoaCalendarUseReading -Ctx $Ctx).State -ne 'ValueUnread') { return }
+    $signIn = if ("$($Ctx.LastSignIn)") { "No interactive sign-in for $(Get-LoaCountPhrase -Count ([long]$Ctx.DaysSinceSignIn) -Singular 'day')." } else { 'No interactive sign-in is on record.' }
+    $open = @([regex]::Matches($Rec.Text, $script:LoaOpenVerifyPattern) | ForEach-Object { $_.Value } | Select-Object -Unique)
+    $Rec.Text = (@($signIn, 'The email activity report holds no readable meeting count for this mailbox, so calendar use could not be checked.', 'This card proposes no license change until the calendar is checked.') + $open) -join ' '
+    $Rec.Savings = [decimal]0
+    $Rec.Confidence = 'Review'
+    $Rec.Tier = 2
+    foreach ($key in 'FlaggedSkus', 'SwapTargetSku', 'WholeStackRemovedSkus', 'ExchangeTargetSkus', 'HoldBlocked', 'RightSizeTargetSku', 'ClaimsUnassessedCost') { [void]$Rec.Metadata.Remove($key) }
+    $Rec.Metadata['RemediationIneligible'] = $true
+    $Rec.Metadata['CalendarUnreadHeld'] = $true
+}
+
 function Get-LoaRemovalGate {
     <#
     .SYNOPSIS
@@ -15722,7 +15752,7 @@ Export-ModuleMember -Function @(
     'Get-LoaCopilotEvidenceSentence',
     'Get-LoaCopilotLabelNote',
     'Set-LoaCopilotPlanHold',
-    'Set-LoaCopilotUseHold',
+    'Set-LoaCopilotUseHold', 'Set-LoaCalendarUnreadHold',
     'Test-LoaIdleCardPresent',
     'Get-CopilotActiveApps',
     'Get-TenantFamilyInfo',
