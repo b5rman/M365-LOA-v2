@@ -178,7 +178,7 @@ Describe 'B1 C0 evidence parity' {
         $extra=@($current | Where-Object { $_.Split('|')[0] -ceq $modulePath })
         $prior.Count | Should -Be 226
         $priorBytes=[Text.Encoding]::UTF8.GetBytes(($prior -join [char]10))
-        [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($priorBytes)) | Should -BeExactly 'A94F654F2BA6D5B95A120A4A323AD79C75B63D794312F82758FFF7D215D2CE94'
+        [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($priorBytes)) | Should -BeExactly 'F322A3E0766680E679A1C1ECD7AE6ACC71715715DC0F844474F81BA627107A90'
         $extra.Count | Should -Be 6
         $extra | Should -BeExactly @(
             'modules/CaConsultantDiagnostics.psm1|Get-LoaCaDiagnosticIssue|''CaPoliciesIncludeAll''|''CaPoliciesIncludeAll'',''CaPoliciesScoped'',''RiskPoliciesIncludeAll'',''RiskPoliciesScoped'''
@@ -200,7 +200,8 @@ Describe 'B1 C0 evidence parity' {
         # adds two guest preflight reads and exports the cause classifier.
         # H2 names the original three-way dependency predicate in 125.
         # H4 exports the shared formatter and qualifies the two guest policy descriptions.
-        $mappedHash='A95D47DABAF3C9ECD866AF4F508AA90505C42447E85992D29F16437E43A42DD6'
+        # The hold of cards 030 and 040 on an unreadable meeting count adds one name to that export list and changes no Conditional Access expression.
+        $mappedHash='20A53E671F349C4A7B8D86476E832971B699EA3F0C2EFB10535202D6F66F15EA'
         [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes(($base -join "`n")))) | Should -BeExactly $masterHash
         $actual=[Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes(($current -join "`n"))))
         if ($actual -cne $mappedHash) { Compare-Object $base $current -CaseSensitive | Out-String | Write-Host }

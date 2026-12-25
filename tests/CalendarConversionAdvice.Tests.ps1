@@ -595,6 +595,7 @@ Describe 'Finding 28 stage 2: the harness reaches the cards it claims to check' 
         if ($Route -eq 's030') {
             (Get-CadTags "$Route-zero") | Should -Not -Contain 'SHARED_MBX_CANDIDATE'
             $card.Text | Should -Match 'Consider whether conversion to a shared mailbox'
+            (Get-CadPackages "$Route-zero").Keys | Should -Not -Contain 'Reclaim never-used licenses' -Because 'the account receives mail: no package files it as never used'
         }
         if ($Convert) {
             Assert-CadMoney ($script:cadRun["$Route-zero"].Row.'Estimated Annual Savings (EUR)') $Savings "$Route row"
@@ -616,7 +617,9 @@ Describe 'Finding 28 stage 2: the conversion is kept, whatever the calendar says
             Assert-CadMoney ($script:cadRun["$Route-$Shape"].Row.'Estimated Annual Savings (EUR)') $Savings "$Route $Shape row"
             (Get-CadPackages "$Route-$Shape").Keys | Should -Contain 'Convert to shared mailboxes' -Because 'membership in the conversion package matches the baseline'
         }
-        $card.Metadata.ContainsKey('RemediationIneligible') | Should -BeFalse -Because 'the conversion is kept, not held'
+        # s030 is 030's review card: it only suggests the conversion in its text, and no remediation package acts on it.
+        if ($Route -eq 's030') { $card.Metadata['RemediationIneligible'] | Should -BeTrue -Because 'the review card of an account with measured activity is an advisory' }
+        else { $card.Metadata.ContainsKey('RemediationIneligible') | Should -BeFalse -Because 'the conversion is kept, not held' }
         if (-not $Disclose) {
             $card.Text | Should -BeExactly (Get-CadCard "$Route-zero" $Tag)[0].Text -Because 'the blocked card is the existing card (the question of its disclosure is open)'
         }
@@ -676,11 +679,12 @@ Describe '030 secondary suggestion: the profile no longer claims "no other workl
             ($card.Bullets -join ' ') | Should -Match 'Consider whether conversion to a shared mailbox'
         }
     }
-    It '(control) the card is the same Review card of EUR 0 with the same tier, unmarked: the calendar does not open the branch, the mail does' {
+    It '(control) the card is the same Review card of EUR 0 with the same tier and the same mark as without a calendar: the mail opens the branch' {
         $card = (Get-CadCard 's030-c2i7' 'NEVER_SIGNED_IN')[0]
         $card.Tier | Should -Be 2
         $card.Confidence | Should -BeExactly 'Review'
-        $card.Metadata.ContainsKey('RemediationIneligible') | Should -BeFalse
+        $card.Metadata['RemediationIneligible'] | Should -BeTrue
+        [bool](Get-CadCard 's030-zero' 'NEVER_SIGNED_IN')[0].Metadata['RemediationIneligible'] | Should -BeTrue
         Assert-CadMoney $card.Savings 0 'the secondary card'
     }
     It '(control) the automation card (the other branch with a conversion option) is absent beside a calendar, and present without it' {

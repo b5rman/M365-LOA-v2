@@ -704,10 +704,10 @@ Describe 'SeatSweep.Grid.psd1 -- the default grid' {
         }
     }
     It 'covers the expanded Exchange review matrix without removing an existing axis' {
-        $script:grid.Shapes.Count | Should -Be 586 -Because '582 before the four shared computer activation shapes of audit finding 36; 578 before the four Azure Virtual Desktop shapes of cards 050 and 130 (the idle member and the legacy-protocol mailbox, each on an unread tenant and on one in use); 574 before the four Azure Virtual Desktop shapes (the email-only member on an unread tenant, one in use and one read without use, and the active member on an unread tenant); 570 before the four partial admin-role coverage shapes of audit finding 07; 564 before the six service-name shapes of 030 (measured zeros, a blank send cell, one message sent and one read, each beside seven received, a Teams web client and a mailbox that receives 150 messages); 562 before the two IMAP shapes of audit finding 10 (dated IMAP use on the web-only measured mailbox, and the same with a standalone Exchange Online Plan 2 switched off); 558 before the four Power BI viewer shapes of audit finding 34 (a Premium Per User workspace and its ordinary control, each with the Microsoft 365 E5 Power BI Pro plan on and off); 552 before the six conversion shapes of audit finding 28 (the never signed in and the dormant mailbox that receives 150 messages, beside a measured-zero calendar and a positive in each column); 533 before the nineteen calendar shapes of audit finding 28 (a measured-zero twin and a positive in each column on seven seats, and a blank cell on the standalone mailbox); 523 before the ten Copilot use shapes of the plan changes (audit finding 31); 515 before the eight Copilot use shapes of audit finding 31; 507 before the eight recorded-call shapes of the remaining telephone routes (audit finding 32); 485 before the 22 forwarding shapes of audit finding 29; 481 before the four telephone shapes of audit finding 32; 474 before the seven mailbox shapes of card 265 (2026-12-14); 465 before the nine removal and conversion DLP shapes of audit finding 37; 457 before the eight DLP twins of the remaining routes (audit finding 37); 453 before the four SharePoint-row shapes of the background-sync seat (audit finding 30); 431 before the twenty-two Exchange data loss prevention shapes of audit finding 37; 418 before the thirteen shapes of audit finding 27 (six email-only and seven web-only seats on the 1 TB boundary and the unmeasured states); 411 before the seven OneDrive storage shapes of audit finding 26; 401 before the ten hold-evidence shapes of audit finding 01 (eDiscovery, exclusion and unresolved markers); 348 before Lane B (24 Intune evidence shapes), Lane D (12 licence-state shapes) and Lane C (10 governance evidence shapes); 394 before the four room shapes and the three guest shapes (two shared-mailbox, one without Exchange) of the room provider rule and the guest netting (2026-11-22)'
+        $script:grid.Shapes.Count | Should -Be 595 -Because '586 before the nine shapes of cards 030 and 040 (an automation reading beside the conversion mailbox, a blank meeting cell); 582 before the four shared computer activation shapes of audit finding 36; 578 before the four Azure Virtual Desktop shapes of cards 050 and 130 (the idle member and the legacy-protocol mailbox, each on an unread tenant and on one in use); 574 before the four Azure Virtual Desktop shapes (the email-only member on an unread tenant, one in use and one read without use, and the active member on an unread tenant); 570 before the four partial admin-role coverage shapes of audit finding 07; 564 before the six service-name shapes of 030 (measured zeros, a blank send cell, one message sent and one read, each beside seven received, a Teams web client and a mailbox that receives 150 messages); 562 before the two IMAP shapes of audit finding 10 (dated IMAP use on the web-only measured mailbox, and the same with a standalone Exchange Online Plan 2 switched off); 558 before the four Power BI viewer shapes of audit finding 34 (a Premium Per User workspace and its ordinary control, each with the Microsoft 365 E5 Power BI Pro plan on and off); 552 before the six conversion shapes of audit finding 28 (the never signed in and the dormant mailbox that receives 150 messages, beside a measured-zero calendar and a positive in each column); 533 before the nineteen calendar shapes of audit finding 28 (a measured-zero twin and a positive in each column on seven seats, and a blank cell on the standalone mailbox); 523 before the ten Copilot use shapes of the plan changes (audit finding 31); 515 before the eight Copilot use shapes of audit finding 31; 507 before the eight recorded-call shapes of the remaining telephone routes (audit finding 32); 485 before the 22 forwarding shapes of audit finding 29; 481 before the four telephone shapes of audit finding 32; 474 before the seven mailbox shapes of card 265 (2026-12-14); 465 before the nine removal and conversion DLP shapes of audit finding 37; 457 before the eight DLP twins of the remaining routes (audit finding 37); 453 before the four SharePoint-row shapes of the background-sync seat (audit finding 30); 431 before the twenty-two Exchange data loss prevention shapes of audit finding 37; 418 before the thirteen shapes of audit finding 27 (six email-only and seven web-only seats on the 1 TB boundary and the unmeasured states); 411 before the seven OneDrive storage shapes of audit finding 26; 401 before the ten hold-evidence shapes of audit finding 01 (eDiscovery, exclusion and unresolved markers); 348 before Lane B (24 Intune evidence shapes), Lane D (12 licence-state shapes) and Lane C (10 governance evidence shapes); 394 before the four room shapes and the three guest shapes (two shared-mailbox, one without Exchange) of the room provider rule and the guest netting (2026-11-22)'
         $script:grid.Stacks.Count | Should -Be 288 -Because '286 before the two stacks of card 278 with Microsoft 365 Apps for enterprise (audit finding 36); 284 before the two Teams trial stacks of audit finding 45; 280 before the four Microsoft 365 F3 stacks of audit finding 17 (both editions beside a Windows VDA license, and F3 beside Windows Enterprise E3 and beside Microsoft 365 E3); 277 before the three stacks of audit finding 10 (Office 365 E1 and Microsoft 365 E3 beside a standalone Exchange Online Plan 1, Office 365 E1 beside a standalone Plan 2); 275 before the call queue and shared phone stacks (audit finding 32, the remaining routes); 268 before the seven telephone stacks of audit finding 32; 266 before the two Exchange Online (Plan 2) stacks beside a licence that keeps the Exchange DLP right (audit finding 37); 265 before the Office 365 E1 + Office 365 F3 stack of audit finding 26; 245 before the two Teams Rooms stacks of 2026-11-21, 247 before the seven Teams Rooms follow-up stacks of 2026-11-22, 254 before the four stacks of the guest Teams Phone netting and the room provider rule, 258 before the two stacks of 085 beside a whole-account shared-mailbox route, 260 before the two stacks of 180 and 250 beside 070''s removal of the E5, 262 before the three stacks of 085''s consolidation beside 105''s Teams Phone swap (2026-11-23)'
         (@($script:grid.Families).Count * @($script:grid.PstnData).Count *
-            $script:grid.Shapes.Count * $script:grid.Stacks.Count) | Should -Be 675072
+            $script:grid.Shapes.Count * $script:grid.Stacks.Count) | Should -Be 685440
         $script:grid.Shapes.ContainsKey('exConfirmedArchiveAbsent') | Should -BeTrue
         @($script:grid.Shapes['exConfirmedArchiveAbsent']) | Should -Contain 'archiveConfirmedAbsent'
         $confirmedAbsent = $script:grid.Traits['archiveConfirmedAbsent']
@@ -6811,6 +6811,85 @@ Describe 'Invoke-SeatSweep.ps1 -- the default grid reaches the service-name arm 
         $seat = Get-SnSeat 'nonGuestNeverSvcReceives' $Stack
         @($seat.recs | ForEach-Object { $_.tag }) | Should -Contain 'SHARED_MBX_CANDIDATE'
         @($seat.recs | ForEach-Object { $_.tag }) | Should -Not -Contain 'AUTOMATION_ACCOUNT'
+        (ConvertTo-StableDecimal $seat.rowSav) | Should -Be (ConvertTo-StableDecimal $seat.annual)
+    }
+}
+
+Describe 'Invoke-SeatSweep.ps1 -- the default grid reaches cards 030 and 040 beside an automation reading with calendar use and beside a meeting count that cannot be read' {
+    # Register items 2 and 5 (2026-12-25). Swept on the current tree twice (nothing else is compared), on Office 365 E3 and Microsoft 365 E3.
+    BeforeAll {
+        $script:hcOut = Join-Path $TestDrive 'held-cards-grid'
+        $script:hcStacks = @('ENTERPRISEPACK', 'SPE_E3')
+        $script:hcGrid = Import-PowerShellDataFile -Path (Join-Path $script:toolsDir 'SeatSweep.Grid.psd1') -SkipLimitCheck
+        $script:hcShapes = @($script:hcGrid.Shapes.Keys | Where-Object { $_ -cmatch 'MeetingUnread$|CalConv(Created|Zero)Auto$' } | Sort-Object)
+        if ($script:hcShapes.Count -ne 9) { throw "expected the nine shapes, found $($script:hcShapes.Count): an empty list would sweep the whole grid" }
+        $script:hcDiff = & (Join-Path $script:toolsDir 'Invoke-SeatSweep.ps1') -BaselinePath $script:repoRoot -CandidatePath $script:repoRoot `
+            -Families 'Enterprise' -PstnData $true -Shapes $script:hcShapes -Stacks $script:hcStacks -OutputDirectory $script:hcOut -PassThru
+        $script:hcRun = Get-Content (Join-Path $script:hcOut 'run-candidate.json') -Raw | ConvertFrom-Json
+        function script:Get-HcSeat { param([string]$Shape, [string]$Stack) @($script:hcRun.seats | Where-Object { $_.shape -eq $Shape -and $_.stack -eq $Stack })[0] }
+        function script:Get-HcTags { param($Seat) @($Seat.recs | ForEach-Object { $_.tag }) }
+    }
+    It 'sweeps clean: nine shapes on two stacks, every seat present, no scenario error, every trait key applied' {
+        $script:hcDiff.invariants.verdict | Should -Be 'PASS'
+        $script:hcDiff.seatsCompared | Should -Be 18
+        $script:hcDiff.seatsDiffering | Should -Be 0
+        $script:hcRun.scenarioErrors | Should -Be 0
+        $script:hcRun.grid.PSObject.Properties.Name | Should -Contain 'unsupportedTraitKeys'
+        @($script:hcRun.grid.unsupportedTraitKeys | Where-Object { $_ }).Count | Should -Be 0 -Because 'the automation reading is set on the seat, not dropped'
+        $script:hcGrid.Traits['niAutomation'].NiSignatureVerdict | Should -BeExactly 'Automation'
+        $script:hcGrid.Traits['calConvBlank'].Email.'Meeting Created Count' | Should -BeExactly ''
+        $script:hcGrid.Traits['calConvBlank'].Email.'Receive Count' | Should -Be 150
+    }
+    It '030 beside an automation reading and calendar use offers no conversion and books nothing: <Stack>' -ForEach @(@{ Stack = 'ENTERPRISEPACK' }, @{ Stack = 'SPE_E3' }) {
+        $seat = Get-HcSeat 'nonGuestNeverCalConvCreatedAuto' $Stack
+        (Get-HcTags $seat) | Should -Be @('NEVER_SIGNED_IN')
+        $seat.recs[0].tier | Should -Be 2
+        (ConvertTo-StableDecimal $seat.recs[0].savings) | Should -Be 0
+        (ConvertTo-StableDecimal $seat.rowSav) | Should -Be 0
+        (ConvertTo-StableDecimal $seat.annual) | Should -BeGreaterThan 0
+    }
+    It '040 beside an automation reading and calendar use keeps the stale sign-in card and offers no conversion, the row at EUR <Row>: <Stack>' -ForEach @(
+        @{ Stack = 'ENTERPRISEPACK'; Row = 93.48d }
+        @{ Stack = 'SPE_E3';         Row = 38.88d }
+    ) {
+        $seat = Get-HcSeat 'nonGuestDormantCalConvCreatedAuto' $Stack
+        (Get-HcTags $seat) | Should -Contain 'STALE_SIGNIN'
+        (Get-HcTags $seat) | Should -Not -Contain 'SHARED_MBX_CANDIDATE'
+        (Get-HcTags $seat) | Should -Not -Contain 'AUTOMATION_ACCOUNT'
+        (Get-HcTags $seat) | Should -Not -Contain 'DORMANT'
+        (ConvertTo-StableDecimal $seat.rowSav) | Should -Be $Row -Because 'the Teams-free suite card books its own smaller figure beside the review card'
+    }
+    It '(control) without calendar use <Shape> books <Tag> at the whole annual cost: <Stack>' -ForEach @(
+        foreach ($stack in 'ENTERPRISEPACK', 'SPE_E3') {
+            @{ Shape = 'nonGuestNeverCalConvZeroAuto';   Tag = 'AUTOMATION_ACCOUNT';   Stack = $stack }
+            @{ Shape = 'nonGuestDormantCalConvZeroAuto'; Tag = 'SHARED_MBX_CANDIDATE'; Stack = $stack }
+        }
+    ) {
+        $seat = Get-HcSeat $Shape $Stack
+        (Get-HcTags $seat) | Should -Be @($Tag)
+        (ConvertTo-StableDecimal $seat.annual) | Should -BeGreaterThan 0
+        (ConvertTo-StableDecimal $seat.rowSav) | Should -Be (ConvertTo-StableDecimal $seat.annual)
+    }
+    It 'a blank meeting cell holds <Tag> on <Shape> at Tier 2 and EUR 0, and no later card books: <Stack>' -ForEach @(
+        foreach ($stack in 'ENTERPRISEPACK', 'SPE_E3') {
+            @{ Shape = 'nonGuestNeverMeetingUnread';    Tag = 'NEVER_SIGNED_IN';    Stack = $stack }
+            @{ Shape = 'nonGuestDormantMeetingUnread';  Tag = 'DORMANT';            Stack = $stack }
+            @{ Shape = 'nonGuestSvcNeverMeetingUnread'; Tag = 'AUTOMATION_ACCOUNT'; Stack = $stack }
+        }
+    ) {
+        $seat = Get-HcSeat $Shape $Stack
+        (Get-HcTags $seat) | Should -Be @($Tag)
+        $seat.recs[0].tier | Should -Be 2
+        (ConvertTo-StableDecimal $seat.recs[0].savings) | Should -Be 0
+        (ConvertTo-StableDecimal $seat.rowSav) | Should -Be 0
+        (ConvertTo-StableDecimal $seat.annual) | Should -BeGreaterThan 0
+    }
+    It '(control) a blank meeting cell does not hold the shared-mailbox conversion on <Shape>: <Stack>' -ForEach @(
+        foreach ($stack in 'ENTERPRISEPACK', 'SPE_E3') { foreach ($shape in 'nonGuestNeverConvMeetingUnread', 'nonGuestDormantConvMeetingUnread') { @{ Shape = $shape; Stack = $stack } } }
+    ) {
+        $seat = Get-HcSeat $Shape $Stack
+        (Get-HcTags $seat) | Should -Be @('SHARED_MBX_CANDIDATE')
+        $seat.recs[0].tier | Should -Be 1
         (ConvertTo-StableDecimal $seat.rowSav) | Should -Be (ConvertTo-StableDecimal $seat.annual)
     }
 }
