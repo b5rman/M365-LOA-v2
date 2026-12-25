@@ -256,7 +256,7 @@ function Invoke-Scenarios {
 
     # Audit finding 34 follow-up: card 174 books its add-on estimate only where a Power BI Pro license survives every other card.
     # After the recheck above, so a card that was just held at EUR 0 counts as removing nothing. No other card is touched.
-    Complete-LoaPbiPpuAccessReview -Results $allResults
+    Complete-LoaPbiPpuAccessReview -Results $allResults -SkuData $TenantContext['SkuData']
 
     # All claims and amounts have been decided. Qualify only routes that
     # depend on the unresolved dimension. Keep the existing role-only gates.

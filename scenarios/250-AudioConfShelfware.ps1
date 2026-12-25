@@ -390,7 +390,10 @@
             # books 0, and an unbooked card claims nothing -- so a consumer deferring to
             # AUDIO_CONF_SHELFWARE (256:125-128) reads no claim there and keeps its own
             # alternative alive.
-            if ($rec.Savings -gt 0) { $rec.Metadata.FlaggedSkus = [string[]]@($userE5) }
+            if ($rec.Savings -gt 0) {
+                $rec.Metadata.FlaggedSkus = [string[]]@($userE5)
+                $rec.Metadata.PpuBaseSwap = @{ Source = $userE5; Target = $noAudioSku }
+            }
         } else {
             $rec = [Recommendation]::new()
             $rec.Text = "Holds $e5Name$e5PriceLabel which includes Teams Audio Conferencing (PSTN dial-in), but $usageCtx If Audio Conferencing is not required, a license without this entitlement may be worth considering."
