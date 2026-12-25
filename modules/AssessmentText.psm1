@@ -844,7 +844,7 @@ function Get-LoaFindingText {
         $rank = 0
     } elseif ($meta.RemediationIneligible -or $meta.ConversionBlocked) {
         $message = if ($meta.AdminEvidenceHeld) { 'This run could not confirm whether the account holds an administrator role. Verify its role assignments before this change.' }
-                   elseif ($meta.CalendarUnreadHeld) { 'The email activity report gave no readable meeting count for this mailbox. Check its calendar before any license change.' }
+                   elseif ($meta.CalendarUnreadHeld) { 'The email activity report gave no readable meeting count for this mailbox. Check its calendar before considering the removal of all licenses of this account.' }
                    elseif ($tag -eq 'NEVER_ACTIVATED' -and $facts.ConsolidationShown) { 'No desktop activation was recorded. E5 consolidation is assessed separately.' }
                    elseif ($tag -eq 'NEVER_ACTIVATED') { 'No desktop activation was recorded. Verify policy and calling dependencies before any license change.' }
                    elseif ($tag -eq 'FORWARDING_MAILBOX') {

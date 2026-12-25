@@ -1153,7 +1153,7 @@ Describe 'Cards 030 and 040: a meeting cell that cannot be read holds the whole-
         $run = Invoke-CalSet $seat
         $shown = New-LoaAssessmentPresentation -Context $seat.Ctx -Recommendations $run.Recs -Row $run.Row -Evidence @{}
         $shown.Status | Should -Not -Be 'Legacy'
-        $shown.Summary | Should -Match 'The email activity report gave no readable meeting count for this mailbox\. Check its calendar before any license change\.'
+        $shown.Summary | Should -Match 'The email activity report gave no readable meeting count for this mailbox\. Check its calendar before considering the removal of all licenses of this account\.'
     }
     It 'the hold stamp of a booked card on a litigation hold does not survive: <Arm>' -ForEach @(@{ Arm = 'dormant'; Tag = 'DORMANT' }, @{ Arm = 'never'; Tag = 'NEVER_SIGNED_IN' }) {
         $booked = Get-CalCard (Invoke-CalSet (New-CalSeat -Skus 'ENTERPRISEPACK' -Arm $Arm -LitigationHold)) $Tag
@@ -1182,6 +1182,42 @@ Describe 'Cards 030 and 040: a meeting cell that cannot be read holds the whole-
         $held[0].Metadata['CalendarUnreadHeld'] | Should -BeTrue
         @($run.Recs | Where-Object { $_.Savings -gt 0 } | ForEach-Object { $_.Tag }) | Should -Be @('DUPLICATE')
         Assert-CalMoney (Get-CalRowMoney $run) 42d 'the row: the second Exchange license alone'
+    }
+    It 'beside a booked duplicate license the short summary asks about the calendar for the removal of all licenses, not for every change: <Arm>' -ForEach @(@{ Arm = 'dormant' }, @{ Arm = 'never' }) {
+        Import-Module "$PSScriptRoot\..\modules\AssessmentText.psm1" -Force -DisableNameChecking
+        $seat = New-CalSeat -Skus 'ENTERPRISEPACK', 'EXCHANGESTANDARD' -Arm $Arm -Mail @{ Send = 0; Receive = 0; Read = 0; Created = ''; Interacted = 0 }
+        $run = Invoke-CalSet $seat
+        @($run.Recs | Where-Object { $_.Tag -eq 'DUPLICATE' -and $_.Savings -gt 0 }).Count | Should -Be 1 -Because 'the seat must carry a booked license change beside the held card'
+        $shown = New-LoaAssessmentPresentation -Context $seat.Ctx -Recommendations $run.Recs -Row $run.Row -Evidence @{}
+        $shown.Status | Should -Not -Be 'Legacy'
+        "$($shown.Summary) $($shown.Details)" | Should -Match 'Check its calendar before considering the removal of all licenses of this account\.'
+        "$($shown.Summary) $($shown.Details)" | Should -Not -Match 'before any license change' -Because 'another card on the row still proposes one'
+    }
+    It 'on a quiet telephone suite the booked card carries no open question, so the hold has none to drop: <Arm>' -ForEach @(@{ Arm = 'dormant'; Tag = 'DORMANT' }, @{ Arm = 'never'; Tag = 'NEVER_SIGNED_IN' }) {
+        $build = {
+            param($Mail)
+            $seat = New-CalSeat -Skus 'SPE_E5' -Arm $Arm -Mail $Mail
+            $seat.Tenant.AvailableData = [string[]](@($seat.Tenant.AvailableData) + 'PstnData')
+            $seat.Tenant.PstnCallProfile = @{ $seat.Ctx.UPN = @{ Domestic = 0; International = 0; Unknown = 0; Total = 0; Conference = 0; DirectRouting = 0 } }
+            $seat.Tenant.PstnDataComplete = $true; $seat.Tenant.PstnDirectRoutingLoaded = $true; $seat.Tenant.PstnDirectRoutingComplete = $true; $seat.Tenant.PstnWindowDays = 90
+            Invoke-CalSet $seat
+        }
+        $booked = Get-CalCard (& $build $script:calZeroMail) $Tag
+        Assert-CalMoney $booked[0].Savings 732.48d 'the twin beside a measured zero books, with the request to verify the number'
+        $booked[0].Text | Should -Match 'verify that no assigned telephone number or operational phone service depends on Teams\.'
+        $booked[0].Text | Should -Not -Match 'Verify the (remaining Exchange DLP licence|telephone service)[^.]*\.' -Because 'only a gate that blocks writes that sentence, and it leaves the card at EUR 0'
+        Assert-CuHeld (& $build @{ Send = 0; Receive = 0; Read = 0; Created = ''; Interacted = 0 }) $Tag
+    }
+    It 'a card the Exchange DLP gate already holds keeps that question and is not rewritten: <Arm>' -ForEach @(@{ Arm = 'dormant'; Tag = 'DORMANT' }, @{ Arm = 'never'; Tag = 'NEVER_SIGNED_IN' }) {
+        $seat = New-CalSeat -Skus 'ENTERPRISEPACK' -Arm $Arm -Mail @{ Send = 0; Receive = 0; Read = 0; Created = ''; Interacted = 0 }
+        $seat.Tenant.ComplianceData = @{ Loaded = $true; DlpPoliciesLoaded = $false; DlpReadState = 'Failed'; DlpPolicies = @() }
+        $run = Invoke-CalSet $seat
+        $card = Get-CalCard $run $Tag
+        Assert-CalMoney $card[0].Savings 0 'the card'
+        $card[0].Text | Should -Match 'Verify the remaining Exchange DLP licence before removing the license\.'
+        $card[0].Metadata.ContainsKey('CalendarUnreadHeld') | Should -BeFalse
+        $card[0].Text.Contains($script:cuSentence) | Should -BeFalse
+        Assert-CalMoney (Get-CalRowMoney $run) 0 'the row'
     }
     It 'recent Copilot use is asked first, and the card then names that question alone' {
         $seat = New-CalSeat -Skus 'ENTERPRISEPACK' -Arm dormant -Mail @{ Send = 0; Receive = 0; Read = 0; Created = ''; Interacted = 0 }
