@@ -58,7 +58,8 @@ BeforeAll {
             [string]$Verdict = '',
             [switch]$NoActiveRow, [switch]$TeamsWeb, [switch]$OdSync, [switch]$BigMailbox, [int]$MailboxMB = 10,
             [int]$AccountAgeDays = 0,
-            [string]$Upn = 'seat@contoso.com'
+            [string]$Upn = 'seat@contoso.com',
+            [switch]$LitigationHold
         )
         $thresholds = @{ ExchangeLow = 50; ExchangeHigh = 500; TeamsLow = 20; TeamsHigh = 200; OneDriveLow = 10; OneDriveHigh = 100; SharePointLow = 10; SharePointHigh = 100; InactiveSignInDays = 30 }
         $inventory = @{
@@ -77,6 +78,7 @@ BeforeAll {
         $inventory.LkpRecipientType[$Upn] = 'UserMailbox'
         $inventory.LkpArchiveStatus[$Upn] = 'None'; $inventory.LkpRecipientArchiveStatus[$Upn] = 'None'
         if ($Forward) { $inventory.LkpForwardingTarget[$Upn] = $Forward; $inventory.LkpDeliverAndForward[$Upn] = $false }
+        if ($LitigationHold) { $inventory.LkpLitigationHold[$Upn] = $true }
         if ($Arm -ne 'never') {
             $signIn = $script:calNow.AddDays($(if ($Arm -eq 'dormant') { -100 } else { -10 })).ToString('yyyy-MM-ddTHH:mm:ssZ')
             $inventory.LkpSignIn[$Upn] = @{ lastSignInDateTime = $signIn; lastNonInteractiveSignInDateTime = $signIn }
@@ -1053,6 +1055,16 @@ Describe 'Card 030: the EUR 0 card of an account with measured activity is in no
         $shown.Summary | Should -Match 'The audit recorded 10 messages received in 90 days\. No sends or reads were recorded\.'
         $shown.Summary | Should -Not -Match 'Check the conditions in the'
     }
+    It 'where the card carries an open Exchange DLP question, the short summary keeps pointing at the finding' {
+        $seat = New-CalSeat -Skus 'ENTERPRISEPACK' -Arm never -Mail @{ Send = 0; Receive = 10; Read = 0; Created = 0; Interacted = 0 }
+        $seat.Tenant.ComplianceData = @{ Loaded = $true; DlpPoliciesLoaded = $false; DlpReadState = 'Failed'; DlpPolicies = @() }
+        $run = Invoke-CalSet $seat
+        $card = Get-CalCard $run 'NEVER_SIGNED_IN'
+        $card[0].Text | Should -Match 'Verify the remaining Exchange DLP licence' -Because 'the seat must reach the note this test is about'
+        $card[0].Metadata.ContainsKey('ExchangeDlpBlockedSkus') | Should -BeFalse -Because 'a card that books nothing gets the note without the marker, so the summary has no deferral line of its own'
+        $shown = New-LoaAssessmentPresentation -Context $seat.Ctx -Recommendations $run.Recs -Row $run.Row -Evidence @{}
+        $shown.Summary | Should -Match 'Check the conditions in the Never Signed In finding before considering any change\.'
+    }
     It '(control) the account with no activity at all stays booked in the package' {
         $run = Invoke-CalSet (New-CalSeat -Skus 'ENTERPRISEPACK' -Arm never)
         $card = Get-CalCard $run 'NEVER_SIGNED_IN'
@@ -1141,7 +1153,63 @@ Describe 'Cards 030 and 040: a meeting cell that cannot be read holds the whole-
         $run = Invoke-CalSet $seat
         $shown = New-LoaAssessmentPresentation -Context $seat.Ctx -Recommendations $run.Recs -Row $run.Row -Evidence @{}
         $shown.Status | Should -Not -Be 'Legacy'
-        $shown.Summary | Should -Match 'The email activity report gave no readable meeting count for this mailbox\. Check its calendar before this change\.'
+        $shown.Summary | Should -Match 'The email activity report gave no readable meeting count for this mailbox\. Check its calendar before any license change\.'
+    }
+    It 'the hold stamp of a booked card on a litigation hold does not survive: <Arm>' -ForEach @(@{ Arm = 'dormant'; Tag = 'DORMANT' }, @{ Arm = 'never'; Tag = 'NEVER_SIGNED_IN' }) {
+        $booked = Get-CalCard (Invoke-CalSet (New-CalSeat -Skus 'ENTERPRISEPACK' -Arm $Arm -LitigationHold)) $Tag
+        Assert-CalMoney $booked[0].Savings 330.96d 'the same account beside a measured zero'
+        $booked[0].Metadata['HoldBlocked'] | Should -BeTrue -Because 'the booked card on a confirmed hold carries the stamp this test is about'
+        $run = Invoke-CalSet (New-CalSeat -Skus 'ENTERPRISEPACK' -Arm $Arm -LitigationHold -Mail @{ Send = 0; Receive = 0; Read = 0; Created = ''; Interacted = 0 })
+        Assert-CuHeld $run $Tag
+    }
+    It 'the Dynamics 365 claim of a booked card does not survive: <Arm>' -ForEach @(@{ Arm = 'dormant'; Tag = 'DORMANT' }, @{ Arm = 'never'; Tag = 'NEVER_SIGNED_IN' }) {
+        $twin = Invoke-CalSet (New-CalSeat -Skus 'ENTERPRISEPACK', 'DYN365_ENTERPRISE_SALES' -Arm $Arm)
+        $booked = Get-CalCard $twin $Tag
+        Assert-CalMoney $booked[0].Savings 1422.96d 'the same account beside a measured zero'
+        Assert-CalMoney $booked[0].Metadata['ClaimsUnassessedCost'] 1092d 'the claim this test is about'
+        $run = Invoke-CalSet (New-CalSeat -Skus 'ENTERPRISEPACK', 'DYN365_ENTERPRISE_SALES' -Arm $Arm -Mail @{ Send = 0; Receive = 0; Read = 0; Created = ''; Interacted = 0 })
+        Assert-CuHeld $run $Tag
+        Assert-CalMoney $run.Row.'Unassessed Licence Claimed (EUR)' 0 'the claimed Dynamics 365 amount of the row'
+    }
+    It 'beside the held card a duplicate license books its own case, as beside every card of 030 and 040 that books nothing: <Arm>' -ForEach @(@{ Arm = 'dormant'; Tag = 'DORMANT' }, @{ Arm = 'never'; Tag = 'NEVER_SIGNED_IN' }) {
+        $twin = Invoke-CalSet (New-CalSeat -Skus 'ENTERPRISEPACK', 'EXCHANGESTANDARD' -Arm $Arm)
+        Assert-CalMoney (Get-CalRowMoney $twin) 372.96d 'the whole account beside a measured zero'
+        @($twin.Recs | Where-Object { $_.Tag -eq 'DUPLICATE' -and $_.Savings -gt 0 }).Count | Should -Be 0 -Because 'a booked removal keeps the duplicate card down'
+        $run = Invoke-CalSet (New-CalSeat -Skus 'ENTERPRISEPACK', 'EXCHANGESTANDARD' -Arm $Arm -Mail @{ Send = 0; Receive = 0; Read = 0; Created = ''; Interacted = 0 })
+        $held = Get-CalCard $run $Tag
+        Assert-CalMoney $held[0].Savings 0 'the held card'
+        $held[0].Tier | Should -Be 2
+        $held[0].Metadata['CalendarUnreadHeld'] | Should -BeTrue
+        @($run.Recs | Where-Object { $_.Savings -gt 0 } | ForEach-Object { $_.Tag }) | Should -Be @('DUPLICATE')
+        Assert-CalMoney (Get-CalRowMoney $run) 42d 'the row: the second Exchange license alone'
+    }
+    It 'recent Copilot use is asked first, and the card then names that question alone' {
+        $seat = New-CalSeat -Skus 'ENTERPRISEPACK' -Arm dormant -Mail @{ Send = 0; Receive = 0; Read = 0; Created = ''; Interacted = 0 }
+        $seat.Ctx.CopilotUsage = [pscustomobject]@{ 'Report Refresh Date' = '2026-11-30'; 'Report Period' = '90'; 'Word Copilot Last Activity Date' = '2026-11-20' }
+        $card = Get-CalCard (Invoke-CalSet $seat) 'DORMANT'
+        Assert-CalMoney $card[0].Savings 0 'the card'
+        $card[0].Metadata['CopilotUseHeld'] | Should -BeTrue
+        $card[0].Metadata.ContainsKey('CalendarUnreadHeld') | Should -BeFalse
+        $card[0].Text | Should -Match 'This card proposes no license change until that use is reviewed\.'
+    }
+    It 'the calendar is asked before an administrator role that could not be confirmed' {
+        $seat = New-CalSeat -Skus 'ENTERPRISEPACK' -Arm dormant -Mail @{ Send = 0; Receive = 0; Read = 0; Created = ''; Interacted = 0 }
+        $seat.Ctx.MissingDataSources = [string[]](@($seat.Ctx.MissingDataSources | Where-Object { $_ }) + 'AdminRoles')
+        $run = Invoke-CalSet $seat
+        Assert-CuHeld $run 'DORMANT'
+        $run.Recs[0].Metadata.ContainsKey('AdminEvidenceHeld') | Should -BeFalse
+        $twin = New-CalSeat -Skus 'ENTERPRISEPACK' -Arm dormant
+        $twin.Ctx.MissingDataSources = [string[]](@($twin.Ctx.MissingDataSources | Where-Object { $_ }) + 'AdminRoles')
+        (Get-CalCard (Invoke-CalSet $twin) 'DORMANT')[0].Metadata['AdminEvidenceHeld'] | Should -BeTrue -Because 'beside a measured zero the role question is the one left'
+    }
+    It 'a card the telephone gate already holds keeps that question and is not rewritten' {
+        $run = Invoke-CalSet (New-CalSeat -Skus 'SPE_E5' -Arm dormant -Mail @{ Send = 0; Receive = 0; Read = 0; Created = ''; Interacted = 0 })
+        $card = Get-CalCard $run 'DORMANT'
+        Assert-CalMoney $card[0].Savings 0 'the card'
+        $card[0].Text | Should -Match 'Verify the telephone service of this account first\.'
+        $card[0].Metadata.ContainsKey('CalendarUnreadHeld') | Should -BeFalse
+        $card[0].Text.Contains($script:cuSentence) | Should -BeFalse
+        Assert-CalMoney (Get-CalRowMoney $run) 0 'the row'
     }
     It '(control) a measured zero, a missing column and a missing row are not held: <Name>, <Arm>' -ForEach @(
         foreach ($arm in @{ Arm = 'dormant'; Tag = 'DORMANT' }, @{ Arm = 'never'; Tag = 'NEVER_SIGNED_IN' }) {

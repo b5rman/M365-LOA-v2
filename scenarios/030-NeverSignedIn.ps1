@@ -181,9 +181,11 @@
         $hasWorkloadSignal030 = ($ctx.EmailSend -gt 0 -or $ctx.EmailReceive -gt 0 -or [int]$ctx.EmailRead -gt 0 -or $ctx.TeamsTotal -gt 0 -or $ctx.ODTotal -gt 0 -or $ctx.SPTotal -gt 0 -or
                                  $ctx.UsesDesktop -or $ctx.UsesWeb -or $ctx.UsesMobile -or $hasHumanTeamsSignal -or $hasTeamsClientUse030 -or $hasLivePstn030 -or $hasHumanPbiSignal)
         # Audit finding 28: a meeting created or interacted with in the email report is use of the mailbox that none of the counters above
-        # holds. ONLY a positive count is a signal: a measured zero, a blank or invalid cell and a missing column leave the account as it
-        # was. The card of the activity branch below is an advisory a remediation package may not act on
-        # (Metadata.RemediationIneligible, the 01 routing contract), whichever signal opens the branch.
+        # holds. ONLY a positive count is a signal here: a measured zero, a blank or invalid cell and a missing column open no branch of
+        # this file. (A blank or invalid cell does hold a card this file books: Set-LoaCalendarUnreadHold, in the scenario engine.)
+        # The card of the activity branch below is an advisory a remediation package may not act on (Metadata.RemediationIneligible,
+        # the 01 routing contract), whichever signal opens the branch. The one exception is the onboarding window: there the card
+        # becomes ONBOARDING_WATCH, which has its own package, and only a calendar-only card is marked.
         $calendar030 = Get-LoaCalendarUseReading -Ctx $ctx
         $calendarOnly030 = $calendar030.Used -and -not $hasWorkloadSignal030
         $hasWorkloadSignal030 = $hasWorkloadSignal030 -or $calendar030.Used

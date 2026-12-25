@@ -146,8 +146,9 @@
         $hasMailReads040 = ([int]$ctx.EmailRead -gt 0)
         # Audit finding 28: a meeting created or interacted with in the email report is use of the mailbox that neither EmailTotal nor
         # EmailRead holds. Like a read it joins $hasInteractiveActivity and NOT $hasInteractiveActivityExclReads, so the conversion gate
-        # below ($sharedMbxShape) stays reachable. ONLY a positive count counts: a measured zero, a blank or invalid cell and a missing
-        # column leave the account where it was. Where the calendar is the one signal that opens the branch, the STALE_SIGNIN card it
+        # below ($sharedMbxShape) stays reachable. ONLY a positive count counts here: a measured zero, a blank or invalid cell and a
+        # missing column open no branch of this file. (A blank or invalid cell does hold a card this file books:
+        # Set-LoaCalendarUnreadHold, in the scenario engine.) Where the calendar is the one signal that opens the branch, the STALE_SIGNIN card it
         # produces is an advisory no remediation package may act on (Metadata.RemediationIneligible, the 01 routing contract).
         $calendar040 = Get-LoaCalendarUseReading -Ctx $ctx
         $calendarOnly040 = $calendar040.Used -and -not ($hasInteractiveActivityExclReads -or $hasMailReads040)
@@ -508,7 +509,7 @@
                 $rec.Priority   = 45
                 if ($calendarOnly040 -or $heldAutomation040) { $rec.Metadata['RemediationIneligible'] = $true }
                 # The conversion mailbox receives enough mail to count as clearly active. A held one keeps this card all the same:
-                # without it the account would have no card of this file and no word on why the conversion is not offered.
+                # without it the account would have no card of this file, and the automation reading would be quoted nowhere.
                 if (-not $clearlyActive -or $heldAutomation040) { $results.Add($rec) }
             }
         } else {

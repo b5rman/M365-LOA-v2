@@ -6746,10 +6746,13 @@ function Set-LoaCalendarUnreadHold {
     .DESCRIPTION
         Calendar use takes these cards away (Get-LoaCalendarUseReading, state Used). A meeting cell that is blank or invalid on a present
         column (state ValueUnread) is not a zero, so the card is held for that account: Tier 2, Review, EUR 0, no license claimed, not for
-        remediation. Tier 2 is not a detail: the row builder fills a Tier-1 zero with the whole annual cost. The card stays, so the cards
-        that stand down beside its tag stay down. A measured zero, a missing column and an account without a report row book as before,
-        and so does the shared-mailbox conversion, because a shared mailbox keeps its calendar. A question the Exchange DLP or the
-        telephone gate left open on the card stays on it, in its own words.
+        remediation. Tier 2 is not a detail: the row builder fills a Tier-1 zero with the whole annual cost. The card stays, so a card
+        that stands down on the PRESENCE of its tag stays down. A card that stands down only beside a booked removal
+        (Test-FullCostRemovalClaimed and the other savings-aware readers) is released, as beside every other held card of 030 and 040:
+        a duplicate license, an unused add-on, a Copilot reclaim and the like may book their own case beside this card. A measured
+        zero, a missing column and an account without a report row book as before, and so does the shared-mailbox conversion, because
+        a shared mailbox keeps its calendar. A card another gate already holds at EUR 0 (Exchange DLP, telephone service, Copilot use)
+        is left as that gate wrote it: it proposes no change either, and it does not name the calendar.
     .PARAMETER ScenarioTag
         The tag of the scenario that produced the card (its definition's Tag): only cards of 030 and 040 are held.
     #>
@@ -6758,8 +6761,7 @@ function Set-LoaCalendarUnreadHold {
     if ($Rec.Savings -le 0 -or "$($Rec.Tag)" -eq 'SHARED_MBX_CANDIDATE') { return }
     if ((Get-LoaCalendarUseReading -Ctx $Ctx).State -ne 'ValueUnread') { return }
     $signIn = if ("$($Ctx.LastSignIn)") { "No interactive sign-in for $(Get-LoaCountPhrase -Count ([long]$Ctx.DaysSinceSignIn) -Singular 'day')." } else { 'No interactive sign-in is on record.' }
-    $open = @([regex]::Matches($Rec.Text, $script:LoaOpenVerifyPattern) | ForEach-Object { $_.Value } | Select-Object -Unique)
-    $Rec.Text = (@($signIn, 'The email activity report holds no readable meeting count for this mailbox, so calendar use could not be checked.', 'This card proposes no license change until the calendar is checked.') + $open) -join ' '
+    $Rec.Text = "$signIn The email activity report holds no readable meeting count for this mailbox, so calendar use could not be checked. This card proposes no license change until the calendar is checked."
     $Rec.Savings = [decimal]0
     $Rec.Confidence = 'Review'
     $Rec.Tier = 2
@@ -11454,9 +11456,11 @@ function Get-LoaCalendarUseReading {
         activity". A decision that rests on that asks here. The same meeting may sit in both counts, so they are never added.
 
         Created and Interacted are each @{ State; Value } as Get-LoaEmailReportCell reads them. State names the account:
-          Used          either count reads above 0, whatever the other cell holds. The only state that changes a card that
-                        books nothing when the calendar is quiet (030, 040, 050, 135).
+          Used          either count reads above 0, whatever the other cell holds. The only state the scenarios 030, 040, 050
+                        and 135 read themselves: the card that rests on a quiet calendar does not book.
           ValueUnread   no count above 0, and a present column holds a blank or invalid cell. Wins over a missing column.
+                        It holds a booked whole-account card of 030 and 040 (Set-LoaCalendarUnreadHold, in the scenario engine)
+                        and withdraws 275's card; 050 and 135 do not read it.
           RowAbsent     no row for the account (Test-ActivityReportRowAbsent): there is nothing to read.
           ColumnAbsent  no count above 0, every cell present reads 0, and a column is not in the report.
           Measured      both counts are there and read 0.

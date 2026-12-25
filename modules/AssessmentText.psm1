@@ -844,7 +844,7 @@ function Get-LoaFindingText {
         $rank = 0
     } elseif ($meta.RemediationIneligible -or $meta.ConversionBlocked) {
         $message = if ($meta.AdminEvidenceHeld) { 'This run could not confirm whether the account holds an administrator role. Verify its role assignments before this change.' }
-                   elseif ($meta.CalendarUnreadHeld) { 'The email activity report gave no readable meeting count for this mailbox. Check its calendar before this change.' }
+                   elseif ($meta.CalendarUnreadHeld) { 'The email activity report gave no readable meeting count for this mailbox. Check its calendar before any license change.' }
                    elseif ($tag -eq 'NEVER_ACTIVATED' -and $facts.ConsolidationShown) { 'No desktop activation was recorded. E5 consolidation is assessed separately.' }
                    elseif ($tag -eq 'NEVER_ACTIVATED') { 'No desktop activation was recorded. Verify policy and calling dependencies before any license change.' }
                    elseif ($tag -eq 'FORWARDING_MAILBOX') {
@@ -852,8 +852,10 @@ function Get-LoaFindingText {
                        elseif (!$c.ForwardingIsExternal) { 'The forwarding destination is internal. A mail contact cannot replace this mailbox.' }
                        else { 'Forwarding alone does not establish that the mailbox is unused. Keep the mailbox until its use is clear.' }
                    }
-                   # 030's review card for an account with measured activity proposes no change: its evidence is the summary.
-                   elseif ($tag -in 'WORKLOAD_DATA_RISK','TEAMS_TRIAL_TRANSITION','FRONTLINE_BLOCKED','DISABLED_ACCOUNT_REVIEW','PBI_PPU_ACCESS_REVIEW','PBI_VIEWER_BLOCKED','NEVER_SIGNED_IN') { $message }
+                   elseif ($tag -in 'WORKLOAD_DATA_RISK','TEAMS_TRIAL_TRANSITION','FRONTLINE_BLOCKED','DISABLED_ACCOUNT_REVIEW','PBI_PPU_ACCESS_REVIEW','PBI_VIEWER_BLOCKED') { $message }
+                   # 030's review card for an account with measured activity books nothing and is in no package: its evidence is the
+                   # summary. Not where the card carries an open Exchange DLP question: there the line below points at it.
+                   elseif ($tag -eq 'NEVER_SIGNED_IN' -and $rec.Text -notmatch 'Verify the remaining Exchange DLP licence') { $message }
                    else { "Check the conditions in the $($rec.Category) finding before considering any change." }
         $rank = 0
     } elseif ($meta.GraceDeferred) {
