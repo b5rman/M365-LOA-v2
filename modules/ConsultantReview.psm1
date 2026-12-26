@@ -369,6 +369,9 @@ function Get-ReviewExclusionCount($Inventory,$Lookups,$UsageReports,$Index,$Skip
     }
     $outside=[Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
     $deleted=0
+    # A report can contain only former users. Require a directory match
+    # across the union while reconciling every raw row in both feeds.
+    $matched=$false
     foreach ($source in 'ActiveUser','M365App') {
         $feed=$Lookups[$source]
         if ($feed -isnot [Collections.IDictionary]) { return }
@@ -383,7 +386,6 @@ function Get-ReviewExclusionCount($Inventory,$Lookups,$UsageReports,$Index,$Skip
             [void]$seen.Add($name)
         }
         if ($seen.Count -ne $feed.Count) { return }
-        $matched=$false
         foreach ($entry in $feed.GetEnumerator()) {
             $key=$entry.Key
             if ($null -eq $entry.Value) { return }
@@ -393,9 +395,8 @@ function Get-ReviewExclusionCount($Inventory,$Lookups,$UsageReports,$Index,$Skip
             if ($outside.Add($key) -and $source -eq 'ActiveUser' -and
                 $entry.Value.'Is Deleted' -in 'True','Yes') { $deleted++ }
         }
-        if ($feed.Count -and !$matched) { return }
     }
-    if ($outside.Count -eq $Skipped) {
+    if ($matched -and $outside.Count -eq $Skipped) {
         [ordered]@{Directory=$assessed.Count;Deleted=$deleted;ReportOnly=($Skipped-$deleted)}
     }
 }
@@ -1452,8 +1453,25 @@ function Get-ReviewFileMap($Root,$Markers) {
 function Get-ReviewEnvironment($Source,$Manifest) {
     $inputs=Get-LoaReviewInput $Source
     $engines=Get-LoaReviewEngine $Source $Manifest.Profile
+    if ($Manifest.Profile -eq 'Standard') {
+        # The entry point contains the renderer. Permit the exact #513 to #514
+        # CLI-only upgrade (LF and CRLF), never an arbitrary replacement.
+        $entry='Invoke-LOAReportRegeneration.ps1'
+        $original=$Manifest.Templates[$entry]
+        $current=$inputs[$entry]
+        $upgrade=$original -cin @(
+            '9A9151027343DABA1BA62D6E093CBF93DBA12CD0F8AADDEBB54C47380A88AB5F'
+            '50A852A019A695215A9DD7131434FA0C138ACA608A70231075323DD08F1EBDCF'
+        ) -and $current -cin @(
+            '8C073F6D35A407C0BE82271AB4E95E72432AD926AB45126821CD110069532252'
+            'E1EFB44E30B97267C1A85492A4A1ACACCBBB913BB68BCB701BEC7E9ED3620EE4'
+        )
+        if ($original -isnot [string] -or !$current -or ($original -cne $current -and !$upgrade)) {
+            throw 'Changed report inputs.'
+        }
+    }
     foreach ($name in @($Manifest.Code.Keys)+@($Manifest.Templates.Keys)) {
-        # Changes outside the report path do not invalidate an assessment.
+        # The Standard entry point was checked above. Secure uses its own renderer.
         if ($name -in 'Invoke-M365LOA.ps1','Invoke-LOAReportRegeneration.ps1','modules/ConsultantReview.psm1','modules/ConsultantReviewWorkbook.psm1' -or $name -like 'scenarios/*') { continue }
         $expected=if ($Manifest.Code.Contains($name)) { $Manifest.Code[$name] } else { $Manifest.Templates[$name] }
         if (!$inputs.Contains($name) -or $inputs[$name] -cne $expected) { throw 'Changed report inputs.' }

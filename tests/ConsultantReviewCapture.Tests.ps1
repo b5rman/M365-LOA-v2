@@ -97,7 +97,7 @@ Describe 'Private capture' {
     }
     It 'classifies only verified report exclusions for <CaseName>' -ForEach @(
         'mixed','deleted','apps','unknown','restored','duplicate','missingCount','missingFeed','unread','concealed',
-        'disjoint','padded','mismatch','unknownSkip','failed','emptyApps','badFlag','otherDirectory','missingColumn','partialLookup','missingRaw'
+        'outsideApps','outsideActive','disjoint','padded','mismatch','unknownSkip','failed','emptyApps','badFlag','otherDirectory','missingColumn','partialLookup','missingRaw'
     ).ForEach({@{CaseName=$_}}) {
         $keys=@('a-private-canary','z-private-canary')
         $dir=@{AllUPNs=$keys;TotalUserCount=2;LkpUserObj=@{}}
@@ -119,7 +119,9 @@ Describe 'Private capture' {
             missingFeed { $load.Remove('activeUserDetail') }
             unread { $load.m365AppDetail=$false }
             concealed { $apps.Remove('other@sample');$apps['masked']=[pscustomobject]@{} }
-            disjoint { $apps.Remove('z-private-canary') }
+            outsideApps { $apps.Remove('z-private-canary') }
+            outsideActive { $active.Remove('A-private-canary') }
+            disjoint { $apps.Remove('z-private-canary');$active.Remove('A-private-canary') }
             padded { $apps.Remove('other@sample');$apps[' z-private-canary ']=[pscustomobject]@{} }
             mismatch { $dir.AllUPNs=@($keys[0],$keys[0]) }
             unknownSkip { $counts.Skipped++ }
@@ -143,12 +145,12 @@ Describe 'Private capture' {
         $raw=Get-Content "$saved/manifest.json" -Raw
         $raw|Should -Not -Match 'private-canary|@sample|masked'
         $m=$raw|ConvertFrom-Json -AsHashtable
-        $ok=$CaseName -in 'mixed','deleted','apps','emptyApps'
+        $ok=$CaseName -in 'mixed','deleted','apps','emptyApps','outsideApps','outsideActive'
         $m.PopulationComplete|Should -Be $ok
         $m.Contains('Exclusions')|Should -Be $ok
         if($ok){
             $m.Exclusions.Deleted|Should -Be ([int]($CaseName -ne 'apps'))
-            $m.Exclusions.ReportOnly|Should -Be ([int]($CaseName -in 'mixed','apps'))
+            $m.Exclusions.ReportOnly|Should -Be ([int]($CaseName -in 'mixed','apps','outsideApps','outsideActive'))
             $m.Exclusions.Directory|Should -Be 2
         }
     }
