@@ -16,6 +16,9 @@
   clear its answer and evidence, set Pending and pass -SupersedeRevision with the
   current revision and -CorrectionReason with a private explanation. Withdraw
   previously distributed copies manually. A material dispute needs reassessment.
+  Restricted means no answers were applied. Clear the restricted answer and its
+  evidence, set Pending and validate again. An existing dispute, including one
+  recorded by an earlier release, continues to block publication for that run.
   Keep the original and restricted history together under engagement retention
   rules. At disposal include private work folders, receipts, copies and backups.
   Keep the latest output intact with its original permissions. Share copies.
@@ -410,6 +413,10 @@ try {
     $result=Invoke-LoaReviewApply $binding $Destination $RunStamp $renderArchive @options 3>$null 4>$null 5>$null 6>$null
     Write-Output "Review $($result.Outcome). Revision $($result.Revision). Confirmed $($result.Confirmed). Open $($result.Open). Conflicts $($result.Conflicts)."
     if ($result.Target) { Write-Output "Customer reports in $($result.Target)" }
+    if ($result.Outcome -eq 'Restricted') {
+        Write-Output 'No answers were applied. For a restricted answer, clear the answer and evidence, set Pending and validate again.'
+        exit 2
+    }
     if ($result.Outcome -eq 'Reconcile') {
         Write-Output 'Resolve the dispute with a new assessment. Withdraw previously distributed reports manually.'
         exit 2

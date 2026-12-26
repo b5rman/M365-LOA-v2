@@ -95,6 +95,65 @@ Describe 'Private capture' {
         if($IsWindows){(Get-Acl $saved).AreAccessRulesProtected|Should -BeTrue}
         Test-Path "$archive/manifest.json"|Should -BeFalse
     }
+    It 'classifies only verified report exclusions for <CaseName>' -ForEach @(
+        'mixed','deleted','apps','unknown','restored','duplicate','missingCount','missingFeed','unread','concealed',
+        'outsideApps','outsideActive','disjoint','padded','mismatch','unknownSkip','failed','emptyApps','badFlag','otherDirectory','missingColumn','partialLookup','missingRaw'
+    ).ForEach({@{CaseName=$_}}) {
+        $keys=@('a-private-canary','z-private-canary')
+        $dir=@{AllUPNs=$keys;TotalUserCount=2;LkpUserObj=@{}}
+        foreach($key in $keys){$dir.LkpUserObj[$key]=[pscustomobject]@{}}
+        $active=@{'A-private-canary'=[pscustomobject]@{};'old@sample'=[pscustomobject]@{'Is Deleted'='Yes'}}
+        $apps=@{'z-private-canary'=[pscustomobject]@{};'OLD@sample'=[pscustomobject]@{};'other@sample'=[pscustomobject]@{}}
+        $load=@{activeUserDetail=$true;m365AppDetail=$true}
+        $counts.Failed=0
+        $counts.Skipped=2
+        $counts.Inventory=$dir
+        $counts.TenantContext=@{Lookups=@{ActiveUser=$active;M365App=$apps}}
+        switch($CaseName){
+            deleted { $apps.Remove('other@sample');$active['old@sample'].'Is Deleted'='True';$counts.Skipped=1 }
+            apps { $active.Remove('old@sample');$apps.Remove('OLD@sample');$counts.Skipped=1 }
+            unknown { $counts.Remove('Inventory') }
+            restored { $dir.AllUPNs+='old@sample';$dir.TotalUserCount++;$dir.LkpUserObj['old@sample']=[pscustomobject]@{} }
+            duplicate { $dir.TotalUserCount++ }
+            missingCount { $dir.Remove('TotalUserCount') }
+            missingFeed { $load.Remove('activeUserDetail') }
+            unread { $load.m365AppDetail=$false }
+            concealed { $apps.Remove('other@sample');$apps['masked']=[pscustomobject]@{} }
+            outsideApps { $apps.Remove('z-private-canary') }
+            outsideActive { $active.Remove('A-private-canary') }
+            disjoint { $apps.Remove('z-private-canary');$active.Remove('A-private-canary') }
+            padded { $apps.Remove('other@sample');$apps[' z-private-canary ']=[pscustomobject]@{} }
+            mismatch { $dir.AllUPNs=@($keys[0],$keys[0]) }
+            unknownSkip { $counts.Skipped++ }
+            failed { $counts.Failed=1 }
+            emptyApps { $apps.Clear();$counts.Skipped=1 }
+            badFlag { $load.activeUserDetail='False' }
+            otherDirectory { $dir.LkpUserObj.Remove($keys[0]);$dir.LkpUserObj['other@sample']=[pscustomobject]@{};$dir.AllUPNs=@($keys[1],'other@sample') }
+        }
+        $counts.UsageReports=@{ReportLoadStatus=$load}
+        foreach($source in 'activeUser','m365App'){
+            $feed=$counts.TenantContext.Lookups[$source]
+            $counts.UsageReports[$source+'Detail']=@($feed.Keys | ForEach-Object { [pscustomobject]@{'User Principal Name'=$_} })
+        }
+        switch($CaseName){
+            missingColumn { $apps.Clear();$counts.Skipped=1;$counts.UsageReports.m365AppDetail=@([pscustomobject]@{Other='private-canary'}) }
+            partialLookup { $counts.UsageReports.activeUserDetail+=@([pscustomobject]@{'User Principal Name'='lost@sample'}) }
+            missingRaw { $counts.UsageReports.Remove('activeUserDetail') }
+        }
+        $counts.Attempted=2+$counts.Skipped+$counts.Failed
+        $saved=Save-TestRun
+        $raw=Get-Content "$saved/manifest.json" -Raw
+        $raw|Should -Not -Match 'private-canary|@sample|masked'
+        $m=$raw|ConvertFrom-Json -AsHashtable
+        $ok=$CaseName -in 'mixed','deleted','apps','emptyApps','outsideApps','outsideActive'
+        $m.PopulationComplete|Should -Be $ok
+        $m.Contains('Exclusions')|Should -Be $ok
+        if($ok){
+            $m.Exclusions.Deleted|Should -Be ([int]($CaseName -ne 'apps'))
+            $m.Exclusions.ReportOnly|Should -Be ([int]($CaseName -in 'mixed','apps','outsideApps','outsideActive'))
+            $m.Exclusions.Directory|Should -Be 2
+        }
+    }
     It 'never merges two runs with identical timestamps' {
         $first=Save-TestRun
         $key=$run.RunKey

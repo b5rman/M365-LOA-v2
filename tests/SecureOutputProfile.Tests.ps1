@@ -198,15 +198,51 @@ Describe 'Secure review replay after the working files have gone' -Tag SecureRep
         }
         @(& $localModules).Count | Should -Be 0
     }
+    It 'returns Restricted and exit 2 without a durable dispute on a legacy Secure dependency' {
+        $tree=Join-Path $TestDrive 'Earlier'
+        $x=Invoke-ReviewCapture $tree -Selector Secure -OptIn
+        $folder=$x.Private
+        $book=Join-Path $folder 'ConsultantReview.xlsx'
+        Test-Path $book|Should -BeFalse
+        Import-Module "$tree/product/modules/ConsultantReview.psm1" -DisableNameChecking -Force
+        Import-Module "$tree/product/modules/ConsultantReviewWorkbook.psm1" -DisableNameChecking -Force
+        # Recreate an earlier unversioned receipt in this disposable fixture.
+        $m=Get-Content "$folder/manifest.json" -Raw|ConvertFrom-Json -AsHashtable -DateKind String -Depth 40
+        $m.Remove('QueueVersion')
+        $m|ConvertTo-Json -Depth 40 -Compress|Set-Content "$folder/manifest.json"
+        [IO.File]::WriteAllText("$folder/manifest.sha256",(Get-FileHash "$folder/manifest.json").Hash)
+        $binding=@{Folder=$folder;Archive=(Join-Path $folder 'archive');RunKey=$m.RunKey}
+        $null=Export-LoaReviewWorkbook $binding 0
+        Edit-WitnessBook $book {param($sheet)
+            Set-WitnessAnswer $sheet 3 Yes
+            $sheet.Cells[3,7].Value='2026-12-23'
+        }
+        $dest=Join-Path $TestDrive 'blocked'
+        $blocked=Invoke-LoaConsultantReview Apply $folder -Destination $dest
+        $blocked.ExitCode|Should -Be 2
+        $blocked.Outcome|Should -BeExactly Restricted
+        Test-Path "$folder/disputes"|Should -BeFalse
+        Test-Path $dest|Should -BeFalse
+        $blocked.Confirmed|Should -Be 0
+        $blocked.Open|Should -Be 2
+    }
     It 'captures and applies the synthetic three-report set from <_> selection' -ForEach 'Secure','Environment','Both' {
         $tree=Join-Path $TestDrive $_
-        $x=Invoke-ReviewCapture $tree -Selector $_ -OptIn -Eligible
+        $withExclusions=$_ -eq 'Both'
+        $x=Invoke-ReviewCapture $tree -Selector $_ -OptIn -Eligible -Exclusions:$withExclusions
         $folder=$x.Private
         Split-Path (Split-Path $folder -Parent) -Parent | Should -Be $tree
         $dest=Join-Path $TestDrive ("Reviewed "+$_)
         $book=Join-Path $folder 'ConsultantReview.xlsx'
         $m=Get-Content "$folder/manifest.json" -Raw|ConvertFrom-Json -AsHashtable
         $m.Profile|Should -BeExactly Secure
+        if ($withExclusions) {
+            $m.Attempted|Should -Be 10
+            $m.Skipped|Should -Be 2
+            $m.Exclusions.Deleted|Should -Be 1
+            $m.Exclusions.ReportOnly|Should -Be 1
+            $m.Exclusions.Directory|Should -Be 8
+        }
         @(Get-ChildItem "$folder/archive" -File).Count|Should -Be @($m.Files.Values|Where-Object {$_}).Count
         @(Get-ChildItem "$folder/archive/*.docx").Count|Should -Be 0
         $before=(Get-FileHash "$($x.Reports)/*").Hash
@@ -224,10 +260,20 @@ Describe 'Secure review replay after the working files have gone' -Tag SecureRep
                 finally { [IO.File]::Delete($inputFile) }
             }
         }
+        $queue=Get-LoaReviewQuestions $m
+        $queue.Questions.Count|Should -Be 1
+        $queue.Questions[0].Rule|Should -BeExactly Plan2Need
+        # One unissued dependency and one pending question both remain open on a rejected preview.
+        Edit-WitnessBook $book {param($sheet) $sheet.Cells[3,12].Value='Changed circumstances'}
+        $blocked=Invoke-LoaConsultantReview Validate $folder
+        $blocked.Outcome|Should -BeExactly Reconcile
+        $blocked.Open|Should -Be 2
+        Test-Path "$folder/disputes"|Should -BeFalse
         Edit-WitnessBook $book {param($q)
-            Set-WitnessAnswer $q 4 'No'
-            $q.Cells[4,7].Value='2026-12-23'
-            $q.Cells[4,11].Value='private-canary'
+            $q.Cells[3,16].Value|Should -BeExactly $queue.Questions[0].QuestionKey
+            Set-WitnessAnswer $q 3 'No'
+            $q.Cells[3,7].Value='2026-12-23'
+            $q.Cells[3,11].Value='private-canary'
         }
         (Invoke-LoaConsultantReview Validate $folder).Outcome|Should -BeExactly Validated
         Test-Path $dest|Should -BeFalse
@@ -239,8 +285,8 @@ Describe 'Secure review replay after the working files have gone' -Tag SecureRep
         (Get-Content "$($result.Target)/*Heatmap*.html" -Raw)|Should -Match 'SharePoint Plan 2 features are no longer needed'
         (Invoke-LoaConsultantReview Apply $folder -Destination $dest).Outcome|Should -BeExactly Unchanged
         Edit-WitnessBook $book {param($q)
-            foreach ($col in 5,7,9,10,11,12) { $q.Cells[4,$col].Value='' }
-            $q.Cells[4,6].Value='Pending'
+            foreach ($col in 5,7,9,10,11,12) { $q.Cells[3,$col].Value='' }
+            $q.Cells[3,6].Value='Pending'
         }
         (Invoke-LoaConsultantReview Validate $folder).Outcome|Should -BeExactly Validated
         (Invoke-LoaConsultantReview Apply $folder -Destination $dest).ExitCode|Should -Be 1

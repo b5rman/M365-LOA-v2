@@ -105,6 +105,62 @@ BeforeAll {
         @{Run=$run;Batch=(Read-LoaReviewDecisions $path $run 0);Path=$path}
     }
 }
+Describe 'Reconciled population' {
+    It 'rechecks the proof at issue and resolution' {
+        $w=New-SafetyWitness $TestDrive -Fault skipped
+        $p="$($w.Run.Folder)/manifest.json"
+        $m=Get-Content $p -Raw|ConvertFrom-Json -AsHashtable
+        $m.QueueVersion=2
+        $m.Exclusions=@{Directory=2;Deleted=1;ReportOnly=0}
+        (Get-LoaReviewQuestions $m).Questions.Count|Should -Be 2
+        $json=ConvertTo-Json $m -Depth 30
+        [IO.File]::WriteAllText($p,$json)
+        [IO.File]::WriteAllText("$($w.Run.Folder)/manifest.sha256",(Get-FixtureHash $json))
+        [IO.File]::WriteAllBytes($w.Path,(Export-LoaReviewWorkbook $w.Run 0 -AsBytes))
+        Edit-WitnessBook $w.Path {param($sheet) Set-WitnessAnswer $sheet 3 Yes}
+        $b=Read-LoaReviewDecisions $w.Path $w.Run 0
+        $result=Resolve-LoaReviewDecisions $w.Run $b
+        $result.Outcome|Should -BeExactly 'Wording only'
+        $result.Changes.Count|Should -Be 1
+    }
+    It 'holds an unverified population for <_>' -ForEach 'missing','negative','extra','string','directory','attempted','failed','partial','missingZero','missingSkipped','zeroSkipped','badComplete','lostCounts','falseZero' {
+        $w=New-SafetyWitness $TestDrive -Fault skipped
+        $m=Get-Content "$($w.Run.Folder)/manifest.json" -Raw|ConvertFrom-Json -AsHashtable
+        $m.QueueVersion=2
+        $m.Exclusions=@{Directory=2;Deleted=0;ReportOnly=1}
+        switch($_){
+            missing { $m.Remove('Exclusions') }
+            negative { $m.Exclusions.Deleted=-1;$m.Exclusions.ReportOnly=2 }
+            extra { $m.Exclusions.ReportOnly=2 }
+            string { $m.Exclusions.ReportOnly='1' }
+            directory { $m.Exclusions.Directory=1 }
+            attempted { $m.Attempted++ }
+            failed { $m.Failed=1;$m.Attempted++ }
+            partial { $m.PopulationComplete=$false }
+            missingZero { $m.Exclusions.Remove('Deleted') }
+            missingSkipped { $m.Remove('Skipped') }
+            zeroSkipped { $m.Skipped=0 }
+            badComplete { $m.PopulationComplete='False' }
+            lostCounts { $m.Remove('Exclusions');$m.Remove('Skipped') }
+            falseZero { $m.Remove('Exclusions');$m.Skipped=0 }
+        }
+        $queue=Get-LoaReviewQuestions $m
+        $queue.Questions.Count|Should -Be 0
+        $queue.HeldRows.Count|Should -Be 2
+        $queue.Gaps.Source|Should -Contain AccountAnalysis
+    }
+    It 'retains a paid dependency when all skips are accounted for' {
+        $w=New-SafetyWitness $TestDrive -Fault paid
+        $m=Get-Content "$($w.Run.Folder)/manifest.json" -Raw|ConvertFrom-Json -AsHashtable
+        $m.QueueVersion=2
+        $m.Exclusions=@{Directory=2;Deleted=0;ReportOnly=1}
+        $m.Skipped=1
+        $m.Attempted=3
+        $queue=Get-LoaReviewQuestions $m
+        $queue.Questions.Rule|Should -BeExactly PhoneRoute
+        $queue.HeldRows.Count|Should -Be 1
+    }
+}
 Describe 'R4 batch' {
     It 'blocks a safe phone answer together with a supporting zero finding contradicting a paid move' {
         $w=New-SafetyWitness $TestDrive -Fault paid
@@ -261,5 +317,125 @@ Describe 'R4 independent proof' {
         $result.Outcome|Should -BeExactly Reconcile
         $result.Changes.Count|Should -Be 0
         Test-Path "$($w.Run.Folder)/disputes"|Should -BeFalse
+    }
+}
+
+Describe 'Recoverable restrictions and versioned question selection' -Tag QueueSafety {
+    It 'rejects a restricted legacy batch without locking out the independent corrected answer' {
+        $w=New-SafetyWitness $TestDrive -Fault paid
+        $result=Resolve-LoaReviewDecisions $w.Run $w.Batch
+        $result.Outcome|Should -BeExactly Reconcile
+        $result.Changes.Count|Should -Be 0
+        $result.Conflicts[0].Original.Savings|Should -Be 60
+        Test-Path "$($w.Run.Folder)/disputes"|Should -BeFalse
+        Edit-WitnessBook $w.Path {param($q)
+            foreach($col in 5,7,9,10,11,12){$q.Cells[4,$col].Value=''}
+            $q.Cells[4,6].Value='Pending'
+        }
+        $retry=Read-LoaReviewDecisions $w.Path $w.Run 0
+        $r=Resolve-LoaReviewDecisions $w.Run $retry
+        $r.Outcome|Should -BeExactly 'Wording only'
+        $r.Changes.Count|Should -Be 1
+        $r.Changes[0].QuestionKey|Should -BeExactly $w.Batch.Decisions[0].QuestionKey
+        Test-Path "$($w.Run.Folder)/disputes"|Should -BeFalse
+    }
+    It 'persists only the explicit <_> in a mixed blocked batch' -ForEach @('Changed circumstances','Disputes assessment or could affect the action or amount') {
+        $kind=$_
+        $w=New-SafetyWitness $TestDrive -Fault paid -First ''
+        Edit-WitnessBook $w.Path {param($q) $q.Cells['L3'].Value=$kind}
+        $b=Read-LoaReviewDecisions $w.Path $w.Run 0
+        $p=Resolve-LoaReviewDecisions $w.Run $b -Preview
+        $p.Conflicts.Count|Should -Be 2
+        Test-Path "$($w.Run.Folder)/disputes"|Should -BeFalse
+        $r=Resolve-LoaReviewDecisions $w.Run $b
+        $r.Changes.Count|Should -Be 0
+        $r.Conflicts.Count|Should -Be 2
+        $saved=Get-Content "$($w.Run.Folder)/disputes/*.json" -Raw|ConvertFrom-Json
+        $saved.Conflicts.Count|Should -Be 1
+        $saved.Conflicts[0].QuestionKey|Should -BeExactly $b.Decisions[0].QuestionKey
+        $saved.Conflicts[0].Disposition|Should -BeExactly $kind
+    }
+    It 'avoids questions subject to <_> and accounts for every suppressed occurrence' -ForEach 'paid','billing','package','skipped','renderer','sameTag','slice','hold' {
+        $fault=$_
+        $w=New-SafetyWitness $TestDrive -Fault $fault
+        $m=Get-Content "$($w.Run.Folder)/manifest.json" -Raw|ConvertFrom-Json -AsHashtable
+        $legacy=Get-LoaReviewQuestions $m
+        $legacy.Questions.Count|Should -Be 2
+        $m.QueueVersion=2
+        $new=Get-LoaReviewQuestions $m
+        $keep=if($fault -in 'skipped','renderer'){0}else{1}
+        $new.Questions.Count|Should -Be $keep
+        $new.Counts.Accounts|Should -Be $keep
+        $new.Counts.Links|Should -Be $keep
+        $new.Counts.AdditionalLinks|Should -Be 0
+        $held=@($new.Unsupported|Where-Object Reason -eq 'ReviewDependency')
+        $held.Count|Should -Be (3-$keep)
+        if($keep){
+            $new.Questions[0].Rule|Should -BeExactly PhoneRoute
+            $new.Questions[0].QuestionKey|Should -BeExactly $legacy.Questions[0].QuestionKey
+            $new.Links[0].OccurrenceKey|Should -BeExactly $legacy.Links[0].OccurrenceKey
+        }
+    }
+    It 'retains the charged Premium question, including its material negative answer' {
+        $w=New-SafetyWitness $TestDrive -Premium
+        $m=Get-Content "$($w.Run.Folder)/manifest.json" -Raw|ConvertFrom-Json -AsHashtable
+        $m.QueueVersion=2
+        $q=Get-LoaReviewQuestions $m
+        $q.Questions.Rule -join ','|Should -BeExactly 'PremiumAccess,Plan2Need'
+        $q.Questions[0].No|Should -BeExactly Reconcile
+        $q.Counts.Links|Should -Be 3
+        $q.Counts.AdditionalLinks|Should -Be 1
+    }
+    It 'keeps the approved phone and collaboration pair on the same account' {
+        $w=New-SafetyWitness $TestDrive -Fault independent
+        $m=Get-Content "$($w.Run.Folder)/manifest.json" -Raw|ConvertFrom-Json -AsHashtable
+        $m.QueueVersion=2
+        $q=Get-LoaReviewQuestions $m
+        $q.Questions.Rule -join ','|Should -BeExactly 'PhoneRoute,PhoneRoute,Plan2Need'
+        $q.Counts.Accounts|Should -Be 2
+        # Issue a versioned workbook and drive all three answers through the real reader.
+        $json=ConvertTo-Json $m -Depth 30
+        [IO.File]::WriteAllText("$($w.Run.Folder)/manifest.json",$json)
+        [IO.File]::WriteAllText("$($w.Run.Folder)/manifest.sha256",(Get-FixtureHash $json))
+        [IO.File]::WriteAllBytes($w.Path,(Export-LoaReviewWorkbook $w.Run 0 -AsBytes))
+        Edit-WitnessBook $w.Path {param($sheet)
+            foreach($row in 3..5){Set-WitnessAnswer $sheet $row Yes}
+        }
+        $b=Read-LoaReviewDecisions $w.Path $w.Run 0
+        $result=Resolve-LoaReviewDecisions $w.Run $b
+        $result.Outcome|Should -BeExactly 'Wording only'
+        $result.Changes.Count|Should -Be 3
+        $result.Changes[0].AccountKey|Should -BeExactly $result.Changes[2].AccountKey
+        Test-Path "$($w.Run.Folder)/disputes"|Should -BeFalse
+    }
+    It 'refuses a malformed new queue rather than issuing legacy questions for <_>' -ForEach 'version','type','missing','proof','position' {
+        $w=New-SafetyWitness $TestDrive
+        $m=Get-Content "$($w.Run.Folder)/manifest.json" -Raw|ConvertFrom-Json -AsHashtable
+        $m.QueueVersion=2
+        switch($_){
+            version {$m.QueueVersion=3}
+            type {$m.QueueVersion='2'}
+            missing {$m.Remove('Safety')}
+            proof {$m.Safety.Proof[0].Savings=1}
+            position {$m.Accounts[0].Row=3}
+        }
+        {Get-LoaReviewQuestions $m}|Should -Throw
+    }
+}
+
+Describe 'Unresolved report counts on a screened queue' -Tag QueueSafety {
+    It 'counts a held fact once across two occurrences and retains its action scope' {
+        $w=New-SafetyWitness $TestDrive -Fault paid -First '' -Second ''
+        $m=Get-Content "$($w.Run.Folder)/manifest.json" -Raw|ConvertFrom-Json -AsHashtable
+        $m.QueueVersion=2
+        $r=@{Outcome='Unchanged';Changes=@();Conflicts=@();LedgerHash=$m.Safety.Digest}
+        & (Get-Module ConsultantReview) {param($a,$b) Register-ReviewDisplay $a $b} $m $r
+        $rows=@(@{'User Principal Name'='Seat1'},@{'User Principal Name'='Seat2'})
+        $package=@{Tags=@('E3_TO_E1');Users=@(@{UPN='Seat1'})}
+        $plan=@{AssessmentTextMode='Reviewed';Phases=@(@{Packages=@($package)});ComplianceLane=@()}
+        $display=New-LoaReviewedDisplay $m $r $rows $plan
+        $display.Counts.Assessment.Open|Should -Be 2
+        $display.Counts.Actions.Open|Should -Be 1
+        $display.Counts.Assessment.Confirmed|Should -Be 0
     }
 }

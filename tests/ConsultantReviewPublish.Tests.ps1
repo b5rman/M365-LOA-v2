@@ -42,12 +42,20 @@ Describe 'Standard review from a real synthetic audit' {
         $null=Invoke-ReviewCapture $where -OptIn -Eligible
         $tree="$where/product"
         $entry="$tree/Invoke-LOAReportRegeneration.ps1"
-        $m=Get-Content "$where/synthetic.json" -Raw|ConvertFrom-Json -AsHashtable
+        $m=Get-Content "$where/synthetic.json" -Raw|ConvertFrom-Json -AsHashtable -DateKind String -Depth 40
         $private=Join-Path $TestDrive $m.RunKey
         $public=Join-Path $TestDrive 'published'
         & (Get-Module ConsultantReview) {param($p) New-LoaPrivateDirectory $p} $private
         $null=New-Item "$private/archive" -ItemType Directory
-        Copy-Item "$where/synthetic.json" "$private/manifest.json"
+        # Keep the original two-question publication and recovery lifecycle as a legacy compatibility check.
+        $current=Get-LoaReviewQuestions $m
+        $current.Questions.Count|Should -Be 1
+        $current.Questions[0].Rule|Should -BeExactly Plan2Need
+        $m.Remove('QueueVersion')
+        $legacy=Get-LoaReviewQuestions $m
+        $legacy.Questions.Count|Should -Be 2
+        $legacy.Questions[1].QuestionKey|Should -BeExactly $current.Questions[0].QuestionKey
+        $m|ConvertTo-Json -Depth 40 -Compress|Set-Content "$private/manifest.json"
         [IO.File]::WriteAllText("$private/manifest.sha256",(Get-FileHash "$private/manifest.json").Hash)
         foreach ($name in $m.Files.Keys) {
             if ($m.Files[$name]) { Copy-Item "$tree/live/$name" "$private/archive/$name" }
@@ -73,6 +81,34 @@ Describe 'Standard review from a real synthetic audit' {
             }
         }
     }
+    It 'accepts only the reviewed Standard upgrade for <_> source evidence' -ForEach 'LF','CRLF','missing','unknown' {
+        $copy=Get-Content "$private/manifest.json" -Raw|ConvertFrom-Json -AsHashtable
+        $name='Invoke-LOAReportRegeneration.ps1'
+        $apply={
+            $saved=$env:NODE_PATH
+            try {
+                $env:NODE_PATH=$node
+                & (Get-Module ConsultantReview) {param($src,$receipt) Get-ReviewEnvironment $src $receipt} $tree $copy
+            } finally { $env:NODE_PATH=$saved }
+        }
+        switch($_) {
+            LF { $copy.Templates[$name]='9A9151027343DABA1BA62D6E093CBF93DBA12CD0F8AADDEBB54C47380A88AB5F' }
+            CRLF { $copy.Templates[$name]='50A852A019A695215A9DD7131434FA0C138ACA608A70231075323DD08F1EBDCF' }
+            missing { $copy.Templates.Remove($name) }
+            unknown { $copy.Templates[$name]='F'*64 }
+        }
+        if (!$copy.Templates[$name] -or $copy.Templates[$name] -eq ('F'*64)) {
+            $apply|Should -Throw '*Changed report inputs*'
+        } else {
+            (& $apply).Inputs[$name]|Should -BeExactly (Get-FileHash $entry).Hash
+            # A known older receipt alone must never authorize an arbitrary renderer.
+            $bytes=[IO.File]::ReadAllBytes($entry)
+            try {
+                Add-Content -LiteralPath $entry -Value '# unreviewed replacement'
+                $apply|Should -Throw '*Changed report inputs*'
+            } finally { [IO.File]::WriteAllBytes($entry,$bytes) }
+        }
+    }
     It 'replays the submission lifecycle from pending through recovery, reversal and dispute' {
         # Leave pending and mismatched profiles unpublished.
         Invoke-Submission @('-OutputProfile','Secure') 1|Should -Match 'failed'
@@ -89,6 +125,32 @@ Describe 'Standard review from a real synthetic audit' {
         }
         Invoke-Submission @('-ValidateReviewOnly') 2|Should -Match 'Reconcile'
         Test-Path "$private/disputes"|Should -BeFalse
+        # A failed environment check must precede any durable dispute.
+        $catalog="$tree/data/M365SkuPricing.csv"
+        $original=[IO.File]::ReadAllBytes($catalog)
+        try {
+            Add-Content $catalog 'incompatible'
+            Invoke-Submission @() 1|Should -Match 'failed'
+            Test-Path "$private/disputes"|Should -BeFalse
+        } finally { [IO.File]::WriteAllBytes($catalog,$original) }
+        $entryBytes=[IO.File]::ReadAllBytes($entry)
+        try {
+            $code=[IO.File]::ReadAllText($entry)
+            $changed=$code.Replace('$projection=@{}','throw "Unexpected renderer"; $projection=@{}')
+            $changed|Should -Not -BeExactly $code
+            [IO.File]::WriteAllText($entry,$changed)
+            Invoke-Submission @() 1|Should -Match 'failed'
+            Test-Path "$private/disputes"|Should -BeFalse
+            Test-Path $public|Should -BeFalse
+        } finally { [IO.File]::WriteAllBytes($entry,$entryBytes) }
+        # A dependency restriction on an older workbook must not strand the remaining valid answer.
+        Edit-WitnessBook $path {param($q) $q.Cells[3,5].Value='Yes'}
+        $blocked=Invoke-Submission @() 2
+        $blocked|Should -Match 'Restricted.*Confirmed 0.*Open 2.*Pending'
+        $blocked|Should -Not -Match 'Withdraw'
+        Test-Path "$private/disputes"|Should -BeFalse
+        Test-Path "$private/head.json"|Should -BeFalse
+        Test-Path $public|Should -BeFalse
         Edit-WitnessBook $path {param($q)
             foreach($col in 5,7,9,10,11,12){$q.Cells[3,$col].Value=''}
             $q.Cells[3,6].Value='Pending'
@@ -154,8 +216,16 @@ Describe 'Standard review from a real synthetic audit' {
         @(Get-ChildItem $reports -Force).Count|Should -Be 5
         (Get-Content "$reports/*Heatmap*.html" -Raw)|Should -Match 'no longer needed'
         (Read-LoaReviewDecisions $path $binding 1).Answered|Should -Be 1
-        Invoke-Submission|Should -Match 'Unchanged. Revision 1'
+        $prior=Invoke-Submission
+        $prior|Should -Match 'Unchanged. Revision 1. Confirmed 1. Open ([12])'
+        $priorOpen=[regex]::Match($prior,'Open ([12])').Groups[1].Value
         Copy-Item $path "$TestDrive/current.xlsx"
+        Edit-WitnessBook $path {param($q)
+            Set-WitnessAnswer $q 3 'Yes'
+            $q.Cells[3,7].Value='2026-12-23'
+        }
+        Invoke-Submission @() 2|Should -Match "Restricted.*Revision 1.*Confirmed 1.*Open $priorOpen"
+        Test-Path "$private/disputes"|Should -BeFalse
         Copy-Item "$TestDrive/submission.xlsx" $path -Force
         Invoke-Submission @('-ValidateReviewOnly') 1|Should -Match 'failed'
         Invoke-Submission|Should -Match 'Unchanged. Revision 1'
@@ -218,18 +288,20 @@ Describe 'Standard review from a real synthetic audit' {
             $q.Cells[4,6].Value='Pending'
         }
         Invoke-Submission @() 1|Should -Match 'failed'
-        $raw=[IO.File]::ReadAllText($entry)
-        $word='& "$PSScriptRoot/postprocess/M365-RemediationDoc.ps1"'
-        $raw.Contains($word)|Should -BeTrue
+        # Inject after rendering in the disposable module. A changed entry point
+        # would now fail validation before the rendering phase was exercised.
+        $raw=[IO.File]::ReadAllText($module)
+        $invoke='& $Render $Inputs.Archive $path $ctx *> $null'
+        $raw.Contains($invoke)|Should -BeTrue
         try {
-            [IO.File]::WriteAllText($entry,$raw.Replace($word,'if ($Context.Resolved) {throw "private-canary"}; '+$word))
+            [IO.File]::WriteAllText($module,$raw.Replace($invoke,$invoke+'; if ($kind -eq "candidate") {throw "private-canary"}'))
             Invoke-Submission @('-SupersedeRevision','1','-CorrectionReason','New private evidence') 1|Should -Match 'failed'
             (Get-Content "$private/head.json" -Raw|ConvertFrom-Json).Revision|Should -Be 1
             Test-Path "$private/pending.json"|Should -BeFalse
             @(Get-ChildItem $public -Directory).Count|Should -Be 1
             (Get-FileHash "$old/*").Hash|Should -Be $hashes
             (Get-Content "$private/failure-*.json" -Raw|ConvertFrom-Json).Phase|Should -Contain 'Rendering'
-        } finally { [IO.File]::WriteAllText($entry,$raw) }
+        } finally { [IO.File]::WriteAllText($module,$raw) }
         Invoke-Submission @('-SupersedeRevision','1','-CorrectionReason','New private evidence')|Should -Match 'Published. Revision 2'
         (Get-FileHash "$old/*").Hash|Should -Be $hashes
         $new=(Get-ChildItem $public -Directory|Sort-Object Name)[1].FullName
@@ -263,7 +335,7 @@ Describe 'Standard review from a real synthetic audit' {
             Set-WitnessAnswer $q 3 'No'
             $q.Cells[3,7].Value='2026-12-23'
         }
-        Invoke-Submission @() 2|Should -Match 'Reconcile'
+        Invoke-Submission @() 2|Should -Match 'Reconcile.*Revision 3.*Confirmed 0.*Open 2'
         Edit-WitnessBook $path {param($q)
             foreach($col in 5,7,9,10,11,12){$q.Cells[3,$col].Value=''}
             $q.Cells[3,6].Value='Pending'

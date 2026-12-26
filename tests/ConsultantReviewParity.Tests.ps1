@@ -220,10 +220,21 @@ Describe 'R0 frozen reference and candidate through all five renderers' -Tag Ful
             }
         }
     }
-    It 'selects only independently answerable supporting facts from the real private record' {
+    It 'keeps held findings visible without issuing unanswerable questions and retains legacy links' {
         Import-Module "$PSScriptRoot/../modules/ConsultantReview.psm1" -Force -DisableNameChecking
         $record=Get-Content "$work/enabled/synthetic.json" -Raw | ConvertFrom-Json -AsHashtable
+        $current=Get-LoaReviewQuestions -Run $record
+        $current.Counts.Questions | Should -Be 0
+        $current.Counts.Accounts | Should -Be 0
+        $current.Links.Count | Should -Be 0
+        $current.Counts.Unlinked | Should -Be 5
+        $current.Unsupported.Reason | Should -Contain 'EntitlementUnverified'
+        $current.Unsupported.Reason | Should -Contain 'NumberProtection'
+        $held=@($current.Unsupported|Where-Object Reason -eq ReviewDependency)
+        ($held.Row|Sort-Object) -join ',' | Should -BeExactly '2,5'
+        $record.Remove('QueueVersion')
         $queue=Get-LoaReviewQuestions -Run $record
+        ($held.OccurrenceKey|Sort-Object) | Should -Be ($queue.Links.OccurrenceKey|Sort-Object)
         $queue.Questions.Rule -join ',' | Should -BeExactly 'PremiumAccess,Plan2Need'
         $queue.Questions.Row -join ',' | Should -BeExactly '5,2'
         $queue.Counts.Links | Should -Be 2
