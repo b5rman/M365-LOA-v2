@@ -1,4 +1,4 @@
-function New-WorkbookWitness($Root,[switch]$Names,[string]$Label="Sample",[switch]$NoQuestions,[switch]$Premium,[switch]$Direct,[switch]$MissingActivity) {
+function New-WorkbookWitness($Root,[switch]$Names,[string]$Label="Sample",[switch]$NoQuestions,[switch]$Premium,[switch]$Direct,[switch]$MissingActivity,[switch]$LongDetail) {
     $Root=(New-Item (Join-Path $Root ([guid]::NewGuid().ToString('N'))) -ItemType Directory).FullName
     $run=@{RunKey=[guid]::NewGuid().ToString('N');Schema=1;Stamp='20261220_100000';Profile='Standard'
         Settings=@{Period='D30';AssessmentTextMode='Reviewed'};Accounts=@();Failed=0;SourceGaps=@()}
@@ -63,7 +63,8 @@ function New-WorkbookWitness($Root,[switch]$Names,[string]$Label="Sample",[switc
                 'The activity log records Power BI use in a workspace that currently requires Premium Per User: private-canary. This account has Power BI Pro and no Premium Per User license. Tail private-canary.'
             } elseif ($card.Reason -eq 'PremiumAccess') {
                 'The activity log records a report view whose underlying data model is currently in a Premium Per User workspace: private-canary. This account currently has Power BI Pro.'
-            } else { "Original detail $($card.Position)" }
+            } elseif ($LongDetail) { 'Original detail '+('retained '*4100) }
+            else { "Original detail $($card.Position)" }
             $card.DetailHash=Get-FixtureHash $text
             $text
         }

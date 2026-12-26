@@ -1998,7 +1998,7 @@ if ($reviewRequested) {
         Write-Host "  Private review record: $reviewFolder"
         try {
             if ($env:LOA_RUNTIME_HOST -eq 'MemoryV1') { Import-LoaMemoryModule 'modules/ConsultantReviewWorkbook.psm1' }
-            else { Import-Module "$PSScriptRoot/modules/ConsultantReviewWorkbook.psm1" -Force -ErrorAction Stop }
+            else { Import-Module "$PSScriptRoot/modules/ConsultantReviewWorkbook.psm1" -Force -DisableNameChecking -ErrorAction Stop }
             $binding=@{Folder=$reviewFolder;Archive=$OutputFolder;RunKey=$reviewRun.RunKey}
             if ($OutputProfile -eq 'Secure') { $binding.Archive=Join-Path $reviewFolder 'archive' }
             $issued=Export-LoaReviewWorkbook -Run $binding -Revision 0

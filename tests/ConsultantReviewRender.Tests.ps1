@@ -94,6 +94,10 @@ Describe 'R5 offline rendering from a synthetic projection' {
             foreach ($ws in $pkg.Workbook.Worksheets) {
                 if ($ws.Dimension) {
                     ($ws.Cells[1,1,1,$ws.Dimension.End.Column].Value -join ' ')|Should -Not -Match 'Assessment Details \(part'
+                    foreach ($table in $ws.Tables) {
+                        $columns=$table.TableXml.table.tableColumns
+                        [int]$columns.GetAttribute('count')|Should -Be @($columns.tableColumn).Count
+                    }
                 }
             }
             $sheet=$pkg.Workbook.Worksheets['Full Findings']

@@ -130,6 +130,12 @@ Describe 'Decision authority' {
     It 'retains the <_> Premium qualification' -ForEach 'charged','withheld' {
         $w=New-SafetyWitness $TestDrive -Premium -Fault $_ -Second ''
         $r=Resolve-LoaReviewDecisions $w.Run $w.Batch -Preview
+        $r.Outcome|Should -BeExactly 'Wording only'
+        $expectedCost=if ($_ -eq 'charged') { 102 } else { 0 }
+        $record=Get-Content "$($w.Run.Folder)/manifest.json" -Raw|ConvertFrom-Json
+        $record.Accounts[1].Findings[0].Financial.ComplianceCost|Should -Be $expectedCost
+        $r.LedgerHash|Should -BeExactly $record.Safety.Digest
+        $r.Changes[0].Keys|Should -Not -Contain 'ComplianceCost'
         $r.Changes.Count|Should -Be 1
         $r.Changes[0].Text|Should -BeExactly $matrix.Outcomes.PremiumAccess.Yes
         $r.Changes[0].Qualification|Should -Match 'does not prove licence coverage'

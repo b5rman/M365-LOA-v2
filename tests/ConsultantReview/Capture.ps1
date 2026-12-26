@@ -144,7 +144,10 @@ try {
     }
     $liveFolder="$Tree/live"
     $options=@{}
-    $privatePath=Join-Path ([IO.Path]::GetTempPath()) ('review-'+[guid]::NewGuid().ToString('N'))
+    # The Secure caller inspects the run after this child exits. Keep it
+    # under the caller's disposable workspace so TestDrive owns its lifetime.
+    $privateBase=if ($Selector -eq 'Standard') { [IO.Path]::GetTempPath() } else { Split-Path $Tree -Parent }
+    $privatePath=Join-Path $privateBase ('review-'+[guid]::NewGuid().ToString('N'))
     if ($OptIn) { $options.ConsultantReviewRoot=$privatePath }
     # Faults act on a single disposable product copy. Exercise the normal
     # completion/cleanup path even when a review record must be withheld.

@@ -5,6 +5,15 @@ BeforeAll {
     . "$PSScriptRoot/ConsultantReview/WorkbookFixture.ps1"
 }
 Describe 'Private review workbook' {
+    It 'keeps oversized evidence in the archive and references it from a readable preview' {
+        $run=New-WorkbookWitness $TestDrive -LongDetail
+        $file=Export-LoaReviewWorkbook -Run $run -Revision 0
+        $book=Open-ExcelPackage $file
+        try {
+            $book.Workbook.Worksheets['Wording preview'].Cells['C3'].Text|Should -Match 'private CSV record 2, detail 1'
+        } finally { $book.Dispose() }
+        (Read-LoaReviewDecisions $file $run 0).Decisions.Count|Should -Be 2
+    }
     It 'round trips keyed rows after full sorting, filtering and reopening' {
         $run=New-WorkbookWitness $TestDrive
         $file=Export-LoaReviewWorkbook -Run $run -Revision 0

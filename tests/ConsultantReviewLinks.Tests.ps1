@@ -73,7 +73,7 @@ BeforeAll {
         Add-LoaReviewOccurrence $capture $row $cards $trace Reviewed $seat $tenant.AvailableData -SharePointLoaded ($Mode -ne 'FailedLoad')
         $account=$capture.Index[$seat.UPN].Record
         $account.Row=$run.Accounts.Count+1
-        $account.RowHash='F'*64
+        $account.RowHash=[string]::new([char]'F',64)
         $run.Accounts+=@($account)
         $account
     }

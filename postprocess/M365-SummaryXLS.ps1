@@ -627,7 +627,10 @@ function Set-LoaCustomerView {
             $cell.Style.Font.UnderLine=$true
         }
     }
-    foreach ($column in ($continuations|Sort-Object -Descending)) { $Sheet.DeleteColumn($column) }
+    if ($continuations.Count) {
+        $names=@(foreach ($column in $continuations) { $Sheet.Cells[1,$column].Text })
+        $null=Remove-LoaHiddenColumn -Worksheet $Sheet -Name $names
+    }
 }
 
 function Add-LoaFullFindings {

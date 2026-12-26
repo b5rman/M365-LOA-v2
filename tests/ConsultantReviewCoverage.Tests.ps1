@@ -11,7 +11,7 @@ Describe 'R2 source inventory boundary' {
         $actual=Get-ReviewSourceInventory $root
         @(Compare-ReviewSourceInventory $expected $actual)|Should -BeNullOrEmpty
     }
-    It 'identifies an unclassified <_> without accepting a change in source order' -ForEach @('producer','secondary','late hold','repeated tag','conditional tag','unchanged tag','display gate') {
+    It 'identifies an unclassified <_> without accepting a change in source order' -ForEach @('producer','secondary','late hold','repeated tag','conditional tag','unchanged tag','display gate','changed cost') {
         $case=$_
         $expected=Get-Content $inventoryFile -Raw|ConvertFrom-Json -AsHashtable
         $copy=Join-Path $TestDrive ($case.Replace(' ','-'))
@@ -45,6 +45,11 @@ Describe 'R2 source inventory boundary' {
                 $path="$copy/scenarios/$key"
                 (Get-Content $path -Raw).Replace('$ctx.SPTotal -gt 0','$ctx.SPTotal -gt 1')|Set-Content $path
             }
+            'changed cost' {
+                $before=Get-Content $path -Raw
+                $before.Contains('$rec.ComplianceCost = $p2Annual;')|Should -BeTrue
+                $before.Replace('$rec.ComplianceCost = $p2Annual;', '$rec.ComplianceCost = 0;')|Set-Content $path
+            }
             'display gate' {
                 $key='AssessmentText'
                 $path="$copy/modules/AssessmentText.psm1"
@@ -57,6 +62,10 @@ Describe 'R2 source inventory boundary' {
             }
         }
         $actual=Get-ReviewSourceInventory $copy
+        if ($case -in 'secondary','repeated tag','conditional tag','unchanged tag') {
+            # Exercise the structural checks independently of the source hash.
+            $actual.Producers[$key].Body=$expected.Producers[$key].Body
+        }
         @(Compare-ReviewSourceInventory $expected $actual) -join ','|Should -BeExactly $key
     }
     It 'includes both conditional Cloud PC outcomes, repeated cost tags and helper retags' {
@@ -77,12 +86,14 @@ Describe 'Explicit pilot boundaries and exclusions' {
     It 'covers every default, alternate and repeated output through a reason or an explicit family exclusion' {
         $pin=Get-Content $inventoryFile -Raw|ConvertFrom-Json -AsHashtable
         $total=0
+        $matched=[Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
         foreach ($name in $pin.Producers.Keys) {
             $p=$pin.Producers[$name]
             $p.Guards|Should -Match '^\d+:[A-F0-9]{64}$'
             $pin.Exclusions[$p.Family]|Should -Not -BeNullOrEmpty
             foreach ($tag in @($p.Default)+$p.Assignments) {
                 if ($pin.Answers.Contains("$name/$tag")) {
+                    [void]$matched.Add("$name/$tag")
                     $rule=$pin.Answers["$name/$tag"]
                     foreach ($field in 'Evidence','Resolution','Slots','Dependencies','Yes','No','Witness','Retain') {
                         $rule[$field]|Should -Not -BeNullOrEmpty
@@ -91,6 +102,7 @@ Describe 'Explicit pilot boundaries and exclusions' {
                 $total++
             }
         }
+        foreach ($answer in $pin.Answers.Keys) { $matched.Contains($answer)|Should -BeTrue -Because "$answer must be produced" }
         $total|Should -Be 252
         $pin.Answers.Keys -join ',' |Should -BeExactly '105-TeamsPhone.ps1/TEAMS_PHONE,174-PowerBiPpuAccessReview.ps1/PBI_PPU_ACCESS_REVIEW,245-SharePointMismatch.ps1/SPO_PLAN_MISMATCH'
         foreach ($gate in 'ScenarioEngine','Helpers','SummaryEngine','AssessmentText') {

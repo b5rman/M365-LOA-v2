@@ -73,15 +73,16 @@ Describe 'Standard review from a real synthetic audit' {
             }
         }
     }
-    It 'leaves a pending queue and mismatched profiles unpublished' {
+    It 'replays the submission lifecycle from pending through recovery, reversal and dispute' {
+        # Leave pending and mismatched profiles unpublished.
         Invoke-Submission @('-OutputProfile','Secure') 1|Should -Match 'failed'
         Invoke-Submission @('-Mode','Reassess') 1|Should -Match 'failed'
         Invoke-Submission @('-WordStyle','Current') 1|Should -Match 'failed'
         Invoke-Submission|Should -Match 'Unchanged. Revision 0'
         Test-Path $public|Should -BeFalse
         Test-Path "$private/head.json"|Should -BeFalse
-    }
-    It 'validates without writes and preserves a real conflict as a private hold' {
+
+        # Verify the workflow validates without writes and preserves a real conflict as a private hold.
         Edit-WitnessBook $path {param($q)
             Set-WitnessAnswer $q 3 'No'
             $q.Cells[3,7].Value='2026-12-23'
@@ -98,8 +99,8 @@ Describe 'Standard review from a real synthetic audit' {
         Invoke-Submission @('-ValidateReviewOnly')|Should -Match 'Validated'
         (Get-FileHash $path).Hash|Should -BeExactly $before
         Test-Path $public|Should -BeFalse
-    }
-    It 'rejects a missing renderer or changed catalog but accepts an unrelated source change' {
+
+        # Verify the workflow rejects a missing renderer or changed catalog but accepts an unrelated source change.
         $catalog="$tree/data/M365SkuPricing.csv"
         $saved=[IO.File]::ReadAllBytes($catalog)
         try {
@@ -118,8 +119,8 @@ Describe 'Standard review from a real synthetic audit' {
         finally { [IO.File]::Move("$file.missing",$file) }
         Add-Content "$tree/Invoke-M365LOA.ps1" '# unrelated audit change'
         Invoke-Submission @('-ValidateReviewOnly')|Should -Match 'Validated'
-    }
-    It 'recovers an interrupted directory move once and rejects a divergent correction' {
+
+        # Verify the workflow recovers an interrupted directory move once and rejects a divergent correction.
         $module="$tree/modules/ConsultantReview.psm1"
         $src=[IO.File]::ReadAllText($module)
         $move='[IO.Directory]::Move($ready,$target)'
@@ -163,8 +164,8 @@ Describe 'Standard review from a real synthetic audit' {
         Edit-WitnessBook $path {param($q) $q.Cells[4,5].Value='Yes'}
         Invoke-Submission @() 1|Should -Match 'failed'
         Copy-Item "$TestDrive/current.xlsx" $path -Force
-    }
-    It 'rejects extra text and altered comments in the customer workbook' {
+
+        # Verify the workflow rejects extra text and altered comments in the customer workbook.
         Import-Module "$tree/modules/TagDisplay.psm1" -DisableNameChecking
         Import-Module "$tree/modules/ReportSnapshot.psm1" -DisableNameChecking
         $job=Get-ChildItem "$private/work-*" -Directory|Where-Object {Test-Path "$($_.FullName)/control/Reproduced"}|Select-Object -First 1
@@ -208,8 +209,8 @@ Describe 'Standard review from a real synthetic audit' {
             } finally { $pkg.Dispose() }
             { Test-Readback $copy }|Should -Throw '*mismatch*'
         }
-    }
-    It 'restores the original caveat after explicit reopening without changing the prior files' {
+
+        # Verify the workflow restores the original caveat after explicit reopening without changing the prior files.
         $old=(Get-ChildItem $public -Directory)[0].FullName
         $hashes=(Get-FileHash "$old/*").Hash
         Edit-WitnessBook $path {param($q)
@@ -239,8 +240,8 @@ Describe 'Standard review from a real synthetic audit' {
         $receipt="$private/accepted-00000001.json"
         [IO.File]::Move($receipt,"$receipt.missing")
         try {Invoke-Submission @() 1|Should -Match 'failed'} finally {[IO.File]::Move("$receipt.missing",$receipt)}
-    }
-    It 'records an administrative revision privately and retains material disputes' {
+
+        # Verify the workflow records an administrative revision privately and retains material disputes.
         Edit-WitnessBook $path {param($q)
             $q.Cells[4,6].Value='Needs more evidence'
             $q.Cells[4,11].Value='private-canary'

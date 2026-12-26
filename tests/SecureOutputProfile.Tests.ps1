@@ -188,10 +188,21 @@ Describe 'Secure review replay after the working files have gone' -Tag SecureRep
         . "$PSScriptRoot/ConsultantReview/WorkbookFixture.ps1"
         Import-Module ImportExcel -RequiredVersion 7.8.10
     }
+    AfterEach {
+        # File-mode replay loads global renderer dependencies from the disposable
+        # product. Unload only these instances, including nested TargetLicense.
+        $prefix=[IO.Path]::GetFullPath($TestDrive).TrimEnd('\','/')+[IO.Path]::DirectorySeparatorChar
+        $localModules={ Get-Module -All | Where-Object { $_.Path -and $_.Path.StartsWith($prefix,[StringComparison]::OrdinalIgnoreCase) } }
+        foreach ($module in @(& $localModules)) {
+            Remove-Module -ModuleInfo $module -Force -ErrorAction SilentlyContinue
+        }
+        @(& $localModules).Count | Should -Be 0
+    }
     It 'captures and applies the synthetic three-report set from <_> selection' -ForEach 'Secure','Environment','Both' {
         $tree=Join-Path $TestDrive $_
         $x=Invoke-ReviewCapture $tree -Selector $_ -OptIn -Eligible
         $folder=$x.Private
+        Split-Path (Split-Path $folder -Parent) -Parent | Should -Be $tree
         $dest=Join-Path $TestDrive ("Reviewed "+$_)
         $book=Join-Path $folder 'ConsultantReview.xlsx'
         $m=Get-Content "$folder/manifest.json" -Raw|ConvertFrom-Json -AsHashtable

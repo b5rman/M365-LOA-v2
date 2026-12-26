@@ -59,6 +59,9 @@ function Get-ReviewSourceInventory($Root) {
         $entry=@($tables[0].KeyValuePairs|Where-Object {$_.Item1.Value -eq 'Tag'})
         if ($entry.Count -ne 1) { throw "No default tag for $($file.Name)" }
         $producers[$file.Name]=[ordered]@{
+            # Pin the complete source, including financial mutations outside branch guards.
+            Body=[Convert]::ToHexString([Security.Cryptography.SHA256]::HashData(
+                [Text.Encoding]::UTF8.GetBytes($ast.Extent.Text.Replace([string][char]13,''))))
             Guards=Get-ReviewGuards $ast
             Default=Get-ReviewLiteralTag $entry[0].Item2
             Assignments=@(foreach($write in Get-ReviewTagWrite $ast){Get-ReviewLiteralTag $write.Right})
@@ -110,7 +113,7 @@ function Compare-ReviewSourceInventory($Expected,$Actual) {
     foreach ($key in @($Expected.Producers.Keys)+@($Actual.Producers.Keys) | Sort-Object -Unique -CaseSensitive) {
         $before=$Expected.Producers[$key]
         $after=$Actual.Producers[$key]
-        if (!$before -or !$after -or $before.Default -cne $after.Default -or $before.Guards -cne $after.Guards -or
+        if (!$before -or !$after -or $before.Body -cne $after.Body -or $before.Default -cne $after.Default -or $before.Guards -cne $after.Guards -or
             ($before.Assignments -join ',') -cne ($after.Assignments -join ',')) { $key }
     }
     foreach ($name in $Actual.Pipelines.Keys) {

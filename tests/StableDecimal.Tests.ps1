@@ -236,6 +236,7 @@ Describe 'Source guards: patterns that make a money figure depend on the runtime
         # These literals only ever meet doubles or ints (connected hours, effort minutes, a stopwatch, an [int] quota), so
         # .NET 11 does not move them. Anything that meets a decimal must be written as a decimal literal (0.01d).
         $allowed = @{
+            'modules/ConsultantReviewWorkbook.psm1' = @('0.79') # Excel wrap width only, never used for amounts
             'modules/Helpers.psm1'           = @('0.1')    # connected Cloud PC hours, a [double]
             'modules/RemediationEngine.psm1' = @('0.5')    # effort hours from [double] minutes
             'modules/SkuInventory.psm1'      = @('0.001')  # stopwatch seconds

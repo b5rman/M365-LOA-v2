@@ -71,6 +71,9 @@ function Get-ReviewSheetModel($Run,[int]$Revision) {
             if ($original -match '(?i)@|[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}|https?://|^\s*[=+\-@]|\b(token|password|secret|exception)\b') {
                 $original="See private CSV record $($q.Row), detail $slot. Sensitive text omitted."
             }
+            if ($original.Length -gt 32767) {
+                $original="See private CSV record $($q.Row), detail $slot. Full text exceeds the Excel cell limit."
+            }
             $yes=switch($q.Rule){
                 Plan2Need {'Plan 2 features are required.'}
                 PremiumAccess {'Continued access is required. Coverage remains open.'}
