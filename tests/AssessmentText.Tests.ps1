@@ -233,6 +233,15 @@ Describe 'Assessment text contract' {
         $layout.Parts -join ' '|Should -BeExactly $row.'Assessment Summary'
         $layout.Parts[0]|Should -BeExactly 'Consider whether upcoming work requires Teams.'
         $layout.Parts[1]|Should -BeExactly 'Administrator access and any mailbox used for alerts may still be needed.'
+        $review=Import-Module "$PSScriptRoot/../modules/ConsultantReview.psm1" -Scope Local -DisableNameChecking -PassThru
+        $account=@{AccountKey='test';Findings=@(
+            @{DisplayOrdinal=2;OccurrenceKey='admin'}
+            @{DisplayOrdinal=1;OccurrenceKey='teams'}
+        )}
+        $slots=& $review {param($a,$r,$l) New-ReviewSlots $a $r $l} $account $row $layout
+        $slots.Clauses.Count|Should -Be 2
+        $slots.Clauses[0].Dependencies|Should -BeExactly @('teams')
+        $slots.Clauses[1].Dependencies|Should -BeExactly @('admin')
     }
     It 'keeps deferrals, coverage conditions and report gaps beside the estimate even in a long summary' {
         $summary=('Several independent findings apply to this account. ' * 10) +

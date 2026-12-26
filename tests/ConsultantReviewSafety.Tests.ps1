@@ -127,14 +127,19 @@ Describe 'Decision authority' {
         $result.Changes[2].OccurrenceKey|Should -Not -Be $result.Changes[1].OccurrenceKey
         $result.Changes|ConvertTo-Json|Should -Not -Match 'Record 101|Verified service'
     }
-    It 'retains the <_> Premium qualification' -ForEach 'charged','withheld' {
-        $w=New-SafetyWitness $TestDrive -Premium -Fault $_ -Second ''
+    It 'retains the <charge> Premium qualification with <expectedCost> compliance and zero savings' -ForEach @(
+        @{charge='charged';expectedCost=102}
+        @{charge='withheld';expectedCost=0}
+    ) {
+        # Confirming continued need cannot change an existing matching charge.
+        # A conflicting lane or a negative answer is tested separately below.
+        $w=New-SafetyWitness $TestDrive -Premium -Fault $charge -Second ''
         $r=Resolve-LoaReviewDecisions $w.Run $w.Batch -Preview
         $r.Outcome|Should -BeExactly 'Wording only'
-        $expectedCost=if ($_ -eq 'charged') { 102 } else { 0 }
         $record=Get-Content "$($w.Run.Folder)/manifest.json" -Raw|ConvertFrom-Json
         $record.Accounts[1].Findings[0].Financial.ComplianceCost|Should -Be $expectedCost
         $r.LedgerHash|Should -BeExactly $record.Safety.Digest
+        $r.Changes[0].AccountKey|Should -BeExactly $record.Accounts[1].AccountKey
         $r.Changes[0].Keys|Should -Not -Contain 'ComplianceCost'
         $r.Changes.Count|Should -Be 1
         $r.Changes[0].Text|Should -BeExactly $matrix.Outcomes.PremiumAccess.Yes
