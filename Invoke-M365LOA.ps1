@@ -1994,6 +1994,7 @@ if ($reviewRequested) {
         }
         $reviewFolder=Complete-LoaReviewRun @captureArgs -Run $reviewRun -TenantContext $TenantContext -Root $ConsultantReviewRoot -Archive $OutputFolder `
             -Rows $userRows -Scenarios $LoadedScenarios -Attempted $userCount -Skipped $userSkipCount `
+            -Inventory $SkuInventoryData -UsageReports $Reports `
             -Failed $userFailCount -ScenarioErrors $scenarioErrorTotal -DisplayMode $AssessmentTextMode -Snapshot $_reportView
         Write-Host "  Private review record: $reviewFolder"
         try {

@@ -1,6 +1,6 @@
 # Child process only. The caller stages a disposable product copy without any connection settings.
 #Requires -Version 7.7
-param([string]$Tree,[string]$Result,[string]$Excel,[string]$NodePath,[ValidateSet('Standard','Secure','Environment','Both')][string]$Selector='Standard',[switch]$OptIn,[switch]$Projection,[switch]$Eligible,[ValidateSet('Account','Scenario','Capture','Fallback')][string]$Fault)
+param([string]$Tree,[string]$Result,[string]$Excel,[string]$NodePath,[ValidateSet('Standard','Secure','Environment','Both')][string]$Selector='Standard',[switch]$OptIn,[switch]$Projection,[switch]$Eligible,[switch]$Exclusions,[ValidateSet('Account','Scenario','Capture','Fallback')][string]$Fault)
 $ErrorActionPreference='Stop'
 $env:LOA_RUNTIME_HOST=''
 $env:LOA_OUTPUT_PROFILE='Standard'
@@ -28,6 +28,21 @@ if ($Eligible) {
     $global:CaTest.Inventory.SubscribedSkus[1].ConsumedUnits=2
     $global:CaTest.Inventory.SubscribedSkus[1].PrepaidUnits.Enabled=2
     $global:CaTest.Inventory.SubscribedSkus+=@([pscustomobject]@{SkuPartNumber='STANDARDPACK';ConsumedUnits=1;AppliesTo='User';CapabilityStatus='Enabled';PrepaidUnits=@{Enabled=1;Warning=0;Suspended=0}})
+}
+if ($Exclusions) {
+    $global:CaTest.Inventory.TotalUserCount=$global:CaTest.Users.Count
+    $deleted=$global:CaTest.Users[0].Replace('position1','deleted')
+    $extra=$global:CaTest.Users[0].Replace('position1','extra')
+    $global:CaTest.Lookups.ActiveUser[$deleted]=[pscustomobject]@{'Is Deleted'='True'}
+    $global:CaTest.Lookups.M365App[$deleted.ToUpperInvariant()]=[pscustomobject]@{}
+    $global:CaTest.Lookups.M365App[$extra]=[pscustomobject]@{}
+    function global:Get-TestUsageReports {
+        @{activeUserDetail=@($global:CaTest.Lookups.ActiveUser.Keys | ForEach-Object { [pscustomobject]@{'User Principal Name'=$_} })
+          m365AppDetail=@($global:CaTest.Lookups.M365App.Keys | ForEach-Object { [pscustomobject]@{'User Principal Name'=$_} })
+          ReportLoadStatus=@{activeUserDetail=$true;m365AppDetail=$true;sharePointActivity=$true
+            emailActivity=$true;teamsActivity=$true;oneDriveActivity=$true};copilotTrend=@()}
+    }
+    Set-Alias Get-GraphReports Get-TestUsageReports -Scope Global
 }
 $global:refreshCount=0
 
@@ -196,8 +211,9 @@ try {
     if ($Selector -ne 'Standard') {
         if ($global:CaTest.Denied.Count -or $global:CaTest.Trace.Count -ne 20 -or $global:refreshCount -or
             $deliverableErrors.Count -or @(Get-ChildItem $deliverablesFolder -Force).Count -ne 3) { throw 'Unexpected Secure audit' }
-        if ($OptIn -and (!$reviewFolder -or !(Test-Path "$reviewFolder/ConsultantReview.xlsx"))) {
-            throw "Secure review unavailable $reviewFailure"
+        if ($OptIn -and (!$reviewFolder -or !(Test-Path "$reviewFolder/manifest.json") -or
+            (Test-Path "$reviewFolder/ConsultantReview.xlsx") -ne $Eligible.IsPresent)) {
+            throw "Unexpected Secure review queue $reviewFailure"
         }
         if (!$OptIn -and (Test-Path $privatePath)) {throw 'Opt-out wrote private files'}
         @{Private=$reviewFolder;Reports=$deliverablesFolder;Working=$secureOutput.OutputFolder;Stamp=$ts} |
@@ -223,10 +239,14 @@ try {
         if (!$reviewFolder -or !(Test-Path -LiteralPath "$reviewFolder/manifest.json")) { throw 'Capture absent' }
         Assert-LoaReviewArchive $reviewFolder $liveFolder ([IO.Path]::GetFileName($reviewFolder))
         $workbook=Join-Path $reviewFolder 'ConsultantReview.xlsx'
-        if (!(Test-Path -LiteralPath $workbook)) { throw 'Private workbook missing.' }
-        $binding=@{Folder=$reviewFolder;Archive=$liveFolder;RunKey=[IO.Path]::GetFileName($reviewFolder)}
-        $draft=Read-LoaReviewDecisions -Workbook $workbook -Manifest $binding -Revision 0
-        if ($draft.Decisions.Count -ne 2 -or $draft.Answered -or $draft.Reconcile) { throw 'Unexpected initial review.' }
+        if ($Eligible) {
+            $binding=@{Folder=$reviewFolder;Archive=$liveFolder;RunKey=[IO.Path]::GetFileName($reviewFolder)}
+            $draft=Read-LoaReviewDecisions -Workbook $workbook -Manifest $binding -Revision 0
+            if ($draft.Decisions.Count -ne 1 -or $draft.Answered -or $draft.Reconcile -or
+                $draft.Decisions[0].Question -notmatch 'SharePoint Plan 2') { throw 'Unexpected initial review.' }
+        } elseif ((Test-Path -LiteralPath $workbook) -or ($streams -join ' ') -notmatch 'No individual questions') {
+            throw 'Expected diagnostic coverage without a private workbook.'
+        }
         # Copy only the anonymous synthetic receipt to the evidence area.
         Copy-Item -LiteralPath "$reviewFolder/manifest.json" -Destination (Join-Path (Split-Path $Tree) 'synthetic.json')
     } elseif (Test-Path -LiteralPath $privatePath) { throw 'Opt-out wrote private files' }
@@ -246,6 +266,9 @@ try {
     if ($Projection) {
         if (!$OptIn -or !$reviewFolder) { throw 'Synthetic projection requires private capture.' }
         $global:renderRun=Get-Content "$reviewFolder/manifest.json" -Raw | ConvertFrom-Json -AsHashtable -DateKind String -Depth 40
+        # Reproduce the original renderer-only witness using the unversioned question set.
+        # This synthetic projection is never passed to Apply.
+        $global:renderRun.Remove('QueueVersion')
         . "$PSScriptRoot/DisplayFixture.ps1"
         $x=@{Run=$global:renderRun;Questions=(Get-LoaReviewQuestions $global:renderRun).Questions}
         $global:renderResult=New-DisplayResolution $x @{Plan2Need='No'}

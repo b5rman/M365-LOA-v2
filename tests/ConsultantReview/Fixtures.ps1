@@ -63,7 +63,7 @@ function New-ReviewFixture {
     $d
 }
 
-function Invoke-ReviewCapture([string]$Workspace,[switch]$Frozen,[string]$Selector='Standard',[switch]$OptIn,[switch]$Projection,[switch]$Eligible,[string]$Fault) {
+function Invoke-ReviewCapture([string]$Workspace,[switch]$Frozen,[string]$Selector='Standard',[switch]$OptIn,[switch]$Projection,[switch]$Eligible,[switch]$Exclusions,[string]$Fault) {
     $tree=Join-Path $Workspace 'product'
     Initialize-ReviewTree $tree -Frozen:$Frozen
     $result=Join-Path $Workspace 'evidence.json'
@@ -74,6 +74,7 @@ function Invoke-ReviewCapture([string]$Workspace,[switch]$Frozen,[string]$Select
     $options=@('-Selector',$Selector)
     if ($OptIn) { $options+='-OptIn' }
     if ($Eligible) { $options+='-Eligible' }
+    if ($Exclusions) { $options+='-Exclusions' }
     if ($Projection) { $options+='-Projection' }
     if ($Fault) { $options+=@('-Fault',$Fault) }
     $trace=& "$PSHOME/pwsh.exe" -NoProfile -NonInteractive -File "$PSScriptRoot/Capture.ps1" -Tree $tree -Result $result -Excel $excel -NodePath $node @options 2>&1

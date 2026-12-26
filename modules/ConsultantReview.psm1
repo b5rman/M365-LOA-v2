@@ -353,15 +353,80 @@ function Assert-ReviewPermission([IO.DirectoryInfo]$Directory) {
     }
 }
 
+# Reconcile the same three sources as the audit's UPN union. Never write the keys.
+# A deleted flag can be stale. Even one missing directory account holds the run.
+function Get-ReviewExclusionCount($Inventory,$Lookups,$UsageReports,$Index,$Skipped) {
+    $LoadStatus=$UsageReports.ReportLoadStatus
+    $directory=$Inventory.LkpUserObj
+    if ($directory -isnot [Collections.IDictionary] -or !$Index.Count -or
+        $Inventory.TotalUserCount -isnot [int] -or $Inventory.TotalUserCount -ne $Index.Count -or
+        $directory.Count -ne $Index.Count -or $Inventory.AllUPNs.Count -ne $Index.Count -or
+        $LoadStatus.activeUserDetail -isnot [bool] -or !$LoadStatus.activeUserDetail -or
+        $LoadStatus.m365AppDetail -isnot [bool] -or !$LoadStatus.m365AppDetail) { return }
+    $assessed=[Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    foreach ($key in $Inventory.AllUPNs) {
+        if (!$key -or !$assessed.Add($key) -or !$directory.Contains($key) -or !$Index.Contains($key)) { return }
+    }
+    $outside=[Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    $deleted=0
+    foreach ($source in 'ActiveUser','M365App') {
+        $feed=$Lookups[$source]
+        if ($feed -isnot [Collections.IDictionary]) { return }
+        # A download can succeed while the identity column is missing. Require
+        # the raw rows to reconcile with the lookup, including valid empty feeds.
+        $raw=$UsageReports[$source+'Detail']
+        if ($null -eq $raw) { return }
+        $seen=[Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+        foreach ($row in $raw) {
+            $name=([string]$row.'User Principal Name').Trim().ToLower()
+            if (!$name -or !$feed.Contains($name)) { return }
+            [void]$seen.Add($name)
+        }
+        if ($seen.Count -ne $feed.Count) { return }
+        $matched=$false
+        foreach ($entry in $feed.GetEnumerator()) {
+            $key=$entry.Key
+            if ($null -eq $entry.Value) { return }
+            if ($assessed.Contains($key)) { $matched=$true; continue }
+            # Do not accept concealed identifiers or a padded duplicate of an assessed key.
+            if ($key -notmatch '^[^@\s]+@[^@\s]+$') { return }
+            if ($outside.Add($key) -and $source -eq 'ActiveUser' -and
+                $entry.Value.'Is Deleted' -in 'True','Yes') { $deleted++ }
+        }
+        if ($feed.Count -and !$matched) { return }
+    }
+    if ($outside.Count -eq $Skipped) {
+        [ordered]@{Directory=$assessed.Count;Deleted=$deleted;ReportOnly=($Skipped-$deleted)}
+    }
+}
+
+# Receipts predating the breakdown cannot establish why a row was skipped.
+function Test-ReviewPopulation($Manifest) {
+    if ($Manifest.PopulationComplete -isnot [bool] -or !$Manifest.PopulationComplete -or $Manifest.Failed) { return $false }
+    if (!$Manifest.Contains('Exclusions')) {
+        return ($Manifest.Skipped -is [int] -or $Manifest.Skipped -is [long]) -and $Manifest.Skipped -eq 0 -and
+            ($Manifest.Failed -is [int] -or $Manifest.Failed -is [long]) -and
+            ($Manifest.Attempted -is [int] -or $Manifest.Attempted -is [long]) -and $Manifest.Attempted -eq $Manifest.Accounts.Count
+    }
+    $proof=$Manifest.Exclusions
+    if ($Manifest.QueueVersion -ne 2 -or $proof -isnot [Collections.IDictionary]) { return $false }
+    foreach ($n in $Manifest.Attempted,$Manifest.Failed,$Manifest.Skipped,$proof.Directory,$proof.Deleted,$proof.ReportOnly) {
+        if (($n -isnot [int] -and $n -isnot [long]) -or $n -lt 0 -or $n -gt [int]::MaxValue) { return $false }
+    }
+    return $Manifest.Skipped -gt 0 -and $proof.Directory -eq $Manifest.Accounts.Count -and
+        $Manifest.Skipped -eq ($proof.Deleted+$proof.ReportOnly) -and
+        $Manifest.Attempted -eq ($proof.Directory+$Manifest.Skipped)
+}
+
 function Complete-LoaReviewRun {
     <# .SYNOPSIS
     Bind the validated outputs and publish a new private record once.
     #>
     param($Run,[string]$Root,[string]$Archive,[string]$Deliverables,$Rows,$Scenarios,[int]$Attempted,
-        [int]$Skipped,[int]$Failed,[int]$ScenarioErrors,[string]$DisplayMode,[hashtable]$TenantContext,$Snapshot)
+        [int]$Skipped,[int]$Failed,[int]$ScenarioErrors,[string]$DisplayMode,[hashtable]$TenantContext,$Snapshot,$Inventory,$UsageReports)
     $ErrorActionPreference='Stop'
     if ($Run.Invalid -or !$Rows.Count -or $Rows.Count -ne $Run.Index.Count -or $ScenarioErrors -or
-        $Attempted -ne ($Rows.Count+$Failed+$Skipped) -or $DisplayMode -ne 'Reviewed' -or
+        $Failed -lt 0 -or $Skipped -lt 0 -or $Attempted -ne ($Rows.Count+$Failed+$Skipped) -or $DisplayMode -ne 'Reviewed' -or
         $Run.RunKey -cnotmatch '^[a-f0-9]{32}$' -or $Run.Profile -cnotin 'Standard','Secure' -or
         !$Scenarios.Count -or (Compare-Object $Run.Producers @($Scenarios._SourceFile) -CaseSensitive)) {
         throw 'Review capture incomplete.'
@@ -388,11 +453,15 @@ function Complete-LoaReviewRun {
         if (!$engines[$field]) { throw 'Missing review engine provenance.' }
     }
     $record=[ordered]@{
-        Schema=$Run.Schema; RunKey=$Run.RunKey; Stamp=$Run.Stamp; Profile=$Run.Profile
+        Schema=$Run.Schema; QueueVersion=2; RunKey=$Run.RunKey; Stamp=$Run.Stamp; Profile=$Run.Profile
         Settings=$Run.Settings; Engine=$Run.Engine; Engines=$engines; Code=$Run.Code; Templates=$Run.Templates
         Attempted=$Attempted; Skipped=$Skipped; Failed=$Failed; PopulationComplete=($Failed -eq 0)
         SourceGaps=@(Get-ReviewSourceGap -Tenant $TenantContext -Settings $Run.Settings)
         Files=$files; Accounts=$accounts
+    }
+    if ($Skipped -and !$Failed) {
+        $proof=Get-ReviewExclusionCount $Inventory $TenantContext.Lookups $UsageReports $Run.Index $Skipped
+        if ($proof) { $record.Exclusions=$proof } else { $record.PopulationComplete=$false }
     }
     if ($Snapshot) {
         $reportRoot=if ($secure) {$Deliverables} else {$Archive}
@@ -602,6 +671,14 @@ function Get-LoaReviewQuestions {
         (($Run.Profile -eq 'Secure' -or $Run.Settings.OutputProfile) -and $Run.Profile -cne $Run.Settings.OutputProfile) -or
         $Run.RunKey -cnotmatch '^[a-f0-9]{32}$' -or $Run.Stamp -cnotmatch '^[0-9]{8}_[0-9]{6}$' -or
         !$Run.Contains('Accounts') -or !$Run.Contains('SourceGaps')) { throw 'Invalid review binding.' }
+    # Unversioned receipts must reproduce the exact questions originally issued.
+    $screen=$Run.Contains('QueueVersion')
+    if ($screen -and (($Run.QueueVersion -isnot [int] -and $Run.QueueVersion -isnot [long]) -or
+        $Run.QueueVersion -ne 2 -or $Run.Safety.Version -ne 1 -or
+        $Run.Safety.Proof.Count -ne $Run.Accounts.Count -or
+        $Run.Safety.ProofHash -cne (Get-ReviewProofHash $Run.Safety))) {
+        throw 'Invalid review queue or safety evidence.'
+    }
     $ids=[Collections.Generic.HashSet[string]]::new()
     $rows=[Collections.Generic.HashSet[long]]::new()
     $gaps=[Collections.Generic.SortedSet[string]]::new([StringComparer]::Ordinal)
@@ -609,9 +686,11 @@ function Get-LoaReviewQuestions {
     $unlinked=[Collections.Generic.List[object]]::new()
     $excluded=[Collections.Generic.List[object]]::new()
     $questions=[Collections.Generic.List[object]]::new()
+    # Row numbers may repeat when several distinct questions on one account are held.
+    $heldRows=[Collections.Generic.List[int]]::new()
     $considered=0
     $linkedAccounts=0
-    if ($Run.Failed -gt 0) { $null=$gaps.Add('AccountAnalysis') }
+    if ($Run.Failed -gt 0 -or ($screen -and !(Test-ReviewPopulation $Run))) { $null=$gaps.Add('AccountAnalysis') }
     foreach ($source in $Run.SourceGaps) {
         if ($source -cnotin $script:reportTokens) { throw 'Invalid review binding for source.' }
         # Missing dependency gates can silence the pilot producers entirely. Other
@@ -650,7 +729,7 @@ function Get-LoaReviewQuestions {
             if (!$groups.ContainsKey($f.Reason)) { $groups[$f.Reason]=[Collections.Generic.List[object]]::new() }
             $groups[$f.Reason].Add(@{Rule=$rule;Entry=$entry;Finding=$f})
         }
-        $hasLink=$false
+        $candidates=[Collections.Generic.List[object]]::new()
         foreach ($name in $groups.Keys) {
             $members=$groups[$name]
             $head=$members[0]
@@ -668,21 +747,43 @@ function Get-LoaReviewQuestions {
                 foreach ($m in $members) { $unsupported.Add($m.Entry+@{Reason='ConflictingEvidence'}) }
                 continue
             }
-            $hasLink=$true
             $key=Get-ReviewDigest "1/$($Run.RunKey)/$($a.AccountKey)/$name/$($first.OccurrenceKey)"
             $links=@(foreach ($m in $members) {
                 $card=$m.Finding
                 $m.Entry+[ordered]@{QuestionKey=$key;Confidence=$card.Confidence;Primary=$card.Winner
                     DisplayOrdinal=$card.DisplayOrdinal;DetailHash=$card.DetailHash;SummaryHash=$a.SummaryHash}
             })
-            $questions.Add([ordered]@{
+            $candidates.Add([ordered]@{
                 QuestionKey=$key;Version=1;Rule=$name;Product=$rule.Product;Priority=$rule.Priority
                 Row=$a.Row;AccountKey=$a.AccountKey;Source=$first.Producer;Position=$first.Position
                 Known=$rule.Known;Question=$rule.Question;Consequence=$rule.Consequence
                 Yes='CheckDependencies';No=$rule.No;LinkCount=$links.Count;Links=$links
             })
         }
-        if ($hasLink) { $linkedAccounts++ }
+        if ($screen) {
+            if (!$a.Row -or $a.Row -ne $rows.Count) { throw 'Invalid review queue position.' }
+            $proof=$Run.Safety.Proof[$a.Row-1]
+            if ($proof.AccountKey -cne $a.AccountKey -or $proof.RowHash -cne $a.RowHash -or
+                $proof.PackageTags -isnot [array] -or $proof.ComplianceTags -isnot [array]) {
+                throw 'Invalid review queue binding.'
+            }
+            # Check the whole account, including independent facts, before filtering any links.
+            $rules=Get-ReviewOccurrenceRuleMap $candidates
+        }
+        $before=$questions.Count
+        foreach ($q in $candidates) {
+            if ($screen -and (Get-ReviewHold -Question $q -Account $a -Proof $proof -Manifest $Run -RulesByOccurrence $rules)) {
+                # Keep one open check per fact, even when it supports several findings.
+                $heldRows.Add($a.Row)
+                foreach ($link in $q.Links) {
+                    $unsupported.Add([ordered]@{AccountKey=$a.AccountKey;Row=$a.Row;OccurrenceKey=$link.OccurrenceKey
+                        Position=$link.Position;Reason='ReviewDependency'})
+                }
+                continue
+            }
+            $questions.Add($q)
+        }
+        if ($questions.Count -gt $before) { $linkedAccounts++ }
     }
     $ordered=@($questions | Sort-Object { $_.Priority },{ $_.Source },{ $_.Row },{ $_.Position })
     $allLinks=@(foreach ($q in $ordered) { $q.Links })
@@ -690,13 +791,14 @@ function Get-LoaReviewQuestions {
         $message=switch ($gap) {
             'ConditionalAccess' { 'Scope evidence is incomplete. No policy or cause is attributed to a finding.' }
             'SharePointActivity' { 'Retry a failed report download. For a loaded report, check the account row and its activity counters.' }
-            'AccountAnalysis' { 'Some accounts could not be assessed. A new audit is needed for those accounts.' }
+            'AccountAnalysis' { 'The assessed accounts could not be reconciled with the directory. A fresh audit may be needed.' }
             default { 'Collection was incomplete. A fresh measurement is needed for the missing evidence.' }
         }
         [ordered]@{Source=$gap;Message=$message}
     })
     [ordered]@{
         RunKey=$Run.RunKey;Questions=$ordered;Links=$allLinks;Unsupported=$unsupported.ToArray()
+        HeldRows=$heldRows.ToArray()
         CoverageOnly=@($Run.SourceGaps | Where-Object { !$gaps.Contains($_) } | Sort-Object -Unique)
         Gaps=$diagnostics;Unlinked=$unlinked.ToArray();Excluded=$excluded.ToArray()
         Counts=[ordered]@{Considered=$considered;Questions=$ordered.Count;Accounts=$linkedAccounts;Links=$allLinks.Count
@@ -856,9 +958,17 @@ function New-ReviewSafetyLedger($Snapshot,$Accounts,$Rows,$ReportPlan) {
     $record
 }
 
+function Get-ReviewOccurrenceRuleMap($Questions) {
+    $rules=@{}
+    foreach ($question in $Questions) {
+        foreach ($link in $question.Links) { $rules.Add($link.OccurrenceKey,$question.Rule) }
+    }
+    $rules
+}
+
 function Get-ReviewHold($Question,$Account,$Proof,$Manifest,$RulesByOccurrence) {
     if ($Proof.PlanMatches -isnot [bool] -or !$Proof.PlanMatches) { return 'Published plan differs from original decisions' }
-    if (!$Manifest.PopulationComplete -or $Manifest.Failed -or $Manifest.Skipped -or $Proof.StableTarget -isnot [bool] -or
+    if (!(Test-ReviewPopulation $Manifest) -or $Proof.StableTarget -isnot [bool] -or
         !$Proof.StableTarget) { return 'Unverified target or population' }
     if (!(Test-ReviewAmount $Proof.Savings) -or $Proof.Savings -ne 0 -or
         !(Test-ReviewAmount $Proof.Compliance)) { return 'Original booked amount' }
@@ -914,8 +1024,8 @@ function Register-ReviewDisplay($Run,$Result) {
 
 function Resolve-LoaReviewDecisions {
     <# .SYNOPSIS
-    Check an R3.1 submission against the original private run. Only a blocked
-    submission writes a dispute. Preview is read-only. No publication here.
+    Check the batch against the original private run. Only material conflicts
+    write a dispute. Preview is read-only. No publication here.
     #>
     param([Parameter(Mandatory)][Collections.IDictionary]$Run,
           [Parameter(Mandatory)][Collections.IDictionary]$Decisions,[switch]$Preview,[int]$Revision=0)
@@ -946,14 +1056,13 @@ function Resolve-LoaReviewDecisions {
         $report=Join-Path $Run.Folder "archive/M365_RemediationPlan_$($m.Stamp).html"
         $digest=Get-ReviewReplayDigest $m.Accounts (Read-ReviewPlan $report) $ledger.Facts
         if ($ledger.SourceDigest -cnotmatch '^[A-F0-9]{64}$' -or $digest -cne $ledger.Digest) { return $result }
-        $questions=(Get-LoaReviewQuestions $m).Questions
+        $queue=Get-LoaReviewQuestions $m
+        $questions=$queue.Questions
         if ($fresh.Decisions.Count -ne $questions.Count) { return $result }
-        $rulesByOccurrence=@{}
-        foreach ($question in $questions) {
-            foreach ($link in $question.Links) { $rulesByOccurrence.Add($link.OccurrenceKey,$question.Rule) }
-        }
+        $rulesByOccurrence=Get-ReviewOccurrenceRuleMap $questions
         $changes=[Collections.Generic.List[object]]::new()
         $holds=[Collections.Generic.List[object]]::new()
+        $disputes=[Collections.Generic.List[object]]::new()
         for ($i=0;$i -lt $questions.Count;$i++) {
             $q=$questions[$i]
             $d=$fresh.Decisions[$i]
@@ -966,8 +1075,11 @@ function Resolve-LoaReviewDecisions {
             elseif ($d.Status -cne 'Confirmed') { continue }
             else { $reason=Get-ReviewHold $q $a $proof $m $rulesByOccurrence }
             if ($reason) {
-                $holds.Add([ordered]@{QuestionKey=$q.QuestionKey;Rule=$q.Rule;Answer=$d.Answer;Status=$d.Status
-                    Disposition=$d.Disposition;Reason=$reason;Original=$proof;Occurrences=@($a.Findings.OccurrenceKey)})
+                $conflict=[ordered]@{QuestionKey=$q.QuestionKey;Rule=$q.Rule;Answer=$d.Answer;Status=$d.Status
+                    Disposition=$d.Disposition;Reason=$reason;Original=$proof;Occurrences=@($a.Findings.OccurrenceKey)}
+                $holds.Add($conflict)
+                # Only a material answer or explicit dispute survives a corrected submission.
+                if ($d.Effect -ceq 'Reconcile') { $disputes.Add($conflict) }
                 continue
             }
             $text=Get-ReviewStatement $q.Rule $d.Answer
@@ -987,7 +1099,8 @@ function Resolve-LoaReviewDecisions {
             else { 'Review the affected original decisions before continuing.' }
         $result.Outcome='Reconcile'
         $result.Conflicts=$holds.ToArray()
-        if (!$Preview -and $holds.Count) { Save-ReviewConflict $dir $fresh $result.Conflicts }
+        $result.HeldCount=$queue.HeldRows.Count
+        if (!$Preview -and $disputes.Count) { Save-ReviewConflict $dir $fresh $disputes.ToArray() }
     } elseif ($changes.Count) {
         $result.Outcome='Wording only'
         $result.Changes=$changes.ToArray()
@@ -1243,6 +1356,10 @@ function New-LoaReviewedDisplay {
     $matched=0
     $affected=@{}
     $counts=@{Assessment=@{Confirmed=0;Open=0};Actions=@{Confirmed=0;Open=0}}
+    foreach ($rowNumber in $projection.HeldRows) {
+        $counts.Assessment.Open++
+        if ($members.ContainsKey($copy[$rowNumber-1].'User Principal Name')) { $counts.Actions.Open++ }
+    }
     foreach ($q in $projection.Questions) {
         $answer=''
         $links=0
@@ -1806,10 +1923,16 @@ function Invoke-LoaReviewApply {
             }
         }
         if ($batch.ParentRevision -ne $revision) { throw 'Stale workbook.' }
+        # A mismatched renderer must not create a durable dispute on a valid archive.
+        $source=if ($env:LOA_RUNTIME_HOST -eq 'MemoryV1') {$global:LoaMemoryRoot} else {Split-Path $PSScriptRoot -Parent}
+        $environment=Get-ReviewEnvironment $source $m
         $resolved=Resolve-LoaReviewDecisions $Run $batch -Preview:$Preview -Revision $revision
         if ($resolved.Outcome -eq 'Invalid') { throw 'Invalid resolution.' }
         if ($resolved.Outcome -eq 'Reconcile') {
-            $result.Outcome='Reconcile'
+            $result.Outcome=if ($resolved.OutstandingDispute -or $batch.Reconcile) { 'Reconcile' } else { 'Restricted' }
+            # A rejected batch changes no confirmations. Report the last accepted state.
+            $result.Confirmed=@($head.Decisions | Where-Object Status -eq 'Confirmed').Count
+            $result.Open=if ($revision) { $head.Open } else { $batch.Progress.Questions+$resolved.HeldCount }
             $result.Conflicts=[Math]::Max(1,$resolved.Conflicts.Count)
             return $result
         }
@@ -1824,8 +1947,6 @@ function Invoke-LoaReviewApply {
         if ($correction -and !$Preview -and ($Supersede -ne $revision -or $Reason.Trim().Length -lt 3 -or $Reason.Length -gt 500)) {
             throw 'Correction requires an explicit revision and reason.'
         }
-        $source=if ($env:LOA_RUNTIME_HOST -eq 'MemoryV1') {$global:LoaMemoryRoot} else {Split-Path $PSScriptRoot -Parent}
-        $environment=Get-ReviewEnvironment $source $m
         $archive=Join-Path $Run.Folder 'archive'
         $original=Read-ReviewPlan "$archive/M365_RemediationPlan_$Stamp.html"
         if ($original.AssessmentTextMode -cne 'Reviewed') { throw 'Unsupported archived presentation.' }
@@ -1996,7 +2117,7 @@ function Invoke-LoaConsultantReview {
         }
         $result=Invoke-LoaReviewApply -Run $run -Destination $Destination -Stamp $manifest.Stamp -Render $render -Preview:$preview -Supersede $SupersedeRevision -Reason $CorrectionReason
         if ($result.Target) { $result.Target=Join-Path $result.Target 'deliverables' }
-        $result.ExitCode=if ($result.Outcome -eq 'Reconcile') {2} else {0}
+        $result.ExitCode=if ($result.Outcome -in 'Reconcile','Restricted') {2} else {0}
         $result.Remove('Proposed')
         $result
     } catch {
