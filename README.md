@@ -583,7 +583,7 @@ remediation/
 App registration/
   LOA-App-Registration-Setup.ps1         # App registration and certificate setup
 tools/
-  Invoke-SeatSweep.ps1                   # Differential seat sweep: the full check set over 675,468 synthetic seats (675,072 core plus 396 policy controls) on two trees, every difference classified -- the gate for any change to a figure
+  Invoke-SeatSweep.ps1                   # Differential seat sweep: the full check set over 685,836 synthetic seats (685,440 core plus 396 policy controls) on two trees, every difference classified -- the gate for any change to a figure
   SeatSweep.Worker.ps1                   # Its per-tree worker (runs in a child pwsh, one per tree)
   SeatSweep.Compare.psm1                 # Its comparator and markdown summary
   SeatSweep.Grid.psd1                    # Its seat grid as data: licence stacks, account shapes, traits, tenant axes
@@ -677,7 +677,7 @@ LICENSE                                  # Licence terms
 
 ## Version
 
-Current: **v0.9.243**. Every release, newest first, is described in [CHANGELOG.md](CHANGELOG.md).
+Current: **v0.9.244**. Every release, newest first, is described in [CHANGELOG.md](CHANGELOG.md).
 
 ## License
 

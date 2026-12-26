@@ -181,10 +181,11 @@
         $hasWorkloadSignal030 = ($ctx.EmailSend -gt 0 -or $ctx.EmailReceive -gt 0 -or [int]$ctx.EmailRead -gt 0 -or $ctx.TeamsTotal -gt 0 -or $ctx.ODTotal -gt 0 -or $ctx.SPTotal -gt 0 -or
                                  $ctx.UsesDesktop -or $ctx.UsesWeb -or $ctx.UsesMobile -or $hasHumanTeamsSignal -or $hasTeamsClientUse030 -or $hasLivePstn030 -or $hasHumanPbiSignal)
         # Audit finding 28: a meeting created or interacted with in the email report is use of the mailbox that none of the counters above
-        # holds. ONLY a positive count is a signal: a measured zero, a blank or invalid cell and a missing column leave the account as it
-        # was. Where the calendar is the one signal that opens the activity branch below, its card is an advisory a remediation package may
-        # not act on (Metadata.RemediationIneligible, the 01 routing contract); beside any other signal the card keeps its routing,
-        # except where measured activity withholds the service-name arm below.
+        # holds. ONLY a positive count is a signal here: a measured zero, a blank or invalid cell and a missing column open no branch of
+        # this file. (A blank or invalid cell does hold a card this file books: Set-LoaCalendarUnreadHold, in the scenario engine.)
+        # The card of the activity branch below is an advisory a remediation package may not act on (Metadata.RemediationIneligible,
+        # the 01 routing contract), whichever signal opens the branch. The one exception is the onboarding window: there the card
+        # becomes ONBOARDING_WATCH, which has its own package, and only a calendar-only card is marked.
         $calendar030 = Get-LoaCalendarUseReading -Ctx $ctx
         $calendarOnly030 = $calendar030.Used -and -not $hasWorkloadSignal030
         $hasWorkloadSignal030 = $hasWorkloadSignal030 -or $calendar030.Used
@@ -593,10 +594,13 @@
         # room_ and conf_ (as well as fax@, printer@, scanner@), which is how a conference-room or
         # reception phone account is named.
         $nameArm030 = $isServiceAccountByPattern -and $ctx.NiSignatureVerdict -ne 'UserDevice' -and -not $onboardingBand030
-        # Where activity withholds the arm, no package acts on the review card, and a profiled
-        # automation reading still keeps the conversion exits closed (owner ruling 2026-07-18).
+        # Where activity withholds the arm, no package acts on the review card.
         $nameArmHeld030 = $nameArm030 -and $hasWorkloadSignal030
-        $heldAutomation030 = $nameArmHeld030 -and $ctx.NiSignatureVerdict -eq 'Automation'
+        # A profiled automation reading that the verdict branch above did not book keeps the conversion exits closed, whatever
+        # the account is called (owner ruling 2026-07-18: converting a mailbox automation still signs in to would break it).
+        # On the receive-only shape those exits need, the one thing that stands the verdict branch down is calendar use.
+        # Not in the onboarding window, where those exits are closed already and the card keeps its own wording.
+        $heldAutomation030 = $ctx.NiSignatureVerdict -eq 'Automation' -and -not $onboardingBand030
         if ($nameArm030 -and -not $nameArmHeld030) {
             $patternSignal = if ($ctx.AdminRoles -match 'Directory Synchronization Accounts') { "Directory Synchronization Accounts role" } else { "service account UPN pattern" }
             # Hold-safety disclosure (adversarial review item 3, 2026-07-19): mirrors the
@@ -1075,7 +1079,10 @@
             # falsely booked).
             # Tier 2 lets the scenario's own Savings=0 actually reach the CSV.
             $rec.Tier       = 2
-            if ($calendarOnly030 -or $nameArmHeld030) { $rec.Metadata['RemediationIneligible'] = $true }
+            # This card says the account is in use, so no remediation package may act on it: left unmarked, the plan filed the
+            # account under the removal of never-used licenses. In the onboarding window the card is re-stamped as the watch,
+            # which has its own package; there only a calendar-only card is marked, as before.
+            if (-not $onboardingBand030 -or $calendarOnly030) { $rec.Metadata['RemediationIneligible'] = $true }
             $results.Add($rec)
         } else {
             $rpd = if ($tenant -and $tenant.ContainsKey('ReportPeriod')) { $tenant.ReportPeriod -replace '\D','' } else { '90' }

@@ -223,6 +223,7 @@ function Invoke-Scenarios {
                 Set-LoaCopilotPlanHold -Rec $rec -Ctx $Context -Tenant $TenantContext   # finding 31: the cards that propose a smaller plan
                 Set-LoaAvdRightsHold -Rec $rec -Ctx $Context -Tenant $TenantContext -PriorResults $priorResults   # finding 17: a booked move off a suite with Azure Virtual Desktop rights
                 Set-LoaSharedActivationHold -Rec $rec -Ctx $Context -Tenant $TenantContext -PriorResults $priorResults   # finding 36: a move off a license with shared computer activation
+                Set-LoaCalendarUnreadHold -Rec $rec -Ctx $Context -ScenarioTag $scenario.Tag   # a booked card of 030 or 040 beside a meeting count that could not be read
                 Set-LoaAdminEvidenceHold -Rec $rec -Ctx $Context -ScenarioTag $scenario.Tag   # finding 07: last, so it holds whatever the others left booked
 
                 $allResults.Add($rec)

@@ -4,17 +4,49 @@
 
 Optional consultant review records dated evidence privately. Applying the workbook publishes a separately verified assessment while preserving the original files and financial results. Secure packages with runtime contract v2 support the same review workflow for the two HTML reports and the Excel assessment.
 
-Current: **v0.9.243**
+Current: **v0.9.244**
 
 Newest first. Every entry records what changed for the assessments a customer sees and the
 Pester test count the change was gated on. The current release is summarised in
 [README.md](README.md#version); everything else lives here.
 
-### Unreleased
+### v0.9.244 -- Whole-account removals for never-signed-in and dormant accounts are held for review where the meeting count cannot be read, and such accounts get no shared-mailbox conversion beside an automation reading with calendar use; a guest saving can include one possible Entra ID P1 replacement where Conditional Access coverage is uncertain; the Power BI Premium Per User cost is kept where a proposed E5 change retains Power BI Pro
 
-- **Power BI Premium Per User estimates after an E5 change.** When a proposed change for unused voice or audio conferencing keeps Power BI Pro available, the assessment can now include the annual Premium Per User add-on cost for accounts with qualifying activity. Estimated license savings are unchanged.
+- No new permission and no new CSV column. Collection is unchanged.
 
-- **Guest license savings when Conditional Access is uncertain.** If the proposed change could remove the guest’s last Entra ID P1 coverage, the estimate can now include one possible replacement. This can reduce the guest saving to zero. The assessment explains what the audit could not confirm and whether the replacement cost is included. An independent move to Exchange Online Kiosk can still save money when the guest saving falls to zero. Collection, permissions and compliance cost rules are unchanged.
+- Amounts are EUR per year, retail, excluding VAT, on synthetic data. No catalog price changes.
+
+#### Never-signed-in and dormant accounts: no shared-mailbox conversion beside an automation reading with calendar use, no "never used" package for an account with activity, and a hold where the meeting count cannot be read
+
+- Before: a never-signed-in or dormant mailbox that only receives mail, shows calendar use and is read as automation by the sign-in log could be offered a shared-mailbox conversion. On a never-signed-in account a service-account name already prevented that. Now: the conversion is not offered, whatever the account is called. The never-signed-in account keeps its review card at EUR 0. The dormant account keeps a stale sign-in review card at EUR 0, which quotes the sign-in reading. Both cards are in no remediation package.
+
+- Unchanged: without an automation reading the conversion is offered as before. A dormant mailbox with an automation reading and no calendar use is still offered the conversion.
+
+- Before: where a never-signed-in account with measured activity (mail, Teams, files, apps) got a review card at EUR 0, the remediation plan could still list the account under the removal of never-used licenses. That was already prevented where calendar use was the only signal or the account had a service-account name. Now: that review card is in no remediation package. Its short summary states the evidence, unless another open question (Exchange DLP, telephone, Copilot) is on the card. In the onboarding window nothing changes.
+
+- Before: where the email activity report gave a blank or invalid meeting count for a mailbox, the never-signed-in, dormant, dormant-administrator and automation-account cards booked the whole annual cost, as on a measured zero. Now: such a card is held for review: EUR 0, no license named for removal, no remediation package. It says that calendar use could not be checked. A measured zero, a report without meeting columns and an account without a report row book as before. The shared-mailbox conversion is not held on a blank count, because a shared mailbox keeps its calendar.
+
+- Beside a held card, the cards that rest on the licenses alone may book their own case, as they do beside the other held cards of these two assessments: a duplicate license, an unused add-on, a Copilot license without use, a redundant archive add-on. The cards that stand down for any never-signed-in or dormant account stay down.
+
+- Money on synthetic accounts (Office 365 E3 at EUR 330.96 a year, Microsoft 365 E3 at EUR 476.04): a never-signed-in account that loses the conversion goes from the whole annual cost to EUR 0. A dormant one goes to the Teams-free suite card's own figure (EUR 93.48 on Office 365 E3, EUR 38.88 on Microsoft 365 E3). A held card goes from the whole annual cost to EUR 0.
+
+- Limits: it is not known whether Microsoft ever leaves a meeting count blank in a real report. The right-sizing view still assesses a held never-signed-in account as before. The idle-account, forwarding-mailbox and bundle-opportunity cards (050, 135, 278) do not read a blank meeting count yet. A card that the Exchange DLP, telephone or Copilot check already holds at EUR 0 names that question only, not the calendar.
+
+- Measured: CI suite 24,644 passed, 0 failed, 3 skipped of 24,647 across 160 test files. Seat sweep PASS, 685,836 synthetic seats, 5,096 differ, all on account shapes this change adds to the sweep: 4,662 totals are lower (EUR 1,492,648.32 in all) and 4 are higher (EUR 90.96 in all). The 4 are a dormant automation account with Teams Rooms Pro: its conversion card was already held at EUR 0 over the telephone service, and the Teams-free suite card now books EUR 33.84 or EUR 11.64. Not tried on a live tenant.
+
+#### The Power BI Premium Per User cost is kept where a proposed E5 change retains Power BI Pro
+
+- When a proposed change for unused voice or audio conferencing keeps Power BI Pro available, the assessment can now include the annual Premium Per User add-on cost for accounts with qualifying activity. Estimated license savings are unchanged.
+
+- Measured: CI suite 24,558 passed, 0 failed, 3 skipped of 24,561 across 160 test files. Seat sweep PASS, 675,468 synthetic seats, 18 differ: on each the Premium Per User cost of EUR 102.00 is now included (EUR 1,836.00 in all). No saving changed.
+
+#### A guest saving can include one possible Entra ID P1 replacement where Conditional Access coverage is uncertain
+
+- If the proposed change could remove the guest’s last Entra ID P1 coverage, the estimate can now include one possible replacement. This can reduce the guest saving to zero. The assessment explains what the audit could not confirm and whether the replacement cost is included. An independent move to Exchange Online Kiosk can still save money when the guest saving falls to zero. Collection, permissions and compliance cost rules are unchanged.
+
+- Measured: CI suite 24,468 passed, 0 failed, 3 skipped of 24,471 across 160 test files. Seat sweep PASS, 675,468 synthetic seats, 962 differ: 17 totals are lower by EUR 76.92 each (EUR 1,307.64 in all) and none is higher. On the other 945 a card changed and the total did not.
+
+- **Verified at release scale.** Tests: 24,644 passed, 0 failed, 3 skipped of 24,647 across 160 test files, run in CI on the release code; the analyzer reports 133 files, 0 errors. No single seat sweep against v0.9.243 was run for this release. Each of the three changes was swept in CI against the code before it, the earliest of them (the guest change) against v0.9.243 itself, and each sweep gave PASS with 0 scenario errors; their figures are in the three sections above. Together 4,679 totals are lower (EUR 1,493,955.96 in all) and 4 are higher (EUR 90.96 in all), each summed across the synthetic cases, and the compliance cost total rises by EUR 1,836.00. In none of the three sweeps is a total above the account's license cost, does a pair of removal-claim cards appear that was not there before, or does the license cost total change. The license ledger finds 1,064 cases on the release code in which two assessments together book more than the licenses they name cost; none is new in any of the three sweeps, and no card newly names a license the account does not hold. The sweep builds its accounts directly: it does not run the account builder, the summaries, the remediation plan or the reports, so those are covered by the direct tests, not by the sweep. Known: the unreadable meeting count and the shared computer activation check were tried on synthetic data only, not on a live tenant; inbox rules that forward mail are not read, so an account that looks dead but has such a rule can still be booked; and where archive auto-expansion is switched on for the whole organisation, the F3 to F1 downgrade stays held at EUR 0 for a mailbox with an active archive.
 
 ### v0.9.243 -- New read-only Graph permission `Member.Read.Hidden`: an existing app registration needs it added and consent renewed; moves to plans without Azure Virtual Desktop rights, and three moves to plans without shared computer activation, can be held where the tenant or the account may use them; cards that depend on Conditional Access scope that could not be confirmed go to review; a new assessment for Power BI Pro accounts that use Premium Per User content; one new CSV column
 
