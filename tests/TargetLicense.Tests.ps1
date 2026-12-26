@@ -318,7 +318,7 @@ Describe 'Get-UsageBaseTier (golden synthetic rows)' {
             # all, so it cannot satisfy 080:198's zero-OD/zero-SP conjuncts. Correct behaviour -- the
             # pre-fold gate read "column absent" as "activity zero".
             $row = [pscustomobject]@{ 'Uses Desktop Apps'=''; 'Mailbox Size (MB)'='0'; 'Teams: Calls'='0'
-                'Exchange: Sent'='0'; 'Exchange: Received'='0' }
+                'Exchange: Sent'='0'; 'Exchange: Received'='0'; 'Exchange: Read'='0' }
             (Get-UsageBaseTier -UserRow $row -CurrentTier 'E3' -SkuData $Sku).Tier | Should -Not -Be 'F1'
         }
     }
@@ -426,7 +426,7 @@ Describe 'Accuracy fold -- Get-TargetLicenseBlockers + measured gates (R1/B1/A1/
             }
         }
         It 'R1 root cause: a blank Mailbox Size carrying the MailboxUsage token is unmeasured -- never F1, target keeps current' {
-            $u = Get-BlkTier @{ 'Mailbox Size (MB)'=''; 'Exchange: Sent'='0'; 'Exchange: Received'='0'
+            $u = Get-BlkTier @{ 'Mailbox Size (MB)'=''; 'Exchange: Sent'='0'; 'Exchange: Received'='0'; 'Exchange: Read'='0'
                                 'Missing Data Sources'='MailboxUsage' }
             $u.Tier       | Should -Not -Be 'F1'
             $u.Tier       | Should -Be 'E3'
@@ -436,21 +436,21 @@ Describe 'Accuracy fold -- Get-TargetLicenseBlockers + measured gates (R1/B1/A1/
 
         # -- B1: 080:198 parity ---------------------------------------------------------------
         It 'B1: zero email but real OneDrive activity is NOT F1 (the conjunct the pre-fold gate lacked)' {
-            (Get-BlkTier @{ 'Mailbox Size (MB)'='2'; 'Exchange: Sent'='0'; 'Exchange: Received'='0'; 'OneDrive: Files'='140' }).Tier | Should -Be 'F3'
+            (Get-BlkTier @{ 'Mailbox Size (MB)'='2'; 'Exchange: Sent'='0'; 'Exchange: Received'='0'; 'Exchange: Read'='0'; 'OneDrive: Files'='140' }).Tier | Should -Be 'F3'
         }
         It 'B1: zero email but real SharePoint activity is NOT F1' {
-            (Get-BlkTier @{ 'Mailbox Size (MB)'='2'; 'Exchange: Sent'='0'; 'Exchange: Received'='0'; 'SharePoint: Files'='60' }).Tier | Should -Be 'F3'
+            (Get-BlkTier @{ 'Mailbox Size (MB)'='2'; 'Exchange: Sent'='0'; 'Exchange: Received'='0'; 'Exchange: Read'='0'; 'SharePoint: Files'='60' }).Tier | Should -Be 'F3'
         }
         It 'B1: a 30 MB mailbox is NOT F1 -- the threshold is 5 MB, not 50' {
-            (Get-BlkTier @{ 'Mailbox Size (MB)'='30'; 'Exchange: Sent'='0'; 'Exchange: Received'='0' }).Tier | Should -Be 'F3'
+            (Get-BlkTier @{ 'Mailbox Size (MB)'='30'; 'Exchange: Sent'='0'; 'Exchange: Received'='0'; 'Exchange: Read'='0' }).Tier | Should -Be 'F3'
         }
         It 'B1: full parity passes -- zero email, zero OneDrive, zero SharePoint, measured 2 MB mailbox -> F1' {
-            $u = Get-BlkTier @{ 'Mailbox Size (MB)'='2'; 'Exchange: Sent'='0'; 'Exchange: Received'='0' }
+            $u = Get-BlkTier @{ 'Mailbox Size (MB)'='2'; 'Exchange: Sent'='0'; 'Exchange: Received'='0'; 'Exchange: Read'='0' }
             $u.Tier    | Should -Be 'F1'
             $u.Blocked | Should -BeFalse
         }
         It 'B1: an unmeasured OneDrive column cannot certify the zero-OneDrive conjunct -> not F1' {
-            (Get-BlkTier @{ 'Mailbox Size (MB)'='2'; 'Exchange: Sent'='0'; 'Exchange: Received'='0'; 'OneDrive: Files'='' }).Tier | Should -Not -Be 'F1'
+            (Get-BlkTier @{ 'Mailbox Size (MB)'='2'; 'Exchange: Sent'='0'; 'Exchange: Received'='0'; 'Exchange: Read'='0'; 'OneDrive: Files'='' }).Tier | Should -Not -Be 'F1'
         }
 
         # -- A1: unmeasured-source honesty (widened past EXOConfig) ----------------------------
@@ -523,21 +523,21 @@ Describe 'Accuracy fold -- Get-TargetLicenseBlockers + measured gates (R1/B1/A1/
             $u.BlockCodes | Should -Not -Contain 'MAILBOX_QUOTA'
         }
         It 'B4: the F-series 2 GB kiosk cap holds -- a 2100 MB mailbox never lands on an F rung' {
-            (Get-BlkTier @{ 'Mailbox Size (MB)'='2100'; 'Exchange: Sent'='0'; 'Exchange: Received'='0' }).Tier | Should -Not -BeIn @('F1','F3')
+            (Get-BlkTier @{ 'Mailbox Size (MB)'='2100'; 'Exchange: Sent'='0'; 'Exchange: Received'='0'; 'Exchange: Read'='0' }).Tier | Should -Not -BeIn @('F1','F3')
         }
 
         # -- A6: Teams desktop honesty (evidence half only) -------------------------------------
         It 'A6: a Teams desktop client demotes an F-rung target to Review and emits its code' {
-            $u = Get-BlkTier @{ 'Mailbox Size (MB)'='2'; 'Exchange: Sent'='0'; 'Exchange: Received'='0'; 'Teams Platforms'='Web; Windows' }
+            $u = Get-BlkTier @{ 'Mailbox Size (MB)'='2'; 'Exchange: Sent'='0'; 'Exchange: Received'='0'; 'Exchange: Read'='0'; 'Teams Platforms'='Web; Windows' }
             $u.Review     | Should -BeTrue
             $u.BlockCodes | Should -Contain 'TEAMS_DESKTOP_CLIENT'
             $u.Blocked    | Should -BeFalse
         }
         It 'A6: an EMPTY Teams Platforms column is unmeasured -- assert nothing, emit no code' {
-            (Get-BlkTier @{ 'Mailbox Size (MB)'='2'; 'Exchange: Sent'='0'; 'Exchange: Received'='0'; 'Teams Platforms'='' }).BlockCodes | Should -Not -Contain 'TEAMS_DESKTOP_CLIENT'
+            (Get-BlkTier @{ 'Mailbox Size (MB)'='2'; 'Exchange: Sent'='0'; 'Exchange: Received'='0'; 'Exchange: Read'='0'; 'Teams Platforms'='' }).BlockCodes | Should -Not -Contain 'TEAMS_DESKTOP_CLIENT'
         }
         It 'A6 REJECTED-RULE guard: a Teams desktop client does NOT floor the target at E1 (F1 and F3 both include the Teams desktop client)' {
-            $u = Get-BlkTier @{ 'Mailbox Size (MB)'='2'; 'Exchange: Sent'='0'; 'Exchange: Received'='0'; 'Teams Platforms'='Windows' }
+            $u = Get-BlkTier @{ 'Mailbox Size (MB)'='2'; 'Exchange: Sent'='0'; 'Exchange: Received'='0'; 'Exchange: Read'='0'; 'Teams Platforms'='Windows' }
             $u.Tier      | Should -Be 'F1'
             $u.FloorTier | Should -Not -Be 'E1'
         }
@@ -545,14 +545,14 @@ Describe 'Accuracy fold -- Get-TargetLicenseBlockers + measured gates (R1/B1/A1/
         # -- A5: Cloud PC prerequisite FLOOR ----------------------------------------------------
         It 'A5: a Windows 365 Enterprise holder floors at F3 -- E1/F1 carry none of Intune + Entra P1 + Windows Enterprise' {
             $u = Get-BlkTier @{ 'Assigned Licenses'='SPE_E3; CPC_E_2C_8GB_128GB'; 'Mailbox Size (MB)'='2'
-                                'Exchange: Sent'='0'; 'Exchange: Received'='0' }
+                                'Exchange: Sent'='0'; 'Exchange: Received'='0'; 'Exchange: Read'='0' }
             $u.FloorTier  | Should -Be 'F3'
             $u.Tier       | Should -Be 'F3'
             $u.BlockCodes | Should -Contain 'VDI_OR_CLOUD_PC'
         }
         It 'A5: on the Business ladder the Cloud PC floor is Business Premium' {
             $u = Get-BlkTier @{ 'Assigned Licenses'='SPB; CPC_E_2C_8GB_128GB'; 'Mailbox Size (MB)'='2'
-                                'Exchange: Sent'='0'; 'Exchange: Received'='0' } -Cur 'BusinessPremium' -Base 'SPB'
+                                'Exchange: Sent'='0'; 'Exchange: Received'='0'; 'Exchange: Read'='0' } -Cur 'BusinessPremium' -Base 'SPB'
             $u.FloorTier | Should -Be 'BusinessPremium'
         }
         # -- A5 (FU-18): the floor follows the PREREQUISITE question, not the edition ----------
@@ -564,14 +564,14 @@ Describe 'Accuracy fold -- Get-TargetLicenseBlockers + measured gates (R1/B1/A1/
         # the reference data (PR #189's own note) -- every Windows_365_S_* case is constructed.
         It 'A5 (FU-18): a Windows 365 Frontline / Shared Use holder raises the same floor as an Enterprise one' {
             $u = Get-BlkTier @{ 'Assigned Licenses'='SPE_E3; Windows_365_S_2vCPU_4GB_64GB'; 'Mailbox Size (MB)'='2'
-                                'Exchange: Sent'='0'; 'Exchange: Received'='0' }
+                                'Exchange: Sent'='0'; 'Exchange: Received'='0'; 'Exchange: Read'='0' }
             $u.FloorTier  | Should -Be 'F3'
             $u.Tier       | Should -Be 'F3'
             $u.BlockCodes | Should -Contain 'VDI_OR_CLOUD_PC'
         }
         It 'A5 (FU-18): Windows 365 BUSINESS still raises NO floor -- Learn states it has no licensing prerequisites' {
             $u = Get-BlkTier @{ 'Assigned Licenses'='SPE_E3; CPC_B_2C_4RAM_128GB'; 'Mailbox Size (MB)'='2'
-                                'Exchange: Sent'='0'; 'Exchange: Received'='0' }
+                                'Exchange: Sent'='0'; 'Exchange: Received'='0'; 'Exchange: Read'='0' }
             $u.BlockCodes | Should -Not -Contain 'VDI_OR_CLOUD_PC'
             $u.Tier       | Should -Be 'F1' -Because 'a Business Cloud PC must not push this seat off the rung its usage supports'
         }
@@ -635,7 +635,7 @@ Describe 'Accuracy fold -- Get-TargetLicenseBlockers + measured gates (R1/B1/A1/
         It 'E2: a held + Cloud PC + Teams-desktop user loses none of its three reasons' {
             $u = Get-BlkTier @{ 'Litigation Hold'='Yes'; 'Teams Platforms'='Windows'
                                 'Assigned Licenses'='SPE_E3; CPC_E_2C_8GB_128GB'
-                                'Mailbox Size (MB)'='2'; 'Exchange: Sent'='0'; 'Exchange: Received'='0' }
+                                'Mailbox Size (MB)'='2'; 'Exchange: Sent'='0'; 'Exchange: Received'='0'; 'Exchange: Read'='0' }
             $u.BlockCodes | Should -Contain 'HOLD_UNESTABLISHED'
             $u.BlockCodes | Should -Contain 'VDI_OR_CLOUD_PC'
             $u.BlockCodes | Should -Contain 'TEAMS_DESKTOP_CLIENT'
@@ -711,19 +711,19 @@ Describe 'Accuracy fold -- Get-TargetLicenseBlockers + measured gates (R1/B1/A1/
         # matches 'Inactive'/'NotActive', which would block a downgrade on the opposite fact.
         It 'Archive anchor: an Inactive archive status does NOT block (an unanchored match would)' {
             $u = Get-BlkTier @{ 'Archive Status'='Inactive'; 'Mailbox Size (MB)'='2'
-                                'Exchange: Sent'='0'; 'Exchange: Received'='0' }
+                                'Exchange: Sent'='0'; 'Exchange: Received'='0'; 'Exchange: Read'='0' }
             $u.Blocked    | Should -BeFalse
             $u.BlockCodes | Should -Not -Contain 'ARCHIVE_PRESENT'
         }
         It 'Archive anchor: a real Active archive status DOES block a hold-blocked rung' {
             $u = Get-BlkTier @{ 'Archive Status'='Active'; 'Mailbox Size (MB)'='2'
-                                'Exchange: Sent'='0'; 'Exchange: Received'='0' }
+                                'Exchange: Sent'='0'; 'Exchange: Received'='0'; 'Exchange: Read'='0' }
             $u.Blocked    | Should -BeTrue
             $u.BlockCodes | Should -Contain 'ARCHIVE_PRESENT'
         }
         It 'Archive-only path: an archive mailbox with NO litigation hold still blocks a sub-E3 rung' {
             $u = Get-BlkTier @{ 'Has Archive Mailbox'='Yes'; 'Litigation Hold'='No'; 'Mailbox Size (MB)'='2'
-                                'Exchange: Sent'='0'; 'Exchange: Received'='0' }
+                                'Exchange: Sent'='0'; 'Exchange: Received'='0'; 'Exchange: Read'='0' }
             $u.Blocked    | Should -BeTrue
             $u.Tier       | Should -Be 'E3'
             $u.BlockCodes | Should -Contain 'ARCHIVE_PRESENT'
@@ -788,7 +788,7 @@ Describe 'Accuracy fold -- Get-TargetLicenseBlockers + measured gates (R1/B1/A1/
         It 'C2-1 (080:198 F1 gate): any OneDrive or SharePoint activity keeps the target off F1' {
             # 080 requires zero OD AND zero SP before it will call anyone F1. Columns deliberately
             # different from the B1 pins above so this is not the same fixture twice.
-            $zeroMail = @{ 'Mailbox Size (MB)'='1'; 'Exchange: Sent'='0'; 'Exchange: Received'='0' }
+            $zeroMail = @{ 'Mailbox Size (MB)'='1'; 'Exchange: Sent'='0'; 'Exchange: Received'='0'; 'Exchange: Read'='0' }
             (Get-BlkTier ($zeroMail + @{ 'OneDrive: Shared'='3' })).Tier   | Should -Not -Be 'F1'
             (Get-BlkTier ($zeroMail + @{ 'SharePoint: Pages'='11' })).Tier | Should -Not -Be 'F1'
         }
@@ -799,7 +799,7 @@ Describe 'Accuracy fold -- Get-TargetLicenseBlockers + measured gates (R1/B1/A1/
             # Get-TargetLicenseBlockers. Removing either one alone keeps this green; removing both
             # fails it. Do not "simplify" one away on the grounds that the other covers it.
             foreach ($mb in @('2049', '9000')) {
-                (Get-BlkTier @{ 'Mailbox Size (MB)'=$mb; 'Exchange: Sent'='0'; 'Exchange: Received'='0' }).Tier |
+                (Get-BlkTier @{ 'Mailbox Size (MB)'=$mb; 'Exchange: Sent'='0'; 'Exchange: Received'='0'; 'Exchange: Read'='0' }).Tier |
                     Should -Not -BeIn @('F1','F3')
             }
         }
@@ -811,18 +811,18 @@ Describe 'Accuracy fold -- Get-TargetLicenseBlockers + measured gates (R1/B1/A1/
             # original fixture's Windows_365_E_2C_8GB_128GB was a partnumber no catalogue edition
             # ever shipped (M-2), so it pinned a dead alternation instead of the floor.
             $facts = @{ 'Assigned Licenses'='SPE_E3; CPC_E_2C_8GB_128GB'; 'Mailbox Size (MB)'='1'
-                        'Exchange: Sent'='0'; 'Exchange: Received'='0' }
+                        'Exchange: Sent'='0'; 'Exchange: Received'='0'; 'Exchange: Read'='0' }
             $script:TlRank[(Get-BlkTier $facts).Tier] | Should -BeGreaterOrEqual $script:TlRank['F3']
 
             $bizFacts = @{ 'Assigned Licenses'='SPB; CPC_LVL_2'; 'Mailbox Size (MB)'='1'
-                           'Exchange: Sent'='0'; 'Exchange: Received'='0' }
+                           'Exchange: Sent'='0'; 'Exchange: Received'='0'; 'Exchange: Read'='0' }
             $script:TlRank[(Get-BlkTier $bizFacts -Cur 'BusinessPremium' -Base 'SPB').Tier] |
                 Should -BeGreaterOrEqual $script:TlRank['BusinessPremium']
         }
 
         It 'C2-3b (PR #135 M-1): the level-based CPC_LVL Enterprise (Preview) spelling raises VDI_OR_CLOUD_PC like its CPC_E_ twin' {
             $u = Get-BlkTier @{ 'Assigned Licenses'='SPE_E3; CPC_LVL_2'; 'Mailbox Size (MB)'='1'
-                                'Exchange: Sent'='0'; 'Exchange: Received'='0' }
+                                'Exchange: Sent'='0'; 'Exchange: Received'='0'; 'Exchange: Read'='0' }
             $u.BlockCodes | Should -Contain 'VDI_OR_CLOUD_PC' -Because 'CPC_LVL_2 carries the same Enterprise service plan (CPC_2) as CPC_E_2C_8GB_128GB and has the same prerequisite floor'
         }
 
@@ -854,7 +854,7 @@ Describe 'Accuracy fold -- Get-TargetLicenseBlockers + measured gates (R1/B1/A1/
         }
 
         It 'C2-6 (050 / 120 / 255 hold + archive floor): a hold or an active archive never targets a hold-blocked rung' {
-            $shape = @{ 'Mailbox Size (MB)'='1'; 'Exchange: Sent'='0'; 'Exchange: Received'='0' }
+            $shape = @{ 'Mailbox Size (MB)'='1'; 'Exchange: Sent'='0'; 'Exchange: Received'='0'; 'Exchange: Read'='0' }
             (Get-BlkTier ($shape + @{ 'Litigation Hold'='Yes' })).Tier   | Should -Not -BeIn $script:TlHoldBlocked
             (Get-BlkTier ($shape + @{ 'Archive Status'='Active' })).Tier | Should -Not -BeIn $script:TlHoldBlocked
             (Get-BlkTier ($shape + @{ 'Has Archive Mailbox'='Yes' }) -Cur 'BusinessPremium' -Base 'SPB').Tier |
@@ -2161,7 +2161,7 @@ Describe 'Build-TargetLicenseModel (money model + Appendix A -- spec 3.0/3.1/3.3
         # implies, so min-of-deltas must book only the F3-implied overlap and leave the remainder in
         # Additional -- under-committing an F1-booked row rather than overstating it.
         $r = New-URow @{ 'Assigned Licenses'='STANDARDPACK'; 'Mailbox Size (MB)'='2'
-                         'Exchange: Sent'='0'; 'Exchange: Received'='0'
+                         'Exchange: Sent'='0'; 'Exchange: Received'='0'; 'Exchange: Read'='0'
                          'All Tags'='FRONTLINE_DOWNGRADE'; 'Estimated Annual Savings (EUR)'='43.32' }
         $ctx = @{ Family='Enterprise'; RealizedSavingsTag='FRONTLINE_DOWNGRADE'; RealizedSavingsEUR=43.32d }
         $m = Build-TargetLicenseModel -UserRow $r -SkuData $script:Sku -PlanContext $ctx
@@ -2707,7 +2707,7 @@ Describe 'Get-TargetLicenseAggregate (X-Y=C+A + buckets + mix -- spec 2c/3.0)' {
         # 5.97/mo as committed and silently overstate the sellable number.
         $r = New-ARow @{
             'Assigned Licenses'='STANDARDPACK'; 'Mailbox Size (MB)'='2'
-            'Exchange: Sent'='0'; 'Exchange: Received'='0'
+            'Exchange: Sent'='0'; 'Exchange: Received'='0'; 'Exchange: Read'='0'
             'OneDrive: Files'='0'; 'OneDrive: Synced'='0'; 'OneDrive: Shared'='0'
             'SharePoint: Files'='0'; 'SharePoint: Shared'='0'; 'SharePoint: Pages'='0'
             'All Tags'='FRONTLINE_DOWNGRADE'; 'Estimated Annual Savings (EUR)'='43.32'
@@ -2725,7 +2725,7 @@ Describe 'Get-TargetLicenseAggregate (X-Y=C+A + buckets + mix -- spec 2c/3.0)' {
         Import-Module "$script:RepoRoot/modules/ReportSnapshot.psm1" -DisableNameChecking
         $r = New-ARow @{
             'Assigned Licenses'='STANDARDPACK'; 'Mailbox Size (MB)'='2'
-            'Exchange: Sent'='0'; 'Exchange: Received'='0'
+            'Exchange: Sent'='0'; 'Exchange: Received'='0'; 'Exchange: Read'='0'
             'OneDrive: Files'='0'; 'OneDrive: Synced'='0'; 'OneDrive: Shared'='0'
             'SharePoint: Files'='0'; 'SharePoint: Shared'='0'; 'SharePoint: Pages'='0'
             'All Tags'='FRONTLINE_DOWNGRADE; E3_TO_E1'; 'Estimated Annual Savings (EUR)'='43.32'

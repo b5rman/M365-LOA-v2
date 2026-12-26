@@ -339,6 +339,13 @@ function Test-TlFlag {
 $script:TL_LicenseRemovalTags = @('DUPLICATE', 'DUPLICATE_REVIEW', 'TEAMS_STANDALONE_SHELFWARE', 'TEAMS_PHONE_RIGHTSIZE', 'SUITE_INVERSION')
 $script:TlTelephoneFact = 'the licenses held include Teams Phone, a calling plan or calling minutes beside Phone System, or Phone System with calls recorded or not ruled out, and the target is not shown to keep both Teams and Phone System'
 
+# Register item 8. From a Frontline F3 plan, Microsoft 365 F1 is card 265's move. Why the view does not show it, by block code.
+$script:TlF1BlockFacts = @{
+    'F3_TO_F1_HELD'         = 'the finding that proposes Microsoft 365 F1 for this account is held for review, so F1 is not offered -- target base kept as current'
+    'F3_TO_F1_NOT_PROPOSED' = 'the assessment does not propose Microsoft 365 F1 for this account, and this view does not carry what that finding checks about the mailbox -- target base kept as current'
+    'F3_TO_F1_UNKNOWN'      = 'this export does not show whether the assessment proposes Microsoft 365 F1 for this account -- target base kept as current'
+}
+
 # The block code of a row whose 'Litigation Hold' flag is set, from its 'Mailbox Hold Evidence' cell (Helpers
 # Get-LoaHoldEvidenceLabel writes it). Exact strings only: a blank or unknown value, or an export without the column,
 # is unestablished. The cell chooses the WORDS alone -- whether the row is blocked is the flag's question.
@@ -461,6 +468,7 @@ function Get-UsageBaseTier {
     $usesDesktop = Test-TlFlag (Get-TlCell $UserRow 'Uses Desktop Apps')
     $mailboxMB   = Get-TlMeasuredNumber (Get-TlCell $UserRow 'Mailbox Size (MB)')      # R1
     $emailTotal  = Get-TlMeasuredSum -Row $UserRow -Names @('Exchange: Sent','Exchange: Received')
+    $emailRead   = Get-TlMeasuredNumber (Get-TlCell $UserRow 'Exchange: Read')
     $odTotal     = Get-TlMeasuredSum -Row $UserRow -Names @('OneDrive: Files','OneDrive: Synced','OneDrive: Shared')
     $spTotal     = Get-TlMeasuredSum -Row $UserRow -Names @('SharePoint: Files','SharePoint: Shared','SharePoint: Pages')
     # The Teams POSITION axis reads the measured sum too (R1). The brief scoped R1 to the tier gates
@@ -485,7 +493,11 @@ function Get-UsageBaseTier {
     # AND zero OneDrive AND zero SharePoint AND a measured mailbox under 5 MB. The pre-fold gate
     # (`-lt 50 -and $email -le 0`) was two conjuncts short and 10x looser -- that is what routed 633
     # cap-surviving users to F1 on the reference run while 080's own gate matched ~nobody.
+    # A FIFTH conjunct since register item 8: a mail that was opened is use of the mailbox F1 does not have, as on cards 080, 081 and 265
+    # ('Exchange: Sent' plus 'Received' does not include it). The count must be a measured zero: a blank cell is not one, which is stricter
+    # than card 080 (it reads a blank as zero).
     $isF1 = ($null -ne $emailTotal -and $emailTotal -eq 0) -and
+            ($null -ne $emailRead  -and $emailRead  -eq 0) -and
             ($null -ne $odTotal    -and $odTotal    -eq 0) -and
             ($null -ne $spTotal    -and $spTotal    -eq 0) -and
             ($null -ne $mailboxMB  -and $mailboxMB  -lt 5)
@@ -734,6 +746,7 @@ function Get-TargetLicenseBlockers {
     # keeps the rights, and also where the card asks the question itself or any other card books: the row does not say which license that card
     # takes. The row names the switched-off plans without their license, so a Windows plan switched off anywhere counts against every license.
     # An export without that column verifies nothing; an empty cell is a measured "nothing off" (the inventory builds it with the license list).
+    # An export without the 'Savings Breakdown' column cannot show that no other card books, so the question stays open there too (register item 8).
     $breakdown = Get-TlCell $UserRow 'Savings Breakdown'
     # The same question for every base that carries the rights and every lower rung that does not (Microsoft 365 E3, E5 or Business Premium to
     # Office 365 E1, Business Standard or Basic, a Frontline F1 or an Exchange plan alone): the cards ask it in Helpers' Set-LoaAvdRightsHold,
@@ -755,7 +768,7 @@ function Get-TargetLicenseBlockers {
             $avdTenant.UserLicenseOffTokensMap = @{ row = $offByLicense }
         }
         $avdKeeper = Get-LoaAvdSurvivor -Ctx @{ UPN = 'row'; SkuList = [string[]]$held } -Tenant $avdTenant -PriorResults @{} -RemovedSku $CurrentBaseSku
-        if (-not $avdKeeper -or -not [string]::IsNullOrWhiteSpace($breakdown) -or
+        if (-not $avdKeeper -or -not [string]::IsNullOrWhiteSpace($breakdown) -or -not $UserRow.PSObject.Properties['Savings Breakdown'] -or
             (Get-TlCell $UserRow 'Assessment') -match 'The audit cannot see Azure Virtual Desktop use') {
             $blocked = $true
             [void]$codes.Add('AVD_RIGHTS')
@@ -773,6 +786,26 @@ function Get-TargetLicenseBlockers {
         $blocked = $true
         [void]$codes.Add('FRONTLINE_HELD')
         [void]$notes.Add('the Frontline finding for this account is held for review, so a Frontline plan is not offered -- target base kept as current')
+    }
+
+    # -- Register item 8: from a Frontline F3 plan, Microsoft 365 F1 is card 265's move, and that card checks what this row does not carry
+    # (forwarding, mail protocols, a service-style name, stored mail). So F1 is shown only where the card booked the move on this row.
+    # Otherwise the plan held stays, with the reason the row gives: the card is held for review; the assessment does not propose the move; or
+    # the export has no 'Savings Breakdown' column and cannot say. A listed hold outranks an amount. Recent Copilot use holds the card as well:
+    # that hold stands aside here and gives its own reason, as for the Frontline hold above. The other two reasons do not come from it and stay.
+    if ($CurrentTier -eq 'F3' -and $CandidateTier -eq 'F1') {
+        $f1Booked = $breakdown -match '(^|;)\s*F3_TO_F1=(?!0+([.,]0+)?\s*(;|$))'
+        $f1Held = $ineligible -contains 'F3_TO_F1'
+        $f1Code = if ($f1Held -and $copilotHolds) { '' }
+                  elseif ($f1Held) { 'F3_TO_F1_HELD' }
+                  elseif (-not $UserRow.PSObject.Properties['Savings Breakdown']) { 'F3_TO_F1_UNKNOWN' }
+                  elseif (-not $f1Booked) { 'F3_TO_F1_NOT_PROPOSED' }
+                  else { '' }
+        if ($f1Code) {
+            $blocked = $true
+            [void]$codes.Add($f1Code)
+            [void]$notes.Add($script:TlF1BlockFacts[$f1Code])
+        }
     }
 
     # -- Audit finding 36: card 260 holds the move off Business Premium for this account because no lower business plan has shared computer
