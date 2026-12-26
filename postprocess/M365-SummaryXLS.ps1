@@ -546,6 +546,11 @@ function Set-LoaCustomerView {
         return
     }
     $sumCol=$headers['Assessment Summary']; $detailCol=$headers['Assessment Details']
+    # Rejoin only the workbook writer's numbered text columns. Full Findings
+    # stores the result in short lines before this workbook is saved.
+    $continuations=@(for ($part=2; $headers.ContainsKey("Assessment Details (part $part)"); $part++) {
+        $headers["Assessment Details (part $part)"]
+    })
     $Sheet.Column($sumCol).Width=48
     $Sheet.Column($detailCol).Width=32
     $Sheet.Cells[2,$sumCol,$end,$sumCol].Style.WrapText=$false
@@ -556,6 +561,12 @@ function Set-LoaCustomerView {
     for ($r=2; $r -le $end; $r++) {
         $summary = $Sheet.Cells[$r,$sumCol]
         $detail = $Sheet.Cells[$r,$detailCol]
+        foreach ($column in $continuations) {
+            $chunk=[string]$Sheet.Cells[$r,$column].Value
+            if (!$chunk) { continue }
+            if (!$chunk.StartsWith('Continued: ',[StringComparison]::Ordinal)) { throw 'Invalid assessment continuation.' }
+            $detail.Value+=$chunk.Substring('Continued: '.Length)
+        }
         if ($summary.Value) { $summary.Value=Format-LoaOfficeSummary $summary.Value }
         if ($detail.Value) {
             $findings = @(($detail.Value -split '\r?\n\r?\n') | ForEach-Object { Format-LoaOfficeText $_ })
@@ -616,6 +627,7 @@ function Set-LoaCustomerView {
             $cell.Style.Font.UnderLine=$true
         }
     }
+    foreach ($column in ($continuations|Sort-Object -Descending)) { $Sheet.DeleteColumn($column) }
 }
 
 function Add-LoaFullFindings {

@@ -1,0 +1,254 @@
+BeforeAll {
+    Import-Module ImportExcel -RequiredVersion 7.8.10
+    Import-Module "$PSScriptRoot/../modules/ConsultantReview.psm1" -Force -DisableNameChecking
+    Import-Module "$PSScriptRoot/../modules/ConsultantReviewWorkbook.psm1" -Force
+    . "$PSScriptRoot/ConsultantReview/WorkbookFixture.ps1"
+    $matrix=Get-Content "$PSScriptRoot/ConsultantReview/OutcomeMatrix.json" -Raw | ConvertFrom-Json -AsHashtable
+    function New-SafetyWitness($Root,[switch]$Premium,[string]$Fault,[string]$First='Yes',[string]$Second='Yes') {
+        $run=New-WorkbookWitness $Root -Premium:$Premium
+        $m=Get-Content "$($run.Folder)/manifest.json" -Raw|ConvertFrom-Json -AsHashtable
+        $rows=@()
+        $targets=@()
+        foreach($a in $m.Accounts) {
+            $id="row$($a.Row)"
+            foreach ($f in $a.Findings) { $f.CardHash=Get-FixtureHash $f.OccurrenceKey }
+            $rows+=@{'User Principal Name'=$id;'Estimated Annual Savings (EUR)'=0;'Estimated Compliance Cost (EUR)'=0}
+            $targets+=@{UPN=$id;CurrentBaseSku='E3';TargetBaseSku='E3';CorrectlySized=$true;Population='Assessed'
+                SecondaryBaseSku='';TargetStack=@('E3');RetainedAddOns=@();Slices=@()
+                CurrentBaseMonthlyEUR=10;TargetBaseMonthlyEUR=10;DeltaBaseAnnualEUR=0;DependencyHeld=$false;Blocked=$false;Divergence=$false;PriceGuarded=$false;IsD2Consolidation=$false}
+        }
+        $plan=@{TargetLicense=@{Users=$targets};Phases=@(@{Number=1;Packages=@()});ComplianceLane=@();Unplanned=@();Totals=@{SavingsEUR=0}}
+        $m.Failed=0
+        $m.PopulationComplete=$true
+        $m.Attempted=2
+        $m.Skipped=0
+        if ($Premium -and $Fault -ne 'withheld') {
+            $m.Accounts[1].Findings[0].Financial.ComplianceCost=102
+            $rows[1].'Estimated Compliance Cost (EUR)'=102
+        }
+        switch($Fault) {
+            'independent' {
+                $other=$m.Accounts[1].Findings[0]|ConvertTo-Json -Depth 10|ConvertFrom-Json -AsHashtable
+                $other.AccountKey=$other.Financial.AccountKey=$m.Accounts[0].AccountKey
+                $other.OccurrenceKey='a'*32
+                $other.Position=$other.DisplayOrdinal=2
+                $other.DetailHash=$m.Accounts[0].Findings[1].DetailHash
+                $other.Winner=$false
+                $m.Accounts[0].Findings[1]=$other
+            }
+            'paid' {
+                $m.Accounts[0].Findings[0].Winner=$false
+                $rows[0].'Estimated Annual Savings (EUR)'=60
+                $targets[0].TargetBaseSku='E1'
+                $targets[0].DeltaBaseAnnualEUR=60
+                $targets[0].CorrectlySized=$false
+                $other=($m.Accounts[0].Findings[0] | ConvertTo-Json -Depth 10 | ConvertFrom-Json -AsHashtable)
+                $other.OccurrenceKey='a'*32
+                $other.Winner=$true
+                $other.Position=$other.DisplayOrdinal=3
+                $other.Tag=$other.Branch='E3_TO_E1'
+                $other.Producer='200-E3ToE1.ps1'
+                $other.Reason='Unclassified'
+                $other.Financial.Savings=60
+                $m.Accounts[0].Findings+=@($other)
+            }
+            'skipped' { $m.Skipped=1;$m.Attempted=3 }
+            'otherCost' { $rows[0].'Estimated Compliance Cost (EUR)'=100 }
+            'sameTag' { $plan.Phases[0].Packages=@(@{Tags=@('SPO_PLAN_MISMATCH');Users=@(@{UPN='row1'});SavingsEUR=60}) }
+            'slice' { $targets[0].Slices=@(@{MonthlyEUR=12}) }
+            'secondary' { $targets[0].SecondaryBaseSku='E1' }
+            'retained' { $targets[0].RetainedAddOns=@('X') }
+            'stack' { $targets[0].TargetStack=@('E1') }
+            'incomplete' { $targets[0].Remove('Slices') }
+            'billing' { $targets[0].TargetBaseMonthlyEUR=11 }
+            'alternative' { $targets[0].TargetBaseSku='E1' }
+            'package' { $plan.Phases[0].Packages=@(@{Tags=@('MOVE');Users=@(@{UPN='row1'})}) }
+            'missing' { $targets[0].Remove('CurrentBaseSku') }
+            'hold' { $targets[0].DependencyHeld=$true }
+        }
+        if ($Premium -and $Fault -ne 'withheld') {
+            $plan.ComplianceLane=@(@{Tags=@('PBI_PPU_ACCESS_REVIEW');Users=@(@{UPN='row2'});ComplianceCostEUR=102})
+        }
+        $snapshot=@{Plan=$plan;Facts=@{Accounts=2;Spend=150;Potential=0;Pool=0;Compliance=0}}
+        $name="M365_RemediationPlan_$($m.Stamp).html"
+        if ($Fault -eq 'noLane') { $plan.ComplianceLane=@() }
+        if ($Fault -eq 'ghostLane') {
+            $m.Accounts[1].Findings[0].Financial.ComplianceCost=0
+            $rows[1].'Estimated Compliance Cost (EUR)'=0
+        }
+        $published=ConvertTo-Json $plan -Depth 20 -Compress|ConvertFrom-Json -AsHashtable
+        if ($Fault -eq 'renderer') {
+            $published.Phases[0].Packages=@(@{Tags=@('MOVE');Users=@(@{UPN='row1'})})
+        }
+        $wire=ConvertTo-Json $published -Depth 20 -Compress
+        Set-Content "$($run.Archive)/$name" "const REMPLAN = $wire;"
+        Copy-Item "$($run.Archive)/$name" "$($run.Folder)/archive/$name" -Force
+        $m.Files[$name]=(Get-FileHash "$($run.Archive)/$name").Hash
+        $m.Safety=& (Get-Module ConsultantReview) {param($s,$a,$r,$p) New-ReviewSafetyLedger $s $a $r $p} $snapshot $m.Accounts $rows $published
+        switch($Fault) {
+            'changedCard' {$m.Accounts[0].Findings[0].CardHash='0'*64}
+            'proofChange' {$m.Safety.Proof[0].Savings=0.01}
+            'schema' {$m.Safety.Version='01'}
+            'card' {$m.Accounts[0].Findings[0].Remove('CardHash')}
+            'digest' {$m.Safety.Digest='0'*64}
+            'tagProof' {$m.Safety.Proof[0].Remove('PackageTags')}
+        }
+        $json=ConvertTo-Json $m -Depth 30
+        [IO.File]::WriteAllText("$($run.Folder)/manifest.json",$json)
+        [IO.File]::WriteAllText("$($run.Folder)/manifest.sha256",(Get-FixtureHash $json))
+        $path=Export-LoaReviewWorkbook $run 0
+        Edit-WitnessBook $path {
+            param($q)
+            if ($First) { Set-WitnessAnswer $q 3 $First }
+            if ($Second) { Set-WitnessAnswer $q 4 $Second }
+        }
+        @{Run=$run;Batch=(Read-LoaReviewDecisions $path $run 0);Path=$path}
+    }
+}
+Describe 'R4 batch' {
+    It 'blocks a safe phone answer together with a supporting zero finding contradicting a paid move' {
+        $w=New-SafetyWitness $TestDrive -Fault paid
+        $r=Resolve-LoaReviewDecisions -Run $w.Run -Decisions $w.Batch -Preview
+        $r.Outcome|Should -BeExactly Reconcile
+        $r.Changes.Count|Should -Be 0
+        $r.Conflicts[0].Original.Savings|Should -Be 60
+        $r.Conflicts[0].Answer|Should -BeExactly Yes
+        Test-Path "$($w.Run.Folder)/disputes"|Should -BeFalse
+    }
+}
+Describe 'Decision authority' {
+    It 'applies only the approved <_> words to every linked occurrence' -ForEach 'Yes','No' {
+        $w=New-SafetyWitness $TestDrive -First $_ -Second $_
+        $result=Resolve-LoaReviewDecisions $w.Run $w.Batch -Preview
+        $result.Outcome|Should -BeExactly 'Wording only'
+        $result.Changes.Count|Should -Be 3
+        $result.Changes[0].Text|Should -BeExactly $matrix.Outcomes.PhoneRoute[$_]
+        $result.Changes[1].Text|Should -BeExactly $matrix.Outcomes.Plan2Need[$_]
+        $result.Changes[2].OccurrenceKey|Should -Not -Be $result.Changes[1].OccurrenceKey
+        $result.Changes|ConvertTo-Json|Should -Not -Match 'Record 101|Verified service'
+    }
+    It 'retains the <_> Premium qualification' -ForEach 'charged','withheld' {
+        $w=New-SafetyWitness $TestDrive -Premium -Fault $_ -Second ''
+        $r=Resolve-LoaReviewDecisions $w.Run $w.Batch -Preview
+        $r.Changes.Count|Should -Be 1
+        $r.Changes[0].Text|Should -BeExactly $matrix.Outcomes.PremiumAccess.Yes
+        $r.Changes[0].Qualification|Should -Match 'does not prove licence coverage'
+    }
+    It 'requires reconciliation for Premium No and remembers the unresolved dispute' {
+        $w=New-SafetyWitness $TestDrive -Premium -First No
+        $r=Resolve-LoaReviewDecisions $w.Run $w.Batch
+        $r.Outcome|Should -BeExactly Reconcile
+        $r.Conflicts[0].Original.Compliance|Should -Be 102
+        $r.ParentRevision|Should -BeOfType ([int])
+        $r.ParentRevision|Should -Be 0
+        @(Get-ChildItem "$($w.Run.Folder)/disputes" -File).Count|Should -Be 1
+        Edit-WitnessBook $w.Path { param($q) Set-WitnessAnswer $q 3 Yes }
+        $next=Read-LoaReviewDecisions $w.Path $w.Run 0
+        $still=Resolve-LoaReviewDecisions $w.Run $next -Preview
+        $still.Outcome|Should -BeExactly Reconcile
+        $still.OutstandingDispute|Should -BeTrue
+    }
+    It 'holds <_> even when the displayed saving is zero' -ForEach 'alternative','hold','missing','package' {
+        $w=New-SafetyWitness $TestDrive -Fault $_
+        (Resolve-LoaReviewDecisions $w.Run $w.Batch -Preview).Outcome|Should -BeExactly Reconcile
+    }
+    It 'keeps Pending unchanged' {
+        $w=New-SafetyWitness $TestDrive -First '' -Second ''
+        (Resolve-LoaReviewDecisions $w.Run $w.Batch -Preview).Outcome|Should -BeExactly Unchanged
+    }
+    It 'rejects a submitted <_>' -ForEach 'stale','cross-run','duplicate','partial','proof','version','link','effect','missing','hash','edited','extra','drift' {
+        $w=New-SafetyWitness $TestDrive
+        $b=$w.Batch
+        switch($_) {
+            stale {$b.ParentRevision=1}
+            'cross-run' {$b.RunKey='0'*32}
+            duplicate {$b.Decisions[1]=$b.Decisions[0]}
+            partial {$b.Decisions=@($b.Decisions[0])}
+            proof {$b.Decisions[0].Reference=''}
+            version {$b.Decisions[0].Version=2}
+            link {$b.Decisions[1].OccurrenceKeys=@()}
+            effect {$b.Decisions[0].Effect='Open'}
+            missing {$b.Decisions[0].Remove('Status')}
+            hash {$b.ManifestHash='A'*64}
+            extra {$b.Decisions+=@($b.Decisions[0])}
+            drift {Add-Content "$($w.Run.Folder)/manifest.json" ' '}
+            edited {Edit-WitnessBook $w.Path {param($q) Set-WitnessAnswer $q 3 No}}
+        }
+        (Resolve-LoaReviewDecisions $w.Run $b -Preview).Outcome|Should -BeExactly Invalid
+    }
+}
+Describe 'Protected ledger' {
+    It 'detects <_> without netting or rounding' -ForEach 'plus','minus','swap','confidence','blank','precision','phase','rank','pool','owner','effort','target','format','claim','order','currency','sign' {
+        $ledger=[ordered]@{Rows=@(@{Amount=1.00;Confidence='Review';Claim='P1'},@{Amount=2.00});Cards=@('A','B')
+            Facts=@{Pool=3;Missing=$null;Currency='EUR';Exact=[decimal]'1.012345';Display='1'}
+            Plan=@{Phases=@(1,2);Rank=1;Owner='Ops';Effort=1;Target='E3'}}
+        $expected=Get-LoaReviewLedgerHash $ledger
+        switch($_) {
+            plus {$ledger.Rows[0].Amount+=0.01}
+            minus {$ledger.Rows[0].Amount-=0.01}
+            swap {$ledger.Rows[0].Amount=2.00;$ledger.Rows[1].Amount=1.00}
+            confidence {$ledger.Rows[0].Confidence='High'}
+            blank {$ledger.Facts.Missing=0}
+            precision {$ledger.Facts.Exact=[decimal]'1.012346'}
+            phase {$ledger.Plan.Phases=@(2,1)}
+            rank {$ledger.Plan.Rank=2}
+            pool {$ledger.Facts.Pool=4}
+            owner {$ledger.Plan.Owner='Other'}
+            effort {$ledger.Plan.Effort=2}
+            target {$ledger.Plan.Target='E1'}
+            format {$ledger.Facts.Display='2'}
+            claim {$ledger.Rows[0].Claim=''}
+            order {$ledger.Cards=@('B','A')}
+            currency {$ledger.Facts.Currency='USD'}
+            sign {$ledger.Rows[0].Amount=-1.00}
+        }
+        Get-LoaReviewLedgerHash $ledger|Should -Not -BeExactly $expected
+    }
+    It 'requires every family and its named regression suites' {
+        $matrix.Version|Should -Be 1
+        foreach($family in 'Guest','Compliance','Premium','Routes','Gates','Inventory') {
+            $matrix.Controls[$family].Count|Should -BeGreaterThan 1
+            foreach($suite in $matrix.Controls[$family]) { "$PSScriptRoot/$suite.Tests.ps1"|Should -Exist }
+        }
+    }
+}
+Describe 'R4 independent proof' {
+    It 'matches equivalent ledgers in independent field order and rejects missing sections' {
+        $one=[ordered]@{Rows=@([ordered]@{B=1;A='A'});Cards=@();Facts=@{C=2};Plan=@{}}
+        $two=[ordered]@{Plan=@{};Cards=@();Facts=@{C=2};Rows=@([ordered]@{A='A';B=1})}
+        Get-LoaReviewLedgerHash $one|Should -BeExactly (Get-LoaReviewLedgerHash $two)
+        $two.Remove('Plan')
+        {Get-LoaReviewLedgerHash $two}|Should -Throw
+    }
+    It 'blocks hidden dependency <_>' -ForEach 'sameTag','slice','secondary','retained','stack','incomplete','billing','skipped','otherCost' {
+        $w=New-SafetyWitness $TestDrive -Fault $_
+        (Resolve-LoaReviewDecisions $w.Run $w.Batch -Preview).Outcome|Should -BeExactly Reconcile
+    }
+    It 'rejects incomplete or unknown proof <_>' -ForEach 'schema','card','digest','tagProof','proofChange','changedCard' {
+        $w=New-SafetyWitness $TestDrive -Fault $_
+        (Resolve-LoaReviewDecisions $w.Run $w.Batch -Preview).Outcome|Should -BeExactly Invalid
+    }
+    It 'keeps separate phone and SharePoint facts independent on a stable account' {
+        $w=New-SafetyWitness $TestDrive -Fault independent
+        Edit-WitnessBook $w.Path {param($q) Set-WitnessAnswer $q 5 No}
+        $b=Read-LoaReviewDecisions $w.Path $w.Run 0
+        $r=Resolve-LoaReviewDecisions $w.Run $b -Preview
+        $r.Outcome|Should -BeExactly 'Wording only'
+        $r.Changes.Count|Should -Be 3
+        $r.Changes[0].AccountKey|Should -Be $r.Changes[2].AccountKey
+        $r.Changes[2].Text|Should -BeExactly $matrix.Outcomes.Plan2Need.No
+    }
+    It 'holds a snapshot and report conflict <_>' -ForEach 'noLane','ghostLane','renderer' {
+        $w=New-SafetyWitness $TestDrive -Premium -Fault $_
+        (Resolve-LoaReviewDecisions $w.Run $w.Batch -Preview).Outcome|Should -BeExactly Reconcile
+    }
+    It 'holds explicit disputes at Pending without publishing accepted state' {
+        $w=New-SafetyWitness $TestDrive -First ''
+        Edit-WitnessBook $w.Path {param($q) $q.Cells['L3'].Value='Disputes assessment or could affect the action or amount'}
+        $b=Read-LoaReviewDecisions $w.Path $w.Run 0
+        $result=Resolve-LoaReviewDecisions $w.Run $b -Preview
+        $result.Outcome|Should -BeExactly Reconcile
+        $result.Changes.Count|Should -Be 0
+        Test-Path "$($w.Run.Folder)/disputes"|Should -BeFalse
+    }
+}

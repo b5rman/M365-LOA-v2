@@ -73,14 +73,50 @@ $contractText = Get-Content -LiteralPath $ContractPath -Raw
 $jsonDocument = [Text.Json.JsonDocument]::Parse($contractText)
 try { Assert-LoaUniqueJsonProperties $jsonDocument.RootElement } finally { $jsonDocument.Dispose() }
 $contract = $contractText | ConvertFrom-Json -AsHashtable
-if ($contract -isnot [hashtable] -or $contract.schemaVersion -isnot [long] -or $contract.schemaVersion -ne 1 -or $contract.memorySourceVersion -isnot [long] -or $contract.memorySourceVersion -ne 1) {
+if ($contract -isnot [hashtable] -or $contract.schemaVersion -isnot [long] -or $contract.schemaVersion -notin 1,2 -or $contract.memorySourceVersion -isnot [long] -or $contract.memorySourceVersion -ne 1) {
     throw 'Unsupported LOA runtime contract version.'
+}
+if ($contract.schemaVersion -eq 1 -and $contract.psbase.Keys -contains 'capabilities') {
+    throw 'Runtime contract v1 cannot declare capabilities.'
+}
+if ($contract.schemaVersion -eq 2) {
+    $caps = $contract['capabilities']
+    if ($caps -isnot [hashtable] -or $caps.psbase.Count -ne 1 -or $caps['consultantReview'] -isnot [hashtable]) {
+        throw 'Missing runtime contract review capability.'
+    }
+    $review = $caps['consultantReview']
+    if ($review.psbase.Count -ne 3 -or $review['version'] -isnot [long] -or $review['version'] -ne 1 -or
+        $review['privateSchema'] -isnot [long] -or $review['privateSchema'] -ne 1 -or
+        $review['module'] -isnot [string] -or $review['module'] -cne 'modules/ConsultantReview.psm1') {
+        throw 'Unsupported runtime contract review capability.'
+    }
+    $modules = @(
+        'AssessmentText','AuditLogCollection','CaConsultantDiagnostics','Classes'
+        'ComplianceCollection','Connection','ConsultantReview','ConsultantReviewWorkbook'
+        'DocxFinalize','EntraCollection','ExcelWriter','ExoCollection'
+        'GraphCollection','Helpers','OutputWriter','PbiActivityCollection'
+        'PstnCollection','RemediationEngine','RemediationText','ReportReproduce'
+        'ReportSnapshot','ScenarioEngine','SecureReports','SignInLogCollection'
+        'SkuInventory','SummaryEngine','TagDisplay','TargetLicense'
+        'UserContext'
+    ) | ForEach-Object { "modules/$_.psm1" }
+    $expected = @{
+        moduleFiles = $modules
+        reportScripts = @('postprocess/M365-Heatmap.ps1','postprocess/M365-SummaryXLS.ps1','postprocess/M365-RemediationPlan.ps1')
+        dataFiles = @('data/LOA_RulePack_M365.json','data/M365SkuData.json','data/M365SkuPricing.csv','remediation/RemediationActions.json')
+    }
+    foreach ($field in $expected.Keys) {
+        if ($contract[$field] -isnot [array] -or $contract[$field].Count -ne $expected[$field].Count -or
+            (Compare-Object -ReferenceObject $expected[$field] -DifferenceObject $contract[$field] -CaseSensitive)) {
+            throw "Unsupported runtime contract inventory: $field"
+        }
+    }
 }
 if ($contract.moduleDirectory -cne 'modules' -or $contract.scenarioDirectory -cne 'scenarios' -or
     $contract.classSource -cne 'modules/Classes.psm1' -or
-    $contract.entryPoints -isnot [hashtable] -or $contract.entryPoints.Count -ne 2 -or
-    $contract.entryPoints.audit -cne 'Invoke-M365LOA.ps1' -or
-    $contract.entryPoints.auditLogProbe -cne 'tools/Invoke-AuditLogProbe.ps1') {
+    $contract.entryPoints -isnot [hashtable] -or $contract.entryPoints.psbase.Count -ne 2 -or
+    $contract.entryPoints['audit'] -isnot [string] -or $contract.entryPoints['audit'] -cne 'Invoke-M365LOA.ps1' -or
+    $contract.entryPoints['auditLogProbe'] -isnot [string] -or $contract.entryPoints['auditLogProbe'] -cne 'tools/Invoke-AuditLogProbe.ps1') {
     throw 'Unsupported LOA runtime contract layout.'
 }
 $names = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)

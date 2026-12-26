@@ -682,3 +682,43 @@ Current: **v0.9.243**. Every release, newest first, is described in [CHANGELOG.m
 ## License
 
 Copyright (c) 2024-2026 B5rman. All rights reserved. See [LICENSE](LICENSE) for details.
+
+## Optional consultant review
+
+A normal audit needs no workbook. To collect a private review queue, use PowerShell 7.7 and choose a restricted, local, unsynced folder outside the checkout and report tree. Keep the private run and the new destination on the same drive.
+
+```powershell
+./Invoke-M365LOA.ps1 -ConsultantReviewRoot 'D:\Private reviews'
+```
+
+Record the exact private run folder printed by the audit. It is separate from the original reports. Open **ConsultantReview.xlsx** there and use the existing filters on **Review queue**. Enter a dated answer and evidence in the editable cells, or leave the question open. Save and close Excel. Saving alone changes no report. A run with no eligible questions may still have collection gaps. An open check retains its caveat. This initial review covers eligible individual questions only. It cannot change a price, recommendation or licence assignment.
+
+For Standard, substitute the original source directory, stamp and private folder below. Preview validates the decisions. Apply rerenders and checks the whole set before publishing a new version.
+
+```powershell
+$review = @{
+    Mode = 'Reproduce'
+    SourceFolder = 'D:\Original reports'
+    RunStamp = '20261223_120000'
+    ConsultantReviewFolder = 'D:\Private reviews\<printed-run-id>'
+    Destination = 'D:\Reviewed reports'
+}
+./Invoke-LOAReportRegeneration.ps1 @review -ValidateReviewOnly
+./Invoke-LOAReportRegeneration.ps1 @review
+```
+
+For a Secure package with review support, follow its bundled guide. Each audit, validation and Apply needs internet access for the licence check. Validation and Apply do not connect to the tenant. From the extracted package use the printed run folder in place of the example.
+
+```powershell
+.\M365-LOA.exe -ConsultantReviewRoot "D:\Private reviews"
+.\M365-LOA.exe --validate-review -ConsultantReviewFolder "D:\Private reviews\run-001"
+.\M365-LOA.exe --apply-review -ConsultantReviewFolder "D:\Private reviews\run-001" -Destination "D:\Reviewed reports"
+```
+
+Use the refreshed workbook for later decisions. For a correction supply the current revision and reason on Apply, for example `-SupersedeRevision 1 -CorrectionReason 'Evidence withdrawn'`. To reopen a fact, clear the answer and verification fields and set Pending. A material dispute requires reconciliation and a new assessment. Withdraw previously distributed reports manually.
+
+Close Excel and retry an interrupted Apply with the same destination and unchanged inputs. Preserve the journal and previous files. If the private failure record says the workbook changed, preserve edits separately and restore submitted.xlsx from the work folder matching the pending journal ID before retrying. Restore verified backups on missing or incompatible input. Do not edit the manifest or receipts. Repeating an unchanged submission returns the intact prior set.
+
+Share copies of only the five Standard customer files or the three Secure files in the new deliverables folder. Secure omits Word. Keep the original, private archive, workbooks, work folders, receipts, backups and notes restricted under the engagement retention policy. Include all copies when authorized disposal is due. Never share an entire run directory.
+
+Keep the trusted software version and pricing file used for each assessment until its review is complete. Pending pre-release R6 Standard reviews require their original checkout. If an upgrade reports changed inputs, return to that verified version or start a new assessment.

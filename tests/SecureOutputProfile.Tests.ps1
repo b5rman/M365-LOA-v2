@@ -152,3 +152,88 @@ Describe 'Secure narrative suppression' {
         } finally {$env:LOA_OUTPUT_PROFILE=$saved}
     }
 }
+
+Describe 'Unsupported review capture fails before imports and output' -Tag ReviewContract {
+    It 'refuses <_> without creating either directory' -ForEach @('Secure','Environment','Conflict','Memory','Both','Legacy','NoHeatmap','Demo') {
+        $mode=$_
+        $out="$TestDrive/public"
+        $privateRoot="$TestDrive/private"
+        $argsForRun=@{OutputFolder=$out;ConsultantReviewRoot=$privateRoot}
+        $prior=$env:LOA_OUTPUT_PROFILE,$env:LOA_RUNTIME_HOST
+        try {
+            $env:LOA_OUTPUT_PROFILE=$null
+            $env:LOA_RUNTIME_HOST=$null
+            if ($mode -in 'Secure','Both'){ $argsForRun.OutputProfile='Secure' }
+            if ($mode -in 'Environment','Both','Conflict'){ $env:LOA_OUTPUT_PROFILE='Secure' }
+            if ($mode -eq 'Conflict'){ $argsForRun.OutputProfile='Standard' }
+            if ($mode -eq 'Memory'){ $env:LOA_RUNTIME_HOST='MemoryV1' }
+            if ($mode -eq 'Demo'){ $env:LOA_RUNTIME_HOST='Demo' }
+            if ($mode -eq 'Legacy'){ $argsForRun.AssessmentTextMode='Legacy' }
+            if ($mode -eq 'NoHeatmap'){ $argsForRun.NoHeatmap=$true }
+            # Isolated entry with no connection module or config, even on regression.
+            $null=[IO.Directory]::CreateDirectory("$TestDrive/modules")
+            Copy-Item "$repo/modules/Classes.psm1" "$TestDrive/modules"
+            Copy-Item "$repo/Invoke-M365LOA.ps1" $TestDrive
+            { & "$TestDrive/Invoke-M365LOA.ps1" @argsForRun }|Should -Throw '*Consultant review requires*'
+            [string]$env:LOA_OUTPUT_PROFILE | Should -BeExactly $(if($mode -in 'Environment','Both','Conflict'){'Secure'}else{''})
+            Test-Path $out | Should -BeFalse
+            Test-Path $privateRoot | Should -BeFalse
+        } finally { $env:LOA_OUTPUT_PROFILE,$env:LOA_RUNTIME_HOST=$prior }
+    }
+}
+
+Describe 'Secure review replay after the working files have gone' -Tag SecureReplay {
+    BeforeAll {
+        . "$PSScriptRoot/ConsultantReview/Fixtures.ps1"
+        . "$PSScriptRoot/ConsultantReview/WorkbookFixture.ps1"
+        Import-Module ImportExcel -RequiredVersion 7.8.10
+    }
+    It 'captures and applies the synthetic three-report set from <_> selection' -ForEach 'Secure','Environment','Both' {
+        $tree=Join-Path $TestDrive $_
+        $x=Invoke-ReviewCapture $tree -Selector $_ -OptIn -Eligible
+        $folder=$x.Private
+        $dest=Join-Path $TestDrive ("Reviewed "+$_)
+        $book=Join-Path $folder 'ConsultantReview.xlsx'
+        $m=Get-Content "$folder/manifest.json" -Raw|ConvertFrom-Json -AsHashtable
+        $m.Profile|Should -BeExactly Secure
+        @(Get-ChildItem "$folder/archive" -File).Count|Should -Be @($m.Files.Values|Where-Object {$_}).Count
+        @(Get-ChildItem "$folder/archive/*.docx").Count|Should -Be 0
+        $before=(Get-FileHash "$($x.Reports)/*").Hash
+        [IO.Directory]::Move($x.Working,"$($x.Working)-isolated")
+        Import-Module "$tree/product/modules/ConsultantReview.psm1" -DisableNameChecking -Force
+        foreach ($name in $m.Files.Keys) {
+            $inputFile="$folder/archive/$name"
+            if ($m.Files[$name]) {
+                [IO.File]::Move($inputFile,"$inputFile.absent")
+                try { (Invoke-LoaConsultantReview Validate $folder).ExitCode|Should -Be 1 }
+                finally { [IO.File]::Move("$inputFile.absent",$inputFile) }
+            } else {
+                [IO.File]::WriteAllText($inputFile,'unexpected')
+                try { (Invoke-LoaConsultantReview Validate $folder).ExitCode|Should -Be 1 }
+                finally { [IO.File]::Delete($inputFile) }
+            }
+        }
+        Edit-WitnessBook $book {param($q)
+            Set-WitnessAnswer $q 4 'No'
+            $q.Cells[4,7].Value='2026-12-23'
+            $q.Cells[4,11].Value='private-canary'
+        }
+        (Invoke-LoaConsultantReview Validate $folder).Outcome|Should -BeExactly Validated
+        Test-Path $dest|Should -BeFalse
+        $result=Invoke-LoaConsultantReview Apply $folder -Destination $dest
+        $result.Outcome|Should -BeExactly Published
+        Split-Path $result.Target -Leaf|Should -BeExactly deliverables
+        $files=@(Get-ChildItem -LiteralPath $result.Target -Force)
+        $files.Name|Sort-Object|Should -Be @(Get-ChildItem $x.Reports -Name|Sort-Object)
+        (Get-Content "$($result.Target)/*Heatmap*.html" -Raw)|Should -Match 'SharePoint Plan 2 features are no longer needed'
+        (Invoke-LoaConsultantReview Apply $folder -Destination $dest).Outcome|Should -BeExactly Unchanged
+        Edit-WitnessBook $book {param($q)
+            foreach ($col in 5,7,9,10,11,12) { $q.Cells[4,$col].Value='' }
+            $q.Cells[4,6].Value='Pending'
+        }
+        (Invoke-LoaConsultantReview Validate $folder).Outcome|Should -BeExactly Validated
+        (Invoke-LoaConsultantReview Apply $folder -Destination $dest).ExitCode|Should -Be 1
+        (Get-FileHash "$($x.Reports)/*").Hash|Should -Be $before
+        @(Get-ChildItem $dest -Directory).Count|Should -Be 1
+    }
+}

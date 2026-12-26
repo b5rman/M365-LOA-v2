@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+Optional consultant review records dated evidence privately. Applying the workbook publishes a separately verified assessment while preserving the original files and financial results. Secure packages with runtime contract v2 support the same review workflow for the two HTML reports and the Excel assessment.
+
 Current: **v0.9.243**
 
 Newest first. Every entry records what changed for the assessments a customer sees and the

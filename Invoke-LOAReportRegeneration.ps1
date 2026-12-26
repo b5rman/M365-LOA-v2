@@ -6,6 +6,22 @@
   Reproduce preserves the recorded plan. Reassess maps the archived findings
   through today's remediation engine. Neither mode runs license detection.
   PresentationFolder can supply previously reviewed wording for older CSVs.
+.EXAMPLE
+  ./Invoke-LOAReportRegeneration.ps1 -Mode Reproduce -SourceFolder D:\Audit\Original -RunStamp 20261223_120000 -ConsultantReviewFolder D:\Private\RunKey -Destination D:\Reviewed -ValidateReviewOnly
+  Supply the actual Standard archive and private run directory. Close Excel first.
+  Remove -ValidateReviewOnly to apply. Keep all revisions at the same destination
+  on the private run's volume. Share only the five files in the new Reviewed folder.
+.NOTES
+  Edit the refreshed workbook for subsequent decisions. To reopen a confirmation,
+  clear its answer and evidence, set Pending and pass -SupersedeRevision with the
+  current revision and -CorrectionReason with a private explanation. Withdraw
+  previously distributed copies manually. A material dispute needs reassessment.
+  Keep the original and restricted history together under engagement retention
+  rules. At disposal include private work folders, receipts, copies and backups.
+  Keep the latest output intact with its original permissions. Share copies.
+  After interruption, retry unchanged. If a failure record reports a changed
+  workbook, preserve edits privately and restore submitted.xlsx from work-<Id>
+  matching pending.json. Retry before reapplying edits to the refreshed workbook.
 #>
 [CmdletBinding()]
 param(
@@ -13,16 +29,46 @@ param(
     [Parameter(Mandatory)][ValidatePattern('^\d{8}_\d{6}$')][string]$RunStamp,
     [ValidateSet('Reproduce','Reassess')][string]$Mode='Reproduce',
     [string]$PresentationFolder,
+    [string]$ConsultantReviewFolder,
+    [switch]$ValidateReviewOnly,
+    [int]$SupersedeRevision=-1,
+    [string]$CorrectionReason,
     [string]$Destination,
     [ValidateSet('Classic','Current')][string]$WordStyle='Classic',
     [ValidateSet('Standard','Secure')][string]$OutputProfile='Standard'
 )
 $ErrorActionPreference='Stop'
+$applying=$PSBoundParameters.ContainsKey('ConsultantReviewFolder') -or $ValidateReviewOnly -or $PSBoundParameters.ContainsKey('SupersedeRevision') -or $PSBoundParameters.ContainsKey('CorrectionReason')
+# Render in an isolated child scope on every pass, including ordinary Reproduce.
+$renderArchive={
+param($SourceFolder,$Destination,$Context)
+$projection=@{}
+if ($Context) {
+    $WordStyle=$Context.Style
+    if ($Context.Resolved) { $projection=@{Run=$Context.Manifest;Resolved=$Context.Resolved} }
+}
 if ($env:LOA_OUTPUT_PROFILE -eq 'Secure') { $OutputProfile='Secure' }
 foreach ($module in 'Helpers','RemediationEngine','TagDisplay','AssessmentText','RemediationText','ExcelWriter','ReportSnapshot') {
     Import-Module "$PSScriptRoot/modules/$module.psm1" -DisableNameChecking
 }
 $null=Initialize-SkuData -ScriptRoot $PSScriptRoot -WarningAction SilentlyContinue
+$shared=$Mode -eq 'Reproduce' -and !$PresentationFolder
+if ($shared) {
+    Import-Module "$PSScriptRoot/modules/ReportReproduce.psm1" -DisableNameChecking -ErrorAction Stop
+    $archive=Read-LoaReproduceArchive -SourceFolder $SourceFolder -RunStamp $RunStamp
+    if (!$Destination) { $Destination=Join-Path $SourceFolder "regenerated/$RunStamp" }
+    $view=New-LoaReproduceStage -Archive $archive -Projection $projection -WordStyle $WordStyle
+    $snapshot=$view.Snapshot
+    $accountRows=$view.Rows
+    $reviewCounts=$view.Counts
+    $plan=$snapshot.Plan
+    $f=$snapshot.Facts
+    $ic=[cultureinfo]::InvariantCulture
+    $period=$archive.Period
+    $tenant=$archive.Tenant
+    $hashes=$archive.Hashes
+    $paths=$archive.Paths
+} else {
 $base=(Get-Item -LiteralPath $SourceFolder).FullName
 if (!$Destination) { $Destination=Join-Path $base "regenerated/$RunStamp" }
 $stamp=[datetime]::ParseExact($RunStamp,'yyyyMMdd_HHmmss',[cultureinfo]::InvariantCulture)
@@ -112,6 +158,7 @@ foreach ($r in $accountRows) {
         $r.'Assessment Summary' = 'The archived findings describe the evidence available at the time of this assessment.'
     }
 }
+$reviewCounts=$null
 if ($Mode -eq 'Reproduce') {
     $plan=Read-ArchivePlan (Get-ArchiveSource RemediationPlan html)
     if (!$PresentationFolder -and !$plan['AssessmentTextMode']) {
@@ -135,23 +182,10 @@ if ($Mode -eq 'Reproduce') {
         }
         $plan.AssessmentTextMode='Reviewed'
     }
-    $plan.ComplianceLane=@(foreach ($p in $plan.ComplianceLane) { ConvertTo-LoaCompliancePackage $p })
-    foreach ($p in (Get-LoaReportPackage $plan)) {
-        foreach ($u in $p.Users) {
-            if ($p.Tags -contains 'UNASSIGNED_POOL' -or $p.Tags -contains 'TEAMS_ROOMS_BASIC') {
-                $u.Name=Format-LoaLicenseList $u.UPN $u.Name
-                continue
-            }
-            $r=$byId[$u.UPN]
-            if (!$r -or (ConvertTo-LoaReportMoney $u.SavingsEUR) -ne (ConvertTo-LoaReportMoney $r.'Estimated Annual Savings (EUR)')) {
-                throw 'Archived package member does not match this account export.'
-            }
-            $u | Add-Member NoteProperty AssessmentSummary $r.'Assessment Summary' -Force
-            $u | Add-Member NoteProperty AssessmentDetails $r.'Assessment Details' -Force
-            $u | Add-Member NoteProperty Category $r.'Assessment Category' -Force
-            $u | Add-Member NoteProperty Licenses (Format-LoaLicenseList $r.'Assigned Licenses' $r.'License Friendly Names') -Force
-        }
-    }
+    $view=New-LoaReproductionView -Rows $accountRows -Plan $plan @projection
+    $accountRows=$view.Rows
+    $plan=$view.Plan
+    $reviewCounts=$view.Counts
 } else {
     $actions=Import-RemediationActions -Path "$PSScriptRoot/remediation/RemediationActions.json"
     $config=Get-EngagementConfig -ScriptRoot $PSScriptRoot
@@ -161,7 +195,7 @@ if ($Mode -eq 'Reproduce') {
     $plan.TargetLicense=$null
 }
 Set-LoaDeadlineLabels $plan $stamp
-$snapshot=New-LoaReportSnapshot $Mode $RunStamp $period $accountRows $skuRows $summaryRows $plan $hashes
+$snapshot=New-LoaReportSnapshot $Mode $RunStamp $period $accountRows $skuRows $summaryRows $plan $hashes -ReviewCounts $reviewCounts
 $snapshot.Html=Get-LoaReportNotice $snapshot.Public
 $plan=$snapshot.Plan
 $snapshot.Public.WordStyle=$WordStyle
@@ -206,7 +240,14 @@ if ($Mode -eq 'Reassess') {
 }
 $reportRows+=New-ArchiveSummaryRow 'Reporting' $snapshot.Public.Label '' ''
 foreach ($note in $snapshot.Public.Notes) { $reportRows+=New-ArchiveSummaryRow 'Disclosure' $note.Notice $note.Available '' }
+}
 
+if ($Context) {
+    $Context.Snapshot=$snapshot
+    $Context.Rows=$accountRows
+    $Context.Counts=$reviewCounts
+    if ($Context.CheckOnly) { return }
+}
 $attempt=[guid]::NewGuid().ToString('N').Substring(0,10)
 $root=(New-Item -ItemType Directory -Force -Path $Destination).FullName
 $stage=(New-Item -ItemType Directory -Path (Join-Path $root ".working-$attempt")).FullName
@@ -220,10 +261,14 @@ $previousProfile=$env:LOA_OUTPUT_PROFILE
 $env:LOA_OUTPUT_PROFILE=$OutputProfile
 $failed=$false
 try {
+if ($shared) {
+    Write-LoaReproduceFiles -Archive $archive -View $view -Stage $stage
+} else {
 $accountRows | Export-Csv -LiteralPath $csv -Encoding utf8BOM
 $reportRows | Export-Csv -LiteralPath $exec -Encoding utf8BOM
 foreach ($src in $inventoryFile,$textFile,$groupFile,$serviceFile,$trendFile) {
     if ($src) { Copy-Item -LiteralPath $src -Destination $stage }
+}
 }
 $common=@{OutputFolder=$stage;ReportSnapshot=$snapshot;ErrorAction='Stop'}
 $remArgs=@{ReportCsv=$csv;AssessmentTextMode='Reviewed'}
@@ -235,10 +280,12 @@ if ($OutputProfile -eq 'Standard') {
     & "$PSScriptRoot/postprocess/M365-RemediationDoc.ps1" @common @remArgs -CustomerName $tenant
 }
 Write-Verbose 'Building account workbooks'
+if (!$shared) {
 $excel=@{UserRows=$accountRows;SummaryRows=$reportRows;SkuInventoryCsvPath=$inventoryFile;OutputFolder=$stage;Timestamp=$RunStamp}
 if ($groupFile) { $excel.GroupLicensingCsvPath=$groupFile }
 if ($serviceFile) { $excel.ServicePlanCsvPath=$serviceFile }
 Export-LicenseOptimizationXlsx @excel | Out-Null
+}
 & "$PSScriptRoot/postprocess/M365-SummaryXLS.ps1" @common -SourceXlsx $book
 Import-Module ImportExcel -DisableNameChecking
 if ($OutputProfile -eq 'Standard') {
@@ -324,7 +371,8 @@ $label=if ($Mode -eq 'Reproduce') {'Reproduced'} else {'Reassessed'}
 $final=Join-Path $root $label
 if (Test-Path -LiteralPath $final) { $final+="-"+$attempt }
 Invoke-LoaFileRetry { param($from,$to) [IO.Directory]::Move($from,$to) } $publish $final
-Write-Host "Validated $Mode reports in $final"
+if ($Context) { $Context.Output=$final }
+else { Write-Host "Validated $Mode reports in $final" }
 
 } catch {
     $failed=$true
@@ -342,4 +390,33 @@ Write-Host "Validated $Mode reports in $final"
             Write-Warning "Could not delete the working folder '$stage' ($($_.Exception.Message)); delete it by hand."
         }
     }
+}
+}
+if (!$applying) {
+    & $renderArchive $SourceFolder $Destination
+    return
+}
+try {
+    if (!$ConsultantReviewFolder -or !$Destination -or $Mode -ne 'Reproduce' -or
+        $PSBoundParameters.ContainsKey('PresentationFolder') -or $env:LOA_RUNTIME_HOST -or
+        $env:LOA_OUTPUT_PROFILE -eq 'Secure' -or $OutputProfile -ne 'Standard') { throw 'Unsupported review mode.' }
+    foreach ($module in 'ConsultantReview','ConsultantReviewWorkbook','ReportSnapshot') {
+        Import-Module "$PSScriptRoot/modules/$module.psm1" -DisableNameChecking -ErrorAction Stop *> $null
+    }
+    Import-Module ImportExcel -ErrorAction Stop *> $null
+    $binding=@{Folder=$ConsultantReviewFolder;Archive=$SourceFolder;RunKey=[IO.Path]::GetFileName([IO.Path]::TrimEndingDirectorySeparator($ConsultantReviewFolder))}
+    $options=@{Preview=$ValidateReviewOnly;Reason=$CorrectionReason;Supersede=$SupersedeRevision}
+    if ($PSBoundParameters.ContainsKey('WordStyle')) { $options.Style=$WordStyle }
+    $result=Invoke-LoaReviewApply $binding $Destination $RunStamp $renderArchive @options 3>$null 4>$null 5>$null 6>$null
+    Write-Output "Review $($result.Outcome). Revision $($result.Revision). Confirmed $($result.Confirmed). Open $($result.Open). Conflicts $($result.Conflicts)."
+    if ($result.Target) { Write-Output "Customer reports in $($result.Target)" }
+    if ($result.Outcome -eq 'Reconcile') {
+        Write-Output 'Resolve the dispute with a new assessment. Withdraw previously distributed reports manually.'
+        exit 2
+    }
+    if ($ValidateReviewOnly) { Write-Output 'Validation only. Rendering and publication have not been tested.' }
+    exit 0
+} catch {
+    Write-Output 'Review failed. Close Excel and check the original archive, current workbook, revision, local folders and rendering prerequisites. Check private failure records. For an interrupted apply, see Get-Help ./Invoke-LOAReportRegeneration.ps1 -Full. Retry with the same destination.'
+    exit 1
 }

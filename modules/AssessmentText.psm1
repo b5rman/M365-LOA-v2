@@ -960,7 +960,7 @@ function Get-LoaFindingText {
 }
 
 function Get-LoaAccountText {
-    param([object[]]$Findings, [pscustomobject]$Row, [UserContext]$Context)
+    param([object[]]$Findings, [pscustomobject]$Row, [UserContext]$Context, [hashtable]$ReviewLayout)
     $tags = @($Findings.Tag)
     $c = $Context
     $savings = $Row.'Estimated Annual Savings (EUR)'
@@ -1116,10 +1116,15 @@ function Get-LoaAccountText {
             if ($seen[$f.Calendar]) { $line = $line.Replace(" $($f.Calendar)", '') }
             $seen[$f.Calendar] = $true
         }
+        if ($null -ne $ReviewLayout) { $ReviewLayout.Owners[$parts.Count]=$f.Ordinal+1 }
         $parts.Add($line)
     }
     $reviewCount = @($Findings | Where-Object SupportingReview).Count
     if ($reviewCount -and $Row.'Assessment Confidence' -ne 'Review') {
+        if ($null -ne $ReviewLayout) {
+            $ReviewLayout.Supporting=$parts.Count
+            $ReviewLayout.SupportingOrdinals=@($Findings|Where-Object SupportingReview|ForEach-Object { $_.Ordinal+1 })
+        }
         $parts.Add($(if ($reviewCount -eq 1) { 'A supporting finding needs review.' } else { 'Some supporting findings need review.' }))
     }
     if ($savings -gt 0) {
@@ -1153,6 +1158,7 @@ function Get-LoaAccountText {
     }
     if ($overlap) { $parts.Add($dependency) }
     if ($cost -gt 0) { $parts.Add("Estimated annual coverage cost is $(Format-LoaAmount $cost).") }
+    if ($null -ne $ReviewLayout) { $ReviewLayout.Parts=$parts.ToArray() }
     return @{ Summary=($parts -join ' '); Details=$details.ToArray(); Status='Reviewed' }
 }
 
@@ -1191,7 +1197,7 @@ function New-LoaAssessmentPresentation {
                 -not [object]::ReferenceEquals($tagged[$i], $winner)
             $finding
         }
-        $rendered = Get-LoaAccountText -Findings @($findings) -Row $Row -Context $Context
+        $rendered = Get-LoaAccountText -Findings @($findings) -Row $Row -Context $Context -ReviewLayout $Evidence.ReviewLayout
         if ($rendered.Details.Count -ne $tagged.Count -or $rendered.Summary.Contains(' | ')) { return $fallback }
         foreach ($segment in $rendered.Details) {
             if (-not $segment.Trim() -or $segment.Contains(' | ')) { return $fallback }

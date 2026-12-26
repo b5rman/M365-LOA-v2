@@ -147,7 +147,8 @@ function Invoke-Scenarios {
         [UserContext]$Context,
 
         [Parameter()]
-        [hashtable]$TenantContext = @{}
+        [hashtable]$TenantContext = @{},
+        [Collections.Generic.List[object]]$ReviewTrace
     )
 
     $allResults = [System.Collections.Generic.List[Recommendation]]::new()
@@ -181,7 +182,14 @@ function Invoke-Scenarios {
 
         try {
             # Invoke the Evaluate scriptblock with the user context, prior results, and tenant context
-            $result = & $scenario.Evaluate $Context $priorResults $TenantContext
+            $reviewFacts = $null
+            if ($null -ne $ReviewTrace -and $scenario['ReviewEvidence']) {
+                # Opted-in producers can return branch evidence keyed by the exact card.
+                $reviewFacts = @{}
+                $result = & $scenario.Evaluate $Context $priorResults $TenantContext $reviewFacts
+            } else {
+                $result = & $scenario.Evaluate $Context $priorResults $TenantContext
+            }
         }
         catch {
             $scenariosErrored++
@@ -218,6 +226,12 @@ function Invoke-Scenarios {
                 Set-LoaAdminEvidenceHold -Rec $rec -Ctx $Context -ScenarioTag $scenario.Tag   # finding 07: last, so it holds whatever the others left booked
 
                 $allResults.Add($rec)
+                if ($null -ne $ReviewTrace) {
+                    # References only. The final rechecks below may still change this object.
+                    $source = @{ Producer=$scenario['_SourceFile']; Position=$allResults.Count; Card=$rec }
+                    if ($null -ne $reviewFacts) { $source.Facts = $reviewFacts[$rec] }
+                    $ReviewTrace.Add($source)
+                }
                 $scenariosFired++
 
                 # Log every recommendation with key details

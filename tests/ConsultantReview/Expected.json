@@ -1,0 +1,150 @@
+{
+  "Base": "d81e2e7aac9ada8109942f1ba4516063c3b93e58",
+  "Facts": {
+    "Version": 1,
+    "Mode": "Live",
+    "Run": "20261223_120000",
+    "Period": "D90",
+    "Accounts": 8,
+    "ActionAccounts": 6,
+    "Packages": 3,
+    "Effort": 4.0,
+    "Assigned": 145.2,
+    "Pool": 0.0,
+    "PoolProducts": 0,
+    "Spend": 1823.28,
+    "Potential": 145.2,
+    "Percent": 8.0,
+    "Compliance": 563.52,
+    "Planned": 145.2,
+    "Unplanned": 0.0,
+    "PlannedCompliance": 563.52,
+    "UnplannedCompliance": 0.0,
+    "Phases": [
+      145.2,
+      0.0,
+      0.0
+    ]
+  },
+  "Target": {
+    "CurrentBaseAnnualEUR": 330.96,
+    "OpportunityAnnualEUR": 0,
+    "TargetBaseAnnualEUR": 330.96,
+    "AssessedCount": 1,
+    "AdditionalAnnualEUR": 0,
+    "CommittedAnnualEUR": 0
+  },
+  "Rows": [
+    {
+      "Position": 4,
+      "Savings": "145.20",
+      "Compliance": "76.92",
+      "Tags": "CA_COMPLIANCE; GUEST_REVIEW",
+      "Confidence": "Review"
+    },
+    {
+      "Position": 8,
+      "Savings": "0",
+      "Compliance": "76.92",
+      "Tags": "CA_COMPLIANCE; SPO_PLAN_MISMATCH; E3_TO_E1",
+      "Confidence": "Review"
+    },
+    {
+      "Position": 6,
+      "Savings": "0",
+      "Compliance": "0",
+      "Tags": "DISABLED_ACCOUNT_REVIEW",
+      "Confidence": "Review"
+    },
+    {
+      "Position": 7,
+      "Savings": "0",
+      "Compliance": "76.92",
+      "Tags": "FRONTLINE_BLOCKED; CA_COMPLIANCE; E3_TO_E1",
+      "Confidence": "Review"
+    },
+    {
+      "Position": 1,
+      "Savings": "0",
+      "Compliance": "178.92",
+      "Tags": "NO_ACTIVITY; CA_COMPLIANCE; PBI_PPU_ACCESS_REVIEW",
+      "Confidence": "Review"
+    },
+    {
+      "Position": 2,
+      "Savings": "0",
+      "Compliance": "76.92",
+      "Tags": "NO_ACTIVITY; CA_COMPLIANCE",
+      "Confidence": "Review"
+    },
+    {
+      "Position": 3,
+      "Savings": "0",
+      "Compliance": "0",
+      "Tags": "NO_ACTIVITY; TEAMS_PHONE",
+      "Confidence": "Review"
+    },
+    {
+      "Position": 5,
+      "Savings": "0",
+      "Compliance": "76.92",
+      "Tags": "NO_ACTIVITY; CA_COMPLIANCE",
+      "Confidence": "Review"
+    }
+  ],
+  "Producers": [
+    "050-NoActivity.ps1,110-ComplianceGaps.ps1,174-PowerBiPpuAccessReview.ps1",
+    "050-NoActivity.ps1,110-ComplianceGaps.ps1",
+    "050-NoActivity.ps1,105-TeamsPhone.ps1",
+    "110-ComplianceGaps.ps1,125-GuestReview.ps1",
+    "050-NoActivity.ps1,110-ComplianceGaps.ps1",
+    "010-DisabledAccount.ps1",
+    "080-FrontlinePipeline.ps1,110-ComplianceGaps.ps1,190-Arbitrage.ps1",
+    "110-ComplianceGaps.ps1,245-SharePointMismatch.ps1,255-E3ToE1Downgrade.ps1"
+  ],
+  "Excel": {
+    "Absent": "0.AJ2 0.AJ4 0.AJ6 0.AJ7 0.AJ8 0.AJ9 0.BA2 0.BA3 0.BA4 0.BA5 0.BA6 0.BA7 0.BA8 0.BA9 0.BB2 0.BB3 0.BB4 0.BB5 0.BB6 0.BB7 0.BB8 0.BB9 0.BG2 0.BG3 0.BG4 0.BG5 0.BG6 0.BG7 0.BG8 0.BG9 0.BH2 0.BH3 0.BH4 0.BH5 0.BH6 0.BH7 0.BH8 0.BH9 0.BI2 0.BI3 0.BI4 0.BI5 0.BI6 0.BI7 0.BI8 0.BI9 0.BJ2 0.BJ3 0.BJ4 0.BJ5 0.BJ6 0.BJ7 0.BJ8 0.BJ9 0.BK2 0.BK3 0.BK4 0.BK5 0.BK6 0.BK7 0.BK8 0.BK9 0.BL2 0.BL3 0.BL4 0.BL5 0.BL6 0.BL7 0.BL8 0.BL9 0.BM2 0.BM3 0.BM4 0.BM5 0.BM6 0.BM7 0.BM8 0.BM9 0.BN2 0.BN3 0.BN4 0.BN5 0.BN6 0.BN7 0.BN8 0.BN9 0.DA2 0.DA3 0.DA4 0.DA5 0.DA6 0.DA7 0.DA8 0.DA9 1.AJ2 1.BA2 1.BB2 1.BG2 1.BH2 1.BI2 1.BJ2 1.BK2 1.BL2 1.BM2 1.BN2 1.DA2 6.AJ2 6.AJ5 6.AJ6 6.AJ7 6.BA2 6.BA3 6.BA4 6.BA5 6.BA6 6.BA7 6.BB2 6.BB3 6.BB4 6.BB5 6.BB6 6.BB7 6.BG2 6.BG3 6.BG4 6.BG5 6.BG6 6.BG7 6.BH2 6.BH3 6.BH4 6.BH5 6.BH6 6.BH7 6.BI2 6.BI3 6.BI4 6.BI5 6.BI6 6.BI7 6.BJ2 6.BJ3 6.BJ4 6.BJ5 6.BJ6 6.BJ7 6.BK2 6.BK3 6.BK4 6.BK5 6.BK6 6.BK7 6.BL2 6.BL3 6.BL4 6.BL5 6.BL6 6.BL7 6.BM2 6.BM3 6.BM4 6.BM5 6.BM6 6.BM7 6.BN2 6.BN3 6.BN4 6.BN5 6.BN6 6.BN7 6.DA2 6.DA3 6.DA4 6.DA5 6.DA6 6.DA7",
+    "TrueValue": "0.O2 0.O3 0.O5 0.O6 0.O7 0.O8 0.O9 0.Y5 6.O2 6.O3 6.O4 6.O5 6.O6 6.O7 6.Y4",
+    "FalseValue": "0.AN2 0.AN3 0.AN4 0.AN5 0.AN6 0.AN7 0.AN8 0.AN9 0.AV2 0.AV3 0.AV4 0.AV5 0.AV6 0.AV7 0.AV8 0.AV9 0.BS2 0.BS3 0.BS4 0.BS5 0.BS6 0.BS7 0.BS8 0.BS9 0.BU2 0.BU3 0.BU4 0.BU5 0.BU6 0.BU7 0.BU8 0.BU9 0.CI2 0.CI3 0.CI4 0.CI5 0.CI6 0.CI7 0.CI8 0.CI9 0.O4 0.Q2 0.Q3 0.Q4 0.Q5 0.Q6 0.Q7 0.Q8 0.Q9 0.X2 0.X3 0.X4 0.X5 0.X6 0.X7 0.X8 0.X9 0.Y2 0.Y3 0.Y4 0.Y6 0.Y7 0.Y8 0.Y9 0.Z2 0.Z3 0.Z4 0.Z5 0.Z6 0.Z7 0.Z8 0.Z9 1.AN2 1.AV2 1.BS2 1.BU2 1.CI2 1.O2 1.Q2 1.X2 1.Y2 1.Z2 6.AN2 6.AN3 6.AN4 6.AN5 6.AN6 6.AN7 6.AV2 6.AV3 6.AV4 6.AV5 6.AV6 6.AV7 6.BS2 6.BS3 6.BS4 6.BS5 6.BS6 6.BS7 6.BU2 6.BU3 6.BU4 6.BU5 6.BU6 6.BU7 6.CI2 6.CI3 6.CI4 6.CI5 6.CI6 6.CI7 6.Q2 6.Q3 6.Q4 6.Q5 6.Q6 6.Q7 6.X2 6.X3 6.X4 6.X5 6.X6 6.X7 6.Y2 6.Y3 6.Y5 6.Y6 6.Y7 6.Z2 6.Z3 6.Z4 6.Z5 6.Z6 6.Z7"
+  },
+  "Label": "Assessment · 23 Dec 2026 · D90",
+  "Suffix": " · Regenerated 23 Dec 2026 · Original results preserved",
+  "Html": {
+    "OptimizationHeatmap": [
+      {
+        "Before": "<p style=\"font-size:12px;color:var(--text-dim);margin:0 0 10px\">A user holds Exchange Online Plan 1 (&euro;42/yr) and is in scope of Conditional Access and Defender for Office 365 policies, but has neither entitlement assigned.</p>",
+        "After": "<p style=\"font-size:12px;color:var(--text-dim);margin:0 0 10px\">A user holds Exchange Online Plan 1 and is in scope of Conditional Access and Defender for Office 365 policies, but has neither entitlement assigned.</p>"
+      },
+      {
+        "Before": "<div class=\"ex-result save\">&rarr; &minus;&euro;42/yr saved</div>",
+        "After": "<div class=\"ex-result save\">&rarr; License cost saved</div>"
+      },
+      {
+        "Before": "&bull; Add Entra ID P1 (&euro;6.41/mo) for CA<br>",
+        "After": "&bull; Add Entra ID P1 for CA<br>"
+      },
+      {
+        "Before": "&bull; Add MDO P1 (&euro;1.73/mo) for Defender<br>",
+        "After": "&bull; Add MDO P1 for Defender<br>"
+      },
+      {
+        "Before": "<div class=\"ex-result cost\">&rarr; +&euro;98/yr additional cost</div>",
+        "After": "<div class=\"ex-result cost\">&rarr; Additional compliance cost (exact figure depends on your CSP/EA pricing)</div>"
+      },
+      {
+        "Before": "<div style='opacity:.85'>Assessment &#183; 23 Dec 2026 &#183; D90</div>",
+        "After": "<div style='opacity:.85'>Assessment &#183; 23 Dec 2026 &#183; D90 &#183; Regenerated 23 Dec 2026 &#183; Original results preserved</div>"
+      }
+    ],
+    "RemediationPlan": [
+      {
+        "Before": "<div style='opacity:.85'>Assessment &#183; 23 Dec 2026 &#183; D90</div>",
+        "After": "<div style='opacity:.85'>Assessment &#183; 23 Dec 2026 &#183; D90 &#183; Regenerated 23 Dec 2026 &#183; Original results preserved</div>"
+      },
+      {
+        "Before": "const PROGRESS_KEY = \"loa-remplan::Fixture::20261223_120000\";",
+        "After": "const PROGRESS_KEY = \"loa-remplan::Fixture::Reproduce::20261223_120000\";"
+      }
+    ]
+  }
+}

@@ -278,6 +278,34 @@ function Export-LicenseOptimizationXlsx {
         }
     }
 
+    # Excel cannot open a sheet with more than 32,767 characters in a cell.
+    # Only oversized rows need continuations. Keep the same columns across
+    # every row for Export-Excel, including filtered category sheets.
+    if ($reviewed) {
+        $part=2
+        $field='Assessment Details'
+        while (@($xlsxUserRows | Where-Object { $_.$field.Length -gt 32767 }).Count) {
+            $next="Assessment Details (part $part)"
+            foreach ($copy in $xlsxUserRows) {
+                $text=[string]$copy.$field
+                $rest=''
+                if ($text.Length -gt 32767) {
+                    $cut=$text.LastIndexOf([char]' ',30000,2000)+1
+                    if (!$cut) {
+                        $cut=30000
+                        if ([char]::IsHighSurrogate($text[$cut-1]) -or $text[$cut-1] -eq [char]13) { $cut-- }
+                    }
+                    $copy.$field=$text.Substring(0,$cut)
+                    # Keep a continuation beginning with '=' or digits literal.
+                    $rest='Continued: '+$text.Substring($cut)
+                }
+                $copy|Add-Member NoteProperty $next $rest
+            }
+            $field=$next
+            $part++
+        }
+    }
+
     $xlFile = Join-Path $OutputFolder "M365_LicenseOptimization_$Timestamp.xlsx"
     if ($env:LOA_OUTPUT_PROFILE -eq 'Secure') {
         Write-Verbose -Message "[INFO] Output XLSX: $([System.IO.Path]::GetFileName($xlFile))"
