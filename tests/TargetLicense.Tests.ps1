@@ -579,12 +579,23 @@ Describe 'Accuracy fold -- Get-TargetLicenseBlockers + measured gates (R1/B1/A1/
             $u.BlockCodes | Should -Not -Contain 'VDI_OR_CLOUD_PC'
             $u.Tier       | Should -Be 'F1' -Because 'a Business Cloud PC must not push this seat off the rung its usage supports'
         }
-        It 'A5 is not a keep-current block from Microsoft 365 E5 -- a Cloud PC holder is right-sized to Microsoft 365 E3, as card 080 proposes' {
-            $u = Get-BlkTier @{ 'Assigned Licenses'='SPE_E5; CPC_E_2C_8GB_128GB'; 'Mailbox Size (MB)'='9000' } -Cur 'E5' -Base 'SPE_E5'
+        It 'A5 is not a keep-current block from Microsoft 365 E5 where card 080 booked the move -- a Cloud PC holder is right-sized to Microsoft 365 E3' {
+            $u = Get-BlkTier @{ 'Assigned Licenses'='SPE_E5; CPC_E_2C_8GB_128GB'; 'Mailbox Size (MB)'='9000'; 'Savings Breakdown'='FRONTLINE=256.44' } -Cur 'E5' -Base 'SPE_E5'
             $u.Tier      | Should -Be 'E3'
             $u.FloorTier | Should -Be 'E3'
             $u.Blocked   | Should -BeFalse
             $u.BlockCodes | Should -Contain 'CLOUD_PC_PLAN'
+        }
+        It 'A5 keeps Microsoft 365 E5 where the row does not show that card 080 booked the move to E3: <Code>' -ForEach @(
+            @{ Code = 'CLOUD_PC_E3_NOT_BOOKED'; Extra = @{ 'Savings Breakdown' = '' } }
+            @{ Code = 'CLOUD_PC_E3_UNKNOWN'; Extra = @{} }
+        ) {
+            $u = Get-BlkTier (@{ 'Assigned Licenses'='SPE_E5; CPC_E_2C_8GB_128GB'; 'Mailbox Size (MB)'='9000' } + $Extra) -Cur 'E5' -Base 'SPE_E5'
+            $u.Tier      | Should -Be 'E5'
+            $u.FloorTier | Should -Be 'E5'
+            $u.Blocked   | Should -BeTrue
+            $u.BlockCodes | Should -Contain $Code
+            $u.BlockCodes | Should -Not -Contain 'CLOUD_PC_PLAN'
         }
         It 'A5 stays a FLOOR below Microsoft 365 E3 -- an Office 365 E1 holder with a Cloud PC is still right-sized to F3' {
             $u = Get-BlkTier @{ 'Assigned Licenses'='STANDARDPACK; CPC_E_2C_8GB_128GB'; 'Mailbox Size (MB)'='2'

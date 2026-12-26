@@ -77,8 +77,19 @@ $script:TL_TagImpliedTier = @{
 # (current - F3) is then more than the card booked. The row says what the card booked ('Savings Breakdown'), so for these tags that amount is
 # the ceiling of what the package captures of the base move. The rest stays Additional.
 $script:TL_BookedCapTags = @('FRONTLINE', 'FRONTLINE_RESCUE')
-# What the view says where the plan card 080 proposes for a Cloud PC decides the target (code CLOUD_PC_PLAN).
-$script:TlCloudPcPlanFact = "the assessment keeps Microsoft 365 E3 for this account's Windows 365 Cloud PC, so no smaller plan is offered here"
+# What the view says where a Windows 365 Cloud PC decides the plan (code CLOUD_PC_PLAN): the plan held is kept, or Microsoft 365 E3 is the
+# lowest plan considered from a dearer suite. Both speak of this account only: beside a Frontline Cloud PC the assessment can still propose
+# Microsoft 365 F3 from E3, and that row carries neither sentence.
+$script:TlCloudPcKeptFact = "the assessment books no move to a plan below Microsoft 365 E3 for this account's Windows 365 Cloud PC, so the plan held is kept"
+$script:TlCloudPcLiftFact = "the assessment books no move to a plan below Microsoft 365 E3 for this account's Windows 365 Cloud PC, so Microsoft 365 E3 is the lowest plan considered here"
+# From Microsoft 365 E5 the view shows Microsoft 365 E3 only where card 080 booked that move on the row: an amount above zero under one of its
+# two tags in 'Savings Breakdown' (owner, 2026-12-26). No other card moves a base plan to Microsoft 365 E3. Why the plan held is kept
+# otherwise, by block code: the card booked nothing (a mailbox hold stops it before its Cloud PC step, for one), or the export cannot say.
+$script:TlCloudPcE3BookedPattern = '(^|;)\s*(' + (($script:TL_BookedCapTags | ForEach-Object { [regex]::Escape($_) }) -join '|') + ')=(?!0+([.,]0+)?\s*(;|$))'
+$script:TlCloudPcE3Facts = @{
+    'CLOUD_PC_E3_NOT_BOOKED' = "the assessment books no move to Microsoft 365 E3 for this account's Windows 365 Cloud PC, so the plan held is kept"
+    'CLOUD_PC_E3_UNKNOWN'    = "this export does not show whether the assessment books a move to Microsoft 365 E3 for this account's Windows 365 Cloud PC, so the plan held is kept"
+}
 
 # D2 = suite consolidation/upgrade tags. A user carrying one of these is being consolidated UP or
 # sideways by a package while the usage model may still identify a base DOWNGRADE. These tags are
@@ -351,7 +362,7 @@ $script:TlTelephoneFact = 'the licenses held include Teams Phone, a calling plan
 # Register item 8. From a Frontline F3 plan, Microsoft 365 F1 is card 265's move. Why the view does not show it, by block code.
 $script:TlF1BlockFacts = @{
     'F3_TO_F1_HELD'         = 'the finding that proposes Microsoft 365 F1 for this account is held for review, so F1 is not offered -- target base kept as current'
-    'F3_TO_F1_NOT_PROPOSED' = 'the assessment does not propose Microsoft 365 F1 for this account, and this view does not carry what that finding checks about the mailbox -- target base kept as current'
+    'F3_TO_F1_NOT_PROPOSED' = 'the assessment books no move to Microsoft 365 F1 for this account, and this view does not carry everything that finding checks -- target base kept as current'
     'F3_TO_F1_UNKNOWN'      = 'this export does not show whether the assessment proposes Microsoft 365 F1 for this account -- target base kept as current'
 }
 
@@ -528,19 +539,34 @@ function Get-UsageBaseTier {
     # (its GUARD 3): Microsoft 365 E3 from a dearer suite, for Cloud PC Enterprise and Frontline alike. On Microsoft 365 E3 itself a Cloud PC
     # Enterprise keeps the plan; beside a Frontline Cloud PC only, Microsoft 365 F3 may still be shown (the floor in the blockers raises F1 to
     # F3), but not Office 365 E1, which has none of the prerequisites. This is the assessment's choice, not a licensing rule: F3 carries the
-    # prerequisites too. Plans below Microsoft 365 E3 and the business plans keep the floor in Get-TargetLicenseBlockers, and so does a
-    # suite that does not supply the prerequisites itself (Office 365 E3 or E5): the card proposes nothing there.
-    # The lift comes BEFORE the blockers are asked, so a hold, an archive or the Azure Virtual Desktop question is judged for the plan that
-    # is shown, as on the card. An account that keeps its plan is asked for the usage candidate, so every other reason is kept as well.
-    $cpcLifted = $false; $cpcKeepsPlan = $false
+    # prerequisites too. The plan is NOT kept where the other licenses held supply all three prerequisites (Get-CpcPrereqSurvivors over the
+    # held list, the question card 255 asks): card 255 may book Office 365 E1 on that row, and the view is as it was before this rule.
+    # Plans below Microsoft 365 E3 and the business plans keep the floor in Get-TargetLicenseBlockers. So does a suite that does not supply
+    # the prerequisites itself (Office 365 E3 or E5): card 080 proposes Microsoft 365 E3 there as well, the view keeps its floor, and only
+    # the captured amount is held to what the card booked (TL_BookedCapTags).
+    # The lift comes BEFORE the blockers are asked, so an archive or the Azure Virtual Desktop question is judged for Microsoft 365 E3, the
+    # plan that is shown. An account that keeps its plan is asked for the usage candidate, so every other reason is kept as well.
+    # From Microsoft 365 E5 the move to E3 is shown only where the row says card 080 booked it (TlCloudPcE3BookedPattern). The card books
+    # nothing on a mailbox hold, for one, and the view does not offer a plan the card withheld: the plan held is kept, with the reason the
+    # row gives (TlCloudPcE3Facts). An export without the 'Savings Breakdown' column cannot say, and the plan is kept there too. Where the
+    # other licenses held supply all three prerequisites and the card booked nothing, the row is left to the other checks, as from E3.
+    $cpcLifted = $false; $cpcKeepsPlan = $false; $cpcE3Code = ''
     $cpcHeldSkus = @((Get-TlCell $UserRow 'Assigned Licenses') -split '\s*;\s*' | Where-Object { $_ })
     if ($family -eq 'Enterprise' -and $CurrentTier -in @('E5', 'E3') -and $script:TlTierRank[$tier] -lt $script:TlTierRank['E3'] -and
         @($cpcHeldSkus | Where-Object { Test-CpcRequiresSuitePrereq -Sku $_ }).Count -gt 0 -and
         (Test-SkuBundlesCpcPrereq -Sku $CurrentBaseSku -SkuData $SkuData)) {
-        if ($CurrentTier -eq 'E5') { $tier = 'E3'; $cpcLifted = $true }
+        $cpcOthers = Get-CpcPrereqSurvivors -SkuList $cpcHeldSkus -RemovedSku $CurrentBaseSku -SkuData $SkuData
+        $cpcKeptByOthers = $cpcOthers.Intune -and $cpcOthers.Entra -and $cpcOthers.Windows
+        if ($CurrentTier -eq 'E5') {
+            if ((Get-TlCell $UserRow 'Savings Breakdown') -match $script:TlCloudPcE3BookedPattern) { $tier = 'E3'; $cpcLifted = $true }
+            elseif (-not $cpcKeptByOthers) {
+                $cpcKeepsPlan = $true
+                $cpcE3Code = if ($UserRow.PSObject.Properties['Savings Breakdown']) { 'CLOUD_PC_E3_NOT_BOOKED' } else { 'CLOUD_PC_E3_UNKNOWN' }
+            }
+        }
         else {
             $cpcFrontlineOnly = @($cpcHeldSkus | Where-Object { Test-CpcEnterpriseSku $_ }).Count -eq 0
-            $cpcKeepsPlan = -not ($cpcFrontlineOnly -and $tier -in $script:TlKioskTiers)
+            $cpcKeepsPlan = -not $cpcKeptByOthers -and -not ($cpcFrontlineOnly -and $tier -in $script:TlKioskTiers)
         }
     }
     # Audit finding 31: no move down to a Frontline plan fits recent Copilot use, so the next plan up is the candidate. Whether that one
@@ -557,8 +583,9 @@ function Get-UsageBaseTier {
     $flFloor = [string]$fl.FloorTier; $flReview = [bool]$fl.Review
     if ($cpcLifted -or $cpcKeepsPlan) {
         # Register item 9: the Cloud PC decides the plan. Keeping the plan held is a block (never a validated plan); the move to E3 is a note.
-        $flCodes = [string[]]@($flCodes + 'CLOUD_PC_PLAN')
-        $flReason = @($flReason, $script:TlCloudPcPlanFact | Where-Object { $_ }) -join ' -- '
+        if ($cpcE3Code) { $flCodes = [string[]]@($flCodes + $cpcE3Code) } else { $flCodes = [string[]]@($flCodes + 'CLOUD_PC_PLAN') }
+        $cpcFact = if ($cpcE3Code) { $script:TlCloudPcE3Facts[$cpcE3Code] } elseif ($cpcKeepsPlan) { $script:TlCloudPcKeptFact } else { $script:TlCloudPcLiftFact }
+        $flReason = @($flReason, $cpcFact | Where-Object { $_ }) -join ' -- '
         $flReview = $true
         if ($cpcKeepsPlan) { $flBlocked = $true; $flFloor = $CurrentTier }
         elseif (-not $flBlocked) { $flFloor = 'E3' }
@@ -592,6 +619,7 @@ function Get-UsageBaseTier {
         Blocked = $flBlocked; BlockCodes = $flCodes; BlockReason = $flReason
         FloorTier = $flFloor; Review = $flReview
         ForceWithTeamsBound = [bool]$forceBound
+        CloudPcLifted = [bool]$cpcLifted   # Microsoft 365 E3 is the assessment's choice for the Cloud PC, not what the usage shows
     }
 }
 
@@ -1678,10 +1706,11 @@ function Build-TargetLicenseModel {
         # same conservative direction as the FRONTLINE_DOWNGRADE 'F3' call above.
         $isBaseSlice = ($sl.Kind -eq 'BaseTier' -or $sl.Kind -eq 'Collapsed')
         # The ceiling for the two tags of card 080 (see TL_BookedCapTags), per month. $null = no ceiling: another tag, another kind of slice,
-        # an export without the column, or a row that names no amount for the tag.
+        # or an export without the column. A row that HAS the column and names no amount for the tag is a card that booked nothing (OutputWriter
+        # writes a pair for every card that books), so its ceiling is 0: the plan can file a row under a tag whose own card booked nothing.
         $bookedCap = $null
-        if ($isBaseSlice -and $rtag -in $script:TL_BookedCapTags -and $null -ne $bookedByTag -and $bookedByTag.ContainsKey($rtag)) {
-            $bookedCap = [decimal]$bookedByTag[$rtag] / 12
+        if ($isBaseSlice -and $rtag -in $script:TL_BookedCapTags -and $null -ne $bookedByTag) {
+            $bookedCap = if ($bookedByTag.ContainsKey($rtag)) { [decimal]$bookedByTag[$rtag] / 12 } else { [decimal]0 }
         }
 
         # ORDER IS LOAD-BEARING: ExoOnly must be tested BEFORE the cap. Resolve-TargetBaseSku's
@@ -1726,6 +1755,11 @@ function Build-TargetLicenseModel {
             $overlapNote = if ($committed -gt [decimal]0) { ' Committed books the conservative overlap only.' }
                            else { ' The package implies no base-rung move here, so nothing is booked as committed.' }
             $row.DivergenceNote="Plan package targets $impliedTier; the usage model targets $($usage.Tier) -- review which applies.$overlapNote"
+            # Register item 9: on a row the Cloud PC lifted, the tag's rung says nothing of the plan card 080 names (it can name Microsoft 365 E3
+            # under these tags), and the plan shown is the assessment's choice, not the usage model's.
+            if ($usage.CloudPcLifted -and $rtag -in $script:TL_BookedCapTags) {
+                $row.DivergenceNote="The plan package is filed under a Frontline move; for the Windows 365 Cloud PC this view considers $($usage.Tier) -- review which applies.$overlapNote"
+            }
             if ($committed -le [decimal]0) {
                 # Zero overlap -> the slice stays UNREALIZED. Booking a 0 while labelling the row
                 # 'Committed' would claim the plan packages this move (Task 22 counts committed rows
@@ -1818,7 +1852,9 @@ function Build-TargetLicenseModel {
     # Identifier-free by contract (SKU / tier / EUR only): the T3 leak test reads this field, and a
     # UPN or display name here would put a person's identity on a customer-facing card.
     $capNote = if ($bookedCapBound) { ' The package the plan files this account under booked less than this base move and may name another plan -- only what it booked counts as captured; review which plan applies.' } else { '' }
-    $row.Evidence = "Current base $(Format-LoaLicenseList $cur.BaseSku) ($($cur.Tier), $($cur.Teams)) at EUR $(Format-TlAmount $cur.MonthlyEUR)/mo -- usage indicates $($usage.Tier) ($($usage.Teams)). Target $(Format-LoaLicenseList $tgt.TargetSku) at EUR $(Format-TlAmount $targetTotal)/mo -- base delta EUR $(Format-TlAmount $delta)/mo (EUR $(Format-TlAmount ($delta*12))/yr).$altNote$addNote$secNote$blkNote$capNote$unpackagedNote"
+    # Register item 9: Microsoft 365 E3 for a Cloud PC is the assessment's choice, so the row does not say the usage indicates it.
+    $usageLead = if ($usage.CloudPcLifted) { "usage indicates a plan below E3, and $($usage.Tier) ($($usage.Teams)) is considered for the Windows 365 Cloud PC" } else { "usage indicates $($usage.Tier) ($($usage.Teams))" }
+    $row.Evidence = "Current base $(Format-LoaLicenseList $cur.BaseSku) ($($cur.Tier), $($cur.Teams)) at EUR $(Format-TlAmount $cur.MonthlyEUR)/mo -- $usageLead. Target $(Format-LoaLicenseList $tgt.TargetSku) at EUR $(Format-TlAmount $targetTotal)/mo -- base delta EUR $(Format-TlAmount $delta)/mo (EUR $(Format-TlAmount ($delta*12))/yr).$altNote$addNote$secNote$blkNote$capNote$unpackagedNote"
     return [PSCustomObject]$row
 }
 
