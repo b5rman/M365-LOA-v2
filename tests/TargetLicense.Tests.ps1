@@ -543,12 +543,16 @@ Describe 'Accuracy fold -- Get-TargetLicenseBlockers + measured gates (R1/B1/A1/
         }
 
         # -- A5: Cloud PC prerequisite FLOOR ----------------------------------------------------
-        It 'A5: a Windows 365 Enterprise holder floors at F3 -- E1/F1 carry none of Intune + Entra P1 + Windows Enterprise' {
+        # Register item 9: on Microsoft 365 E3 or E5 the view follows card 080 (its GUARD 3). A Cloud PC Enterprise keeps Microsoft 365 E3, as a
+        # block and never as a validated plan; from E5 the plan shown is E3. tests/RightSizingCardAgreement.Tests.ps1 runs the cards beside it.
+        It 'A5: a Windows 365 Enterprise holder on Microsoft 365 E3 keeps the plan -- E1/F1 carry none of Intune + Entra P1 + Windows Enterprise' {
             $u = Get-BlkTier @{ 'Assigned Licenses'='SPE_E3; CPC_E_2C_8GB_128GB'; 'Mailbox Size (MB)'='2'
                                 'Exchange: Sent'='0'; 'Exchange: Received'='0'; 'Exchange: Read'='0' }
-            $u.FloorTier  | Should -Be 'F3'
-            $u.Tier       | Should -Be 'F3'
+            $u.FloorTier  | Should -Be 'E3'
+            $u.Tier       | Should -Be 'E3'
+            $u.Blocked    | Should -BeTrue
             $u.BlockCodes | Should -Contain 'VDI_OR_CLOUD_PC'
+            $u.BlockCodes | Should -Contain 'CLOUD_PC_PLAN'
         }
         It 'A5: on the Business ladder the Cloud PC floor is Business Premium' {
             $u = Get-BlkTier @{ 'Assigned Licenses'='SPB; CPC_E_2C_8GB_128GB'; 'Mailbox Size (MB)'='2'
@@ -575,10 +579,20 @@ Describe 'Accuracy fold -- Get-TargetLicenseBlockers + measured gates (R1/B1/A1/
             $u.BlockCodes | Should -Not -Contain 'VDI_OR_CLOUD_PC'
             $u.Tier       | Should -Be 'F1' -Because 'a Business Cloud PC must not push this seat off the rung its usage supports'
         }
-        It 'A5 is a FLOOR, not a keep-current block -- a Cloud PC holder is still right-sized to a rung above the floor' {
+        It 'A5 is not a keep-current block from Microsoft 365 E5 -- a Cloud PC holder is right-sized to Microsoft 365 E3, as card 080 proposes' {
             $u = Get-BlkTier @{ 'Assigned Licenses'='SPE_E5; CPC_E_2C_8GB_128GB'; 'Mailbox Size (MB)'='9000' } -Cur 'E5' -Base 'SPE_E5'
-            $u.Tier    | Should -Be 'E1'
-            $u.Blocked | Should -BeFalse
+            $u.Tier      | Should -Be 'E3'
+            $u.FloorTier | Should -Be 'E3'
+            $u.Blocked   | Should -BeFalse
+            $u.BlockCodes | Should -Contain 'CLOUD_PC_PLAN'
+        }
+        It 'A5 stays a FLOOR below Microsoft 365 E3 -- an Office 365 E1 holder with a Cloud PC is still right-sized to F3' {
+            $u = Get-BlkTier @{ 'Assigned Licenses'='STANDARDPACK; CPC_E_2C_8GB_128GB'; 'Mailbox Size (MB)'='2'
+                                'Exchange: Sent'='0'; 'Exchange: Received'='0'; 'Exchange: Read'='0' } -Cur 'E1' -Base 'STANDARDPACK'
+            $u.Tier      | Should -Be 'F3'
+            $u.FloorTier | Should -Be 'F3'
+            $u.Blocked   | Should -BeFalse
+            $u.BlockCodes | Should -Not -Contain 'CLOUD_PC_PLAN'
         }
 
         # -- A3 / A4: disclosure only (money deferred to v1.1) -----------------------------------

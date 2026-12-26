@@ -53,7 +53,8 @@ $script:TL_OffLadderTags= @('EXO_ONLY_DOWNGRADE')
 #   * FRONTLINE_DOWNGRADE -- 081 emits it for both its F3 and its F1 leg; mapped F3 (the dearer).
 #     An F1 entry would overstate the sellable number on every F3-booked row.
 #   * FRONTLINE -- 080 carries the same tag on its F3 and its F1 target (080:212-224 picks between
-#     them on usage, 080:302 tags the one rec); mapped F3.
+#     them on usage, 080:302 tags the one rec); mapped F3. It carries the tag on a move to Microsoft 365
+#     E3 for a Cloud PC as well, which is DEARER than F3: TL_BookedCapTags below closes that gap.
 #   * FRONTLINE_RESCUE -- 080's rescue leg (080:94-97) targets Business Basic on a non-Enterprise
 #     tenant under the 250-seat arbitrage gate and E1 otherwise. Mapped E1 (8.70 vs Business Basic
 #     6.37), the dearer of the two, so a Business-family rescue row under-commits. A family-aware
@@ -70,6 +71,14 @@ $script:TL_TagImpliedTier = @{
     'FRONTLINE_DOWNGRADE'= 'F3'
     'EXO_ONLY_DOWNGRADE' = 'ExoOnly'
 }
+
+# Register item 9. The rung above is the tag's CHEAPEST target for the two tags of card 080, not its dearest: for a Windows 365 Cloud PC the
+# card moves the account to Microsoft 365 E3 under the same tags (FRONTLINE from its GUARD 3, FRONTLINE_RESCUE from the archive rescue), and
+# (current - F3) is then more than the card booked. The row says what the card booked ('Savings Breakdown'), so for these tags that amount is
+# the ceiling of what the package captures of the base move. The rest stays Additional.
+$script:TL_BookedCapTags = @('FRONTLINE', 'FRONTLINE_RESCUE')
+# What the view says where the plan card 080 proposes for a Cloud PC decides the target (code CLOUD_PC_PLAN).
+$script:TlCloudPcPlanFact = "the assessment keeps Microsoft 365 E3 for this account's Windows 365 Cloud PC, so no smaller plan is offered here"
 
 # D2 = suite consolidation/upgrade tags. A user carrying one of these is being consolidated UP or
 # sideways by a package while the usage model may still identify a base DOWNGRADE. These tags are
@@ -515,19 +524,49 @@ function Get-UsageBaseTier {
     } else {
         $tier = 'F3'
     }
+    # Register item 9: an account with a Windows 365 Cloud PC whose prerequisites come with a suite is shown the plan card 080 proposes
+    # (its GUARD 3): Microsoft 365 E3 from a dearer suite, for Cloud PC Enterprise and Frontline alike. On Microsoft 365 E3 itself a Cloud PC
+    # Enterprise keeps the plan; beside a Frontline Cloud PC only, Microsoft 365 F3 may still be shown (the floor in the blockers raises F1 to
+    # F3), but not Office 365 E1, which has none of the prerequisites. This is the assessment's choice, not a licensing rule: F3 carries the
+    # prerequisites too. Plans below Microsoft 365 E3 and the business plans keep the floor in Get-TargetLicenseBlockers, and so does a
+    # suite that does not supply the prerequisites itself (Office 365 E3 or E5): the card proposes nothing there.
+    # The lift comes BEFORE the blockers are asked, so a hold, an archive or the Azure Virtual Desktop question is judged for the plan that
+    # is shown, as on the card. An account that keeps its plan is asked for the usage candidate, so every other reason is kept as well.
+    $cpcLifted = $false; $cpcKeepsPlan = $false
+    $cpcHeldSkus = @((Get-TlCell $UserRow 'Assigned Licenses') -split '\s*;\s*' | Where-Object { $_ })
+    if ($family -eq 'Enterprise' -and $CurrentTier -in @('E5', 'E3') -and $script:TlTierRank[$tier] -lt $script:TlTierRank['E3'] -and
+        @($cpcHeldSkus | Where-Object { Test-CpcRequiresSuitePrereq -Sku $_ }).Count -gt 0 -and
+        (Test-SkuBundlesCpcPrereq -Sku $CurrentBaseSku -SkuData $SkuData)) {
+        if ($CurrentTier -eq 'E5') { $tier = 'E3'; $cpcLifted = $true }
+        else {
+            $cpcFrontlineOnly = @($cpcHeldSkus | Where-Object { Test-CpcEnterpriseSku $_ }).Count -eq 0
+            $cpcKeepsPlan = -not ($cpcFrontlineOnly -and $tier -in $script:TlKioskTiers)
+        }
+    }
     # Audit finding 31: no move down to a Frontline plan fits recent Copilot use, so the next plan up is the candidate. Whether that one
     # fits is asked of the target itself (Build-TargetLicenseModel), as on the cards: 080 is held there, and 255 or 145 may still book.
-    $copilotLift = $copilot.InUse -and $tier -in 'F1', 'F3'
+    # An account that keeps its plan for the Cloud PC is not lifted: the blockers are asked for the usage candidate, with or without Copilot use.
+    $copilotLift = $copilot.InUse -and $tier -in 'F1', 'F3' -and -not $cpcKeepsPlan
     if ($copilotLift) { $tier = if ($family -eq 'Business') { 'BusinessBasic' } else { 'E1' } }
 
     # Accuracy-fold blockers -- MUST run BEFORE the right-size cap: a floor can RAISE a candidate,
     # and the cap below still has the final word (it can never let a floor push a target upward).
     $fl = Get-TargetLicenseBlockers -UserRow $UserRow -CandidateTier $tier -CurrentTier $CurrentTier `
               -Family $family -CurrentBaseSku $CurrentBaseSku -SkuData $SkuData
-    if ($fl.FloorTier) {
-        $fRank = if ($script:TlTierRank.ContainsKey($fl.FloorTier)) { $script:TlTierRank[$fl.FloorTier] } else { 0 }
+    $flBlocked = [bool]$fl.Blocked; $flCodes = [string[]]@($fl.Codes); $flReason = [string]$fl.Reason
+    $flFloor = [string]$fl.FloorTier; $flReview = [bool]$fl.Review
+    if ($cpcLifted -or $cpcKeepsPlan) {
+        # Register item 9: the Cloud PC decides the plan. Keeping the plan held is a block (never a validated plan); the move to E3 is a note.
+        $flCodes = [string[]]@($flCodes + 'CLOUD_PC_PLAN')
+        $flReason = @($flReason, $script:TlCloudPcPlanFact | Where-Object { $_ }) -join ' -- '
+        $flReview = $true
+        if ($cpcKeepsPlan) { $flBlocked = $true; $flFloor = $CurrentTier }
+        elseif (-not $flBlocked) { $flFloor = 'E3' }
+    }
+    if ($flFloor) {
+        $fRank = if ($script:TlTierRank.ContainsKey($flFloor)) { $script:TlTierRank[$flFloor] } else { 0 }
         $tRank = if ($script:TlTierRank.ContainsKey($tier)) { $script:TlTierRank[$tier] } else { 0 }
-        if ($tRank -lt $fRank) { $tier = $fl.FloorTier }
+        if ($tRank -lt $fRank) { $tier = $flFloor }
     }
     # A2's entitlement floor overrides the usage-derived position. Whether it BOUND -- i.e. actually
     # lifted a no-Teams answer -- is a different fact from whether it fired, and it is the one Build
@@ -544,13 +583,14 @@ function Get-UsageBaseTier {
     if ($tgtRank -ge $curRank) { $tier = $CurrentTier }
 
     # The plan after a Frontline plan is no smaller than the one held, or lacks what a Cloud PC needs (the F3 floor above says nothing of
-    # E1): nothing is left to propose. The view has no E3 step, so it shows nothing where card 080 moves a Cloud PC user from E5 to E3.
+    # E1): nothing is left to propose. Where card 080 moves a Cloud PC user from E5 to E3 the candidate is E3 before this lift is asked
+    # (register item 9), so that move is shown and the Copilot gate is asked for E3 itself.
     $copilotStay = $copilotLift -and ($tier -eq $CurrentTier -or @($fl.Codes) -contains 'VDI_OR_CLOUD_PC')
 
     return [pscustomobject]@{
         Tier = $tier; Teams = $teamsPos; CopilotStay = [bool]$copilotStay
-        Blocked = [bool]$fl.Blocked; BlockCodes = [string[]]@($fl.Codes); BlockReason = [string]$fl.Reason
-        FloorTier = [string]$fl.FloorTier; Review = [bool]$fl.Review
+        Blocked = $flBlocked; BlockCodes = $flCodes; BlockReason = $flReason
+        FloorTier = $flFloor; Review = $flReview
         ForceWithTeamsBound = [bool]$forceBound
     }
 }
@@ -1600,6 +1640,19 @@ function Build-TargetLicenseModel {
     # -- Realization + divergence min-of-deltas (spec 3.2/3.3) --
     $finalSlices = [System.Collections.Generic.List[object]]::new()
     $anyRealized = $false
+    # Register item 9: what each tag booked on this row, read off 'Savings Breakdown' (TAG=amount pairs, a year, invariant; OutputWriter writes
+    # one per booked card). $null = the export has no such column, and nothing is known.
+    $bookedByTag = $null
+    $bookedCapBound = $false   # the ceiling lowered what a slice commits: the row says so and goes to Review
+    if ($UserRow.PSObject.Properties['Savings Breakdown']) {
+        $bookedByTag = @{}
+        foreach ($pair in ("$($UserRow.'Savings Breakdown')" -split ';')) {
+            if ($pair -match '^\s*([^=\s]+)\s*=\s*([0-9]+(?:\.[0-9]+)?)\s*$') {
+                $pairTag = $Matches[1]; $pairAmount = [decimal]::Parse($Matches[2], [System.Globalization.CultureInfo]::InvariantCulture)
+                $bookedByTag[$pairTag] = $(if ($bookedByTag.ContainsKey($pairTag)) { [decimal]$bookedByTag[$pairTag] } else { [decimal]0 }) + $pairAmount
+            }
+        }
+    }
     foreach ($sl in $slices) {
         $realized = Test-SliceRealized -Slice $sl -Tags $tags -RealizedSavingsTag $savTag -RealizedSavingsEUR $savEur -SkuData $SkuData
         if (-not $realized) { $sl.Realized=$false; $sl.Bucket='Additional'; $finalSlices.Add($sl); continue }
@@ -1624,6 +1677,12 @@ function Build-TargetLicenseModel {
         # scoping, and extending the cap only ever moves euros from Committed to Additional -- the
         # same conservative direction as the FRONTLINE_DOWNGRADE 'F3' call above.
         $isBaseSlice = ($sl.Kind -eq 'BaseTier' -or $sl.Kind -eq 'Collapsed')
+        # The ceiling for the two tags of card 080 (see TL_BookedCapTags), per month. $null = no ceiling: another tag, another kind of slice,
+        # an export without the column, or a row that names no amount for the tag.
+        $bookedCap = $null
+        if ($isBaseSlice -and $rtag -in $script:TL_BookedCapTags -and $null -ne $bookedByTag -and $bookedByTag.ContainsKey($rtag)) {
+            $bookedCap = [decimal]$bookedByTag[$rtag] / 12
+        }
 
         # ORDER IS LOAD-BEARING: ExoOnly must be tested BEFORE the cap. Resolve-TargetBaseSku's
         # 'ExoOnly' arm returns the CURRENT canonical (there is no rung below Exchange-only to price),
@@ -1662,6 +1721,7 @@ function Build-TargetLicenseModel {
             # add-on twice on the branch where the package rung retains it as well.
             $pkgDelta = if ($pkg.Priced) { [Math]::Max([decimal]0, [decimal]$cur.MonthlyEUR - [decimal]$pkg.ListMonthlyEUR) } else { [decimal]0 }
             $committed = [Math]::Min([decimal]$sl.MonthlyEUR, [decimal]$pkgDelta)
+            if ($null -ne $bookedCap -and $bookedCap -lt $committed) { $committed = $bookedCap; $bookedCapBound = $true }
             $row.Divergence=$true
             $overlapNote = if ($committed -gt [decimal]0) { ' Committed books the conservative overlap only.' }
                            else { ' The package implies no base-rung move here, so nothing is booked as committed.' }
@@ -1681,6 +1741,15 @@ function Build-TargetLicenseModel {
                 $finalSlices.Add($cSl); $finalSlices.Add($aSl); $anyRealized=$true; continue
             }
             $sl.Realized=$true; $sl.Bucket='Committed'; $finalSlices.Add($sl); $anyRealized=$true; continue
+        }
+        if ($null -ne $bookedCap -and $bookedCap -lt [decimal]$sl.MonthlyEUR) {
+            # The package and the view agree on the rung, and the card booked less than the rung's price difference: split as above, so
+            # current minus target still equals Committed plus Additional to the cent.
+            $bookedCapBound = $true
+            if ($bookedCap -le [decimal]0) { $sl.Realized=$false; $sl.Bucket='Additional'; $finalSlices.Add($sl); continue }
+            $cSl = $sl.PSObject.Copy(); $cSl.MonthlyEUR=[decimal]$bookedCap; $cSl.Realized=$true; $cSl.Bucket='Committed'
+            $aSl = $sl.PSObject.Copy(); $aSl.MonthlyEUR=[decimal]($sl.MonthlyEUR - $bookedCap); $aSl.Realized=$false; $aSl.Bucket='Additional'
+            $finalSlices.Add($cSl); $finalSlices.Add($aSl); $anyRealized=$true; continue
         }
         $sl.Realized=$true; $sl.Bucket='Committed'; $finalSlices.Add($sl); $anyRealized=$true
     }
@@ -1707,6 +1776,12 @@ function Build-TargetLicenseModel {
 
     # Confidence + Evidence. Medium is the ceiling here BY CONSTRUCTION: this branch is the only one
     # that proposes a base change, so the E3 rule needs no separate check.
+    # Register item 9: the package booked less than this base move, so it may name a dearer plan than the one shown (card 080 names Microsoft 365
+    # E3 for a Cloud PC under the tag of its Frontline move). The existing Divergence fields carry it, and the Evidence says it in words.
+    if ($bookedCapBound -and -not $row.Divergence) {
+        $row.Divergence=$true
+        $row.DivergenceNote='The plan package booked less than this base move and may name another plan -- Committed is what the package booked; review which applies.'
+    }
     $conf = 'Medium'
     if ($addon.Review -or $row.Divergence) { $conf='Review' }
     if ($usage.Review) { $conf='Review' }      # accuracy fold: A6 / A3 / A4 disclosures demote
@@ -1742,7 +1817,8 @@ function Build-TargetLicenseModel {
     }
     # Identifier-free by contract (SKU / tier / EUR only): the T3 leak test reads this field, and a
     # UPN or display name here would put a person's identity on a customer-facing card.
-    $row.Evidence = "Current base $(Format-LoaLicenseList $cur.BaseSku) ($($cur.Tier), $($cur.Teams)) at EUR $(Format-TlAmount $cur.MonthlyEUR)/mo -- usage indicates $($usage.Tier) ($($usage.Teams)). Target $(Format-LoaLicenseList $tgt.TargetSku) at EUR $(Format-TlAmount $targetTotal)/mo -- base delta EUR $(Format-TlAmount $delta)/mo (EUR $(Format-TlAmount ($delta*12))/yr).$altNote$addNote$secNote$blkNote$unpackagedNote"
+    $capNote = if ($bookedCapBound) { ' The package the plan files this account under booked less than this base move and may name another plan -- only what it booked counts as captured; review which plan applies.' } else { '' }
+    $row.Evidence = "Current base $(Format-LoaLicenseList $cur.BaseSku) ($($cur.Tier), $($cur.Teams)) at EUR $(Format-TlAmount $cur.MonthlyEUR)/mo -- usage indicates $($usage.Tier) ($($usage.Teams)). Target $(Format-LoaLicenseList $tgt.TargetSku) at EUR $(Format-TlAmount $targetTotal)/mo -- base delta EUR $(Format-TlAmount $delta)/mo (EUR $(Format-TlAmount ($delta*12))/yr).$altNote$addNote$secNote$blkNote$capNote$unpackagedNote"
     return [PSCustomObject]$row
 }
 

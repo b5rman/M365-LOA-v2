@@ -56,6 +56,16 @@ Check 47 (Microsoft 365 F3 to F1) does not read the tenant: it asks for a licens
 The rule also covers the move of an account without workload activity to Office 365 E1 and the replacement of every license of a legacy-protocol mailbox by one
 Exchange Online plan. The second takes every license of the account, so no license is left that could keep the rights.
 
+## The right-sizing view follows the checks
+
+The right-sizing view of the remediation plan reads the export, not the tenant. Where a check has already answered, the view follows it.
+From a Frontline F3 plan it shows Microsoft 365 F1 only where check 47 booked that move for the account. Otherwise it keeps the plan held and says which applies:
+the finding is held for review, the assessment proposes no such move, or the export cannot tell. A mail that was opened counts as use of the mailbox, and a read
+count that was not measured is not read as zero.
+An account with a Windows 365 Cloud PC whose prerequisites come with Microsoft 365 E3 or E5 is shown the plan check 41 proposes: Microsoft 365 E3 from a dearer suite,
+and no smaller plan from Microsoft 365 E3 beside a Cloud PC Enterprise. That is the assessment's choice, not a licensing rule.
+The amount the view counts as captured by the plan for checks 40, 41 and 43 is never more than those checks booked.
+
 ## Guest savings when Conditional Access is uncertain
 
 Check 6 compares removing all eligible licenses with releasing only those left after other recommendations. If the policy list is incomplete or a group or role assignment is unresolved, the assessment explains the uncertainty and uses Review confidence. Risk policy uncertainty alone does not trigger a new Entra ID P1 allowance.

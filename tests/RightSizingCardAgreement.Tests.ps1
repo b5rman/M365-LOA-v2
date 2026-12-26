@@ -222,3 +222,196 @@ Describe 'Microsoft 365 F1 is shown from a Frontline F3 plan only where card 265
         $run.View.TargetTier | Should -BeExactly $Tier
     }
 }
+
+Describe 'An account with a Cloud PC is shown the plan card 080 proposes' {
+    It 'shows Microsoft 365 E3 from E5 and counts what the card booked: <Name>' -ForEach @(
+        @{ Name = 'Cloud PC Enterprise, small mailbox'; Pc = 'CPC_E_2C_8GB_128GB'; Set = @{} }
+        @{ Name = 'Cloud PC Enterprise, mailbox of 3,000 MB'; Pc = 'CPC_E_2C_8GB_128GB'; Set = @{ MailboxSizeMB = 3000 } }
+        @{ Name = 'Frontline Cloud PC, small mailbox'; Pc = 'Windows_365_S_2vCPU_8GB_128GB'; Set = @{} }
+        @{ Name = 'Frontline Cloud PC, mailbox of 3,000 MB'; Pc = 'Windows_365_S_2vCPU_8GB_128GB'; Set = @{ MailboxSizeMB = 3000 } }
+    ) {
+        $run = Get-RsRun (New-RsSeat -Skus @('SPE_E5', $Pc) -PhoneOff -Set $Set) -QuietPhone
+        $card = Get-RsCard $run 'FRONTLINE'
+        $card.Count | Should -Be 1
+        $card[0].Savings | Should -Be 256.44d
+        $card[0].Metadata['PlanTargetSku'] | Should -BeExactly 'SPE_E3'
+        $run.View.TargetTier | Should -BeExactly 'E3'
+        $run.View.TargetBaseSku | Should -BeIn 'SPE_E3', 'Microsoft_365_E3_(no_Teams)'
+        $run.View.Blocked | Should -BeFalse
+        $run.View.BlockCodes | Should -Contain 'CLOUD_PC_PLAN'
+        $run.View.FloorTier | Should -BeExactly 'E3'
+        ([decimal]$run.Totals.CommittedAnnualEUR) | Should -Be 256.44d -Because 'the plan captures what card 080 booked, no more'
+        ([decimal]$run.Totals.CommittedAnnualEUR + [decimal]$run.Totals.AdditionalAnnualEUR) | Should -Be ([decimal]$run.Totals.OpportunityAnnualEUR)
+    }
+    It 'shows Microsoft 365 E3 where the archive rescue of card 080 proposes it' {
+        $run = Get-RsRun (New-RsSeat -Skus @('SPE_E5', $script:rsCloudPc) -PhoneOff -Set @{ HasArchiveMailbox = $true; ArchiveStatus = 'Active'; ArchiveSizeMB = 60000 }) -QuietPhone
+        $card = Get-RsCard $run 'FRONTLINE_RESCUE'
+        $card.Count | Should -Be 1
+        $card[0].Savings | Should -Be 256.44d
+        $run.View.TargetTier | Should -BeExactly 'E3'
+        $run.View.Blocked | Should -BeFalse -Because 'Microsoft 365 E3 keeps the archive'
+        ([decimal]$run.Totals.CommittedAnnualEUR) | Should -Be 256.44d
+    }
+    It 'keeps Microsoft 365 E3 for a Cloud PC Enterprise: <Name>' -ForEach @(
+        @{ Name = 'small mailbox'; Set = @{} }
+        @{ Name = 'mailbox of 3,000 MB'; Set = @{ MailboxSizeMB = 3000 } }
+    ) {
+        $run = Get-RsRun (New-RsSeat -Skus @('SPE_E3', $script:rsCloudPc) -Set $Set)
+        $run.View.TargetBaseSku | Should -BeExactly 'SPE_E3'
+        $run.View.Blocked | Should -BeTrue
+        $run.View.BlockCodes | Should -Contain 'CLOUD_PC_PLAN'
+        $run.View.CorrectlySized | Should -BeFalse -Because 'a plan kept for the Cloud PC is not a validated one'
+        $run.View.Evidence | Should -BeLike "Usage-based downgrade withheld -- *the assessment keeps Microsoft 365 E3 for this account's Windows 365 Cloud PC, so no smaller plan is offered here*"
+        Assert-RsTotals $run -Opportunity 0d -Committed 0d -Additional 0d
+    }
+    It 'still shows Microsoft 365 F3 from E3 beside a Frontline Cloud PC, as card 080 books it' {
+        $run = Get-RsRun (New-RsSeat -Skus @('SPE_E3', $script:rsFrontlinePc))
+        $card = Get-RsCard $run 'FRONTLINE'
+        $card[0].Savings | Should -Be 366.96d
+        $card[0].Metadata['PlanTargetSku'] | Should -BeExactly 'SPE_F1'
+        $run.View.TargetTier | Should -BeExactly 'F3'
+        $run.View.Blocked | Should -BeFalse
+        ([decimal]$run.Totals.CommittedAnnualEUR) | Should -Be 366.96d
+    }
+    It 'shows no Office 365 E1 from E3 beside a Frontline Cloud PC with a mailbox of 3,000 MB' {
+        $run = Get-RsRun (New-RsSeat -Skus @('SPE_E3', $script:rsFrontlinePc) -Set @{ MailboxSizeMB = 3000 })
+        $run.View.TargetBaseSku | Should -BeExactly 'SPE_E3'
+        $run.View.Blocked | Should -BeTrue
+        $run.View.BlockCodes | Should -Contain 'CLOUD_PC_PLAN'
+        Assert-RsTotals $run -Opportunity 0d -Committed 0d -Additional 0d
+    }
+    It 'never offers F1 beside a Frontline Cloud PC: Microsoft 365 E3 with an unused mailbox goes to F3' {
+        $run = Get-RsRun (New-RsSeat -Skus @('SPE_E3', $script:rsFrontlinePc) -Mail 0 -Chats 12 -Set @{ MailboxSizeMB = 1 })
+        $run.View.TargetTier | Should -BeExactly 'F3'
+    }
+    It 'control: without a Cloud PC the view is as before: <Name>' -ForEach @(
+        @{ Name = 'Microsoft 365 E5, small mailbox'; Skus = @('SPE_E5'); Set = @{}; Tier = 'F3'; Committed = 623.40d; Opportunity = 635.04d }
+        @{ Name = 'Microsoft 365 E3, small mailbox'; Skus = @('SPE_E3'); Set = @{}; Tier = 'F3'; Committed = 366.96d; Opportunity = 378.60d }
+        @{ Name = 'Microsoft 365 E3, mailbox of 3,000 MB'; Skus = @('SPE_E3'); Set = @{ MailboxSizeMB = 3000 }; Tier = 'E1'; Committed = 371.64d; Opportunity = 405.48d }
+    ) {
+        $run = Get-RsRun (New-RsSeat -Skus $Skus -PhoneOff -Set $Set) -QuietPhone
+        $run.View.TargetTier | Should -BeExactly $Tier
+        $run.View.BlockCodes | Should -Not -Contain 'CLOUD_PC_PLAN'
+        Assert-RsTotals $run -Opportunity $Opportunity -Committed $Committed -Additional ($Opportunity - $Committed)
+    }
+    It 'keeps the floor for a suite that does not supply the prerequisites, and counts what card 080 booked: Office 365 E5' {
+        # Office 365 E5 has none of the prerequisites, so no lower Office 365 plan takes them away. Card 080 proposes Microsoft 365 E3 at EUR 45.84.
+        $run = Get-RsRun (New-RsSeat -Skus @('ENTERPRISEPREMIUM', $script:rsCloudPc) -PhoneOff) -QuietPhone
+        $card = Get-RsCard $run 'FRONTLINE'
+        $card.Count | Should -Be 1
+        $card[0].Savings | Should -Be 45.84d
+        $run.View.TargetTier | Should -BeExactly 'F3'
+        $run.View.BlockCodes | Should -Contain 'VDI_OR_CLOUD_PC'
+        $run.View.BlockCodes | Should -Not -Contain 'CLOUD_PC_PLAN'
+        Assert-RsTotals $run -Opportunity 449.88d -Committed 45.84d -Additional 404.04d
+    }
+    It 'control: a Frontline F3 plan beside a Cloud PC is not this rule''s to keep: Microsoft 365 F3' {
+        $run = Get-RsRun (New-RsSeat -Skus @('SPE_F1', $script:rsCloudPc, 'WIN10_VDA_E3') -Mail 0 -Chats 12 -Set @{ MailboxSizeMB = 1 })
+        $run.View.TargetBaseSku | Should -BeExactly 'SPE_F1'
+        $run.View.BlockCodes | Should -Not -Contain 'CLOUD_PC_PLAN'
+        $run.View.BlockCodes | Should -Contain 'VDI_OR_CLOUD_PC'
+        $run.View.FloorTier | Should -BeExactly 'F3'
+    }
+    It 'control: plans below Microsoft 365 E3 and the business plans keep their rule: <Name>' -ForEach @(
+        @{ Name = 'Office 365 E1 goes to Office 365 F3'; Skus = @('STANDARDPACK', 'CPC_E_2C_8GB_128GB'); Sku = 'Office_365_F3_EEA_(no_Teams)' }
+        @{ Name = 'Business Premium stays'; Skus = @('SPB', 'CPC_E_2C_8GB_128GB'); Sku = 'Microsoft_365_Business_Premium_(no_Teams)' }
+    ) {
+        $run = Get-RsRun (New-RsSeat -Skus $Skus)
+        $run.View.TargetBaseSku | Should -BeExactly $Sku
+        $run.View.BlockCodes | Should -Contain 'VDI_OR_CLOUD_PC'
+        $run.View.BlockCodes | Should -Not -Contain 'CLOUD_PC_PLAN'
+    }
+}
+
+Describe 'The captured amount of a Frontline move is never more than the card booked' {
+    BeforeAll {
+        # Microsoft 365 E5 without a Cloud PC: card 080 books the move to Microsoft 365 F3 at EUR 623.40, and the view agrees on the plan.
+        function script:Get-RsCapRun { param([hashtable]$Cells = @{}, [string[]]$Drop = @())
+            return Get-RsRun (New-RsSeat -Skus @('SPE_E5') -PhoneOff) -QuietPhone -Cells $Cells -Drop $Drop
+        }
+    }
+    It 'control: the whole base move is captured where the card booked all of it' {
+        $run = Get-RsCapRun
+        Assert-RsTotals $run -Opportunity 635.04d -Committed 623.40d -Additional 11.64d
+        $run.View.Evidence | Should -Not -BeLike '*booked less than this base move*'
+        $run.View.Divergence | Should -BeFalse
+    }
+    It 'captures no more than the row says the card booked, and shows the rest as additional' {
+        $run = Get-RsCapRun -Cells @{ 'Savings Breakdown' = 'FRONTLINE=256.44'; 'Estimated Annual Savings (EUR)' = '256.44' }
+        Assert-RsTotals $run -Opportunity 635.04d -Committed 256.44d -Additional 378.60d
+        $run.View.TargetTier | Should -BeExactly 'F3'
+        $run.View.Evidence | Should -BeLike '*booked less than this base move and may name another plan -- only what it booked counts as captured*'
+        $run.View.Divergence | Should -BeTrue -Because 'which plan applies is for a reviewer'
+        $run.View.DivergenceNote | Should -BeLike 'The plan package booked less than this base move*'
+        $run.View.Confidence | Should -BeExactly 'Review'
+    }
+    It 'holds the archive rescue to what it booked as well' {
+        $seat = New-RsSeat -Skus @('SPE_E5', $script:rsCloudPc) -PhoneOff -Set @{ HasArchiveMailbox = $true; ArchiveStatus = 'Active'; ArchiveSizeMB = 60000 }
+        $run = Get-RsRun $seat -QuietPhone -Cells @{ 'Savings Breakdown' = 'FRONTLINE_RESCUE=100.00'; 'Estimated Annual Savings (EUR)' = '100.00' }
+        ([decimal]$run.Totals.CommittedAnnualEUR) | Should -Be 100d
+        ([decimal]$run.Totals.CommittedAnnualEUR + [decimal]$run.Totals.AdditionalAnnualEUR) | Should -Be ([decimal]$run.Totals.OpportunityAnnualEUR)
+    }
+    It 'adds up two entries of the same tag' {
+        $run = Get-RsCapRun -Cells @{ 'Savings Breakdown' = 'FRONTLINE=100.00;PBI_PRO_WASTE=50.00;FRONTLINE=20.00'; 'Estimated Annual Savings (EUR)' = '170.00' }
+        ([decimal]$run.Totals.CommittedAnnualEUR) | Should -Be 120d
+    }
+    It 'leaves the amount alone where the card booked more than the base move' {
+        $run = Get-RsCapRun -Cells @{ 'Savings Breakdown' = 'FRONTLINE=700.00'; 'Estimated Annual Savings (EUR)' = '700.00' }
+        Assert-RsTotals $run -Opportunity 635.04d -Committed 623.40d -Additional 11.64d
+    }
+    It 'leaves an export without the column as it was' {
+        Assert-RsTotals (Get-RsCapRun -Drop 'Savings Breakdown') -Opportunity 635.04d -Committed 623.40d -Additional 11.64d
+    }
+    It 'applies to the two Frontline tags of card 080 only: card 255 keeps its figure' {
+        # Microsoft 365 E3 with a mailbox of 3,000 MB and recorded web use: card 255 books the move to Office 365 E1.
+        $seat = New-RsSeat -Skus @('SPE_E3') -Set @{ MailboxSizeMB = 3000 }
+        $run = Get-RsRun $seat
+        $booked = [decimal]$run.Totals.CommittedAnnualEUR
+        $booked | Should -BeGreaterThan 0 -Because 'the control of this test is a booked move to Office 365 E1'
+        $less = Get-RsRun $seat -Cells @{ 'Savings Breakdown' = 'E3_TO_E1=10.00' }
+        ([decimal]$less.Totals.CommittedAnnualEUR) | Should -Be $booked
+    }
+}
+
+Describe 'The plan page words every reason the view can give' {
+    BeforeAll {
+        $script:rsHasNode = [bool](Get-Command node -ErrorAction SilentlyContinue)
+        # Every block code the model can write: the codes it adds by name, the two disclosure codes and the keys of its two fact tables.
+        $source = Get-Content -LiteralPath (Join-Path $script:rsRoot 'modules\TargetLicense.psm1') -Raw
+        $named = @([regex]::Matches($source, "(?:\`$codes\.Add\(|BlockCodes\) \+ |\`$flCodes \+ |\bCode\s*=\s*)'([A-Z][A-Z0-9_]+)'") | ForEach-Object { $_.Groups[1].Value })
+        $tabled = @(InModuleScope TargetLicense { @($script:TlF1BlockFacts.Keys) + @($script:TlHoldBlockFacts.Keys) })
+        $script:rsAllCodes = @($named + $tabled | Sort-Object -Unique)
+        function script:Get-RsProse { param([string[]]$Codes)
+            $page = Get-Content -LiteralPath (Join-Path $script:rsRoot 'postprocess\M365-RemediationPlan.ps1') -Raw -Encoding UTF8
+            $function = [regex]::Match($page, 'function rsBlockCodeProse\([\s\S]*?\r?\n\}')
+            if (-not $function.Success) { throw 'rsBlockCodeProse was not found in the plan page' }
+            $js = $function.Value + "`nconsole.log(JSON.stringify($(ConvertTo-Json -InputObject @($Codes) -Compress).map(rsBlockCodeProse)));"
+            $file = Join-Path $TestDrive 'rs-block-prose.js'
+            [System.IO.File]::WriteAllText($file, $js, [System.Text.UTF8Encoding]::new($false))
+            $out = (& node $file | Out-String)
+            if ($LASTEXITCODE -ne 0) { throw 'node could not run rsBlockCodeProse' }
+            return , @($out | ConvertFrom-Json)
+        }
+    }
+    It 'finds the codes of this change among those the model writes' {
+        $script:rsAllCodes.Count | Should -BeGreaterOrEqual 22
+        foreach ($code in 'F3_TO_F1_HELD', 'F3_TO_F1_NOT_PROPOSED', 'F3_TO_F1_UNKNOWN', 'CLOUD_PC_PLAN', 'VDI_OR_CLOUD_PC', 'AVD_RIGHTS', 'RECENT_COPILOT_USE', 'TELEPHONE_SERVICE', 'LITIGATION_HOLD', 'INTUNE_ENTITLEMENT', 'RISK_CA_P2') {
+            $script:rsAllCodes | Should -Contain $code
+        }
+    }
+    It 'has a sentence of its own for every code, never the fallback' -Skip:(-not (Get-Command node -ErrorAction SilentlyContinue)) {
+        $prose = Get-RsProse -Codes (@($script:rsAllCodes) + 'NO_SUCH_CODE')
+        $prose.Count | Should -Be ($script:rsAllCodes.Count + 1)
+        $fallback = $prose[-1]
+        $fallback | Should -Not -BeNullOrEmpty
+        for ($i = 0; $i -lt $script:rsAllCodes.Count; $i++) { $prose[$i] | Should -Not -Be $fallback -Because "$($script:rsAllCodes[$i]) needs its own words" }
+    }
+    It 'says <Says> for <Code>' -Skip:(-not (Get-Command node -ErrorAction SilentlyContinue)) -ForEach @(
+        @{ Code = 'F3_TO_F1_HELD'; Says = 'is held for review, so F1 is not offered' }
+        @{ Code = 'F3_TO_F1_NOT_PROPOSED'; Says = 'the assessment does not propose Microsoft 365 F1 for this account' }
+        @{ Code = 'F3_TO_F1_UNKNOWN'; Says = 'this export does not show whether the assessment proposes Microsoft 365 F1' }
+        @{ Code = 'CLOUD_PC_PLAN'; Says = 'the assessment keeps Microsoft 365 E3 for an account with a Windows 365 Cloud PC' }
+    ) {
+        (Get-RsProse -Codes $Code)[0] | Should -BeLike "*$Says*"
+    }
+}
