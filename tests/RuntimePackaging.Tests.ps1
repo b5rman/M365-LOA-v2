@@ -322,43 +322,53 @@ Describe 'Consultant review runtime boundary' -Tag ReviewContract {
         $loaded=@{}
         $definitions=@{}
         $scripts=@{}
-        foreach ($name in 'Helpers','TagDisplay','TargetLicense','AssessmentText','RemediationText','RemediationEngine',
-                          'ExcelWriter','ReportSnapshot','SecureReports','ReportReproduce','ConsultantReviewWorkbook','ConsultantReview') {
-            $path="modules/$name.psm1"
-            $scriptBody=[scriptblock]::Create([IO.File]::ReadAllText("$out/$path"))
-            $scripts[$path]=$scriptBody.Ast
-            $loaded[$path]=New-Module -Name $name -ScriptBlock $scriptBody
-            $loaded[$path] | Import-Module -Scope Local -DisableNameChecking
-            foreach ($fn in $scriptBody.Ast.FindAll({param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst]},$true)) {
-                if (!$definitions.ContainsKey($fn.Name)) { $definitions[$fn.Name]=@() }
-                $definitions[$fn.Name]+=$path
-            }
-        }
-        $external=@('Get-LoaMemoryInventory','Get-LoaMemoryReviewCapability','Get-LoaMemoryScript',
-                    'Test-LoaMemoryFile','Open-ExcelPackage','node')
-        foreach ($path in @($future.exports.Keys)+'modules/ConsultantReviewWorkbook.psm1') {
-            foreach ($call in $scripts[$path].FindAll({param($n) $n -is [Management.Automation.Language.CommandAst]},$true)) {
-                $command=$call.GetCommandName()
-                if (!$command -or $definitions[$command] -contains $path) { continue }
-                if ($definitions.ContainsKey($command)) {
-                    $owners=@($definitions[$command] | Where-Object { $_ -and $loaded[$_].ExportedFunctions.ContainsKey($command) })
-                    $owners | Should -Not -BeNullOrEmpty -Because "$path calls $command"
-                } elseif ($command -eq 'Import-LoaMemoryModule') {
-                    $loaded.Keys | Should -Contain $call.CommandElements[1].Value
-                } elseif ($command -notin $external) {
-                    Get-Command $command -CommandType Cmdlet -ErrorAction Stop | Out-Null
+        try {
+            foreach ($name in 'Helpers','TagDisplay','TargetLicense','AssessmentText','RemediationText','RemediationEngine',
+                              'ExcelWriter','ReportSnapshot','SecureReports','ReportReproduce','ConsultantReviewWorkbook','ConsultantReview') {
+                $path="modules/$name.psm1"
+                $scriptBody=[scriptblock]::Create([IO.File]::ReadAllText("$out/$path"))
+                $scripts[$path]=$scriptBody.Ast
+                $loaded[$path]=New-Module -Name $name -ScriptBlock $scriptBody
+                $loaded[$path] | Import-Module -Scope Local -DisableNameChecking
+                foreach ($fn in $scriptBody.Ast.FindAll({param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst]},$true)) {
+                    if (!$definitions.ContainsKey($fn.Name)) { $definitions[$fn.Name]=@() }
+                    $definitions[$fn.Name]+=$path
                 }
             }
-        }
-        foreach ($path in $future.exports.Keys) {
-            $module=$loaded[$path]
-            foreach ($command in $future.exports[$path].Keys) {
-                $module.ExportedFunctions.Keys | Should -Contain $command
-                foreach ($parameter in $future.exports[$path][$command]) {
-                    $module.ExportedFunctions[$command].Parameters.Keys | Should -Contain $parameter
+            $external=@('Get-LoaMemoryInventory','Get-LoaMemoryReviewCapability','Get-LoaMemoryScript',
+                        'Test-LoaMemoryFile','Open-ExcelPackage','node')
+            foreach ($path in @($future.exports.Keys)+'modules/ConsultantReviewWorkbook.psm1') {
+                foreach ($call in $scripts[$path].FindAll({param($n) $n -is [Management.Automation.Language.CommandAst]},$true)) {
+                    $command=$call.GetCommandName()
+                    if (!$command -or $definitions[$command] -contains $path) { continue }
+                    if ($definitions.ContainsKey($command)) {
+                        $owners=@($definitions[$command] | Where-Object { $_ -and $loaded[$_].ExportedFunctions.ContainsKey($command) })
+                        $owners | Should -Not -BeNullOrEmpty -Because "$path calls $command"
+                    } elseif ($command -eq 'Import-LoaMemoryModule') {
+                        $loaded.Keys | Should -Contain $call.CommandElements[1].Value
+                    } elseif ($command -notin $external) {
+                        Get-Command $command -CommandType Cmdlet -ErrorAction Stop | Out-Null
+                    }
                 }
             }
+            foreach ($path in $future.exports.Keys) {
+                $module=$loaded[$path]
+                foreach ($command in $future.exports[$path].Keys) {
+                    $module.ExportedFunctions.Keys | Should -Contain $command
+                    foreach ($parameter in $future.exports[$path][$command]) {
+                        $module.ExportedFunctions[$command].Parameters.Keys | Should -Contain $parameter
+                    }
+                }
+            }
+        } finally {
+            # Scope Local still registers dynamic modules in the shared Pester runspace.
+            # Remove only instances created from this export, even on a failed assertion.
+            foreach ($instance in $loaded.Values) {
+                Remove-Module -ModuleInfo $instance -Force -ErrorAction Stop
+            }
         }
+        $remaining=@(Get-Module -All | Where-Object { $loaded.Values -contains $_ })
+        $remaining.Count | Should -Be 0
     }
     It 'rejects malformed v2 <Case> before writing' -ForEach @(
         @{Case='missing'; Change={param($c) $c.Remove('capabilities')}}
