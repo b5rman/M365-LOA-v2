@@ -964,7 +964,7 @@ function Get-LoaFindingText {
 }
 
 function Get-LoaAccountText {
-    param([object[]]$Findings, [pscustomobject]$Row, [UserContext]$Context)
+    param([object[]]$Findings, [pscustomobject]$Row, [UserContext]$Context, [hashtable]$ReviewLayout)
     $tags = @($Findings.Tag)
     $c = $Context
     $savings = $Row.'Estimated Annual Savings (EUR)'
@@ -1120,10 +1120,15 @@ function Get-LoaAccountText {
             if ($seen[$f.Calendar]) { $line = $line.Replace(" $($f.Calendar)", '') }
             $seen[$f.Calendar] = $true
         }
+        if ($null -ne $ReviewLayout) { $ReviewLayout.Owners[$parts.Count]=$f.Ordinal+1 }
         $parts.Add($line)
     }
     $reviewCount = @($Findings | Where-Object SupportingReview).Count
     if ($reviewCount -and $Row.'Assessment Confidence' -ne 'Review') {
+        if ($null -ne $ReviewLayout) {
+            $ReviewLayout.Supporting=$parts.Count
+            $ReviewLayout.SupportingOrdinals=@($Findings|Where-Object SupportingReview|ForEach-Object { $_.Ordinal+1 })
+        }
         $parts.Add($(if ($reviewCount -eq 1) { 'A supporting finding needs review.' } else { 'Some supporting findings need review.' }))
     }
     if ($savings -gt 0) {
@@ -1157,6 +1162,7 @@ function Get-LoaAccountText {
     }
     if ($overlap) { $parts.Add($dependency) }
     if ($cost -gt 0) { $parts.Add("Estimated annual coverage cost is $(Format-LoaAmount $cost).") }
+    if ($null -ne $ReviewLayout) { $ReviewLayout.Parts=$parts.ToArray() }
     return @{ Summary=($parts -join ' '); Details=$details.ToArray(); Status='Reviewed' }
 }
 
@@ -1195,7 +1201,7 @@ function New-LoaAssessmentPresentation {
                 -not [object]::ReferenceEquals($tagged[$i], $winner)
             $finding
         }
-        $rendered = Get-LoaAccountText -Findings @($findings) -Row $Row -Context $Context
+        $rendered = Get-LoaAccountText -Findings @($findings) -Row $Row -Context $Context -ReviewLayout $Evidence.ReviewLayout
         if ($rendered.Details.Count -ne $tagged.Count -or $rendered.Summary.Contains(' | ')) { return $fallback }
         foreach ($segment in $rendered.Details) {
             if (-not $segment.Trim() -or $segment.Contains(' | ')) { return $fallback }
@@ -1210,7 +1216,7 @@ function New-LoaAssessmentPresentation {
 # Run only on the customer copy. The original tag order, evidence and financial
 # columns remain available to the engines and to historical comparisons.
 function Set-LoaReviewedEvidence {
-    param([Parameter(Mandatory)]$Row,[string]$ReportPeriod,[hashtable]$TrialProducts)
+    param([Parameter(Mandatory)]$Row,[string]$ReportPeriod,[hashtable]$TrialProducts,[hashtable]$ReviewLayout)
     $summary = [string]$Row.'Assessment Summary'
     $detail = [string]$Row.'Assessment Details'
     if (!$Row.'All Tags') {
@@ -1329,6 +1335,18 @@ function Set-LoaReviewedEvidence {
         $parts[$i] = $text.Replace('IMPORTANT: ', '').Replace('SKU(s)','licenses').Replace('SKU availability','license availability').Replace('Review whether the license can be removed to reduce costs.', 'Reassignment depends on continued access to required services and data.').Replace('already show as disabled','appear disabled')
     }
     # Archived prose has no safe boundary between an estimate and its conditions.
+    # Keep positional ownership through the same evidence rewrites. A clause
+    # never inherits an account-wide trial suffix from another clause.
+    if ($ReviewLayout.Parts.Count) {
+        for ($index=0; $index -lt $ReviewLayout.Parts.Count; $index++) {
+            $clause=$Row.PSObject.Copy()
+            $clause.'Assessment Summary'=$ReviewLayout.Parts[$index]
+            $clause.'Assessment Details'=$detail
+            $trial=if ($index -eq $ReviewLayout.Parts.Count-1 -and $clause.'Assessment Summary' -match 'annual estimate applies to license reassignment\.$') { $TrialProducts } else { @{} }
+            Set-LoaReviewedEvidence $clause $ReportPeriod $trial
+            $ReviewLayout.Parts[$index]=$clause.'Assessment Summary'
+        }
+    }
     $Row.'Assessment Summary' = $summary.Replace('Preserve administrator access and any mailbox used for alerts.', 'Administrator access and any mailbox used for alerts may still be needed.').Replace('Check whether the user needs SharePoint Plan 2 features.', 'A smaller plan depends on whether SharePoint Plan 2 features are needed.')
     $Row.'Assessment Details' = $parts -join ' | '
 }
@@ -1343,7 +1361,7 @@ function Add-LoaAssessmentPresentation {
         $copy = New-LoaAssessmentPresentation @PSBoundParameters
         $Row.'Assessment Summary' = $copy.Summary
         $Row.'Assessment Details' = $copy.Details
-        Set-LoaReviewedEvidence $Row $ReportPeriod $Evidence.TrialProducts
+        Set-LoaReviewedEvidence $Row $ReportPeriod $Evidence.TrialProducts -ReviewLayout $Evidence.ReviewLayout
         return $copy.Status
     } catch { return 'Failed' }
 }

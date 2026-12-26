@@ -1,0 +1,101 @@
+{
+  "schemaVersion": 2,
+  "memorySourceVersion": 1,
+  "receipt": 1,
+  "capabilities": {
+    "consultantReview": {
+      "version": 1,
+      "privateSchema": 1,
+      "module": "modules/ConsultantReview.psm1"
+    }
+  },
+  "entryPoints": {
+    "audit": "Invoke-M365LOA.ps1",
+    "auditLogProbe": "tools/Invoke-AuditLogProbe.ps1"
+  },
+  "exports": {
+    "modules/ConsultantReview.psm1": {
+      "Invoke-LoaConsultantReview": [
+        "Operation",
+        "ConsultantReviewFolder",
+        "Destination"
+      ]
+    },
+    "modules/ReportReproduce.psm1": {
+      "Read-LoaReproduceArchive": [
+        "SourceFolder",
+        "RunStamp"
+      ],
+      "New-LoaReproduceStage": [
+        "Archive",
+        "Projection",
+        "Stage"
+      ]
+    },
+    "modules/SecureReports.psm1": {
+      "Invoke-LoaSecureReviewRender": [
+        "Stage",
+        "Snapshot",
+        "RunStamp"
+      ]
+    }
+  },
+  "operations": [
+    "Validate",
+    "Apply"
+  ],
+  "working": [
+    "LicenseOptimization.csv",
+    "SkuInventory.csv",
+    "ExecutiveSummary.csv",
+    "OptimizationSummary.txt"
+  ],
+  "optional": [
+    "LicenseGroups.csv",
+    "ServicePlanDetail.csv",
+    "CopilotTrend.csv"
+  ],
+  "deliverables": [
+    "OptimizationHeatmap.html",
+    "RemediationPlan.html",
+    "LicenseAssessment.xlsx"
+  ],
+  "matrix": {
+    "legacyV1": "AuditProbe",
+    "legacyV2": "Upgrade",
+    "capableV1": "AuditProbe",
+    "capableV2": "Review",
+    "invalid": "Reject"
+  },
+  "moduleFiles": [
+    "modules/AssessmentText.psm1",
+    "modules/AuditLogCollection.psm1",
+    "modules/CaConsultantDiagnostics.psm1",
+    "modules/Classes.psm1",
+    "modules/ComplianceCollection.psm1",
+    "modules/Connection.psm1",
+    "modules/ConsultantReview.psm1",
+    "modules/ConsultantReviewWorkbook.psm1",
+    "modules/DocxFinalize.psm1",
+    "modules/EntraCollection.psm1",
+    "modules/ExcelWriter.psm1",
+    "modules/ExoCollection.psm1",
+    "modules/GraphCollection.psm1",
+    "modules/Helpers.psm1",
+    "modules/OutputWriter.psm1",
+    "modules/PbiActivityCollection.psm1",
+    "modules/PstnCollection.psm1",
+    "modules/RemediationEngine.psm1",
+    "modules/RemediationText.psm1",
+    "modules/ReportReproduce.psm1",
+    "modules/ReportSnapshot.psm1",
+    "modules/ScenarioEngine.psm1",
+    "modules/SecureReports.psm1",
+    "modules/SignInLogCollection.psm1",
+    "modules/SkuInventory.psm1",
+    "modules/SummaryEngine.psm1",
+    "modules/TagDisplay.psm1",
+    "modules/TargetLicense.psm1",
+    "modules/UserContext.psm1"
+  ]
+}

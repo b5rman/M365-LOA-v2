@@ -1,0 +1,828 @@
+{
+  "Producers": {
+    "010-DisabledAccount.ps1": {
+      "Guards": "137:3F30002EA031020F33AF5FC51F0FDDCF8DC9774D660038DB07183569FBCF437D",
+      "Default": "DISABLED_ACCOUNT",
+      "Assignments": [
+        "SHARED_MAILBOX_HOLD",
+        "DISABLED_ACCOUNT_REVIEW",
+        "INACTIVE_HOLD",
+        "DISABLED_ACCOUNT_REVIEW",
+        "DISABLED_SHARED_MAILBOX",
+        "DISABLED_SHARED_MAILBOX",
+        "DISABLED_SHARED_MAILBOX",
+        "DISABLED_SHARED_MAILBOX",
+        "DISABLED_SHARED_MAILBOX",
+        "DISABLED_ACCOUNT",
+        "DISABLED_ACCOUNT"
+      ],
+      "Family": "Lifecycle",
+      "Body": "94CF1C452278DF0E610E86CC71EB9B97AB59926B647ADF8689738C1B9FD65452"
+    },
+    "020-SharedMailbox.ps1": {
+      "Guards": "38:B70AA694D31E09F0F2AB0FE76AEB12CD181772FCA22CB686812B735F06ADDC07",
+      "Default": "SHARED_MAILBOX",
+      "Assignments": [
+        "SHARED_MAILBOX_HOLD",
+        "SHARED_MAILBOX_RETAIN",
+        "SHARED_MAILBOX_RETAIN",
+        "SHARED_MAILBOX",
+        "SHARED_MAILBOX_RETAIN",
+        "SHARED_MAILBOX"
+      ],
+      "Family": "Lifecycle",
+      "Body": "D63679E55146A30C80EBC6DE7557CAFFD8A29BE25584984F63919BE585CECD08"
+    },
+    "025-NonHumanPremium.ps1": {
+      "Guards": "42:4FF9F79DF7BCC54D5CDD792D58C145BAE7B1B6BF780FB34EE5075B3756E4F6C2",
+      "Default": "NON_HUMAN_PREMIUM",
+      "Assignments": [],
+      "Family": "Scope",
+      "Body": "4BB71DCB180F6FBCE789A1F5E58ADAA34F8A0A88249EB6236189A718CAD57757"
+    },
+    "026-NonHumanAddon.ps1": {
+      "Guards": "22:8CF7DB702C0C0B19265212FB6DB69FED621C4773FFE2BB2CBA4CF243BD62756D",
+      "Default": "NON_HUMAN_ADDON",
+      "Assignments": [
+        "NON_HUMAN_ADDON",
+        "NON_HUMAN_ADDON"
+      ],
+      "Family": "Lifecycle",
+      "Body": "A6C59041DAB530DF65B3A6D7F9F9D1262CFDBC8057FF54D43161BD41F691C046"
+    },
+    "028-DeviceAccount.ps1": {
+      "Guards": "31:AC8E69C5C9E9E0D82F9935BDD4AA5C92B53AD440CC8AC794F3E5619870ADB9F0",
+      "Default": "DEVICE_ACCOUNT",
+      "Assignments": [
+        "DEVICE_ACCOUNT"
+      ],
+      "Family": "Lifecycle",
+      "Body": "51F73904A10ADE1E7465148DAC621789484FFC37732A5BAC2C761A3DEB3BAC8C"
+    },
+    "030-NeverSignedIn.ps1": {
+      "Guards": "135:DD205A072DF213371FBC7BC4FC968FA2FE2D18A2715A755400657D3E44064CB4",
+      "Default": "NEVER_SIGNED_IN",
+      "Assignments": [
+        "ONBOARDING_WATCH",
+        "AUTOMATION_ACCOUNT",
+        "AUTOMATION_ACCOUNT",
+        "SHARED_MBX_CANDIDATE",
+        "SHARED_MBX_CANDIDATE",
+        "ONBOARDING_WATCH"
+      ],
+      "Family": "Lifecycle",
+      "Body": "08B42CCC2ED7B7116000F519E697092A5AF181A17734FB46FC0B391E0D12F711"
+    },
+    "040-Dormant.ps1": {
+      "Guards": "157:13B618A8E013B30EE5758DEDD79E31431C18F78B4004417CB6D93FCC8E8479B4",
+      "Default": "DORMANT",
+      "Assignments": [
+        "AUTOMATION_ACCOUNT",
+        "STALE_SIGNIN",
+        "AUTOMATION_ACCOUNT",
+        "AUTOMATION_ACCOUNT",
+        "DORMANT_ADMIN",
+        "SHARED_MBX_CANDIDATE",
+        "SHARED_MBX_CANDIDATE"
+      ],
+      "Family": "Lifecycle",
+      "Body": "AB028BD4DD0B6E295D9F5139CA9387AA64B27D081A12287835BB59637AE95139"
+    },
+    "050-NoActivity.ps1": {
+      "Guards": "170:6EC412A6729018061AA11B12673C1F2FA62687201CE1AC8FF122FECF20190F9B",
+      "Default": "NO_ACTIVITY",
+      "Assignments": [
+        "BACKGROUND_SYNC",
+        "BACKGROUND_SYNC",
+        "BACKGROUND_SYNC",
+        "BACKGROUND_SYNC",
+        "NO_ACTIVITY",
+        "NO_ACTIVITY",
+        "NO_ACTIVITY",
+        "COLD_STORAGE"
+      ],
+      "Family": "Lifecycle",
+      "Body": "380543AD41977EEDB16C0A142F97B01370C644376CD31DAACB10D1C64E723AFF"
+    },
+    "060-AdminReview.ps1": {
+      "Guards": "20:A93533A0F45370BB0A0E5660D4AF4008CC4EF3524EFF8594521A5FF3E3C7548C",
+      "Default": "ADMIN_REVIEW",
+      "Assignments": [],
+      "Family": "Protection",
+      "Body": "6469EE39F7BC5D50A48AFEA04DCE73FAB0C16D6A0AAD724750A5ACEF804E2A51"
+    },
+    "070-DuplicateDetection.ps1": {
+      "Guards": "91:78FCE1BEAE43ECA36D1BAAAD275CF50082BAE6831D21DFEEB7881051573D1C7A",
+      "Default": "DUPLICATE",
+      "Assignments": [
+        "DUPLICATE_NOTE",
+        "DUPLICATE_REVIEW",
+        "DUPLICATE",
+        "DUPLICATE_NOTE"
+      ],
+      "Family": "Plans",
+      "Body": "F41D52DC443068D53507F8EAD60C968706B89A47913D5175E8349678EDD8AEE6"
+    },
+    "080-FrontlinePipeline.ps1": {
+      "Guards": "167:FFCBC384B39CB0886B0233E4649FE099ECFA1F976B03CE6922650221ECE2D04D",
+      "Default": "FRONTLINE",
+      "Assignments": [
+        "FRONTLINE_BLOCKED",
+        "FRONTLINE_BLOCKED",
+        "FRONTLINE_BLOCKED",
+        "FRONTLINE_BLOCKED",
+        "FRONTLINE_BLOCKED",
+        "FRONTLINE_RESCUE",
+        "FRONTLINE_BLOCKED",
+        "FRONTLINE_BLOCKED",
+        "FRONTLINE_RESCUE",
+        "FRONTLINE_BLOCKED",
+        "FRONTLINE_BLOCKED",
+        "FRONTLINE_BLOCKED",
+        "FRONTLINE",
+        "FRONTLINE_BLOCKED",
+        "FRONTLINE_BLOCKED",
+        "FRONTLINE_BLOCKED",
+        "FRONTLINE_BLOCKED",
+        "FRONTLINE_BLOCKED",
+        "FRONTLINE"
+      ],
+      "Family": "Plans",
+      "Body": "4D2B0756412B635B1D288E2E6568FA6705CFE3500A1DBB42A3C922CDEB0528FF"
+    },
+    "081-BusinessToFrontline.ps1": {
+      "Guards": "70:3F72FCC7DCCE35FAE91D7F74C1E8C2DB97A693E6D39F12D3398B4BC0947C52AA",
+      "Default": "FRONTLINE_DOWNGRADE",
+      "Assignments": [],
+      "Family": "Plans",
+      "Body": "8C8777DDCF5A531101CED88A84659A3E4C9BD4A5D6E4FC1FEF17D58DD6314B81"
+    },
+    "082-FrontlineComplianceBreach.ps1": {
+      "Guards": "11:46273B1627D30FD1A7907C23BDB052A118D0F3807574D570BD3CAB40C850F1FE",
+      "Default": "FRONTLINE_COMPLIANCE",
+      "Assignments": [],
+      "Family": "Protection",
+      "Body": "A7569D406066EFD7893FA8ED3CBAD247AA7A36CB8B925C12EE50177EE52D4ABD"
+    },
+    "085-SuiteInversion.ps1": {
+      "Guards": "44:7BBD2325D0AA994E154D43EE2A2C5705E91498E813A2DB4F026AEF8DB3A2580B",
+      "Default": "SUITE_INVERSION",
+      "Assignments": [
+        "E5_CONSOLIDATION",
+        "SUITE_INVERSION",
+        "E5_CONSOLIDATION"
+      ],
+      "Family": "Plans",
+      "Body": "5F59B0C602CC06B45E0A4B18EF89037A501B6CEB250635708AA1D6CDC5DFB4E4"
+    },
+    "090-TeamsUnbundling.ps1": {
+      "Guards": "42:88E8A2B8BEDBAC5636B0ACA2AA0B0D1D6A90168F6AFEEF1DB83D7A6A47A2B28A",
+      "Default": "TEAMS_UNBUNDLING",
+      "Assignments": [],
+      "Family": "Plans",
+      "Body": "0545D89E85941DFDC5F637AFFE88182F2CACAC3D77731639BD89016E17BE5B33"
+    },
+    "091-TeamsStandaloneShelfware.ps1": {
+      "Guards": "25:45A91DE0B1816BDD63480A9643AABCD0CBE349898869FACCF0491BFE1CEDD2E4",
+      "Default": "TEAMS_STANDALONE_SHELFWARE",
+      "Assignments": [
+        "TEAMS_STANDALONE_SHELFWARE",
+        "TEAMS_STANDALONE_SHELFWARE",
+        "TEAMS_STANDALONE_SHELFWARE"
+      ],
+      "Family": "Plans",
+      "Body": "471178932DDFE1A61C24CEEB85FE7F79AE10F79EDFD06500EAF011577040BC49"
+    },
+    "095-Shelfware.ps1": {
+      "Guards": "75:F21F33AA4A847BA8C268453EFF07B22C0E62C8A8B1D66920CFC3A45DB2D6BBD0",
+      "Default": "INACTIVE_ADDON",
+      "Assignments": [
+        "INACTIVE_ADDON",
+        "INACTIVE_ADDON",
+        "INACTIVE_ADDON",
+        "INACTIVE_ADDON",
+        "INACTIVE_ADDON"
+      ],
+      "Family": "Plans",
+      "Body": "508DAE8925465B1E3AC01C2A0F8EF99B6E9DABE40353E7F93B6E9B0F7FC6B0B5"
+    },
+    "100-CopilotAdoption.ps1": {
+      "Guards": "83:15423DF76D6DCCC3E11F02B13F04AB17E80A383FE4A8397E9E7431BEBEBD0713",
+      "Default": "COPILOT",
+      "Assignments": [
+        "COPILOT_PREREQUISITE",
+        "COPILOT_ACTIVE",
+        "COPILOT_RECLAIM",
+        "COPILOT_WATCHLIST",
+        "AI_ADDON_OVERLAP",
+        "AI_OVERLAP_REVIEW",
+        "COPILOT_SECURITY",
+        "COPILOT_STUDIO"
+      ],
+      "Family": "Adoption",
+      "Body": "1744C2DCA21383F81E6E485BF961B2AE7FA92F55802546781F65B8938C535D76"
+    },
+    "105-TeamsPhone.ps1": {
+      "Guards": "67:7370D2B199904E3BF57C6D93C671DA844BD61FD96FFE22B593A4BAAD6D549DE9",
+      "Default": "TEAMS_PHONE",
+      "Assignments": [
+        "TEAMS_PHONE_RIGHTSIZE",
+        "TEAMS_PHONE_RIGHTSIZE",
+        "CALLING_PLAN_SHELFWARE"
+      ],
+      "Family": "Voice",
+      "Body": "7293CB90FD3AD397716865422514D6CE1EAAFB592ADC27C2295C6CCDA5A61BE5"
+    },
+    "106-PstnCallingPlanRightsize.ps1": {
+      "Guards": "16:4E394753507ECC75B802190A3E49A73FD2999AA8E6866D20A05DAF84B23F9F42",
+      "Default": "PSTN_RIGHTSIZE",
+      "Assignments": [
+        "PSTN_RIGHTSIZE"
+      ],
+      "Family": "Voice",
+      "Body": "4AB9992E4592C92FD0DAA77F3BCEFCF400152E6AC4E78C0C080B28F6A01A6FB8"
+    },
+    "110-ComplianceGaps.ps1": {
+      "Guards": "99:F522AA4D9D45BF5D9905BDEC912916B72FB3E000B984DF033B52B5D394DB4957",
+      "Default": "COMPLIANCE_GAP",
+      "Assignments": [
+        "PIM_COMPLIANCE",
+        "RISK_CA_COMPLIANCE",
+        "CA_MDO_COMBINED",
+        "CA_COMPLIANCE",
+        "CA_MDO_COMBINED",
+        "CA_COMPLIANCE",
+        "MDO_COMPLIANCE"
+      ],
+      "Family": "Scope",
+      "Body": "2ADE587362B2F49618D6A7F9AF8E53658BB9DD24B01CED34A186FA7176D58A6C"
+    },
+    "120-ExoRightSizing.ps1": {
+      "Guards": "47:BCE18E552D06D1D6C0CCCE77CB52B7B7A180F3EAAFF56E986CAEA0908CB667E9",
+      "Default": "EXO_RIGHTSIZE",
+      "Assignments": [
+        "EXO_RIGHTSIZE"
+      ],
+      "Family": "Capacity",
+      "Body": "C22BE1D17B7A63773BAB88425C1806057E669E4898440276DD15F19891452CF5"
+    },
+    "125-GuestReview.ps1": {
+      "Guards": "259:437B99A4A6FB987D56339D785576949873910B62262E263C81176E247BAD619D",
+      "Default": "GUEST_REVIEW",
+      "Assignments": [
+        "GUEST_ROOM_REVIEW",
+        "GUEST_ROOM_REVIEW"
+      ],
+      "Family": "Scope",
+      "Body": "C31B30479687F1337090E03FBE7C3EFF2D1FA347203A48EAA94313DF81B34EFA"
+    },
+    "130-LegacyServiceAccount.ps1": {
+      "Guards": "116:06946AE8A559BECC5C1463E50B8281755ADACDD6180325C3168F215A22CFE4EE",
+      "Default": "LEGACY_SERVICE",
+      "Assignments": [],
+      "Family": "Lifecycle",
+      "Body": "CD486BD82780457115CB803681C3F0D0062F053B1FA3644EAE62FE4A849A9802"
+    },
+    "135-ForwardingMailbox.ps1": {
+      "Guards": "94:C5A5378B0FE710800FB9A8E2073B5607707AD0AE17C773BB93F70CCD10EE55E3",
+      "Default": "FORWARDING_MAILBOX",
+      "Assignments": [],
+      "Family": "Lifecycle",
+      "Body": "7B4635C41D6F3305BFC5A677C081FEFC338CC85EECE06FEAB6BA0E87E28F6284"
+    },
+    "140-SecurityGap.ps1": {
+      "Guards": "40:DF997ED5DAE43F66D19A175232D7A1A51F1E08D04293A690AFFD3C8777A83DCE",
+      "Default": "SECURITY_GAP",
+      "Assignments": [
+        "SECURITY_GAP",
+        "DEFENDER_REVIEW"
+      ],
+      "Family": "Protection",
+      "Body": "3EEE47B2A2101C46B9DD3DCCDFCBC1A6C10D5BEAE10373B78265BFADCFEC2929"
+    },
+    "142-ComplianceCoverageReview.ps1": {
+      "Guards": "13:FD300FDE42DE38692ED2D78EB956959857A008530EA75A31AAC9E35D9248F2BF",
+      "Default": "COMPLIANCE_COVERAGE",
+      "Assignments": [],
+      "Family": "Protection",
+      "Body": "960CB23239DF66C2D1D26A9EA76AB9E54B54FA7890CA36429B357E4692A3CB7B"
+    },
+    "145-BusinessDowngrade.ps1": {
+      "Guards": "32:BB28BF392FBB060ADBD3D0D8187A8424D762A6406BA5F4E4787A42EAF80AC39D",
+      "Default": "BIZ_DOWNGRADE",
+      "Assignments": [
+        "BIZ_BASIC_REVIEW",
+        "BIZ_BASIC_REVIEW"
+      ],
+      "Family": "Plans",
+      "Body": "52A02630FC23869214FBBD622248D9D10A84F5B2B2254131458AE1CAA54E416C"
+    },
+    "150-CloudPcUtilization.ps1": {
+      "Guards": "57:8C39D9AAB66D3951C30FB299178CF5136BF5E975F6356097D11297720645C87C",
+      "Default": "CLOUD_PC",
+      "Assignments": [
+        "CPC_PREREQUISITE",
+        "DATA_GAP",
+        "CPC_NEVER_SIGNED_IN",
+        "CPC_DORMANT",
+        "CPC_LOW_USAGE",
+        "CPC_NEVER_SIGNED_IN",
+        "CPC_DORMANT",
+        "CPC_LOW_USAGE"
+      ],
+      "Family": "Capacity",
+      "Body": "2AFC1E65250C29CB762E6D1959E9A2411A868092079C1B0648BEA8465093169F"
+    },
+    "155-UnlicensedData.ps1": {
+      "Guards": "48:070DA6055B385581E842420750A380101268C8389E1E9F2BCF0C62E1D048B425",
+      "Default": "UNLICENSED_DATA",
+      "Assignments": [
+        "WORKLOAD_DATA_RISK",
+        "INACTIVE_MAILBOX_FREE",
+        "UNLICENSED_OD_DATA"
+      ],
+      "Family": "Lifecycle",
+      "Body": "DCAC31FE3639188ECF3C1412517444C7CB159255669B175FCE91921800758CF1"
+    },
+    "160-RoomEquipment.ps1": {
+      "Guards": "158:685BA19B7231449D14C7B8F8CC61A610EBC2DA74796F87589AF34EA65FFE42C9",
+      "Default": "ROOM_EQUIPMENT",
+      "Assignments": [],
+      "Family": "Lifecycle",
+      "Body": "4F64E5A0F84181E0E5CBA10269AEA4B5C6906F4B12CE871F0134008891C724BF"
+    },
+    "165-ViralCleanup.ps1": {
+      "Guards": "20:4698D4662E95BC901788EDE0DE996E9FB511AE82614F0A8756EF59385389B943",
+      "Default": "VIRAL_CLEANUP",
+      "Assignments": [
+        "TEAMS_TRIAL_TRANSITION"
+      ],
+      "Family": "Adoption",
+      "Body": "B67D3D12AC6673C6FCB9DDDE516A64BF762A66E0DE7EA62D63451E9BAE31299E"
+    },
+    "170-StorageWarnings.ps1": {
+      "Guards": "70:890E619FEE242F0D72F3BF67E71B5C0BB504A222958E691F37BD20672F24C5BA",
+      "Default": "STORAGE_WARNING",
+      "Assignments": [
+        "MAILBOX_STORAGE",
+        "MAILBOX_STORAGE",
+        "MAILBOX_STORAGE",
+        "ONEDRIVE_STORAGE",
+        "ARCHIVE_STORAGE",
+        "ARCHIVE_STORAGE",
+        "STORAGE_WARNING"
+      ],
+      "Family": "Capacity",
+      "Body": "6D0B1133636F34CFA376C54D03A800C01B6D17E5EB6D802ACE0D8B76A7B327ED"
+    },
+    "174-PowerBiPpuAccessReview.ps1": {
+      "Guards": "33:7E056243337DC0D5888E49DD22310BD9DA1B1F9E9E172AA0137777E9719158C5",
+      "Default": "PBI_PPU_ACCESS_REVIEW",
+      "Assignments": [
+        "PBI_PPU_ACCESS_REVIEW"
+      ],
+      "Family": "Analytics",
+      "Body": "8380CBB68563711F17EC11D8A42F696ECC284EAF417F3089FF9BE5C9613C4539"
+    },
+    "175-PowerBIReview.ps1": {
+      "Guards": "19:AA048FF86F733ADCD06E0F52F5E19662630D910ED40B171DEEB6C71CBA7C0444",
+      "Default": "PBI_REVIEW",
+      "Assignments": [
+        "PBI_REVIEW",
+        "PBI_REVIEW",
+        "PBI_OVERLAP",
+        "PBI_OVERLAP",
+        "PBI_REVIEW"
+      ],
+      "Family": "Analytics",
+      "Body": "680E1DFF0DA68A4DA47B914025789E743890CE73D328B56710AC3FA57D028348"
+    },
+    "176-PowerBiActivityRightsize.ps1": {
+      "Guards": "78:68BAA36832FE2D97E4EAA480C642C49429837ED8BEBD350562B1096E98562354",
+      "Default": "PBI_SHELFWARE",
+      "Assignments": [
+        "PBI_SHELFWARE",
+        "PBI_VIEWER_FREE",
+        "PBI_VIEWER_BLOCKED"
+      ],
+      "Family": "Analytics",
+      "Body": "6DB3FBB7AEA8B014B42AF2BFCC87DF55C0FF64C01CE0EB4A9FA67E950DB81D6C"
+    },
+    "177-PowerBiUnlicensedConsumer.ps1": {
+      "Guards": "77:3FCD768469CA6677E2F7088053D29EE58A2D581660FF2FBAB3BC28351449676D",
+      "Default": "PBI_UNLICENSED_CONSUMER",
+      "Assignments": [
+        "PBI_UNLICENSED_CONSUMER"
+      ],
+      "Family": "Analytics",
+      "Body": "FF125AA6170D0F47C4B933E15CC63250B0CCBA2A44BE90E1B90C136AD9724D1F"
+    },
+    "178-PowerBiPpuActivityReview.ps1": {
+      "Guards": "140:953D746B71A5131FDA9B50922A6D33546FA1F40A3A1455AD589EB0C7DD9DD9D9",
+      "Default": "PBI_PPU_SHELFWARE",
+      "Assignments": [
+        "PBI_PPU_SHELFWARE",
+        "PBI_PPU_UNRESOLVED",
+        "PBI_PPU_TO_PRO"
+      ],
+      "Family": "Analytics",
+      "Body": "214D172281459F859B90A2E1624BAA7BAD3E85585ED41A8DA864A8A09F54AB65"
+    },
+    "180-E5VoiceShelfware.ps1": {
+      "Guards": "40:33A7E5025FE3D13FEF18640D8EFB1FA78E514D61ACA6E6ED15C1C7A84A246FE0",
+      "Default": "E5_VOICE",
+      "Assignments": [],
+      "Family": "Voice",
+      "Body": "83EFE82619F45EBAA1DE07591CE6EDF78815EA3C5676193C08EF908BD77BDEC9"
+    },
+    "185-BundleConsolidation.ps1": {
+      "Guards": "58:5D46FDC332452C5BC4F9B3867CCDD93D41A74AB1044033E9604F0E8B26097F2E",
+      "Default": "BUNDLE",
+      "Assignments": [],
+      "Family": "Plans",
+      "Body": "82D4BB2AE072B4E518B6EFE272F11EC6516E21B13F705466A55D77700D101810"
+    },
+    "190-Arbitrage.ps1": {
+      "Guards": "84:1725F7F6FE4734D761A34B6F89614AA9B304A4C3C24970AAB423C2A348CED7A7",
+      "Default": "ARBITRAGE",
+      "Assignments": [
+        "E1_TO_BASIC",
+        "E1_TO_BASIC",
+        "E3_TO_E1",
+        "E3_TO_BP",
+        "APPS_ARBITRAGE"
+      ],
+      "Family": "Plans",
+      "Body": "A1A0DE0EC651660F09636240D16F31FA183597DEF2D728EFEAD69004BE4824E0"
+    },
+    "195-FrankensteinSuite.ps1": {
+      "Guards": "66:6D57B813415729BA0CE8CE0936E9137343225AED0C3E8E9D5AAD8F6F9CE27F9A",
+      "Default": "FRANKENSTEIN",
+      "Assignments": [
+        "FRANKENSTEIN_FRONTLINE",
+        "FRANKENSTEIN_FRONTLINE",
+        "BIZ_PREMIUM_INVERSION",
+        "FRANKENSTEIN_BUNDLE"
+      ],
+      "Family": "Plans",
+      "Body": "3922FAD60937D2759AC48F600C30CA30F9DCA1BBD3C6B439B542A6B06135D1DF"
+    },
+    "200-EntraP2Downgrade.ps1": {
+      "Guards": "45:1DB215D4FBA752C2561BD984748C56408D0E6FA5D760EDDDA03DEC4EDC0EBAB3",
+      "Default": "ENTRA_P2_DOWNGRADE",
+      "Assignments": [],
+      "Family": "Protection",
+      "Body": "E6CA4C9E624BE584E5415745E16934FF1273515722582A4DA77753F68181893A"
+    },
+    "205-ExchangeKiosk.ps1": {
+      "Guards": "99:7E7B5062C33CB5D817471D28BD27EAE2395973D5CF7DA0BABC6C96C76D547855",
+      "Default": "EXO_KIOSK",
+      "Assignments": [],
+      "Family": "Capacity",
+      "Body": "7B5009CA413F7E96A8B82A9F84376D37063D5F22C694D5FE26421C5596775883"
+    },
+    "210-ArchiveWaste.ps1": {
+      "Guards": "41:7D2ABEBC407495E853FD84B5DA57F03C8E3C8FAF6F5BFCF96395456511DF81E3",
+      "Default": "ARCHIVE_WASTE",
+      "Assignments": [
+        "REDUNDANT_ARCHIVE",
+        "OVER_LICENSED_ARCHIVE"
+      ],
+      "Family": "Capacity",
+      "Body": "8C4A9DD3953276A0A6436CB99B30F22C5EFAF54EDCE62272FE4663ACD870B2D1"
+    },
+    "215-WindowsLicenseWaste.ps1": {
+      "Guards": "32:88B47E3B888FF277B3441D230D5A76892481FCF7FF39C0AFFFFD6B089E360697",
+      "Default": "WINDOWS_WASTE",
+      "Assignments": [],
+      "Family": "Plans",
+      "Body": "01C5789BB2588187FBE1CC75C4A0143498757F773799202F01F50673DC3DE2BC"
+    },
+    "220-VisioSeeded.ps1": {
+      "Guards": "18:217ABAF60743A86A1269C11C6704F36733A3C99721AD3EC7940BB89173A60907",
+      "Default": "VISIO_SEEDED",
+      "Assignments": [],
+      "Family": "Plans",
+      "Body": "B5603E9945B7C5B16F571E857E9C55762BD25172AEAFACA143D2F4793B2EAFD4"
+    },
+    "225-IntuneShelfware.ps1": {
+      "Guards": "42:553F63E77AF8B0AFEF3C16FCAC45ED708FD4CC87F136407F0ED72BBC3BBEA4C9",
+      "Default": "INTUNE_SHELFWARE",
+      "Assignments": [],
+      "Family": "Protection",
+      "Body": "D398927B22ED120192C5A9057ADC1F18730C783537EE31E5AD70FCDCC363D5A1"
+    },
+    "226-IntuneDeviceStale.ps1": {
+      "Guards": "22:51EF1E0B0FC728AF311EF0099AC779FF4D6070CAAE4EF09D1F6A05048DE72D1A",
+      "Default": "INTUNE_DEVICE_STALE",
+      "Assignments": [
+        "INTUNE_DEVICE_NEVER_SYNCED",
+        "INTUNE_DEVICE_STALE",
+        "INTUNE_DEVICE_STALE"
+      ],
+      "Family": "Protection",
+      "Body": "C6C9CF6B9B901CBB836F8E104195FD4CE75F856E85BFB7930849E1D0ACBA7280"
+    },
+    "227-IntuneEnrollmentGap.ps1": {
+      "Guards": "14:B4A20FFF4A3AB17CA181B6204451A4ADFD9DE6F4352A4BB80BC121DDDA2744B7",
+      "Default": "INTUNE_ENROLLMENT_GAP",
+      "Assignments": [
+        "INTUNE_ENROLLMENT_GAP"
+      ],
+      "Family": "Protection",
+      "Body": "B39177B8B7ECC6E03E203C6D91768047861F6CDC216C3765586C7F52EC6FCFF0"
+    },
+    "230-DefenderOverlap.ps1": {
+      "Guards": "22:0E7E1891BEDCC5236B8D1C09753AF41767FE9C1208D0222A165E6CD320271EC6",
+      "Default": "DEFENDER_OVERLAP",
+      "Assignments": [
+        "DEFENDER_OVERLAP"
+      ],
+      "Family": "Protection",
+      "Body": "A276FBB4E478987FCE1E95E1CD110FA1B100E8E6DE61796C74A9E63995FAB51B"
+    },
+    "232-EntraSuiteOverlap.ps1": {
+      "Guards": "35:074E5A65F9734A6F888F83DCCE7C8E6EDDEC6ED67AB60F1A957D3CC7167AA6D3",
+      "Default": "ENTRA_SUITE_OVERLAP",
+      "Assignments": [
+        "ENTRA_SUITE_OVERLAP",
+        "ENTRA_BUNDLE",
+        "ENTRA_BUNDLE",
+        "ENTRA_BUNDLE",
+        "INTUNE_SUITE_OVERLAP",
+        "INTUNE_SUITE_OVERLAP"
+      ],
+      "Family": "Protection",
+      "Body": "76CF6EC0B2344D650F204E1DA7CDE5F3AE4E8C78E72A3CD6321D232E2A0EC526"
+    },
+    "235-OneDriveKioskWaste.ps1": {
+      "Guards": "10:C19016467B07B1810F448D39EA76F03812671439316525AFBB94CA2D9125799E",
+      "Default": "OD_KIOSK_WASTE",
+      "Assignments": [],
+      "Family": "Capacity",
+      "Body": "2C5CB68FACDF7B6BF1E6876655576744A63D2F378E8FBECC7FA57E8E2354B04A"
+    },
+    "240-PowerBIProWaste.ps1": {
+      "Guards": "13:0854B3A3B17378CAA0E87D7FFC089638CC84D9931B0079F7357AE66218F014DC",
+      "Default": "PBI_PRO_WASTE",
+      "Assignments": [],
+      "Family": "Analytics",
+      "Body": "8D82F5DC850DF8F6FE6780F805249C78B9C9310667649813488DDBE039978555"
+    },
+    "245-SharePointMismatch.ps1": {
+      "Guards": "13:876595545CAB2CAF361503099337974CEF434DA01F23783A207B0C90468654E8",
+      "Default": "SPO_PLAN_MISMATCH",
+      "Assignments": [],
+      "Family": "Collaboration",
+      "Body": "3E4EB310BE4D725E2EE6F05FD153F1F4B5B3E0C609F7CDA49147A2E9E0D2B0AF"
+    },
+    "250-AudioConfShelfware.ps1": {
+      "Guards": "56:ED86D982171C34EB61BFD3E5FE81AEBDA2E9015E797DA5CD1132AED3F1A208CF",
+      "Default": "AUDIO_CONF_SHELFWARE",
+      "Assignments": [],
+      "Family": "Voice",
+      "Body": "A65B92FF2E5798D1194400D0B2BCFA8097E03D5590CA9F1E7733CE96B7211DDC"
+    },
+    "255-E3ToE1Downgrade.ps1": {
+      "Guards": "118:DF4C65671AF798973B5CA9BFD09BFB42DDE359A239EEF4A29B761DD848A0CB93",
+      "Default": "E3_TO_E1",
+      "Assignments": [],
+      "Family": "Plans",
+      "Body": "147D8AEEBEB877C61313CB268741B399DC4D8560EC2FA8D66994B3999FC7244B"
+    },
+    "256-ExoOnlyDowngrade.ps1": {
+      "Guards": "150:D3B12F1DDC60B23BB9DE7A8AFAE6A44571A66710E5C285BF40899DAA3BFA1E51",
+      "Default": "EXO_ONLY_DOWNGRADE",
+      "Assignments": [
+        "EXO_ONLY_DOWNGRADE",
+        "EXO_ONLY_DOWNGRADE",
+        "EXO_ONLY_DOWNGRADE"
+      ],
+      "Family": "Plans",
+      "Body": "42FDF63F16E192F1A73C55534DCAE415664A3D7598AAEA7BCADBDCE392C0E606"
+    },
+    "260-BizPremiumSecurityWaste.ps1": {
+      "Guards": "80:06D72180DF34545E9A73D815BA4BE0F2A2B23F95CF44DC04925201C8394FAECA",
+      "Default": "BIZ_PREMIUM_WASTE",
+      "Assignments": [
+        "BIZ_PREMIUM_WASTE",
+        "BIZ_PURVIEW_REVIEW",
+        "BIZ_PURVIEW_WASTE",
+        "BIZ_PURVIEW_WASTE",
+        "BIZ_PURVIEW_WASTE"
+      ],
+      "Family": "Protection",
+      "Body": "500AEBEE43D9EEB4F7C2AE56C502D6CBBE9D309A3E3110B64012A8CE90438E13"
+    },
+    "265-F3ToF1Downgrade.ps1": {
+      "Guards": "70:B3AADCDB184DD43CF42DB95D28BACBA59465106FF947733BD86B869999D745E6",
+      "Default": "F3_TO_F1",
+      "Assignments": [],
+      "Family": "Plans",
+      "Body": "931D22645CB5D6E593E7EFA3FA2224A602A5F2BFD0DAAA5FF5731AC71EE50A8E"
+    },
+    "270-StaleActivation.ps1": {
+      "Guards": "25:4AD699E0F3D5A8636632BD8F7C5B9F6AFE35DDAF332E148746D4CBD994AD7C17",
+      "Default": "STALE_ACTIVATION",
+      "Assignments": [],
+      "Family": "Adoption",
+      "Body": "ACE7D83A5B65106BF4B25A29E52893722F762B6FB7838A997416635F68F37A1A"
+    },
+    "271-NeverActivated.ps1": {
+      "Guards": "83:898400E7EEFA45FFA9393220EC96D5C5D3128565C1D404388025B30BD481439A",
+      "Default": "NEVER_ACTIVATED",
+      "Assignments": [
+        "NEVER_ACTIVATED"
+      ],
+      "Family": "Adoption",
+      "Body": "CD0CEA055E37B86E2AE1826B88875628A6EBE6AF5ED2370B0AA0EA7A71F2586E"
+    },
+    "272-ExternalSharingReview.ps1": {
+      "Guards": "10:36D4C2CA2BCEE358F9CAE9A31DA22532686EA84820492E70D3ABBEA78BE8C7CC",
+      "Default": "EXTERNAL_SHARING",
+      "Assignments": [],
+      "Family": "Protection",
+      "Body": "C7A4FDC8F9695ECBB92761CA0947AA1E94623E331A6D11EB47B3FF6F49E9F87A"
+    },
+    "273-DuplicatePersonReview.ps1": {
+      "Guards": "8:9E9F96F59A3D153CC81A1E4662F75A7486772EAD80D9A527A43415607B2AA7E2",
+      "Default": "DUPLICATE_PERSON",
+      "Assignments": [
+        "DUPLICATE_PERSON"
+      ],
+      "Family": "Adoption",
+      "Body": "0FEE81FE15106073C5C1C1CA51972EA99A34B25A479A29D681ADA66259E83291"
+    },
+    "274-UnattendedRpaReview.ps1": {
+      "Guards": "34:EC0FB19D23B38886BA91A80D33B80E074FFCC40205CBDA08EA4AB768EDE9CF11",
+      "Default": "UNATTENDED_COHOLD",
+      "Assignments": [
+        "UNATTENDED_HUMAN_USE",
+        "UNATTENDED_COHOLD"
+      ],
+      "Family": "Adoption",
+      "Body": "31E4344B145BB2844D503311E1B4588EDBDA6F2CFB8EC173E31A9D2B65A6E36E"
+    },
+    "275-StandaloneExoShelfware.ps1": {
+      "Guards": "47:607E252CCDFA105205C20CA87081CADF8FCCF499EAE63DF2F9EC32B3DFECD5E3",
+      "Default": "EXO_SHELFWARE",
+      "Assignments": [],
+      "Family": "Capacity",
+      "Body": "F9B2C9ADF223C072A5C6DDDB5273BE331C38494FF4A908C10116BA0368020991"
+    },
+    "278-BundleOpportunity.ps1": {
+      "Guards": "32:62FA114A00749664FFE2C8539762669A2AC702BEE0A8F2BFA591231CFCC71076",
+      "Default": "BUNDLE_OPPORTUNITY",
+      "Assignments": [
+        "BUNDLE_OPPORTUNITY",
+        "BUNDLE_OPPORTUNITY"
+      ],
+      "Family": "Plans",
+      "Body": "482748713271F6C8D3F901264A9064688D15E1879677019F4446DBA68996EB2E"
+    },
+    "279-StandaloneAppsReview.ps1": {
+      "Guards": "18:8B1EA8D521D1B9EDA300E9E378D54E508F875FC2F6278B2FBA7BBC6D9E9441E4",
+      "Default": "STANDALONE_APPS",
+      "Assignments": [],
+      "Family": "Plans",
+      "Body": "17A3CAFCEAE3F802407D3630AE62D5FFA5F284155C8510163DC4A51549D32BE0"
+    },
+    "280-UsageObservations.ps1": {
+      "Guards": "25:56C48335A02080FC44CD2DAC6ED17DF329E0AF8C81ECC2D8745195238FD6658E",
+      "Default": "USAGE_OBSERVATION",
+      "Assignments": [
+        "NO_APP_CLIENT",
+        "WEB_MOBILE_ONLY",
+        "LOW_EXCHANGE",
+        "LOW_TEAMS"
+      ],
+      "Family": "Adoption",
+      "Body": "E02E320EABA4EC60AFFC52FB29DA0ADC3BBE47FD4972D08B0E01FF6D02D71AC9"
+    },
+    "281-OverlappingLicense.ps1": {
+      "Guards": "14:3F080EA57E959A7589432921DC7C99578B0369AEA1D0F406AE2C7304A7E0D335",
+      "Default": "OVERLAPPING",
+      "Assignments": [
+        "LICENSE_ERROR"
+      ],
+      "Family": "Plans",
+      "Body": "95A2F195DDEB3007F65325A9602F8676A4C6E4F0B25BA9FB1F67499E6AC719CB"
+    },
+    "283-PowerAppsActivityReview.ps1": {
+      "Guards": "10:A3466594B748808142697FACABD6BC4C18C6277BCAA783EAB470D8F9C0FEB793",
+      "Default": "POWER_APPS_REVIEW",
+      "Assignments": [
+        "POWER_APPS_REVIEW"
+      ],
+      "Family": "Adoption",
+      "Body": "744125A8E9393091BBA13068565661C5D23FC30FE4B636F1283F032D715B8859"
+    },
+    "285-PurviewUnderutilized.ps1": {
+      "Guards": "103:95734A1E72FDFC653E3930E5B3BA0AE9334205DC9E623AA84597AB21B90FA2AE",
+      "Default": "PURVIEW_UNDERUTILIZED",
+      "Assignments": [
+        "PURVIEW_UNDERUTILIZED",
+        "PURVIEW_DLP_SCOPE",
+        "PURVIEW_DLP_OVERLAP",
+        "PURVIEW_DLP_SCOPE",
+        "PURVIEW_DLP_EXCLUDED"
+      ],
+      "Family": "Protection",
+      "Body": "6B5F37B30DF914B65C804772A87C8AC4E0B74D0C4759DC02307D0B62DA538748"
+    }
+  },
+  "Engine": [
+    "Write-Log",
+    "Where-Object",
+    "Write-Log",
+    "$scenario.Evaluate",
+    "$scenario.Evaluate",
+    "Write-Log",
+    "$rec.Tag=$scenario.Tag",
+    "$rec.Confidence=$scenario.Confidence",
+    "$rec.Tier=$scenario.Tier",
+    "Add-LoaExchangeDlpRemovalNote",
+    "Add-LoaTeamsPhoneRemovalNote",
+    "Set-LoaCopilotUseHold",
+    "Set-LoaCopilotPlanHold",
+    "Set-LoaAvdRightsHold",
+    "Set-LoaSharedActivationHold",
+    "Set-LoaCalendarUnreadHold",
+    "Set-LoaAdminEvidenceHold",
+    "Write-Log",
+    "Write-Log",
+    "Set-LoaAvdRightsHold",
+    "Set-LoaSharedActivationHold",
+    "Complete-LoaPbiPpuAccessReview",
+    "$card.Confidence=Review",
+    "ForEach-Object",
+    "Measure-Object",
+    "Write-Log",
+    "Write-Log"
+  ],
+  "Retags": [
+    "Set-LoaCopilotPlanHold/FRONTLINE_BLOCKED",
+    "Set-LoaAvdRightsHold/FRONTLINE_BLOCKED"
+  ],
+  "Pipelines": {
+    "ScenarioEngine": {
+      "Guards": "41:B06D3D5A3171ADA762224301902DD406EF22A8B517D72CA840CD4732C046F99C",
+      "Boundary": "Dependency gates and final confidence, order and holds apply before capture. No extra question from a hold."
+    },
+    "Helpers": {
+      "Guards": "119:A45217E12B0DC8463F9CFC94A7DFDB072FAD2E283343AE338D92AF502099DCD8",
+      "Boundary": "Final hold, retag, claim, winner, scope and Power BI cost guards are read-only. Retags cannot impersonate another producer."
+    },
+    "AssessmentText": {
+      "Guards": "613:BEBB309711D5C2684F833DAEEBD34CEB86C48A97B4A993A03E7F0A8EF0FD584B",
+      "Boundary": "Combined summaries, conditional text at any confidence and supporting details depend on exact display slots. No inference from prose."
+    },
+    "SummaryEngine": {
+      "Guards": "375:5D57F2FA86F823260495B0FB83EBC64A6B80F260C4538AD6402A895D659C5803",
+      "Boundary": "Tenant-level spend, unassigned pool, capacity, audit coverage, trial, subscription, aggregate and other disclosures have no individual locator. No consultation or repricing."
+    }
+  },
+  "Exclusions": {
+    "Lifecycle": "Removal, retention, account type and identity are independent decisions. No safe release or retention wording from the pilot facts.",
+    "Scope": "No account-to-cause proof in this release. Membership, risk, replacement, combined protection and unlicensed legs stay unresolved. R8.",
+    "Protection": "No authority to confirm privilege, device, governance, policy scope or equivalent protection. Preserve holds and costs.",
+    "Plans": "Alternative, bundle, assignment, prerequisite and eligibility decisions depend on the complete replacement or claim. No independent pilot question.",
+    "Capacity": "Measured storage and usage need no reconfirmation. Missing evidence needs recollection. No supported retention or capacity change.",
+    "Adoption": "Usage and adoption advice alone does not require confirmation. Identity, automation, activation, trial and billing changes remain unsupported.",
+    "Voice": "Only the named unresolved provider branch is editable later. Preserve observed routes, conference, number, shared line, device and consumption checks.",
+    "Analytics": "Only continued need on 174 has an answer rule. Licence coverage, capacity, independent content and rightsizing remain unresolved.",
+    "Collaboration": "Only Plan 2 business need has an answer rule. No measurement, desktop confirmation or approval to downgrade."
+  },
+  "Answers": {
+    "105-TeamsPhone.ps1/TEAMS_PHONE": {
+      "Evidence": "Producer NumberProtection, Live, Direct, Calls, Measured, actual Days, ZeroMinute. No positive records, ambiguous call class or number protection.",
+      "Resolution": "Provider arrangement for the account in the audited period",
+      "Slots": "Occurrence detail and any combined routing sentence, including supporting occurrences",
+      "Dependencies": "Voice line, whole-account removal, number, alternative, calling plan and all linked packages",
+      "Yes": "CheckDependencies",
+      "No": "CheckDependencies",
+      "Witness": "New-Witness 105, Measured, Conference, Live, Direct, seven dormancy routes and booked, held and hedged conversion controls",
+      "Retain": "Unmeasured calls, number and other service requirements"
+    },
+    "174-PowerBiPpuAccessReview.ps1/PBI_PPU_ACCESS_REVIEW": {
+      "Evidence": "Positive access evidence from producer, Days, Complete, final confidence and final cost or withheld status",
+      "Resolution": "Continued business need for this content",
+      "Slots": "Occurrence detail and any repeated access requirement, including Medium and supporting occurrences",
+      "Dependencies": "Original estimated or withheld charge, Pro base, entitlement and dependent remedy",
+      "Yes": "CheckDependencies",
+      "No": "Reconcile",
+      "Witness": "New-Witness 174, Partial, withheld twin",
+      "Retain": "Coverage, activity limitations, licence changes, current workspace, trial and original cost qualification"
+    },
+    "245-SharePointMismatch.ps1/SPO_PLAN_MISMATCH": {
+      "Evidence": "ActivityData, validated SharePoint counters if present, actual period and separate desktop report flag",
+      "Resolution": "Business need for Plan 2 features",
+      "Slots": "Occurrence detail and combined collaboration requirement",
+      "Dependencies": "Any suite move, substitute, alternative or other linked action",
+      "Yes": "CheckDependencies",
+      "No": "CheckDependencies",
+      "Witness": "New-Witness 245, Missing, Blank, Active, Recovered",
+      "Retain": "Desktop and measurement gaps, no inferred suite change"
+    }
+  }
+}
