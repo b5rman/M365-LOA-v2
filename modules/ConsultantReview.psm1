@@ -175,7 +175,19 @@ function Get-ReviewArchiveInventory($Archive,$Stamp,[switch]$BeforeRun,[switch]$
                     throw 'Invalid archive file.'
                 }
                 $files[$name] = (Get-FileHash -LiteralPath $path -ErrorAction Stop).Hash
-            } elseif (!$BeforeRun -and $script:required.Contains($kind)) { throw 'Incomplete original archive.' }
+            } elseif (!$BeforeRun -and $script:required.Contains($kind)) {
+                # Diagnostic only. Another run's file can never fill this gap.
+                $errorInfo=[IO.FileNotFoundException]::new('Incomplete original archive.')
+                $errorInfo.Data['ReviewFailure']='MissingReport'
+                # A Standard folder may legitimately contain other audits.
+                if ($Secure -and $Deliverables -and $from -eq $Deliverables -and [IO.Directory]::Exists($from)) {
+                    $other=Get-ChildItem -LiteralPath $from -File -Filter "M365_$($kind)_*.$($types[$kind])" -ErrorAction Stop |
+                        Where-Object { $_.BaseName -match "^M365_$($kind)_(\d{8}_\d{6})$" -and $Matches[1] -ne $Stamp } |
+                        Select-Object -First 1
+                    if ($other) { $errorInfo.Data['ReviewFailure']='DifferentStamp' }
+                }
+                throw $errorInfo
+            }
         }
     }
     $files
@@ -439,9 +451,11 @@ function Complete-LoaReviewRun {
     if ($secure) {
         $Deliverables=Assert-ReviewLocalPath $Deliverables
         Assert-LoaReviewRoot $Root $Deliverables
-        if (!$Snapshot -or @(Get-ChildItem -LiteralPath $Deliverables -Force).Count -ne 3) { throw 'Incomplete Secure audit.' }
+        if (!$Snapshot) { throw 'Incomplete Secure audit.' }
     } elseif ($Deliverables) { throw 'Unexpected alternate source.' }
     $files=Get-ReviewArchiveInventory $Archive $Run.Stamp -Secure:$secure -Deliverables $Deliverables
+    # Identify missing or misdated reports first, then reject any extra entries.
+    if ($secure -and @(Get-ChildItem -LiteralPath $Deliverables -Force).Count -ne 3) { throw 'Incomplete Secure audit.' }
     $accounts=@(Get-ReviewBoundRow -Run $Run -Rows $Rows -Archive $Archive)
     $Run.Settings.AuditLogConfirmedFamilies=[string[]]@(foreach ($family in $TenantContext.AuditLogConfirmedFamilies) {
         if ([string]::IsNullOrWhiteSpace($family)) { continue }

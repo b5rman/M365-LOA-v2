@@ -1748,6 +1748,19 @@ if ($OutputProfile -eq 'Secure') {
 $secureOutput.ReportSnapshot=$_reportView
 # Customer deliverables. Source-owned policy; only completed files are promoted.
 Invoke-LoaSecureReports -Context $secureOutput -ScriptRoot $PSScriptRoot -Timestamp $ts -MainCsvPath $mainCsvPath -TenantDisplayName $tenantDisplayName -ReportPeriod $ReportPeriod -NoHeatmap:$NoHeatmap -AssessmentTextMode $AssessmentTextMode
+# Secure publishes into a new directory for this run only. The validated
+# workbook may still carry the renderer's clock. Never search another run.
+if (!$secureOutput.Errors.Count -and $secureOutput.ReportSnapshot.Facts.Run) {
+    $books=@(Get-ChildItem -LiteralPath $deliverablesFolder -File -Force -Filter 'M365_LicenseAssessment_*.xlsx' -ErrorAction Stop)
+    if ($books.Count -ne 1 -or $books[0].LinkType -or !$books[0].Length -or
+        $books[0].Name -cnotmatch '^M365_LicenseAssessment_\d{8}_\d{6}\.xlsx$') {
+        throw 'Missing, invalid or ambiguous customer workbook for this audit.'
+    }
+    $leaf="M365_LicenseAssessment_$ts.xlsx"
+    if ($books[0].Name -cne $leaf) {
+        [IO.File]::Move($books[0].FullName,(Join-Path $deliverablesFolder $leaf))
+    }
+}
 # End customer deliverables.
 } else {
 # Publish customer deliverables only after a read-back check. Source CSVs
@@ -1855,11 +1868,17 @@ if (Test-Path $remediationDocScript) {
         $detail=Open-ExcelPackage -Path $detailFile
         try { Add-LoaReportWorkbookView $detail $_reportView -Detailed; $detail.Save() } finally { $detail.Dispose() }
     }
-    foreach ($path in $ready.Values) {
+    # Publish only the validated files from this isolated stage. Standalone
+    # renderers retain their own clocks, including across midnight.
+    foreach ($kind in $ready.Keys) {
+        $path=$ready[$kind]
         $leaf=[IO.Path]::GetFileName($path)
+        if ($kind -in 'LicenseAssessment','AssessmentReport') {
+            $leaf="M365_$($kind)_$ts"+[IO.Path]::GetExtension($path)
+        }
         try {
             if (Test-Path -LiteralPath (Join-Path $_finalFolder $leaf)) { throw 'Report destination already exists.' }
-            Move-Item -LiteralPath $path -Destination $_finalFolder -ErrorAction Stop
+            Move-Item -LiteralPath $path -Destination (Join-Path $_finalFolder $leaf) -ErrorAction Stop
             Write-Host "  Published $leaf" -ForegroundColor DarkGreen
         } catch { $publicationErrors.Add("Could not publish $($leaf): $($_.Exception.Message)") }
     }
@@ -2016,8 +2035,14 @@ if ($reviewRequested) {
         }
     } catch {
         if (!$reviewFailure) { $reviewFailure="finalize/$($_.Exception.GetType().Name)" }
-        Write-Log "Private review record unavailable ($reviewFailure)." -Level WARN
-        Write-Host "  Private review record unavailable ($reviewFailure). The original audit is unchanged." -ForegroundColor Yellow
+        # Use fixed messages only. The underlying error may contain private data.
+        $reason=switch ($_.Exception.Data['ReviewFailure']) {
+            'MissingReport'  { 'A required audit file is missing.' }
+            'DifferentStamp' { 'A required file was found only under a different audit timestamp.' }
+            default          { 'Private review capture or validation failed.' }
+        }
+        Write-Log "Private review record unavailable ($reviewFailure). $reason" -Level WARN
+        Write-Host "  Private review record unavailable. $reason The original audit is unchanged." -ForegroundColor Yellow
     } finally { $reviewRun=$null; $reviewTrace=$null }
 }
 if ($env:LOA_OUTPUT_PROFILE -eq 'Secure') {
