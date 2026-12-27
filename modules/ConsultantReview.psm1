@@ -451,9 +451,11 @@ function Complete-LoaReviewRun {
     if ($secure) {
         $Deliverables=Assert-ReviewLocalPath $Deliverables
         Assert-LoaReviewRoot $Root $Deliverables
-        if (!$Snapshot -or @(Get-ChildItem -LiteralPath $Deliverables -Force).Count -ne 3) { throw 'Incomplete Secure audit.' }
+        if (!$Snapshot) { throw 'Incomplete Secure audit.' }
     } elseif ($Deliverables) { throw 'Unexpected alternate source.' }
     $files=Get-ReviewArchiveInventory $Archive $Run.Stamp -Secure:$secure -Deliverables $Deliverables
+    # Identify missing or misdated reports first, then reject any extra entries.
+    if ($secure -and @(Get-ChildItem -LiteralPath $Deliverables -Force).Count -ne 3) { throw 'Incomplete Secure audit.' }
     $accounts=@(Get-ReviewBoundRow -Run $Run -Rows $Rows -Archive $Archive)
     $Run.Settings.AuditLogConfirmedFamilies=[string[]]@(foreach ($family in $TenantContext.AuditLogConfirmedFamilies) {
         if ([string]::IsNullOrWhiteSpace($family)) { continue }

@@ -70,6 +70,33 @@ Describe 'Private capture' {
             Set-Content "$archive/M365_${kind}_$stamp.$ext" 'fixture'
         }
     }
+    It 'classifies Secure deliverables during finalization (<case>)' -ForEach @(
+        @{case='missing';expected='MissingReport'}
+        @{case='wrong stamp';expected='DifferentStamp'}
+        @{case='extra';expected=''}
+    ) {
+        $run.Profile='Secure'
+        $reports=Join-Path $TestDrive ('reports-'+$run.RunKey)
+        $null=New-Item $reports -ItemType Directory
+        Copy-Item "$archive/*.html" -Destination $reports
+        if ($case -eq 'wrong stamp') {
+            Set-Content "$reports/M365_LicenseAssessment_20261221_000001.xlsx" 'fixture'
+        } elseif ($case -eq 'extra') {
+            Copy-Item "$archive/*.xlsx" -Destination $reports
+            Set-Content "$reports/private-canary.txt" 'fixture'
+        }
+        $failure=try {
+            Complete-LoaReviewRun -Run $run -Root $privateRoot -Archive $archive -Rows $rows -Scenarios $defs @counts `
+                -Snapshot @{Present=$true} -Deliverables $reports
+        } catch { $_.Exception }
+        if ($expected) {
+            $failure.Data['ReviewFailure'] | Should -BeExactly $expected
+        } else {
+            $failure.Message | Should -BeExactly 'Incomplete Secure audit.'
+        }
+        $failure.Message | Should -Not -Match 'private-canary|M365_|[\\/]'
+        Test-Path -LiteralPath $privateRoot | Should -BeFalse
+    }
     It 'refuses invalid workbook input (<case>) and distinguishes an absent file from a different stamp' -ForEach @(
         @{case='missing';expected='MissingReport'}
         @{case='other-run';expected='MissingReport'}
