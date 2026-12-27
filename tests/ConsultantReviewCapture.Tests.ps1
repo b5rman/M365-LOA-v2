@@ -70,6 +70,31 @@ Describe 'Private capture' {
             Set-Content "$archive/M365_${kind}_$stamp.$ext" 'fixture'
         }
     }
+    It 'refuses invalid workbook input (<case>) and distinguishes an absent file from a different stamp' -ForEach @(
+        @{case='missing';expected='MissingReport'}
+        @{case='other-run';expected='MissingReport'}
+        @{case='different-stamp';expected='DifferentStamp'}
+        @{case='unrelated';expected='MissingReport'}
+        @{case='renamed';expected='MissingReport'}
+    ) {
+        $path=Join-Path $archive "M365_LicenseAssessment_$stamp.xlsx"
+        Remove-Item -LiteralPath $path
+        if ($case -eq 'different-stamp') { Set-Content "$archive/M365_LicenseAssessment_20261221_000001.xlsx" 'private-canary' }
+        if ($case -eq 'renamed') { Set-Content "$archive/M365_LicenseAssessment_private-canary.xlsx" 'private-canary' }
+        if ($case -eq 'other-run') { Set-Content "$archive/M365_LicenseAssessment_20261219_120000.xlsx" 'older' }
+        if ($case -eq 'unrelated') { Set-Content "$archive/M365_LicenseAssessment_copy_20261221_000001.xlsx" 'copy' }
+        $failure=try {
+            if ($case -eq 'other-run') { Save-TestRun }
+            else {
+                & (Get-Module ConsultantReview) { param($path,$ts)
+                    Get-ReviewArchiveInventory $path $ts -Secure -Deliverables $path
+                } $archive $stamp
+            }
+        } catch { $_.Exception }
+        $failure.Data['ReviewFailure'] | Should -BeExactly $expected
+        $failure.Message | Should -Not -Match 'private-canary|M365_|[\\/]'
+        Test-Path -LiteralPath $privateRoot | Should -BeFalse
+    }
     It 'maps sorted rows by identity, covers gaps, and saves only allowed facts privately' {
         $saved=Save-TestRun
         $m=Get-Content "$saved/manifest.json" -Raw | ConvertFrom-Json

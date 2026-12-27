@@ -1,6 +1,6 @@
 # Child process only. The caller stages a disposable product copy without any connection settings.
 #Requires -Version 7.7
-param([string]$Tree,[string]$Result,[string]$Excel,[string]$NodePath,[ValidateSet('Standard','Secure','Environment','Both')][string]$Selector='Standard',[switch]$OptIn,[switch]$Projection,[switch]$Eligible,[switch]$Exclusions,[ValidateSet('Account','Scenario','Capture','Fallback')][string]$Fault)
+param([string]$Tree,[string]$Result,[string]$Excel,[string]$NodePath,[ValidateSet('Standard','Secure','Environment','Both')][string]$Selector='Standard',[switch]$OptIn,[switch]$Projection,[switch]$Eligible,[switch]$Exclusions,[switch]$LateRender,[ValidateSet('Account','Scenario','Capture','Fallback')][string]$Fault)
 $ErrorActionPreference='Stop'
 $env:LOA_RUNTIME_HOST=''
 $env:LOA_OUTPUT_PROFILE='Standard'
@@ -53,6 +53,22 @@ foreach ($cmd in 'Get-Date','Stop-CaRequest','Get-MgContext','Get-MgEnvironment'
     if (!$def) { throw "Missing test handler $cmd" }
     # Post-processors have their own script scopes. Use the same child-local fixture clock everywhere.
     . ([scriptblock]::Create($def.Extent.Text.Replace('$script:CaTest','$global:CaTest')))
+}
+if ($LateRender) {
+    # Give only the two independent filename clocks later values. Leave audit
+    # dates and exported assessment values on the original fixture clock.
+    $global:renderClocks=@{}
+    function global:Get-Date {
+        param([datetime]$Date=$global:CaTest.Clock,[string]$Format)
+        if ($Format -eq 'yyyyMMdd_HHmmss' -and !$PSBoundParameters.ContainsKey('Date')) {
+            switch ([IO.Path]::GetFileName($MyInvocation.ScriptName)) {
+                'M365-SummaryXLS.ps1' { $Date=$Date.AddMinutes(12) }
+                'M365-AssessmentDoc.ps1' { $Date=$Date.AddHours(13) }
+            }
+            if ($Date -ne $global:CaTest.Clock) { $global:renderClocks[$Date.ToString($Format)]=$true }
+        }
+        if ($Format) { $Date.ToString($Format) } else { $Date }
+    }
 }
 foreach ($cmd in 'Invoke-RestMethod','Invoke-WebRequest','Connect-MgGraph','Install-Module','Connect-ExchangeOnline','npm','Start-Process') {
     Set-Item "function:global:$cmd" { Stop-CaRequest transport }
@@ -208,6 +224,11 @@ try {
         }
     } else { $options.OutputProfile='Standard' }
     $streams=. $entry -OutputFolder $liveFolder -KeepHashedUPNs -SkipEXO -SkipAuditLog @options *>&1
+    if ($LateRender) {
+        if (!$global:renderClocks['20261223_121200'] -or ($Selector -eq 'Standard' -and !$global:renderClocks['20261224_010000'])) {
+            throw 'The render clocks did not advance.'
+        }
+    }
     if ($Selector -ne 'Standard') {
         if ($global:CaTest.Denied.Count -or $global:CaTest.Trace.Count -ne 20 -or $global:refreshCount -or
             $deliverableErrors.Count -or @(Get-ChildItem $deliverablesFolder -Force).Count -ne 3) { throw 'Unexpected Secure audit' }
@@ -236,7 +257,7 @@ try {
         exit 0
     }
     if ($OptIn) {
-        if (!$reviewFolder -or !(Test-Path -LiteralPath "$reviewFolder/manifest.json")) { throw 'Capture absent' }
+        if (!$reviewFolder -or !(Test-Path -LiteralPath "$reviewFolder/manifest.json")) { throw "Capture absent $reviewFailure" }
         Assert-LoaReviewArchive $reviewFolder $liveFolder ([IO.Path]::GetFileName($reviewFolder))
         $workbook=Join-Path $reviewFolder 'ConsultantReview.xlsx'
         if ($Eligible) {

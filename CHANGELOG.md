@@ -6,6 +6,10 @@ Newest first. Every entry records what changed for the assessments a customer se
 Pester test count the change was gated on. The current release is summarised in
 [README.md](README.md#version); everything else lives here.
 
+### Unreleased -- Keep customer reports with the original audit
+
+Standard and Secure audits now publish the customer Excel workbook with the audit start timestamp. The Standard Word assessment uses the same timestamp. This keeps private review capture working when reports finish later, including after midnight. Standalone report generation is unchanged.
+
 ### v0.9.245 -- Consultant review for individual assessment questions
 
 - With [optional consultant review](README.md#optional-consultant-review), consultants can record dated evidence in a private workbook for eligible Teams Phone, Power BI Premium Per User and SharePoint Plan 2 questions. Unanswered questions keep their caveats. Saving the workbook leaves the reports unchanged.
