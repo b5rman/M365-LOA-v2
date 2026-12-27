@@ -72,6 +72,8 @@ Describe 'Private capture' {
     }
     It 'classifies Secure deliverables during finalization (<case>)' -ForEach @(
         @{case='missing';expected='MissingReport'}
+        @{case='missing folder';expected='MissingReport'}
+        @{case='missing with extras';expected='MissingReport'}
         @{case='wrong stamp';expected='DifferentStamp'}
         @{case='extra';expected=''}
     ) {
@@ -84,6 +86,12 @@ Describe 'Private capture' {
         } elseif ($case -eq 'extra') {
             Copy-Item "$archive/*.xlsx" -Destination $reports
             Set-Content "$reports/private-canary.txt" 'fixture'
+        }
+        if ($case -eq 'missing folder') {
+            $reports=Join-Path $reports 'private-canary'
+        } elseif ($case -eq 'missing with extras') {
+            Set-Content "$reports/private-canary.txt" 'fixture'
+            Set-Content "$reports/other.txt" 'fixture'
         }
         $failure=try {
             Complete-LoaReviewRun -Run $run -Root $privateRoot -Archive $archive -Rows $rows -Scenarios $defs @counts `

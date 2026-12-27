@@ -180,7 +180,7 @@ function Get-ReviewArchiveInventory($Archive,$Stamp,[switch]$BeforeRun,[switch]$
                 $errorInfo=[IO.FileNotFoundException]::new('Incomplete original archive.')
                 $errorInfo.Data['ReviewFailure']='MissingReport'
                 # A Standard folder may legitimately contain other audits.
-                if ($Secure -and $Deliverables -and $from -eq $Deliverables) {
+                if ($Secure -and $Deliverables -and $from -eq $Deliverables -and [IO.Directory]::Exists($from)) {
                     $other=Get-ChildItem -LiteralPath $from -File -Filter "M365_$($kind)_*.$($types[$kind])" -ErrorAction Stop |
                         Where-Object { $_.BaseName -match "^M365_$($kind)_(\d{8}_\d{6})$" -and $Matches[1] -ne $Stamp } |
                         Select-Object -First 1
