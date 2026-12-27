@@ -1,14 +1,16 @@
 # Changelog
 
-Current: **v0.9.245**
+Current: **v0.9.246**
 
 Newest first. Every entry records what changed for the assessments a customer sees and the
 Pester test count the change was gated on. The current release is summarised in
 [README.md](README.md#version); everything else lives here.
 
-### Unreleased -- Keep customer reports with the original audit
+### v0.9.246 -- Keep customer reports with the original audit
 
-Standard and Secure audits now publish the customer Excel workbook with the audit start timestamp. The Standard Word assessment uses the same timestamp. This keeps private review capture working when reports finish later, including after midnight. Standalone report generation is unchanged.
+- Standard and Secure assessments now use the audit start time in the customer Excel filename. The Standard Word assessment uses it too. Consultant review can now match the completed reports even when an assessment runs past midnight. Standalone report generation is unchanged.
+- The review warning now indicates when a required report is missing. Secure can also identify a report with a different timestamp in the same run folder. The original reports remain available.
+- Verified on the release code in #516 with 25,115 Pester tests passed, 0 failed and 3 skipped across 172 containers. In a separate manual check of a synthetic Secure assessment that crossed midnight, costs, savings and compliance amounts stayed unchanged for all eight accounts. No seat sweep inputs changed. No new seat sweep or live tenant assessment was run.
 
 ### v0.9.245 -- Consultant review for individual assessment questions
 
