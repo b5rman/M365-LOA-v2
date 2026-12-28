@@ -342,6 +342,8 @@ function Get-LoaFindingText {
     $products = if ($meta.FlaggedSkus) { (Format-LoaLicenseList ($meta.FlaggedSkus -join '; ')) -replace '; ', ', ' }
     $detail = $rec.Text
     $otherTags = $Row.'All Tags' -split '; '
+    # A zero-size usage row alone does not establish a guest mailbox.
+    $guestSizeKnown = $mb -and ($c.MailboxSizeMB -gt 0 -or ($c.MailboxType -and $c.MailboxType -ne 'None'))
     $combined = $otherTags.Count -gt 1
     $many = $otherTags.Count -ge 3
     if ($combined -and $otherTags -match '^(CA_COMPLIANCE|CA_MDO_COMBINED|MDO_COMPLIANCE)$') { $policies = '' }
@@ -514,10 +516,10 @@ function Get-LoaFindingText {
         'GUEST_REVIEW' {
             $rank = 1
             $cost = if ($c.AnnualCost -gt 0 -and $Row.'All Tags' -eq $tag) { " The estimated annual license value is $(Format-LoaAmount $c.AnnualCost)." }
-            $unknown = if ($c.MailboxLocation -eq 'Unknown' -and -not $mb) { ' Mailbox coverage is unverified.' }
+            $unknown = if ($c.MailboxLocation -eq 'Unknown' -and !$guestSizeKnown) { ' Mailbox coverage is unverified.' }
             $pricing = Get-LoaGuestComparison $c.AnnualCost $facts.GuestReplacement
             if ($pricing) { $cost = '' }
-            if ($c.MailboxLocation -eq 'None' -or 'EXO_KIOSK' -in $otherTags -or 'SHARED_MAILBOX_RETAIN' -in $otherTags) { $mail = '' }
+            if (!$guestSizeKnown -or $c.MailboxLocation -eq 'None' -or 'EXO_KIOSK' -in $otherTags -or 'SHARED_MAILBOX_RETAIN' -in $otherTags) { $mail = '' }
             $guestOption = 'The alternative with Exchange Online Plan 1 and a possible Entra ID P1 replacement would cost more.'
             if ('MAILBOX_STORAGE' -in $otherTags -and $c.MailboxSizeMB -gt 2048 -and
                 $c.EffectiveSkuSet -and $c.EffectiveSkuSet.Contains('EXCHANGEDESKLESS') -and
@@ -526,10 +528,10 @@ function Get-LoaFindingText {
                 $mail = ''
                 $pricing = " The mailbox exceeds the 2 GB limit. $guestOption"
             }
-            $needs = if ($c.MailboxLocation -eq 'None') { 'Power Platform access needs' } else { 'mailbox and Power Platform needs' }
+            $services = if ($c.MailboxLocation -eq 'None') { 'Power Platform' } else { 'mailbox and Power Platform' }
             $advice = if ($rec.Tier -eq 1 -and $recovery) {
-                "Consider reassigning the license if the guest sponsor confirms $needs are covered."
-            } else { "The guest sponsor can confirm $needs." }
+                "Consider reassigning the license if the guest sponsor confirms required services can continue, including $services access."
+            } else { "The guest sponsor can confirm ongoing access needs, including $services use." }
             "$advice$mail$unknown$cost$pricing"
         }
         { $_ -in 'SHARED_MAILBOX','SHARED_MAILBOX_RETAIN','DISABLED_SHARED_MAILBOX' } {
@@ -747,6 +749,7 @@ function Get-LoaFindingText {
             if ($tag -eq 'FRONTLINE_DOWNGRADE' -and $c.ODStorageMB -gt 2048) {
                 "OneDrive storage ($od) exceeds the proposed 2 GB limit. Review options that preserve the storage the user needs."
             } else {
+                if ('GUEST_REVIEW' -in $otherTags -and $c.MailboxLocation -eq 'Unknown' -and !$guestSizeKnown) { $mail = '' }
                 $plan = if ($target) { $target } else { 'The proposed plan' }
                 $storage = if ($od) { " OneDrive uses $od." } else { ' OneDrive storage is unknown.' }
                 $access = if ($plan -match '\bF1\b') { ' F1 provides no mailbox rights.' } else { ' Preserve required desktop access.' }
@@ -1321,6 +1324,15 @@ function Get-LoaAccountText {
         if ($f.ScopeNote -and "$line".Contains($f.ScopeNote)) {
             if ($seen[$f.ScopeNote]) { $line = $line.Replace(" $($f.ScopeNote)", '') }
             $seen[$f.ScopeNote] = $true
+        }
+        # A deferred Frontline option may omit storage. Deduplicate only
+        # sentences that survived both findings' individual safeguards.
+        if ('GUEST_REVIEW' -in $tags -and $f.Tag -in 'GUEST_REVIEW','FRONTLINE','FRONTLINE_DOWNGRADE') {
+            $sizeSentence = " The mailbox contains $(Format-LoaSize $c.MailboxSizeMB)."
+            if ("$line".Contains($sizeSentence)) {
+                if ($seen[$sizeSentence]) { $line = $line.Replace($sizeSentence, '') }
+                $seen[$sizeSentence] = $true
+            }
         }
         # One account has one calendar: where several cards name the counts, the first summary line carries the sentence.
         if ($f.Calendar -and "$line".Contains($f.Calendar)) {

@@ -89,6 +89,45 @@ Describe 'Recovery choices in final customer copy' {
         $p.Recommendations[0].Tier=1
         Show-Decision $p | Should -Match 'guest sponsor.*mailbox.*Mailbox coverage is unverified'
     }
+    It 'keeps the scope of access broader than the two named guest services at tier <_>' -ForEach 1,2 {
+        $p=New-WordingExample @{Tags=@('GUEST_REVIEW');Context=@{MailboxLocation='Cloud';MailboxType='UserMailbox';MailboxSizeMB=0};Facts=@{};Savings=48}
+        $p.Recommendations[0].Tier=$_
+        $summary=Show-Decision $p
+        if ($_ -eq 1) { $summary | Should -Match 'guest sponsor confirms required services can continue, including mailbox and Power Platform' }
+        else { $summary | Should -Match 'guest sponsor can confirm ongoing access needs, including mailbox and Power Platform' }
+        $summary | Should -Match 'The mailbox contains 0 MB'
+    }
+    It 'keeps an unknown guest mailbox unverified with an empty usage row and type <_>' -ForEach '','None' {
+        $p=New-WordingExample @{Tags=@('GUEST_REVIEW');Context=@{MailboxLocation='Unknown';MailboxType=$_;MailboxSizeMB=0};Facts=@{}}
+        $summary=Show-Decision $p
+        $summary | Should -Match 'Mailbox coverage is unverified'
+        $summary | Should -Not -Match 'contains 0 MB'
+    }
+    It 'keeps the guest mailbox unverified beside <_>' -ForEach 'FRONTLINE','FRONTLINE_DOWNGRADE' {
+        $p=New-WordingExample @{Tags=@('GUEST_REVIEW',$_);Context=@{MailboxLocation='Unknown';MailboxType='';MailboxSizeMB=0};Facts=@{}}
+        $summary=Show-Decision $p
+        $summary | Should -Match 'Mailbox coverage is unverified'
+        $summary | Should -Match 'depends on eligibility'
+        $summary | Should -Not -Match 'contains 0 MB'
+    }
+    It 'keeps a zero-value tier one guest at sponsor review' {
+        $p=New-WordingExample @{Tags=@('GUEST_REVIEW');Context=@{IsGuest=$true};Facts=@{};Savings=0}
+        $p.Recommendations[0].Tier=1
+        $summary=Show-Decision $p
+        $summary | Should -Match 'guest sponsor can confirm ongoing access needs'
+        $summary | Should -Not -Match 'Consider reassigning'
+    }
+    It 'reports a measured size exactly once alongside <Tag> at <Storage> MB' -ForEach @(
+        @{Tag='FRONTLINE';Storage=3000}
+        @{Tag='FRONTLINE_DOWNGRADE';Storage=3000}
+        @{Tag='FRONTLINE_DOWNGRADE';Storage=100}
+    ) {
+        $p=New-WordingExample @{Tags=@('GUEST_REVIEW',$Tag);Context=@{MailboxLocation='Cloud';MailboxType='';MailboxSizeMB=12;ODStorageMB=$Storage};Facts=@{}}
+        $summary=Show-Decision $p
+        ([regex]::Matches($summary,'The mailbox contains 12 MB')).Count | Should -Be 1
+        if ($Tag -eq 'FRONTLINE_DOWNGRADE' -and $Storage -gt 2048) { $summary | Should -Match 'exceeds the proposed 2 GB limit' }
+        else { $summary | Should -Match 'depends on eligibility' }
+    }
     It 'keeps the sponsor question relevant when there is no recorded mailbox' {
         $p=New-WordingExample @{Tags=@('GUEST_REVIEW');Context=@{MailboxType='';MailboxLocation='None'};Facts=@{};Savings=48}
         $p.Recommendations[0].Tier=1

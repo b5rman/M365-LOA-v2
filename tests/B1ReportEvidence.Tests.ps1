@@ -130,8 +130,13 @@ Describe 'C5 confidence follows each finding' {
             $card.Text | Should -Match 'sign-in protection'
             $card.Text | Should -Not -Match 'excluding'
         } else {
+            # The original scenario evidence is retained. The published advice
+            # keeps protection in place while the exclusion is unresolved.
             $card.Text | Should -Match 'excluding.*licensing|licensing.*excluding'
-            $r.Csv.'Assessment Details' | Should -Match 'excluding.*licensing|licensing.*excluding'
+            foreach ($advice in $r.Csv.'Assessment Summary',$r.Csv.'Assessment Details') {
+                $advice | Should -Match 'unlicensed\. If the policy applies, consider how to cover it while preserving protection\.'
+                $advice | Should -Not -Match 'excluding|exclude (?:this|the) account'
+            }
         }
     }
     It 'keeps the mailbox entitlement warning on an uncertain combined compliance finding' {

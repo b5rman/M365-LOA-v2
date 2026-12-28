@@ -13,6 +13,9 @@ function Set-GuestCaWording($Expected,$Actual,$Name,$Variant) {
         if ([Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($bytes)) -cne $pin[0].$key) {
             throw "Unexpected wording $Name/$Variant $key"
         }
+        # These three controls have no raw wording delta since H0. Keep
+        # the frozen values for direct comparison as well as the hashes.
+        if ("$Name/$Variant" -in 'DirectOut/AddOn','DirectOut/Covered','List/Covered' -and $key -in 'Text','Assessment') { continue }
         if ($key -eq 'Text') { $target[0].Text=$value } else { $Expected.Export[0][$key]=$value }
     }
 }
@@ -20,9 +23,9 @@ function Set-GuestCaWording($Expected,$Actual,$Name,$Variant) {
 function Get-GuestCaExpected($Baseline,$Actual,$Case,$ZeroControl) {
     $name=$Case.Name
     if ($name -eq 'DirectOut') {
-        # The four exclusion controls change only comparison or mailbox text.
+        # All six controls now include the sponsor and license value wording.
         $e=ConvertTo-Json -InputObject $Baseline -Depth 80 -Compress -WarningAction Stop | ConvertFrom-Json -AsHashtable -DateKind String
-        foreach ($variant in 'Shared','NoMail','BreakEven','Small') {
+        foreach ($variant in 'Shared','NoMail','BreakEven','Small','Covered','AddOn') {
             Set-GuestCaWording $e.GuestVariants[$variant] $Actual.GuestVariants[$variant] $name $variant
         }
         return $e
@@ -76,9 +79,7 @@ function Get-GuestCaExpected($Baseline,$Actual,$Case,$ZeroControl) {
         $key=$variant.Name
         $amount=if ($name -eq 'List') { [int]$variant.FutureList } else { [int]$variant.FutureIn }
         if ($amount -eq [int]$variant.Open) {
-            if ($name -eq 'DirectIn' -and $key -in 'NoMail','BreakEven','Small','Covered') {
-                Set-GuestCaWording $e.GuestVariants[$key] $Actual.GuestVariants[$key] $name $key
-            }
+            Set-GuestCaWording $e.GuestVariants[$key] $Actual.GuestVariants[$key] $name $key
             continue
         }
         $v=$e.GuestVariants[$key]

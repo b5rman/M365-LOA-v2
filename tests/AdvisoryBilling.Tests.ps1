@@ -140,7 +140,9 @@ Describe 'Route-specific advice in Reviewed findings' {
         $p=New-WordingExample @{Tags=@('GUEST_REVIEW');Context=@{IsGuest=$true;IsLitigationHold=($_ -eq 'hold')};Facts=@{GUEST_REVIEW=@{VerifyHold=($_ -eq 'unverified')}};Savings=12}
         $p.Recommendations[0].Tier=1
         $p.Recommendations[0].Metadata.RemediationIneligible=($_ -eq 'ineligible')
-        (New-LoaAssessmentPresentation @p).Summary|Should -Not -Match 'consider reassigning'
+        $copy=New-LoaAssessmentPresentation @p
+        $copy.Status | Should -BeExactly 'Reviewed'
+        $copy.Summary | Should -Not -Match 'consider reassigning'
     }
     It 'preserves scope uncertainty and offers coverage without recommending exclusion' {
         $note='The audit could not confirm whether this account is excluded through its role.'

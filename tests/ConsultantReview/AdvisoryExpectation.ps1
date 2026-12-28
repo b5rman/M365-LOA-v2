@@ -61,7 +61,7 @@ function Set-ReviewFixtureAdvice([string]$Tree) {
             }
         }
         $Row.'Assessment Summary' = $Row.'Assessment Summary'.
-            Replace('The guest sponsor can assess continued access, mailbox and Power Platform needs.', 'Consider reassigning the license if the guest sponsor confirms mailbox and Power Platform needs are covered.').
+            Replace('The guest sponsor can assess continued access, mailbox and Power Platform needs.', 'Consider reassigning the license if the guest sponsor confirms required services can continue, including mailbox and Power Platform access.').
             Replace('The audit found 2 Conditional Access policies without detected Entra ID P1 coverage.', 'The audit found 2 Conditional Access policies without detected Entra ID P1 coverage. Consider adding any missing license coverage while keeping protection in place.').
             Replace('Review advanced Purview needs alongside other E5 entitlements.', 'No configuration was found for the Purview controls assessed. Consider whether planned protections or other E5 features justify keeping the plan.').
             Replace('The estimated cost is provisional.', 'The estimated cost is provisional. The policy owner can confirm scope while keeping protection in place.')
