@@ -1277,6 +1277,57 @@ Describe 'M365-Heatmap.ps1 -- Parse-Decimal negative-European handling (audit #1
     }
 }
 
+Describe 'Heatmap descriptions respect the evidence and preserve protection' -Tag HeatmapAdvice {
+    BeforeAll {
+        $row = New-HeatmapUserRow -Upn 'fixture' -Name 'Fixture' -Category 'SharePoint Underutilization' -AllTags 'SPO_PLAN_MISMATCH' -Confidence 'Review'
+        $device = New-HeatmapUserRow -Upn 'device' -Name 'Device' -Category 'Device Account Review' -AllTags 'DEVICE_ACCOUNT' -Licenses 'Microsoft Intune Device' -Tier 2 -Confidence 'Review'
+        $html = Invoke-Heatmap -Rows @($row,$device) -Folder (Join-Path $TestDrive 'guide-advice')
+        $tiles = [regex]::Match($html, 'const TILES\s*=\s*(\[.*?\]);').Groups[1].Value | ConvertFrom-Json
+        $guide = [regex]::Match($html, 'function showTileGuide\(\)\s*\{(.*?)\n\}', 'Singleline').Groups[1].Value
+        if (!$tiles -or !$guide) { throw 'Missing heatmap tiles or guide' }
+    }
+
+    It 'keeps the fixed and automatic shared mailbox subtitles consistent' {
+        $source = Get-Content -LiteralPath $script:scriptPath -Raw
+        [regex]::Matches($source, 'No license assigned to mailbox').Count | Should -Be 2
+        $source | Should -Not -Match 'Unlicensed mailbox in policy scope'
+    }
+
+    It 'shows the device advice for an actual device tile' {
+        $tile = @($tiles | Where-Object base -CEQ 'Device Account Review')
+        $tile.Count | Should -Be 1
+        $tile[0].users | Should -Be 1
+    }
+
+    It 'describes the SharePoint decision without assuming measured inactivity or a particular suite' {
+        $tile = @($tiles | Where-Object base -CEQ 'SharePoint Underutilization')
+        $tile.Count | Should -Be 1
+        $tile[0].desc | Should -BeExactly 'SharePoint activity zero or unknown'
+    }
+
+    It 'describes <Label> without assuming policy scope or a specific purchase' -ForEach @(
+        @{ Label='Licensing Compliance'; Subtitle='Possible licensing gap' }
+        @{ Label='Unlicensed CA Scope'; Subtitle='No license assigned' }
+        @{ Label='Shared Mailbox Gap'; Subtitle='No license assigned to mailbox' }
+    ) {
+        $tile = @($tiles | Where-Object base -CEQ $Label)
+        $tile.Count | Should -Be 1
+        $tile[0].desc | Should -BeExactly $Subtitle
+    }
+
+    It 'gives conditional advice in the <Label> guide' -ForEach @(
+        @{ Label='Shared Mailbox Gap'; Advice='This shared mailbox has no assigned license. If Conditional Access or Defender for Office 365 applies, consider adding any missing coverage while preserving mailbox protection.' }
+        @{ Label='Device Account Review'; Advice='Only device licenses are assigned. If the device has been retired, consider releasing unused licenses. Otherwise, consider closing any licensing gaps while keeping the device protected.' }
+        @{ Label='SharePoint Underutilization'; Advice='If SharePoint Plan 2 features are unnecessary, consider a smaller plan that covers the other services in use.' }
+        @{ Label='Licensing Compliance'; Advice='A license required by a security policy may be missing. Consider closing any confirmed gap while keeping existing protections in place.' }
+        @{ Label='Unlicensed CA Scope'; Advice='No license is assigned. If Conditional Access applies, consider how to meet its licensing requirements while preserving sign-in protection.' }
+    ) {
+        $matchesForLabel = [regex]::Matches($guide, "'$Label'\s*:\s*'([^']*)'")
+        $matchesForLabel.Count | Should -Be 1
+        $matchesForLabel[0].Groups[1].Value | Should -BeExactly $Advice
+    }
+}
+
 Describe 'M365-Heatmap.ps1 -- auto-tile Tier derivation (audit crit gap 2)' {
     function script:Get-TileTier {
         param([string]$Html, [string]$Label)
@@ -3085,7 +3136,7 @@ Describe 'M365-Heatmap.ps1 -- Assessment Guide modal chrome (guide-refresh Task 
         $fnBody = Get-ShowTileGuideBody $script:heatmapSrc
         $fnBody | Should -Match ([regex]::Escape("1:'Review whether the license is still needed -- the full annual cost may be reclaimable'"))
         $fnBody | Should -Match ([regex]::Escape("2:'Consider a downgrade, swap, or consolidation -- partial savings may apply'"))
-        $fnBody | Should -Match ([regex]::Escape("3:'Review the gap -- closing it may require an added entitlement, or the account may be a candidate for exclusion from policy scope'"))
+        $fnBody | Should -Match ([regex]::Escape("3:'Consider how to meet any outstanding licensing requirements without reducing protection'"))
     }
 
     It 'Removes the old directive-tone tierAction copy' {

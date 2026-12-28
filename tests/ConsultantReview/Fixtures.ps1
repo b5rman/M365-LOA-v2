@@ -1,5 +1,6 @@
 # R0 uses #507's external service doubles and its original guest seat.
 . "$PSScriptRoot/../CaConsultantFixtures.ps1"
+. "$PSScriptRoot/AdvisoryExpectation.ps1"
 $reviewBase='d81e2e7aac9ada8109942f1ba4516063c3b93e58'
 
 function Initialize-ReviewTree([string]$Destination,[switch]$Frozen,[string]$Reference) {
@@ -67,9 +68,11 @@ function New-ReviewFixture {
     $d
 }
 
-function Invoke-ReviewCapture([string]$Workspace,[switch]$Frozen,[string]$Selector='Standard',[switch]$OptIn,[switch]$Projection,[switch]$Eligible,[switch]$Exclusions,[switch]$LateRender,[string]$Fault,[string]$NoticeCase,[string]$Reference) {
+function Invoke-ReviewCapture([string]$Workspace,[switch]$Frozen,[string]$Selector='Standard',[switch]$OptIn,[switch]$Projection,[switch]$Eligible,[switch]$Exclusions,[switch]$LateRender,[string]$Fault,[string]$NoticeCase,[string]$Reference,[string]$Individual,[switch]$DisplayPrediction) {
     $tree=Join-Path $Workspace 'product'
+    if ($DisplayPrediction -and !$Frozen -and !$Reference) { throw 'A display prediction needs an independent reference' }
     Initialize-ReviewTree $tree -Frozen:$Frozen -Reference $Reference
+    if ($DisplayPrediction) { Set-ReviewFixtureAdvice $tree }
     $result=Join-Path $Workspace 'evidence.json'
     $options=@('-Selector',$Selector)
     if ($Selector -ne 'Secure') {
@@ -82,6 +85,10 @@ function Invoke-ReviewCapture([string]$Workspace,[switch]$Frozen,[string]$Select
     if ($NoticeCase) {
         if (!$OptIn -or !$Eligible) { throw 'Need the isolated pilot' }
         $options+=@('-NoticeCase',$NoticeCase)
+    }
+    if ($Individual) {
+        if ($NoticeCase -cnotin 'Neither','Held') {throw 'Expected isolated disclosure control'}
+        $options+=@('-Individual',$Individual)
     }
     if ($OptIn) { $options+='-OptIn' }
     if ($Eligible) { $options+='-Eligible' }

@@ -80,7 +80,7 @@ function Get-LoaTrialEstimateKind {
 }
 
 function New-LoaPresentationEvidence {
-    param($Inventory, $Tenant)
+    param($Inventory, $Tenant, [bool]$SharePointLoaded)
     $seats = @{}
     $trialProducts = @{}
     foreach ($sku in $Inventory.SubscribedSkus) {
@@ -113,6 +113,7 @@ function New-LoaPresentationEvidence {
         }
     }
     return @{ Seats=$seats; Devices=$Tenant.ManagedDevicesLoaded; Apps=(@($Tenant.AvailableData) -contains 'M365AppUsageData'); Defender=$Tenant.MdoCoverageChecked
+        SharePointLoaded=($SharePointLoaded -and $Tenant.AvailableData -contains 'ActivityData')
         Pim=$Tenant.PimDataLoaded; Exchange=$Tenant.ExoDataPopulated; TrialProducts=$trialProducts }
 }
 
@@ -183,7 +184,7 @@ function Get-LoaActionName($Tag, $Products, $Target) {
         'E3_TO_E1' { 'the move to Office 365 E1' }
         'BIZ_DOWNGRADE' { 'the Business Basic option' }
         'BIZ_PREMIUM_INVERSION' { 'Business Premium consolidation' }
-        'DORMANT_ADMIN' { 'the paid administrator license' }
+        'DORMANT_ADMIN' { 'the administrator license' }
         'TEAMS_UNBUNDLING' { 'the edition without Teams' }
         'EXO_ONLY_DOWNGRADE' { 'the email-only option' }
         'NEVER_ACTIVATED' { 'the desktop license change' }
@@ -200,8 +201,8 @@ function Get-LoaActionName($Tag, $Products, $Target) {
         'NEVER_SIGNED_IN' { 'license reassignment' }
         'DISABLED_ACCOUNT' { 'license reassignment' }
         'BACKGROUND_SYNC' { 'license reassignment' }
-        'SHARED_MAILBOX' { 'the paid mailbox assignment' }
-        'DISABLED_SHARED_MAILBOX' { 'the paid mailbox assignment' }
+        'SHARED_MAILBOX' { 'the mailbox assignment' }
+        'DISABLED_SHARED_MAILBOX' { 'the mailbox assignment' }
         { $_ -in 'CPC_DORMANT','CPC_LOW_USAGE','CPC_NEVER_SIGNED_IN' } { 'the Cloud PC option' }
         { $_ -in 'E5_VOICE','AUDIO_CONF_SHELFWARE' } { 'the Audio Conferencing option' }
     }
@@ -216,6 +217,76 @@ function Get-LoaArchiveGap([string]$Text) {
         Expansion = $Text -match '\bauto-expanding archive (?:state|status) could not be (?:verified|checked)\b'
         Additional = $Text -match '\badditional archive (?:state|status) could not be (?:verified|checked)\b'
     }
+}
+
+function Format-LoaDeviceDetail([string]$detail) {
+    # Use only the options already selected by card 028. Do not infer scope from account activity.
+    $path = ' Typical path: exclude the account from CA/MDO policy scope after an administrator has reviewed its security requirements; alternative: license up with (Entra ID P[12](?: \+ MDO P1)?|MDO P1) if scope exclusion isn''t feasible \(a plan that includes the same entitlement also qualifies\)\.'
+    if ($detail -cmatch $path) {
+        $plans = $Matches[1].Replace('MDO P1','Microsoft Defender for Office 365 Plan 1').Replace(' + ',' and ')
+        $detail = $detail.Replace($Matches[0]," Consider $plans or equivalent coverage to maintain these protections.")
+        $detail = $detail.Replace(' CA polic',' Conditional Access polic').Replace(' MDO polic',' Defender for Office 365 polic')
+    }
+    return $detail
+}
+
+# Apply the same evidence-preserving phrases on fresh and archived detail.
+function Format-LoaCoverageDetail([string]$detail) {
+    $detail = $detail -replace 'Review whether assigning (?:the required licenses|Entra ID P[12]|MDO P1) or excluding this (?:user|mailbox) from (?:policy scope|the risk-based CA policy|the CA policies) is the appropriate action\.', 'Consider how to close the licensing gap while maintaining protection.'
+    $detail = $detail.Replace('Purchasing Entra ID P1 for a disabled, license-less account is rarely realistic -- review the CA policy scope.', 'Consider reviewing the policy scope.')
+    $detail = $detail.Replace('The policies still apply to the account technically; however, purchasing ', 'The policies still apply to this account. Purchasing ')
+    $detail = $detail.Replace('Purchasing Entra ID P1 for a license-less account is rarely realistic -- review whether the account can be excluded.', 'Consider licensing the account. Any approved exception must preserve the required protection.')
+    $detail = $detail -replace 'Purchasing (?:Entra ID P[12](?: and MDO P1)?|MDO P1) for a (?:disabled, )?license-less account is rarely realistic -- review whether excluding it from [^.]+\.', 'Consider reviewing policy scope and licensing needs while maintaining protection.'
+    $detail = $detail.Replace(" -- the lever is removing the account from the assigning group or from the policy's include list, depending on how it is targeted.", '.')
+    $detail = $detail.Replace('All of the listed CA policies target all users, so excluding this account requires an explicit per-policy exclusion rather than a group change.', 'All listed Conditional Access policies target all users.')
+    $detail = $detail.Replace('This account is also flagged for license removal elsewhere in this assessment, so no compliance cost is booked here -- if the license is reclaimed, removing the account from the policy or role assignment that creates this requirement is more realistic than purchasing the entitlement for it.', 'No compliance cost is included here because the account is also flagged for license removal. If the account stays in use, its protection still needs coverage.')
+    $detail = $detail.Replace('This account is also flagged for license removal elsewhere in this assessment, so no compliance cost is booked here -- if the license is reclaimed, removing the enrollment is more realistic than purchasing an Intune entitlement for an unlicensed account.', 'No compliance cost is included here because the account is also flagged for license removal. Active devices still need management coverage.')
+    $detail.Replace('If the policy applies, consider whether licensing the account or excluding it from policy scope is appropriate.', 'If the policy applies, consider how to cover it while preserving protection.')
+}
+
+function Format-LoaRecoveryDetail([string]$Text,[string]$Tag,[bool]$Recovery,[Nullable[bool]]$Booked = $null) {
+    if ($Tag -eq 'DISABLED_ACCOUNT') {
+        $decision = if ($Recovery) { 'Consider reassigning the license after protecting required data and services.' }
+                    else { 'Reassignment depends on continued access to required services and data.' }
+        return $Text.Replace('Account sign-in is blocked, no litigation hold detected.', 'Sign-in is blocked. The audit detected no litigation hold.').Replace('Review whether the license can be removed to reduce costs.', $decision)
+    }
+    $role = 'Consider whether these roles are still required for administration or emergency access.'
+    if ($Recovery) { $role += ' Consider reassigning the license if required services can continue.' }
+    $Text = $Text.Replace('This is an opportunity to tighten access controls. ', '')
+    # The following Dynamics clause can refer to this card's own figure,
+    # including when other findings contribute to the account estimate.
+    $amount = if (!$Text.Contains('in this figure')) { '' }
+              elseif ($Booked -eq $false -or $Text.Contains('No saving is claimed')) { 'For comparison only, the original figure is $1. ' }
+              elseif ($Booked) { 'The estimate for this finding is $1. ' }
+              else { 'The original figure for this finding is $1. ' }
+    $Text = $Text -replace 'This represents both unused license spend \(([^)]+)\) and an opportunity to tighten access controls\. ', $amount
+    $Text = $Text.Replace('Consider removing the admin role or reassigning the license once this mailbox, which received mail in the reporting period, is confirmed not to be an alert or notification address.', "Incoming mail may include alerts. Preserve alert delivery. $role")
+    $Text.Replace('Consider removing the admin role or reassigning the license.', $role)
+}
+
+# Copy only a reminder already owned by this card. A quiet call log by
+# itself says nothing about assigned numbers or a person's need for Teams.
+function Test-LoaRemovalPhoneReminder($Recommendation,$Context,$Row) {
+    if ($Recommendation.Tag -notin 'DISABLED_ACCOUNT','DORMANT','DORMANT_ADMIN','NEVER_SIGNED_IN' -or
+        $Recommendation.Savings -le 0 -or $Recommendation.Confidence -ne 'Review' -or
+        $Recommendation.Metadata.TeamsPhoneBlockedSkus -or $Recommendation.Metadata.Presentation.PhoneBlocked -or
+        $Row.'Disabled Plans' -match '(?:^|;)\s*(?:MCOEV|TEAMS1)\s*(?:;|$)') { return $false }
+    $stamps = @($Context.TelephoneActivityEvidence, $Row.'Telephone Activity Evidence' | Where-Object { $_ })
+    if (!$stamps.Count -or ($stamps -cne "No calls recorded $([char]0x2014) complete")) { return $false }
+
+    $text = [string]$Recommendation.Text
+    $current = ' No PSTN or Direct Routing calls were recorded during the period checked, so before switching verify that no assigned telephone number or operational phone service depends on Teams.'
+    $prior = ' No PSTN or Direct Routing calls were recorded during the period checked. Before switching, verify that no assigned telephone number or operational phone service depends on Teams.'
+    if ([regex]::Matches($text,'No PSTN or Direct Routing calls were recorded').Count -ne 1) { return $false }
+    foreach ($note in $current,$prior) {
+        $at = $text.IndexOf($note,[StringComparison]::Ordinal)
+        if ($at -lt 1 -or [char]::IsWhiteSpace($text[$at-1])) { continue }
+        $body = $text.Remove($at,$note.Length)
+        $mark = [regex]::Match($body,' (IMPORTANT: |CAUTION: |NOTE: |Potential (annual )?savings: )')
+        if ($mark.Success) { return $at -eq $mark.Index }
+        return $at -eq $body.TrimEnd().Length
+    }
+    return $false
 }
 
 function Get-LoaFindingText {
@@ -281,6 +352,12 @@ function Get-LoaFindingText {
     $protectedRole = $tag -in 'CA_COMPLIANCE','CA_MDO_COMBINED','RISK_CA_COMPLIANCE','MDO_COMPLIANCE','BUNDLE_OPPORTUNITY' -and
         (($c.IsAdmin -and -not $c.IsLowPrivAdmin) -or (Test-LoaAdminStatusUnresolved -Ctx $c -HighPrivilegeOnly))
     $protectSignIn = $protectedRole -and $tag -notin 'BUNDLE_OPPORTUNITY','MDO_COMPLIANCE'
+    # A companion card's amount cannot justify this card's recovery advice.
+    $recovery = $rec.Savings -gt 0 -and !$verifyHold -and !$c.IsLitigationHold -and !$meta.RemediationIneligible -and !$meta.ConversionBlocked
+    if ($tag -in 'DORMANT_ADMIN','DISABLED_ACCOUNT') {
+        $detail = Format-LoaRecoveryDetail $detail $tag ($recovery -and !$meta.TeamsPhoneBlockedSkus -and !$facts.PhoneBlocked) ($rec.Savings -gt 0)
+    }
+    if ($tag -eq 'INTUNE_ENROLLMENT_GAP') { $detail = Format-LoaCoverageDetail $detail }
     $message = switch ($tag) {
         'CA_COMPLIANCE' {
             if ($ca) { "The audit found $ca without detected Entra ID P1 coverage." }
@@ -297,8 +374,7 @@ function Get-LoaFindingText {
         'RISK_CA_COMPLIANCE' {
             $risk = Get-LoaScopeText $caView.Risk.Labels 'risk-based Conditional Access' $caView.Risk.Count
             if (!$risk) { $risk = 'risk-based Conditional Access' }
-            if ($protectSignIn) { "The audit found $risk without detected Entra ID P2 coverage." }
-            else { "The audit found $risk without detected Entra ID P2 coverage. Keep protection in place while the owner resolves coverage or approves an exception." }
+            "The audit found $risk without detected Entra ID P2 coverage."
         }
         'PIM_COMPLIANCE' {
             'The audit identified privileged access without detected licensing for Privileged Identity Management. Preserve emergency access while the role owner assesses continued eligibility.'
@@ -315,7 +391,10 @@ function Get-LoaFindingText {
             $rank = 1
             $protection = if ($mdo) { ' Defender protection for incoming mail still matters.' }
             $unmeasured = if (!$mb -and !$mail) { ' Mailbox size is unknown.' }
-            "Sign-in is blocked.$background$mail$unmeasured$holdNote$data$policies$protection Reassignment depends on retaining required data and services."
+            $delivery = if ($c.EmailReceive -gt 0) { ' Incoming mail was recorded.' }
+            $decision = if ($recovery) { 'Consider reassigning the license once required data and services are protected.' }
+                        else { 'Keep coverage for required data and services.' }
+            "Sign-in is blocked.$background$mail$unmeasured$delivery$holdNote$data$policies$protection $decision"
         }
         'DISABLED_ACCOUNT_REVIEW' {
             $rank = 0
@@ -362,19 +441,30 @@ function Get-LoaFindingText {
                 $rank = 1
                 $roles = @($c.AdminRoles -split '\s*[,;]\s*' | Where-Object { $_.Trim() })
                 $role = if ($roles.Count) { $roles[0] } else { 'administrator' }
-                $duty = if ($roles.Count -gt 1) { "the $($roles.Count) administrator roles, including $role, are" } else { "the $role role is" }
+                $duty = if ($roles.Count -gt 1) {
+                    $eligible = if ($c.AdminRoles -match '\(PIM-eligible\)$') { ' (PIM-eligible)' }
+                    "the $($roles.Count) administrator roles$eligible"
+                } else { "the $role role" }
                 $alert = if ($c.EmailReceive -gt 0) { ' Check whether incoming mail includes alerts.' }
-                $paid = if ($c.AnnualCost -eq 0 -and !$rec.Savings) {
+                $paid = if ($c.AnnualCost -eq 0 -and !$rec.Savings -and !$Row.'Estimated Annual Savings (EUR)') {
                     if ($c.LicenseFriendly -match 'Free' -and $c.SkuList.Count -eq 1) { " $($c.LicenseFriendly) carries no saving." }
                     else { ' No license saving is included.' }
                 }
-                "$signIn$bg$alert The owner can assess whether $duty needed for emergency access.$history$paid"
+                if ($recovery) {
+                    "$signIn$bg$alert$history Consider reassigning the license if services, $duty and emergency access remain covered."
+                } else {
+                    "$signIn$bg$alert Consider whether to retain $duty for administration or emergency access.$history$paid"
+                }
             } elseif ($tag -eq 'STALE_SIGNIN') {
                 $access = if ($c.EmailClientsStr -match 'Outlook Mobile' -or $c.MobileApps -contains 'Outlook') { ' Outlook mobile activity indicates continued access.' }
                           elseif ($c.MobileApps) { ' Mobile app activity indicates continued access.' }
                           else { ' The sign-in date alone cannot establish inactivity.' }
-                "$signIn$bg$history$calendar$access"
-            } else { "$signIn$bg$history$calendar$data Reassignment depends on whether seasonal or automated access is still needed.$policies" }
+                "$signIn$bg$history$calendar$access Consider retaining access while that activity continues."
+            } else {
+                $next = if ($recovery) { 'Consider reassigning the license if seasonal and automated access are no longer needed.' }
+                        else { 'Reassignment depends on whether seasonal or automated access is still needed.' }
+                "$signIn$bg$history$calendar$data $next$policies"
+            }
         }
         'NEVER_SIGNED_IN' {
             $created = if ("$($c.DaysSinceAccountCreated)" -ne '') { "The account was created $(Format-LoaCount $c.DaysSinceAccountCreated day) ago." }
@@ -384,12 +474,14 @@ function Get-LoaFindingText {
             if (!$c.AccountCreatedDate -and $null -ne $c.DaysSinceAccountCreated -and "$($c.DaysSinceAccountCreated)" -ne '') {
                 $created = "Reported age is $(Format-LoaCount $c.DaysSinceAccountCreated day). The creation date is unverified."
             }
-            "No interactive sign-in is on record. $created$background$traffic$calendar$mail$data Preserve required data and services if onboarding is no longer planned.$policies"
+            $next = if ($recovery) { 'If onboarding was cancelled, consider reassigning the license after protecting required data and services.' }
+                    else { 'Preserve required data and services if onboarding is no longer planned.' }
+            "No interactive sign-in is on record. $created$background$traffic$calendar$mail$data $next$policies"
         }
         'ONBOARDING_WATCH' {
             $received = if ($c.EmailReceive) { " It received $(Format-LoaCount $c.EmailReceive message). Incoming mail alone does not establish use." }
             $timing = if ("$($c.DaysSinceAccountCreated)" -ne '') { " at $(Format-LoaCount $c.DaysSinceAccountCreated day)" }
-            "This account may still be awaiting onboarding$timing.$received The planned start date determines when to reassess access."
+            "This account may still be awaiting onboarding$timing.$received Allow time for onboarding and reassess access after the planned start date."
         }
         'AUTOMATION_ACCOUNT' {
             $rank = 1
@@ -416,15 +508,16 @@ function Get-LoaFindingText {
             $email = Get-LoaMailActivity $c $days
             $licenses = if ($c.LicenseFriendly -and $c.LicenseFriendly -notmatch '^[A-Z0-9_+]+$') { " ($($c.LicenseFriendly))" }
             if ($combined) { "Preserve administrator access and any mailbox used for alerts.$email" }
-            else { "This administrator account has productivity licenses$licenses.$email The owner can assess which tasks need these services and whether daily work belongs on a separate account." }
+            elseif ($c.AdminRoles -match 'Directory Synchronization Accounts') { "This role suggests a directory synchronization dependency.$email Preserve required services and alerts." }
+            else { "This administrator account has productivity licenses$licenses.$email Consider separating daily work from privileged access while preserving alerts and emergency access." }
         }
         'GUEST_REVIEW' {
             $rank = 1
-            $cost = if ($c.AnnualCost -gt 0 -and $Row.'All Tags' -eq $tag) { " The current annual cost is $(Format-LoaAmount $c.AnnualCost)." }
+            $cost = if ($c.AnnualCost -gt 0 -and $Row.'All Tags' -eq $tag) { " The estimated annual license value is $(Format-LoaAmount $c.AnnualCost)." }
             $unknown = if ($c.MailboxLocation -eq 'Unknown' -and -not $mb) { ' Mailbox coverage is unverified.' }
             $pricing = Get-LoaGuestComparison $c.AnnualCost $facts.GuestReplacement
             if ($pricing) { $cost = '' }
-            if ($c.MailboxType -eq 'None' -or 'EXO_KIOSK' -in $otherTags -or 'SHARED_MAILBOX_RETAIN' -in $otherTags) { $mail = '' }
+            if ($c.MailboxLocation -eq 'None' -or 'EXO_KIOSK' -in $otherTags -or 'SHARED_MAILBOX_RETAIN' -in $otherTags) { $mail = '' }
             $guestOption = 'The alternative with Exchange Online Plan 1 and a possible Entra ID P1 replacement would cost more.'
             if ('MAILBOX_STORAGE' -in $otherTags -and $c.MailboxSizeMB -gt 2048 -and
                 $c.EffectiveSkuSet -and $c.EffectiveSkuSet.Contains('EXCHANGEDESKLESS') -and
@@ -433,7 +526,11 @@ function Get-LoaFindingText {
                 $mail = ''
                 $pricing = " The mailbox exceeds the 2 GB limit. $guestOption"
             }
-            "The guest sponsor can assess continued access, mailbox and Power Platform needs.$mail$unknown$cost$pricing"
+            $needs = if ($c.MailboxLocation -eq 'None') { 'Power Platform access needs' } else { 'mailbox and Power Platform needs' }
+            $advice = if ($rec.Tier -eq 1 -and $recovery) {
+                "Consider reassigning the license if the guest sponsor confirms $needs are covered."
+            } else { "The guest sponsor can confirm $needs." }
+            "$advice$mail$unknown$cost$pricing"
         }
         { $_ -in 'SHARED_MAILBOX','SHARED_MAILBOX_RETAIN','DISABLED_SHARED_MAILBOX' } {
             $rank = 1
@@ -446,7 +543,11 @@ function Get-LoaFindingText {
                 $amount = if ($archive) { " ($archive)" }
                 "$($disabled)The shared mailbox has an active archive$amount. Keep archive coverage in place.$incoming$security$data"
             } elseif ($tag -eq 'SHARED_MAILBOX_RETAIN') { "$($disabled)Keep shared mailbox coverage until the restriction is resolved.$size$archiveNote$security" }
-            else { "$disabled$($size.Trim())$incoming$archiveNote$holdNote$security$data Releasing the paid assignment depends on continued delegate access, retention and protection." }
+            else {
+                $next = if ($recovery) { 'Consider reassigning the license if delegate access, retention and protection can continue.' }
+                        else { 'Keep coverage for delegate access, retention and protection.' }
+                "$disabled$($size.Trim())$incoming$archiveNote$holdNote$security$data $next"
+            }
         }
         'SHARED_MBX_CANDIDATE' {
             $sizeGap = if ($c.MissingDataSources -contains 'MailboxUsage') { 'Mailbox size is unverified. ' }
@@ -570,7 +671,7 @@ function Get-LoaFindingText {
             "Direct and group assignments overlap$product. Keeping only the group assignment could simplify administration if it enables every required service. This does not reduce license spend."
         }
         'LICENSE_ERROR' { Get-LoaAssignmentText $c.LicenseErrors $Evidence.Seats }
-        'VIRAL_CLEANUP' { 'A trial or self-service license could cause a provisioning conflict with the paid suite. Confirm whether it is still needed and who assigned it.' }
+        'VIRAL_CLEANUP' { 'A trial or self-service license could conflict with the assigned suite. Confirm whether it is still needed and who assigned it.' }
         'TEAMS_TRIAL_TRANSITION' { 'Verify or assign a license with Teams before considering removal of the Teams trial. Check which license provides OneDrive and SharePoint.' }
         { $_ -in 'DUPLICATE','DUPLICATE_REVIEW' } {
             $extra = if ($tag -eq 'DUPLICATE_REVIEW') { ' Some license coverage could not be verified.' }
@@ -607,15 +708,40 @@ function Get-LoaFindingText {
             "$fit$archiveNote$usage Office 365 E1 may fit if web and mobile apps suffice and retention, app protection and security continue."
         }
         'SPO_PLAN_MISMATCH' {
-            $desktop = if ($Evidence.Apps -eq $false) { ' Desktop app use could not be verified.' }
-            "No SharePoint file activity was recorded in $days days.$desktop Check whether the user needs SharePoint Plan 2 features."
+            $desktop = if ($Evidence.Apps -eq $false -or
+                ($null -eq $Evidence.Apps -and ([string]$rec.Text).EndsWith(' Desktop Office app use could not be checked this run, so it is not known whether this user needs the suite for the desktop apps.', [StringComparison]::Ordinal))) {
+                ' Desktop app use could not be verified.'
+            }
+            # Match the raw evidence checked by Add-LoaReviewOccurrence. The numeric
+            # roll-up alone is also zero for a missing row or blank counter.
+            $measured = $Evidence.SharePointLoaded -and $null -ne $c.SharePoint
+            foreach ($column in 'Viewed Or Edited File Count','Shared Internally File Count','Shared Externally File Count','Visited Page Count') {
+                if ([string]$c.SharePoint.$column -notmatch '^[0-9]+$') { $measured = $false }
+            }
+            if ($measured) {
+                $history = "No SharePoint file activity was recorded in $days days."
+            } else {
+                $history = "SharePoint activity could not be verified for the last $days days."
+                $lead = if ($rec.Text -cmatch '^(Holds [^|\r\n]+? which includes SharePoint Plan 2),') { "$($Matches[1]). " } else { 'SharePoint Plan 2 is included. ' }
+                $detail = "$lead$history Consider a smaller plan only if the user can work without Plan 2 features.$desktop"
+            }
+            "$history$desktop Check whether the user needs SharePoint Plan 2 features."
         }
         'NEVER_ACTIVATED' {
             $age = if (!$c.LastLicenseChange) { ' Assignment timing is unknown.' }
-            $remote = if ($c.CpcUsageHours -gt 0) { ' The active Cloud PC may require desktop apps.' }
-                      else { ' Remote sessions may still require desktop rights.' }
             $missing = if ($facts.Unchecked.Count) { " The audit could not verify $($facts.Unchecked -join ', ')." }
-            "No desktop Office activation was recorded.$activation$age$remote$policies$missing"
+            $remote = if ($c.CpcUsageHours -gt 0) { 'the active Cloud PC' } else { 'remote sessions' }
+            if ($combined) {
+                if ('E3_TO_E1' -in $otherTags -and !$c.M365App -and !$c.WebApps -and !$c.MobileApps) {
+                    # The suite comparison already carries the app usage gap.
+                    $activation = ''
+                }
+                $timing = if ($age) { ' Timing unknown.' }
+                $access = if ($c.CpcUsageHours -gt 0) { 'The active Cloud PC may require desktop apps.' } else { 'Consider desktop needs during remote sessions.' }
+                "No desktop activation recorded.$timing $access$activation$policies$missing"
+            } else {
+                "No desktop Office activation was recorded.$activation$age Consider retaining desktop rights where needed for $remote.$policies$missing"
+            }
         }
         { $_ -in 'FRONTLINE','FRONTLINE_DOWNGRADE' } {
             if ($tag -eq 'FRONTLINE_DOWNGRADE' -and $c.ODStorageMB -gt 2048) {
@@ -660,7 +786,7 @@ function Get-LoaFindingText {
             elseif ($products) { "The resource has $products. Reassignment depends on whether delegates or applications still use it." }
             else { 'The resource add-on may still support delegates or applications.' }
         }
-        'PURVIEW_UNDERUTILIZED' { 'Review advanced Purview needs alongside other E5 entitlements.' }
+        'PURVIEW_UNDERUTILIZED' { 'No configuration was found for the Purview controls assessed. Consider whether planned protections or other E5 features justify keeping the plan.' }
         'LOW_TEAMS' { "Review whether the Teams activity recorded in $days days justifies a separate license." }
         'LOW_EXCHANGE' { "Check whether the user still needs a mailbox given the low email volume in $days days." }
         'MAILBOX_STORAGE' {
@@ -681,29 +807,32 @@ function Get-LoaFindingText {
         }
         'STALE_ACTIVATION' {
             $platform = if ($c.ActivatedPlatforms) { " on $($c.ActivatedPlatforms)" }
-            "An Office activation was recorded$platform without observed app use in $days days. The installation alone cannot establish current need."
+            $use = if ($Evidence.Apps -eq $true) { "No app use was recorded in $days days. Consider retiring obsolete activations." }
+                   else { 'App usage is unverified. A current usage report could help identify obsolete activations.' }
+            "Office was activated$platform. $use Retiring an activation alone does not release a license."
         }
-        'DUPLICATE_PERSON' { 'Another licensed account has the same display name. Establish ownership before considering consolidation.' }
+        'DUPLICATE_PERSON' { 'Two licensed accounts share a display name. Consider consolidation only if ownership and purpose match and both workloads can continue.' }
         'AI_OVERLAP_REVIEW' {
             $meetings = if ($c.TeamsMeetingsOrganized) { " The user organized $(Format-LoaCount $c.TeamsMeetingsOrganized meeting)." }
-            "Copilot and Teams Premium overlap on meeting recap.$meetings Teams Premium may still support webinars or other meeting features."
+            "Copilot and Teams Premium both offer meeting recap.$meetings Consider retaining Teams Premium if webinars or other premium meeting features are still needed."
         }
         'EXTERNAL_SHARING' {
             $shared = [int]$c.OneDrive.'Shared Externally File Count' + [int]$c.SharePoint.'Shared Externally File Count'
-            $volume = if ($shared) { "$shared files were shared externally" } else { 'External sharing was recorded' }
-            "$volume in $days days. The sensitivity of the content determines whether further protection is warranted."
+            $volume = if ($shared -eq 1) { '1 file was shared externally' }
+                      elseif ($shared -gt 1) { "$shared files were shared externally" } else { 'External sharing was recorded' }
+            "$volume in $days days. The data owner can assess whether the content and recipients warrant additional protection."
         }
         'INTUNE_SHELFWARE' {
             $activity = if ($Evidence.Devices -eq $true -and !$c.ManagedDeviceCount) { 'The audit found no enrolled devices.' }
                         else { 'The available device data cannot establish whether management is still needed.' }
-            "$activity Mobile app protection or other suite features may still be required."
+            "$activity Consider retaining Intune if mobile app protection or other management features are still needed."
         }
-        'INTUNE_SUITE_OVERLAP' { 'Some Intune Suite capabilities overlap with the base license. Preserve any remaining dependencies, including Microsoft Tunnel for mobile app management.' }
+        'INTUNE_SUITE_OVERLAP' { 'The base license overlaps with Intune Suite. Consider retaining the add-on for features outside the base plan, such as Microsoft Tunnel for mobile app management.' }
         'CPC_PREREQUISITE' { 'Required Cloud PC coverage could not be established. Preserve access while the owner resolves the missing prerequisites.' }
         'PBI_PPU_SHELFWARE' {
             $period = if ($facts.Complete -and $facts.WindowDays) { " in $($facts.WindowDays) days" } else { ' in the available records' }
             $gap = if ($facts.Complete -eq $false) { ' Incomplete logs cannot establish inactivity.' }
-            "No Power BI Premium Per User activity was identified$period.$gap Preserve dataset ownership, scheduled refresh and sharing before reassignment."
+            "No Power BI Premium Per User activity was identified$period.$gap Consider reassignment only if model ownership, scheduled refresh and sharing can continue."
         }
         'STORAGE_WARNING' { "Low activity can coexist with substantial stored data.$calendar$mail$data Preserve access to required content." }
         'FRONTLINE_BLOCKED' {
@@ -727,17 +856,25 @@ function Get-LoaFindingText {
         }
         'AI_ADDON_OVERLAP' { 'Copilot includes meeting recap. Teams Premium may be unnecessary if no separate meeting or webinar features are required.' }
         'APPS_ARBITRAGE' { 'Microsoft 365 Apps for business may fit if enterprise controls are unnecessary and the organisation remains eligible.' }
-        { $_ -in 'E1_TO_BASIC','ARBITRAGE' } { 'Business Basic may cover the current workload if Business seat limits and service requirements permit the change.' }
+        'ARBITRAGE' { 'A Business plan may fit if seat limits and required services permit the change.' }
+        'E1_TO_BASIC' { 'Consider replacing Office 365 E1 with Business Basic if Business seat limits and service requirements permit the change.' }
         'E3_TO_BP' { 'Business Premium may fit if the tenant qualifies and E3 storage, security and desktop requirements remain covered.' }
         'ARCHIVE_STORAGE' {
             $size = if ($archive) { " The archive contains $archive." }
-            "Archive capacity requires attention.$size Preserve retention and allow for continued growth."
+            "Archive growth could affect the license choice.$size Consider whether the retained plan and archive expansion settings can support continued growth and retention."
         }
-        { $_ -in 'ARCHIVE_WASTE','REDUNDANT_ARCHIVE' } { 'The archiving add-on may duplicate existing coverage. Keep the required archive and retention rights in place.' }
-        'OVER_LICENSED_ARCHIVE' { 'The audit did not establish a need for the separate archiving license. Planned archiving or preservation may still require it.' }
+        'ARCHIVE_WASTE' { 'Consider retaining the archiving add-on until another license provides the required archive and retention rights.' }
+        'REDUNDANT_ARCHIVE' { 'Exchange Online Plan 2 includes archiving. Consider releasing the separate Archiving add-on only if Plan 2 stays assigned and retention requirements remain covered.' }
+        'OVER_LICENSED_ARCHIVE' { 'Consider retaining Exchange Online Archiving for any current or planned preservation requirement. Reassignment depends on continued archive and hold coverage.' }
         'BIZ_BASIC_REVIEW' { 'Desktop Office requirements remain uncertain. A change to Business Basic depends on web and mobile apps meeting those needs.' }
-        { $_ -in 'BIZ_PURVIEW_REVIEW','BIZ_PURVIEW_WASTE' } { 'The Purview add-on warrants review against deployed controls and planned compliance requirements. Preserve any required protection.' }
-        'BUNDLE' { 'One Microsoft 365 suite could replace separate licenses if the required productivity, Windows and security services remain covered.' }
+        { $_ -in 'BIZ_PURVIEW_REVIEW','BIZ_PURVIEW_WASTE' } {
+            if ($tag -eq 'BIZ_PURVIEW_WASTE' -and $rec.Savings -gt 0) {
+                'The audit found no configured controls among those assessed. Consider reassigning Microsoft Purview Suite for Business if no other or planned protection depends on it.'
+            } else {
+                'Consider retaining Microsoft Purview Suite for Business until the compliance owner can establish which current or planned controls depend on it.'
+            }
+        }
+        'BUNDLE' { 'Consider consolidating Office 365, Enterprise Mobility and Security, and Windows into the corresponding Microsoft 365 suite. Separate room and device licenses may still be required.' }
         'BUNDLE_OPPORTUNITY' {
             if ($protectedRole -and $rec.Confidence -eq 'Review' -and $rec.Savings -eq 0) {
                 if ($c.IsAdmin -and !$c.IsLowPrivAdmin) {
@@ -747,52 +884,62 @@ function Get-LoaFindingText {
                 }
             } else { 'Business Standard may replace separate mail and Office licenses if mailbox, desktop and subscription requirements are met.' }
         }
-        { $_ -in 'CALLING_PLAN_SHELFWARE','PSTN_RIGHTSIZE' } { 'The calling plan may exceed measured needs. Preserve numbers, call routing and any usage outside the available records.' }
+        'CALLING_PLAN_SHELFWARE' { 'The calling plan may exceed measured needs. Preserve numbers, call routing and any usage outside the available records.' }
+        'PSTN_RIGHTSIZE' { 'Consider a domestic calling plan if international calling is no longer needed and existing numbers and routing can be preserved.' }
         'CLOUD_PC' { 'The Cloud PC assignment warrants review against connection history and the workloads that depend on it.' }
         'COMPLIANCE_COVERAGE' { 'Endpoint or email protection alone cannot establish compliance coverage. The data owner can identify any additional retention or classification requirements.' }
         'COMPLIANCE_GAP' { 'The audit flagged a licensing gap. Preserve existing controls while the security owner resolves the affected entitlement.' }
         'COPILOT' { 'Copilot usage and the work it supports determine whether the assignment should continue.' }
         'COPILOT_PREREQUISITE' { 'The audit could not establish a qualifying base license for Copilot. Resolve that dependency before interpreting usage.' }
-        'COPILOT_SECURITY' { 'Security Copilot supports security operations. Productivity app activity cannot establish its value.' }
-        'COPILOT_STUDIO' { 'Copilot Studio may support published agents and development. Preserve ownership and access to active projects.' }
-        'DATA_GAP' { 'The available records are incomplete. Defer the affected change until the missing evidence is available.' }
+        'COPILOT_SECURITY' { 'The security team can identify which investigations depend on Security Copilot. Productivity app usage alone cannot justify reassignment.' }
+        'COPILOT_STUDIO' { 'Consider retaining Copilot Studio for agent development or maintenance. Any transfer should preserve ownership of published agents and active projects.' }
+        'DATA_GAP' { 'Cloud PC usage is unverified. Consider retaining the assignment until a complete connection report shows whether a smaller configuration would suffice.' }
         'DEFENDER_OVERLAP' { 'The suite may already cover separate Defender licenses. Reassignment depends on keeping each required protection active.' }
         'DEFENDER_REVIEW' { 'A Defender suite may replace separate add-ons if equivalent protection continues and the base license qualifies.' }
         'DEVICE_ACCOUNT' {
-            if ($Evidence.Devices -eq $false) { 'The audit could not verify Intune enrollment. Confirm the device is enrolled and still in service.' }
-            else { 'This account has device licenses. A lack of interactive sign-ins alone cannot establish whether the devices are used.' }
+            if ($Evidence.Devices -eq $false) { 'The audit could not verify Intune enrollment. The device owner can establish whether the device is still in service before any license change.' }
+            elseif ($Evidence.Devices -eq $true -and !$c.ManagedDeviceCount) { 'No enrolled device was found. The device owner can distinguish pending provisioning from a retired device.' }
+            else { 'Consider retaining the device licenses while the devices are in service. Interactive sign-ins alone cannot establish device use.' }
         }
         'DUPLICATE_NOTE' { 'The audit could not establish which license supplies each service. Keep existing coverage until the dependency is resolved.' }
-        'ENTRA_BUNDLE' { 'Microsoft Entra Suite could consolidate identity and governance licenses if it covers the required controls.' }
-        'ENTRA_SUITE_OVERLAP' { 'Microsoft Entra Suite includes governance capabilities. Releasing separate coverage depends on continued access to those controls.' }
-        'EXO_RIGHTSIZE' { "Exchange Online Plan 1 may meet current needs.$mail$archiveNote Retention and future growth could affect the choice." }
+        'ENTRA_BUNDLE' { 'Consider Microsoft Entra Suite for consolidation only if the required Entra ID P2 and identity governance controls remain covered.' }
+        'ENTRA_SUITE_OVERLAP' { 'Microsoft Entra Suite includes governance capabilities. Consider releasing the separate Entra ID Governance license only if the suite remains assigned and required controls continue.' }
+        'EXO_RIGHTSIZE' {
+            if ($meta.ArchiveCapacityBasis -eq 'RetainedEoa') {
+                "Consider replacing Exchange Online Plan 2 with Plan 1 while retaining Exchange Online Archiving.$mail"
+            } elseif (!$mb -or $verifyHold -or $ArchiveGap.Status) {
+                "Consider retaining Exchange Online Plan 2 until storage, hold and archiving requirements are clear. A move to Plan 1 depends on all three.$mail$archiveNote"
+            } else {
+                "Consider replacing Exchange Online Plan 2 with Plan 1 only if capacity and retention needs are met.$mail$archiveNote"
+            }
+        }
         { $_ -in 'FRANKENSTEIN','FRANKENSTEIN_FRONTLINE' } { 'A suite could replace the Frontline license and some add-ons. Keep any services outside the proposed suite.' }
         'FRANKENSTEIN_BUNDLE' { 'Business Standard could consolidate Business Basic and desktop apps if all required services remain available.' }
-        'FRONTLINE_COMPLIANCE' { 'A desktop activation was found without a detected desktop entitlement. The owner needs to resolve coverage for any installation still in use.' }
+        'FRONTLINE_COMPLIANCE' { 'Desktop Office was activated without a detected desktop entitlement. Consider licensing installations still in use or retiring obsolete ones.' }
         'GUEST_ROOM_REVIEW' { 'The guest account also appears to serve a room. Establish device and booking needs before changing access.' }
-        'INTUNE_DEVICE_NEVER_SYNCED' { 'The enrolled devices have no recorded sync after enrollment. Provisioning may be incomplete.' }
-        'INTUNE_DEVICE_STALE' { 'The enrolled devices have outdated sync records. A device may still need management while offline.' }
-        'INTUNE_ENROLLMENT_GAP' { 'The audit found enrolled devices without detected Intune coverage. Preserve management while the owner resolves the licensing gap.' }
+        'INTUNE_DEVICE_NEVER_SYNCED' { 'No sync was recorded after enrollment. The device owner can confirm whether to complete provisioning or retire the enrollment.' }
+        'INTUNE_DEVICE_STALE' { 'No enrolled device is actively syncing. Consider restoring sync for devices still in service and closing enrollments for retired devices.' }
+        'INTUNE_ENROLLMENT_GAP' { 'The audit found Intune enrollment without detected license coverage. Consider coverage for devices still in service or retirement of obsolete enrollments while keeping active management in place.' }
         'ONEDRIVE_STORAGE' {
             $size = if ($od) { " OneDrive uses $od." }
             "OneDrive capacity may constrain future uploads.$size Moving suitable files to shared storage could provide space."
         }
         'PBI_PPU_TO_PRO' { 'Power BI Pro may fit if publishing, sharing and scheduled refresh can continue without Premium Per User features.' }
         'PBI_PPU_UNRESOLVED' { 'The available evidence cannot establish whether Power BI Premium Per User is necessary. Preserve access until the workspace requirements are clear.' }
-        'PBI_PRO_WASTE' { 'The suite includes Power BI Pro. The separate license may be redundant if Pro stays enabled and reporting continues.' }
-        'PBI_REVIEW' { 'Power BI licensing depends on the user role and workspace capacity. Preserve access to required reports and data models.' }
+        'PBI_PRO_WASTE' { 'The E5 suite includes Power BI Pro. Consider releasing standalone Pro only if E5 stays assigned with Pro enabled and publishing and Premium access can continue.' }
+        'PBI_REVIEW' { 'Consider retaining Power BI Pro for publishing or as a prerequisite for an add-on. Viewer access depends on workspace and data model capacity.' }
         'PBI_VIEWER_FREE' { 'Viewing may be possible with Microsoft Fabric (Free) while reports and their data models remain on qualifying capacity and no publishing rights are needed.' }
-        'POWER_APPS_REVIEW' { 'Power Apps usage may extend beyond the observed activity. Preserve any premium connectors, applications and automated processes still in use.' }
+        'POWER_APPS_REVIEW' { 'The audit cannot measure model-driven app use. Consider reassigning Power Apps only if no apps, premium connectors or automated processes depend on it.' }
         'PURVIEW_DLP_EXCLUDED' { 'The audit found scoped data loss prevention policies without a confirmed match to this account. Other protection requirements may still justify coverage.' }
-        'PURVIEW_DLP_OVERLAP' { 'The observed data loss prevention workloads may already be covered by E3. Other E5 controls may still be necessary.' }
+        'PURVIEW_DLP_OVERLAP' { 'Consider keeping E5 unless E3 covers all required controls, including data loss prevention.' }
         'PURVIEW_DLP_SCOPE' { 'The account falls within a data loss prevention policy. The workloads in scope determine the licensing needed to maintain protection.' }
-        { $_ -in 'STANDALONE_APPS','WEB_MOBILE_ONLY' } { 'The recorded app activity suggests web or mobile access may suffice. Remote work may still require desktop rights.' }
-        'TEAMS_STANDALONE_SHELFWARE' { 'The separate Teams assignment warrants review. Keep access required for meetings, calling and collaboration.' }
-        'UNATTENDED_COHOLD' { 'This account holds an unattended license alongside other assignments. Preserve the services its automation relies on.' }
+        { $_ -in 'STANDALONE_APPS','WEB_MOBILE_ONLY' } { 'Only web or mobile app use was recorded. Consider a plan without desktop apps if remote sessions and offline work do not require desktop rights.' }
+        'TEAMS_STANDALONE_SHELFWARE' { 'Consider retaining the separate Teams license for calling, meetings or bundled services. Reassignment depends on those needs being covered elsewhere or ending.' }
+        'UNATTENDED_COHOLD' { 'The process owner can identify which licenses support the automation. Consider releasing only assignments the unattended process no longer needs.' }
         'UNATTENDED_HUMAN_USE' { 'User activity was detected on an unattended account. The owner should separate human access from automation and ensure both remain licensed.' }
-        'USAGE_OBSERVATION' { 'The recorded workload pattern warrants a review of the services the account still needs.' }
-        'VISIO_SEEDED' { 'The suite includes basic Visio web access. It may suffice if the user does not need advanced diagramming features.' }
-        'WINDOWS_WASTE' { 'No Windows activation was identified in the available records. A separate Windows license may still support virtual desktops or managed devices.' }
+        'USAGE_OBSERVATION' { 'This usage pattern alone does not justify a license change. The deciding factor is which workloads still require paid access.' }
+        'VISIO_SEEDED' { 'The suite includes basic Visio web access. Consider releasing the separate plan if no advanced diagramming features are needed.' }
+        'WINDOWS_WASTE' { 'No Windows activation was identified in the available records. Consider retaining Windows rights for any dependent Cloud PC, virtual desktop or managed device.' }
         default { $supported = $false; '' }
     }
     if ($tag -in 'CA_COMPLIANCE','MDO_COMPLIANCE','CA_MDO_COMBINED','RISK_CA_COMPLIANCE','PIM_COMPLIANCE') {
@@ -801,15 +948,27 @@ function Get-LoaFindingText {
             $message += ' Existing sign-in protection should remain in place during the licensing review.'
         } elseif ($protectedRole -and $tag -eq 'MDO_COMPLIANCE') {
             $message += ' Existing mail protection should remain in place during the licensing review.'
+        } elseif ($tag -ne 'PIM_COMPLIANCE' -and !$facts.MailboxUnlicensed) {
+            if (!$c.IsAccountEnabled -and !$c.IsLicensed -and $tag -in 'CA_COMPLIANCE','CA_MDO_COMBINED') {
+                $message += ' Sign-in is blocked. Consider reviewing policy scope before restoring access.'
+                if ($tag -eq 'CA_MDO_COMBINED') { $message += ' Incoming mail still needs protection.' }
+            } elseif ($c.IsSharedMailbox) {
+                $message += ' Consider how to provide license coverage without reducing protection.'
+            } elseif ($facts.ExcludedCost -gt 0) {
+                $message += ' If the account stays in use, consider adding any missing coverage while retaining protection.'
+            } else {
+                $message += ' Consider adding any missing license coverage while keeping protection in place.'
+            }
         }
         if (-not $c.IsLicensed) {
             $subject = if ($c.IsSharedMailbox) { 'shared mailbox' } else { 'account' }
             $message = "This $subject is unlicensed. $message"
             if (!$protectSignIn -and $ca -and $caView.ScopedGeneral.State -eq 'NotCovered' -and $tag -in 'CA_COMPLIANCE','CA_MDO_COMBINED') {
-                $message += ' The policies cover all users. An approved exception requires a change to each policy, not just group membership.'
+                $message += ' The Conditional Access policies cover all users. An approved exception requires a change to each policy, not just group membership.'
             }
         }
-        if ($facts.MailboxUnlicensed) { $message = "Verify licensing for the mailbox itself first. $message" }
+        if ($facts.MailboxUnlicensed) { $message = "The mailbox itself is unlicensed. Consider whether it is still needed before adding mail protection. $message" }
+        $detail = Format-LoaCoverageDetail $detail
         if ($facts.ExcludedCost -gt 0) {
             if ($protectedRole) {
                 $message += " The savings estimate already includes license removal, so the $(Format-LoaAmount $facts.ExcludedCost) annual coverage cost is excluded."
@@ -825,7 +984,15 @@ function Get-LoaFindingText {
         if ($product -and $product -ne $c.SkuList[0] -and $product -notmatch '[_;]') { $action = "the $product assignment" }
     }
     $phoneBlocked = $meta.TeamsPhoneBlockedSkus -or $facts.PhoneBlocked
+    if ($phoneBlocked -and $tag -in 'DORMANT_ADMIN','SHARED_MAILBOX','DISABLED_SHARED_MAILBOX') {
+        $action = "changes to $action"
+    }
     $phoneCheck = 'Verify how phone service and Teams access would continue.'
+    # A zero-value removal may have the original DLP verification
+    # without a blocker code, including beside an independent hold.
+    $openDlp = $meta.RemediationIneligible -and !$rec.Savings -and
+        $rec.Text -cmatch 'Verify the remaining Exchange DLP licence before [^.]+\.'
+    $dlpQuestion = 'Consider keeping the license until continued Exchange data loss prevention coverage is confirmed.'
     $blockers = @(
         if ($facts.CloudPcBlocked) { 'Preserve the Cloud PC prerequisites before changing the suite.' }
         if ($phoneBlocked) { $phoneCheck }
@@ -837,6 +1004,9 @@ function Get-LoaFindingText {
         if ($meta.AvdRightsBlockedSkus) { 'Confirm that the user does not need Azure Virtual Desktop, or that another license covers it.' }
         if ($meta.SharedActivationBlockedSkus) { 'Confirm that the user does not need shared computer activation, or that another license covers it.' }
     )
+    if ($blockers.Count -and $openDlp -and !$meta.ExchangeDlpBlockedSkus -and !$facts.DlpBlocked) {
+        $blockers += $dlpQuestion
+    }
     if ($blockers.Count) {
         $label = if ($action) { $action } elseif ($rec.Category) { "the $($rec.Category) option" } else { 'this license change' }
         $message = "Defer $label. " + ($blockers -join ' ')
@@ -853,14 +1023,37 @@ function Get-LoaFindingText {
                        else { 'Forwarding alone does not establish that the mailbox is unused. Keep the mailbox until its use is clear.' }
                    }
                    elseif ($tag -in 'WORKLOAD_DATA_RISK','TEAMS_TRIAL_TRANSITION','FRONTLINE_BLOCKED','DISABLED_ACCOUNT_REVIEW','PBI_PPU_ACCESS_REVIEW','PBI_VIEWER_BLOCKED') { $message }
-                   # 030's review card for an account with measured activity books nothing and is in no package: its evidence is the
-                   # summary. Not where the card carries an open Exchange DLP question: there the line below points at it.
-                   elseif ($tag -eq 'NEVER_SIGNED_IN' -and $rec.Text -notmatch 'Verify the remaining Exchange DLP licence') { $message }
+                   elseif ($tag -eq 'NEVER_SIGNED_IN' -and !$openDlp) { $message }
+                   elseif ($tag -eq 'EXO_ONLY_DOWNGRADE' -and $meta.RemediationIneligible -and $facts.Target -in 'EXCHANGESTANDARD','EXCHANGEENTERPRISE') {
+                       'Consider retaining the current plan until OneDrive storage is covered under the email-only option.'
+                   }
+                   elseif ($tag -eq 'F3_TO_F1' -and $meta.RemediationIneligible) {
+                       $forwarding = if ($c.ForwardingTarget) { ' Mail forwarding is active.' }
+                       "Consider keeping F3.$forwarding A move to F1 depends on mailbox needs, Cloud PC access and Azure Virtual Desktop coverage."
+                   }
+                   elseif ($openDlp) {
+                       $name = if ($rec.Category) { $rec.Category } elseif ($tag -eq 'NEVER_SIGNED_IN') { 'Never Signed In' }
+                       if ($name) { "The $name finding depends on continued Exchange data loss prevention coverage. Consider retaining the license until coverage is confirmed." }
+                       else { $dlpQuestion }
+                   }
                    else { "Check the conditions in the $($rec.Category) finding before considering any change." }
+        if ($openDlp -and $message -notmatch 'Exchange data loss prevention') { $message += " $dlpQuestion" }
         $rank = 0
     } elseif ($meta.GraceDeferred) {
         $message = "The license is too recent to assess the full period. Review $($rec.Category) again after the observation window."
         $rank = 1
+    }
+    # ADMIN_REVIEW is folded into this finding. Keep its decision when
+    # a service condition takes the place of the usual recovery wording.
+    if ($rank -eq 0 -and $tag -eq 'DORMANT_ADMIN') {
+        $roleDecision = "$alert Consider whether to retain $duty for administration or emergency access."
+        $message += $roleDecision
+        # The account summary rebuilds deferred findings from their warnings.
+        if ($blockers.Count) { $blockers += $roleDecision.Trim() }
+    }
+    if ($rank -gt 0 -and (Test-LoaRemovalPhoneReminder $rec $c $Row)) {
+        $message += ' Could reassignment affect a phone number or calling service?'
+        if ($tag -eq 'DORMANT_ADMIN' -and $action -eq 'the administrator license') { $action = 'license reassignment' }
     }
     if ($rank -eq 0 -and $tag -notin 'INACTIVE_MAILBOX_FREE','UNLICENSED_DATA','UNLICENSED_OD_DATA') { $comparison = $null }
     if ($comparison -gt 0 -and $rec.Savings -eq 0) {
@@ -879,7 +1072,15 @@ function Get-LoaFindingText {
         $detail = $detail.Replace('Option 1: remove the license entirely if this is a booking-only resource with no device. Option 2: replace it with Teams Rooms Basic/Pro if a Teams Rooms device is in use.', 'Keep the required mailbox coverage for bookings. If a Teams Rooms device uses the account, review Teams Rooms Basic or Pro separately.')
     } elseif ($tag -eq 'E3_TO_E1' -and -not $c.M365App) {
         $detail = $detail.Replace('but uses only web/mobile apps (no desktop)', 'but app usage is unverified')
+    } elseif ($tag -eq 'DEVICE_ACCOUNT') {
+        $detail = Format-LoaDeviceDetail $detail
+    } elseif ($tag -eq 'GUEST_ROOM_REVIEW') {
+        $detail = $detail.Replace('Other paid licenses on the account','Other licenses on the account').Replace('The other paid licenses on the account','The other licenses on the account')
     } elseif ($tag -eq 'GUEST_REVIEW') {
+        # The catalogue values the assignment. Only the account-level trial
+        # evidence can qualify a booked estimate, including on a combined row.
+        $detail = $detail.Replace('External/guest user holding a paid license (','Estimated license value for this guest (')
+        $detail = $detail.Replace('This guest account costs ', 'The estimated license value for this guest is ').Replace('this guest still needs paid services','this guest still needs licensed services')
         $detail = $detail.Replace('UserMailbox mailbox','mailbox') -replace '\b1 Conditional Access policy/policies','1 Conditional Access policy' -replace 'policy/policies','policies'
     } elseif ($tag -eq 'ADMIN_REVIEW' -and ($Row.'All Tags' -match '(^|; )AUTOMATION_ACCOUNT(;|$)' -or $c.AdminRoles -match 'Directory Synchronization Accounts')) {
         # The role marks a synchronization account, not a person, also where its activity keeps it off the automation card.
@@ -910,8 +1111,14 @@ function Get-LoaFindingText {
     $scopeNote = $rec.Metadata.CaScopeNote
     if (($tag -in 'CA_COMPLIANCE','CA_MDO_COMBINED' -and $caView.General.Note) -or
         ($tag -eq 'RISK_CA_COMPLIANCE' -and $caView.ScopedRisk.Note)) {
-        $message = $rec.Text
-        $detail = $rec.Text
+        $message = Format-LoaCoverageDetail $rec.Text
+        $dimension = if ($tag -eq 'RISK_CA_COMPLIANCE') { $caView.ScopedRisk } else { $caView.General }
+        if ($dimension.RetainedExclusion -and $dimension.State -eq 'NotCovered') {
+            $message += ' The policy owner can review the incomplete group list without changing protection.'
+        } elseif ($rec.ComplianceCost -gt 0) {
+            $message += ' The policy owner can confirm scope while keeping protection in place.'
+        }
+        $detail = $message
     } elseif ($scopeNote) {
         # Only describe an allowance on a priced route that actually nets it.
         # Keep independent holds and the role-specific wording intact.
@@ -1077,7 +1284,7 @@ function Get-LoaAccountText {
             if ($Findings.Count -ge 3) {
                 switch ($f.Tag) {
                     'E5_CONSOLIDATION' { $line = 'E5 consolidation offers no lower price.' }
-                    'PURVIEW_UNDERUTILIZED' { $line = 'Review advanced Purview requirements.' }
+                    'PURVIEW_UNDERUTILIZED' { $line = 'Consider keeping E5 for planned Purview protections or other required features.' }
                     'DUPLICATE' {
                         if ($f.Products) { $line = "Keep services covered by $($f.Products) enabled in the retained plan." }
                         if ($tags -contains 'SUITE_INVERSION' -and $f.Products) { $line = 'Preserve the overlapping services.' }
@@ -1133,7 +1340,7 @@ function Get-LoaAccountText {
     }
     if ($savings -gt 0) {
         $amount = Format-LoaAmount $savings
-        if ($hold -and $tags -contains 'DORMANT_ADMIN') { $parts.Add("The $amount annual estimate assumes the license can eventually be released.") }
+        if ($hold -and $Findings.Where({ $_.Tag -eq 'DORMANT_ADMIN' -and $_.Savings -eq $savings -and !$_.Warnings.Count }, 'First').Count) { $parts.Add("The $amount annual estimate assumes the license can eventually be released.") }
         else {
             # Breakdown entries are candidates, never a new total. Tier 1, caps and
             # competing options can all change the amount the row actually carries.
@@ -1291,18 +1498,18 @@ function Set-LoaReviewedEvidence {
             }
         }
         switch ($tags[$i]) {
-            { $_ -in 'CA_COMPLIANCE','RISK_CA_COMPLIANCE','CA_MDO_COMBINED','MDO_COMPLIANCE' } {
-                $text=$text -replace '(?:The policies still apply to the account technically; however, )?Purchasing [^.]+ for a (?:disabled, )?license-less account is rarely realistic -- review [^.]+\.','Appropriate licensing or an approved policy exception could be considered if required protection remains in place.'
+            { $_ -in 'CA_COMPLIANCE','RISK_CA_COMPLIANCE','CA_MDO_COMBINED','MDO_COMPLIANCE','PIM_COMPLIANCE','INTUNE_ENROLLMENT_GAP' } {
+                $text = Format-LoaCoverageDetail $text
             }
+            DEVICE_ACCOUNT { $text = Format-LoaDeviceDetail $text }
             BACKGROUND_SYNC {
                 $text = $text -replace 'This usually indicates an abandoned, powered-on device\.( Review device status and whether the account is actively used before considering license removal\.)?', 'Background sync alone cannot establish whether the device is still needed. Consider any service that depends on this account.'
                 $text = $text -replace 'User shows 0 interactive M365 activity \([^)]+\), but OneDrive synced (\d+) file\(s\) in the background\.', 'OneDrive recorded background sync. Files synced: $1.'
             }
-            DORMANT_ADMIN {
-                $text = $text -replace 'This represents both unused license spend \([^)]+\) and an opportunity to tighten access controls\. Consider removing the admin role or reassigning the license\.', 'Consider whether these roles are still required for administration or emergency access.'
-            }
-            DISABLED_ACCOUNT {
-                $text = $text.Replace('Account sign-in is blocked, no litigation hold detected.', 'Sign-in is blocked. The audit detected no litigation hold.').Replace('Review whether the license can be removed to reduce costs. ', '')
+            { $_ -in 'DORMANT_ADMIN','DISABLED_ACCOUNT' } {
+                # An archive lacks the original recovery decision. Preserve
+                # any already-reviewed wording and default to neutral advice.
+                $text = Format-LoaRecoveryDetail $text $tags[$i] $false
             }
             SHARED_MAILBOX {
                 $text = $text -replace 'Shared mailbox \(([^)]+)\) typically does not require a user license under 50 GB\. A paid license is generally not needed for shared mailboxes within the 50 GB limit\.', 'The mailbox uses $1, below the 50 GB threshold.'

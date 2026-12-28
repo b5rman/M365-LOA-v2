@@ -774,7 +774,7 @@
       "Boundary": "Final hold, retag, claim, winner, scope and Power BI cost guards are read-only. Retags cannot impersonate another producer."
     },
     "AssessmentText": {
-      "Guards": "613:BEBB309711D5C2684F833DAEEBD34CEB86C48A97B4A993A03E7F0A8EF0FD584B",
+      "Guards": "676:7E1343DF317BDFFB0221A3429D1B5BA168E9DCCF736E9FEBF03797BBDC15C876",
       "Boundary": "Combined summaries, conditional text at any confidence and supporting details depend on exact display slots. No inference from prose."
     },
     "SummaryEngine": {

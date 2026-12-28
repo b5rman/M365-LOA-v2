@@ -100,14 +100,22 @@ Describe 'Original answer language' {
             & $module $format $finding ("For review — "+$v.Text) $v.Detail|Should -Match 'consultant confirmed'
             $positions=@(0,$($v.Text.Length-1))
             foreach($anchor in ' Desktop app',' PSTN route check',' If using',' A smaller plan',' -- if Direct Routing'){
-                if($v.Text.Contains($anchor)){$positions+=$v.Text.IndexOf($anchor)+1}
+                if($v.Text.Contains($anchor)){
+                    $positions+=$v.Text.IndexOf($anchor)
+                    $positions+=$v.Text.IndexOf($anchor)+1
+                }
             }
             foreach($pos in $positions) {
                 $bad=$v.Text.Remove($pos,1).Insert($pos,'X')
                 {& $module $format $finding $bad $v.Detail}|Should -Throw $v.Error
             }
         }
-        {& $module $format $finding "$prompt $prompt" $false}|Should -Throw '*Ambiguous access clause*'
+        foreach($detail in $true,$false){
+            {& $module $format $finding "$prompt $prompt" $detail}|Should -Throw '*Ambiguous access clause*'
+            {& $module $format $finding 'Coverage unverified.' $detail}|Should -Throw '*Ambiguous access clause*'
+            $wrapped=& $module $format $finding "Before. $prompt After." $detail
+            $wrapped|Should -BeExactly 'The consultant confirmed that continued access to this Power BI content is needed. Before. Licence coverage still needs checking. After.'
+        }
         foreach($x in $normal,$premium){
             $a=$x.Run.Accounts[0]
             $slots=$a.Slots

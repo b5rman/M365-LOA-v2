@@ -787,12 +787,20 @@ function Get-LoaReviewQuestions {
         }
         $before=$questions.Count
         foreach ($q in $candidates) {
+            # A fact can be sound even when capture could not bind it to the displayed text.
+            # Keep dependencies first and leave unversioned receipts on their original projection.
+            $reason=$null
             if ($screen -and (Get-ReviewHold -Question $q -Account $a -Proof $proof -Manifest $Run -RulesByOccurrence $rules)) {
+                $reason='ReviewDependency'
+            } elseif ($screen -and $a.DisplayIssue) {
+                $reason='DisplayUnavailable'
+            }
+            if ($reason) {
                 # Keep one open check per fact, even when it supports several findings.
                 $heldRows.Add($a.Row)
                 foreach ($link in $q.Links) {
                     $unsupported.Add([ordered]@{AccountKey=$a.AccountKey;Row=$a.Row;OccurrenceKey=$link.OccurrenceKey
-                        Position=$link.Position;Reason='ReviewDependency'})
+                        Position=$link.Position;Reason=$reason})
                 }
                 continue
             }
@@ -1187,6 +1195,23 @@ function Format-ReviewClause($Finding,$Answer,[string]$Original,[switch]$Detail)
         'Plan2Need' {
             $caution=if ($Answer -ceq 'Yes') { 'Any change must preserve these features.' }
                 else { 'A smaller plan still depends on other requirements.' }
+            # A confirmation settles feature need only. Keep an unmeasured period
+            # and any independent desktop gap. Older display forms follow below.
+            if ($Finding.SourceComplete -is [bool] -and !$Finding.SourceComplete) {
+                $desktop=if (!$Finding.Facts.DesktopMeasured) { ' Desktop app use could not be verified.' }
+                $history='(SharePoint activity could not be verified for the last [0-9]+ days\.)'
+                if ($Detail) {
+                    $ending=[regex]::Escape(" Consider a smaller plan only if the user can work without Plan 2 features.$desktop")
+                    if ($Original -cmatch ('\A(Holds [^|\r\n]+? which includes SharePoint Plan 2\.|SharePoint Plan 2 is included\.) '+$history+$ending+'\z')) {
+                        return "$prefix$statement $($Matches[1]) $($Matches[2])$desktop $caution"
+                    }
+                } else {
+                    $ending=[regex]::Escape("$desktop A smaller plan depends on whether SharePoint Plan 2 features are needed.")
+                    if ($Original -cmatch ('\A'+$history+$ending+'\z')) {
+                        return "$statement $($Matches[1])$desktop $caution"
+                    }
+                }
+            }
             if ($Detail) {
                 $pattern="^(Holds .+? which includes SharePoint Plan 2), but shows zero SharePoint activity \(no files viewed, edited, or shared\) in the last ([0-9]+) days\. If SharePoint collaboration is not part of this user's workflow, a license with fewer collaboration features may be more cost-effective -- this observation may support a broader right-sizing review\.(.*)$"
                 if ($Original -cnotmatch $pattern) { throw 'Unsupported SharePoint detail.' }

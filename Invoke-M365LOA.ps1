@@ -1052,7 +1052,7 @@ Reset-ScenarioErrorTotal
 Clear-LoaWorkloadDataDiagnostic
 $presentationEvidence = if ($AssessmentTextMode -eq 'Reviewed') {
     # Optional cross-account evidence must never prevent an audit from completing.
-    try { New-LoaPresentationEvidence -Inventory $SkuInventoryData -Tenant $TenantContext }
+    try { New-LoaPresentationEvidence -Inventory $SkuInventoryData -Tenant $TenantContext -SharePointLoaded ($Reports.ReportLoadStatus.sharePointActivity -eq $true) }
     catch { Write-Verbose 'Additional presentation evidence is unavailable.' }
 }
 $sw = [System.Diagnostics.Stopwatch]::StartNew()

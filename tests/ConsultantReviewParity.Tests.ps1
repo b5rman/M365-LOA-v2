@@ -132,6 +132,13 @@ Describe 'R0 frozen reference and candidate through all five renderers' -Tag Ful
         $repeat=Invoke-ReviewCapture "$work/repeat" -Frozen
         $drift=@(Compare-LoaReviewEvidence $reference $repeat)
         if ($drift.Count) { throw "Non-repeatable frozen control $drift" }
+        . "$driver/SharePointDisplay.ps1"
+        $prediction=Invoke-ReviewCapture "$work/advice" -Frozen -DisplayPrediction
+        Assert-ReviewReference $prediction $pin
+        foreach ($field in 'RawRows','Cards','Facts','ArchiveFacts','Summary') {
+            if (@(Compare-LoaReviewEvidence @{Data=$reference[$field]} @{Data=$prediction[$field]}).Count) { throw "Unexpected prediction change in $field" }
+        }
+        $approved=Get-Plan2R0Expectation $prediction
         $candidate=Invoke-ReviewCapture "$work/candidate"
         $enabled=Invoke-ReviewCapture "$work/enabled" -OptIn
     }
@@ -139,7 +146,13 @@ Describe 'R0 frozen reference and candidate through all five renderers' -Tag Ful
         $drift.Count | Should -Be 0
     }
     It 'matches the original cards, rows, audit, reproduction and all ordered report data' {
-        @(Compare-LoaReviewEvidence $reference $candidate) | Should -BeNullOrEmpty
+        @(Compare-LoaReviewEvidence $approved $candidate) | Should -BeNullOrEmpty
+    }
+    It 'retains the unrelated content after the shorter Plan 2 detail shifts later workbook rows' {
+        $copy=Get-Plan2R0Expectation $reference
+        $copy.Live.LicenseAssessment[7].Cells.C43[0]|Should -BeExactly $reference.Live.LicenseAssessment[7].Cells.C44[0]
+        $copy.Live.LicenseAssessment[7].Cells.C43[0]+=' Changed'
+        Compare-LoaReviewEvidence (Get-Plan2R0Expectation $repeat) $copy|Should -BeExactly '/Live/LicenseAssessment/7/Cells/C43/0'
     }
     It 'compares the real opt-in and off audit, collector calls and all renderers' {
         @(Compare-LoaReviewEvidence $candidate $enabled) | Should -BeNullOrEmpty
@@ -169,7 +182,7 @@ Describe 'R0 frozen reference and candidate through all five renderers' -Tag Ful
         }
         foreach ($mode in 'Live','Reproduce') {
             $expected=$null
-            foreach ($record in $reference,$repeat,$candidate,$enabled) {
+            foreach ($record in $approved,(Get-Plan2R0Expectation $prediction),$candidate,$enabled) {
                 $reports=$record[$mode]
                 $reports.'RemediationPlan.REMPLAN'.TargetLicense.Users.Count|Should -Be 8
                 $reports.'RemediationPlan.REMPLAN'.Phases.Count|Should -BeGreaterThan 0
@@ -197,7 +210,7 @@ Describe 'R0 frozen reference and candidate through all five renderers' -Tag Ful
         $keys=[Collections.Generic.HashSet[string]]::new()
         foreach($account in $m.Accounts){
             $index=$account.Row-1
-            $row=$reference.Rows[$index]
+            $row=$approved.Rows[$index]
             $source=$reference.Cards[$pin.Rows[$index].Position-1]
             $account.SummaryHash|Should -BeExactly (Get-SlotDigest $row.'Assessment Summary')
             $account.Findings.Count|Should -Be $source.Items.Count

@@ -9,7 +9,7 @@ Describe 'Private submission boundaries' {
         $run=New-WorkbookWitness $TestDrive
         $file=Export-LoaReviewWorkbook $run 0
     }
-    It 'rejects <_>' -ForEach 'deleted link','duplicate','fact','unsupported','link owner','formula','partial sort','extra sheet','extra column','future','impossible','leading','oversize','split','no evidence','no period','missing note','pending answer','two dispositions','pre-audit','answer band','digest','row token' {
+    It 'rejects <_>' -ForEach 'deleted link','duplicate','swap keys','no reference','fact','unsupported','link owner','formula','partial sort','extra sheet','extra column','future','impossible','leading','oversize','split','no evidence','no period','missing note','pending answer','two dispositions','pre-audit','answer band','digest','row token' {
         $fault=$_
         Edit-WitnessBook $file {
             param($q,$links,$book)
@@ -17,6 +17,12 @@ Describe 'Private submission boundaries' {
             switch($fault) {
                 'deleted link' { $links.DeleteRow(5) }
                 duplicate { $q.Cells['P4'].Value=$q.Cells['P3'].Value }
+                'swap keys' {
+                    $first=$q.Cells['P3'].Value
+                    $q.Cells['P3'].Value=$q.Cells['P4'].Value
+                    $q.Cells['P4'].Value=$first
+                }
+                'no reference' { $q.Cells['J3'].Value='' }
                 fact { $q.Cells['C3'].Value='Changed' }
                 unsupported { $q.Cells['E3'].Value='Maybe' }
                 'link owner' { $links.Cells['B3'].Value=$links.Cells['B4'].Value }

@@ -110,6 +110,59 @@ BeforeAll {
         @{Run=$run;Batch=(Read-LoaReviewDecisions $path $run 0);Path=$path}
     }
 }
+Describe 'Archived layout required for individual review' {
+    It 'preserves unversioned questions but rejects an edit without a display layout' {
+        . "$PSScriptRoot/ConsultantReview/DisplayFixture.ps1"
+        $case=New-DisplayFixture $TestDrive
+        $m=$case.Run
+        $m.Contains('QueueVersion') | Should -BeFalse
+        $original=Get-LoaReviewQuestions $m
+        $original.Questions.Count | Should -Be 2
+        $m.Accounts[0].DisplayIssue='NoLayout'
+        $projected=Get-LoaReviewQuestions $m
+        ($projected | ConvertTo-Json -Depth 20) | Should -BeExactly ($original | ConvertTo-Json -Depth 20)
+        $resolution=New-DisplayResolution $case @{Plan2Need='Yes'}
+        { Show-DisplayFixture $case $resolution } | Should -Throw '*Archived display layout unavailable*'
+        Test-Path "$($case.Binding.Folder)/disputes" | Should -BeFalse
+    }
+    It 'withholds only unrenderable questions for <Issue>' -ForEach @(
+        @{Issue='NoLayout';Premium=$false}
+        @{Issue='UnalignedSummary';Premium=$true}
+        @{Issue='UnsupportedLayout';Premium=$false}
+    ) {
+        $w=New-SafetyWitness $TestDrive -Premium:$Premium
+        $file="$($w.Run.Folder)/manifest.json"
+        $m=Get-Content $file -Raw|ConvertFrom-Json -AsHashtable
+        $m.QueueVersion=2
+        (Get-LoaReviewQuestions $m).Questions.Count | Should -Be 2
+        $m.Accounts[0].DisplayIssue=$Issue
+        $q=Get-LoaReviewQuestions $m
+        $q.Questions.Count | Should -Be 1
+        $q.Questions[0].Row | Should -Be 2
+        $q.Links.Count | Should -Be 1
+        $q.HeldRows | Should -Be 1
+        @($q.Unsupported | Where-Object Reason -CEQ DisplayUnavailable).Count | Should -Be 2
+        $q.Counts.Gaps | Should -Be 0
+        $json=ConvertTo-Json $m -Depth 30
+        [IO.File]::WriteAllText($file,$json)
+        [IO.File]::WriteAllText("$($w.Run.Folder)/manifest.sha256",(Get-FixtureHash $json))
+        $bytes=Export-LoaReviewWorkbook $w.Run 0 -AsBytes -WarningVariable notices -WarningAction SilentlyContinue
+        @($notices).Count | Should -Be 1
+        "$notices" | Should -BeExactly 'Some review questions were withheld because the original assessment layout was unavailable. The affected findings remain open.'
+        [IO.File]::WriteAllBytes($w.Path,$bytes)
+        (Read-LoaReviewDecisions $w.Path $w.Run 0).Decisions.Count | Should -Be 1
+        $m.Accounts[1].DisplayIssue='NoLayout'
+        $q=Get-LoaReviewQuestions $m
+        $q.Questions.Count | Should -Be 0
+        $q.HeldRows.Count | Should -Be 2
+        $q.Counts.UnsupportedFindings | Should -Be 3
+        $json=ConvertTo-Json $m -Depth 30
+        [IO.File]::WriteAllText($file,$json)
+        [IO.File]::WriteAllText("$($w.Run.Folder)/manifest.sha256",(Get-FixtureHash $json))
+        Export-LoaReviewWorkbook $w.Run 0 -AsBytes -WarningVariable notices -WarningAction SilentlyContinue | Should -BeNullOrEmpty
+        @($notices).Count | Should -Be 1
+    }
+}
 Describe 'Reconciled population' {
     It 'rechecks the proof at issue and resolution' {
         $w=New-SafetyWitness $TestDrive -Fault skipped

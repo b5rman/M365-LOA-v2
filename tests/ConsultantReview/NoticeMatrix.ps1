@@ -1,8 +1,19 @@
 # Child-only synthetic inputs. The eighth account is the R0 pilot. No public text is injected.
+. "$PSScriptRoot/SharePointDisplay.ps1"
+. "$PSScriptRoot/Plan2Projection.ps1"
 function Set-NoticeFixture($Fixture,[string]$Case) {
     if ($Case -cnotin 'Neither','Trial','Sizing','Both','Mixed','Unrelated','Held') { throw 'Unknown disclosure' }
     $inv=$Fixture.Inventory
-    function global:Get-SyntheticDlp { @{Loaded=$true;DlpPoliciesLoaded=$true;DlpPolicies=@();DlpPolicyCount=0} }
+    function global:Get-SyntheticDlp {
+        $facts=@{Loaded=$true;DlpPoliciesLoaded=$true;DlpPolicies=@();DlpPolicyCount=0}
+        if ($global:CaTest.PilotLabel) {
+            $facts.HasAnyPurviewConfig=$true
+            $facts.SensitivityLabelsLoaded=$true
+            $facts.SensitivityLabels=@('Synthetic')
+            $facts.SensitivityLabelCount=1
+        }
+        $facts
+    }
     Set-Alias Get-CompliancePosture Get-SyntheticDlp -Scope Global
     if ($Case -eq 'Held') {
         # The same pilot, with an additional paid entitlement that prevents a stable single-product target.
@@ -54,7 +65,7 @@ function Watch-NoticeSnapshot($Tree) {
         @('Invoke-M365LOA.ps1','$_reportArgs=@{ReportSnapshot=',{Save-NoticePoint Start $_reportView}),
         @('modules/SecureReports.psm1',"Invoke-LoaSecureRenderer -Name 'M365-RemediationPlan'",{Save-NoticePoint Secure $planArgs.ReportSnapshot}),
         @('postprocess/M365-RemediationPlan.ps1','$plan = $ReportSnapshot.Plan.Clone()',{Save-NoticePoint Renderer $ReportSnapshot}),
-        @('modules/ConsultantReview.psm1','$record.Safety=New-ReviewSafetyLedger',{Save-NoticePoint Capture $Snapshot}),
+        @('modules/ConsultantReview.psm1','$record.Safety=New-ReviewSafetyLedger',{$global:noticeRows=$Rows;Save-NoticePoint Capture $Snapshot}),
         @('modules/ConsultantReview.psm1','$plan=$Snapshot.Plan',{Save-NoticePoint Ledger $Snapshot})
     )) {
         $scriptPath=Join-Path $Tree $probe[0]
@@ -90,6 +101,7 @@ function Get-NoticeCapture($Folder,$Private,$Profile,$Stamp) {
         $account.AccountKey
     }
     if (@($identity|Sort-Object -Unique).Count -ne $manifest.Accounts.Count) {throw 'Duplicate account'}
+    $projection=Get-Plan2Projection $manifest $global:noticeSource $global:noticeRows $plan $pilot[0]
     $result=& (Get-Module ConsultantReview) {
         param($snapshot,$m,$path,$publishedPlan)
         $rows=@(Import-Csv $path)
@@ -107,7 +119,7 @@ function Get-NoticeCapture($Folder,$Private,$Profile,$Stamp) {
         Trace=$global:noticeTrace.ToArray(); Public=$global:noticeSource.Public
         Counts=$q.Counts;Held=@($q.HeldRows);Rules=@($q.Questions.Rule)
         Ledger=$safety; Recheck=$result; Findings=@($manifest.Accounts|ForEach-Object {,@($_.Findings.Tag)})
-        Cards=$cards;PilotRow=$pilot[0]
+        Cards=$cards;PilotRow=$pilot[0];Plan2Projection=$projection
         Rendered=$reports
     }
 }

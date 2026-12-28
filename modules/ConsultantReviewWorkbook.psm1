@@ -145,6 +145,9 @@ function Export-LoaReviewWorkbook {
     param([Parameter(Mandatory)]$Run,[Parameter(Mandatory)][int]$Revision,[object[]]$Accepted,[switch]$AsBytes)
     $ErrorActionPreference='Stop'
     $model=Get-ReviewSheetModel $Run $Revision
+    if ($Revision -eq 0 -and $model.Projection.Unsupported.Reason -ccontains 'DisplayUnavailable') {
+        Write-Warning 'Some review questions were withheld because the original assessment layout was unavailable. The affected findings remain open.'
+    }
     if (!$model.Sheets.Count) { return }
     $path=Join-Path $Run.Folder 'ConsultantReview.xlsx'
     $book=[OfficeOpenXml.ExcelPackage]::new()
