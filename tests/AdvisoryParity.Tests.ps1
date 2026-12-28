@@ -62,7 +62,7 @@ Describe 'Advisory fixture snapshot' {
     }
 }
 Describe 'Advisory fixture snapshot capture' {
-    It 'detects <_> drift within a comparison' -ForEach 'Json','ExampleHash','Csv','Findings','Sources','Nonce' {
+    BeforeEach {
         $seen=[Collections.Generic.HashSet[string]]::new()
         $prefix="$TestDrive/Repeat-Reviewed"
         $identity=@{Mode='Reviewed';Role='Repeat';Nonce='2'*32;Findings=723;Sources=36}
@@ -72,10 +72,45 @@ Describe 'Advisory fixture snapshot capture' {
             $identity[$key]=(Get-FileHash $files[$key]).Hash
         }
         Assert-AdvisoryCapture $identity $TestDrive $seen
-        if ($_ -ne 'Nonce') { $identity.Nonce='3'*32 }
+    }
+    It 'rejects the same worker nonce twice' {
+        {Assert-AdvisoryCapture $identity $TestDrive $seen}|Should -Throw '*reused nonce*'
+    }
+    It 'detects <_> drift within a comparison' -ForEach 'Json','ExampleHash','Csv','Findings','Sources' {
+        $identity.Nonce='3'*32
         if ($files.Contains($_)) { Add-Content $files[$_] 'change' }
-        elseif ($_ -ne 'Nonce') { $identity[$_]-- }
+        else { $identity[$_]-- }
+        $expected=if ($files.Contains($_)) { '*Invalid capture content*' } else { '*Invalid capture population*' }
+        {Assert-AdvisoryCapture $identity $TestDrive $seen}|Should -Throw $expected
+    }
+    It 'rejects <field> with shape <shape>' -ForEach @(
+        foreach ($field in 'Findings','Sources','Json','Csv','ExampleHash','Nonce','Role','Mode') {
+            foreach ($shape in 'empty','singleton','duplicate') { @{field=$field;shape=$shape} }
+        }
+        foreach ($field in 'Findings','Sources') {
+            foreach ($shape in 'string','boolean') { @{field=$field;shape=$shape} }
+        }
+        foreach ($field in 'Json','Csv','ExampleHash') { @{field=$field;shape='lowercase'} }
+    ) {
+        $identity.Nonce='3'*32
+        $value=$identity[$field]
+        switch ($shape) {
+            empty     { $identity[$field]=@() }
+            singleton { $identity[$field]=@($value) }
+            duplicate { $identity[$field]=@($value,$value) }
+            string    { $identity[$field]=[string]$value }
+            boolean   { $identity[$field]=$true }
+            lowercase { $identity[$field]=$value.ToLowerInvariant() }
+        }
         {Assert-AdvisoryCapture $identity $TestDrive $seen}|Should -Throw '*Invalid capture*'
+        $seen.Count|Should -Be 1
+    }
+    It 'accepts a round trip through the worker JSON format' {
+        $identity.Nonce='3'*32
+        $parsed=$identity|ConvertTo-Json|ConvertFrom-Json -AsHashtable
+        $parsed.Findings|Should -BeOfType ([long])
+        Assert-AdvisoryCapture $parsed $TestDrive $seen
+        $seen.Count|Should -Be 2
     }
 }
 Describe 'Human question forecast without a plan mismatch' {
@@ -166,7 +201,7 @@ Describe 'Plan and staged summary boundaries' {
             $reader|Should -Throw '*Missing or ambiguous original plan*'
         }
     }
-    It 'rejects substituted files before Word and never writes through a link' {
+    It 'rejects a hard link and a directory before Word reads the summary' {
         $source=Get-Content "$PSScriptRoot/../Invoke-LOAReportRegeneration.ps1" -Raw
         $start=$source.IndexOf('$summaryInput=Get-Item',[StringComparison]::Ordinal)
         $end=$source.IndexOf('& "$PSScriptRoot/postprocess/M365-AssessmentDoc.ps1"',[StringComparison]::Ordinal)

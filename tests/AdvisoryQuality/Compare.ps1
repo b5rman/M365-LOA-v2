@@ -33,17 +33,28 @@ function Assert-AdvisoryArms($Reference,$Candidate,[switch]$Repeat) {
 }
 
 function Assert-AdvisoryCapture($Identity,$Folder,$Nonces) {
-    # This grid exercises 36 of the 72 registered producers.
-    if ($Identity.Findings -ne 723 -or $Identity.Sources -ne 36 -or !$Nonces.Add($Identity.Nonce)) {
-        throw 'Invalid capture population or reused nonce'
+    if ($Identity -isnot [Collections.IDictionary] -or
+        $Identity.Role -isnot [string] -or $Identity.Role -cnotin 'Frozen','Repeat','Candidate' -or
+        $Identity.Mode -isnot [string] -or $Identity.Mode -cnotin 'Reviewed','Legacy' -or
+        $Identity.Nonce -isnot [string] -or $Identity.Nonce -cnotmatch '\A[0-9a-f]{32}\z') {
+        throw 'Invalid capture identity'
+    }
+    # This grid exercises 36 of the 72 registered producers. JSON integers
+    # arrive as Int64. Never let a collection turn a scalar check into a filter.
+    if (($Identity.Findings -isnot [int] -and $Identity.Findings -isnot [long]) -or
+        ($Identity.Sources -isnot [int] -and $Identity.Sources -isnot [long]) -or
+        $Identity.Findings -ne 723 -or $Identity.Sources -ne 36) {
+        throw 'Invalid capture population'
     }
     $name="$($Identity.Role)-$($Identity.Mode)"
     $files=@{Json="$Folder/$name.jsonl";Csv="$Folder/M365_LicenseOptimization_$name.csv"}
     if ($Identity.Mode -eq 'Reviewed') { $files.ExampleHash="$Folder/$name.examples" }
     foreach ($key in $files.Keys) {
         $hash=(Get-FileHash -LiteralPath $files[$key] -ErrorAction Stop).Hash
-        if ($Identity[$key] -cne $hash) { throw "Invalid capture content for $name $key" }
+        if ($Identity[$key] -isnot [string] -or $Identity[$key] -cnotmatch '\A[0-9A-F]{64}\z' -or
+            $Identity[$key] -cne $hash) { throw "Invalid capture content for $name $key" }
     }
+    if (!$Nonces.Add($Identity.Nonce)) { throw 'Invalid capture with reused nonce' }
 }
 
 function Compare-AdvisoryFile($Before,$After) {
