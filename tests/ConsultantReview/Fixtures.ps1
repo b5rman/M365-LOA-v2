@@ -2,11 +2,15 @@
 . "$PSScriptRoot/../CaConsultantFixtures.ps1"
 $reviewBase='d81e2e7aac9ada8109942f1ba4516063c3b93e58'
 
-function Initialize-ReviewTree([string]$Destination,[switch]$Frozen) {
+function Initialize-ReviewTree([string]$Destination,[switch]$Frozen,[string]$Reference) {
     $root=[IO.Path]::GetFullPath("$PSScriptRoot/../..")
     $paths='Invoke-M365LOA.ps1','Invoke-LOAReportRegeneration.ps1','modules','scenarios','data','remediation','postprocess','report','packaging/loa-runtime-contract.json'
     $null=New-Item -ItemType Directory -Path $Destination -ErrorAction Stop
-    if ($Frozen) {
+    if ($Reference) {
+        if ($Frozen -or $Reference -cnotmatch '^[0-9a-f]{40}$') { throw 'Invalid independent reference' }
+        $reviewBase=$Reference
+    }
+    if ($Frozen -or $Reference) {
         git -C $root archive --format=zip -o "$Destination.zip" $reviewBase -- @paths
         if ($LASTEXITCODE) { throw 'Frozen commit unavailable' }
         [IO.Compression.ZipFile]::ExtractToDirectory("$Destination.zip",$Destination)
@@ -63,22 +67,29 @@ function New-ReviewFixture {
     $d
 }
 
-function Invoke-ReviewCapture([string]$Workspace,[switch]$Frozen,[string]$Selector='Standard',[switch]$OptIn,[switch]$Projection,[switch]$Eligible,[switch]$Exclusions,[switch]$LateRender,[string]$Fault) {
+function Invoke-ReviewCapture([string]$Workspace,[switch]$Frozen,[string]$Selector='Standard',[switch]$OptIn,[switch]$Projection,[switch]$Eligible,[switch]$Exclusions,[switch]$LateRender,[string]$Fault,[string]$NoticeCase,[string]$Reference) {
     $tree=Join-Path $Workspace 'product'
-    Initialize-ReviewTree $tree -Frozen:$Frozen
+    Initialize-ReviewTree $tree -Frozen:$Frozen -Reference $Reference
     $result=Join-Path $Workspace 'evidence.json'
-    $node=& node -p "require('path').dirname(require('path').dirname(require('path').dirname(require.resolve('docx'))))"
-    if ($LASTEXITCODE -or !(Test-Path "$node/docx/package.json")) { throw 'Install the CI docx dependency before capture' }
+    $options=@('-Selector',$Selector)
+    if ($Selector -ne 'Secure') {
+        $node=& node -p "require('path').dirname(require('path').dirname(require('path').dirname(require.resolve('docx'))))"
+        if ($LASTEXITCODE -or !(Test-Path "$node/docx/package.json")) { throw 'Install the CI docx dependency before capture' }
+        $options+=@('-NodePath',$node)
+    }
     $excel=(Get-Module -ListAvailable ImportExcel | Where-Object Version -eq '7.8.10' | Select-Object -First 1).Path
     if (!$excel) { throw 'Expected ImportExcel 7.8.10' }
-    $options=@('-Selector',$Selector)
+    if ($NoticeCase) {
+        if (!$OptIn -or !$Eligible) { throw 'Need the isolated pilot' }
+        $options+=@('-NoticeCase',$NoticeCase)
+    }
     if ($OptIn) { $options+='-OptIn' }
     if ($Eligible) { $options+='-Eligible' }
     if ($Exclusions) { $options+='-Exclusions' }
     if ($LateRender) { $options+='-LateRender' }
     if ($Projection) { $options+='-Projection' }
     if ($Fault) { $options+=@('-Fault',$Fault) }
-    $trace=& "$PSHOME/pwsh.exe" -NoProfile -NonInteractive -File "$PSScriptRoot/Capture.ps1" -Tree $tree -Result $result -Excel $excel -NodePath $node @options 2>&1
+    $trace=& "$PSHOME/pwsh.exe" -NoProfile -NonInteractive -File "$PSScriptRoot/Capture.ps1" -Tree $tree -Result $result -Excel $excel @options 2>&1
     if ($LASTEXITCODE -or !(Test-Path $result)) { throw "R0 capture failed: $($trace -join [Environment]::NewLine)" }
     Get-Content -LiteralPath $result -Raw | ConvertFrom-Json -AsHashtable -DateKind String -Depth 90
 }

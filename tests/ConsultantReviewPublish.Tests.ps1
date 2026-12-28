@@ -82,6 +82,7 @@ Describe 'Standard review from a real synthetic audit' {
         }
     }
     It 'accepts only the reviewed Standard upgrade for <_> source evidence' -ForEach 'LF','CRLF','missing','unknown' {
+        $variant=$_
         $copy=Get-Content "$private/manifest.json" -Raw|ConvertFrom-Json -AsHashtable
         $name='Invoke-LOAReportRegeneration.ps1'
         $apply={
@@ -91,7 +92,7 @@ Describe 'Standard review from a real synthetic audit' {
                 & (Get-Module ConsultantReview) {param($src,$receipt) Get-ReviewEnvironment $src $receipt} $tree $copy
             } finally { $env:NODE_PATH=$saved }
         }
-        switch($_) {
+        switch($variant) {
             LF { $copy.Templates[$name]='9A9151027343DABA1BA62D6E093CBF93DBA12CD0F8AADDEBB54C47380A88AB5F' }
             CRLF { $copy.Templates[$name]='50A852A019A695215A9DD7131434FA0C138ACA608A70231075323DD08F1EBDCF' }
             missing { $copy.Templates.Remove($name) }
@@ -100,10 +101,23 @@ Describe 'Standard review from a real synthetic audit' {
         if (!$copy.Templates[$name] -or $copy.Templates[$name] -eq ('F'*64)) {
             $apply|Should -Throw '*Changed report inputs*'
         } else {
-            (& $apply).Inputs[$name]|Should -BeExactly (Get-FileHash $entry).Hash
-            # A known older receipt alone must never authorize an arbitrary renderer.
+            # New renderers must fail closed even for known older receipts.
+            $apply|Should -Throw '*Changed report inputs*'
+            # Exercise the historical exception only on its pinned destination renderer.
             $bytes=[IO.File]::ReadAllBytes($entry)
             try {
+                $historic=Join-Path $TestDrive "historic-$variant"
+                git -C "$PSScriptRoot/.." archive --format=zip -o "$historic.zip" de739f3cb7f3c8bdf3fc9c3cce2012cd6b6f96e2 -- $name
+                $LASTEXITCODE|Should -Be 0
+                $separator=if ($variant -eq 'LF') { "`n" } else { "`r`n" }
+                [IO.Compression.ZipFile]::ExtractToDirectory("$historic.zip",$historic)
+                # Round-trip all bytes, including any terminal newline, independently of console encoding.
+                $source=[IO.File]::ReadAllText("$historic/$name",[Text.UTF8Encoding]::new($false,$true))
+                [IO.File]::WriteAllText($entry,$source.ReplaceLineEndings($separator))
+                $pinned=if ($variant -eq 'LF') {'8C073F6D35A407C0BE82271AB4E95E72432AD926AB45126821CD110069532252'}
+                    else {'E1EFB44E30B97267C1A85492A4A1ACACCBBB913BB68BCB701BEC7E9ED3620EE4'}
+                (Get-FileHash $entry).Hash|Should -BeExactly $pinned
+                (& $apply).Inputs[$name]|Should -BeExactly (Get-FileHash $entry).Hash
                 Add-Content -LiteralPath $entry -Value '# unreviewed replacement'
                 $apply|Should -Throw '*Changed report inputs*'
             } finally { [IO.File]::WriteAllBytes($entry,$bytes) }
@@ -217,14 +231,14 @@ Describe 'Standard review from a real synthetic audit' {
         (Get-Content "$reports/*Heatmap*.html" -Raw)|Should -Match 'no longer needed'
         (Read-LoaReviewDecisions $path $binding 1).Answered|Should -Be 1
         $prior=Invoke-Submission
-        $prior|Should -Match 'Unchanged. Revision 1. Confirmed 1. Open ([12])'
-        $priorOpen=[regex]::Match($prior,'Open ([12])').Groups[1].Value
+        # The confirmed Plan 2 answer does not supply missing SharePoint usage.
+        $prior|Should -Match 'Unchanged. Revision 1. Confirmed 1. Open 2'
         Copy-Item $path "$TestDrive/current.xlsx"
         Edit-WitnessBook $path {param($q)
             Set-WitnessAnswer $q 3 'Yes'
             $q.Cells[3,7].Value='2026-12-23'
         }
-        Invoke-Submission @() 2|Should -Match "Restricted.*Revision 1.*Confirmed 1.*Open $priorOpen"
+        Invoke-Submission @() 2|Should -Match 'Restricted.*Revision 1.*Confirmed 1.*Open 2'
         Test-Path "$private/disputes"|Should -BeFalse
         Copy-Item "$TestDrive/submission.xlsx" $path -Force
         Invoke-Submission @('-ValidateReviewOnly') 1|Should -Match 'failed'

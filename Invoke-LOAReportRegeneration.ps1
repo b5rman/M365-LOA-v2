@@ -279,6 +279,11 @@ Write-Verbose 'Rendering the reconciled HTML pair'
 & "$PSScriptRoot/postprocess/M365-Heatmap.ps1" @common -ReportCsv $csv -SummaryCsv $exec -ReportPeriod $period
 & "$PSScriptRoot/postprocess/M365-RemediationPlan.ps1" @common @remArgs -TenantName $tenant
 if ($OutputProfile -eq 'Standard') {
+    $summaryInput=Get-Item -LiteralPath $txt -Force -ErrorAction Stop
+    if ($summaryInput -isnot [IO.FileInfo] -or $summaryInput.LinkType -or
+        ($summaryInput.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+        throw 'Expected a regular staged summary.'
+    }
     & "$PSScriptRoot/postprocess/M365-AssessmentDoc.ps1" @common -SummaryFile $txt -CustomerName $tenant
     & "$PSScriptRoot/postprocess/M365-RemediationDoc.ps1" @common @remArgs -CustomerName $tenant
 }
@@ -330,7 +335,6 @@ if ($OutputProfile -eq 'Standard') {
             "$title · $(Format-LoaReportEuro $packageRow.ComplianceCostEUR)"
         }
     )
-    $lines | Set-Content -LiteralPath $txt -Encoding utf8BOM
 }
 
 $secure=$OutputProfile -eq 'Secure'
@@ -347,7 +351,18 @@ foreach ($key in $files.Keys) {
 }
 if (!$secure) {
     $support=(New-Item -ItemType Directory -Path (Join-Path $publish 'Supporting')).FullName
-    foreach ($path in $txt,$exec,$book) {
+    # The copied narrative can inherit the private archive's read-only attribute.
+    # Keep it as input only. Write the new summary once in the unpublished set.
+    $leaf=[IO.Path]::GetFileName($txt)
+    $summaryOutput=Join-Path $support $leaf
+    $stream=[IO.File]::Open($summaryOutput,[IO.FileMode]::CreateNew,[IO.FileAccess]::Write,[IO.FileShare]::None)
+    try {
+        $writer=[IO.StreamWriter]::new($stream,[Text.UTF8Encoding]::new($true))
+        try { foreach ($line in $lines) { $writer.WriteLine([string]$line) } }
+        finally { $writer.Dispose() }
+    } finally { $stream.Dispose() }
+    $receipts["Supporting/$leaf"]=(Get-FileHash -LiteralPath $summaryOutput).Hash
+    foreach ($path in $exec,$book) {
         $leaf=[IO.Path]::GetFileName($path)
         Invoke-LoaFileRetry { param($from,$to) [IO.File]::Move($from,$to) } $path (Join-Path $support $leaf)
         $receipts["Supporting/$leaf"]=(Get-FileHash -LiteralPath (Join-Path $support $leaf)).Hash
