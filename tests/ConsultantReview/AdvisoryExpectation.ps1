@@ -14,7 +14,7 @@ function Get-ReviewFixtureSubtitleMap {
 function Set-ReviewFixtureAdvice([string]$Tree) {
     $heatmap = [ordered]@{
         'Review the gap -- closing it may require an added entitlement, or the account may be a candidate for exclusion from policy scope' = 'Consider how to meet any outstanding licensing requirements without reducing protection'
-        'Unlicensed shared mailbox targeted by Conditional Access or Defender for Office 365 policies. Either assign the required entitlement (Entra P1, MDO P1) or exclude the mailbox from policy scope.' = 'This shared mailbox has no assigned license. If Conditional Access or Defender for Office 365 applies, consider adding any missing coverage while preserving mailbox protection.'
+        'Unlicensed shared mailbox targeted by Conditional Access or Defender for Office 365 policies. Either assign the required entitlement (Entra P1, MDO P1) or exclude the mailbox from policy scope.' = 'This shared mailbox has no assigned license. If Conditional Access, Defender for Office 365 or Privileged Identity Management applies, consider adding any missing coverage while preserving existing protections.'
         'Device-managed account holding only device-class licenses (e.g. per-device Intune, Defender for Endpoint). The device itself is enrolled (phone, tablet, kiosk, or shared device); the account authenticates via the enrolled device rather than as an interactive user. Typical path is to exclude it from CA/MDO policy scope after an administrator has reviewed its security requirements. If it stays in scope it needs a license for each kind of policy that applies: Entra ID P1 for Conditional Access (Entra ID P2 where a policy is risk-based) and, for an account with a mailbox, MDO P1 for Defender for Office 365 policies other than built-in protection. A plan that includes the same entitlement also qualifies.' = 'Only device licenses are assigned. If the device has been retired, consider releasing unused licenses. Otherwise, consider closing any licensing gaps while keeping the device protected.'
         'E3/E5 user with no SharePoint activity in the reporting period. Verify whether the SharePoint entitlement is actually required for this user.' = 'If SharePoint Plan 2 features are unnecessary, consider a smaller plan that covers the other services in use.'
         'User is targeted by security policies but lacks the required license entitlement. Either add the entitlement or exclude the user from the policies.' = 'A license required by a security policy may be missing. Consider closing any confirmed gap while keeping existing protections in place.'
@@ -73,6 +73,44 @@ function Set-ReviewFixtureAdvice([string]$Tree) {
     [IO.File]::WriteAllText($path,$source.Replace($anchor,($anchor+[Environment]::NewLine+$display)))
 }
 
+# Predict only approved subtitles. Do not edit the reference objects.
+function Get-ReviewExpectedTiles($Tiles) {
+    $subtitles = Get-ReviewFixtureSubtitleMap
+    foreach ($tile in $Tiles) {
+        $copy = @{} + $tile
+        if ($tile.base -cin $subtitles.Keys) {
+            $old, $new = $subtitles[$tile.base]
+            if ($tile.desc -cne $old) { throw 'Unexpected frozen tile subtitle' }
+            $copy.desc = $new
+        }
+        $copy
+    }
+}
+
+# R0 captures the source plan and both renderings, not the notice matrix's private ledger.
+function Assert-ReviewR0Advice($Frozen,$Display) {
+    $textOnly = '^/(?:Phases/\d+/Packages|ComplianceLane)/\d+/(?:Display/(?:Lead|Title)|Users/\d+/Assessment(?:Summary|Details))$'
+    foreach ($mode in 'Plan','Live','Reproduce') {
+        if ($mode -eq 'Plan') {
+            $before = $Frozen.Plan
+            $after = $Display.Plan
+        } else {
+            $before = $Frozen[$mode].'RemediationPlan.REMPLAN'
+            $after = $Display[$mode].'RemediationPlan.REMPLAN'
+            $tiles = @(Get-ReviewExpectedTiles $Frozen[$mode].'OptimizationHeatmap.TILES')
+            $actual = $Display[$mode].'OptimizationHeatmap.TILES'
+            if (!$tiles.Count -or !$actual.Count) { throw "Missing $mode tiles" }
+            $drift = @(Compare-LoaReviewEvidence @{Tiles=$tiles} @{Tiles=$actual})
+            if ($drift.Count) { throw "Display prediction changed a protected field in $mode $($drift[0])" }
+        }
+        if (!$before.TargetLicense.Users.Count -or !$before.Totals -or !$before.Phases.Count) { throw "Missing $mode controls" }
+        # Compare whole plans, including ordered membership, amounts and per-account targets.
+        foreach ($path in (Compare-LoaReviewEvidence $before $after)) {
+            if ($path -cnotmatch $textOnly) { throw "Display prediction changed a protected field in $mode $path" }
+        }
+    }
+}
+
 # Require the frozen and display-only arms to agree on every card, booking,
 # decision and control. The candidate must then match the full rendered proof.
 function Assert-ReviewFixtureAdvice($Frozen,$Display) {
@@ -87,18 +125,8 @@ function Assert-ReviewFixtureAdvice($Frozen,$Display) {
           Targets=$Record.Rendered.'RemediationPlan.REMPLAN'.TargetLicense
           Totals=$Record.Rendered.'RemediationPlan.REMPLAN'.Totals; Tiles=$Record.Rendered.'OptimizationHeatmap.TILES'}
     }
-    # Predict only approved subtitles. Keep every other field and the original record intact.
-    $subtitles = Get-ReviewFixtureSubtitleMap
     $expected = Select-ReviewControls $Frozen
-    $expected.Tiles = @(foreach ($tile in $expected.Tiles) {
-        $copy = @{} + $tile
-        if ($tile.base -cin $subtitles.Keys) {
-            $old, $new = $subtitles[$tile.base]
-            if ($tile.desc -cne $old) { throw 'Unexpected frozen tile subtitle' }
-            $copy.desc = $new
-        }
-        $copy
-    })
+    $expected.Tiles = @(Get-ReviewExpectedTiles $expected.Tiles)
     $delta = @(Compare-LoaReviewEvidence $expected (Select-ReviewControls $Display))
     if ($delta.Count) { throw "Display fixture changed a protected field $($delta[0])" }
     if ($Frozen.Ledger.SourceDigest -ceq $Display.Ledger.SourceDigest) { throw 'Missing display prediction' }

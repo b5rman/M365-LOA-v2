@@ -1281,7 +1281,8 @@ Describe 'Heatmap descriptions respect the evidence and preserve protection' -Ta
     BeforeAll {
         $row = New-HeatmapUserRow -Upn 'fixture' -Name 'Fixture' -Category 'SharePoint Underutilization' -AllTags 'SPO_PLAN_MISMATCH' -Confidence 'Review'
         $device = New-HeatmapUserRow -Upn 'device' -Name 'Device' -Category 'Device Account Review' -AllTags 'DEVICE_ACCOUNT' -Licenses 'Microsoft Intune Device' -Tier 2 -Confidence 'Review'
-        $html = Invoke-Heatmap -Rows @($row,$device) -Folder (Join-Path $TestDrive 'guide-advice')
+        $shared = New-HeatmapUserRow -Upn 'shared' -Name 'Shared' -Category 'Shared Mailbox Compliance' -AllTags 'PIM_COMPLIANCE' -Licenses '[UNLICENSED]' -Tier 3
+        $html = Invoke-Heatmap -Rows @($row,$device,$shared) -Folder (Join-Path $TestDrive 'guide-advice')
         $tiles = [regex]::Match($html, 'const TILES\s*=\s*(\[.*?\]);').Groups[1].Value | ConvertFrom-Json
         $guide = [regex]::Match($html, 'function showTileGuide\(\)\s*\{(.*?)\n\}', 'Singleline').Groups[1].Value
         if (!$tiles -or !$guide) { throw 'Missing heatmap tiles or guide' }
@@ -1291,6 +1292,13 @@ Describe 'Heatmap descriptions respect the evidence and preserve protection' -Ta
         $source = Get-Content -LiteralPath $script:scriptPath -Raw
         [regex]::Matches($source, 'No license assigned to mailbox').Count | Should -Be 2
         $source | Should -Not -Match 'Unlicensed mailbox in policy scope'
+    }
+
+    It 'covers a shared mailbox with only a privileged role gap' {
+        $tile = @($tiles | Where-Object base -CEQ 'Shared Mailbox Gap')
+        $tile.Count | Should -Be 1
+        $tile[0].users | Should -Be 1
+        $guide | Should -Match "'Shared Mailbox Gap':'[^']*Privileged Identity Management[^']*preserving existing protections"
     }
 
     It 'shows the device advice for an actual device tile' {
@@ -1316,7 +1324,7 @@ Describe 'Heatmap descriptions respect the evidence and preserve protection' -Ta
     }
 
     It 'gives conditional advice in the <Label> guide' -ForEach @(
-        @{ Label='Shared Mailbox Gap'; Advice='This shared mailbox has no assigned license. If Conditional Access or Defender for Office 365 applies, consider adding any missing coverage while preserving mailbox protection.' }
+        @{ Label='Shared Mailbox Gap'; Advice='This shared mailbox has no assigned license. If Conditional Access, Defender for Office 365 or Privileged Identity Management applies, consider adding any missing coverage while preserving existing protections.' }
         @{ Label='Device Account Review'; Advice='Only device licenses are assigned. If the device has been retired, consider releasing unused licenses. Otherwise, consider closing any licensing gaps while keeping the device protected.' }
         @{ Label='SharePoint Underutilization'; Advice='If SharePoint Plan 2 features are unnecessary, consider a smaller plan that covers the other services in use.' }
         @{ Label='Licensing Compliance'; Advice='A license required by a security policy may be missing. Consider closing any confirmed gap while keeping existing protections in place.' }

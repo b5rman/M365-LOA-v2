@@ -138,9 +138,20 @@ Describe 'R0 frozen reference and candidate through all five renderers' -Tag Ful
         foreach ($field in 'RawRows','Cards','Facts','ArchiveFacts','Summary') {
             if (@(Compare-LoaReviewEvidence @{Data=$reference[$field]} @{Data=$prediction[$field]}).Count) { throw "Unexpected prediction change in $field" }
         }
+        Assert-ReviewR0Advice $reference $prediction
         $approved=Get-Plan2R0Expectation $prediction
         $candidate=Invoke-ReviewCapture "$work/candidate"
         $enabled=Invoke-ReviewCapture "$work/enabled" -OptIn
+    }
+    It 'rejects a protected change to the display prediction in <_>' -ForEach 'member','total','target','tile' {
+        $copy=$prediction | ConvertTo-Json -Depth 90 -WarningAction Stop -Compress | ConvertFrom-Json -AsHashtable -DateKind String -Depth 95
+        switch ($_) {
+            member { $copy.Plan.ComplianceLane[0].Users[0].SavingsEUR+=0.01d }
+            total  { $copy.Live.'RemediationPlan.REMPLAN'.Totals.SavingsEUR+=0.01d }
+            target { $copy.Reproduce.'RemediationPlan.REMPLAN'.TargetLicense.Users[0].TargetBaseSku='Changed' }
+            tile   { $copy.Live.'OptimizationHeatmap.TILES'[0].users++ }
+        }
+        { Assert-ReviewR0Advice $reference $copy } | Should -Throw '*Display prediction changed a protected field*'
     }
     It 'passes the unchanged-tree control and repeat before the candidate' {
         $drift.Count | Should -Be 0

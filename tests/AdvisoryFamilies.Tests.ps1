@@ -119,6 +119,34 @@ Describe 'Advisory family decisions' {
         Import-Module "$PSScriptRoot/../modules/AssessmentText.psm1" -DisableNameChecking -Force
         $pin = Get-Content "$PSScriptRoot/fixtures/AdvisoryDecisions.json" -Raw | ConvertFrom-Json -AsHashtable
     }
+    It 'keeps the paid Business Basic option separate from a supporting Premium alternative' {
+        # The 145/195 fork leaves the second card at zero when Basic already claims the seat.
+        $ctx = [UserContext]@{IsLicensed=$true; IsAccountEnabled=$true; WebApps='Word'}
+        $basic = [Recommendation]@{
+            Tag='BIZ_DOWNGRADE'; Text='Business Basic could cover web use.'
+            Priority=145; Tier=2; Confidence='Medium'; Savings=48d
+        }
+        $premium = [Recommendation]@{
+            Tag='BIZ_PREMIUM_INVERSION'; Text='Business Premium could replace the separate plans.'
+            Priority=195; Tier=2; Confidence='Review'; Savings=0d
+        }
+        $cards = @($basic,$premium)
+        $raw = $cards | ConvertTo-Json -Depth 10
+        $row = [pscustomobject]@{
+            Assessment=($cards.Text -join ' | '); 'All Tags'='BIZ_DOWNGRADE; BIZ_PREMIUM_INVERSION'
+            'Estimated Annual Savings (EUR)'=48d; 'Estimated Compliance Cost (EUR)'=0d
+            'Assessment Confidence'='Medium'
+        }
+        $view = New-LoaAssessmentPresentation $ctx $cards $row D90 @{}
+        $view.Status | Should -BeExactly Reviewed
+        $view.Summary | Should -Match 'Business Basic and Business Premium are alternatives\. Their savings cannot be combined\.'
+        $view.Summary | Should -Match 'A supporting finding needs review\.'
+        $view.Summary | Should -Match '48\.00 annual estimate applies to the Business Basic option'
+        $view.Details -split ' \| ' | Should -BeExactly @($basic.Text,"For review $([char]0x2014) $($premium.Text)")
+        ($cards | ConvertTo-Json -Depth 10) | Should -BeExactly $raw
+        $row.'Estimated Annual Savings (EUR)' | Should -Be 48d
+    }
+
     It 'covers every label outside the grid and original examples' -ForEach @(@{Labels=@($cases.Tag)}) {
         @($Labels | Sort-Object -Unique | Where-Object { $_ -in $pin.OutsideRichSets }) -join ',' |
             Should -BeExactly (@($pin.OutsideRichSets | Sort-Object) -join ',')
