@@ -89,11 +89,12 @@ $script:TlCloudPcLiftFact = 'the Frontline Right-Sizing finding books a move for
 # in 'Savings Breakdown' (owner, 2026-12-26). 'Frontline Right-Sizing' is the category of those two tags, the name the workbook gives the
 # finding. The view does not follow card 050's move to Microsoft 365 E3: the plan held is kept on that row (follow-up register). Why the
 # plan held is kept, by block code: card 080 booked nothing (a mailbox hold stops it before its Cloud PC step, for one), or the export
-# cannot say.
+# cannot say. Both sentences speak of the amount on the row, not of the finding: card 080 can name the move in its text and book EUR 0
+# (mailbox data not read), and a row can have no card of that finding at all (a mail-only account, an account without activity).
 $script:TlCloudPcE3BookedPattern = '(^|;)\s*(' + (($script:TL_BookedCapTags | ForEach-Object { [regex]::Escape($_) }) -join '|') + ')=(?!0+([.,]0+)?\s*(;|$))'
 $script:TlCloudPcE3Facts = @{
-    'CLOUD_PC_E3_NOT_BOOKED' = 'the Frontline Right-Sizing finding books no move for this account, which holds a Windows 365 Cloud PC, so this view keeps the plan held'
-    'CLOUD_PC_E3_UNKNOWN'    = 'this export does not show what the Frontline Right-Sizing finding books for this account, which holds a Windows 365 Cloud PC, so this view keeps the plan held'
+    'CLOUD_PC_E3_NOT_BOOKED' = 'this export shows no amount booked under a Frontline Right-Sizing finding for this account, which holds a Windows 365 Cloud PC, so this view keeps the plan held'
+    'CLOUD_PC_E3_UNKNOWN'    = 'this export does not show whether a Frontline Right-Sizing finding books an amount for this account, which holds a Windows 365 Cloud PC, so this view keeps the plan held'
 }
 # The one row from Microsoft 365 E5 that is left to the other checks: card 256 booked its Exchange Online plan on the row (an amount above
 # zero under its tag) and the other licenses held supply all three prerequisites, the condition on which that card books beside a Cloud PC.
@@ -548,8 +549,9 @@ function Get-UsageBaseTier {
     # step names (its GUARD 3): Microsoft 365 E3 from a dearer suite, for Cloud PC Enterprise and Frontline alike. On Microsoft 365 E3 itself a Cloud PC
     # Enterprise keeps the plan; beside a Frontline Cloud PC only, Microsoft 365 F3 may still be shown (the floor in the blockers raises F1 to
     # F3), but not Office 365 E1, which has none of the prerequisites. This is the assessment's choice, not a licensing rule: F3 carries the
-    # prerequisites too. The plan is NOT kept where the other licenses held supply all three prerequisites (Get-CpcPrereqSurvivors over the
-    # held list, the question card 255 asks): card 255 may book Office 365 E1 on that row, and the view is as it was before this rule.
+    # prerequisites too. On Microsoft 365 E3 the plan is NOT kept where the other licenses held supply all three prerequisites
+    # (Get-CpcPrereqSurvivors over the held list, the question card 255 asks): card 255 may book Office 365 E1 on that row, and the view
+    # is as it was before this rule.
     # Plans below Microsoft 365 E3 and the business plans keep the floor in Get-TargetLicenseBlockers. So does a suite that does not supply
     # the prerequisites itself (Office 365 E3 or E5): card 080 proposes Microsoft 365 E3 there as well, the view keeps its floor, and only
     # the captured amount is held to what the card booked (TL_BookedCapTags).
