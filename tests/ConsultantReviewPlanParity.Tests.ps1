@@ -3,6 +3,24 @@ BeforeAll {
     . "$PSScriptRoot/ConsultantReview/Compare.ps1"
     . "$PSScriptRoot/ConsultantReview/WorkbookFixture.ps1"
     Import-Module ImportExcel -RequiredVersion 7.8.10 -ErrorAction Stop
+    function Invoke-IsolatedPlanReview($Tree,[scriptblock]$Action,[hashtable]$Parameters) {
+        # Secure loads dependencies globally. Keep them inside a disposable runspace
+        # and make the archive checks available there even when Secure runs first.
+        $shell=[powershell]::Create()
+        try {
+            $null=$shell.AddScript({
+                param($root)
+                $ErrorActionPreference='Stop'
+                Import-Module ImportExcel -RequiredVersion 7.8.10 -Global
+                $review=Import-Module "$root/modules/ConsultantReview.psm1" -DisableNameChecking -Global -PassThru
+                Import-Module "$root/modules/ConsultantReviewWorkbook.psm1" -DisableNameChecking -Global
+            }).AddArgument($Tree).AddStatement()
+            $null=$shell.AddScript($Action.ToString()).AddParameters($Parameters)
+            $out=$shell.Invoke()
+            if ($shell.HadErrors) { throw $shell.Streams.Error[0] }
+            $out
+        } finally { $shell.Dispose() }
+    }
     $baseline='de739f3cb7f3c8bdf3fc9c3cce2012cd6b6f96e2'
     $evidence=$env:LOA_AQ_MATRIX
     if ($evidence) {
@@ -16,6 +34,12 @@ Describe 'Independent plan comparison at capture' {
 }
 Describe 'Actual disclosure matrix <_>' -ForEach @('Standard','Secure') {
     BeforeAll { $profileName=$_ }
+    AfterEach {
+        # A suite shard reuses this process. No disposable product module may reach its next file.
+        $prefix=[IO.Path]::GetFullPath($TestDrive).TrimEnd('\','/')+[IO.Path]::DirectorySeparatorChar
+        $leaked=@(Get-Module -All | Where-Object { $_.Path -and $_.Path.StartsWith($prefix,[StringComparison]::OrdinalIgnoreCase) })
+        @($leaked.Name)|Should -BeNullOrEmpty -Because 'later tests must only see their own modules'
+    }
     It 'checks <caseName> in the rendered plan and bound safety proof' -ForEach @(
         @{caseName='Neither';trial=$false;sizing=$false}
         @{caseName='Both';trial=$true;sizing=$true}
@@ -128,9 +152,8 @@ Describe 'Actual disclosure matrix <_>' -ForEach @('Standard','Secure') {
             @(Get-ChildItem "$folder/archive" -File|Where-Object {!$_.IsReadOnly})|Should -BeNullOrEmpty
             $before=@((Get-FileHash "$folder/archive/*").Hash)
             if ($id -eq 'Secure-Both') {
-                Import-Module "$tree/modules/ConsultantReview.psm1" -DisableNameChecking -Force
                 Edit-WitnessBook $book {param($sheet) $sheet.Cells['L3'].Value='Disputes assessment or could affect the action or amount'}
-                $blocked=Invoke-LoaConsultantReview Validate $folder
+                $blocked=Invoke-IsolatedPlanReview $tree {param($path) Invoke-LoaConsultantReview Validate $path} @{path=$folder}
                 $blocked.Outcome|Should -BeExactly Reconcile
                 $blocked.Confirmed|Should -Be 0
                 $blocked.Open|Should -Be 2 # one question plus one held fact
@@ -143,21 +166,28 @@ Describe 'Actual disclosure matrix <_>' -ForEach @('Standard','Secure') {
                 $sheet.Cells[3,7].Value='2026-12-23'
             }
             if ($profileName -eq 'Secure') {
-                $review=Import-Module "$tree/modules/ConsultantReview.psm1" -DisableNameChecking -Force -PassThru
                 if ($caseName -eq 'Both') {
                     # The review module itself is exempt from the renderer check. A compatible
                     # environment must still respect the original held proof, without regenerating it.
                     $old=Get-Content "$oldSecure/manifest.json" -Raw|ConvertFrom-Json -AsHashtable -Depth 60 -DateKind String
                     $hash=(Get-FileHash "$oldSecure/manifest.json").Hash
-                    $null=& $review {param($src,$m) Get-ReviewEnvironment $src $m} $tree $old
+                    $oldCount=Invoke-IsolatedPlanReview $tree {
+                        param($receipt)
+                        $null=& $review {param($src,$m) Get-ReviewEnvironment $src $m} $root $receipt
+                        (Get-LoaReviewQuestions $receipt).Counts.Questions
+                    } @{receipt=$old}
                     $old.Safety.Proof.PlanMatches|Should -Not -Contain $true
-                    (Get-LoaReviewQuestions $old).Counts.Questions|Should -Be 0
+                    $oldCount|Should -Be 0
                     Test-Path "$oldSecure/ConsultantReview.xlsx"|Should -BeFalse
                     (Get-FileHash "$oldSecure/manifest.json").Hash|Should -BeExactly $hash
                 }
-                (Invoke-LoaConsultantReview Validate $folder).Outcome|Should -BeExactly Validated
+                $preview=Invoke-IsolatedPlanReview $tree {param($path) Invoke-LoaConsultantReview Validate $path} @{path=$folder}
+                $preview.Outcome|Should -BeExactly Validated
                 Test-Path $target|Should -BeFalse
-                $published=Invoke-LoaConsultantReview Apply $folder -Destination $target
+                $published=Invoke-IsolatedPlanReview $tree {
+                    param($path,$dest)
+                    Invoke-LoaConsultantReview Apply $path -Destination $dest
+                } @{path=$folder;dest=$target}
                 $published.Outcome|Should -BeExactly Published
                 $published.Confirmed|Should -Be 1
                 # The business answer cannot fill the missing SharePoint usage report.
@@ -170,12 +200,14 @@ Describe 'Actual disclosure matrix <_>' -ForEach @('Standard','Secure') {
                 try {
                     $env:NODE_PATH=$node
                     if ($caseName -eq 'Neither') {
-                        Import-Module "$tree/modules/ConsultantReview.psm1" -DisableNameChecking -Force
-                        Import-Module "$tree/modules/ConsultantReviewWorkbook.psm1" -DisableNameChecking -Force
                         $filesBefore=@(Get-ChildItem -LiteralPath $previous.Folder -File -Recurse|Get-FileHash)
                         $filesBefore.Count|Should -BeGreaterThan 8
-                        { Invoke-LoaReviewApply $previous $target $v.Stamp {throw 'Unexpected render'} -Preview }|
-                            Should -Throw '*Changed report inputs*'
+                        {
+                            Invoke-IsolatedPlanReview $tree {
+                                param($prior,$dest,$stamp)
+                                Invoke-LoaReviewApply $prior $dest $stamp {throw 'Unexpected render'} -Preview
+                            } @{prior=$previous;dest=$target;stamp=$v.Stamp}
+                        }|Should -Throw '*Changed report inputs*'
                         $filesAfter=@(Get-ChildItem -LiteralPath $previous.Folder -File -Recurse|Get-FileHash)
                         $filesAfter.Path|Should -Be $filesBefore.Path
                         $filesAfter.Hash|Should -Be $filesBefore.Hash

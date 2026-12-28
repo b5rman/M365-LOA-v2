@@ -1,6 +1,7 @@
 # Fresh process per arm. The fixture and production files come from the selected tree.
 #Requires -Version 7.7
 param([Parameter(Mandatory)][string]$Root,[Parameter(Mandatory)][string]$OutputPath,
+    [Parameter(Mandatory)][string]$PinPath,
     [ValidateSet('Legacy','Reviewed')][string]$Mode,
     [ValidateSet('Frozen','Repeat','Candidate')][string]$Role,[string]$Day)
 $ErrorActionPreference='Stop'
@@ -12,17 +13,21 @@ Set-Location $Root
 . "$Root/tests/AssessmentCases.ps1"
 . "$Root/tests/AssessmentPresentationFixtures.ps1"
 . "$Root/tools/AssessmentParity.ps1"
-$pin=Get-Content "$PSScriptRoot/../fixtures/AdvisoryDecisions.json" -Raw|ConvertFrom-Json -AsHashtable
+. "$PSScriptRoot/Compare.ps1"
+$inputPin=Read-AdvisoryPin $PinPath
+$pin=$inputPin.Data
 foreach($name in 'Helpers','TargetLicense','RemediationEngine','OutputWriter','AssessmentText'){
     Import-Module "$Root/modules/$name.psm1" -DisableNameChecking
 }
 $actions=Import-RemediationActions -Path "$Root/remediation/RemediationActions.json"
 $catalogue=Initialize-SkuData -ScriptRoot $Root
-$seen=[Collections.Generic.List[object]]::new()
+$sources=[Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+$findings=0
 $global:advisoryProducers=[Collections.Generic.List[object]]::new()
 $engine="$Root/modules/ScenarioEngine.psm1"
 $location=@(Select-String -LiteralPath $engine -SimpleMatch '$allResults.Add($rec)')
 if ($location.Count -ne 1){throw 'Ambiguous producer location'}
+# Keep the action unbound so it resolves the engine locals at the breakpoint.
 $null=Set-PSBreakpoint -Script $engine -Line $location[0].LineNumber -Action ([scriptblock]::Create(
     '$global:advisoryProducers.Add(@{Producer=$scenario._SourceFile;Object=$rec})'))
 $reviewed=$Mode -eq 'Reviewed'
@@ -57,7 +62,8 @@ Invoke-AssessmentGrid -IncludeAssessmentText:$reviewed | ForEach-Object {
     $plan=Build-RemediationPlan -UserRows @($c.Row) -ActionData $actions -SkuData $catalogue -WarningAction Stop -IncludePresentation:$reviewed
     $target=Build-TargetLicenseModel -UserRow $c.Row -SkuData $catalogue
     $rows.Add($c.Row)
-    $seen.Add($pinKey)
+    foreach ($owner in $owners) { $null=$sources.Add($owner.File) }
+    $findings+=$owners.Count
     # Use a distinct path so the existing Legacy comparator's display-field exclusions do not apply.
     $all=[ordered]@{Case=$c.CaseId;Owners=$owners;Before=$before;Raw=$raw
         Result=ConvertTo-AssessmentValue ([ordered]@{Status=$state;Cards=$c.Recommendations;Row=$c.Row;Plan=$plan;Target=$target}) 'Full'}
@@ -80,6 +86,8 @@ foreach ($example in $examples) {
     }
 }
 if($exampleIndex -ne 90 -or [datetime]::UtcNow.ToString('yyyy-MM-dd') -ne $Day){throw 'Incomplete examples or clock drift'}
-@{Root=$Root;Role=$Role;Mode=$Mode;Date=$Day;Nonce=[guid]::NewGuid().ToString('N')
+@{Root=$Root;Role=$Role;Mode=$Mode;Date=$Day;Nonce=[guid]::NewGuid().ToString('N');PinHash=$inputPin.Hash
+    Findings=$findings;Sources=$sources.Count;Json=(Get-FileHash "$path.jsonl").Hash
+    ExampleHash=if ($reviewed) { (Get-FileHash "$path.examples").Hash }
     InputHash=[Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes([IO.File]::ReadAllText("$Root/tests/AssessmentCases.ps1").ReplaceLineEndings())));Cases=$index;Examples=$exampleIndex
     Csv=(Get-FileHash $csv).Hash;Process=$PID}|ConvertTo-Json|Set-Content "$path.identity"

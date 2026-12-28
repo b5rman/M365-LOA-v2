@@ -5,18 +5,77 @@ BeforeAll {
     . "$PSScriptRoot/ConsultantReview/Compare.ps1"
 }
 Describe 'Advisory parity fail closed' {
-    It 'rejects a candidate with a reused or changed <_>' -ForEach 'Root','Nonce','Mode','InputHash','Date','Role' {
-        $ref=@{Root='archive';Nonce='01';Mode='Reviewed';Role='Frozen';Date='2026-12-27';InputHash='A'*64}
+    BeforeEach {
+        $ref=@{Root='archive';Nonce='1'*32;Mode='Reviewed';Role='Frozen';Date='2026-12-27';InputHash='A'*64;PinHash='B'*64}
         $candidate=$ref.Clone()
         $candidate.Role='Candidate'
-        $candidate.Nonce='02'
+        $candidate.Nonce='2'*32
         $candidate.Root='product'
         Assert-AdvisoryArms $ref $candidate
-        $candidate[$_]=if($_ -in 'Mode','InputHash','Date'){'changed'}else{$ref[$_]}
+    }
+    It 'rejects a candidate with a reused or changed <_>' -ForEach 'Root','Nonce','Mode','InputHash','Date','Role','PinHash' {
+        $other=@{InputHash='C'*64;PinHash='C'*64;Mode='Legacy';Date='2026-12-28'}
+        $candidate[$_]=if($other.Contains($_)){$other[$_]}else{$ref[$_]}
+        {Assert-AdvisoryArms $ref $candidate}|Should -Throw '*candidate identity*'
+    }
+    It 'rejects a missing <field> on <side>' -ForEach @(
+        foreach ($field in 'Nonce','Mode','Date','InputHash','PinHash') {
+            foreach ($side in 'Frozen','Candidate','Both') { @{field=$field;side=$side} }
+        }
+    ) {
+        if ($side -ne 'Candidate') { $ref.Remove($field) }
+        if ($side -ne 'Frozen') { $candidate.Remove($field) }
+        {Assert-AdvisoryArms $ref $candidate}|Should -Throw '*candidate identity*'
+    }
+    It 'rejects malformed <_> on the repeat arm even if identical' -ForEach 'Mode','Date','InputHash','PinHash' {
+        $candidate.Role='Repeat'
+        $candidate.Root=$ref.Root
+        Assert-AdvisoryArms $ref $candidate -Repeat
+        $ref[$_]=$candidate[$_]=@{Mode='Other';Date='bad';InputHash='x'*64;PinHash='a'*64}[$_]
+        {Assert-AdvisoryArms $ref $candidate -Repeat}|Should -Throw '*candidate identity*'
+    }
+    It 'rejects a malformed nonce <_>' -ForEach ' ','invalid' {
+        $candidate.Nonce=$_
         {Assert-AdvisoryArms $ref $candidate}|Should -Throw '*candidate identity*'
     }
     It 'refuses a replayed reference as a candidate' {
-        { Assert-AdvisoryArms @{Role='Frozen'} @{Role='Frozen'} }|Should -Throw '*candidate identity*'
+        { Assert-AdvisoryArms $ref $ref.Clone() }|Should -Throw '*candidate identity*'
+    }
+}
+Describe 'Advisory fixture snapshot' {
+    It 'detects drift of <_> before starting the reference' -ForEach 'Grid','Examples' {
+        $inputFile="$PSScriptRoot/fixtures/AdvisoryDecisions.json"
+        $original=Read-AdvisoryPin $inputFile
+        $original.Hash|Should -BeExactly (Get-FileHash $inputFile).Hash
+        $original.Data[$_][0]+='changed'
+        $original.Data|ConvertTo-Json -Depth 20|Set-Content "$TestDrive/change.json"
+        { Read-AdvisoryPin "$TestDrive/change.json" }|Should -Throw '*Changed reference cases*'
+    }
+    It 'binds each reviewed decision to the copied input used for this run' {
+        $path="$TestDrive/pin.json"
+        Copy-Item "$PSScriptRoot/fixtures/AdvisoryDecisions.json" $path
+        $first=Read-AdvisoryPin $path
+        $name=@($first.Data.Producers.Keys)[0]
+        $first.Data.Producers[$name].Decision+=' revised'
+        $first.Data|ConvertTo-Json -Depth 20|Set-Content $path
+        (Read-AdvisoryPin $path).Hash|Should -Not -BeExactly $first.Hash
+    }
+}
+Describe 'Advisory fixture snapshot capture' {
+    It 'detects <_> drift within a comparison' -ForEach 'Json','ExampleHash','Csv','Findings','Sources','Nonce' {
+        $seen=[Collections.Generic.HashSet[string]]::new()
+        $prefix="$TestDrive/Repeat-Reviewed"
+        $identity=@{Mode='Reviewed';Role='Repeat';Nonce='2'*32;Findings=723;Sources=36}
+        $files=@{Json="$prefix.jsonl";ExampleHash="$prefix.examples";Csv="$TestDrive/M365_LicenseOptimization_Repeat-Reviewed.csv"}
+        foreach($key in $files.Keys) {
+            Set-Content $files[$key] $key
+            $identity[$key]=(Get-FileHash $files[$key]).Hash
+        }
+        Assert-AdvisoryCapture $identity $TestDrive $seen
+        if ($_ -ne 'Nonce') { $identity.Nonce='3'*32 }
+        if ($files.Contains($_)) { Add-Content $files[$_] 'change' }
+        elseif ($_ -ne 'Nonce') { $identity[$_]-- }
+        {Assert-AdvisoryCapture $identity $TestDrive $seen}|Should -Throw '*Invalid capture*'
     }
 }
 Describe 'Human question forecast without a plan mismatch' {
