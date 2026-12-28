@@ -1,6 +1,6 @@
 # Child process only. The caller stages a disposable product copy without any connection settings.
 #Requires -Version 7.7
-param([string]$Tree,[string]$Result,[string]$Excel,[string]$NodePath,[ValidateSet('Standard','Secure','Environment','Both')][string]$Selector='Standard',[switch]$OptIn,[switch]$Projection,[switch]$Eligible,[switch]$Exclusions,[switch]$LateRender,[ValidateSet('Account','Scenario','Capture','Fallback')][string]$Fault)
+param([string]$Tree,[string]$Result,[string]$Excel,[string]$NodePath,[ValidateSet('Standard','Secure','Environment','Both')][string]$Selector='Standard',[switch]$OptIn,[switch]$Projection,[switch]$Eligible,[switch]$Exclusions,[switch]$LateRender,[ValidateSet('Account','Scenario','Capture','Fallback')][string]$Fault,[string]$NoticeCase)
 $ErrorActionPreference='Stop'
 $env:LOA_RUNTIME_HOST=''
 $env:LOA_OUTPUT_PROFILE='Standard'
@@ -28,6 +28,11 @@ if ($Eligible) {
     $global:CaTest.Inventory.SubscribedSkus[1].ConsumedUnits=2
     $global:CaTest.Inventory.SubscribedSkus[1].PrepaidUnits.Enabled=2
     $global:CaTest.Inventory.SubscribedSkus+=@([pscustomobject]@{SkuPartNumber='STANDARDPACK';ConsumedUnits=1;AppliesTo='User';CapabilityStatus='Enabled';PrepaidUnits=@{Enabled=1;Warning=0;Suspended=0}})
+}
+if ($NoticeCase) {
+    . "$PSScriptRoot/NoticeMatrix.ps1"
+    Set-NoticeFixture $global:CaTest $NoticeCase
+    Watch-NoticeSnapshot $Tree
 }
 if ($Exclusions) {
     $global:CaTest.Inventory.TotalUserCount=$global:CaTest.Users.Count
@@ -119,7 +124,7 @@ function Read-ReviewWord($File) {
         $parts
     } finally { $z.Dispose() }
 }
-function Read-ReviewReports($Folder) {
+function Read-ReviewReports($Folder,[switch]$Secure) {
     $map=@{}
     foreach ($kind in 'OptimizationHeatmap','RemediationPlan') {
         $html=[IO.File]::ReadAllText("$Folder/M365_$($kind)_20261223_120000.html").Replace("`r`n","`n")
@@ -136,6 +141,7 @@ function Read-ReviewReports($Folder) {
         })
     }
     foreach ($kind in 'AssessmentReport','RemediationProposal') {
+        if ($Secure) { continue }
         $map[$kind]=Read-ReviewWord "$Folder/M365_$($kind)_20261223_120000.docx"
     }
     $map.LicenseAssessment=@(Read-ReviewExcel "$Folder/M365_LicenseAssessment_20261223_120000.xlsx")
@@ -177,8 +183,10 @@ try {
     $options=@{}
     # The Secure caller inspects the run after this child exits. Keep it
     # under the caller's disposable workspace so TestDrive owns its lifetime.
-    $privateBase=if ($Selector -eq 'Standard') { [IO.Path]::GetTempPath() } else { Split-Path $Tree -Parent }
+    $privateBase=if (!$NoticeCase -and $Selector -eq 'Standard') { [IO.Path]::GetTempPath() } else { Split-Path $Tree -Parent }
     $privatePath=Join-Path $privateBase ('review-'+[guid]::NewGuid().ToString('N'))
+    # Each notice workspace is unique. Bound the depth of nested Standard regeneration stages on Windows.
+    if ($NoticeCase) { $privatePath=Join-Path $privateBase 'private' }
     if ($OptIn) { $options.ConsultantReviewRoot=$privatePath }
     # Faults act on a single disposable product copy. Exercise the normal
     # completion/cleanup path even when a review record must be withheld.
@@ -228,6 +236,21 @@ try {
         if (!$global:renderClocks['20261223_121200'] -or ($Selector -eq 'Standard' -and !$global:renderClocks['20261224_010000'])) {
             throw 'The render clocks did not advance.'
         }
+    }
+    if ($NoticeCase) {
+        $wordCount=if ($Selector -eq 'Standard') {2} else {0}
+        if ($global:r0Cards.Count -ne 8 -or $global:r0Rows.Count -ne 8 -or $global:refreshCount -ne $wordCount) {
+            throw 'Unexpected matrix rows or desktop calls'
+        }
+        if (!$reviewFolder -or $global:CaTest.Denied.Count -or (Get-ScenarioErrorTotal) -or
+            $publicationErrors.Count -or $secureOutput.Errors.Count -or $global:CaTest.Trace.Count -ne 20) {
+            throw "Matrix capture failed: $reviewFailure. Reports: $($publicationErrors.Count), trace: $($global:CaTest.Trace.Count)"
+        }
+        $folder=if ($Selector -eq 'Standard') {$liveFolder} else {$deliverablesFolder}
+        $data=Get-NoticeCapture $folder $reviewFolder $Selector $ts
+        $data | ConvertTo-Json -Depth 90 -WarningAction Stop | Set-Content -LiteralPath $Result
+        $privatePath=$null # Caller owns this private root under the disposable, non-repository workspace.
+        exit 0
     }
     if ($Selector -ne 'Standard') {
         if ($global:CaTest.Denied.Count -or $global:CaTest.Trace.Count -ne 20 -or $global:refreshCount -or

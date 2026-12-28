@@ -888,10 +888,21 @@ function Get-ReviewReplayDigest($Accounts,$ReportPlan,$Facts) {
 
 function New-ReviewSafetyLedger($Snapshot,$Accounts,$Rows,$ReportPlan) {
     $plan=$Snapshot.Plan
-    # Match the renderer's two presentation-only transformations on a copy.
+    # Mirror the remediation renderer only on the detached comparison copy.
     # Preserve the original precision separately in SourceDigest.
     $expected=ConvertTo-Json $plan -Depth 80 -Compress -WarningAction Stop |
         ConvertFrom-Json -AsHashtable -DateKind String -Depth 90
+    # These messages belong to the snapshot, never to the original decision plan.
+    # An unexpected source field or malformed disclosure cannot authorize a match.
+    $trial=$Snapshot.Public.TrialNotice
+    $sizing=$Snapshot.Public.RightSizingNote
+    $validNotices=($expected.TargetLicense -is [Collections.IDictionary] -and
+        !$expected.Contains('TrialNotice') -and !$expected.TargetLicense.Contains('ReviewNote') -and
+        ($null -eq $trial -or $trial -is [string]) -and ($null -eq $sizing -or $sizing -is [string]))
+    if ($validNotices) {
+        if ($trial) { $expected.TrialNotice=$trial }
+        if ($expected.TargetLicense.Users -and $sizing) { $expected.TargetLicense.ReviewNote=$sizing }
+    }
     foreach ($user in $expected.TargetLicense.Users) {
         if ($user.Population -ceq 'Assessed') { continue }
         foreach ($field in 'UPN','Name','Dept') {
@@ -901,7 +912,7 @@ function New-ReviewSafetyLedger($Snapshot,$Accounts,$Rows,$ReportPlan) {
     $published=ConvertTo-Json $ReportPlan -Depth 80 -Compress -WarningAction Stop |
         ConvertFrom-Json -AsHashtable -DateKind String -Depth 90
     if ($published.TargetLicense) { $published.TargetLicense.Remove('LicenseNames') }
-    $samePlan=(Get-ReviewCanonicalHash $expected) -ceq (Get-ReviewCanonicalHash $published)
+    $samePlan=$validNotices -and (Get-ReviewCanonicalHash $expected) -ceq (Get-ReviewCanonicalHash $published)
     if (!$plan.TargetLicense -or !$plan.Totals -or !$plan.Phases.Count -or
         $null -eq $plan.ComplianceLane -or $null -eq $plan.Unplanned -or
         $Snapshot.Facts.Accounts -ne $Rows.Count -or $Accounts.Count -ne $Rows.Count) {

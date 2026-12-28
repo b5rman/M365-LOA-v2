@@ -1,0 +1,1165 @@
+{
+  "Producers": {
+    "010-DisabledAccount.ps1": {
+      "Tags": [
+        "DISABLED_ACCOUNT",
+        "SHARED_MAILBOX_HOLD",
+        "DISABLED_ACCOUNT_REVIEW",
+        "INACTIVE_HOLD",
+        "DISABLED_SHARED_MAILBOX"
+      ],
+      "Decision": "Offer conditional release for a blocked user. For a held or shared mailbox, name the preservation route first. Keep incoming mail, storage and phone checks specific."
+    },
+    "020-SharedMailbox.ps1": {
+      "Tags": [
+        "SHARED_MAILBOX",
+        "SHARED_MAILBOX_HOLD",
+        "SHARED_MAILBOX_RETAIN"
+      ],
+      "Decision": "Keep the mailbox licensed while required protection depends on it. If all checks clear, name the licence that could be released. Distinguish retention from unknown evidence."
+    },
+    "025-NonHumanPremium.ps1": {
+      "Tags": [
+        "NON_HUMAN_PREMIUM"
+      ],
+      "Decision": "Name the resource, the replacement and what must stay, including any Entra ID P1 allowance. If no eligible route remains, explain retention."
+    },
+    "026-NonHumanAddon.ps1": {
+      "Tags": [
+        "NON_HUMAN_ADDON"
+      ],
+      "Decision": "Name the add-on and dependent process. Suggest release only after a replacement owner or retained service is established."
+    },
+    "028-DeviceAccount.ps1": {
+      "Tags": [
+        "DEVICE_ACCOUNT"
+      ],
+      "Decision": "Start with the device function. Keep any necessary Teams and identity protection. Separate licence coverage from device retirement."
+    },
+    "030-NeverSignedIn.ps1": {
+      "Tags": [
+        "NEVER_SIGNED_IN",
+        "ONBOARDING_WATCH",
+        "AUTOMATION_ACCOUNT",
+        "SHARED_MBX_CANDIDATE"
+      ],
+      "Decision": "Offer release for a cancelled start, continued coverage for onboarding and a named service check for automation. Spell out the dependency if conversion is unavailable."
+    },
+    "040-Dormant.ps1": {
+      "Tags": [
+        "DORMANT",
+        "AUTOMATION_ACCOUNT",
+        "STALE_SIGNIN",
+        "DORMANT_ADMIN",
+        "SHARED_MBX_CANDIDATE"
+      ],
+      "Decision": "Offer licence recovery when justified. Separate role approval, current activity, emergency use and phone continuity. Keep stale sign-in with real use out of the removal route."
+    },
+    "050-NoActivity.ps1": {
+      "Tags": [
+        "NO_ACTIVITY",
+        "BACKGROUND_SYNC",
+        "COLD_STORAGE"
+      ],
+      "Decision": "Distinguish no measured work from sync, active calls and stored data. Say whether to retain, investigate a device or consider recovery."
+    },
+    "060-AdminReview.ps1": {
+      "Tags": [
+        "ADMIN_REVIEW"
+      ],
+      "Decision": "Recommend separating privileged and everyday access where appropriate. Identify alert mail or emergency duty. Never attach a saving to removing a role alone."
+    },
+    "125-GuestReview.ps1": {
+      "Tags": [
+        "GUEST_REVIEW",
+        "GUEST_ROOM_REVIEW"
+      ],
+      "Decision": "State the sponsor decision and retain required identity, mailbox, Power Platform and phone services. Show the P1 amount only as allowed by the existing calculation. Avoid unsupported billing labels."
+    },
+    "130-LegacyServiceAccount.ps1": {
+      "Tags": [
+        "LEGACY_SERVICE"
+      ],
+      "Decision": "Identify the application dependency and a supported lower-cost route only if protocol, mailbox, DLP and calling requirements survive."
+    },
+    "135-ForwardingMailbox.ps1": {
+      "Tags": [
+        "FORWARDING_MAILBOX"
+      ],
+      "Decision": "Name the routing alternative where justified. Retain the mailbox for real sends, reads or other blockers. Keep the mail-flow test distinct from access approval."
+    },
+    "155-UnlicensedData.ps1": {
+      "Tags": [
+        "UNLICENSED_DATA",
+        "WORKLOAD_DATA_RISK",
+        "INACTIVE_MAILBOX_FREE",
+        "UNLICENSED_OD_DATA"
+      ],
+      "Decision": "Lead with data preservation. Distinguish mailbox, OneDrive and inactive mailbox rights. Explain what needs protection and what remains unknown."
+    },
+    "160-RoomEquipment.ps1": {
+      "Tags": [
+        "ROOM_EQUIPMENT"
+      ],
+      "Decision": "Name the room device requirement, the licence to retain and any extra assignment eligible for release. Preserve calling and booking services."
+    },
+    "273-DuplicatePersonReview.ps1": {
+      "Tags": [
+        "DUPLICATE_PERSON"
+      ],
+      "Decision": "Establish common ownership and purpose first. Consolidation is conditional on identity confirmation and continuity of both workloads."
+    },
+    "274-UnattendedRpaReview.ps1": {
+      "Tags": [
+        "UNATTENDED_COHOLD",
+        "UNATTENDED_HUMAN_USE"
+      ],
+      "Decision": "Separate human access from process licensing. Preserve the running automation and identify its owner before any change."
+    },
+    "070-DuplicateDetection.ps1": {
+      "Tags": [
+        "DUPLICATE",
+        "DUPLICATE_NOTE",
+        "DUPLICATE_REVIEW"
+      ],
+      "Decision": "Name which standalone entitlement can go and which enabled suite will supply it. If the supplier is uncertain, keep both pending resolution. Do not double count a later swap."
+    },
+    "080-FrontlinePipeline.ps1": {
+      "Tags": [
+        "FRONTLINE",
+        "FRONTLINE_BLOCKED",
+        "FRONTLINE_RESCUE"
+      ],
+      "Decision": "Show the viable Frontline choice or the actual block, such as an archive or IMAP. If a separate alternative exists, name its retained features and price basis."
+    },
+    "081-BusinessToFrontline.ps1": {
+      "Tags": [
+        "FRONTLINE_DOWNGRADE"
+      ],
+      "Decision": "Name which plan fits and the unresolved job requirement. Preserve archive and mail-protocol restrictions. Explain a keep decision without asking for the same usage data."
+    },
+    "082-FrontlineComplianceBreach.ps1": {
+      "Tags": [
+        "FRONTLINE_COMPLIANCE"
+      ],
+      "Decision": "Explain the detected entitlement gap. Suggest matching desktop coverage if needed or retiring the unused installation. Keep evidence of activation separate from current use."
+    },
+    "085-SuiteInversion.ps1": {
+      "Tags": [
+        "SUITE_INVERSION",
+        "E5_CONSOLIDATION"
+      ],
+      "Decision": "State the winning suite and retained add-ons. If there is no price benefit, present simplification only. Identify mutually exclusive voice routes."
+    },
+    "095-Shelfware.ps1": {
+      "Tags": [
+        "INACTIVE_ADDON"
+      ],
+      "Decision": "Specify the add-on and measured activity window. Offer reassignment only if the relevant workload was observed and continuing demand is absent."
+    },
+    "145-BusinessDowngrade.ps1": {
+      "Tags": [
+        "BIZ_DOWNGRADE",
+        "BIZ_BASIC_REVIEW"
+      ],
+      "Decision": "State whether Business Basic is supported, possible only after a dependency is resolved, or unsuitable. Retain desktop access where needed."
+    },
+    "185-BundleConsolidation.ps1": {
+      "Tags": [
+        "BUNDLE"
+      ],
+      "Decision": "State what the bundle replaces and what stays. Preserve room and device licences and avoid treating the full stack as released."
+    },
+    "190-Arbitrage.ps1": {
+      "Tags": [
+        "ARBITRAGE",
+        "E1_TO_BASIC",
+        "E3_TO_E1",
+        "E3_TO_BP",
+        "APPS_ARBITRAGE"
+      ],
+      "Decision": "Quote the selected route once. Label other comparisons as alternatives. Respect Business capacity, virtual desktop, shared activation and duplicate-claim constraints."
+    },
+    "195-FrankensteinSuite.ps1": {
+      "Tags": [
+        "FRANKENSTEIN",
+        "FRANKENSTEIN_FRONTLINE",
+        "BIZ_PREMIUM_INVERSION",
+        "FRANKENSTEIN_BUNDLE"
+      ],
+      "Decision": "Group the current products, proposed suite and surviving add-ons in one comparison. Where no saving is supported, call it simplification."
+    },
+    "215-WindowsLicenseWaste.ps1": {
+      "Tags": [
+        "WINDOWS_WASTE"
+      ],
+      "Decision": "Separate current use signals from missing evidence. Release a standalone entitlement only when the device and access model permit it."
+    },
+    "220-VisioSeeded.ps1": {
+      "Tags": [
+        "VISIO_SEEDED"
+      ],
+      "Decision": "Ask which advanced feature is required. If none, suggest retaining the included web capability and releasing the separate plan."
+    },
+    "255-E3ToE1Downgrade.ps1": {
+      "Tags": [
+        "E3_TO_E1"
+      ],
+      "Decision": "Name E1 as the replacement only when it fits. State which desktop, OneDrive, security or virtual desktop dependency prevents an unsupported move."
+    },
+    "265-F3ToF1Downgrade.ps1": {
+      "Tags": [
+        "F3_TO_F1"
+      ],
+      "Decision": "State the specific mailbox or virtual desktop requirement that prevents the move. Keep F3 until it is resolved."
+    },
+    "270-StaleActivation.ps1": {
+      "Tags": [
+        "STALE_ACTIVATION"
+      ],
+      "Decision": "Name the stale installation decision. Distinguish removing an obsolete activation from releasing a paid licence."
+    },
+    "271-NeverActivated.ps1": {
+      "Tags": [
+        "NEVER_ACTIVATED"
+      ],
+      "Decision": "Retain access when a dependency blocks a change. Propose a smaller desktop-free plan only when supported. Do not book standalone savings for the observation."
+    },
+    "278-BundleOpportunity.ps1": {
+      "Tags": [
+        "BUNDLE_OPPORTUNITY"
+      ],
+      "Decision": "Distinguish the viable route from the protected Apps for enterprise comparison. On confirmed or unresolved high privilege retain the €0 Review finding and its current routing, including existing mixed BundleReview membership. Only paying members contribute. No release advice for a protected member. Leave Apps for business behaviour unchanged."
+    },
+    "279-StandaloneAppsReview.ps1": {
+      "Tags": [
+        "STANDALONE_APPS"
+      ],
+      "Decision": "Name the desktop requirement that would change the decision. Avoid repeating a desktop question already settled elsewhere."
+    },
+    "281-OverlappingLicense.ps1": {
+      "Tags": [
+        "OVERLAPPING",
+        "LICENSE_ERROR"
+      ],
+      "Decision": "Name the verified direct assignment that can be removed while group coverage remains. Treat errors as provisioning issues, with no speculative saving."
+    },
+    "090-TeamsUnbundling.ps1": {
+      "Tags": [
+        "TEAMS_UNBUNDLING"
+      ],
+      "Decision": "Name the edition without Teams only when permitted. Explain whether calling or meeting needs prevent a switch. Mark any downgrade beside full removal as an alternative."
+    },
+    "091-TeamsStandaloneShelfware.ps1": {
+      "Tags": [
+        "TEAMS_STANDALONE_SHELFWARE"
+      ],
+      "Decision": "Name the separate licence as a potential release, identify any continuing supplier and keep meetings, collaboration and calling intact."
+    },
+    "105-TeamsPhone.ps1": {
+      "Tags": [
+        "TEAMS_PHONE",
+        "TEAMS_PHONE_RIGHTSIZE",
+        "CALLING_PLAN_SHELFWARE"
+      ],
+      "Decision": "Name the component under review. Retain active numbers and routing. A right-sized device licence is distinct from cancelling service. Keep the consultant question restricted to its approved facts."
+    },
+    "106-PstnCallingPlanRightsize.ps1": {
+      "Tags": [
+        "PSTN_RIGHTSIZE"
+      ],
+      "Decision": "State the current and proposed calling option and which usage justifies the comparison. Preserve connectivity and separate partial coverage from complete zero calls."
+    },
+    "165-ViralCleanup.ps1": {
+      "Tags": [
+        "VIRAL_CLEANUP",
+        "TEAMS_TRIAL_TRANSITION"
+      ],
+      "Decision": "Explain which coverage will remain before suggesting cleanup. State when the benefit is simpler administration without a reduction in spend."
+    },
+    "180-E5VoiceShelfware.ps1": {
+      "Tags": [
+        "E5_VOICE"
+      ],
+      "Decision": "Name the exact replacement and retained services. Keep active phone dependencies visible. Verify the Power BI supplier after the proposed swap."
+    },
+    "250-AudioConfShelfware.ps1": {
+      "Tags": [
+        "AUDIO_CONF_SHELFWARE"
+      ],
+      "Decision": "Identify the conferencing feature under review and exact suite alternative. Retain voice and Power BI dependencies and avoid adding mutually exclusive swaps."
+    },
+    "110-ComplianceGaps.ps1": {
+      "Tags": [
+        "COMPLIANCE_GAP",
+        "PIM_COMPLIANCE",
+        "RISK_CA_COMPLIANCE",
+        "CA_MDO_COMBINED",
+        "CA_COMPLIANCE",
+        "MDO_COMPLIANCE"
+      ],
+      "Decision": "Preserve controls first. Name the missing right and who should resolve it. Separate unlicensed scope, confirmed charges and unconfirmed exclusions. Never infer a purchase from scope alone."
+    },
+    "140-SecurityGap.ps1": {
+      "Tags": [
+        "SECURITY_GAP",
+        "DEFENDER_REVIEW"
+      ],
+      "Decision": "Describe the missing protection, eligible alternatives and whether the figure is coverage cost. Offer consolidation only when the replacement keeps each required service."
+    },
+    "142-ComplianceCoverageReview.ps1": {
+      "Tags": [
+        "COMPLIANCE_COVERAGE"
+      ],
+      "Decision": "Ask which data obligation remains unmet. Present a controls decision without inventing a compliance failure or spend."
+    },
+    "200-EntraP2Downgrade.ps1": {
+      "Tags": [
+        "ENTRA_P2_DOWNGRADE"
+      ],
+      "Decision": "Keep P2 when privileged access or risk evidence requires it or is incomplete. Name which evidence would reopen the P1 option."
+    },
+    "225-IntuneShelfware.ps1": {
+      "Tags": [
+        "INTUNE_SHELFWARE"
+      ],
+      "Decision": "State whether mobile application protection or another managed workload remains. Preserve coverage if those dependencies cannot be established."
+    },
+    "226-IntuneDeviceStale.ps1": {
+      "Tags": [
+        "INTUNE_DEVICE_STALE",
+        "INTUNE_DEVICE_NEVER_SYNCED"
+      ],
+      "Decision": "Distinguish retirement from interrupted provisioning. Confirm the lifecycle state before suggesting any device-licence release."
+    },
+    "227-IntuneEnrollmentGap.ps1": {
+      "Tags": [
+        "INTUNE_ENROLLMENT_GAP"
+      ],
+      "Decision": "Maintain management and resolve entitlement for the device or user. A retirement decision belongs with the device owner."
+    },
+    "230-DefenderOverlap.ps1": {
+      "Tags": [
+        "DEFENDER_OVERLAP"
+      ],
+      "Decision": "Name the overlapping add-on and controls that remain. Avoid a removal suggestion while scope or service continuity is uncertain."
+    },
+    "232-EntraSuiteOverlap.ps1": {
+      "Tags": [
+        "ENTRA_SUITE_OVERLAP",
+        "ENTRA_BUNDLE",
+        "INTUNE_SUITE_OVERLAP"
+      ],
+      "Decision": "Name the exact product to retain and the capabilities still needed. Distinguish consolidation from duplicate recovery and preserve P2 and governance requirements."
+    },
+    "260-BizPremiumSecurityWaste.ps1": {
+      "Tags": [
+        "BIZ_PREMIUM_WASTE",
+        "BIZ_PURVIEW_REVIEW",
+        "BIZ_PURVIEW_WASTE"
+      ],
+      "Decision": "Name the required Defender, Intune, Purview and activation dependencies. Distinguish a viable Business Standard route from a review-only comparison."
+    },
+    "272-ExternalSharingReview.ps1": {
+      "Tags": [
+        "EXTERNAL_SHARING"
+      ],
+      "Decision": "Ask the data owner whether the shared content and recipients require additional controls. Keep the finding advisory without inventing a purchase."
+    },
+    "285-PurviewUnderutilized.ps1": {
+      "Tags": [
+        "PURVIEW_UNDERUTILIZED",
+        "PURVIEW_DLP_SCOPE",
+        "PURVIEW_DLP_OVERLAP",
+        "PURVIEW_DLP_EXCLUDED"
+      ],
+      "Decision": "Keep the onboarding decision first. Separate enforced, simulated and scoped controls. Only discuss a smaller plan when every required premium control can continue."
+    },
+    "120-ExoRightSizing.ps1": {
+      "Tags": [
+        "EXO_RIGHTSIZE"
+      ],
+      "Decision": "Name the Plan 2 to Plan 1 option where evidenced. State whether Archiving must stay. If the evidence is incomplete, specify the unresolved right."
+    },
+    "170-StorageWarnings.ps1": {
+      "Tags": [
+        "STORAGE_WARNING",
+        "MAILBOX_STORAGE",
+        "ONEDRIVE_STORAGE",
+        "ARCHIVE_STORAGE"
+      ],
+      "Decision": "Name the constrained store, the likely consequence and the supported capacity or retention response. Keep it separate from a licence downgrade."
+    },
+    "205-ExchangeKiosk.ps1": {
+      "Tags": [
+        "EXO_KIOSK"
+      ],
+      "Decision": "Explain whether to use an existing entitlement or consider a replacement. Preserve protocol, storage and archive requirements. Never price a licence already retained."
+    },
+    "210-ArchiveWaste.ps1": {
+      "Tags": [
+        "ARCHIVE_WASTE",
+        "REDUNDANT_ARCHIVE",
+        "OVER_LICENSED_ARCHIVE"
+      ],
+      "Decision": "Identify the retained archiving supplier before suggesting release. If rights or preservation are unresolved, retain coverage and state why."
+    },
+    "235-OneDriveKioskWaste.ps1": {
+      "Tags": [
+        "OD_KIOSK_WASTE"
+      ],
+      "Decision": "Identify the retained OneDrive cover or migration requirement. Use a keep decision if storage remains unmeasured."
+    },
+    "245-SharePointMismatch.ps1": {
+      "Tags": [
+        "SPO_PLAN_MISMATCH"
+      ],
+      "Decision": "Identify the exact Plan 2 question. Where onboarding is still underway, defer the decision. Reuse an approved answer only within its original scope."
+    },
+    "256-ExoOnlyDowngrade.ps1": {
+      "Tags": [
+        "EXO_ONLY_DOWNGRADE"
+      ],
+      "Decision": "Replace that pointer with the missing prerequisite. Show an Exchange-only route only when stored content, telephony and required collaboration services remain covered."
+    },
+    "275-StandaloneExoShelfware.ps1": {
+      "Tags": [
+        "EXO_SHELFWARE"
+      ],
+      "Decision": "Offer release only where all required services can continue. Retain the mailbox for unresolved archive, calendar or routing dependencies."
+    },
+    "280-UsageObservations.ps1": {
+      "Tags": [
+        "USAGE_OBSERVATION",
+        "NO_APP_CLIENT",
+        "WEB_MOBILE_ONLY",
+        "LOW_EXCHANGE",
+        "LOW_TEAMS"
+      ],
+      "Decision": "Use them to support an existing decision. For an isolated observation, explain what could change the licence choice or state that no change follows."
+    },
+    "100-CopilotAdoption.ps1": {
+      "Tags": [
+        "COPILOT",
+        "COPILOT_PREREQUISITE",
+        "COPILOT_ACTIVE",
+        "COPILOT_RECLAIM",
+        "COPILOT_WATCHLIST",
+        "AI_ADDON_OVERLAP",
+        "AI_OVERLAP_REVIEW",
+        "COPILOT_SECURITY",
+        "COPILOT_STUDIO"
+      ],
+      "Decision": "Keep active assignments where justified. For low adoption, choose enablement or reassignment according to evidence. Keep current spend, overlap and future savings distinct. Preserve agent ownership."
+    },
+    "150-CloudPcUtilization.ps1": {
+      "Tags": [
+        "CLOUD_PC",
+        "CPC_PREREQUISITE",
+        "DATA_GAP",
+        "CPC_LOW_USAGE",
+        "CPC_DORMANT",
+        "CPC_NEVER_SIGNED_IN"
+      ],
+      "Decision": "Choose resize, retain, or retire according to measured use. Keep the unchosen estimate separate and preserve data before deprovisioning. Missing data needs a specific next measurement."
+    },
+    "174-PowerBiPpuAccessReview.ps1": {
+      "Tags": [
+        "PBI_PPU_ACCESS_REVIEW"
+      ],
+      "Decision": "Explain the Power BI access needed, current supplier and approved remedy. Preserve all final replacement checks and record a coverage cost once."
+    },
+    "175-PowerBIReview.ps1": {
+      "Tags": [
+        "PBI_REVIEW",
+        "PBI_OVERLAP"
+      ],
+      "Decision": "Resolve the Pro prerequisite and Premium Per User product type before proposing a release. Retain necessary report access."
+    },
+    "176-PowerBiActivityRightsize.ps1": {
+      "Tags": [
+        "PBI_SHELFWARE",
+        "PBI_VIEWER_FREE",
+        "PBI_VIEWER_BLOCKED"
+      ],
+      "Decision": "Name the eligible viewer route only where capacity and model evidence support it. Otherwise retain Pro or protect publishing and refresh dependencies."
+    },
+    "177-PowerBiUnlicensedConsumer.ps1": {
+      "Tags": [
+        "PBI_UNLICENSED_CONSUMER"
+      ],
+      "Decision": "Name the access purpose and the remedy supported by workspace evidence. Keep uncertainty visible and quote only the booked coverage cost."
+    },
+    "178-PowerBiPpuActivityReview.ps1": {
+      "Tags": [
+        "PBI_PPU_SHELFWARE",
+        "PBI_PPU_UNRESOLVED",
+        "PBI_PPU_TO_PRO"
+      ],
+      "Decision": "Separate lack of evidence, unused Premium access and a viable Pro replacement. Preserve ownership, scheduled refresh and any required underlying Pro licence."
+    },
+    "240-PowerBIProWaste.ps1": {
+      "Tags": [
+        "PBI_PRO_WASTE"
+      ],
+      "Decision": "Name the retained Pro supplier after all changes. Keep separate Pro where needed for publishing or Premium access. Credit the seat once."
+    },
+    "283-PowerAppsActivityReview.ps1": {
+      "Tags": [
+        "POWER_APPS_REVIEW"
+      ],
+      "Decision": "Identify the app or automation need that would justify retention. Only consider reassignment after premium dependencies have been resolved."
+    }
+  },
+  "Dispositions": {
+    "AI_ADDON_OVERLAP": "Source only. Keep active assignments where justified. For low adoption, choose enablement or reassignment according to evidence. Keep current spend, overlap and future savings distinct. Preserve agent ownership.",
+    "AI_OVERLAP_REVIEW": "Source only. Keep active assignments where justified. For low adoption, choose enablement or reassignment according to evidence. Keep current spend, overlap and future savings distinct. Preserve agent ownership.",
+    "APPS_ARBITRAGE": "Source only. Quote the selected route once. Label other comparisons as alternatives. Respect Business capacity, virtual desktop, shared activation and duplicate-claim constraints.",
+    "ARBITRAGE": "Source only. Quote the selected route once. Label other comparisons as alternatives. Respect Business capacity, virtual desktop, shared activation and duplicate-claim constraints.",
+    "ARCHIVE_STORAGE": "Source only. Name the constrained store, the likely consequence and the supported capacity or retention response. Keep it separate from a licence downgrade.",
+    "ARCHIVE_WASTE": "Source only. Identify the retained archiving supplier before suggesting release. If rights or preservation are unresolved, retain coverage and state why.",
+    "BIZ_BASIC_REVIEW": "Source only. State whether Business Basic is supported, possible only after a dependency is resolved, or unsuitable. Retain desktop access where needed.",
+    "BIZ_PREMIUM_INVERSION": "Source only. Group the current products, proposed suite and surviving add-ons in one comparison. Where no saving is supported, call it simplification.",
+    "BIZ_PURVIEW_REVIEW": "Source only. Name the required Defender, Intune, Purview and activation dependencies. Distinguish a viable Business Standard route from a review-only comparison.",
+    "BIZ_PURVIEW_WASTE": "Source only. Name the required Defender, Intune, Purview and activation dependencies. Distinguish a viable Business Standard route from a review-only comparison.",
+    "BUNDLE": "Source only. State what the bundle replaces and what stays. Preserve room and device licences and avoid treating the full stack as released.",
+    "BUNDLE_OPPORTUNITY": "Source only. Distinguish the viable route from the protected Apps for enterprise comparison. On confirmed or unresolved high privilege retain the €0 Review finding and its current routing, including existing mixed BundleReview membership. Only paying members contribute. No release advice for a protected member. Leave Apps for business behaviour unchanged.",
+    "CALLING_PLAN_SHELFWARE": "Source only. Name the component under review. Retain active numbers and routing. A right-sized device licence is distinct from cancelling service. Keep the consultant question restricted to its approved facts.",
+    "CLOUD_PC": "Source only. Choose resize, retain, or retire according to measured use. Keep the unchosen estimate separate and preserve data before deprovisioning. Missing data needs a specific next measurement.",
+    "COMPLIANCE_COVERAGE": "Source only. Ask which data obligation remains unmet. Present a controls decision without inventing a compliance failure or spend.",
+    "COMPLIANCE_GAP": "Source only. Preserve controls first. Name the missing right and who should resolve it. Separate unlicensed scope, confirmed charges and unconfirmed exclusions. Never infer a purchase from scope alone.",
+    "COPILOT": "Source only. Keep active assignments where justified. For low adoption, choose enablement or reassignment according to evidence. Keep current spend, overlap and future savings distinct. Preserve agent ownership.",
+    "COPILOT_PREREQUISITE": "Source only. Keep active assignments where justified. For low adoption, choose enablement or reassignment according to evidence. Keep current spend, overlap and future savings distinct. Preserve agent ownership.",
+    "COPILOT_SECURITY": "Source only. Keep active assignments where justified. For low adoption, choose enablement or reassignment according to evidence. Keep current spend, overlap and future savings distinct. Preserve agent ownership.",
+    "COPILOT_STUDIO": "Source only. Keep active assignments where justified. For low adoption, choose enablement or reassignment according to evidence. Keep current spend, overlap and future savings distinct. Preserve agent ownership.",
+    "CPC_PREREQUISITE": "Source only. Choose resize, retain, or retire according to measured use. Keep the unchosen estimate separate and preserve data before deprovisioning. Missing data needs a specific next measurement.",
+    "DATA_GAP": "Source only. Choose resize, retain, or retire according to measured use. Keep the unchosen estimate separate and preserve data before deprovisioning. Missing data needs a specific next measurement.",
+    "DEFENDER_OVERLAP": "Source only. Name the overlapping add-on and controls that remain. Avoid a removal suggestion while scope or service continuity is uncertain.",
+    "DEFENDER_REVIEW": "Source only. Describe the missing protection, eligible alternatives and whether the figure is coverage cost. Offer consolidation only when the replacement keeps each required service.",
+    "DEVICE_ACCOUNT": "Source only. Start with the device function. Keep any necessary Teams and identity protection. Separate licence coverage from device retirement.",
+    "DISABLED_ACCOUNT_REVIEW": "Source only. Offer conditional release for a blocked user. For a held or shared mailbox, name the preservation route first. Keep incoming mail, storage and phone checks specific.",
+    "DUPLICATE_NOTE": "Source only. Name which standalone entitlement can go and which enabled suite will supply it. If the supplier is uncertain, keep both pending resolution. Do not double count a later swap.",
+    "DUPLICATE_PERSON": "Source only. Establish common ownership and purpose first. Consolidation is conditional on identity confirmation and continuity of both workloads.",
+    "E1_TO_BASIC": "Source only. Quote the selected route once. Label other comparisons as alternatives. Respect Business capacity, virtual desktop, shared activation and duplicate-claim constraints.",
+    "E3_TO_BP": "Source only. Quote the selected route once. Label other comparisons as alternatives. Respect Business capacity, virtual desktop, shared activation and duplicate-claim constraints.",
+    "ENTRA_BUNDLE": "Source only. Name the exact product to retain and the capabilities still needed. Distinguish consolidation from duplicate recovery and preserve P2 and governance requirements.",
+    "ENTRA_P2_DOWNGRADE": "Source only. Keep P2 when privileged access or risk evidence requires it or is incomplete. Name which evidence would reopen the P1 option.",
+    "ENTRA_SUITE_OVERLAP": "Source only. Name the exact product to retain and the capabilities still needed. Distinguish consolidation from duplicate recovery and preserve P2 and governance requirements.",
+    "EXO_RIGHTSIZE": "Source only. Name the Plan 2 to Plan 1 option where evidenced. State whether Archiving must stay. If the evidence is incomplete, specify the unresolved right.",
+    "EXTERNAL_SHARING": "Source only. Ask the data owner whether the shared content and recipients require additional controls. Keep the finding advisory without inventing a purchase.",
+    "FRANKENSTEIN": "Source only. Group the current products, proposed suite and surviving add-ons in one comparison. Where no saving is supported, call it simplification.",
+    "FRANKENSTEIN_BUNDLE": "Source only. Group the current products, proposed suite and surviving add-ons in one comparison. Where no saving is supported, call it simplification.",
+    "FRANKENSTEIN_FRONTLINE": "Source only. Group the current products, proposed suite and surviving add-ons in one comparison. Where no saving is supported, call it simplification.",
+    "FRONTLINE_COMPLIANCE": "Source only. Explain the detected entitlement gap. Suggest matching desktop coverage if needed or retiring the unused installation. Keep evidence of activation separate from current use.",
+    "GUEST_ROOM_REVIEW": "Source only. State the sponsor decision and retain required identity, mailbox, Power Platform and phone services. Show the P1 amount only as allowed by the existing calculation. Avoid unsupported billing labels.",
+    "INTUNE_DEVICE_NEVER_SYNCED": "Source only. Distinguish retirement from interrupted provisioning. Confirm the lifecycle state before suggesting any device-licence release.",
+    "INTUNE_DEVICE_STALE": "Source only. Distinguish retirement from interrupted provisioning. Confirm the lifecycle state before suggesting any device-licence release.",
+    "INTUNE_ENROLLMENT_GAP": "Source only. Maintain management and resolve entitlement for the device or user. A retirement decision belongs with the device owner.",
+    "INTUNE_SHELFWARE": "Source only. State whether mobile application protection or another managed workload remains. Preserve coverage if those dependencies cannot be established.",
+    "INTUNE_SUITE_OVERLAP": "Source only. Name the exact product to retain and the capabilities still needed. Distinguish consolidation from duplicate recovery and preserve P2 and governance requirements.",
+    "ONEDRIVE_STORAGE": "Source only. Name the constrained store, the likely consequence and the supported capacity or retention response. Keep it separate from a licence downgrade.",
+    "OVER_LICENSED_ARCHIVE": "Source only. Identify the retained archiving supplier before suggesting release. If rights or preservation are unresolved, retain coverage and state why.",
+    "PBI_PPU_ACCESS_REVIEW": "Source only. Explain the Power BI access needed, current supplier and approved remedy. Preserve all final replacement checks and record a coverage cost once.",
+    "PBI_PPU_SHELFWARE": "Source only. Separate lack of evidence, unused Premium access and a viable Pro replacement. Preserve ownership, scheduled refresh and any required underlying Pro licence.",
+    "PBI_PPU_TO_PRO": "Source only. Separate lack of evidence, unused Premium access and a viable Pro replacement. Preserve ownership, scheduled refresh and any required underlying Pro licence.",
+    "PBI_PPU_UNRESOLVED": "Source only. Separate lack of evidence, unused Premium access and a viable Pro replacement. Preserve ownership, scheduled refresh and any required underlying Pro licence.",
+    "PBI_PRO_WASTE": "Source only. Name the retained Pro supplier after all changes. Keep separate Pro where needed for publishing or Premium access. Credit the seat once.",
+    "PBI_REVIEW": "Source only. Resolve the Pro prerequisite and Premium Per User product type before proposing a release. Retain necessary report access.",
+    "PBI_VIEWER_FREE": "Source only. Name the eligible viewer route only where capacity and model evidence support it. Otherwise retain Pro or protect publishing and refresh dependencies.",
+    "PIM_COMPLIANCE": "Source only. Preserve controls first. Name the missing right and who should resolve it. Separate unlicensed scope, confirmed charges and unconfirmed exclusions. Never infer a purchase from scope alone.",
+    "POWER_APPS_REVIEW": "Source only. Identify the app or automation need that would justify retention. Only consider reassignment after premium dependencies have been resolved.",
+    "PSTN_RIGHTSIZE": "Source only. State the current and proposed calling option and which usage justifies the comparison. Preserve connectivity and separate partial coverage from complete zero calls.",
+    "PURVIEW_DLP_EXCLUDED": "Source only. Keep the onboarding decision first. Separate enforced, simulated and scoped controls. Only discuss a smaller plan when every required premium control can continue.",
+    "PURVIEW_DLP_OVERLAP": "Source only. Keep the onboarding decision first. Separate enforced, simulated and scoped controls. Only discuss a smaller plan when every required premium control can continue.",
+    "PURVIEW_DLP_SCOPE": "Source only. Keep the onboarding decision first. Separate enforced, simulated and scoped controls. Only discuss a smaller plan when every required premium control can continue.",
+    "REDUNDANT_ARCHIVE": "Source only. Identify the retained archiving supplier before suggesting release. If rights or preservation are unresolved, retain coverage and state why.",
+    "STALE_ACTIVATION": "Source only. Name the stale installation decision. Distinguish removing an obsolete activation from releasing a paid licence.",
+    "STANDALONE_APPS": "Source only. Name the desktop requirement that would change the decision. Avoid repeating a desktop question already settled elsewhere.",
+    "STORAGE_WARNING": "Source only. Name the constrained store, the likely consequence and the supported capacity or retention response. Keep it separate from a licence downgrade.",
+    "SUITE_INVERSION": "Source only. State the winning suite and retained add-ons. If there is no price benefit, present simplification only. Identify mutually exclusive voice routes.",
+    "TEAMS_STANDALONE_SHELFWARE": "Source only. Name the separate licence as a potential release, identify any continuing supplier and keep meetings, collaboration and calling intact.",
+    "TEAMS_TRIAL_TRANSITION": "Source only. Explain which coverage will remain before suggesting cleanup. State when the benefit is simpler administration without a reduction in spend.",
+    "UNATTENDED_COHOLD": "Source only. Separate human access from process licensing. Preserve the running automation and identify its owner before any change.",
+    "UNATTENDED_HUMAN_USE": "Source only. Separate human access from process licensing. Preserve the running automation and identify its owner before any change.",
+    "UNLICENSED_OD_DATA": "Source only. Lead with data preservation. Distinguish mailbox, OneDrive and inactive mailbox rights. Explain what needs protection and what remains unknown.",
+    "USAGE_OBSERVATION": "Source only. Use them to support an existing decision. For an isolated observation, explain what could change the licence choice or state that no change follows.",
+    "VISIO_SEEDED": "Source only. Ask which advanced feature is required. If none, suggest retaining the included web capability and releasing the separate plan.",
+    "WEB_MOBILE_ONLY": "Source only. Use them to support an existing decision. For an isolated observation, explain what could change the licence choice or state that no change follows.",
+    "WINDOWS_WASTE": "Source only. Separate current use signals from missing evidence. Release a standalone entitlement only when the device and access model permit it."
+  },
+  "OutsideRichSets": [
+    "AI_ADDON_OVERLAP",
+    "AI_OVERLAP_REVIEW",
+    "APPS_ARBITRAGE",
+    "ARBITRAGE",
+    "ARCHIVE_STORAGE",
+    "ARCHIVE_WASTE",
+    "BIZ_BASIC_REVIEW",
+    "BIZ_PREMIUM_INVERSION",
+    "BIZ_PURVIEW_REVIEW",
+    "BIZ_PURVIEW_WASTE",
+    "BUNDLE",
+    "BUNDLE_OPPORTUNITY",
+    "CALLING_PLAN_SHELFWARE",
+    "CLOUD_PC",
+    "COMPLIANCE_COVERAGE",
+    "COMPLIANCE_GAP",
+    "COPILOT",
+    "COPILOT_PREREQUISITE",
+    "COPILOT_SECURITY",
+    "COPILOT_STUDIO",
+    "CPC_PREREQUISITE",
+    "DATA_GAP",
+    "DEFENDER_OVERLAP",
+    "DEFENDER_REVIEW",
+    "DEVICE_ACCOUNT",
+    "DISABLED_ACCOUNT_REVIEW",
+    "DUPLICATE_NOTE",
+    "DUPLICATE_PERSON",
+    "E1_TO_BASIC",
+    "E3_TO_BP",
+    "ENTRA_BUNDLE",
+    "ENTRA_P2_DOWNGRADE",
+    "ENTRA_SUITE_OVERLAP",
+    "EXO_RIGHTSIZE",
+    "EXTERNAL_SHARING",
+    "FRANKENSTEIN",
+    "FRANKENSTEIN_BUNDLE",
+    "FRANKENSTEIN_FRONTLINE",
+    "FRONTLINE_COMPLIANCE",
+    "GUEST_ROOM_REVIEW",
+    "INTUNE_DEVICE_NEVER_SYNCED",
+    "INTUNE_DEVICE_STALE",
+    "INTUNE_ENROLLMENT_GAP",
+    "INTUNE_SHELFWARE",
+    "INTUNE_SUITE_OVERLAP",
+    "ONEDRIVE_STORAGE",
+    "OVER_LICENSED_ARCHIVE",
+    "PBI_PPU_ACCESS_REVIEW",
+    "PBI_PPU_SHELFWARE",
+    "PBI_PPU_TO_PRO",
+    "PBI_PPU_UNRESOLVED",
+    "PBI_PRO_WASTE",
+    "PBI_REVIEW",
+    "PBI_VIEWER_FREE",
+    "PIM_COMPLIANCE",
+    "POWER_APPS_REVIEW",
+    "PSTN_RIGHTSIZE",
+    "PURVIEW_DLP_EXCLUDED",
+    "PURVIEW_DLP_OVERLAP",
+    "PURVIEW_DLP_SCOPE",
+    "REDUNDANT_ARCHIVE",
+    "STALE_ACTIVATION",
+    "STANDALONE_APPS",
+    "STORAGE_WARNING",
+    "SUITE_INVERSION",
+    "TEAMS_STANDALONE_SHELFWARE",
+    "TEAMS_TRIAL_TRANSITION",
+    "UNATTENDED_COHOLD",
+    "UNATTENDED_HUMAN_USE",
+    "UNLICENSED_OD_DATA",
+    "USAGE_OBSERVATION",
+    "VISIO_SEEDED",
+    "WEB_MOBILE_ONLY",
+    "WINDOWS_WASTE"
+  ],
+  "Actions": [
+    "AI_ADDON_OVERLAP",
+    "APPS_ARBITRAGE",
+    "ARCHIVE_WASTE",
+    "AUDIO_CONF_SHELFWARE",
+    "AUTOMATION_ACCOUNT",
+    "BACKGROUND_SYNC",
+    "BIZ_BASIC_REVIEW",
+    "BIZ_DOWNGRADE",
+    "BIZ_PREMIUM_INVERSION",
+    "BIZ_PREMIUM_WASTE",
+    "BIZ_PURVIEW_WASTE",
+    "BUNDLE",
+    "BUNDLE_OPPORTUNITY",
+    "CA_COMPLIANCE",
+    "CA_MDO_COMBINED",
+    "CALLING_PLAN_SHELFWARE",
+    "COMPLIANCE_GAP",
+    "COPILOT_RECLAIM",
+    "COPILOT_WATCHLIST",
+    "CPC_DORMANT",
+    "CPC_LOW_USAGE",
+    "CPC_NEVER_SIGNED_IN",
+    "DEFENDER_OVERLAP",
+    "DEFENDER_REVIEW",
+    "DEVICE_ACCOUNT",
+    "DISABLED_ACCOUNT",
+    "DISABLED_ACCOUNT_REVIEW",
+    "DISABLED_SHARED_MAILBOX",
+    "DORMANT",
+    "DORMANT_ADMIN",
+    "DUPLICATE",
+    "DUPLICATE_REVIEW",
+    "E1_TO_BASIC",
+    "E3_TO_BP",
+    "E3_TO_E1",
+    "E5_VOICE",
+    "ENTRA_BUNDLE",
+    "ENTRA_P2_DOWNGRADE",
+    "ENTRA_SUITE_OVERLAP",
+    "EXO_KIOSK",
+    "EXO_ONLY_DOWNGRADE",
+    "EXO_RIGHTSIZE",
+    "EXO_SHELFWARE",
+    "F3_TO_F1",
+    "FORWARDING_MAILBOX",
+    "FRANKENSTEIN",
+    "FRANKENSTEIN_BUNDLE",
+    "FRANKENSTEIN_FRONTLINE",
+    "FRONTLINE",
+    "FRONTLINE_COMPLIANCE",
+    "FRONTLINE_DOWNGRADE",
+    "FRONTLINE_RESCUE",
+    "GUEST_REVIEW",
+    "INACTIVE_ADDON",
+    "INACTIVE_HOLD",
+    "INTUNE_DEVICE_NEVER_SYNCED",
+    "INTUNE_DEVICE_STALE",
+    "INTUNE_ENROLLMENT_GAP",
+    "INTUNE_SUITE_OVERLAP",
+    "LEGACY_SERVICE",
+    "MDO_COMPLIANCE",
+    "NEVER_ACTIVATED",
+    "NEVER_SIGNED_IN",
+    "NO_ACTIVITY",
+    "NON_HUMAN_ADDON",
+    "NON_HUMAN_PREMIUM",
+    "ONBOARDING_WATCH",
+    "OVER_LICENSED_ARCHIVE",
+    "OVERLAPPING",
+    "PBI_OVERLAP",
+    "PBI_PPU_ACCESS_REVIEW",
+    "PBI_PPU_SHELFWARE",
+    "PBI_PPU_TO_PRO",
+    "PBI_PPU_UNRESOLVED",
+    "PBI_PRO_WASTE",
+    "PBI_SHELFWARE",
+    "PBI_UNLICENSED_CONSUMER",
+    "PBI_VIEWER_BLOCKED",
+    "PBI_VIEWER_FREE",
+    "PIM_COMPLIANCE",
+    "PSTN_RIGHTSIZE",
+    "REDUNDANT_ARCHIVE",
+    "RISK_CA_COMPLIANCE",
+    "ROOM_EQUIPMENT",
+    "SHARED_MAILBOX",
+    "SHARED_MAILBOX_RETAIN",
+    "SHARED_MBX_CANDIDATE",
+    "STALE_ACTIVATION",
+    "STALE_SIGNIN",
+    "SUITE_INVERSION",
+    "TEAMS_PHONE_RIGHTSIZE",
+    "TEAMS_STANDALONE_SHELFWARE",
+    "TEAMS_UNBUNDLING",
+    "UNATTENDED_HUMAN_USE",
+    "VIRAL_CLEANUP",
+    "VISIO_SEEDED",
+    "WINDOWS_WASTE"
+  ],
+  "Grid": [
+    "nonGuestActive/SPE_E3=NEVER_ACTIVATED",
+    "nonGuestActive/SPE_E5=E5_VOICE,AUDIO_CONF_SHELFWARE,NEVER_ACTIVATED,PURVIEW_UNDERUTILIZED",
+    "nonGuestActive/ENTERPRISEPACK=NEVER_ACTIVATED",
+    "nonGuestActive/SPB=BIZ_PREMIUM_WASTE,NEVER_ACTIVATED",
+    "nonGuestActive/O365_BUSINESS_PREMIUM=SECURITY_GAP,NEVER_ACTIVATED",
+    "nonGuestActive/SPE_F1=",
+    "nonGuestActive/EXCHANGESTANDARD=EXO_KIOSK",
+    "nonGuestActive/SPE_E3+MCOEV=E5_CONSOLIDATION,TEAMS_PHONE,NEVER_ACTIVATED",
+    "nonGuestActive/SPE_E5+POWER_BI_PRO=DUPLICATE,E5_VOICE,AUDIO_CONF_SHELFWARE,NEVER_ACTIVATED,PURVIEW_UNDERUTILIZED",
+    "nonGuestActive/SPE_E3+Microsoft_365_Copilot=COPILOT_WATCHLIST,NEVER_ACTIVATED",
+    "nonGuestActiveCaWideMdo/SPE_E3=NEVER_ACTIVATED",
+    "nonGuestActiveCaWideMdo/SPE_E5=E5_VOICE,AUDIO_CONF_SHELFWARE,NEVER_ACTIVATED,PURVIEW_UNDERUTILIZED",
+    "nonGuestActiveCaWideMdo/ENTERPRISEPACK=CA_COMPLIANCE,NEVER_ACTIVATED",
+    "nonGuestActiveCaWideMdo/SPB=NEVER_ACTIVATED",
+    "nonGuestActiveCaWideMdo/O365_BUSINESS_PREMIUM=CA_MDO_COMBINED,SECURITY_GAP,NEVER_ACTIVATED",
+    "nonGuestActiveCaWideMdo/SPE_F1=MDO_COMPLIANCE",
+    "nonGuestActiveCaWideMdo/EXCHANGESTANDARD=CA_MDO_COMBINED,EXO_KIOSK",
+    "nonGuestActiveCaWideMdo/SPE_E3+MCOEV=E5_CONSOLIDATION,TEAMS_PHONE,NEVER_ACTIVATED",
+    "nonGuestActiveCaWideMdo/SPE_E5+POWER_BI_PRO=DUPLICATE,E5_VOICE,AUDIO_CONF_SHELFWARE,NEVER_ACTIVATED,PURVIEW_UNDERUTILIZED",
+    "nonGuestActiveCaWideMdo/SPE_E3+Microsoft_365_Copilot=COPILOT_WATCHLIST,NEVER_ACTIVATED",
+    "nonGuestDormant/SPE_E3=DORMANT",
+    "nonGuestDormant/SPE_E5=DORMANT,PURVIEW_UNDERUTILIZED",
+    "nonGuestDormant/ENTERPRISEPACK=DORMANT",
+    "nonGuestDormant/SPB=DORMANT",
+    "nonGuestDormant/O365_BUSINESS_PREMIUM=DORMANT,SECURITY_GAP",
+    "nonGuestDormant/SPE_F1=DORMANT",
+    "nonGuestDormant/EXCHANGESTANDARD=DORMANT",
+    "nonGuestDormant/SPE_E3+MCOEV=DORMANT,E5_CONSOLIDATION,TEAMS_PHONE",
+    "nonGuestDormant/SPE_E5+POWER_BI_PRO=DORMANT,DUPLICATE,PURVIEW_UNDERUTILIZED",
+    "nonGuestDormant/SPE_E3+Microsoft_365_Copilot=DORMANT",
+    "nonGuestDormantAdmin/SPE_E3=DORMANT_ADMIN,ADMIN_REVIEW",
+    "nonGuestDormantAdmin/SPE_E5=DORMANT_ADMIN,ADMIN_REVIEW,PURVIEW_UNDERUTILIZED",
+    "nonGuestDormantAdmin/ENTERPRISEPACK=DORMANT_ADMIN,ADMIN_REVIEW",
+    "nonGuestDormantAdmin/SPB=DORMANT_ADMIN,ADMIN_REVIEW",
+    "nonGuestDormantAdmin/O365_BUSINESS_PREMIUM=DORMANT_ADMIN,ADMIN_REVIEW,SECURITY_GAP",
+    "nonGuestDormantAdmin/SPE_F1=DORMANT_ADMIN,ADMIN_REVIEW",
+    "nonGuestDormantAdmin/EXCHANGESTANDARD=DORMANT_ADMIN,ADMIN_REVIEW",
+    "nonGuestDormantAdmin/SPE_E3+MCOEV=DORMANT_ADMIN,ADMIN_REVIEW,E5_CONSOLIDATION,TEAMS_PHONE",
+    "nonGuestDormantAdmin/SPE_E5+POWER_BI_PRO=DORMANT_ADMIN,ADMIN_REVIEW,DUPLICATE,PURVIEW_UNDERUTILIZED",
+    "nonGuestDormantAdmin/SPE_E3+Microsoft_365_Copilot=DORMANT_ADMIN,ADMIN_REVIEW",
+    "nonGuestDormantAdminHold/SPE_E3=DORMANT_ADMIN,ADMIN_REVIEW,TEAMS_UNBUNDLING",
+    "nonGuestDormantAdminHold/SPE_E5=DORMANT_ADMIN,ADMIN_REVIEW,PURVIEW_UNDERUTILIZED",
+    "nonGuestDormantAdminHold/ENTERPRISEPACK=DORMANT_ADMIN,ADMIN_REVIEW,TEAMS_UNBUNDLING",
+    "nonGuestDormantAdminHold/SPB=DORMANT_ADMIN,ADMIN_REVIEW,TEAMS_UNBUNDLING",
+    "nonGuestDormantAdminHold/O365_BUSINESS_PREMIUM=DORMANT_ADMIN,ADMIN_REVIEW,TEAMS_UNBUNDLING,SECURITY_GAP",
+    "nonGuestDormantAdminHold/SPE_F1=DORMANT_ADMIN,ADMIN_REVIEW,TEAMS_UNBUNDLING",
+    "nonGuestDormantAdminHold/EXCHANGESTANDARD=DORMANT_ADMIN,ADMIN_REVIEW",
+    "nonGuestDormantAdminHold/SPE_E3+MCOEV=DORMANT_ADMIN,ADMIN_REVIEW,E5_CONSOLIDATION,TEAMS_PHONE",
+    "nonGuestDormantAdminHold/SPE_E5+POWER_BI_PRO=DORMANT_ADMIN,ADMIN_REVIEW,DUPLICATE,PURVIEW_UNDERUTILIZED",
+    "nonGuestDormantAdminHold/SPE_E3+Microsoft_365_Copilot=DORMANT_ADMIN,ADMIN_REVIEW,TEAMS_UNBUNDLING,COPILOT_RECLAIM",
+    "nonGuestDormantDirSyncRecv/SPE_E3=DORMANT,ADMIN_REVIEW",
+    "nonGuestDormantDirSyncRecv/SPE_E5=DORMANT,ADMIN_REVIEW,PURVIEW_UNDERUTILIZED",
+    "nonGuestDormantDirSyncRecv/ENTERPRISEPACK=DORMANT,ADMIN_REVIEW",
+    "nonGuestDormantDirSyncRecv/SPB=DORMANT,ADMIN_REVIEW",
+    "nonGuestDormantDirSyncRecv/O365_BUSINESS_PREMIUM=DORMANT,ADMIN_REVIEW,SECURITY_GAP",
+    "nonGuestDormantDirSyncRecv/SPE_F1=DORMANT,ADMIN_REVIEW",
+    "nonGuestDormantDirSyncRecv/EXCHANGESTANDARD=DORMANT,ADMIN_REVIEW",
+    "nonGuestDormantDirSyncRecv/SPE_E3+MCOEV=DORMANT,ADMIN_REVIEW,E5_CONSOLIDATION,TEAMS_PHONE",
+    "nonGuestDormantDirSyncRecv/SPE_E5+POWER_BI_PRO=DORMANT,ADMIN_REVIEW,DUPLICATE,PURVIEW_UNDERUTILIZED",
+    "nonGuestDormantDirSyncRecv/SPE_E3+Microsoft_365_Copilot=DORMANT,ADMIN_REVIEW,COPILOT_WATCHLIST",
+    "nonGuestEmailEntitled/SPE_E3=TEAMS_UNBUNDLING,SPO_PLAN_MISMATCH,NEVER_ACTIVATED",
+    "nonGuestEmailEntitled/SPE_E5=TEAMS_UNBUNDLING,E5_VOICE,SPO_PLAN_MISMATCH,AUDIO_CONF_SHELFWARE,NEVER_ACTIVATED,PURVIEW_UNDERUTILIZED",
+    "nonGuestEmailEntitled/ENTERPRISEPACK=TEAMS_UNBUNDLING,SPO_PLAN_MISMATCH,NEVER_ACTIVATED",
+    "nonGuestEmailEntitled/SPB=TEAMS_UNBUNDLING,NEVER_ACTIVATED",
+    "nonGuestEmailEntitled/O365_BUSINESS_PREMIUM=TEAMS_UNBUNDLING,SECURITY_GAP,NEVER_ACTIVATED",
+    "nonGuestEmailEntitled/SPE_F1=TEAMS_UNBUNDLING",
+    "nonGuestEmailEntitled/EXCHANGESTANDARD=EXO_KIOSK,NO_APP_CLIENT,LOW_EXCHANGE",
+    "nonGuestEmailEntitled/SPE_E3+MCOEV=E5_CONSOLIDATION,TEAMS_UNBUNDLING,TEAMS_PHONE,SPO_PLAN_MISMATCH,E3_TO_E1,NEVER_ACTIVATED",
+    "nonGuestEmailEntitled/SPE_E5+POWER_BI_PRO=DUPLICATE,TEAMS_UNBUNDLING,E5_VOICE,SPO_PLAN_MISMATCH,AUDIO_CONF_SHELFWARE,NEVER_ACTIVATED,PURVIEW_UNDERUTILIZED",
+    "nonGuestEmailEntitled/SPE_E3+Microsoft_365_Copilot=TEAMS_UNBUNDLING,COPILOT_WATCHLIST,SPO_PLAN_MISMATCH,NEVER_ACTIVATED",
+    "nonGuestEmailOnly/SPE_E3=SPO_PLAN_MISMATCH,E3_TO_E1,NEVER_ACTIVATED",
+    "nonGuestEmailOnly/SPE_E5=E5_VOICE,SPO_PLAN_MISMATCH,AUDIO_CONF_SHELFWARE,EXO_ONLY_DOWNGRADE,NEVER_ACTIVATED,PURVIEW_UNDERUTILIZED",
+    "nonGuestEmailOnly/ENTERPRISEPACK=SPO_PLAN_MISMATCH,E3_TO_E1,NEVER_ACTIVATED",
+    "nonGuestEmailOnly/SPB=EXO_ONLY_DOWNGRADE,NEVER_ACTIVATED",
+    "nonGuestEmailOnly/O365_BUSINESS_PREMIUM=SECURITY_GAP,EXO_ONLY_DOWNGRADE,NEVER_ACTIVATED",
+    "nonGuestEmailOnly/SPE_F1=",
+    "nonGuestEmailOnly/EXCHANGESTANDARD=EXO_KIOSK,NO_APP_CLIENT",
+    "nonGuestEmailOnly/SPE_E3+MCOEV=E5_CONSOLIDATION,TEAMS_PHONE,SPO_PLAN_MISMATCH,E3_TO_E1,NEVER_ACTIVATED",
+    "nonGuestEmailOnly/SPE_E5+POWER_BI_PRO=DUPLICATE,E5_VOICE,SPO_PLAN_MISMATCH,AUDIO_CONF_SHELFWARE,EXO_ONLY_DOWNGRADE,NEVER_ACTIVATED,PURVIEW_UNDERUTILIZED",
+    "nonGuestEmailOnly/SPE_E3+Microsoft_365_Copilot=COPILOT_WATCHLIST,SPO_PLAN_MISMATCH,E3_TO_E1,NEVER_ACTIVATED",
+    "nonGuestEmailOnlyHold/SPE_E3=SPO_PLAN_MISMATCH,EXO_ONLY_DOWNGRADE,NEVER_ACTIVATED",
+    "nonGuestEmailOnlyHold/SPE_E5=E5_VOICE,SPO_PLAN_MISMATCH,AUDIO_CONF_SHELFWARE,EXO_ONLY_DOWNGRADE,NEVER_ACTIVATED,PURVIEW_UNDERUTILIZED",
+    "nonGuestEmailOnlyHold/ENTERPRISEPACK=SPO_PLAN_MISMATCH,EXO_ONLY_DOWNGRADE,NEVER_ACTIVATED",
+    "nonGuestEmailOnlyHold/SPB=EXO_ONLY_DOWNGRADE,NEVER_ACTIVATED",
+    "nonGuestEmailOnlyHold/O365_BUSINESS_PREMIUM=SECURITY_GAP,EXO_ONLY_DOWNGRADE,NEVER_ACTIVATED",
+    "nonGuestEmailOnlyHold/SPE_F1=",
+    "nonGuestEmailOnlyHold/EXCHANGESTANDARD=NO_APP_CLIENT",
+    "nonGuestEmailOnlyHold/SPE_E3+MCOEV=E5_CONSOLIDATION,TEAMS_PHONE,SPO_PLAN_MISMATCH,EXO_ONLY_DOWNGRADE,NEVER_ACTIVATED",
+    "nonGuestEmailOnlyHold/SPE_E5+POWER_BI_PRO=DUPLICATE,E5_VOICE,SPO_PLAN_MISMATCH,AUDIO_CONF_SHELFWARE,EXO_ONLY_DOWNGRADE,NEVER_ACTIVATED,PURVIEW_UNDERUTILIZED",
+    "nonGuestEmailOnlyHold/SPE_E3+Microsoft_365_Copilot=COPILOT_WATCHLIST,SPO_PLAN_MISMATCH,EXO_ONLY_DOWNGRADE,NEVER_ACTIVATED",
+    "nonGuestEmailOnlyOd50g/SPE_E3=SPO_PLAN_MISMATCH,E3_TO_E1,NEVER_ACTIVATED",
+    "nonGuestEmailOnlyOd50g/SPE_E5=E5_VOICE,SPO_PLAN_MISMATCH,AUDIO_CONF_SHELFWARE,EXO_ONLY_DOWNGRADE,NEVER_ACTIVATED,PURVIEW_UNDERUTILIZED",
+    "nonGuestEmailOnlyOd50g/ENTERPRISEPACK=SPO_PLAN_MISMATCH,E3_TO_E1,NEVER_ACTIVATED",
+    "nonGuestEmailOnlyOd50g/SPB=EXO_ONLY_DOWNGRADE,BIZ_PREMIUM_WASTE,NEVER_ACTIVATED",
+    "nonGuestEmailOnlyOd50g/O365_BUSINESS_PREMIUM=SECURITY_GAP,EXO_ONLY_DOWNGRADE,NEVER_ACTIVATED",
+    "nonGuestEmailOnlyOd50g/SPE_F1=OD_KIOSK_WASTE",
+    "nonGuestEmailOnlyOd50g/EXCHANGESTANDARD=WORKLOAD_DATA_RISK,EXO_KIOSK,NO_APP_CLIENT",
+    "nonGuestEmailOnlyOd50g/SPE_E3+MCOEV=E5_CONSOLIDATION,TEAMS_PHONE,SPO_PLAN_MISMATCH,E3_TO_E1,NEVER_ACTIVATED",
+    "nonGuestEmailOnlyOd50g/SPE_E5+POWER_BI_PRO=DUPLICATE,E5_VOICE,SPO_PLAN_MISMATCH,AUDIO_CONF_SHELFWARE,EXO_ONLY_DOWNGRADE,NEVER_ACTIVATED,PURVIEW_UNDERUTILIZED",
+    "nonGuestEmailOnlyOd50g/SPE_E3+Microsoft_365_Copilot=COPILOT_WATCHLIST,SPO_PLAN_MISMATCH,E3_TO_E1,NEVER_ACTIVATED",
+    "nonGuestNoAct/SPE_E3=NO_ACTIVITY",
+    "nonGuestNoAct/SPE_E5=NO_ACTIVITY,PURVIEW_UNDERUTILIZED",
+    "nonGuestNoAct/ENTERPRISEPACK=NO_ACTIVITY",
+    "nonGuestNoAct/SPB=NO_ACTIVITY",
+    "nonGuestNoAct/O365_BUSINESS_PREMIUM=NO_ACTIVITY,SECURITY_GAP",
+    "nonGuestNoAct/SPE_F1=NO_ACTIVITY",
+    "nonGuestNoAct/EXCHANGESTANDARD=NO_ACTIVITY",
+    "nonGuestNoAct/SPE_E3+MCOEV=NO_ACTIVITY,TEAMS_PHONE",
+    "nonGuestNoAct/SPE_E5+POWER_BI_PRO=NO_ACTIVITY,PURVIEW_UNDERUTILIZED",
+    "nonGuestNoAct/SPE_E3+Microsoft_365_Copilot=NO_ACTIVITY",
+    "nonGuestNoActBigMbx/SPE_E3=NO_ACTIVITY,COLD_STORAGE",
+    "nonGuestNoActBigMbx/SPE_E5=NO_ACTIVITY,COLD_STORAGE,PURVIEW_UNDERUTILIZED",
+    "nonGuestNoActBigMbx/ENTERPRISEPACK=NO_ACTIVITY,COLD_STORAGE",
+    "nonGuestNoActBigMbx/SPB=NO_ACTIVITY,COLD_STORAGE",
+    "nonGuestNoActBigMbx/O365_BUSINESS_PREMIUM=NO_ACTIVITY,COLD_STORAGE,SECURITY_GAP",
+    "nonGuestNoActBigMbx/SPE_F1=NO_ACTIVITY,MAILBOX_STORAGE",
+    "nonGuestNoActBigMbx/EXCHANGESTANDARD=NO_ACTIVITY,MAILBOX_STORAGE",
+    "nonGuestNoActBigMbx/SPE_E3+MCOEV=NO_ACTIVITY,COLD_STORAGE,TEAMS_PHONE",
+    "nonGuestNoActBigMbx/SPE_E5+POWER_BI_PRO=NO_ACTIVITY,COLD_STORAGE,PURVIEW_UNDERUTILIZED",
+    "nonGuestNoActBigMbx/SPE_E3+Microsoft_365_Copilot=NO_ACTIVITY,COLD_STORAGE",
+    "nonGuestOdSync/SPE_E3=BACKGROUND_SYNC",
+    "nonGuestOdSync/SPE_E5=BACKGROUND_SYNC,PURVIEW_UNDERUTILIZED",
+    "nonGuestOdSync/ENTERPRISEPACK=BACKGROUND_SYNC",
+    "nonGuestOdSync/SPB=BACKGROUND_SYNC",
+    "nonGuestOdSync/O365_BUSINESS_PREMIUM=BACKGROUND_SYNC,SECURITY_GAP",
+    "nonGuestOdSync/SPE_F1=BACKGROUND_SYNC",
+    "nonGuestOdSync/EXCHANGESTANDARD=BACKGROUND_SYNC",
+    "nonGuestOdSync/SPE_E3+MCOEV=BACKGROUND_SYNC,TEAMS_PHONE",
+    "nonGuestOdSync/SPE_E5+POWER_BI_PRO=BACKGROUND_SYNC,PURVIEW_UNDERUTILIZED",
+    "nonGuestOdSync/SPE_E3+Microsoft_365_Copilot=BACKGROUND_SYNC,COPILOT_WATCHLIST",
+    "nonGuestF1Fit/SPE_E3=FRONTLINE",
+    "nonGuestF1Fit/SPE_E5=FRONTLINE_BLOCKED,TEAMS_UNBUNDLING,E5_VOICE,AUDIO_CONF_SHELFWARE,PURVIEW_UNDERUTILIZED",
+    "nonGuestF1Fit/ENTERPRISEPACK=FRONTLINE",
+    "nonGuestF1Fit/SPB=FRONTLINE",
+    "nonGuestF1Fit/O365_BUSINESS_PREMIUM=TEAMS_UNBUNDLING,SECURITY_GAP,NEVER_ACTIVATED",
+    "nonGuestF1Fit/SPE_F1=TEAMS_UNBUNDLING,F3_TO_F1",
+    "nonGuestF1Fit/EXCHANGESTANDARD=EXO_SHELFWARE",
+    "nonGuestF1Fit/SPE_E3+MCOEV=FRONTLINE,TEAMS_PHONE",
+    "nonGuestF1Fit/SPE_E5+POWER_BI_PRO=DUPLICATE,FRONTLINE_BLOCKED,TEAMS_UNBUNDLING,E5_VOICE,AUDIO_CONF_SHELFWARE,PURVIEW_UNDERUTILIZED",
+    "nonGuestF1Fit/SPE_E3+Microsoft_365_Copilot=FRONTLINE,COPILOT_WATCHLIST",
+    "nonGuestSharedMbxHold/SPE_E3=SHARED_MAILBOX_HOLD",
+    "nonGuestSharedMbxHold/SPE_E5=SHARED_MAILBOX_HOLD,E5_VOICE,AUDIO_CONF_SHELFWARE",
+    "nonGuestSharedMbxHold/ENTERPRISEPACK=SHARED_MAILBOX_HOLD",
+    "nonGuestSharedMbxHold/SPB=SHARED_MAILBOX_HOLD",
+    "nonGuestSharedMbxHold/O365_BUSINESS_PREMIUM=SHARED_MAILBOX_HOLD,SECURITY_GAP",
+    "nonGuestSharedMbxHold/SPE_F1=SHARED_MAILBOX_HOLD",
+    "nonGuestSharedMbxHold/EXCHANGESTANDARD=SHARED_MAILBOX_HOLD",
+    "nonGuestSharedMbxHold/SPE_E3+MCOEV=SHARED_MAILBOX_HOLD,E5_CONSOLIDATION,TEAMS_PHONE_RIGHTSIZE",
+    "nonGuestSharedMbxHold/SPE_E5+POWER_BI_PRO=SHARED_MAILBOX_HOLD,NON_HUMAN_ADDON,E5_VOICE,AUDIO_CONF_SHELFWARE",
+    "nonGuestSharedMbxHold/SPE_E3+Microsoft_365_Copilot=SHARED_MAILBOX_HOLD,NON_HUMAN_ADDON",
+    "nonGuestSharedMbxIdleMdo/SPE_E3=SHARED_MAILBOX",
+    "nonGuestSharedMbxIdleMdo/SPE_E5=SHARED_MAILBOX,E5_VOICE,AUDIO_CONF_SHELFWARE",
+    "nonGuestSharedMbxIdleMdo/ENTERPRISEPACK=SHARED_MAILBOX",
+    "nonGuestSharedMbxIdleMdo/SPB=SHARED_MAILBOX",
+    "nonGuestSharedMbxIdleMdo/O365_BUSINESS_PREMIUM=SHARED_MAILBOX,SECURITY_GAP",
+    "nonGuestSharedMbxIdleMdo/SPE_F1=SHARED_MAILBOX",
+    "nonGuestSharedMbxIdleMdo/EXCHANGESTANDARD=SHARED_MAILBOX",
+    "nonGuestSharedMbxIdleMdo/SPE_E3+MCOEV=SHARED_MAILBOX,E5_CONSOLIDATION,TEAMS_PHONE_RIGHTSIZE",
+    "nonGuestSharedMbxIdleMdo/SPE_E5+POWER_BI_PRO=SHARED_MAILBOX,NON_HUMAN_ADDON,E5_VOICE,AUDIO_CONF_SHELFWARE",
+    "nonGuestSharedMbxIdleMdo/SPE_E3+Microsoft_365_Copilot=SHARED_MAILBOX",
+    "disabledPlain/SPE_E3=DISABLED_ACCOUNT",
+    "disabledPlain/SPE_E5=DISABLED_ACCOUNT",
+    "disabledPlain/ENTERPRISEPACK=DISABLED_ACCOUNT",
+    "disabledPlain/SPB=DISABLED_ACCOUNT",
+    "disabledPlain/O365_BUSINESS_PREMIUM=DISABLED_ACCOUNT",
+    "disabledPlain/SPE_F1=DISABLED_ACCOUNT",
+    "disabledPlain/EXCHANGESTANDARD=DISABLED_ACCOUNT",
+    "disabledPlain/SPE_E3+MCOEV=DISABLED_ACCOUNT",
+    "disabledPlain/SPE_E5+POWER_BI_PRO=DISABLED_ACCOUNT",
+    "disabledPlain/SPE_E3+Microsoft_365_Copilot=DISABLED_ACCOUNT",
+    "disabledHold/SPE_E3=INACTIVE_HOLD",
+    "disabledHold/SPE_E5=INACTIVE_HOLD",
+    "disabledHold/ENTERPRISEPACK=INACTIVE_HOLD",
+    "disabledHold/SPB=INACTIVE_HOLD",
+    "disabledHold/O365_BUSINESS_PREMIUM=INACTIVE_HOLD",
+    "disabledHold/SPE_F1=INACTIVE_HOLD",
+    "disabledHold/EXCHANGESTANDARD=INACTIVE_HOLD",
+    "disabledHold/SPE_E3+MCOEV=INACTIVE_HOLD",
+    "disabledHold/SPE_E5+POWER_BI_PRO=INACTIVE_HOLD",
+    "disabledHold/SPE_E3+Microsoft_365_Copilot=INACTIVE_HOLD",
+    "disabledSharedMdo/SPE_E3=DISABLED_SHARED_MAILBOX",
+    "disabledSharedMdo/SPE_E5=DISABLED_SHARED_MAILBOX",
+    "disabledSharedMdo/ENTERPRISEPACK=DISABLED_SHARED_MAILBOX",
+    "disabledSharedMdo/SPB=DISABLED_SHARED_MAILBOX",
+    "disabledSharedMdo/O365_BUSINESS_PREMIUM=DISABLED_SHARED_MAILBOX",
+    "disabledSharedMdo/SPE_F1=DISABLED_SHARED_MAILBOX",
+    "disabledSharedMdo/EXCHANGESTANDARD=DISABLED_SHARED_MAILBOX",
+    "disabledSharedMdo/SPE_E3+MCOEV=DISABLED_SHARED_MAILBOX",
+    "disabledSharedMdo/SPE_E5+POWER_BI_PRO=DISABLED_SHARED_MAILBOX",
+    "disabledSharedMdo/SPE_E3+Microsoft_365_Copilot=DISABLED_SHARED_MAILBOX",
+    "gDormantCa/SPE_E3=DORMANT,GUEST_REVIEW",
+    "gDormantCa/SPE_E5=DORMANT,GUEST_REVIEW",
+    "gDormantCa/ENTERPRISEPACK=DORMANT,CA_COMPLIANCE,GUEST_REVIEW",
+    "gDormantCa/SPB=DORMANT,GUEST_REVIEW",
+    "gDormantCa/O365_BUSINESS_PREMIUM=DORMANT,CA_COMPLIANCE,GUEST_REVIEW,SECURITY_GAP",
+    "gDormantCa/SPE_F1=DORMANT,GUEST_REVIEW",
+    "gDormantCa/EXCHANGESTANDARD=DORMANT,CA_COMPLIANCE,GUEST_REVIEW",
+    "gDormantCa/SPE_E3+MCOEV=DORMANT,E5_CONSOLIDATION,TEAMS_PHONE,GUEST_REVIEW",
+    "gDormantCa/SPE_E5+POWER_BI_PRO=DORMANT,DUPLICATE,GUEST_REVIEW",
+    "gDormantCa/SPE_E3+Microsoft_365_Copilot=DORMANT,GUEST_REVIEW",
+    "gMbxCaMdo/SPE_E3=TEAMS_UNBUNDLING,GUEST_REVIEW",
+    "gMbxCaMdo/SPE_E5=TEAMS_UNBUNDLING,GUEST_REVIEW,E5_VOICE,SPO_PLAN_MISMATCH,AUDIO_CONF_SHELFWARE",
+    "gMbxCaMdo/ENTERPRISEPACK=TEAMS_UNBUNDLING,CA_COMPLIANCE,GUEST_REVIEW",
+    "gMbxCaMdo/SPB=TEAMS_UNBUNDLING,GUEST_REVIEW",
+    "gMbxCaMdo/O365_BUSINESS_PREMIUM=TEAMS_UNBUNDLING,CA_COMPLIANCE,GUEST_REVIEW,SECURITY_GAP",
+    "gMbxCaMdo/SPE_F1=TEAMS_UNBUNDLING,GUEST_REVIEW,F3_TO_F1",
+    "gMbxCaMdo/EXCHANGESTANDARD=CA_COMPLIANCE,GUEST_REVIEW,EXO_SHELFWARE",
+    "gMbxCaMdo/SPE_E3+MCOEV=E5_CONSOLIDATION,TEAMS_UNBUNDLING,TEAMS_PHONE,GUEST_REVIEW,SPO_PLAN_MISMATCH,E3_TO_E1",
+    "gMbxCaMdo/SPE_E5+POWER_BI_PRO=DUPLICATE,TEAMS_UNBUNDLING,GUEST_REVIEW,E5_VOICE,SPO_PLAN_MISMATCH,AUDIO_CONF_SHELFWARE",
+    "gMbxCaMdo/SPE_E3+Microsoft_365_Copilot=TEAMS_UNBUNDLING,COPILOT_RECLAIM,GUEST_REVIEW",
+    "gMbxHold/SPE_E3=TEAMS_UNBUNDLING,GUEST_REVIEW",
+    "gMbxHold/SPE_E5=TEAMS_UNBUNDLING,GUEST_REVIEW,E5_VOICE,SPO_PLAN_MISMATCH,AUDIO_CONF_SHELFWARE",
+    "gMbxHold/ENTERPRISEPACK=TEAMS_UNBUNDLING,GUEST_REVIEW",
+    "gMbxHold/SPB=TEAMS_UNBUNDLING,GUEST_REVIEW",
+    "gMbxHold/O365_BUSINESS_PREMIUM=TEAMS_UNBUNDLING,GUEST_REVIEW,SECURITY_GAP",
+    "gMbxHold/SPE_F1=TEAMS_UNBUNDLING,GUEST_REVIEW",
+    "gMbxHold/EXCHANGESTANDARD=GUEST_REVIEW",
+    "gMbxHold/SPE_E3+MCOEV=E5_CONSOLIDATION,TEAMS_UNBUNDLING,TEAMS_PHONE,GUEST_REVIEW,SPO_PLAN_MISMATCH",
+    "gMbxHold/SPE_E5+POWER_BI_PRO=DUPLICATE,TEAMS_UNBUNDLING,GUEST_REVIEW,E5_VOICE,SPO_PLAN_MISMATCH,AUDIO_CONF_SHELFWARE",
+    "gMbxHold/SPE_E3+Microsoft_365_Copilot=TEAMS_UNBUNDLING,COPILOT_RECLAIM,GUEST_REVIEW",
+    "exMeasuredWeb/SPE_E3=FRONTLINE",
+    "exMeasuredWeb/SPE_E5=FRONTLINE_BLOCKED,E5_VOICE,AUDIO_CONF_SHELFWARE,PURVIEW_UNDERUTILIZED",
+    "exMeasuredWeb/ENTERPRISEPACK=FRONTLINE",
+    "exMeasuredWeb/SPB=FRONTLINE",
+    "exMeasuredWeb/O365_BUSINESS_PREMIUM=SECURITY_GAP,BIZ_DOWNGRADE,NEVER_ACTIVATED",
+    "exMeasuredWeb/SPE_F1=",
+    "exMeasuredWeb/EXCHANGESTANDARD=EXO_KIOSK,LOW_EXCHANGE",
+    "exMeasuredWeb/SPE_E3+MCOEV=FRONTLINE,TEAMS_PHONE",
+    "exMeasuredWeb/SPE_E5+POWER_BI_PRO=DUPLICATE,FRONTLINE_BLOCKED,E5_VOICE,AUDIO_CONF_SHELFWARE,PURVIEW_UNDERUTILIZED",
+    "exMeasuredWeb/SPE_E3+Microsoft_365_Copilot=FRONTLINE,COPILOT_WATCHLIST",
+    "exMeasuredArchiveWebCaMdo/SPE_E3=FRONTLINE_RESCUE",
+    "exMeasuredArchiveWebCaMdo/SPE_E5=FRONTLINE_BLOCKED,E5_VOICE,AUDIO_CONF_SHELFWARE,PURVIEW_UNDERUTILIZED",
+    "exMeasuredArchiveWebCaMdo/ENTERPRISEPACK=FRONTLINE_RESCUE,CA_COMPLIANCE",
+    "exMeasuredArchiveWebCaMdo/SPB=FRONTLINE_RESCUE",
+    "exMeasuredArchiveWebCaMdo/O365_BUSINESS_PREMIUM=CA_MDO_COMBINED,SECURITY_GAP,BIZ_DOWNGRADE,NEVER_ACTIVATED",
+    "exMeasuredArchiveWebCaMdo/SPE_F1=MDO_COMPLIANCE",
+    "exMeasuredArchiveWebCaMdo/EXCHANGESTANDARD=CA_MDO_COMBINED,EXO_KIOSK,LOW_EXCHANGE",
+    "exMeasuredArchiveWebCaMdo/SPE_E3+MCOEV=FRONTLINE_RESCUE,TEAMS_PHONE",
+    "exMeasuredArchiveWebCaMdo/SPE_E5+POWER_BI_PRO=DUPLICATE,FRONTLINE_BLOCKED,E5_VOICE,AUDIO_CONF_SHELFWARE,PURVIEW_UNDERUTILIZED",
+    "exMeasuredArchiveWebCaMdo/SPE_E3+Microsoft_365_Copilot=FRONTLINE_RESCUE,COPILOT_WATCHLIST",
+    "exMeasuredLegacy/SPE_E3=LEGACY_SERVICE",
+    "exMeasuredLegacy/SPE_E5=LEGACY_SERVICE,E5_VOICE,SPO_PLAN_MISMATCH,AUDIO_CONF_SHELFWARE,NEVER_ACTIVATED,PURVIEW_UNDERUTILIZED",
+    "exMeasuredLegacy/ENTERPRISEPACK=LEGACY_SERVICE",
+    "exMeasuredLegacy/SPB=LEGACY_SERVICE",
+    "exMeasuredLegacy/O365_BUSINESS_PREMIUM=LEGACY_SERVICE,SECURITY_GAP",
+    "exMeasuredLegacy/SPE_F1=LEGACY_SERVICE",
+    "exMeasuredLegacy/EXCHANGESTANDARD=EXO_KIOSK,NO_APP_CLIENT,LOW_EXCHANGE",
+    "exMeasuredLegacy/SPE_E3+MCOEV=E5_CONSOLIDATION,TEAMS_PHONE,LEGACY_SERVICE,SPO_PLAN_MISMATCH,E3_TO_E1,NEVER_ACTIVATED",
+    "exMeasuredLegacy/SPE_E5+POWER_BI_PRO=DUPLICATE,LEGACY_SERVICE,E5_VOICE,SPO_PLAN_MISMATCH,AUDIO_CONF_SHELFWARE,NEVER_ACTIVATED,PURVIEW_UNDERUTILIZED",
+    "exMeasuredLegacy/SPE_E3+Microsoft_365_Copilot=COPILOT_WATCHLIST,LEGACY_SERVICE",
+    "exForwardWeb/SPE_E3=FRONTLINE,FORWARDING_MAILBOX",
+    "exForwardWeb/SPE_E5=FRONTLINE_BLOCKED,FORWARDING_MAILBOX,E5_VOICE,AUDIO_CONF_SHELFWARE,PURVIEW_UNDERUTILIZED",
+    "exForwardWeb/ENTERPRISEPACK=FRONTLINE,FORWARDING_MAILBOX",
+    "exForwardWeb/SPB=FRONTLINE,FORWARDING_MAILBOX",
+    "exForwardWeb/O365_BUSINESS_PREMIUM=FORWARDING_MAILBOX,SECURITY_GAP,BIZ_DOWNGRADE,NEVER_ACTIVATED",
+    "exForwardWeb/SPE_F1=FORWARDING_MAILBOX",
+    "exForwardWeb/EXCHANGESTANDARD=FORWARDING_MAILBOX,EXO_KIOSK,LOW_EXCHANGE",
+    "exForwardWeb/SPE_E3+MCOEV=FRONTLINE,TEAMS_PHONE,FORWARDING_MAILBOX",
+    "exForwardWeb/SPE_E5+POWER_BI_PRO=DUPLICATE,FRONTLINE_BLOCKED,FORWARDING_MAILBOX,E5_VOICE,AUDIO_CONF_SHELFWARE,PURVIEW_UNDERUTILIZED",
+    "exForwardWeb/SPE_E3+Microsoft_365_Copilot=FRONTLINE,COPILOT_WATCHLIST,FORWARDING_MAILBOX",
+    "nonGuestNever/SPE_E3=NEVER_SIGNED_IN",
+    "nonGuestNever/SPE_E5=NEVER_SIGNED_IN,PURVIEW_UNDERUTILIZED",
+    "nonGuestNever/ENTERPRISEPACK=NEVER_SIGNED_IN",
+    "nonGuestNever/SPB=NEVER_SIGNED_IN",
+    "nonGuestNever/O365_BUSINESS_PREMIUM=NEVER_SIGNED_IN,SECURITY_GAP",
+    "nonGuestNever/SPE_F1=NEVER_SIGNED_IN",
+    "nonGuestNever/EXCHANGESTANDARD=NEVER_SIGNED_IN",
+    "nonGuestNever/SPE_E3+MCOEV=NEVER_SIGNED_IN,E5_CONSOLIDATION,TEAMS_PHONE",
+    "nonGuestNever/SPE_E5+POWER_BI_PRO=NEVER_SIGNED_IN,DUPLICATE,PURVIEW_UNDERUTILIZED",
+    "nonGuestNever/SPE_E3+Microsoft_365_Copilot=NEVER_SIGNED_IN",
+    "nonGuestLowTeams/SPE_E3=FRONTLINE",
+    "nonGuestLowTeams/SPE_E5=FRONTLINE_BLOCKED,E5_VOICE,AUDIO_CONF_SHELFWARE,PURVIEW_UNDERUTILIZED",
+    "nonGuestLowTeams/ENTERPRISEPACK=FRONTLINE",
+    "nonGuestLowTeams/SPB=FRONTLINE",
+    "nonGuestLowTeams/O365_BUSINESS_PREMIUM=SECURITY_GAP,BIZ_DOWNGRADE,NEVER_ACTIVATED",
+    "nonGuestLowTeams/SPE_F1=F3_TO_F1",
+    "nonGuestLowTeams/EXCHANGESTANDARD=EXO_SHELFWARE,LOW_EXCHANGE,LOW_TEAMS",
+    "nonGuestLowTeams/SPE_E3+MCOEV=FRONTLINE,TEAMS_PHONE",
+    "nonGuestLowTeams/SPE_E5+POWER_BI_PRO=DUPLICATE,FRONTLINE_BLOCKED,E5_VOICE,AUDIO_CONF_SHELFWARE,PURVIEW_UNDERUTILIZED",
+    "nonGuestLowTeams/SPE_E3+Microsoft_365_Copilot=FRONTLINE,COPILOT_WATCHLIST",
+    "roomHold/SPE_E3=ROOM_EQUIPMENT",
+    "roomHold/SPE_E5=ROOM_EQUIPMENT,E5_VOICE,AUDIO_CONF_SHELFWARE",
+    "roomHold/ENTERPRISEPACK=ROOM_EQUIPMENT",
+    "roomHold/SPB=ROOM_EQUIPMENT",
+    "roomHold/O365_BUSINESS_PREMIUM=SECURITY_GAP,ROOM_EQUIPMENT",
+    "roomHold/SPE_F1=ROOM_EQUIPMENT",
+    "roomHold/EXCHANGESTANDARD=ROOM_EQUIPMENT",
+    "roomHold/SPE_E3+MCOEV=E5_CONSOLIDATION,TEAMS_PHONE_RIGHTSIZE,ROOM_EQUIPMENT",
+    "roomHold/SPE_E5+POWER_BI_PRO=NON_HUMAN_ADDON,ROOM_EQUIPMENT,E5_VOICE,AUDIO_CONF_SHELFWARE",
+    "roomHold/SPE_E3+Microsoft_365_Copilot=NON_HUMAN_ADDON,ROOM_EQUIPMENT",
+    "nonGuestActivePbiNoEvents/SPE_E3=NEVER_ACTIVATED",
+    "nonGuestActivePbiNoEvents/SPE_E5=E5_VOICE,AUDIO_CONF_SHELFWARE,NEVER_ACTIVATED,PURVIEW_UNDERUTILIZED",
+    "nonGuestActivePbiNoEvents/ENTERPRISEPACK=NEVER_ACTIVATED",
+    "nonGuestActivePbiNoEvents/SPB=BIZ_PREMIUM_WASTE,NEVER_ACTIVATED",
+    "nonGuestActivePbiNoEvents/O365_BUSINESS_PREMIUM=SECURITY_GAP,NEVER_ACTIVATED",
+    "nonGuestActivePbiNoEvents/SPE_F1=",
+    "nonGuestActivePbiNoEvents/EXCHANGESTANDARD=EXO_KIOSK",
+    "nonGuestActivePbiNoEvents/SPE_E3+MCOEV=E5_CONSOLIDATION,TEAMS_PHONE,NEVER_ACTIVATED",
+    "nonGuestActivePbiNoEvents/SPE_E5+POWER_BI_PRO=DUPLICATE,E5_VOICE,AUDIO_CONF_SHELFWARE,NEVER_ACTIVATED,PURVIEW_UNDERUTILIZED",
+    "nonGuestActivePbiNoEvents/SPE_E3+Microsoft_365_Copilot=COPILOT_WATCHLIST,NEVER_ACTIVATED",
+    "Focus01=CA_COMPLIANCE",
+    "Focus02=LICENSE_ERROR",
+    "Focus03=OVERLAPPING",
+    "Focus04=CA_COMPLIANCE",
+    "Focus05=UNLICENSED_DATA",
+    "Focus06=INACTIVE_MAILBOX_FREE"
+  ],
+  "Examples": [
+    "S01=CA_MDO_COMBINED",
+    "S02=CA_COMPLIANCE",
+    "S03=CA_COMPLIANCE",
+    "S04=MDO_COMPLIANCE",
+    "S05=RISK_CA_COMPLIANCE",
+    "S06=SECURITY_GAP",
+    "S07=DISABLED_ACCOUNT",
+    "S08=DISABLED_ACCOUNT",
+    "S09=INACTIVE_HOLD",
+    "S10=SHARED_MAILBOX_HOLD",
+    "S11=UNLICENSED_DATA",
+    "S12=INACTIVE_MAILBOX_FREE",
+    "S13=UNLICENSED_DATA",
+    "S14=DORMANT",
+    "S15=DORMANT",
+    "S16=STALE_SIGNIN",
+    "S17=NEVER_SIGNED_IN",
+    "S18=NEVER_SIGNED_IN",
+    "S19=ONBOARDING_WATCH",
+    "S20=AUTOMATION_ACCOUNT",
+    "S21=BACKGROUND_SYNC",
+    "S22=NO_ACTIVITY",
+    "S23=NO_APP_CLIENT",
+    "S24=ADMIN_REVIEW",
+    "S25=DORMANT_ADMIN",
+    "S26=GUEST_REVIEW",
+    "S27=GUEST_REVIEW",
+    "S28=SHARED_MAILBOX",
+    "S29=SHARED_MAILBOX",
+    "S30=DISABLED_SHARED_MAILBOX",
+    "S31=SHARED_MBX_CANDIDATE",
+    "S32=EXO_SHELFWARE",
+    "S33=FORWARDING_MAILBOX",
+    "S34=LEGACY_SERVICE",
+    "S35=EXO_KIOSK",
+    "S36=ROOM_EQUIPMENT",
+    "S37=OD_KIOSK_WASTE",
+    "S38=INACTIVE_ADDON",
+    "S39=TEAMS_PHONE",
+    "S40=TEAMS_PHONE",
+    "S41=TEAMS_UNBUNDLING",
+    "S42=COPILOT_ACTIVE",
+    "S43=COPILOT_WATCHLIST",
+    "S44=CPC_DORMANT",
+    "S45=CPC_NEVER_SIGNED_IN",
+    "S46=CPC_LOW_USAGE",
+    "S47=PBI_SHELFWARE",
+    "S48=PBI_SHELFWARE",
+    "S49=PBI_VIEWER_BLOCKED",
+    "S50=PBI_UNLICENSED_CONSUMER",
+    "S51=PBI_OVERLAP",
+    "S52=OVERLAPPING",
+    "S53=LICENSE_ERROR",
+    "S54=VIRAL_CLEANUP",
+    "S55=DUPLICATE",
+    "S56=DUPLICATE_REVIEW",
+    "S57=E5_CONSOLIDATION",
+    "S58=BIZ_PREMIUM_WASTE",
+    "S59=E3_TO_E1",
+    "S60=SPO_PLAN_MISMATCH",
+    "S61=NEVER_ACTIVATED",
+    "S62=FRONTLINE",
+    "S63=FRONTLINE_DOWNGRADE",
+    "S64=FRONTLINE_DOWNGRADE",
+    "S65=FRONTLINE_RESCUE",
+    "S66=FRONTLINE_RESCUE",
+    "S67=F3_TO_F1",
+    "S68=NO_ACTIVITY",
+    "C01=ROOM_EQUIPMENT",
+    "C02=E5_CONSOLIDATION,TEAMS_UNBUNDLING,TEAMS_PHONE,GUEST_REVIEW",
+    "C03=SPO_PLAN_MISMATCH,E3_TO_E1,NEVER_ACTIVATED",
+    "C04=SHARED_MAILBOX_HOLD,E5_VOICE,AUDIO_CONF_SHELFWARE",
+    "C05=DORMANT_ADMIN,ADMIN_REVIEW,TEAMS_UNBUNDLING,SECURITY_GAP",
+    "C06=NEVER_SIGNED_IN,CA_COMPLIANCE",
+    "C07=SPO_PLAN_MISMATCH,EXO_ONLY_DOWNGRADE",
+    "C08=AUTOMATION_ACCOUNT,ADMIN_REVIEW",
+    "C09=DORMANT_ADMIN,ADMIN_REVIEW",
+    "C10=DORMANT,GUEST_REVIEW",
+    "C11=ADMIN_REVIEW,SPO_PLAN_MISMATCH,NEVER_ACTIVATED",
+    "C12=DORMANT_ADMIN,ADMIN_REVIEW,CA_MDO_COMBINED,SECURITY_GAP",
+    "C13=SECURITY_GAP,BIZ_DOWNGRADE,NEVER_ACTIVATED",
+    "C14=INACTIVE_ADDON,TEAMS_PHONE",
+    "C15=NEVER_SIGNED_IN,CA_COMPLIANCE",
+    "C16=SHARED_MAILBOX_RETAIN,NON_HUMAN_PREMIUM",
+    "C17=CPC_DORMANT,PBI_VIEWER_BLOCKED",
+    "C18=COPILOT_ACTIVE,PBI_SHELFWARE",
+    "C19=DISABLED_ACCOUNT",
+    "C20=NEVER_SIGNED_IN",
+    "C21=SHARED_MAILBOX",
+    "C22="
+  ]
+}

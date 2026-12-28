@@ -77,6 +77,11 @@ BeforeAll {
             $rows[1].'Estimated Compliance Cost (EUR)'=0
         }
         $published=ConvertTo-Json $plan -Depth 20 -Compress|ConvertFrom-Json -AsHashtable
+        if ($Fault -eq 'disclosures') {
+            $snapshot.Public=@{TrialNotice='Trial value.';RightSizingNote='Alternative only.'}
+            $published.TrialNotice=$snapshot.Public.TrialNotice
+            $published.TargetLicense.ReviewNote=$snapshot.Public.RightSizingNote
+        }
         if ($Fault -eq 'renderer') {
             $published.Phases[0].Packages=@(@{Tags=@('MOVE');Users=@(@{UPN='row1'})})
         }
@@ -173,6 +178,21 @@ Describe 'R4 batch' {
     }
 }
 Describe 'Decision authority' {
+    It 'rejects one cent of replay drift after validating the archive with both notices' {
+        $w=New-SafetyWitness $TestDrive -Fault disclosures
+        (Resolve-LoaReviewDecisions $w.Run $w.Batch -Preview).Outcome|Should -BeExactly 'Wording only'
+        # Isolate the replay check after all file hashes passed. Never edit or re-sign the receipt.
+        $file=Get-ChildItem "$($w.Run.Folder)/archive/M365_RemediationPlan_*.html"
+        $replayPlan=& (Get-Module ConsultantReview) {param($inputFile) Read-ReviewPlan $inputFile} $file.FullName
+        $replayPlan.TrialNotice|Should -BeExactly 'Trial value.'
+        $replayPlan.TargetLicense.ReviewNote|Should -BeExactly 'Alternative only.'
+        Mock Read-ReviewPlan -ModuleName ConsultantReview { $replayPlan }
+        (Resolve-LoaReviewDecisions $w.Run $w.Batch -Preview).Outcome|Should -BeExactly 'Wording only'
+        $replayPlan.Totals.SavingsEUR=0.01d
+        (Resolve-LoaReviewDecisions $w.Run $w.Batch -Preview).Outcome|Should -BeExactly Invalid
+        Should -Invoke Read-ReviewPlan -ModuleName ConsultantReview -Times 2 -Exactly
+        Test-Path "$($w.Run.Folder)/disputes"|Should -BeFalse
+    }
     It 'applies only the approved <_> words to every linked occurrence' -ForEach 'Yes','No' {
         $w=New-SafetyWitness $TestDrive -First $_ -Second $_
         $result=Resolve-LoaReviewDecisions $w.Run $w.Batch -Preview
@@ -223,7 +243,7 @@ Describe 'Decision authority' {
         $w=New-SafetyWitness $TestDrive -First '' -Second ''
         (Resolve-LoaReviewDecisions $w.Run $w.Batch -Preview).Outcome|Should -BeExactly Unchanged
     }
-    It 'rejects a submitted <_>' -ForEach 'stale','cross-run','duplicate','partial','proof','version','link','effect','missing','hash','edited','extra','drift' {
+    It 'rejects a submitted <_>' -ForEach 'stale','cross-run','duplicate','partial','proof','version','link','reassigned','effect','missing','hash','edited','extra','drift' {
         $w=New-SafetyWitness $TestDrive
         $b=$w.Batch
         switch($_) {
@@ -234,6 +254,11 @@ Describe 'Decision authority' {
             proof {$b.Decisions[0].Reference=''}
             version {$b.Decisions[0].Version=2}
             link {$b.Decisions[1].OccurrenceKeys=@()}
+            reassigned {
+                $one,$two=$b.Decisions
+                ($one.OccurrenceKeys -join ',')|Should -Not -BeExactly ($two.OccurrenceKeys -join ',')
+                $one.OccurrenceKeys,$two.OccurrenceKeys=$two.OccurrenceKeys,$one.OccurrenceKeys
+            }
             effect {$b.Decisions[0].Effect='Open'}
             missing {$b.Decisions[0].Remove('Status')}
             hash {$b.ManifestHash='A'*64}
