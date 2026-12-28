@@ -552,9 +552,9 @@ $script:templates = @{
     }
     DEVICE_ACCOUNT = @{
         Title = 'Review policies for device accounts'
-        Lead = 'Confirm required sign-in and mail protection separately.'
-        Action = 'Use exclusion groups only if policy owners approve the loss of enforcement.'
-        Verify = 'Document and verify the exception.'
+        Lead = 'Sign-in and mail protection may have different licensing requirements.'
+        Action = 'Where a policy applies, consider closing any confirmed licensing gap with a plan that preserves the required protection.'
+        Verify = 'The controls should remain effective after any change. Any loss of protection requires documented approval from the policy owner.'
     }
     COMPLIANCE_GAP = @{
         Title = 'Review licensing coverage'
@@ -688,6 +688,7 @@ function Get-LoaRemediationText {
             Status = 'Reviewed'
         }
     }
+    $title = $template.Title
     $lead = $template.Lead
     $actions = [string[]]@($templates.Action | Select-Object -Unique)
     $verify = $template.Verify
@@ -747,12 +748,17 @@ function Get-LoaRemediationText {
         if ($counts.Archive) { $mail += " Preserve active archive coverage for $($counts.Archive) of $population." }
         switch ($tags[0]) {
             'DISABLED_ACCOUNT' {
-                $lead = "Sign-in is blocked for every account in this package. $data"
+                $title = 'Review license recovery for disabled accounts'
+                $lead = "Sign-in is blocked. Consider recovering the licenses after preserving required data and services. $data"
+                if ($counts.Incoming) {
+                    $lead += if ($n -eq 1) { ' Incoming mail was recorded.' } else { " Incoming mail was recorded for $($counts.Incoming) of $population." }
+                }
                 if (!$Package.VerificationQuestion) { $question = 'Which files, mailboxes and services need to remain available?' }
                 $checks += 'Assign an owner to preserve required content and any active phone or application service.'
             }
             'NEVER_SIGNED_IN' {
-                $lead = "The audit found no interactive sign-in record. Missing history alone cannot rule out planned use. $data"
+                $title = 'Review license release for accounts without a sign-in record'
+                $lead = "No interactive sign-in was recorded. Missing history alone cannot rule out planned use. If the planned start was cancelled and no service depends on the account, consider releasing the license. $data"
                 if (!$Package.VerificationQuestion) { $question = 'Which accounts have an upcoming start date or a service dependency?' }
             }
             'SHARED_MAILBOX' {
@@ -767,13 +773,25 @@ function Get-LoaRemediationText {
                 if (!$Package.VerificationQuestion) { $question = 'Can delegates and connected applications work without a direct sign-in?' }
             }
             'DORMANT_ADMIN' {
-                $lead = "$($counts.Priced) of $n access reviews carry a savings estimate. Removing a role alone does not release a license."
+                $title = 'Review licenses separately from privileged access'
+                $lead = 'Consider recovering a license only if administration, services and emergency access can continue without it. Retiring a role needs separate approval and does not release a license.'
+                if (!$counts.Priced) { $lead += ' This review carries no savings estimate.' }
+                elseif ($n -gt 1) { $lead += " The savings estimate covers $($counts.Priced) of $population." }
                 if (!$question -or $question -ceq 'Is this admin account still needed (break-glass, emergency, service), or can the role and license be removed?') {
                     $question = 'Which identities must remain available for administration, services or emergency access?'
                 }
             }
             'DORMANT' {
-                $lead = "The audit flagged older interactive sign-ins. $data Leave, seasonal work and background services may explain the gap."
+                $title = 'Review license recovery after a sign-in gap'
+                $lead = "Leave, seasonal work or background services may explain the sign-in gap. Consider recovery only where retention is assured and no services depend on the license. $data"
+            }
+            'GUEST_REVIEW' {
+                $title = 'Review guest licenses with the sponsor'
+                $lead = 'Consider replacing or releasing a guest license only if the sponsor confirms required services can continue. Keep coverage until any hold and retention requirements are clear.'
+            }
+            'ONBOARDING_WATCH' {
+                $title = 'Keep access during onboarding'
+                $lead = 'Keep access in place until a representative working period shows which services are needed.'
             }
             'AUTOMATION_ACCOUNT' {
                 $lead = "Activity suggests a possible service dependency. Background access alone cannot establish automation. $data"
@@ -791,7 +809,10 @@ function Get-LoaRemediationText {
                     $question = 'Does the owner still need the device or the service behind the sync?'
                 }
             }
-            'STALE_SIGNIN' { $lead = 'Workload activity continued despite older sign-ins. The sign-in date alone cannot establish inactivity.' }
+            'STALE_SIGNIN' {
+                $title = 'Review access where activity continues'
+                $lead = 'Keep access in place while activity continues. An older sign-in alone does not establish inactivity.'
+            }
             'NEVER_ACTIVATED' {
                 $lead = "No desktop activation was found. $apps"
                 if (!$question -or $question -ceq 'Does this user access Office via a route outside the activation reports?') {
@@ -846,18 +867,18 @@ function Get-LoaRemediationText {
                 if (!$Package.VerificationQuestion) { $question = 'Will a planned assignment already provide the required protection?' }
             }
             'CA_MDO_COMBINED' {
-                $lead = 'The audit identified gaps in both Conditional Access and Defender for Office 365 licensing. Preserve sign-in and mail protection throughout the change.'
+                $lead = 'Consider covering Conditional Access and Defender for Office 365 separately where needed. Preserve sign-in and mail protection throughout.'
                 if (!$Package.VerificationQuestion) { $question = 'Which approved assignments will cover each service?' }
             }
             'RISK_CA_COMPLIANCE' {
-                $lead = 'Risk-based Conditional Access applies without detected Microsoft Entra ID P2 coverage. Keep the existing protection in place.'
+                $lead = 'Consider Microsoft Entra ID P2 where risk-based Conditional Access applies and coverage is missing. Keep risk-based protection in place.'
                 if (!$Package.VerificationQuestion) { $question = 'Which accounts should remain in scope, and will a planned suite already provide coverage?' }
                 $checks = @($checks | Where-Object { $_ -cnotin 'Decision: license up (Entra P2) or remove risk conditions' }) + @('Consider Microsoft Entra ID P2 coverage or, with security owner approval, removing risk conditions for specific exceptions. Preserve risk-based protection for everyone else.')
                 $actions = @('An existing or planned license may already provide P2. Any exception requires approval of the resulting change in protection.')
                 $verify = 'Verify effective entitlements and policy scope. Record exceptions and actual costs.'
             }
             'CA_COMPLIANCE' {
-                $lead = 'Conditional Access applies without detected Microsoft Entra ID P1 coverage. Preserve sign-in protection during review.'
+                $lead = 'Consider Microsoft Entra ID P1 where Conditional Access applies and coverage is missing. Keep sign-in protection in place.'
                 if (!$Package.VerificationQuestion) { $question = 'Which accounts should remain in scope, and will another approved assignment provide coverage?' }
                 $checks = @($checks | Where-Object { $_ -cnotin 'Decision: license up (Entra P1) or rescope the policy' }) + @('Consider Microsoft Entra ID P1 coverage or a change to policy scope. Any reduction in protection requires explicit security owner approval.')
             }
@@ -909,7 +930,7 @@ function Get-LoaRemediationText {
     }
     if ($Track -eq 'Compliance') { $verify += ' Keep any coverage costs separate from savings.' }
     [pscustomobject]@{
-        Title = $template.Title
+        Title = $title
         Lead = $lead
         Checks = [string[]]$checks
         Question = $question

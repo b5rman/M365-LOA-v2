@@ -591,12 +591,12 @@ $tileDefs = @(
     [PSCustomObject]@{ Label='Copilot At Risk';        Desc='Copilot adoption to review'; CatKey='^copilot.at.risk$';            TagKey=@('COPILOT_WATCHLIST');      Color='#ffd166'; Tier=2 }
 
     # ── Tier 3: Compliance & review (no direct savings) ──────────────────────
-    [PSCustomObject]@{ Label='Licensing Compliance';      Desc='Missing CA/MDO entitlement';        CatKey='licensing.compliance|compliance.gap'; TagKey=@('COMPLIANCE_GAP','PIM_COMPLIANCE','CA_COMPLIANCE','MDO_COMPLIANCE','CA_MDO_COMBINED','RISK_CA_COMPLIANCE'); Color='#ff9f80'; Tier=3; LicenseFilter='licensed'; LicenseFilterTags=@('CA_COMPLIANCE','CA_MDO_COMBINED','RISK_CA_COMPLIANCE') }
-    [PSCustomObject]@{ Label='Unlicensed CA Scope'; Desc='In CA scope with no license'; CatKey='^unlicensed.ca.scope$'; TagKey=@(); Color='#ff9f80'; Tier=3 }
+    [PSCustomObject]@{ Label='Licensing Compliance';      Desc='Possible licensing gap';        CatKey='licensing.compliance|compliance.gap'; TagKey=@('COMPLIANCE_GAP','PIM_COMPLIANCE','CA_COMPLIANCE','MDO_COMPLIANCE','CA_MDO_COMBINED','RISK_CA_COMPLIANCE'); Color='#ff9f80'; Tier=3; LicenseFilter='licensed'; LicenseFilterTags=@('CA_COMPLIANCE','CA_MDO_COMBINED','RISK_CA_COMPLIANCE') }
+    [PSCustomObject]@{ Label='Unlicensed CA Scope'; Desc='No license assigned'; CatKey='^unlicensed.ca.scope$'; TagKey=@(); Color='#ff9f80'; Tier=3 }
     [PSCustomObject]@{ Label='Compliance Posture Review'; Desc='E5 Purview underutilized';         CatKey='^compliance.posture';               TagKey=@('PURVIEW_UNDERUTILIZED','PURVIEW_DLP_OVERLAP','PURVIEW_DLP_SCOPE','PURVIEW_DLP_EXCLUDED'); Color='#ff9f80'; Tier=3 }
     # Shares 110's tags with 'Licensing Compliance' -- category-only on purpose (the
     # category override is the only thing distinguishing the shared-mailbox variant).
-    [PSCustomObject]@{ Label='Shared Mailbox Gap'; Desc='Unlicensed mailbox in policy scope';      CatKey='^shared.mailbox.compliance$';       TagKey=@();                         Color='#ff9f80'; Tier=3 }
+    [PSCustomObject]@{ Label='Shared Mailbox Gap'; Desc='No license assigned to mailbox';      CatKey='^shared.mailbox.compliance$';       TagKey=@();                         Color='#ff9f80'; Tier=3 }
     [PSCustomObject]@{ Label='Data Gap';               Desc='Cloud PC usage not collected'; CatKey='data.gap';                         TagKey=@('DATA_GAP');               Color='#ff9f80'; Tier=3 }
     [PSCustomObject]@{ Label='Mailbox Storage Warning'; Desc='Mailbox near capacity limit';     CatKey='mailbox.storage';                  TagKey=@('MAILBOX_STORAGE');        Color='#ff9f80'; Tier=3 }
     [PSCustomObject]@{ Label='Archive Storage Warning'; Desc='Measured archive capacity and entitlement review'; CatKey='archive.storage'; TagKey=@('ARCHIVE_STORAGE'); Color='#ff9f80'; Tier=3 }
@@ -659,7 +659,7 @@ $_autoTileDesc = @{
     'Overlapping License'              = 'Redundant or duplicate SKU'
     'Viral Cleanup'                    = 'Viral or trial SKU beside a paid suite'
     'Teams Trial Transition'           = 'Teams trial, paid Teams absent or not established'
-    'Shared Mailbox Gap'               = 'Unlicensed mailbox in policy scope'
+    'Shared Mailbox Gap'               = 'No license assigned to mailbox'
     'Stale Sign-In'                    = 'No sign-in but has M365 activity'
     'No Desktop'                       = 'Web-only Office usage detected'
     'Mobile Only'                      = 'Mobile-only Office usage detected'
@@ -734,7 +734,7 @@ $_autoTileDesc = @{
     'License Arbitrage'                = 'Cheaper SKU available for same usage'
     'OneDrive Kiosk Risk'              = 'F1/F3 near 2 GB OneDrive ceiling'
     'Power BI Review'                  = 'Power BI PPU + Pro overlap'
-    'SharePoint Underutilization'      = 'E3/E5 user, zero SharePoint activity'
+    'SharePoint Underutilization'      = 'SharePoint activity zero or unknown'
     'Stale App Activation'             = 'App activated long ago, zero usage'
     'Unlicensed Data Risk'             = 'Unlicensed user with mailbox or OneDrive data'
     'Workload Data Risk'               = 'Licensed, data right absent or not established'
@@ -4896,7 +4896,7 @@ function showTileGuide() {
   const tierAction = {
     1:'Review whether the license is still needed -- the full annual cost may be reclaimable',
     2:'Consider a downgrade, swap, or consolidation -- partial savings may apply',
-    3:'Review the gap -- closing it may require an added entitlement, or the account may be a candidate for exclusion from policy scope'
+    3:'Consider how to meet any outstanding licensing requirements without reducing protection'
   };
   const actionMap = {
     'Unassigned Licenses':'Purchased seats not assigned to any user. Review whether they cover planned onboarding or a seasonal buffer; otherwise consider reducing the seat count at the next renewal -- annual subscriptions can usually only be trued down at renewal, so check the renewal date of the paid subscription on the Your products page of the Microsoft 365 admin center: the Subscription Alerts panel shows the earliest date of all active subscriptions, which can be a trial\u0027s. Tenant subscriptions (storage, capacity, plans bought for the whole tenant) have no assignable seats and are never listed here; they are counted in Total Annual M365 Spend.',
@@ -4910,7 +4910,7 @@ function showTileGuide() {
     'Shared Mailbox':'Shared mailboxes under 50 GB typically do not need a paid license, unless Defender for Office 365 policy coverage is needed -- in that case a standalone Defender for Office 365 P1 add-on may keep the protection at a lower cost.',
     'Shared Mailbox Candidate':'Licensed mailbox showing the shape of a group/distribution endpoint (zero outbound, meaningful inbound, no interactive sign-in). Converting to a shared mailbox is free under 50 GB; when the mailbox has an active archive or is at/over the 50 GB unlicensed cap, conversion is blocked and the license must be retained instead -- and if the mailbox is in MDO policy scope, a standalone Defender for Office 365 P1 add-on keeps policies enforceable after conversion.',
     'Shared Mailbox (Retain)':'Shared mailbox must keep its license -- its size is unknown, it is over the 50 GB unlicensed cap, or it has an active in-place archive. An over-50 GB shared mailbox requires Exchange Online Plan 2 or an E3/E5 suite (Plan 1 plus Archiving does not raise the 50 GB primary cap); an archive-only case can be maintained with Plan 2 or Plan 1 plus the Archiving add-on. No savings are booked here; review size, hold, and archive status before assuming the license can be removed.',
-    'Device Account Review':'Device-managed account holding only device-class licenses (e.g. per-device Intune, Defender for Endpoint). The device itself is enrolled (phone, tablet, kiosk, or shared device); the account authenticates via the enrolled device rather than as an interactive user. Typical path is to exclude it from CA/MDO policy scope after an administrator has reviewed its security requirements. If it stays in scope it needs a license for each kind of policy that applies: Entra ID P1 for Conditional Access (Entra ID P2 where a policy is risk-based) and, for an account with a mailbox, MDO P1 for Defender for Office 365 policies other than built-in protection. A plan that includes the same entitlement also qualifies.',
+    'Device Account Review':'Only device licenses are assigned. If the device has been retired, consider releasing unused licenses. Otherwise, consider closing any licensing gaps while keeping the device protected.',
     'Guest w/ Paid Licenses':'Guests are typically covered for basic access, but paid licenses or metered charges may be required depending on their activity. Guests accessing Power Platform services must be explicitly licensed.',
     'Automation Accounts':'Sign-in log evidence (steady non-interactive traffic, a narrow application set, no device-bound sign-ins) points to an automation or service account rather than a human user -- guarded against real Teams calls, private chats, or organized meetings, which override the automation reading. Review the account purpose and consider converting to a dedicated Workload Identity; when the sign-in log itself was unavailable this run, the finding falls back to a weaker UPN-pattern or activity-based signal instead.',
     'Dormant Admin Accounts':'Admin account has not signed in interactively beyond the inactivity threshold. Consider continued role ownership and emergency access. A free license carries no saving.',
@@ -4934,8 +4934,8 @@ function showTileGuide() {
     'Forwarding Mailbox Review':'The mailbox forwards its mail. Check whether anyone or any application still needs it. The amount covers all savings of the accounts on this tile, and part of it can come from other findings.',
     'Savings from other findings on review-only accounts':'An account whose main finding is a review that books no savings of its own (for example an admin, stale sign-in or Copilot adoption review) can still carry savings from another finding. Those savings are counted once, on this tile of the account\'s own tier, so the category tiles of a tier and this tile add up to that tier\'s total. The accounts are also counted on their own review tiles, so this count is an overlapping subset and is not added to theirs.',
     'Copilot At Risk':'Copilot adoption to review. For a user who is active in M365 workloads, either no Copilot activity was recorded in the usage report, Copilot usage could not be measured from the usage report, or the confirmed audit log shows Copilot activity the card describes. It also holds accounts whose recorded use, such as web Chat or Edge, does not show whether the paid features are used, or could not be dated: confirm how they use Copilot first. Enablement or training may drive adoption.',
-    'Licensing Compliance':'User is targeted by security policies but lacks the required license entitlement. Either add the entitlement or exclude the user from the policies.',
-    'Unlicensed CA Scope':'Account has no licence and is in Conditional Access scope. Buying Entra ID P1 for a license-less account is rarely realistic -- exclude it from the policies, or license the account first.',
+    'Licensing Compliance':'A license required by a security policy may be missing. Consider closing any confirmed gap while keeping existing protections in place.',
+    'Unlicensed CA Scope':'No license is assigned. If Conditional Access applies, consider how to meet its licensing requirements while preserving sign-in protection.',
     'Data Gap':'Incomplete data available for this user. Assessment findings may not reflect full usage.',
     'Mailbox Storage Warning':'Mailbox is approaching its plan ceiling (50 GB on Plan 1, 100 GB on Plan 2, 2 GB on Kiosk). Mail flow stops at the limit. Adding Exchange Online Archiving, upgrading to Plan 2, or content cleanup may apply.',
     'Archive Storage Warning':'Measured archive capacity and entitlement need review. The report does not collect the configured archive quota, so review settings and growth before changing the supporting license.',
@@ -4960,7 +4960,7 @@ function showTileGuide() {
     'Never Activated':'License was assigned but no app activations have been recorded on any platform (desktop, web, mobile). Verify the user has installed and signed into the required applications.',
     'Overlapping License':'Standalone license is redundant with an assigned suite, or the same SKU is assigned via both direct and group-based licensing. Review whether the overlap is intentional.',
     'Viral Cleanup':'Self-service or exploratory SKU (Teams Exploratory, Power Apps Viral, Flow Viral) assigned alongside a paid suite. These free SKUs can conflict with the paid service plans during provisioning -- consider whether removing the viral assignment is appropriate. There is no cost impact either way.',
-    'Shared Mailbox Gap':'Unlicensed shared mailbox targeted by Conditional Access or Defender for Office 365 policies. Either assign the required entitlement (Entra P1, MDO P1) or exclude the mailbox from policy scope.',
+    'Shared Mailbox Gap':'This shared mailbox has no assigned license. If Conditional Access, Defender for Office 365 or Privileged Identity Management applies, consider adding any missing coverage while preserving existing protections.',
     // Auto-tile categories (label = Recommendation.Category emitted by the scenario)
     'Archive Waste':'Exchange Online Archiving add-on either redundant (suite already provides a 50 GB archive), assigned without an archive mailbox provisioned, or over-licensed for the actual archive size. Review whether the add-on is still required.',
     'Business Premium Review':'Business Premium adds Intune device management, Entra ID P1, and Defender for Business over Business Standard. If no Intune enrollment or Conditional Access policy is in place, those premium features are unused. Verify before downgrading.',
@@ -4981,7 +4981,7 @@ function showTileGuide() {
     'License Arbitrage':'User holds an Enterprise SKU (E1, E3, Apps Enterprise) at a tenant size where the Business-family equivalent is still available (combined eligible seats under 250). Switching family may reduce per-seat cost while delivering equivalent functionality.',
     'OneDrive Kiosk Risk':'F1/F3 user is approaching the 2 GB OneDrive Kiosk ceiling. Sync stops at the limit. Upgrading the user, or migrating files to a shared SharePoint location, may prevent data loss.',
     'Power BI Review':'User holds both Power BI Premium Per User (PPU) and Power BI Pro. PPU is a superset of Pro -- the Pro assignment is redundant unless intentionally retained for a specific licensing scenario.',
-    'SharePoint Underutilization':'E3/E5 user with no SharePoint activity in the reporting period. Verify whether the SharePoint entitlement is actually required for this user.',
+    'SharePoint Underutilization':'If SharePoint Plan 2 features are unnecessary, consider a smaller plan that covers the other services in use.',
     'Stale App Activation':'Office apps were activated long ago but no current usage was detected. Review whether the desktop entitlement is still needed, or whether the user has moved off the device.',
     'Unlicensed Data Risk':'Account is unlicensed but still has a mailbox and/or OneDrive with data. Microsoft purges unlicensed mailboxes after 30 days. Either re-license, convert to an Inactive Mailbox (requires Litigation Hold + qualifying license at the time of conversion), or accept the data loss timeline.',
     'Teams Trial Transition':'Teams Exploratory or Teams (Free) is assigned, and no paid license that stays is shown to provide Teams, or the audit could not establish that. If Teams is still needed, consider verifying or assigning a license with Teams before the trial is removed, and check which license provides OneDrive and SharePoint. No saving is counted.',

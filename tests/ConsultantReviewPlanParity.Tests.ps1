@@ -1,26 +1,10 @@
 BeforeAll {
     . "$PSScriptRoot/ConsultantReview/Fixtures.ps1"
     . "$PSScriptRoot/ConsultantReview/Compare.ps1"
+    . "$PSScriptRoot/ConsultantReview/SharePointDisplay.ps1"
     . "$PSScriptRoot/ConsultantReview/WorkbookFixture.ps1"
     Import-Module ImportExcel -RequiredVersion 7.8.10 -ErrorAction Stop
-    function Invoke-IsolatedPlanReview($Tree,[scriptblock]$Action,[hashtable]$Parameters) {
-        # Secure loads dependencies globally. Keep them inside a disposable runspace
-        # and make the archive checks available there even when Secure runs first.
-        $shell=[powershell]::Create()
-        try {
-            $null=$shell.AddScript({
-                param($root)
-                $ErrorActionPreference='Stop'
-                Import-Module ImportExcel -RequiredVersion 7.8.10 -Global
-                $review=Import-Module "$root/modules/ConsultantReview.psm1" -DisableNameChecking -Global -PassThru
-                Import-Module "$root/modules/ConsultantReviewWorkbook.psm1" -DisableNameChecking -Global
-            }).AddArgument($Tree).AddStatement()
-            $null=$shell.AddScript($Action.ToString()).AddParameters($Parameters)
-            $out=$shell.Invoke()
-            if ($shell.HadErrors) { throw $shell.Streams.Error[0] }
-            $out
-        } finally { $shell.Dispose() }
-    }
+    . "$PSScriptRoot/ConsultantReview/Isolated.ps1"
     $baseline='de739f3cb7f3c8bdf3fc9c3cce2012cd6b6f96e2'
     $evidence=$env:LOA_AQ_MATRIX
     if ($evidence) {
@@ -53,12 +37,13 @@ Describe 'Actual disclosure matrix <_>' -ForEach @('Standard','Secure') {
         $arms=@('Candidate')
         # These two real historical receipts must also run in normal CI.
         if ($id -in 'Standard-Neither','Secure-Both') { $arms=@('Frozen','Candidate') }
-        if ($evidence) { $arms=@('Frozen','Repeat','Candidate') }
+        if ($evidence) { $arms=@('Frozen','Repeat','Advice','Candidate') }
         foreach ($arm in $arms) {
             $work=Join-Path $TestDrive ([guid]::NewGuid().ToString('N').Substring(0,10))
             $options=@{Workspace=$work;OptIn=$true;Eligible=$true;Selector=$profileName;NoticeCase=$caseName}
             if ($arm -ne 'Candidate') { $options.Reference=$baseline }
             if ($caseName -eq 'Neither') { $options.LateRender=$true }
+            if ($arm -eq 'Advice') { $options.DisplayPrediction=$true }
             $v=Invoke-ReviewCapture @options
             $plan=$v.Rendered['RemediationPlan.REMPLAN']
             $v.Profile|Should -BeExactly $profileName
@@ -87,7 +72,7 @@ Describe 'Actual disclosure matrix <_>' -ForEach @('Standard','Secure') {
             if ($caseName -ne 'Held') {
                 $v.Ledger.Proof[$pilot].StableTarget|Should -BeTrue
                 $v.Findings[$pilot] -join ','|Should -BeExactly 'SPO_PLAN_MISMATCH'
-                $v.Ledger.Proof[$pilot].RowHash|Should -BeExactly '835D7E15E7FDD05BBE10B71A229EAFF55D98334D4E55BF7D0A1A9521FED8EA2F'
+                $v.Plan2Projection.OriginalRow|Should -BeExactly '835D7E15E7FDD05BBE10B71A229EAFF55D98334D4E55BF7D0A1A9521FED8EA2F'
             }
             $v.Ledger.Proof.Count|Should -Be 8
             foreach ($set in @($v.Ledger.Proof.PlanMatches)+@($v.Recheck.Readback)) { $set|Should -Be $matchesPlan }
@@ -114,8 +99,18 @@ Describe 'Actual disclosure matrix <_>' -ForEach @('Standard','Secure') {
             }
             if ($arm -eq 'Frozen' -and $profileName -eq 'Secure' -and $caseName -eq 'Both') {
                 $oldSecure=$v.Private
+                $oldTree="$work/product"
+            }
+            if($arm -eq 'Candidate'){
+                $v.Plan2Projection.RowHash|Should -BeNullOrEmpty
+                $v.Rendered.'OptimizationHeatmap.USERS'[7].AssessmentSummary|Should -Match 'SharePoint activity could not be verified for the last 90 days'
             }
             if ($evidence) {
+                if ($arm -eq 'Advice') {
+                    $projected=$v.Plan2Projection
+                    if ($projected) { $projected|ConvertTo-Json|Set-Content "$evidence/$id-prediction.json" }
+                }
+                $v.Remove('Plan2Projection')
                 # Retain exact per-run proof witnesses separately. Random identity keys are checked in the worker.
                 $v.Ledger|ConvertTo-Json -Depth 40|Set-Content "$evidence/$id-$arm-proof.json"
                 $v.Remove('Reports'); $v.Remove('Private')
@@ -124,12 +119,15 @@ Describe 'Actual disclosure matrix <_>' -ForEach @('Standard','Secure') {
                 $v.Trace=@($v.Trace.Point)
                 $v|ConvertTo-Json -Depth 90 -WarningAction Stop -Compress|Set-Content "$evidence/$id-$arm.json"
                 if ($arm -eq 'Frozen') { $first=$v }
+                elseif ($arm -eq 'Advice') {
+                    Assert-ReviewFixtureAdvice $first $v
+                    $prediction=$v
+                }
                 else {
-                    # Only these projected keys can move. Both digests, all reports and every amount
-                    # must remain identical. Never change the actual evidence or a receipt.
-                    $expected=$first
+                    # Apply 245 only to a detached copy, with hashes computed on the frozen arm.
+                    # The prior independent notice correction still affects only the keys below.
+                    $expected=if ($arm -eq 'Candidate') {Get-Plan2Expectation $prediction $projected}else{$first}
                     if ($corrected) {
-                        $expected=Get-Content "$evidence/$id-Frozen.json" -Raw|ConvertFrom-Json -AsHashtable -DateKind String -Depth 95
                         foreach($row in $expected.Ledger.Proof){ $row.PlanMatches=$true }
                         $expected.Recheck.Readback=@($true)*8
                         $expected.Held=@(4)
@@ -167,11 +165,17 @@ Describe 'Actual disclosure matrix <_>' -ForEach @('Standard','Secure') {
             }
             if ($profileName -eq 'Secure') {
                 if ($caseName -eq 'Both') {
-                    # The review module itself is exempt from the renderer check. A compatible
-                    # environment must still respect the original held proof, without regenerating it.
+                    # A different AssessmentText renderer rejects this receipt. The original
+                    # package still honours its held proof without regenerating it.
                     $old=Get-Content "$oldSecure/manifest.json" -Raw|ConvertFrom-Json -AsHashtable -Depth 60 -DateKind String
                     $hash=(Get-FileHash "$oldSecure/manifest.json").Hash
-                    $oldCount=Invoke-IsolatedPlanReview $tree {
+                    {
+                        Invoke-IsolatedPlanReview $tree {
+                            param($receipt)
+                            & $review {param($src,$m) Get-ReviewEnvironment $src $m} $root $receipt
+                        } @{receipt=$old}
+                    }|Should -Throw '*Changed report inputs*'
+                    $oldCount=Invoke-IsolatedPlanReview $oldTree {
                         param($receipt)
                         $null=& $review {param($src,$m) Get-ReviewEnvironment $src $m} $root $receipt
                         (Get-LoaReviewQuestions $receipt).Counts.Questions

@@ -19,6 +19,32 @@ Describe 'R5 public display' {
         $v.Counts.Assessment.Open|Should -Be 1
         $v.Rows[0].'Assessment Summary'|Should -Match 'no longer needed'
     }
+    It 'keeps both duplicate Plan 2 details pending after a negative phone answer and a full row sort' {
+        Import-Module ImportExcel -RequiredVersion 7.8.10
+        Import-Module "$PSScriptRoot/../modules/ConsultantReviewWorkbook.psm1" -Force
+        $case=New-DisplayArchive $TestDrive
+        Edit-WitnessBook $case.Path {param($q)
+            Set-WitnessAnswer $q 3 No
+            $q.Cells['A3:R4'].Sort(1,$false)
+        }
+        $batch=Read-LoaReviewDecisions $case.Path $case.Binding 0
+        $batch.Progress.Pending|Should -Be 1
+        $resolved=Resolve-LoaReviewDecisions $case.Binding $batch -Preview
+        $resolved.Outcome|Should -BeExactly 'Wording only'
+        $resolved.Changes.Count|Should -Be 1
+        $case.Run=Get-Content "$($case.Binding.Folder)/manifest.json" -Raw|ConvertFrom-Json -AsHashtable -DateKind String
+        $resolved.Changes[0].OccurrenceKey|Should -BeExactly $case.Run.Accounts[0].Findings[2].OccurrenceKey
+        $v=Show-DisplayFixture $case $resolved
+        $v.Counts.Assessment.Confirmed|Should -Be 1
+        $v.Counts.Assessment.Open|Should -Be 2
+        $v.Rows[0].'Assessment Summary'|Should -Match '^Check the separate service\..*Plan 2 features are needed.*does not handle calls'
+        ($v.Rows[0].'Assessment Details' -split ' \| ')[0..1]|Should -BeExactly (($case.Rows[0].'Assessment Details' -split ' \| ')[0..1])
+    }
+    It 'refuses a second owner on an answer-bound clause' {
+        $a=$x.Run.Accounts[0]
+        $a.Slots.Clauses[1].Dependencies+=@($a.Findings[2].OccurrenceKey)
+        { Show-DisplayFixture $x (New-DisplayResolution $x @{Plan2Need='Yes'}) }|Should -Throw '*Ambiguous summary dependencies*'
+    }
     It 'keeps the primary and open checks when a supporting phone fact is confirmed' {
         $before=$x|ConvertTo-Json -Depth 40
         $v=Show-DisplayFixture $x (New-DisplayResolution $x @{PhoneRoute='Yes'})

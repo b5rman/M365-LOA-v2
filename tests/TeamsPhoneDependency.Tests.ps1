@@ -798,6 +798,48 @@ Describe 'Every card that removes or replaces a suite, per call log (finding 32,
         $run.Money | Should -BeGreaterOrEqual $Amount
     }
 
+    It 'explains the existing quiet verification on a real <_> recovery without changing its booking' -ForEach 'disabled','never','dormant','dormantAdmin' {
+        Import-Module "$PSScriptRoot/../modules/AssessmentText.psm1"
+        $seat = New-TpShape -Shape $_ -Skus @('SPE_E5') -Log zero
+        $seat.Ctx.TelephoneActivityEvidence = Get-LoaTelephoneActivityEvidence -Ctx $seat.Ctx -Tenant $seat.Tenant
+        $run = Invoke-TpChain -Seat $seat
+        Add-LoaAssessmentPresentation -Context $seat.Ctx -Recommendations $run.Recs -Row $run.Row -ReportPeriod D90 | Should -Be Reviewed
+        $run.Row.'Assessment Summary' | Should -Match 'phone number or calling service'
+        $run.Row.'Assessment Summary' | Should -Not -Match 'active line'
+        $run.Row.'Assessment Details' | Should -Match ([regex]::Escape($script:tpSentence))
+        $run.Row.$($script:tpMoney) | Should -Be $run.Money
+    }
+
+    It 'does not invent a quiet reminder on <Shape> with <Control>' -ForEach @(
+        foreach ($shape in 'disabled','never','dormant','dormantAdmin') {
+            foreach ($control in 'off','separate','missing','partial','positive','calls','plan','shared') {
+                @{Shape=$shape; Control=$control}
+            }
+        }
+    ) {
+        Import-Module "$PSScriptRoot/../modules/AssessmentText.psm1"
+        $argsForSeat=@{Shape=$Shape; Skus=@('SPE_E5'); Log='zero'}
+        switch ($Control) {
+            off      { $argsForSeat.Off=@{SPE_E5=@('MCOEV')} }
+            separate { $argsForSeat.Skus=@('SPE_E3','MCOEV') }
+            missing  { $argsForSeat.Log='none' }
+            partial  { $argsForSeat.Log='zeroDrCut' }
+            positive { $argsForSeat.Log='pstn' }
+            calls    { $argsForSeat.Log='dr' }
+            plan     { $argsForSeat.Skus=@('SPE_E5','MCOPSTN1') }
+            shared   { $argsForSeat.Skus=@('SPE_E3','MCOCAP') }
+        }
+        $seat=New-TpShape @argsForSeat
+        $seat.Ctx.TelephoneActivityEvidence=Get-LoaTelephoneActivityEvidence -Ctx $seat.Ctx -Tenant $seat.Tenant
+        $run=Invoke-TpChain -Seat $seat
+        $raw=$run.Row.Assessment
+        $raw | Should -Not -Match ([regex]::Escape($script:tpSentence))
+        Add-LoaAssessmentPresentation -Context $seat.Ctx -Recommendations $run.Recs -Row $run.Row -ReportPeriod D90 | Should -BeIn 'Reviewed','NoFinding'
+        $run.Row.Assessment|Should -BeExactly $raw
+        $run.Row.'Assessment Summary' | Should -Not -Match 'phone number or calling service'
+        $run.Row.$($script:tpMoney) | Should -Be $run.Money
+    }
+
     It 'the guest card on a quiet E5 stays at Review and asks to verify the number once' {
         $run = Invoke-TpChain -Seat (New-TpShape -Shape guest -Skus @('SPE_E5') -Log zero)
         $card = @($run.Recs | Where-Object { $_.Tag -eq 'GUEST_REVIEW' })[0]
