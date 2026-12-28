@@ -343,7 +343,9 @@ function Get-LoaFindingText {
     $detail = $rec.Text
     $otherTags = $Row.'All Tags' -split '; '
     # A zero-size usage row alone does not establish a guest mailbox.
-    $guestSizeKnown = $mb -and ($c.MailboxSizeMB -gt 0 -or ($c.MailboxType -and $c.MailboxType -ne 'None'))
+    # Respect an explicit non-cloud location even on a reconstructed context.
+    $guestSizeKnown = $mb -and $c.MailboxLocation -notin 'None','OnPremises' -and
+        ($c.MailboxSizeMB -gt 0 -or ($c.MailboxType -and $c.MailboxType -ne 'None'))
     $combined = $otherTags.Count -gt 1
     $many = $otherTags.Count -ge 3
     if ($combined -and $otherTags -match '^(CA_COMPLIANCE|CA_MDO_COMBINED|MDO_COMPLIANCE)$') { $policies = '' }
@@ -519,7 +521,7 @@ function Get-LoaFindingText {
             $unknown = if ($c.MailboxLocation -eq 'Unknown' -and !$guestSizeKnown) { ' Mailbox coverage is unverified.' }
             $pricing = Get-LoaGuestComparison $c.AnnualCost $facts.GuestReplacement
             if ($pricing) { $cost = '' }
-            if (!$guestSizeKnown -or $c.MailboxLocation -eq 'None' -or 'EXO_KIOSK' -in $otherTags -or 'SHARED_MAILBOX_RETAIN' -in $otherTags) { $mail = '' }
+            if (!$guestSizeKnown -or 'EXO_KIOSK' -in $otherTags -or 'SHARED_MAILBOX_RETAIN' -in $otherTags) { $mail = '' }
             $guestOption = 'The alternative with Exchange Online Plan 1 and a possible Entra ID P1 replacement would cost more.'
             if ('MAILBOX_STORAGE' -in $otherTags -and $c.MailboxSizeMB -gt 2048 -and
                 $c.EffectiveSkuSet -and $c.EffectiveSkuSet.Contains('EXCHANGEDESKLESS') -and
@@ -749,7 +751,7 @@ function Get-LoaFindingText {
             if ($tag -eq 'FRONTLINE_DOWNGRADE' -and $c.ODStorageMB -gt 2048) {
                 "OneDrive storage ($od) exceeds the proposed 2 GB limit. Review options that preserve the storage the user needs."
             } else {
-                if ('GUEST_REVIEW' -in $otherTags -and $c.MailboxLocation -eq 'Unknown' -and !$guestSizeKnown) { $mail = '' }
+                if ('GUEST_REVIEW' -in $otherTags -and !$guestSizeKnown) { $mail = '' }
                 $plan = if ($target) { $target } else { 'The proposed plan' }
                 $storage = if ($od) { " OneDrive uses $od." } else { ' OneDrive storage is unknown.' }
                 $access = if ($plan -match '\bF1\b') { ' F1 provides no mailbox rights.' } else { ' Preserve required desktop access.' }

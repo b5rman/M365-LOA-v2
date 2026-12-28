@@ -110,6 +110,20 @@ Describe 'Recovery choices in final customer copy' {
         $summary | Should -Match 'depends on eligibility'
         $summary | Should -Not -Match 'contains 0 MB'
     }
+    It 'avoids a cloud size claim for guest location <Location> with <Tag>' -ForEach @(
+        @{Location='None';Tag='FRONTLINE'}
+        @{Location='None';Tag='FRONTLINE_DOWNGRADE'}
+        @{Location='OnPremises';Tag='FRONTLINE'}
+        @{Location='OnPremises';Tag='FRONTLINE_DOWNGRADE'}
+    ) {
+        foreach ($size in 0,$null) {
+            $p=New-WordingExample @{Tags=@('GUEST_REVIEW',$Tag);Context=@{MailboxLocation=$Location;MailboxType='';MailboxSizeMB=$size};Facts=@{}}
+            $p.Recommendations[1].Metadata.Presentation=@{Target='Microsoft 365 F1'}
+            $summary=Show-Decision $p
+            $summary | Should -Match 'F1 provides no mailbox rights'
+            $summary | Should -Not -Match 'The mailbox contains|Mailbox coverage is unverified|No Exchange Online mailbox was found'
+        }
+    }
     It 'keeps a zero-value tier one guest at sponsor review' {
         $p=New-WordingExample @{Tags=@('GUEST_REVIEW');Context=@{IsGuest=$true};Facts=@{};Savings=0}
         $p.Recommendations[0].Tier=1
