@@ -28,6 +28,21 @@ function Get-GuestCaExpected($Baseline,$Actual,$Case,$ZeroControl) {
         foreach ($variant in 'Shared','NoMail','BreakEven','Small','Covered','AddOn') {
             Set-GuestCaWording $e.GuestVariants[$variant] $Actual.GuestVariants[$variant] $name $variant
         }
+        # Position 10 is the archive rescue. Its card books 294.72, less than the base move to F3 (366.96):
+        # the view counts what the card booked as captured and shows the rest, 72.24, as additional.
+        $alt=$e.Alternatives[9]
+        if ($e.Export[9].'Savings Breakdown' -cne 'FRONTLINE_RESCUE=294.72' -or $alt.Slices.Count -ne 1 -or
+            $alt.Slices[0].Bucket -cne 'Committed' -or (ConvertTo-GuestCaCents $alt.Slices[0].MonthlyEUR) -ne 3058 -or
+            (ConvertTo-GuestCaCents $alt.DeltaBaseAnnualEUR) -ne 36696) { throw 'Unexpected archive rescue DirectOut' }
+        $rest=ConvertTo-Json -InputObject $alt.Slices[0] -Depth 20 -Compress -WarningAction Stop | ConvertFrom-Json -AsHashtable -DateKind String
+        $alt.Slices[0].MonthlyEUR=24.56d
+        $rest.MonthlyEUR=6.02d
+        $rest.Realized=$false
+        $rest.Bucket='Additional'
+        $alt.Slices=@($alt.Slices[0],$rest)
+        $alt.Evidence+=' The package the plan files this account under booked less than this base move and may name another plan -- only what it booked counts as captured; review which plan applies.'
+        $e.Committed=((ConvertTo-GuestCaCents $e.Committed)-7224)/100d
+        $e.Additional=((ConvertTo-GuestCaCents $e.Additional)+7224)/100d
         return $e
     }
     if ($Case.Current -eq $Case.Future) { return $Baseline }

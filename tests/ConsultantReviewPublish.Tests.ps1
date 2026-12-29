@@ -81,6 +81,14 @@ Describe 'Standard review from a real synthetic audit' {
             }
         }
     }
+    AfterAll {
+        # The lifecycle test loads two modules from the product copy. Left loaded beside the repository's own, they
+        # stop every later test file of the same run that names TagDisplay or ReportSnapshot in a mock or module scope.
+        $copy=[IO.Path]::GetFullPath($tree)
+        Get-Module TagDisplay,ReportSnapshot |
+            Where-Object { [IO.Path]::GetFullPath($_.Path).StartsWith($copy,[StringComparison]::OrdinalIgnoreCase) } |
+            Remove-Module -Force
+    }
     It 'accepts only the reviewed Standard upgrade for <_> source evidence' -ForEach 'LF','CRLF','missing','unknown' {
         $variant=$_
         $copy=Get-Content "$private/manifest.json" -Raw|ConvertFrom-Json -AsHashtable

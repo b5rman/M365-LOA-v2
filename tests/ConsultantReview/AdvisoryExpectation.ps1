@@ -71,6 +71,33 @@ function Set-ReviewFixtureAdvice([string]$Tree) {
             Replace('The estimated cost is provisional.', 'The estimated cost is provisional. The policy owner can confirm scope while keeping protection in place.')
 '@
     [IO.File]::WriteAllText($path,$source.Replace($anchor,($anchor+[Environment]::NewLine+$display)))
+
+    # The right-sizing view of the plan page explains seven more reasons a plan is kept. Page text only:
+    # each line follows the frozen line of the key it is listed under.
+    $labels = [ordered]@{
+        TEAMS_ADDON_DEPENDENCY = @(
+            "    'RECENT_COPILOT_USE': 'recent Copilot use is recorded or cannot be ruled out, and the usage figures this view reads do not include it',"
+        )
+        VDI_OR_CLOUD_PC = @(
+            "    'CLOUD_PC_PLAN': 'for the Windows 365 Cloud PC this account holds, this view considers no plan below Microsoft 365 E3',"
+            "    'CLOUD_PC_E3_NOT_BOOKED': 'this export shows no amount booked under a Frontline Right-Sizing finding for this account, which holds a Windows 365 Cloud PC',"
+            "    'CLOUD_PC_E3_UNKNOWN': 'this export has no column with the amount booked per finding, so this view cannot read what a Frontline Right-Sizing finding booked for this account, which holds a Windows 365 Cloud PC',"
+        )
+        FRONTLINE_HELD = @(
+            "    'F3_TO_F1_HELD': 'the finding that proposes Microsoft 365 F1 for this account is held for review, so F1 is not offered as the target',"
+            "    'F3_TO_F1_NOT_PROPOSED': 'the assessment books no move to Microsoft 365 F1 for this account, so F1 is not offered as the target',"
+            "    'F3_TO_F1_UNKNOWN': 'this export does not show whether the assessment proposes Microsoft 365 F1 for this account, so F1 is not offered as the target',"
+        )
+    }
+    $path = "$Tree/postprocess/M365-RemediationPlan.ps1"
+    $source = [IO.File]::ReadAllText($path)
+    foreach ($pair in $labels.GetEnumerator()) {
+        $hits = [regex]::Matches($source, "(?m)^    '$($pair.Key)': '[^\r\n]*',(\r?\n)")
+        if ($hits.Count -ne 1) { throw "Expected one frozen plan label for $($pair.Key)" }
+        $eol = $hits[0].Groups[1].Value
+        $source = $source.Insert($hits[0].Index + $hits[0].Length, (($pair.Value -join $eol) + $eol))
+    }
+    [IO.File]::WriteAllText($path,$source,[Text.UTF8Encoding]::new($true))
 }
 
 # Predict only approved subtitles. Do not edit the reference objects.
