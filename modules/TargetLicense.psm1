@@ -86,15 +86,17 @@ $script:TL_BookedCapTags = @('FRONTLINE', 'FRONTLINE_RESCUE')
 $script:TlCloudPcKeptFact = "the other licenses held are not shown to supply all of Intune, Entra ID P1 and Windows Enterprise for this account's Windows 365 Cloud PC, so this view keeps the plan held"
 $script:TlCloudPcLiftFact = 'the Frontline Right-Sizing finding books a move for this account, which holds a Windows 365 Cloud PC, so this view considers no plan below Microsoft 365 E3'
 # From Microsoft 365 E5 the view shows Microsoft 365 E3 only where card 080 booked on the row: an amount above zero under one of its two tags
-# in 'Savings Breakdown' (owner, 2026-12-26). 'Frontline Right-Sizing' is the category of those two tags, the name the workbook gives the
-# finding. The view does not follow card 050's move to Microsoft 365 E3: the plan held is kept on that row (follow-up register). Why the
+# in 'Savings Breakdown' (owner, 2026-12-26). 'Frontline Right-Sizing' is the category of card 080's tags, the name the workbook gives the
+# finding; its third tag, FRONTLINE_BLOCKED, is the held card and books EUR 0. The view does not follow card 050's move to Microsoft 365 E3: the plan held is kept on that row (follow-up register). Why the
 # plan held is kept, by block code: card 080 booked nothing (a mailbox hold stops it before its Cloud PC step, for one), or the export
 # cannot say. Both sentences speak of the amount on the row, not of the finding: card 080 can name the move in its text and book EUR 0
-# (mailbox data not read), and a row can have no card of that finding at all (a mail-only account, an account without activity).
+# (mailbox data not read), and a row can have no card of that finding at all (a mail-only account, an account without activity). An
+# export without the column still shows the finding, by its tag and its text: the sentence says which column is missing, not that the
+# export hides the finding.
 $script:TlCloudPcE3BookedPattern = '(^|;)\s*(' + (($script:TL_BookedCapTags | ForEach-Object { [regex]::Escape($_) }) -join '|') + ')=(?!0+([.,]0+)?\s*(;|$))'
 $script:TlCloudPcE3Facts = @{
     'CLOUD_PC_E3_NOT_BOOKED' = 'this export shows no amount booked under a Frontline Right-Sizing finding for this account, which holds a Windows 365 Cloud PC, so this view keeps the plan held'
-    'CLOUD_PC_E3_UNKNOWN'    = 'this export does not show whether a Frontline Right-Sizing finding books an amount for this account, which holds a Windows 365 Cloud PC, so this view keeps the plan held'
+    'CLOUD_PC_E3_UNKNOWN'    = 'this export has no column with the amount booked per finding, so this view cannot read what a Frontline Right-Sizing finding booked for this account, which holds a Windows 365 Cloud PC, and keeps the plan held'
 }
 # The one row from Microsoft 365 E5 that is left to the other checks: card 256 booked its Exchange Online plan on the row (an amount above
 # zero under its tag) and the other licenses held supply all three prerequisites, the condition on which that card books beside a Cloud PC.

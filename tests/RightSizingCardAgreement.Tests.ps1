@@ -329,9 +329,23 @@ Describe 'An account with a Cloud PC is shown the plan card 080 proposes' {
             Assert-RsTotals $run -Opportunity 0d -Committed 0d -Additional 0d
         }
     }
-    It 'does not say the finding books no move where card 080 names Microsoft 365 E3 at EUR 0: <Name>' -ForEach @(
-        @{ Name = 'Cloud PC step, mailbox data not read'; Skus = @('SPE_E5', 'CPC_E_2C_8GB_128GB'); Set = @{}; Tag = 'FRONTLINE'; Target = 'SPE_E3'; Codes = 1 }
-        @{ Name = 'archive rescue, mailbox data not read'; Skus = @('SPE_E5', 'CPC_E_2C_8GB_128GB', 'SPE_F1'); Set = @{ HasArchiveMailbox = $true; ArchiveStatus = 'Active'; ArchiveSizeMB = 60000 }; Tag = 'FRONTLINE_RESCUE'; Target = 'STANDARDPACK'; Codes = 1 }
+    It 'reads no amount where the phone system holds card 080: the held card of the finding books EUR 0' {
+        # The default seat has the phone system on and no call record read: card 080 prices its move, then holds it as FRONTLINE_BLOCKED.
+        $run = Get-RsRun (New-RsSeat -Skus @('SPE_E5', $script:rsCloudPc))
+        $card = Get-RsCard $run 'FRONTLINE_BLOCKED'
+        $card.Count | Should -Be 1 -Because 'the control of this test is card 080 held for the phone system'
+        $card[0].Category | Should -BeExactly 'Frontline Right-Sizing'
+        $card[0].Savings | Should -Be 0d
+        @($run.Recs | Where-Object { $_.Category -eq 'Frontline Right-Sizing' -and $_.Savings -gt 0 }).Count | Should -Be 0 -Because 'no card of the finding books an amount on this row'
+        $run.Csv.'Savings Breakdown' | Should -Not -Match 'FRONTLINE'
+        $run.View.TargetBaseSku | Should -BeExactly 'SPE_E5'
+        $run.View.BlockCodes | Should -Contain 'CLOUD_PC_E3_NOT_BOOKED'
+        $run.View.Evidence | Should -BeLike "*this export shows no amount booked under a Frontline Right-Sizing finding for this account, which holds a Windows 365 Cloud PC, so this view keeps the plan held*"
+        Assert-RsTotals $run -Opportunity 0d -Committed 0d -Additional 0d
+    }
+    It 'does not say the finding books no move where card 080 names a move at EUR 0: <Name>' -ForEach @(
+        @{ Name = 'Cloud PC step, mailbox data not read'; Skus = @('SPE_E5', 'CPC_E_2C_8GB_128GB'); Set = @{}; Tag = 'FRONTLINE'; Target = 'SPE_E3' }
+        @{ Name = 'archive rescue, mailbox data not read'; Skus = @('SPE_E5', 'CPC_E_2C_8GB_128GB', 'SPE_F1'); Set = @{ HasArchiveMailbox = $true; ArchiveStatus = 'Active'; ArchiveSizeMB = 60000 }; Tag = 'FRONTLINE_RESCUE'; Target = 'STANDARDPACK' }
     ) {
         # Without mailbox data card 080 cannot rule out a hold: it names the move and its amount in the text and books EUR 0.
         $seat = New-RsSeat -Skus $Skus -PhoneOff -Set $Set
@@ -354,12 +368,18 @@ Describe 'An account with a Cloud PC is shown the plan card 080 proposes' {
     }
     It 'says the export cannot tell where it has no Savings Breakdown column' {
         $run = Get-RsRun (New-RsSeat -Skus @('SPE_E5', $script:rsCloudPc) -PhoneOff) -QuietPhone -Drop 'Savings Breakdown'
+        # The row still carries the finding: its tag, and its text with the amount. Only the column with the amount per finding is missing.
+        (Get-RsCard $run 'FRONTLINE')[0].Savings | Should -Be 256.44d -Because 'the control of this test is a booked card 080'
+        @($run.Csv.'All Tags' -split '\s*;\s*') | Should -Contain 'FRONTLINE' -Because 'the control of this test is a row that shows the finding'
+        $run.Csv.Assessment | Should -Match '256[.,]44' -Because 'the control of this test is a row whose text shows the amount'
+        $run.Csv.PSObject.Properties['Savings Breakdown'] | Should -BeNullOrEmpty
         $run.View.TargetBaseSku | Should -BeExactly 'SPE_E5'
         $run.View.Blocked | Should -BeTrue
         $run.View.BlockCodes | Should -Contain 'CLOUD_PC_E3_UNKNOWN'
         $run.View.BlockCodes | Should -Not -Contain 'CLOUD_PC_E3_NOT_BOOKED'
         $run.View.BlockCodes | Should -Not -Contain 'CLOUD_PC_PLAN'
-        $run.View.Evidence | Should -BeLike "*this export does not show whether a Frontline Right-Sizing finding books an amount for this account, which holds a Windows 365 Cloud PC, so this view keeps the plan held*"
+        $run.View.Evidence | Should -BeLike "*this export has no column with the amount booked per finding, so this view cannot read what a Frontline Right-Sizing finding booked for this account, which holds a Windows 365 Cloud PC, and keeps the plan held*"
+        $run.View.Evidence | Should -Not -BeLike '*export does not show*' -Because 'the row shows the finding and its amount'
         $run.View.Evidence | Should -Not -BeLike '*shows no amount booked*' -Because 'the export does not say what the finding booked'
         Assert-RsTotals $run -Opportunity 0d -Committed 0d -Additional 0d
     }
@@ -417,6 +437,9 @@ Describe 'An account with a Cloud PC is shown the plan card 080 proposes' {
         $run.View.BlockCodes | Should -Contain 'VDI_OR_CLOUD_PC'
         @($run.View.BlockCodes | Where-Object { $_ -like 'CLOUD_PC_*' }).Count | Should -Be 0 -Because 'the Cloud PC keeps its prerequisites whatever the plan'
         $run.View.Evidence | Should -Not -BeLike '*Frontline Right-Sizing finding*'
+        # Committed is 0: the plan packages the first finding that books an amount on the row, here the duplicate one and not card 256's
+        # move, so the view counts the move as additional.
+        ($run.Csv.'Savings Breakdown' -split ';')[0] | Should -Match '^DUPLICATE=' -Because 'the control of the totals is a row whose first booked finding is not a base move'
         Assert-RsTotals $run -Opportunity 541.56d -Committed 0d -Additional 541.56d
     }
     It 'keeps Microsoft 365 E5 where card 256 holds its move for the Cloud PC' {
@@ -665,7 +688,7 @@ Describe 'The plan page words every reason the view can give' {
         @{ Code = 'F3_TO_F1_UNKNOWN'; Says = 'this export does not show whether the assessment proposes Microsoft 365 F1' }
         @{ Code = 'CLOUD_PC_PLAN'; Says = 'for the Windows 365 Cloud PC this account holds, this view considers no plan below Microsoft 365 E3' }
         @{ Code = 'CLOUD_PC_E3_NOT_BOOKED'; Says = 'this export shows no amount booked under a Frontline Right-Sizing finding for this account, which holds a Windows 365 Cloud PC' }
-        @{ Code = 'CLOUD_PC_E3_UNKNOWN'; Says = 'this export does not show whether a Frontline Right-Sizing finding books an amount for this account, which holds a Windows 365 Cloud PC' }
+        @{ Code = 'CLOUD_PC_E3_UNKNOWN'; Says = 'this export has no column with the amount booked per finding, so this view cannot read what a Frontline Right-Sizing finding booked for this account, which holds a Windows 365 Cloud PC' }
     ) {
         (Get-RsProse -Codes $Code)[0] | Should -BeLike "*$Says*"
     }

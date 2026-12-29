@@ -1784,7 +1784,7 @@ function rsBlockCodeProse(c) {
     'VDI_OR_CLOUD_PC': 'a held Windows 365 Cloud PC license requires Intune, Entra ID P1 and Windows Enterprise, which the lowest rungs do not carry',
     'CLOUD_PC_PLAN': 'for the Windows 365 Cloud PC this account holds, this view considers no plan below Microsoft 365 E3',
     'CLOUD_PC_E3_NOT_BOOKED': 'this export shows no amount booked under a Frontline Right-Sizing finding for this account, which holds a Windows 365 Cloud PC',
-    'CLOUD_PC_E3_UNKNOWN': 'this export does not show whether a Frontline Right-Sizing finding books an amount for this account, which holds a Windows 365 Cloud PC',
+    'CLOUD_PC_E3_UNKNOWN': 'this export has no column with the amount booked per finding, so this view cannot read what a Frontline Right-Sizing finding booked for this account, which holds a Windows 365 Cloud PC',
     'FRONTLINE_HELD': 'the Frontline finding for this account is held for review, so a Frontline plan is not offered as the target',
     'F3_TO_F1_HELD': 'the finding that proposes Microsoft 365 F1 for this account is held for review, so F1 is not offered as the target',
     'F3_TO_F1_NOT_PROPOSED': 'the assessment books no move to Microsoft 365 F1 for this account, so F1 is not offered as the target',
