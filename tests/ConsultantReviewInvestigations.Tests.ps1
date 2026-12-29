@@ -204,6 +204,28 @@ Describe 'R8 separate workbook decisions' {
         Import-Module ImportExcel -RequiredVersion 7.8.10 -ErrorAction Stop
         Import-Module "$root/modules/ConsultantReviewWorkbook.psm1" -Force -ErrorAction Stop
         . "$PSScriptRoot/ConsultantReview/WorkbookFixture.ps1"
+        # Change only the defined name text. Re-saving through the writer would
+        # put the quotes back and conceal the spelling emitted by desktop Excel.
+        function Set-TestFilter($File,$Tab,$Filter) {
+            $zip=[IO.Compression.ZipFile]::Open($File,'Update')
+            try {
+                $part=$zip.GetEntry('xl/workbook.xml')
+                $stream=$part.Open()
+                try {
+                    $xml=[xml]::new()
+                    $xml.Load($stream)
+                    $nodes=@($xml.SelectNodes("//*[local-name()='definedName']") |
+                        Where-Object { $_.InnerText.StartsWith("'$Tab'!",[StringComparison]::Ordinal) })
+                    $nodes.Count | Should -Be 1
+                    $node=$nodes[0]
+                    $node.InnerText=$Filter
+                    $stream.SetLength(0)
+                    $stream.Position=0
+                    $xml.Save($stream)
+                } finally { $stream.Dispose() }
+            } finally { $zip.Dispose() }
+        }
+
         function New-InvestigationBook([switch]$Hold,[switch]$HoldAll) {
             $r=New-MembershipRun
             if ($Hold) { $r.Accounts[1].DisplayIssue='NoLayout' }
@@ -230,6 +252,45 @@ Describe 'R8 separate workbook decisions' {
             $file=Export-LoaReviewWorkbook $binding 0 -WarningVariable notices -WarningAction SilentlyContinue
             @{Run=$binding;File=$file;Warnings=@($notices)}
         }
+    }
+
+    It 'accepts the exact Investigations filter with and without quotes at revision <_>' -ForEach 0,1 {
+        $revision=$_
+        $b=New-InvestigationBook
+        if ($revision) {
+            [IO.File]::WriteAllBytes($b.File,(Export-LoaReviewWorkbook $b.Run $revision -AsBytes))
+        }
+        $original=Read-LoaReviewDecisions $b.File $b.Run $revision
+        $original.Decisions.Count | Should -Be 3
+        Set-TestFilter $b.File Investigations 'Investigations!$A$2:$G$3'
+        $saved=Read-LoaReviewDecisions $b.File $b.Run $revision
+        $saved.Decisions.QuestionKey | Should -BeExactly $original.Decisions.QuestionKey
+        $saved.Progress.Pending | Should -Be 3
+    }
+
+    It 'rejects a changed filter on <Tab> (<Filter>)' -ForEach @(
+        @{Tab='Review queue';Filter='Review queue!$A$2:$R$5'}
+        @{Tab='Affected findings';Filter='Affected findings!$A$2:$G$5'}
+        @{Tab='Wording preview';Filter='Wording preview!$A$2:$F$5'}
+        @{Tab='Collection gaps';Filter='Collection gaps!$A$2:$B$3'}
+        @{Tab='Affected findings';Filter='Investigations!$A$2:$G$3'}
+        @{Tab='Investigations';Filter='Investigations!$A$2:$G$4'}
+        @{Tab='Investigations';Filter='Investigations!$A$2:$H$3'}
+        @{Tab='Investigations';Filter='Investigations!A2:G3'}
+        @{Tab='Investigations';Filter='investigations!$A$2:$G$3'}
+        @{Tab='Investigations';Filter=' Investigations!$A$2:$G$3'}
+        @{Tab='Investigations';Filter='[1]Investigations!$A$2:$G$3'}
+    ) {
+        $b=New-InvestigationBook -Hold:($Tab -eq 'Collection gaps')
+        Set-TestFilter $b.File $Tab $Filter
+        { Read-LoaReviewDecisions $b.File $b.Run 0 } | Should -Throw '*Invalid filter reference*'
+    }
+
+    It 'rejects an Investigations filter when there is no such sheet' {
+        $run=New-WorkbookWitness $TestDrive
+        $file=Export-LoaReviewWorkbook $run 0
+        Set-TestFilter $file 'Affected findings' 'Investigations!$A$2:$G$3'
+        { Read-LoaReviewDecisions $file $run 0 } | Should -Throw '*Invalid filter reference*'
     }
 
     It 'retains a held-only investigation without issuing an empty workbook' {
