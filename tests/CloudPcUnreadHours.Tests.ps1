@@ -59,10 +59,12 @@ BeforeAll {
     # -MachineAgeDays: the age of the newest Cloud PC. -Onboarding: an account of 45 days that never signed in and shows no use.
     # -OldCaller: a tenant context without the unread map. -NoSignInCard150Alone: a long-standing account with no sign-in on record, through
     # card 150 alone (in the whole set an earlier card claims such an account and 150 stands down).
+    # -WindowsOnMac: the seat also holds standalone Windows Enterprise E3 and Office is activated on a Mac only (card 215's shape).
+    # -NoOfficeRoute: Office is activated nowhere and shows no web or mobile use (card 271's shape).
     function script:Get-CuhRun {
-        param([string[]]$Cells, [string[]]$NeverSignedIn = @('false'), [string]$Days = '40', [int]$MachineAgeDays = 700, [switch]$Onboarding, [switch]$OldCaller, [switch]$NoSignInCard150Alone, [string]$PcOne = $script:cuhPcOne)
+        param([string[]]$Cells, [string[]]$NeverSignedIn = @('false'), [string]$Days = '40', [int]$MachineAgeDays = 700, [switch]$Onboarding, [switch]$OldCaller, [switch]$NoSignInCard150Alone, [switch]$WindowsOnMac, [switch]$NoOfficeRoute, [string]$PcOne = $script:cuhPcOne)
         $upn = $script:cuhUpn
-        $skus = @('SPE_E3', $PcOne) + @(if ($Cells.Count -gt 1) { $script:cuhPcTwo })
+        $skus = @('SPE_E3', $PcOne) + @(if ($Cells.Count -gt 1) { $script:cuhPcTwo }) + @(if ($WindowsOnMac) { 'WIN10_PRO_ENT_SUB' })
         $rows = Get-CuhReportRows -Cells $Cells -NeverSignedIn $NeverSignedIn -Days $Days
         $built = Get-CuhLookups $rows
         $anyNever = @($rows | Where-Object { $_.NeverSignedIn -eq $true }).Count -gt 0
@@ -88,6 +90,13 @@ BeforeAll {
             $lookups.SharePoint[$upn] = [pscustomobject]@{ 'Viewed Or Edited File Count' = 40; 'Synced File Count' = 0; 'Shared Internally File Count' = 5; 'Shared Externally File Count' = 0; 'Visited Page Count' = 30 }
             $lookups.Mailbox[$upn] = [pscustomobject]@{ 'Storage Used (Byte)' = (10 * 1MB); 'Item Count' = 10; 'Has Archive' = 'False' }
             $lookups.M365App[$upn] = [pscustomobject]@{ 'User Principal Name' = $upn; 'Windows' = 'Yes'; 'Mac' = 'No'; 'Mobile' = 'No'; 'Web' = 'Yes'; 'Word (Windows)' = 'Yes' }
+        }
+        if ($WindowsOnMac) {
+            $lookups.M365App[$upn] = [pscustomobject]@{ 'User Principal Name' = $upn; 'Windows' = 'No'; 'Mac' = 'Yes'; 'Mobile' = 'No'; 'Web' = 'Yes'; 'Word (Mac)' = 'Yes' }
+            $lookups.Activations[$upn] = @([pscustomobject]@{ 'User Principal Name' = $upn; 'Product Type' = 'Microsoft 365 Apps for enterprise'; 'Windows' = 0; 'Mac' = 1; 'iOS' = 0; 'Android' = 0 })
+        }
+        if ($NoOfficeRoute) {
+            $lookups.M365App[$upn] = [pscustomobject]@{ 'User Principal Name' = $upn; 'Windows' = 'No'; 'Mac' = 'No'; 'Mobile' = 'No'; 'Web' = 'No' }
         }
         $entra = @{ AdminRoles = @{}; AdminRolesLoaded = $true; AdminRolesComplete = $true; PimEligibleRoles = $null; PimActiveRoles = $null; CaDataLoaded = $true; ManagedDeviceCount = @{}; ManagedDevices = @{} }
         $tenant = @{
@@ -213,6 +222,17 @@ Describe 'Cloud PC connected hours -- a user with two Cloud PCs' {
     It 'does not let another user''s row decide it' {
         $rows = @(Get-CuhReportRows -Cells '""' -NeverSignedIn 'true') + @(Get-CuhReportRows -Cells '5' -Upn 'other@contoso.com')
         (Get-CuhLookups $rows).Unread[$script:cuhUpn].EveryNeverSignedIn | Should -BeTrue
+    }
+}
+
+Describe 'Cloud PC connected hours -- a Cloud PC assigned to nobody' {
+    It 'a row without a user marks nobody as unread and stores no hours' -ForEach @(
+        @{ Name = 'a blank cell'; Cell = '""' }
+        @{ Name = '7 hours'; Cell = '7' }
+    ) {
+        $lookups = Get-CuhLookups (Get-CuhReportRows -Cells $Cell -Upn '')
+        $lookups.Hours.Count | Should -Be 0
+        $lookups.Unread.Count | Should -Be 0
     }
 }
 
@@ -391,7 +411,7 @@ Describe 'Card 150 -- unread hours on a Cloud PC the report says was never signe
         $run.Money[0].Savings | Should -BeOfType [decimal]
         $run.Money[0].Savings | Should -Be $script:cuhOneAnnual
         $run.Money[0].Confidence | Should -Be 'Medium'
-        $run.Money[0].Text | Should -BeLike '* has never been signed into since provisioning, according to the Cloud PC connection report. The report returned no readable connected hours for it.*The Cloud PC license may be a candidate for removal or reassignment.*Annual cost: *'
+        $run.Money[0].Text | Should -BeLike '* has never been signed into since provisioning, according to the Cloud PC connection report. The report returned no readable connected hours for at least one Cloud PC of this account.*The Cloud PC license may be a candidate for removal or reassignment.*Annual cost: *'
         $run.Money[0].Text | Should -Not -Match 'no recent sign-in activity|0 connected hours'
     }
 
@@ -412,6 +432,17 @@ Describe 'Card 150 -- unread hours on a Cloud PC the report says was never signe
         $run.Money.Count | Should -Be 1
         $run.Money[0].Tag | Should -Be 'CPC_NEVER_SIGNED_IN'
         $run.Money[0].Savings | Should -Be $script:cuhBothAnnual
+        # One of the two Cloud PCs read 0 hours, so the sentence must not say that none of the named Cloud PCs had readable hours.
+        $run.Money[0].Text | Should -BeLike '*The report returned no readable connected hours for at least one Cloud PC of this account.*'
+        $run.Money[0].Text | Should -Not -Match 'connected hours for it\.'
+    }
+
+    It 'stays booked when the never-signed-in row also carries a last connection 40 days ago (decision 3 as written)' {
+        $run = Get-CuhRun -Cells '""' -NeverSignedIn 'true' -Days '40'
+        $run.Notice.Count | Should -Be 0
+        $run.Money.Count | Should -Be 1
+        $run.Money[0].Tag | Should -Be 'CPC_NEVER_SIGNED_IN'
+        $run.Money[0].Savings | Should -Be $script:cuhOneAnnual
     }
 
     It 'books nothing when only one of two Cloud PCs was never signed into (<Name>)' -ForEach @(
@@ -466,5 +497,88 @@ Describe 'Card 150 -- the notice carries no hedge note of its own' {
         @($run.Recs | Where-Object { $_.Tag -eq 'ONBOARDING_WATCH' }).Count | Should -Be 1
         Assert-CuhNoticeOnly $run
         $run.Notice[0].Text | Should -Not -Match 'onboarding window|no saving is claimed'
+    }
+}
+
+Describe 'Card 215 -- the Windows license beside a Cloud PC with unread hours' {
+    BeforeAll {
+        $script:cuhWinAnnual = [math]::Round((Get-SkuMonthlyPrice 'WIN10_PRO_ENT_SUB') * 12, 2)
+        function script:Get-CuhWindowsCard { param($Run) , @($Run.Recs | Where-Object { $_.Tag -eq 'WINDOWS_WASTE' }) }
+    }
+
+    It 'the Windows license has a list price' { $script:cuhWinAnnual | Should -BeGreaterThan 0 }
+
+    It 'books the Windows license beside a Cloud PC with a measured 0 hours and a connection 40 days ago (control)' {
+        $card = Get-CuhWindowsCard (Get-CuhRun -Cells '0' -Days '40' -WindowsOnMac)
+        $card.Count | Should -Be 1
+        $card[0].Savings | Should -BeOfType [decimal]
+        $card[0].Savings | Should -Be $script:cuhWinAnnual
+    }
+
+    It 'holds the Windows license at EUR 0 as in use beside 12 measured hours (control)' {
+        $card = Get-CuhWindowsCard (Get-CuhRun -Cells '12' -Days '40' -WindowsOnMac)
+        $card.Count | Should -Be 1
+        $card[0].Savings | Should -BeOfType [decimal]
+        $card[0].Savings | Should -Be 0
+        $card[0].Text | Should -Match 'Cloud PC shows recent use'
+    }
+
+    # The old cast read '1,5' as 15 hours and a JSON true as 1: card 215 held the license as in use. A blank cell was 0 hours and booked.
+    It 'holds the Windows license at EUR 0 as unverified on <Name> and a connection 40 days ago' -ForEach @(
+        @{ Name = 'a blank cell'; Cell = '""' }
+        @{ Name = 'a JSON null'; Cell = 'null' }
+        @{ Name = 'a comma number'; Cell = '"1,5"' }
+        @{ Name = 'a JSON true'; Cell = 'true' }
+        @{ Name = 'text'; Cell = '"n/a"' }
+    ) {
+        $card = Get-CuhWindowsCard (Get-CuhRun -Cells $Cell -Days '40' -WindowsOnMac)
+        $card.Count | Should -Be 1
+        $card[0].Savings | Should -BeOfType [decimal]
+        $card[0].Savings | Should -Be 0
+        $card[0].Confidence | Should -Be 'Review'
+        $card[0].Text | Should -Match 'its usage data was unavailable in this run, so the VDA/Windows 365 dependency could not be verified'
+        $card[0].Text | Should -Not -Match 'Cloud PC shows recent use'
+    }
+
+    It 'holds it as unverified when the other Cloud PC read 0 hours' {
+        $card = Get-CuhWindowsCard (Get-CuhRun -Cells '""', '0' -Days '40' -WindowsOnMac)
+        $card.Count | Should -Be 1
+        $card[0].Savings | Should -Be 0
+        $card[0].Text | Should -Match 'could not be verified'
+    }
+
+    It 'holds it as in use when the other Cloud PC read 4 hours' {
+        $card = Get-CuhWindowsCard (Get-CuhRun -Cells '""', '4' -Days '40' -WindowsOnMac)
+        $card.Count | Should -Be 1
+        $card[0].Savings | Should -Be 0
+        $card[0].Text | Should -Match 'Cloud PC shows recent use'
+    }
+}
+
+Describe 'Card 271 -- Office never activated beside a Cloud PC with unread hours' {
+    BeforeAll {
+        function script:Get-CuhOfficeCard { param($Run) , @($Run.Recs | Where-Object { $_.Tag -eq 'NEVER_ACTIVATED' }) }
+    }
+
+    It 'says the Cloud PC shows no connection on a measured 0 hours (control)' {
+        $card = Get-CuhOfficeCard (Get-CuhRun -Cells '0' -Days '40' -NoOfficeRoute)
+        $card.Count | Should -Be 1
+        $card[0].Text | Should -Match "The assigned Cloud PC shows no connection in the report's window"
+    }
+
+    It 'says the hours could not be read, never that no row came back, on <Name>' -ForEach @(
+        @{ Name = 'a blank cell'; Cell = '""' }
+        @{ Name = 'a JSON null'; Cell = 'null' }
+    ) {
+        $card = Get-CuhOfficeCard (Get-CuhRun -Cells $Cell -Days '40' -NoOfficeRoute)
+        $card.Count | Should -Be 1
+        $card[0].Text | Should -Match 'the connection report returned no readable connected hours for it -- verify Cloud PC use'
+        $card[0].Text | Should -Not -Match 'no usage row|shows no connection'
+    }
+
+    It 'keeps the no-row sentence for a tenant context without the unread map (control)' {
+        $card = Get-CuhOfficeCard (Get-CuhRun -Cells '""' -Days '40' -NoOfficeRoute -OldCaller)
+        $card.Count | Should -Be 1
+        $card[0].Text | Should -Match 'the connection report returned no usage row for it'
     }
 }

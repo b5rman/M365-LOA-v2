@@ -178,7 +178,7 @@ Describe 'B1 C0 evidence parity' {
         $extra=@($current | Where-Object { $_.Split('|')[0] -ceq $modulePath })
         $prior.Count | Should -Be 226
         $priorBytes=[Text.Encoding]::UTF8.GetBytes(($prior -join [char]10))
-        [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($priorBytes)) | Should -BeExactly '6E68251692E1363D8233D0BC69F420A93C59E5DFF98CC79506CEC51D448ECE11'
+        [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($priorBytes)) | Should -BeExactly '428668E7D9C411E2B79AC52A5FD118BE32119942872305E89EE6EB361FBFD065'
         $extra.Count | Should -Be 6
         $extra | Should -BeExactly @(
             'modules/CaConsultantDiagnostics.psm1|Get-LoaCaDiagnosticIssue|''CaPoliciesIncludeAll''|''CaPoliciesIncludeAll'',''CaPoliciesScoped'',''RiskPoliciesIncludeAll'',''RiskPoliciesScoped'''
@@ -201,7 +201,8 @@ Describe 'B1 C0 evidence parity' {
         # H2 names the original three-way dependency predicate in 125.
         # H4 exports the shared formatter and qualifies the two guest policy descriptions.
         # The hold of cards 030 and 040 on an unreadable meeting count adds one name to that export list and changes no Conditional Access expression.
-        $mappedHash='20A53E671F349C4A7B8D86476E832971B699EA3F0C2EFB10535202D6F66F15EA'
+        # The unread Cloud PC hours map adds one key to the tenant context and one name to that export list, and changes no Conditional Access expression.
+        $mappedHash='7C8AD1A8F6E5870C1405DBE4D59C64064A6CC019F35AB2F88442262DD5F4E804'
         [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes(($base -join "`n")))) | Should -BeExactly $masterHash
         $actual=[Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes(($current -join "`n"))))
         if ($actual -cne $mappedHash) { Compare-Object $base $current -CaseSensitive | Out-String | Write-Host }

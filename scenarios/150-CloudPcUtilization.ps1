@@ -319,9 +319,9 @@
             #   every row says never signed in  : that column is its own measured answer, so the Cloud PC is booked on it.
             #   anything else                   : one notice at EUR 0 and no money card. This includes under 10 hours read
             #                                     on another Cloud PC: a downsize would rest on a sum that is incomplete.
-            # A tenant context without the key (an older caller) reads as nobody unread.
-            $lkpCpcUnread = if ($tenant.ContainsKey('LkpCloudPcUsageUnread')) { $tenant.LkpCloudPcUsageUnread } else { $null }
-            $cpcUnread150 = if ($lkpCpcUnread -is [System.Collections.IDictionary] -and $lkpCpcUnread.ContainsKey($upn)) { $lkpCpcUnread[$upn] } else { $null }
+            # A tenant context without the key (an older caller) reads as nobody unread (Helpers' Get-LoaCpcUnreadHours,
+            # which 215 and 271 read as well).
+            $cpcUnread150 = Get-LoaCpcUnreadHours -Ctx $ctx -Tenant $tenant
             $cpcUnreadNotice150 = $false
 
             if ($null -ne $cpcUnread150) {
@@ -337,7 +337,7 @@
                     # Same evidence rule as the 0-hour arm: the user's own dormancy is a second signal, and a figure that
                     # is not fully priced cannot carry more than Review.
                     $rec.Confidence = if (-not $cpcFullyPriced) { 'Review' } elseif ($ctx.IsDormant -or ($ctx.SignInDataLoaded -and $ctx.LastSignIn -eq '')) { 'High' } else { 'Medium' }
-                    $rec.Text = "$cpcFriendly $cpcPriceTag has never been signed into since provisioning, according to the Cloud PC connection report. The report returned no readable connected hours for it.$cpcActivityStr The Cloud PC license may be a candidate for removal or reassignment.$cpcCostTail"
+                    $rec.Text = "$cpcFriendly $cpcPriceTag has never been signed into since provisioning, according to the Cloud PC connection report. The report returned no readable connected hours for at least one Cloud PC of this account.$cpcActivityStr The Cloud PC license may be a candidate for removal or reassignment.$cpcCostTail"
                     $results.Add($rec)
                 } else {
                     $cpcUnreadNotice150 = $true

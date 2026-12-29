@@ -210,6 +210,8 @@
             } elseif ($null -ne $naCpcHours) {
                 $naCpcHoursDisp = if ($naCpcHours -eq 1) { '1 connected hour' } else { "$naCpcHours connected hours" }
                 " The assigned Cloud PC shows $naCpcHoursDisp in the report's window -- Office use there would not appear as a local activation, so weigh that route before any change."
+            } elseif ($null -ne (Get-LoaCpcUnreadHours -Ctx $ctx -Tenant $tenant)) {
+                " A Cloud PC license is assigned but the connection report returned no readable connected hours for it -- verify Cloud PC use (plus Citrix or web/mobile usage outside the report window) before any change."
             } else {
                 " A Cloud PC license is assigned but the connection report returned no usage row for it -- verify Cloud PC use (plus Citrix or web/mobile usage outside the report window) before any change."
             }

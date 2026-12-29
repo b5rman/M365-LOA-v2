@@ -220,9 +220,11 @@
             $cpcHasUsageHours = (-not $cpcHoursMissing -and [double]$ctx.CpcUsageHours -gt 0)
             if ($cpcRecentConnection -or $cpcHasUsageHours) {
                 $cpcActivelyUsed = $true
-            } elseif ($cpcDaysMissing -and $cpcHoursMissing) {
+            } elseif ($cpcHoursMissing -and ($cpcDaysMissing -or $null -ne (Get-LoaCpcUnreadHours -Ctx $ctx -Tenant $tenant))) {
                 # CPC SKU is provisioned but no usage/connection data came back for this user --
                 # unverifiable, not confirmed-idle (mirrors 150-CloudPcUtilization's DATA GAP path).
+                # The same holds for a report row whose connected hours could not be read (a blank, text, a JSON null),
+                # whatever its last connection date: the hours are not measured, so the Cloud PC is not shown to be idle.
                 $cpcUnverifiedGap = $true
             }
         }
