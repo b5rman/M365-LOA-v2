@@ -180,6 +180,7 @@ try {
         }
     } else { $options.OutputProfile='Standard' }
     $streams=. $entry -OutputFolder $liveFolder -KeepHashedUPNs -SkipEXO -SkipAuditLog @options *>&1
+    if ($Individual) { Assert-IndividualDisclosure $Individual $Selector $streams $logFile $reviewFolder }
     if ($LateRender) {
         if (!$global:renderClocks['20261223_121200'] -or ($Selector -eq 'Standard' -and !$global:renderClocks['20261224_010000'])) {
             throw 'The render clocks did not advance.'

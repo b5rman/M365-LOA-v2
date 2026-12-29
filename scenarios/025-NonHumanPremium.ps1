@@ -7,8 +7,9 @@
 @{
     Tag = 'NON_HUMAN_PREMIUM'; Category = 'Non-Human Account Review'; Tier = 2; Confidence = 'High'; Priority = 25
     DependsOn = @()
+    ReviewEvidence = $true
     Evaluate = {
-        param([UserContext]$ctx, $priorResults, [hashtable]$tenant)
+        param([UserContext]$ctx, $priorResults, [hashtable]$tenant, [hashtable]$ReviewFacts)
 
         # Lane D (EX-11, BUGS/expert-answers-2026-08-29.md): SHARED MAILBOXES ONLY. The
         # room/equipment population moved wholesale to 160-RoomEquipment, whose four-state
@@ -502,10 +503,12 @@
             $compNetNote025 += " $($precChecks025 -join ' and ') could not be evaluated this run, so the replacement cost ($([char]0x20AC)$($netPrecaution025.MonthlyAddon.ToString('N2', [cultureinfo]::InvariantCulture))/mo) is netted out as a precaution rather than on confirmed scope."
         }
         $rec = [Recommendation]::new()
+        $reviewScope025 = $null
         # A priced Defender leg alone cannot establish that P1 has a price.
         $p1Price025 = (Get-ComplianceNettingAddon -AddCaLeg $true -AddMdoLeg $false).MonthlyAddon
         if ($ctx.CaScopeEvidence -and $srcBundlesCa025 -and -not $survivesCa025) {
-            $rec.Metadata.CaScopeNote = (Get-LoaCaEvidenceView $ctx).General.Note
+            $general025 = (Get-LoaCaEvidenceView $ctx).General
+            $rec.Metadata.CaScopeNote = $general025.Note
             $rec.Metadata.CaReplacement = ($addCa025 -or $caPrecaution025) -and $p1Price025 -gt 0
         }
         if ($exo2Price -le 0) {
@@ -607,6 +610,12 @@
         #     which is exactly 260's BF-140 case, and the card says so in its own sentence.
         if ($rec.Savings -gt 0) {
             $rec.Text += $compNetNote025
+            # Missing prices or an unresolved hold already require independent review.
+            if ($null -ne $ReviewFacts -and $rec.Confidence -eq 'High' -and
+                $caLoaded025 -and !$mdoPrecaution025 -and
+                $rec.Metadata.CaScopeNote -and $general025.State -eq 'Unknown') {
+                $reviewScope025 = $general025
+            }
             if (($netPrecaution025.MonthlyAddon -gt 0 -or $openInclusion025) -and $rec.Confidence -eq 'High') { $rec.Confidence = 'Review' }
         }
         # LAST, after every note -- see the $moneyLine025 comment above.
@@ -641,6 +650,11 @@
         if ($phone025.Blocked) {
             Set-LoaRemovalHold -Rec $rec -Gate (Join-LoaRemovalGate -Dlp @{ Blocked = $false; Note = '' } -Phone $phone025) -RemovedSkus @($ctx.SkuList) `
                 -Lead $nhLead025.TrimEnd() -Proposal 'A move to Exchange Online Plan 2'
+        }
+        # A measured exclusion gets its Review from the final CaScopeNote
+        # pass in Invoke-Scenarios. Telephone checks take precedence here.
+        if ($reviewScope025 -and !$phone025.Blocked -and $phone025.State -ne 'Quiet') {
+            $ReviewFacts[$rec] = @{ CaEntry=$reviewScope025; CaDimension='General'; CaReason='Replacement' }
         }
         return $rec
     }

@@ -691,7 +691,15 @@ A normal audit needs no workbook. To collect a private review queue, use PowerSh
 ./Invoke-M365LOA.ps1 -ConsultantReviewRoot 'D:\Private reviews'
 ```
 
-Record the exact private run folder printed by the audit. It is separate from the original reports. Open **ConsultantReview.xlsx** there and use the existing filters on **Review queue**. Enter a dated answer and evidence in the editable cells, or leave the question open. Save and close Excel. Saving alone changes no report. A run with no eligible questions may still have collection gaps. An open check retains its caveat. This initial review covers eligible individual questions only. It cannot change a price, recommendation or licence assignment.
+Record the exact private run folder printed by the audit. It is separate from the original reports. Open **ConsultantReview.xlsx** there and use the existing filters on **Review queue**. Enter a dated answer and evidence in the editable cells, or leave the question open. Save and close Excel. Saving alone changes no report. A run with no eligible questions may still have collection gaps. An open check retains its caveat. Each answer covers one account. It cannot change a price, recommendation or licence assignment.
+
+If **Investigations** appears, use the policy and group codes to find the corresponding questions. The account count includes held CSV rows, which stay read-only. These codes are local to the audit. They cannot be matched to the separate directory diagnostic by label. The LOA does not archive exclusion lists. You need your own dated policy record showing the excluded groups. To identify a group, open PowerShell 7.7 in the private folder containing the workbook. Use this offline check with a group object ID from the exclusion list archived at the time of the audit. It prints only the run-specific group match code.
+
+```powershell
+$group = ([guid](Read-Host 'Archived group object ID')).ToString('D'); [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes("$((Get-Item .).Name)/$group"))).Substring(0,32).ToLowerInvariant()
+```
+
+A matching code identifies the group only. Use an administrator or service record covering direct and nested membership on the audit date for each account. Leave it pending if the code or historical evidence is unavailable. A verified **No** confirms only non-membership. Licence coverage remains open. A **Yes** could affect the charge. Validate first. Applying a material conflict blocks publication for the entire run until reconciliation, even when other answers are safe.
 
 For Standard, substitute the original source directory, stamp and private folder below. Preview validates the decisions. Apply rerenders and checks the whole set before publishing a new version.
 
@@ -714,6 +722,8 @@ For a Secure package with review support, follow its bundled guide. Each audit, 
 .\M365-LOA.exe --validate-review -ConsultantReviewFolder "D:\Private reviews\run-001"
 .\M365-LOA.exe --apply-review -ConsultantReviewFolder "D:\Private reviews\run-001" -Destination "D:\Reviewed reports"
 ```
+
+Keep the original trusted package, dependencies and private run together for any unfinished reviews. An earlier workbook can fail validation after an upgrade because the audit records the versions of its inputs. Finish that review with the matching original package. If it is unavailable, start a new assessment. Never copy decisions between runs.
 
 Use the refreshed workbook for later decisions. For a correction supply the current revision and reason on Apply, for example `-SupersedeRevision 1 -CorrectionReason 'Evidence withdrawn'`. To reopen a fact, clear the answer and verification fields and set Pending. A material dispute requires reconciliation and a new assessment. Withdraw previously distributed reports manually.
 

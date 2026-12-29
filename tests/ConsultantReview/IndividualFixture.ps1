@@ -1,7 +1,53 @@
 # Loaded only by the disposable capture worker. Supply inventory and observations,
 # never question keys, eligibility, report text, prices or a safety verdict.
-function Set-IndividualFixture($Fixture,$Tree,[ValidateSet('Pair','Measured','Access','Complete','Withheld','Dependent')]$Case) {
+function Assert-IndividualDisclosure($Individual,$Selector,$Streams,$LogFile,$ReviewFolder) {
+    if ($Individual -ne 'Membership') { return }
+    $messages=$streams -join [Environment]::NewLine
+    $captured=Get-Content -LiteralPath "$reviewFolder/manifest.json" -Raw | ConvertFrom-Json -AsHashtable -DateKind String -Depth 55
+    if ($captured.QueueVersion -ne 3) { throw 'Expected an investigation receipt.' }
+    $parents=(Get-LoaReviewQuestions $captured).Investigations
+    if ($parents.Count -ne 1) { throw 'Missing private grouping.' }
+    $auditText=Get-Content -LiteralPath $logFile -Raw
+    if (!$auditText) { throw 'Expected audit log.' }
+    foreach ($code in $captured.CaBinding,$parents[0].Key,$parents[0].Code) {
+        if (!$code -or $messages.Contains($code,[StringComparison]::OrdinalIgnoreCase) -or
+            $auditText.Contains($code,[StringComparison]::OrdinalIgnoreCase)) { throw 'Private code in diagnostic.' }
+    }
+    $notice='One enabled Conditional Access policy has an exclusion whose group membership could not be verified.'
+    # Aliases can occur separately. Ignore fragments of longer identifiers.
+    $aliasPattern='(?<![\w-])[PC][0-9]{3,}(?:-[PC][0-9]{3,})?(?![\w-])'
+    if ($messages.Contains($notice) -ne ($Selector -eq 'Standard') -or
+        $messages -cmatch $aliasPattern -or $auditText -cmatch $aliasPattern -or
+        $messages -match 'CaMembership|Group match code' -or $auditText -match 'CaMembership|Group match code') {
+        throw 'Unexpected Conditional Access diagnostic disclosure.'
+    }
+}
+
+function Set-IndividualFixture($Fixture,$Tree,[ValidateSet('Pair','Measured','Access','Complete','Withheld','Dependent','Membership')]$Case) {
     $id=$Fixture.Users[7]
+    if ($Case -eq 'Membership') {
+        # Three active accounts share a single unread exclusion. Neither their
+        # findings nor any outcome are injected. Leave the unrelated seats alone.
+        $inv=$Fixture.Inventory
+        $Fixture.Policies[0].conditions.users.excludeUsers=@(
+            $Fixture.Policies[0].conditions.users.excludeUsers | Where-Object { $_ -ne $inv.LkpUserObj[$id].Id }
+        )
+        foreach ($i in 3,4) {
+            $other=$Fixture.Users[$i]
+            $inv.UserLicenseMap[$other]='STANDARDPACK'
+            $inv.LkpUserObj[$other].UserType='Member'
+            foreach ($kind in 'M365App','Email','Teams','Mailbox') {
+                $Fixture.Lookups[$kind][$other]=$Fixture.Lookups[$kind][$id].PSObject.Copy()
+            }
+        }
+        foreach ($sku in $inv.SubscribedSkus) {
+            if ($sku.SkuPartNumber -in 'POWER_BI_PRO','STANDARDPACK') {
+                $sku.ConsumedUnits=3
+                $sku.PrepaidUnits.Enabled=3
+            }
+        }
+        return
+    }
     if ($Case -in 'Pair','Measured') {
         # Isolate a zero-cost routing question on the existing synthetic suite.
         # This is a test of the review path, not evidence that the actual suite includes voice.

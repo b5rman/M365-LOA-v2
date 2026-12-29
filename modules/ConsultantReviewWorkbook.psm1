@@ -39,6 +39,7 @@ function Get-ReviewSheetModel($Run,[int]$Revision) {
         if ($m.Settings.IncludeReviewNames -is [bool] -and $m.Settings.IncludeReviewNames -and
             $label -ne (([string]$record.'User Principal Name').Split('@')[0]) -and $label -cmatch "^[\p{L}][\p{L}\p{M} .'-]{0,59}$") { $scope="$label / $scope" }
         $why=switch($q.Rule){
+            CaMembership {'Use an administrator or service record covering direct and nested membership on the audit date.'}
             Plan2Need {'Activity alone cannot establish business need.'}
             PremiumAccess {'Access history cannot establish continued need.'}
             PhoneRoute {'Call logs cannot confirm the provider arrangement.'}
@@ -75,11 +76,13 @@ function Get-ReviewSheetModel($Run,[int]$Revision) {
                 $original="See private CSV record $($q.Row), detail $slot. Full text exceeds the Excel cell limit."
             }
             $yes=switch($q.Rule){
+                CaMembership {'Reconcile the compliance charge. No reports will be published.'}
                 Plan2Need {'Plan 2 features are required.'}
                 PremiumAccess {'Continued access is required. Coverage remains open.'}
                 PhoneRoute {'An external provider handles calls. Keep the line checks open.'}
             }
             $no=switch($q.Rule){
+                CaMembership {'Confirm only this group exclusion. The coverage check stays open.'}
                 Plan2Need {'Plan 2 features are not required. Check dependencies before any change.'}
                 PremiumAccess {'Reconcile continued need and the estimate before publication.'}
                 PhoneRoute {'No external provider was confirmed. Check the line configuration.'}
@@ -114,6 +117,26 @@ function Get-ReviewSheetModel($Run,[int]$Revision) {
         Headers='Occurrence','Account','Original detail or evidence warning','If Yes','If No','Question key'
         Width=26,20,51,32,34,30
         Rows=$preview;Key=1
+    }
+    # Membership is always split. The investigation has no answer cell,
+    # and its immutable key is never accepted as an account decision.
+    if ($projection.Investigations.Count) {
+        $groups=[Collections.Generic.List[object]]::new()
+        foreach ($group in $projection.Investigations) {
+            $scope=if ($group.Scope -ceq 'All') {'All users'} else {'Selected users'}
+            $groups.Add(@($group.Key,$group.Policy,$group.Group,[string]$group.Rows.Count,$scope,$group.Code,
+                'Match the group code offline as described in the review guide. Filter Review queue by the policy and group. Leave unverified accounts pending.'))
+            foreach ($n in $group.Held) {
+                $groups.Add(@("$($group.Key)/$n",$group.Policy,$group.Group,'Held',$scope,$group.Code,
+                    "CSV $n remains open. Its dependencies or original wording prevent confirmation."))
+            }
+        }
+        $sheets['Investigations']=@{
+            Top=@('','CONDITIONAL ACCESS   /   Read only. Codes refer to this audit only. Current group membership cannot establish earlier membership.')
+            Hidden=1; Freeze=2
+            Headers='Investigation key','Policy','Exclusion group','Accounts','Policy scope','Group match code','How to verify'
+            Width=28,16,20,14,22,38,61;Rows=$groups;Key=1
+        }
     }
     if ($projection.Gaps.Count) {
         $labels=@{
@@ -289,7 +312,7 @@ function Read-ReviewPackage($Bytes,$Sheets) {
         $total=0
         foreach($entry in $zip.Entries){
             $name=$entry.FullName
-            if ($name -cnotmatch '^(\[Content_Types\]\.xml|_rels/\.rels|docMetadata/LabelInfo\.xml|docProps/(core|app|custom)\.xml|xl/(_rels/workbook\.xml\.rels|(styles|sharedStrings|workbook|theme/theme1|worksheets/sheet[1-4])\.xml))$' -or $parts.ContainsKey($name)){
+            if ($name -cnotmatch '^(\[Content_Types\]\.xml|_rels/\.rels|docMetadata/LabelInfo\.xml|docProps/(core|app|custom)\.xml|xl/(_rels/workbook\.xml\.rels|(styles|sharedStrings|workbook|theme/theme1|worksheets/sheet[1-5])\.xml))$' -or $parts.ContainsKey($name)){
                 throw 'Unexpected or duplicate workbook part.'
             }
             $total+=$entry.Length
@@ -318,7 +341,7 @@ function Read-ReviewPackage($Bytes,$Sheets) {
                         if ($target -cnotmatch '^(xl/workbook|docProps/core|docProps/app|docProps/custom)\.xml$' -or
                             $type -cnotmatch '/(officeDocument|core-properties|extended-properties|custom-properties)$'){throw 'Invalid document relationship.'}
                     } else {
-                        if ($target -cnotmatch '^(worksheets/sheet[1-4]|styles|sharedStrings|theme/theme1)\.xml$' -or
+                        if ($target -cnotmatch '^(worksheets/sheet[1-5]|styles|sharedStrings|theme/theme1)\.xml$' -or
                             $type -cnotmatch '/(worksheet|styles|sharedStrings|theme)$'){throw 'Invalid workbook relationship.'}
                         if ($type.EndsWith('/worksheet')) { $targets[$id]="xl/$target" }
                     }
@@ -358,7 +381,7 @@ function Read-ReviewPackage($Bytes,$Sheets) {
         $names=@($Sheets.Keys)
         foreach($defined in $wb.SelectNodes("//*[local-name()='definedName']")){
             $index=$defined.GetAttribute('localSheetId')
-            if ($defined.GetAttribute('name') -cne '_xlnm._FilterDatabase' -or $index -cnotmatch '^[0-3]$') { throw 'Unsupported defined name.' }
+            if ($defined.GetAttribute('name') -cne '_xlnm._FilterDatabase' -or $index -cnotmatch '^[0-4]$' -or [int]$index -ge $names.Count) { throw 'Unsupported defined name.' }
             $tab=$names[[int]$index]
             $d=$Sheets[$tab]
             $expected="'$tab'!"+'$A$2:$'+[char](64+$d.Headers.Count)+'$'+($d.Rows.Count+2)
@@ -441,6 +464,9 @@ function ConvertTo-ReviewDecision($Values,$Question,$RunDate) {
     if ($status -ceq 'Confirmed') {
         if ($answer -cnotin $script:choices[5] -or $source -cnotin $script:choices[9] -or !$reference -or $note.Length -lt 3 -or
             (!$blocked -and $kind -cne 'Run period')) { throw 'Confirmation requires an answer and run-period evidence.' }
+        if ($Question.Rule -ceq 'CaMembership' -and !$blocked -and $source -cnotin 'Administrator','Service record') {
+            throw 'An administrator or service record must verify membership at the audit date.'
+        }
         $when=[datetime]::ParseExact($date,'yyyy-MM-dd',[cultureinfo]::InvariantCulture)
         if ($when -lt $RunDate -or $when -gt [datetime]::Today) { throw 'Verification date outside the submission window.' }
     } else {

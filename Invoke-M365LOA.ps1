@@ -311,9 +311,11 @@ if ($env:LOA_RUNTIME_HOST -eq 'MemoryV1') {
     Import-Module "$PSScriptRoot\modules\EntraCollection.psm1" -Force -DisableNameChecking
 }
 # Collection diagnostics are optional. Never call a previously loaded copy
-# after an import failure or create consultant output in the Secure profile.
+# after an import failure. Secure only uses the private, opted-in projection.
+$caLinkEnabled = $false
+if ($reviewRequested) { $caLinkEnabled = $true }
 $caDiagnosticsLoaded = $false
-if ($OutputProfile -eq 'Standard') {
+if ($OutputProfile -eq 'Standard' -or ($caLinkEnabled -and $reviewRequested)) {
     try {
         if ($env:LOA_RUNTIME_HOST -eq 'MemoryV1') {
             Import-LoaMemoryModule 'modules/CaConsultantDiagnostics.psm1'
@@ -928,16 +930,15 @@ foreach ($account in $allUPNs) {
 $preCA = $caMap.General; $preRisk = $caMap.Risk
 $_scopedCa = $caMap.ScopedGeneral; $_scopedRisk = $caMap.ScopedRisk
 $_caUnknown = $caMap.UnknownGeneral; $_riskUnknown = $caMap.UnknownRisk
-# Only a disposable synthetic test copy enables this index. Release it before
-# reporting on every exit from analysis, independently of privacy close-out.
-$caLinkEnabled = $false
+# Release the index before reporting on every exit from analysis.
 $caLinkIndex = $null
 try {
 $caDiagnosticIssues = @()
 if ($caDiagnosticsLoaded) {
     try {
-        if ($caLinkEnabled -and $OutputProfile -eq 'Standard') {
+        if ($caLinkEnabled -and ($reviewRun -or $OutputProfile -eq 'Standard')) {
             $caDiagnosticIssues = @(Get-LoaCaDiagnosticIssue -EntraData $EntraData -ScopeMap $caMap -GuestUpns $_guestUpns -LinkIndex ([ref]$caLinkIndex))
+            if ($reviewRun -and $caLinkIndex.Run) { $caLinkIndex.Run=$reviewRun.RunKey }
         } else {
             $caDiagnosticIssues = @(Get-LoaCaDiagnosticIssue -EntraData $EntraData)
         }
@@ -1444,18 +1445,30 @@ foreach ($upn in $allUPNs) {
         continue
     }
 
+    # Only the current receipt's trace can carry a private dependency. A failed
+    # diagnostic leaves the original review and all audit outputs untouched.
+    if ($caLinkIndex -and $caDiagnosticIssues.Count -and $recommendations.Count) {
+        try {
+            if ($reviewRun -and !$reviewRun.Invalid) {
+                $caInput=Get-LoaCaDiagnosticReviewInput -Index $caLinkIndex -Account $upn -Recommendations $recommendations -ReviewTrace $reviewTrace
+                foreach ($bound in $caInput.Proven) {
+                    $source=$reviewTrace[$bound.Occurrence-1]
+                    $source.CaAccountRef=$caLinkIndex.Refs[$upn]
+                    $source.CaDependency=$bound
+                }
+            } else {
+                $null = Get-LoaCaDiagnosticReviewInput -Index $caLinkIndex -Account $upn -Recommendations $recommendations
+            }
+        } catch { $null = $_ }
+        finally { $caInput=$null; $bound=$null; $source=$null }
+    }
+
     # The optional record cannot turn a successful account into a skipped one.
     if ($reviewRun -and !$reviewRun.Invalid) {
         try {
             Add-LoaReviewOccurrence $reviewRun $row $recommendations $reviewTrace $status $ctx $TenantContext.AvailableData `
                 -SharePointLoaded ($Reports.ReportLoadStatus.sharePointActivity -eq $true) -Layout $presentationEvidence.ReviewLayout -TrialProducts $presentationEvidence.TrialProducts
         } catch { $reviewRun.Invalid=$true; $reviewFailure="occurrence/$($_.Exception.GetType().Name)" }
-    }
-
-    # Outside the account failure path. Do not retain or export the projection.
-    if ($caLinkIndex -and $caDiagnosticIssues.Count -and $recommendations.Count) {
-        try { $null = Get-LoaCaDiagnosticReviewInput -Index $caLinkIndex -Account $upn -Recommendations $recommendations }
-        catch { $null = $_ }
     }
 
     # Progress indicator

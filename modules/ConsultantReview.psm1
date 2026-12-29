@@ -293,7 +293,7 @@ function Add-LoaReviewOccurrence($Run,$Row,$Recommendations,$Trace,[string]$Stat
         foreach ($value in @($facts.Values)+@($complete)) {
             if ($null -ne $value -and $value -isnot [bool] -and $value -isnot [int] -and $value -isnot [long]) { throw 'Invalid review fact.' }
         }
-        [ordered]@{
+        $entry=[ordered]@{
             OccurrenceKey=[guid]::NewGuid().ToString('N'); RunKey=$Run.RunKey; AccountKey=$account
             Producer=$source.Producer; Position=$i+1; DisplayOrdinal=$slot; Tag=$card.Tag
             CardHash=Get-ReviewCanonicalHash $card
@@ -303,6 +303,19 @@ function Add-LoaReviewOccurrence($Run,$Row,$Recommendations,$Trace,[string]$Stat
             Financial=[ordered]@{ AccountKey=$account; Tier=$card.Tier; Priority=$card.Priority
                 Savings=$card.Savings; ComplianceCost=$card.ComplianceCost }
         }
+        # The single priced compliance finding can be qualified only for the
+        # exact excluded group. Replacements, combined legs and holds stay open.
+        if ($source.CaDependency -and $cards.Count -eq 1 -and $entry.Confidence -ceq 'Review' -and
+            $card.Savings -eq 0 -and $card.ComplianceCost -gt 0 -and
+            (Test-ReviewCaEvidence $source.CaDependency $entry $source.CaAccountRef)) {
+            $account=$source.CaDependency.AccountRef
+            $entry.AccountKey=$entry.Financial.AccountKey=$account
+            $entry.Reason='CaMembership'
+            $entry.Dimension='General'
+            $entry.SourceComplete=$false
+            $entry.CaEvidence=$source.CaDependency.Clone()
+        }
+        $entry
     })
     $Run.Index[$upn]=@{ Source=$Row; Details=[string]$Row.'Assessment Details'; Tags=[string]$Row.'All Tags'; Record=[ordered]@{
         AccountKey=$account; DisplayReady=$ready; Status=$Status
@@ -422,7 +435,7 @@ function Test-ReviewPopulation($Manifest) {
             ($Manifest.Attempted -is [int] -or $Manifest.Attempted -is [long]) -and $Manifest.Attempted -eq $Manifest.Accounts.Count
     }
     $proof=$Manifest.Exclusions
-    if ($Manifest.QueueVersion -ne 2 -or $proof -isnot [Collections.IDictionary]) { return $false }
+    if ($Manifest.QueueVersion -notin 2,3 -or $proof -isnot [Collections.IDictionary]) { return $false }
     foreach ($n in $Manifest.Attempted,$Manifest.Failed,$Manifest.Skipped,$proof.Directory,$proof.Deleted,$proof.ReportOnly) {
         if (($n -isnot [int] -and $n -isnot [long]) -or $n -lt 0 -or $n -gt [int]::MaxValue) { return $false }
     }
@@ -482,6 +495,11 @@ function Complete-LoaReviewRun {
         $reportRoot=if ($secure) {$Deliverables} else {$Archive}
         $report=Join-Path $reportRoot "M365_RemediationPlan_$($Run.Stamp).html"
         $record.Safety=New-ReviewSafetyLedger $Snapshot $accounts $Rows (Read-ReviewPlan $report)
+    }
+    $binding=Get-ReviewCaBinding $record
+    if ($binding) {
+        $record.QueueVersion=3
+        $record.CaBinding=$binding
     }
     $json=ConvertTo-Json -InputObject $record -Depth 18 -Compress -WarningAction Stop
     $rootPath=Assert-ReviewLocalPath $Root
@@ -603,6 +621,22 @@ function Get-ReviewProposition($Finding,$Account,$Period,$Gaps) {
         return @{Blocked='IncompleteEvidence'}
     }
     switch -CaseSensitive ("$($f.Producer)/$($f.Tag)/$($f.Dimension)/$($f.Reason)") {
+        '110-ComplianceGaps.ps1/CA_COMPLIANCE/General/CaMembership' {
+            $parent=Get-ReviewCaInvestigation $f $Account
+            if ($f.Confidence -cne 'Review' -or $f.SourceComplete -or !$f.Winner -or
+                $Account.Findings.Count -ne 1 -or $f.Financial.ComplianceCost -le 0 -or
+                $Account.ScopeGaps -cnotcontains 'EntraCAGeneral' -or
+                (($Account.ScopeGaps -ccontains 'EntraCAScopedGeneral') -ne ($f.CaEvidence.Scope -ceq 'Scoped')) -or
+                @($Account.ScopeGaps|Where-Object { $_ -cnotin 'EntraCAGeneral','EntraCAScopedGeneral' }).Count) {
+                return @{Blocked='ReviewDependency'}
+            }
+            $p=$f.CaEvidence
+            return @{Investigation=$parent;Product='Conditional Access';Priority=110
+                Known="Audit $($p.Policy) / $($p.Alias). The exclusion group could not be read."
+                Question='Was this account a member of the excluded group at the audit date, including through nested groups?'
+                Consequence='Membership could change the compliance estimate. Keep existing protection in place.'
+                No='CheckDependencies'}
+        }
         '245-SharePointMismatch.ps1/SPO_PLAN_MISMATCH/SharePoint/Plan2Need' {
             if ($f.Confidence -cne 'Review' -or $v.DesktopMeasured -isnot [bool] -or
                 $v.ReportLoaded -isnot [bool] -or $v.HasRow -isnot [bool] -or
@@ -676,6 +710,43 @@ function Test-ReviewAmount($Value) {
     ($Value -is [decimal] -or $Value -is [double] -or $Value -is [int] -or $Value -is [long]) -and $Value -ge 0
 }
 
+# Bind every issued child to its immutable source. The manifest receipt
+# protects the binding itself. A displayed investigation is never an answer.
+function Get-ReviewCaBinding($Run) {
+    $items=@(foreach ($a in $Run.Accounts) {
+        foreach ($f in $a.Findings) {
+            if (!$f.Contains('CaEvidence')) { continue }
+            [ordered]@{Account=$a.AccountKey;Row=$a.Row;Occurrence=$f.OccurrenceKey;Card=$f.CardHash;Evidence=$f.CaEvidence}
+        }
+    })
+    if ($items.Count) { Get-ReviewCanonicalHash @($Run.RunKey,$items) }
+}
+
+function Test-ReviewCaEvidence($p,$Finding,$AccountKey) {
+    if ($p -isnot [Collections.IDictionary] -or $p.psbase.Count -ne 18) { return $false }
+    foreach ($name in $p.psbase.Keys) {
+        if ($name -ceq 'Occurrence') { continue }
+        if ($p[$name] -isnot [string]) { return $false }
+    }
+    if ($p.Run -cne $Finding.RunKey -or $p.AccountRef -cne $AccountKey -or $p.AccountRef -cnotmatch '^[a-f0-9]{32}$' -or
+        $p.Producer -cne $Finding.Producer -or $p.Tag -cne $Finding.Tag -or
+        ($p.Occurrence -isnot [int] -and $p.Occurrence -isnot [long]) -or $p.Occurrence -ne $Finding.Position -or
+        $p.SubjectRef -cnotmatch '^[a-f0-9]{32}$' -or $p.Policy -cnotmatch '^P[0-9]{3,}$' -or
+        $p.Alias -cnotmatch '^C[0-9]{3,}$' -or $p.Scope -cnotin 'All','Scoped' -or
+        $p.SubjectType -cne 'Group' -or $p.Operation -cne 'Membership' -or $p.EvidenceState -cne 'Unverified' -or
+        $p.Direction -cne 'Exclude' -or $p.Reason -cne 'DirectExclusion' -or $p.Dimension -cne 'General' -or
+        $p.Path -cne 'Direct' -or $p.RoleRef -cne 'Direct' -or $p.Dependency -cne 'Coverage' -or
+        $p.Producer -cne '110-ComplianceGaps.ps1' -or $p.Tag -cne 'CA_COMPLIANCE') { return $false }
+    return $true
+}
+
+function Get-ReviewCaInvestigation($Finding,$Account) {
+    $p=$Finding.CaEvidence
+    if (!(Test-ReviewCaEvidence $p $Finding $Account.AccountKey) -or
+        $Finding.Dimension -cne 'General' -or $Finding.Reason -cne 'CaMembership') { throw 'Mismatched scope evidence.' }
+    Get-ReviewCanonicalHash @($p.Run,$p.Policy,$p.SubjectRef,$p.Operation,$p.Dimension,$p.Scope,$p.Direction,$p.Path,$p.Reason)
+}
+
 function Get-LoaReviewQuestions {
     <# .SYNOPSIS
     Project individual questions from the verified private manifest. Never use workbook input.
@@ -689,10 +760,16 @@ function Get-LoaReviewQuestions {
     # Unversioned receipts must reproduce the exact questions originally issued.
     $screen=$Run.Contains('QueueVersion')
     if ($screen -and (($Run.QueueVersion -isnot [int] -and $Run.QueueVersion -isnot [long]) -or
-        $Run.QueueVersion -ne 2 -or $Run.Safety.Version -ne 1 -or
+        $Run.QueueVersion -notin 2,3 -or $Run.Safety.Version -ne 1 -or
         $Run.Safety.Proof.Count -ne $Run.Accounts.Count -or
         $Run.Safety.ProofHash -cne (Get-ReviewProofHash $Run.Safety))) {
         throw 'Invalid review queue or safety evidence.'
+    }
+    $shared=$Run.QueueVersion -eq 3
+    $binding=Get-ReviewCaBinding $Run
+    if ($shared -ne [bool]$binding -or $shared -ne $Run.Contains('CaBinding') -or
+        ($shared -and ($Run.CaBinding -isnot [string] -or $binding -cne $Run.CaBinding))) {
+        throw 'Invalid investigation binding.'
     }
     $ids=[Collections.Generic.HashSet[string]]::new()
     $rows=[Collections.Generic.HashSet[long]]::new()
@@ -705,6 +782,7 @@ function Get-LoaReviewQuestions {
     $heldRows=[Collections.Generic.List[int]]::new()
     $considered=0
     $linkedAccounts=0
+    $subjects=[ordered]@{}
     if ($Run.Failed -gt 0 -or ($screen -and !(Test-ReviewPopulation $Run))) { $null=$gaps.Add('AccountAnalysis') }
     foreach ($source in $Run.SourceGaps) {
         if ($source -cnotin $script:reportTokens) { throw 'Invalid review binding for source.' }
@@ -716,13 +794,7 @@ function Get-LoaReviewQuestions {
         if ($a.AccountKey -cnotmatch '^[a-f0-9]{32}$' -or !$ids.Add($a.AccountKey) -or
             ($null -ne $a.Row -and $a.Row -isnot [int] -and $a.Row -isnot [long]) -or
             ($a.Row -gt 0 -and !$rows.Add($a.Row))) { throw 'Invalid review binding for account.' }
-        # The same symptom on multiple accounts is not proof of a shared cause.
-        foreach ($marker in $script:scopeMarkers) {
-            if ($a.ScopeGaps -ccontains $marker) {
-                $unlinked.Add([ordered]@{AccountKey=$a.AccountKey;Row=$a.Row;Dimension=$marker})
-                $null=$gaps.Add('ConditionalAccess')
-            }
-        }
+        $linkedScope=$false
         $position=0
         $ordinal=0
         $groups=@{}
@@ -735,6 +807,16 @@ function Get-LoaReviewQuestions {
                 ($f.Position -isnot [int] -and $f.Position -isnot [long]) -or $f.Position -ne $position -or
                 ($f.Tag -and (($f.DisplayOrdinal -isnot [int] -and $f.DisplayOrdinal -isnot [long]) -or $f.DisplayOrdinal -ne $ordinal))) { throw 'Invalid review binding for occurrence.' }
             $considered++
+            if ($f.Contains('CaEvidence') -ne ($f.Reason -ceq 'CaMembership')) { throw 'Incomplete scope evidence.' }
+            if ($f.Contains('CaEvidence')) {
+                $parent=Get-ReviewCaInvestigation $f $a
+                if (!$subjects.Contains($parent)) {
+                    $p=$f.CaEvidence
+                    $subjects[$parent]=[ordered]@{Key=$parent;Policy=$p.Policy;Group=$p.Alias;Scope=$p.Scope;Code=$p.SubjectRef
+                        Rows=[Collections.Generic.List[int]]::new();Issued=@{}}
+                }
+                $subjects[$parent].Rows.Add($a.Row)
+            }
             $rule=Get-ReviewProposition -Finding $f -Account $a -Period $Run.Settings.Period -Gaps $gaps
             $entry=[ordered]@{AccountKey=$a.AccountKey;Row=$a.Row;OccurrenceKey=$f.OccurrenceKey;Position=$position}
             if ($rule.Separate) { $unsupported.Add($entry+@{Reason=$rule.Separate}) }
@@ -768,12 +850,20 @@ function Get-LoaReviewQuestions {
                 $m.Entry+[ordered]@{QuestionKey=$key;Confidence=$card.Confidence;Primary=$card.Winner
                     DisplayOrdinal=$card.DisplayOrdinal;DetailHash=$card.DetailHash;SummaryHash=$a.SummaryHash}
             })
-            $candidates.Add([ordered]@{
+            $candidate=[ordered]@{
                 QuestionKey=$key;Version=1;Rule=$name;Product=$rule.Product;Priority=$rule.Priority
                 Row=$a.Row;AccountKey=$a.AccountKey;Source=$first.Producer;Position=$first.Position
                 Known=$rule.Known;Question=$rule.Question;Consequence=$rule.Consequence
                 Yes='CheckDependencies';No=$rule.No;LinkCount=$links.Count;Links=$links
-            })
+            }
+            if ($name -ceq 'CaMembership') {
+                $candidate.Investigation=$rule.Investigation
+                $candidate.QuestionKey=Get-ReviewDigest "2/$($rule.Investigation)/$key"
+                $candidate.Version=2
+                $candidate.Yes='Reconcile'
+                foreach ($link in $links) { $link.QuestionKey=$candidate.QuestionKey }
+            }
+            $candidates.Add($candidate)
         }
         if ($screen) {
             if (!$a.Row -or $a.Row -ne $rows.Count) { throw 'Invalid review queue position.' }
@@ -805,14 +895,33 @@ function Get-LoaReviewQuestions {
                 continue
             }
             $questions.Add($q)
+            if ($q.Rule -ceq 'CaMembership') {
+                $linkedScope=$subjects[$q.Investigation].Scope
+                $subjects[$q.Investigation].Issued[[int]$a.Row]=$q.QuestionKey
+            }
+        }
+        foreach ($marker in $script:scopeMarkers) {
+            if ($linkedScope -and $marker -ceq 'EntraCAGeneral') { continue }
+            if ($linkedScope -ceq 'Scoped' -and $marker -ceq 'EntraCAScopedGeneral') { continue }
+            if ($a.ScopeGaps -ccontains $marker) {
+                $unlinked.Add([ordered]@{AccountKey=$a.AccountKey;Row=$a.Row;Dimension=$marker})
+                $null=$gaps.Add('ConditionalAccess')
+            }
         }
         if ($questions.Count -gt $before) { $linkedAccounts++ }
     }
     $ordered=@($questions | Sort-Object { $_.Priority },{ $_.Source },{ $_.Row },{ $_.Position })
     $allLinks=@(foreach ($q in $ordered) { $q.Links })
+    $investigations=@(foreach ($item in $subjects.Values) {
+        [ordered]@{Key=$item.Key;Policy=$item.Policy;Group=$item.Group;Scope=$item.Scope;Code=$item.Code
+            Rows=$item.Rows.ToArray()
+            Children=@(foreach ($n in $item.Rows) { if ($item.Issued.ContainsKey($n)) { $item.Issued[$n] } })
+            Held=@(foreach ($n in $item.Rows) { if (!$item.Issued.ContainsKey($n)) { $n } })}
+    })
     $diagnostics=@(foreach ($gap in $gaps) {
         $message=switch ($gap) {
-            'ConditionalAccess' { 'Scope evidence is incomplete. No policy or cause is attributed to a finding.' }
+            'ConditionalAccess' { if ($investigations.Count) { 'Other scope evidence remains incomplete. The investigations cover only the listed accounts.' }
+                else { 'Scope evidence is incomplete. No policy or cause is attributed to a finding.' } }
             'SharePointActivity' { 'Retry a failed report download. For a loaded report, check the account row and its activity counters.' }
             'AccountAnalysis' { 'The assessed accounts could not be reconciled with the directory. A fresh audit may be needed.' }
             default { 'Collection was incomplete. A fresh measurement is needed for the missing evidence.' }
@@ -820,7 +929,7 @@ function Get-LoaReviewQuestions {
         [ordered]@{Source=$gap;Message=$message}
     })
     [ordered]@{
-        RunKey=$Run.RunKey;Questions=$ordered;Links=$allLinks;Unsupported=$unsupported.ToArray()
+        RunKey=$Run.RunKey;Questions=$ordered;Investigations=$investigations;Links=$allLinks;Unsupported=$unsupported.ToArray()
         HeldRows=$heldRows.ToArray()
         CoverageOnly=@($Run.SourceGaps | Where-Object { !$gaps.Contains($_) } | Sort-Object -Unique)
         Gaps=$diagnostics;Unlinked=$unlinked.ToArray();Excluded=$excluded.ToArray()
@@ -1018,10 +1127,13 @@ function Get-ReviewHold($Question,$Account,$Proof,$Manifest,$RulesByOccurrence) 
     }
     if ($Proof.PackageTags.Count) { return 'Dependent package' }
     if (($Proof.Compliance -gt 0) -ne ($Proof.ComplianceTags.Count -gt 0)) { return 'Charge and compliance membership disagree' }
+    if ($Question.Rule -ceq 'CaMembership' -and ($tag -cne 'CA_COMPLIANCE' -or
+        $Account.Findings.Count -ne 1 -or $Question.Links.Count -ne 1 -or $Proof.ComplianceTags.Count -ne 1 -or
+        $Proof.Compliance -le 0)) { return 'Incomplete compliance evidence' }
     foreach ($t in $Proof.ComplianceTags) {
-        if ($Question.Rule -cne 'PremiumAccess' -or $t -cne $tag) { return 'Dependent compliance package' }
+        if ($Question.Rule -cnotin 'PremiumAccess','CaMembership' -or $t -cne $tag) { return 'Dependent compliance package' }
     }
-    if ($Proof.Compliance -ne $Account.Findings[0].Financial.ComplianceCost) { return 'Compliance dependency' }
+    if ($Proof.Compliance -ne $Account.Findings[$Question.Position-1].Financial.ComplianceCost) { return 'Compliance dependency' }
 }
 
 function Get-ReviewStatement($Rule,$Answer) {
@@ -1030,6 +1142,7 @@ function Get-ReviewStatement($Rule,$Answer) {
         'Plan2Need/No' { 'The consultant confirmed that SharePoint Plan 2 features are no longer needed.' }
         'PhoneRoute/Yes' { 'The consultant confirmed that an external provider handles calls for this account.' }
         'PhoneRoute/No' { 'The consultant confirmed that an external provider does not handle calls for this account.' }
+        'CaMembership/No' { 'The consultant confirmed that this account was not a member of the excluded group on the audit date.' }
         'PremiumAccess/Yes' { 'The consultant confirmed that continued access to this Power BI content is needed.' }
         default { throw 'Unsupported review answer.' }
     }
@@ -1102,7 +1215,8 @@ function Resolve-LoaReviewDecisions {
             $d=$fresh.Decisions[$i]
             $a=$m.Accounts[$q.Row-1]
             $proof=$ledger.Proof[$q.Row-1]
-            if ($q.Version -ne 1 -or $d.QuestionKey -cne $q.QuestionKey -or $a.AccountKey -cne $q.AccountKey -or
+            $version=if ($q.Rule -ceq 'CaMembership') { 2 } else { 1 }
+            if ($q.Version -ne $version -or $d.Version -ne $version -or $d.QuestionKey -cne $q.QuestionKey -or $a.AccountKey -cne $q.AccountKey -or
                 $proof.AccountKey -cne $q.AccountKey -or $proof.RowHash -cne $a.RowHash -or
                 $proof.PackageTags -isnot [array] -or $proof.ComplianceTags -isnot [array]) { return $result }
             if ($d.Effect -ceq 'Reconcile') { $reason='Material conflict or changed circumstances' }
@@ -1173,12 +1287,22 @@ function New-ReviewSlots($Account,$Row,$Layout) {
     $details=@(foreach ($f in $Account.Findings) {
         if (!$f.DisplayOrdinal) { continue }
         $variants=switch ($f.Reason) {
+            'CaMembership' { 'No' }
             'PremiumAccess' { 'Yes' }
             'Plan2Need' { 'Yes';'No' }
             'PhoneRoute' { 'Yes';'No' }
         }
         [ordered]@{Owner=$f.OccurrenceKey;Hash=Get-ReviewDigest $parts[$f.DisplayOrdinal-1];Variants=@($variants)}
     })
+    # Prove both membership slots before issuing the question. A changed
+    # template holds this account alone, never an unrelated submission.
+    foreach ($f in $Account.Findings) {
+        if ($f.Reason -cne 'CaMembership') { continue }
+        $owned=@($clauses | Where-Object { $_.Kind -ceq 'Finding' -and $_.Dependencies -ccontains $f.OccurrenceKey })
+        if ($owned.Count -ne 1 -or $parts.Count -ne 1 -or $f.DisplayOrdinal -ne 1) { throw 'Unbound membership clause.' }
+        $null=Format-ReviewClause $f No $parts[0] -Detail
+        $null=Format-ReviewClause $f No ($summary.Substring($owned[0].Start,$owned[0].Length))
+    }
     [ordered]@{Version=1;IdentityHash=Get-ReviewDigest "$($Account.AccountKey)/$($Row.'User Principal Name')"
         SummaryHash=Get-ReviewDigest $summary;EvidenceHash=Get-ReviewDigest $Row.Assessment
         ConfidenceHash=Get-ReviewDigest $Row.'Assessment Confidence';Clauses=$clauses;Details=$details}
@@ -1192,6 +1316,16 @@ function Format-ReviewClause($Finding,$Answer,[string]$Original,[switch]$Detail)
         $Original=$Original.Substring($prefix.Length)
     }
     switch -CaseSensitive ($Finding.Reason) {
+        'CaMembership' {
+            # This verified slot is owned by the one charged 110 occurrence.
+            # Only the historical group fact changes. Preserve the cost and cautions.
+            $gap='The audit could not confirm whether a group excludes this account from Conditional Access.'
+            $action='The policy owner can confirm scope while keeping protection in place.'
+            if ($Original.Split($gap,[StringSplitOptions]::None).Count -ne 2 -or
+                $Original.Split($action,[StringSplitOptions]::None).Count -ne 2) { throw 'Unexpected membership clause.' }
+            return $prefix+$Original.Replace($gap,$statement).Replace($action,
+                'Consider reviewing license coverage while keeping protection in place.')
+        }
         'Plan2Need' {
             $caution=if ($Answer -ceq 'Yes') { 'Any change must preserve these features.' }
                 else { 'A smaller plan still depends on other requirements.' }
@@ -1460,6 +1594,20 @@ Export-ModuleMember -Function New-LoaReviewedDisplay,Resolve-LoaReviewDecisions,
 function Assert-ReviewEqual($Expected,$Actual) {
     if ((Get-ReviewCanonicalHash $Expected) -cne (Get-ReviewCanonicalHash $Actual)) {
         throw 'Review evidence mismatch.'
+    }
+}
+
+function Get-ReviewInvestigationMarker($Manifest) {
+    if ($Manifest.QueueVersion -ne 3) { return }
+    $Manifest.CaBinding
+    # Include held siblings and investigations even if nobody answered.
+    $seen=[Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+    foreach ($a in $Manifest.Accounts) {
+        foreach ($f in $a.Findings) {
+            if (!$f.CaEvidence) { continue }
+            $key=Get-ReviewCaInvestigation $f $a
+            if ($seen.Add($key)) { $key; $f.CaEvidence.SubjectRef }
+        }
     }
 }
 
@@ -2051,6 +2199,7 @@ function Invoke-LoaReviewApply {
             $target=Join-Path $Destination ('Reviewed-{0}-{1:D8}' -f $Stamp,$next)
             if (Test-Path -LiteralPath $target) { throw 'Version already exists.' }
             $markers=@($m.RunKey,$header,$batch.Operator)+@($m.Accounts.AccountKey)+@($m.Accounts.Findings.OccurrenceKey)+@($batch.Decisions.QuestionKey)
+            $markers+=@(Get-ReviewInvestigationMarker $m)
             $markers+=@(@($batch.Decisions.Note)+@($batch.Decisions.Reference)+@($Reason)|Where-Object {$_.Length -ge 8})
             $review.CheckOnly=$false
             $phase='Rendering'

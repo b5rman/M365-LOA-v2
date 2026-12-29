@@ -104,7 +104,7 @@ Describe 'Explicit pilot boundaries and exclusions' {
         }
         foreach ($answer in $pin.Answers.Keys) { $matched.Contains($answer)|Should -BeTrue -Because "$answer must be produced" }
         $total|Should -Be 252
-        $pin.Answers.Keys -join ',' |Should -BeExactly '105-TeamsPhone.ps1/TEAMS_PHONE,174-PowerBiPpuAccessReview.ps1/PBI_PPU_ACCESS_REVIEW,245-SharePointMismatch.ps1/SPO_PLAN_MISMATCH'
+        $pin.Answers.Keys -join ',' |Should -BeExactly '105-TeamsPhone.ps1/TEAMS_PHONE,110-ComplianceGaps.ps1/CA_COMPLIANCE,174-PowerBiPpuAccessReview.ps1/PBI_PPU_ACCESS_REVIEW,245-SharePointMismatch.ps1/SPO_PLAN_MISMATCH'
         foreach ($gate in 'ScenarioEngine','Helpers','SummaryEngine','AssessmentText') {
             $pin.Pipelines[$gate].Guards|Should -Match '^[1-9]\d*:[A-F0-9]{64}$'
             $pin.Pipelines[$gate].Boundary|Should -Not -BeNullOrEmpty
