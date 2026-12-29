@@ -384,8 +384,11 @@ function Read-ReviewPackage($Bytes,$Sheets) {
             if ($defined.GetAttribute('name') -cne '_xlnm._FilterDatabase' -or $index -cnotmatch '^[0-4]$' -or [int]$index -ge $names.Count) { throw 'Unsupported defined name.' }
             $tab=$names[[int]$index]
             $d=$Sheets[$tab]
-            $expected="'$tab'!"+'$A$2:$'+[char](64+$d.Headers.Count)+'$'+($d.Rows.Count+2)
-            if ($defined.InnerText -cne $expected) { throw 'Invalid filter reference.' }
+            $range='!$A$2:$'+[char](64+$d.Headers.Count)+'$'+($d.Rows.Count+2)
+            # Desktop Excel drops the quotes around the single-word Investigations tab on save.
+            if ($defined.InnerText.Equals("'$tab'"+$range, [StringComparison]::Ordinal)) { continue }
+            if ($tab -ceq 'Investigations' -and $defined.InnerText.Equals($tab+$range, [StringComparison]::Ordinal)) { continue }
+            throw 'Invalid filter reference.'
         }
         $tabs=$wb.SelectNodes("//*[local-name()='sheet']")
         if ($tabs.Count -ne $names.Count -or $targets.Count -ne $names.Count){ throw 'Invalid sheets.' }
