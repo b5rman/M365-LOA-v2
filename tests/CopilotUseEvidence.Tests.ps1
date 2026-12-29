@@ -935,14 +935,26 @@ Describe 'Finding 31 plan changes: the right-sizing view, from the CSV row' {
         $target.BlockCodes | Should -Not -Contain 'RECENT_COPILOT_USE'
         (Get-CueTarget (Invoke-CueSet (New-CuePlanSeat -Plan $Plan -Cells @{ Excel = '2026-12-10' }))).TargetBaseSku | Should -BeExactly 'SPE_E3'
     }
+    # A Frontline Cloud PC since register item 9: beside a Cloud PC Enterprise the view keeps Microsoft 365 E3 anyway (the next test).
     It 'a Cloud PC user is not moved to Office 365 E1, which lacks what the Cloud PC needs' {
-        $cloudPc = @{ HasCpcEnterprise = $true }
-        $open = Get-CueTarget (Invoke-CueSet (New-CuePlanSeat -Plan f3 -Cells $null -Set $cloudPc -Copilot 'CPC_E_2C_8GB_128GB', 'Microsoft_365_Copilot'))
+        $frontlinePc = 'Windows_365_S_2vCPU_8GB_128GB'
+        $open = Get-CueTarget (Invoke-CueSet (New-CuePlanSeat -Plan f3 -Cells $null -Copilot $frontlinePc, 'Microsoft_365_Copilot'))
         $open.TargetTier | Should -BeExactly 'F3' -Because 'the control: F3 carries the Windows 365 prerequisites'
-        $target = Get-CueTarget (Invoke-CueSet (New-CuePlanSeat -Plan f3 -Cells @{ Word = '2026-12-10' } -Set $cloudPc -Copilot 'CPC_E_2C_8GB_128GB', 'Microsoft_365_Copilot'))
+        $target = Get-CueTarget (Invoke-CueSet (New-CuePlanSeat -Plan f3 -Cells @{ Word = '2026-12-10' } -Copilot $frontlinePc, 'Microsoft_365_Copilot'))
         $target.TargetBaseSku | Should -BeExactly 'SPE_E3'
         $target.DeltaBaseAnnualEUR | Should -Be 0
         $target.BlockCodes | Should -Contain 'RECENT_COPILOT_USE'
+    }
+    It 'a Cloud PC Enterprise user keeps Microsoft 365 E3 for the Cloud PC, with and without Copilot use' {
+        $cloudPc = @{ HasCpcEnterprise = $true }
+        foreach ($cells in $null, @{ Word = '2026-12-10' }) {
+            $target = Get-CueTarget (Invoke-CueSet (New-CuePlanSeat -Plan f3 -Cells $cells -Set $cloudPc -Copilot 'CPC_E_2C_8GB_128GB', 'Microsoft_365_Copilot'))
+            $target.TargetBaseSku | Should -BeExactly 'SPE_E3'
+            $target.DeltaBaseAnnualEUR | Should -Be 0
+            $target.Blocked | Should -BeTrue
+            $target.BlockCodes | Should -Contain 'CLOUD_PC_PLAN'
+            $target.BlockCodes | Should -Not -Contain 'RECENT_COPILOT_USE' -Because 'the plan is kept for the Cloud PC, whatever the Copilot use'
+        }
     }
     It 'a <Sku> user whose usage reads as no smaller plan is left as without Copilot use' -ForEach @(
         @{ Sku = 'SPE_F1'; Size = 10; Tier = 'F3'; Dearer = $false }, @{ Sku = 'M365_F1'; Size = 10; Tier = 'F1'; Dearer = $false }

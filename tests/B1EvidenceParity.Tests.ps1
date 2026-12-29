@@ -552,9 +552,16 @@ Describe 'C6 directional PolicyMapParity' {
                 $actual.Alternatives[$i].Confidence | Should -Be Review
                 ConvertTo-B1Money $actual.Alternatives[$i].DeltaBaseAnnualEUR | Should -Be ((ConvertTo-B1Money $master.Alternatives[$i].DeltaBaseAnnualEUR)-$retained)
             }
-            foreach ($bucket in 'Committed','Additional') {
-                ConvertTo-B1Money $actual[$bucket] | Should -Be ((ConvertTo-B1Money $master[$bucket])-$retained)
-            }
+            # Position 10 is the archive rescue. On the Out shapes its card books 294.72, less than the base move
+            # to F3 (366.96): the view counts what the card booked as captured, the rest is additional.
+            $captured=if ($out) { 72.24d } else { 0d }
+            ConvertTo-B1Money $actual.Committed | Should -Be ((ConvertTo-B1Money $master.Committed)-$retained-$captured)
+            ConvertTo-B1Money $actual.Additional | Should -Be ((ConvertTo-B1Money $master.Additional)-$retained+$captured)
+            $actual.Export[9].'Savings Breakdown' | Should -BeExactly $(if ($out) { 'FRONTLINE_RESCUE=294.72' } else { 'FRONTLINE_RESCUE=371.64' })
+            ConvertTo-B1Money $actual.Alternatives[9].DeltaBaseAnnualEUR | Should -Be 366.96d
+            @($master.Alternatives[9].Slices | ForEach-Object { "$($_.Bucket)=$(ConvertTo-B1Money $_.MonthlyEUR)" }) | Should -Be @('Committed=30.58')
+            @($actual.Alternatives[9].Slices | ForEach-Object { "$($_.Bucket)=$(ConvertTo-B1Money $_.MonthlyEUR)" }) |
+                Should -Be $(if ($out) { 'Committed=24.56','Additional=6.02' } else { @('Committed=30.58') })
             $actual.Alternatives[2].ComplianceAddOnMonthlyEUR | Should -Be $master.Alternatives[2].ComplianceAddOnMonthlyEUR
         }
     }

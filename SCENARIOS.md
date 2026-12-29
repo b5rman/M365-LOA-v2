@@ -56,6 +56,22 @@ Check 47 (Microsoft 365 F3 to F1) does not read the tenant: it asks for a licens
 The rule also covers the move of an account without workload activity to Office 365 E1 and the replacement of every license of a legacy-protocol mailbox by one
 Exchange Online plan. The second takes every license of the account, so no license is left that could keep the rights.
 
+## The right-sizing view follows the checks
+
+The right-sizing view of the remediation plan reads the export, not the tenant. Where a check has already answered, the view follows it.
+From a Frontline F3 plan it shows Microsoft 365 F1 only where check 47 booked that move for the account. Otherwise it keeps the plan held and says which applies:
+the finding is held for review, the assessment books no such move, or the export cannot tell. A mail that was opened counts as use of the mailbox, and a read
+count that was not measured is not read as zero.
+An account with a Windows 365 Cloud PC whose prerequisites come with Microsoft 365 E5 is shown Microsoft 365 E3, the plan check 41 proposes from a dearer suite,
+only where check 41 or 43 booked a move for the account; otherwise the view keeps the plan held and says so. The export states the amount a check booked,
+not the plan it names, so the view does not say which plan the assessment books: where check 43 books a smaller plan, the view still shows Microsoft 365 E3,
+and where check 26 proposes Microsoft 365 E3 for an account without activity, the view keeps the plan held.
+On Microsoft 365 E3 an account with a Cloud PC Enterprise keeps its plan; so does an account with a Frontline Cloud PC whose usage points to Office 365 E1,
+which has none of the prerequisites. Where other licenses the account holds supply all the prerequisites, the view leaves the plan to the other checks:
+on Microsoft 365 E3 always, and on Microsoft 365 E5 only where check 41 or 43 booked nothing and check 66 booked for the account.
+These are choices of the assessment and of this view, not licensing rules.
+Where the export states what checks 40, 41 and 43 booked, the view counts no more than that as captured by the plan.
+
 ## Guest savings when Conditional Access is uncertain
 
 Check 6 compares removing all eligible licenses with releasing only those left after other recommendations. If the policy list is incomplete or a group or role assignment is unresolved, the assessment explains the uncertainty and uses Review confidence. Risk policy uncertainty alone does not trigger a new Entra ID P1 allowance.

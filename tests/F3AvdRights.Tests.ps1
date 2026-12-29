@@ -287,9 +287,10 @@ Describe 'The right-sizing view offers no F1 where the Azure Virtual Desktop rig
         $held.TargetBaseSku | Should -Be 'SPE_F1'
         @($held.BlockCodes) | Should -Contain 'AVD_RIGHTS'
     }
+    # Card 265 holds the move for the mailbox here, so the view shows no F1 either way (register item 8, tests/RightSizingCardAgreement.Tests.ps1).
+    # What these cases pin is that the Azure Virtual Desktop question is still raised beside that hold, and only where it is open.
     It 'withholds it beside a Windows license where another card-265 path leaves the question unasked: <Name>' -ForEach @(
         @{ Name = 'the plan is off and the mailbox is forwarded'; Off = $true; Set = { param($c) $c.ForwardingTarget = 'colleague@test.invalid' } }
-        @{ Name = 'the plan is off and mail is read, so there is no card'; Off = $true; Set = { param($c) $c.EmailRead = 3; $c.Email.'Read Count' = '3' } }
         @{ Name = 'the row has no switched-off plans column'; Drop = 'Disabled Plans'; Set = { param($c) $c.ForwardingTarget = 'colleague@test.invalid' } }
         @{ Name = 'another card books'; Booked = 'ANY_OTHER_CARD=10.00'; Set = { param($c) $c.ForwardingTarget = 'colleague@test.invalid' } }
     ) {
@@ -300,7 +301,9 @@ Describe 'The right-sizing view offers no F1 where the Azure Virtual Desktop rig
             $row.'Disabled Plans' = if ($PlanOff) { $script:vdaPlan } else { '' }
             $row
         }
-        (Build-TargetLicenseModel -UserRow (script:Get-ViewRow $false) -SkuData $script:sku).TargetBaseSku | Should -Be 'M365_F1' -Because 'control: with the plan on the view offers the move'
+        $control = Build-TargetLicenseModel -UserRow (script:Get-ViewRow $false) -SkuData $script:sku
+        @($control.BlockCodes) | Should -Contain 'F3_TO_F1_HELD' -Because 'control: with the plan on, the hold of card 265 alone keeps the plan'
+        @($control.BlockCodes) | Should -Not -Contain 'AVD_RIGHTS' -Because 'control: with the plan on, the Windows license answers the question'
         $row = script:Get-ViewRow ([bool]$Off)
         if ($Drop) { $row.PSObject.Properties.Remove($Drop) }
         if ($Booked) { $row.'Savings Breakdown' = $Booked }
@@ -308,10 +311,20 @@ Describe 'The right-sizing view offers no F1 where the Azure Virtual Desktop rig
         $model.TargetBaseSku | Should -Be 'SPE_F1'
         @($model.BlockCodes) | Should -Contain 'AVD_RIGHTS'
     }
+    It 'shows no F1 where mail is read, and does not reach the question: the usage itself gives F3' {
+        $c = script:New-AvdCtx @('SPE_F1', 'WIN10_VDA_E3'); $c.EmailRead = 3; $c.Email.'Read Count' = '3'
+        $run = script:Get-Run $c (script:New-AvdTenant @{ WIN10_VDA_E3 = @($script:vdaPlan) })
+        $row = @(@($run.Row) | ConvertTo-Csv | ConvertFrom-Csv)[0]
+        $row.'Disabled Plans' = $script:vdaPlan
+        $model = Build-TargetLicenseModel -UserRow $row -SkuData $script:sku
+        $model.TargetBaseSku | Should -Be 'SPE_F1'
+        $model.Blocked | Should -BeFalse
+        @($model.BlockCodes) | Should -Not -Contain 'AVD_RIGHTS'
+    }
     It 'withholds it where card 215 books the Windows license and card 265 holds the move for the mailbox' {
         $c = script:New-AvdCtx @('SPE_F1', 'WIN10_PRO_ENT_SUB'); $c.ForwardingTarget = 'colleague@test.invalid'
         $control = @(@((script:Get-Run $c).Row) | ConvertTo-Csv | ConvertFrom-Csv)[0]
-        (Build-TargetLicenseModel -UserRow $control -SkuData $script:sku).TargetBaseSku | Should -Be 'M365_F1' -Because 'control: without the card the view offers the move'
+        @((Build-TargetLicenseModel -UserRow $control -SkuData $script:sku).BlockCodes) | Should -Not -Contain 'AVD_RIGHTS' -Because 'control: while card 215 does not book, the Windows license answers the question'
         $t = script:New-AvdTenant
         $t.Lookups.Activations = @{ $script:upn = @([pscustomobject]@{ 'User Principal Name' = $script:upn; 'Product Type' = 'Microsoft 365 Apps'; Windows = '0'; Mac = '1'; 'Windows 10 Mobile' = '0'; iOS = '1'; Android = '0' }) }
         $run = script:Get-Run $c $t
@@ -340,8 +353,11 @@ Describe 'The right-sizing view offers no F1 where the Azure Virtual Desktop rig
         $row.'Disabled Plans' = 'WIN10_ENT_LOC_F1'
         (Build-TargetLicenseModel -UserRow $row -SkuData $script:sku).TargetBaseSku | Should -Be 'M365_F1'
     }
-    It 'leaves Office 365 F3 as it was' {
+    It 'asks nothing of Office 365 F3: F1 where card 265 booked it, and no Azure Virtual Desktop reason where it did not' {
         (script:Get-Model 'DESKLESSPACK').TargetBaseSku | Should -Be 'M365_F1'
-        (script:Get-Model 'DESKLESSPACK' -NoCard).TargetBaseSku | Should -Be 'M365_F1'
+        $noCard = script:Get-Model 'DESKLESSPACK' -NoCard
+        $noCard.TargetBaseSku | Should -Be 'DESKLESSPACK'
+        @($noCard.BlockCodes) | Should -Contain 'F3_TO_F1_NOT_PROPOSED'
+        @($noCard.BlockCodes) | Should -Not -Contain 'AVD_RIGHTS'
     }
 }
