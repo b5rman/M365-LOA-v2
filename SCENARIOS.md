@@ -67,8 +67,8 @@ only where check 41 or 43 booked a move for the account; otherwise the view keep
 not the plan it names, so the view does not say which plan the assessment books: where check 43 books a smaller plan, the view still shows Microsoft 365 E3,
 and where check 26 proposes Microsoft 365 E3 for an account without activity, the view keeps the plan held.
 On Microsoft 365 E3 an account with a Cloud PC Enterprise keeps its plan; so does an account with a Frontline Cloud PC whose usage points to Office 365 E1,
-which has none of the prerequisites. Where other licenses the account holds supply all the prerequisites, the plan on Microsoft 365 E3 is left to the
-other checks, and from Microsoft 365 E5 only where check 66 booked for the account.
+which has none of the prerequisites. Where other licenses the account holds supply all the prerequisites, the view leaves the plan to the other checks:
+on Microsoft 365 E3 always, and on Microsoft 365 E5 only where check 41 or 43 booked nothing and check 66 booked for the account.
 These are choices of the assessment and of this view, not licensing rules.
 Where the export states what checks 40, 41 and 43 booked, the view counts no more than that as captured by the plan.
 
