@@ -6600,15 +6600,35 @@ Describe 'SeatSweep.Worker.ps1 -- the Entra governance evidence op _EntraGoverna
 Describe 'Invoke-SeatSweep.ps1 -- the default grid reaches the cards a calendar stops from booking "unused", beside the measured-zero twin of each (audit finding 28)' {
     # 275, 030, 040, 050 and 135 book the mailbox's removal, conversion or the whole account on "no email activity"; a positive meeting count in the email report
     # row is use of the mailbox, and only a positive does that. The twin with measured zeros keeps its booking, and the grid's existing forward rows (which carry no
-    # meeting column) are the missing-header state. Swept here on the current tree twice (nothing else is compared), over three suites.
+    # meeting column) are the missing-header state. Swept over three suites, with the current tree as the candidate (the tests below read its run) and a
+    # calendar-blind copy of it as the baseline: the sweep's own differences are then the seats a calendar moves, which a tree swept against itself cannot show.
     BeforeAll {
         $script:cgOut = Join-Path $TestDrive 'calendar-grid'
         $script:cgStacks = @('EXCHANGESTANDARD', 'ENTERPRISEPACK', 'SPE_E3')
         $script:cgGrid = Import-PowerShellDataFile -Path (Join-Path $script:toolsDir 'SeatSweep.Grid.psd1') -SkipLimitCheck
         $script:cgShapes = @($script:cgGrid.Shapes.Keys | Where-Object { $_ -match 'Cal(Zero|Created|Interacted|Blank)$' } | Sort-Object)
         if ($script:cgShapes.Count -ne 19) { throw "expected the nineteen calendar shapes, found $($script:cgShapes.Count): an empty list would sweep the whole grid" }
-        $script:cgDiff = & (Join-Path $script:toolsDir 'Invoke-SeatSweep.ps1') -BaselinePath $script:repoRoot -CandidatePath $script:repoRoot `
+        # The calendar-blind tree: the same code, except that Get-LoaCalendarUseReading answers two measured zeros for every account.
+        $script:cgBlind = Join-Path $TestDrive 'calendar-blind-tree'
+        New-Item -ItemType Directory -Path $script:cgBlind -Force | Out-Null
+        Copy-Item -Path (Join-Path $script:repoRoot 'modules') -Destination (Join-Path $script:cgBlind 'modules') -Recurse
+        Copy-Item -Path (Join-Path $script:repoRoot 'scenarios') -Destination (Join-Path $script:cgBlind 'scenarios') -Recurse
+        New-Item -ItemType Directory -Path (Join-Path $script:cgBlind 'data') -Force | Out-Null
+        Copy-Item -Path (Join-Path $script:repoRoot 'data\M365SkuData.json') -Destination (Join-Path $script:cgBlind 'data')
+        Copy-Item -Path (Join-Path $script:repoRoot 'data\M365SkuPricing.csv') -Destination (Join-Path $script:cgBlind 'data')
+        $blindPath = Join-Path $script:cgBlind 'modules\Helpers.psm1'
+        $blindSrc = [System.IO.File]::ReadAllText($blindPath)
+        $blindAnchor = "    `$created = Get-LoaEmailReportCell -Ctx `$Ctx -Column 'Meeting Created Count'"
+        $blindAt = $blindSrc.IndexOf($blindAnchor, [StringComparison]::Ordinal)
+        if ($blindAt -lt 0 -or $blindSrc.IndexOf($blindAnchor, $blindAt + 1, [StringComparison]::Ordinal) -ge 0) { throw 'the first line of the calendar reading in Helpers.psm1 was not found exactly once: the calendar-blind copy cannot be built' }
+        $blindAnswer = "    return @{ Created = @{ State = 'Measured'; Value = [long]0 }; Interacted = @{ State = 'Measured'; Value = [long]0 }; State = 'Measured'; Used = `$false }"
+        [System.IO.File]::WriteAllText($blindPath, $blindSrc.Insert($blindAt, "$blindAnswer`r`n"), [System.Text.UTF8Encoding]::new($false))
+        $script:cgDiff = & (Join-Path $script:toolsDir 'Invoke-SeatSweep.ps1') -BaselinePath $script:cgBlind -CandidatePath $script:repoRoot -BaselineLabel 'calendar-blind' -CandidateLabel 'current' `
             -Families 'Enterprise' -PstnData $true -Shapes $script:cgShapes -Stacks $script:cgStacks -OutputDirectory $script:cgOut -PassThru
+        # Every seat the comparison lists under any heading: the seats that differ between the two trees.
+        $script:cgMoved = @(@($script:cgDiff.rows.higher) + @($script:cgDiff.rows.lower) + @($script:cgDiff.rows.complianceHigher) + @($script:cgDiff.rows.complianceLower) +
+            @($script:cgDiff.rows.annualChanged) + @($script:cgDiff.rows.tierChanged) + @($script:cgDiff.rows.primaryChanged) + @($script:cgDiff.rows.breakdownChanged) +
+            @($script:cgDiff.rows.allTagsChanged) + @($script:cgDiff.recs.added) + @($script:cgDiff.recs.removed) + @($script:cgDiff.recs.changed) | ForEach-Object { [string]$_.seat } | Sort-Object -Unique)
         $script:cgRun = Get-Content (Join-Path $script:cgOut 'run-candidate.json') -Raw | ConvertFrom-Json
         function script:Get-CgSeat { param([string]$Shape, [string]$Stack) @($script:cgRun.seats | Where-Object { $_.shape -eq $Shape -and $_.stack -eq $Stack })[0] }
         function script:Get-CgRec { param($Seat, [string]$Tag) @($Seat.recs | Where-Object { $_.tag -eq $Tag }) }
@@ -6617,8 +6637,21 @@ Describe 'Invoke-SeatSweep.ps1 -- the default grid reaches the cards a calendar 
         $script:cgShapes.Count | Should -Be 19
         $script:cgDiff.invariants.verdict | Should -Be 'PASS'
         $script:cgDiff.seatsCompared | Should -Be 57
-        $script:cgDiff.seatsDiffering | Should -Be 0
         $script:cgRun.scenarioErrors | Should -Be 0
+        # Against the calendar-blind baseline a seat differs where the calendar decides something. That is every seat with a positive count, on every suite;
+        # except the standalone-mailbox shape, which only card 275 reads: it differs on the standalone plan alone, where a blank cell withdraws that card too.
+        # A measured zero reads the same in both trees.
+        $expected = @(@(foreach ($shape in $script:cgShapes) {
+            foreach ($stack in $script:cgStacks) {
+                $moves = if ($shape -like '*CalZero') { $false }
+                         elseif ($shape -like 'exTeamsWeb*') { $stack -eq 'EXCHANGESTANDARD' }
+                         else { $true }
+                if ($moves) { "Enterprise/pstn=True/$shape/$stack" }
+            }
+        }) | Sort-Object)
+        $expected.Count | Should -Be 33 -Because 'two positives on five shapes over three suites, and two positives and the blank cell of the standalone mailbox on its own plan'
+        $script:cgDiff.seatsDiffering | Should -Be 33 -Because 'the calendar moves these seats and no other'
+        ($script:cgMoved -join "`n") | Should -BeExactly ($expected -join "`n")
     }
     It 'gives the twins their raw rows: a meeting column per positive, a blank cell, and the counters at zero' {
         $trait = { param($shape) $last = @{}; foreach ($name in @($script:cgGrid.Shapes[$shape])) { foreach ($k in $script:cgGrid.Traits[$name].Keys) { $last[$k] = $script:cgGrid.Traits[$name][$k] } }; $last }
