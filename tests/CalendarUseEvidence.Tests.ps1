@@ -1063,7 +1063,9 @@ Describe 'Card 030: the EUR 0 card of an account with measured activity is in no
         $card[0].Text | Should -Match 'Verify the remaining Exchange DLP licence' -Because 'the seat must reach the note this test is about'
         $card[0].Metadata.ContainsKey('ExchangeDlpBlockedSkus') | Should -BeFalse -Because 'a card that books nothing gets the note without the marker, so the summary has no deferral line of its own'
         $shown = New-LoaAssessmentPresentation -Context $seat.Ctx -Recommendations $run.Recs -Row $run.Row -Evidence @{}
-        $shown.Summary | Should -Match 'Check the conditions in the Never Signed In finding before considering any change\.'
+        $shown.Summary | Should -Match 'Never Signed In finding.*Exchange data loss prevention'
+        $shown.Summary | Should -Not -Match 'Check the conditions|consider reassigning'
+        $shown.Details | Should -Match 'Verify the remaining Exchange DLP licence'
     }
     It '(control) the account with no activity at all stays booked in the package' {
         $run = Invoke-CalSet (New-CalSeat -Skus 'ENTERPRISEPACK' -Arm never)

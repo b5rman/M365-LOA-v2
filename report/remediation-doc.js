@@ -376,6 +376,7 @@ const summaryRuns = reviewed ? [
 ];
 
 children.push(para(summaryRuns, { after: 200 }));
+if (d.reportView?.ActionsReview) children.push(para(d.reportView.ActionsReview, { after: 120 }));
 if (d.reportView?.TrialNotice) children.push(para(d.reportView.TrialNotice, { after: 120 }));
 if (d.reportView?.Notes?.length) {
   children.push(para([txt(d.reportView.Heading, { bold: true })], { after: 60 }));

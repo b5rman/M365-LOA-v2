@@ -67,6 +67,52 @@ Describe 'Standard consultant comparison against pinned master' {
                     $place.Record[$field]=$value.Replace($old,$new)
                 }
             }
+            # Apply only the reviewed presentation edits to exact reference cells.
+            # The raw findings, prices, remaining columns and actual arm stay untouched.
+            $lane=$book.Plan.ComplianceLane[0]
+            $packages=$book.Plan.Phases[1].Packages
+            if ($lane.Display.Lead -cne 'Conditional Access applies without detected Microsoft Entra ID P1 coverage. Preserve sign-in protection during review.') {
+                throw 'Unexpected reference compliance heading'
+            }
+            $lane.Display.Lead='Consider Microsoft Entra ID P1 where Conditional Access applies and coverage is missing. Keep sign-in protection in place.'
+            $copies=@{
+                1=@($lane.Users[0])
+                2=@($lane.Users[1],$packages[1].Users[0])
+                3=@($lane.Users[2],$packages[1].Users[1])
+                5=@($lane.Users[3],$packages[1].Users[3])
+                6=@($lane.Users[4],$packages[0].Users[0])
+            }
+            foreach ($index in 1,2,3,5,6) {
+                $row=$book.Rows[$index]
+                $oldPair=($row | Select-Object 'Assessment Summary','Assessment Details' | ConvertTo-Csv -UseQuotes AsNeeded)[1]
+                foreach ($field in 'Assessment Summary','Assessment Details') {
+                    $from=$book.Rows[$index][$field]
+                    if ($index -in 2,3) {
+                        $to=$from.Replace('The audit found 2 Conditional Access policies without detected Entra ID P1 coverage.', 'The audit found 2 Conditional Access policies without detected Entra ID P1 coverage. Consider adding any missing license coverage while keeping protection in place.').
+                            Replace('Review whether assigning Entra ID P1 or excluding this user from the CA policies is the appropriate action.', 'Consider how to close the licensing gap while maintaining protection.')
+                    } else {
+                        $to=$from.Replace('The estimated cost is provisional.', 'The estimated cost is provisional. The policy owner can confirm scope while keeping protection in place.')
+                        if ($index -eq 6) {
+                            $to=$to.Replace('The guest sponsor can assess continued access, mailbox and Power Platform needs.', 'Consider reassigning the license if the guest sponsor confirms required services can continue, including mailbox and Power Platform access.').
+                                Replace('External/guest user holding a paid license','Estimated license value for this guest')
+                        }
+                    }
+                    if ($from -ceq $to) { throw "Missing reference advice $index $field" }
+                    $book.Rows[$index][$field]=$to
+                    $planKey=$field.Replace(' ','')
+                    foreach ($user in $copies[$index]) {
+                        if ($user[$planKey] -cne $from) { throw "Unexpected reference plan $index $field" }
+                        $user[$planKey]=$to
+                    }
+                }
+                # Match both adjacent fields together. Some summaries repeat and
+                # the original Assessment column can equal the old details.
+                $newPair=($row | Select-Object 'Assessment Summary','Assessment Details' | ConvertTo-Csv -UseQuotes AsNeeded)[1]
+                if ($book.Exports[$csv].Split($oldPair,[StringSplitOptions]::None).Length -ne 2) {
+                    throw "Unexpected reference CSV advice $index"
+                }
+                $book.Exports[$csv]=$book.Exports[$csv].Replace($oldPair,$newPair)
+            }
             # The consultant notice belongs to the Standard information stream only.
             $notice='  One enabled Conditional Access policy has an exclusion whose group membership could not be verified. The membership request returned 404. The read-only reference check can show whether the group still resolves.'
             if ($mode -eq 'Missing') {
@@ -129,6 +175,8 @@ Describe 'Standard consultant comparison against pinned master' {
         @{Fault='balanced cents';Message='Different Rows'}
         @{Fault='lost tag';Message='Different Cards'}
         @{Fault='changed guest wording';Message='Different Cards'}
+        @{Fault='changed coverage guidance';Message='Different Plan'}
+        @{Fault='changed CSV advice';Message='Different Exports'}
         @{Fault='added warning';Message='Different Warnings'}
         @{Fault='extra request';Message='Different Requests'}
         @{Fault='private value';Message='Private export value'}
@@ -154,6 +202,11 @@ Describe 'Standard consultant comparison against pinned master' {
             }
             'lost tag' { $copy.Cards[0].Tags=@('NO_ACTIVITY') }
             'changed guest wording' { $copy.Cards[3].Recommendations[2].Text+=' Extra.' }
+            'changed coverage guidance' { $copy.Plan.ComplianceLane[0].Display.Lead+=' Extra.' }
+            'changed CSV advice' {
+                $file="M365_LicenseOptimization_$($copy.Facts.Run).csv"
+                $copy.Exports[$file]=$copy.Exports[$file].Replace('The policy owner can confirm scope','Unverified')
+            }
             'added warning' { $copy.Warnings+=@('Unexpected') }
             'extra request' { $copy.Requests+=@($copy.Requests[0]) }
             'private value' { $copy.Exports.SummaryText+='PRIVATE-CANARY' }

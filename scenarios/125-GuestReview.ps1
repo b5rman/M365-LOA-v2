@@ -7,8 +7,9 @@
 @{
     Tag = 'GUEST_REVIEW'; Category = 'Guest Account Review'; Tier = 1; Confidence = 'High'; Priority = 125
     DependsOn = @()
+    ReviewEvidence = $true
     Evaluate = {
-        param([UserContext]$ctx, $priorResults, [hashtable]$tenant)
+        param([UserContext]$ctx, $priorResults, [hashtable]$tenant, [hashtable]$ReviewFacts)
         if (-not $ctx.IsGuest) { return $null }
         if (-not $ctx.IsLicensed) { return $null }
         # Defer to 010 when it claimed this account for license removal (not SHARED_MAILBOX_HOLD).
@@ -2031,6 +2032,17 @@
         if ($guestGap) {
             $rec.Confidence = 'Review'
             $rec.Metadata.CaScopeNote = $guestGap
+            if ($null -ne $ReviewFacts -and !$guestCaCause125.ListFailed -and !$guestDlpGate125.Blocked -and
+                !$guestPhoneGate125.Blocked -and $guestPhoneGate125.State -ne 'Quiet') {
+                # An additional unresolved role cannot be settled by a direct group check.
+                if ($guestScope.Note -and $guestScope.State -eq 'Unknown' -and
+                    (!$guestCaCause125.RoleUnresolved -or $guestScope.Causes -match '^Role(Inclusion|Exclusion)$')) {
+                    $ReviewFacts[$rec] = @{ CaEntry=$guestScope; CaDimension='General'; CaReason='GuestAccess' }
+                } elseif (!$guestGeneralGap125 -and $guestView.Risk.State -eq 'Unknown' -and
+                    $guestView.Risk.Note -and ($guestView.Risk.Causes -match '^Role(Inclusion|Exclusion)$')) {
+                    $ReviewFacts[$rec] = @{ CaEntry=$guestView.Risk; CaDimension='Risk'; CaReason='GuestAccess' }
+                }
+            }
             $rec.Text = $rec.Text.TrimEnd() + ' ' + $guestGap
         }
         & $guestPhoneHold125 $rec

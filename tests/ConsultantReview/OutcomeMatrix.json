@@ -1,0 +1,51 @@
+{
+  "Version": 1,
+  "Outcomes": {
+    "Plan2Need": {
+      "Yes": "The consultant confirmed that SharePoint Plan 2 features are still needed.",
+      "No": "The consultant confirmed that SharePoint Plan 2 features are no longer needed."
+    },
+    "PhoneRoute": {
+      "Yes": "The consultant confirmed that an external provider handles calls for this account.",
+      "No": "The consultant confirmed that an external provider does not handle calls for this account."
+    },
+    "PremiumAccess": {
+      "Yes": "The consultant confirmed that continued access to this Power BI content is needed.",
+      "No": "Reconcile"
+    }
+  },
+  "Controls": {
+    "Guest": [
+      "GuestCaSafeguard",
+      "GuestCaDownstream",
+      "GuestCaReaders",
+      "KioskAlreadyHeld"
+    ],
+    "Compliance": [
+      "CaConsultantParity",
+      "B1ReaderBookings"
+    ],
+    "Premium": [
+      "PowerBiPlanSwitchedOff",
+      "Scenario070Order"
+    ],
+    "Routes": [
+      "DoubleClaimPairs",
+      "E3OneClaimPerSeat",
+      "AdminRoleEvidenceCards"
+    ],
+    "Gates": [
+      "TeamsPhoneDependency",
+      "ArchiveExchangeCapacity",
+      "SharedComputerActivation",
+      "HoldWaitingRemovalStandDown",
+      "WindowsAppUsageVeto"
+    ],
+    "Inventory": [
+      "TrialReaders",
+      "PaidPool",
+      "TargetLicense",
+      "RemediationEngine"
+    ]
+  }
+}

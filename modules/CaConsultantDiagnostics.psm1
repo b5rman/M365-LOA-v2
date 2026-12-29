@@ -113,6 +113,7 @@ function Get-LoaCaDiagnosticIssue {
     $policyAlias=@{}
     foreach ($key in $policyKeys.Keys | Sort-Object) { $policyAlias[$key]='P{0:D3}' -f ($policyAlias.Count+1) }
     $eligible=@{}
+    $subjectRefs=@{}
     $number=0
     $order=@({$_.Observation.State},{$_.Type},{($_.Uses.Values.Direction | Sort-Object -Unique) -join ','},{$_.Key})
     foreach ($cause in $causes.Values | Sort-Object -Property $order) {
@@ -121,6 +122,14 @@ function Get-LoaCaDiagnosticIssue {
         $obs=$cause.Observation
         $uses=@(foreach ($use in $cause.Uses.Values | Sort-Object Direction,Path,Key) {
             if ($LinkIndex -and $complete -and $obs.State -eq 'Unverified') {
+                $subject=$cause.Key.Substring(0,$cause.Key.LastIndexOf('|'))
+                if (!$subjectRefs.ContainsKey($subject)) { $subjectRefs[$subject]=[guid]::NewGuid().ToString('N') }
+                $roleRef='Direct'
+                if ($use.Role) {
+                    $roleKey="Role|$($use.Role)"
+                    if (!$subjectRefs.ContainsKey($roleKey)) { $subjectRefs[$roleKey]=[guid]::NewGuid().ToString('N') }
+                    $roleRef=$subjectRefs[$roleKey]
+                }
                 $reason=$use.Path+$(if ($use.Direction -eq 'Include') {'Inclusion'} else {'Exclusion'})
                 $dims=@($use.Kind)
                 if ($use.Scoped) { $dims+="Scoped$($use.Kind)" }
@@ -128,7 +137,11 @@ function Get-LoaCaDiagnosticIssue {
                     # Ambiguous buckets stay unavailable. No second policy scan per seat.
                     $slot="$dim|$reason"
                     if ($eligible.ContainsKey($slot) -or $obs.Operation -eq 'NotRead') { $eligible[$slot]=$null }
-                    else { $eligible[$slot]=@{Use=$use;Cause=$cause.Key;Alias=$alias;PolicyAlias=$policyAlias[$use.PolicyKey]} }
+                    else {
+                        $eligible[$slot]=@{Use=$use;Cause=$cause.Key;Alias=$alias;PolicyAlias=$policyAlias[$use.PolicyKey]
+                            SubjectRef=$subjectRefs[$subject];SubjectType=$cause.Type;RoleRef=$roleRef
+                            Operation=$obs.Operation;EvidenceState=$obs.State}
+                    }
                 }
             }
             @{Policy=$policyAlias[$use.PolicyKey];Direction=$use.Direction;Path=$use.Path}
@@ -183,11 +196,20 @@ function Get-LoaCaDiagnosticCandidate {
         # An unknown exclusion requires known inclusion. An unknown inclusion
         # requires the opposite, including the absence of a confirmed guest match.
         if (($use.Direction -eq 'Exclude') -ne $inside) { continue }
+        # A consultant can compare an archived group locally. Keep the directory
+        # key inside this index. The same group has a different code next run.
+        if ($match.SubjectType -ceq 'Group' -and $use.Path -ceq 'Direct' -and $match.CodeRun -cne $Index.Run) {
+            $bytes=[Text.Encoding]::UTF8.GetBytes("$($Index.Run)/$($match.Cause.Split('|')[1])")
+            $match.SubjectRef=[Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($bytes)).Substring(0,32).ToLowerInvariant()
+            $match.CodeRun=$Index.Run
+        }
         # At most one opaque reference per mapped account with a candidate.
         if (!$Index.Refs.ContainsKey($Account)) { $Index.Refs[$Account]=[guid]::NewGuid().ToString('N') }
         @{
             Run=$Index.Run; AccountRef=$Index.Refs[$Account]; Dimension=$dim; Reason=$reason; Direction=$use.Direction
             Path=$use.Path; Policy=$match.PolicyAlias; Alias=$match.Alias
+            RoleRef=$match.RoleRef; SubjectRef=$match.SubjectRef; SubjectType=$match.SubjectType; Operation=$match.Operation
+            EvidenceState=$match.EvidenceState; Scope=$(if ($use.Scoped) { 'Scoped' } else { 'All' })
         }
     }
 }
@@ -281,18 +303,93 @@ function Format-LoaCaConsultantNotice {
     if ($notice) { return $notice }
 }
 
+# Verify the complete, run-local candidate, not a match on text, a tag or a price.
+function Test-CaReviewDependency($Proof,$Match,$Producer,$Position) {
+    if ($Proof -isnot [Collections.IDictionary] -or $Producer -isnot [string] -or
+        [string]::IsNullOrWhiteSpace($Producer) -or $Proof.Producer -isnot [string] -or
+        $Producer -cne $Proof.Producer -or $Proof.Occurrence -isnot [int] -or
+        $Proof.Occurrence -ne $Position) { return $false }
+    foreach ($key in $Match.Keys) {
+        if ($Proof[$key] -isnot [string] -or $Proof[$key] -cne $Match[$key]) { return $false }
+    }
+    return $true
+}
+
+# The producer identifies its dependency at the branch that consumed the
+# mapped dimension. Its in-memory entry must be this account's exact entry.
+# Never retain that object, the card, or the directory keys in a proof.
+function Get-CaOccurrenceProof($Index,$Account,$Recommendations,$ReviewTrace,$Candidates) {
+    if ($ReviewTrace.Count -ne $Recommendations.Count) { return }
+    for ($i=0; $i -lt $Recommendations.Count; $i++) {
+        $card=$Recommendations[$i]
+        $source=$ReviewTrace[$i]
+        $facts=$source.Facts
+        if ($card.Confidence -cne 'Review' -or $card.Metadata.RemediationIneligible -or $source.Position -isnot [int] -or
+            $source.Position -ne $i+1 -or ![object]::ReferenceEquals($source.Card,$card) -or
+            $facts -isnot [Collections.IDictionary] -or $facts.CaEntry -isnot [Collections.IDictionary] -or
+            $facts.CaDimension -isnot [string] -or $facts.CaReason -isnot [string]) { continue }
+        $branch="$($source.Producer)/$($card.Tag)/$($facts.CaReason)/$($facts.CaDimension)"
+        if ($branch -cnotin @(
+            '025-NonHumanPremium.ps1/NON_HUMAN_PREMIUM/Replacement/General'
+            '110-ComplianceGaps.ps1/CA_COMPLIANCE/Coverage/General'
+            '110-ComplianceGaps.ps1/CA_MDO_COMBINED/Coverage/General'
+            '110-ComplianceGaps.ps1/RISK_CA_COMPLIANCE/Coverage/ScopedRisk'
+            '125-GuestReview.ps1/GUEST_REVIEW/GuestAccess/General'
+            '125-GuestReview.ps1/GUEST_REVIEW/GuestAccess/Risk'
+        )) { continue }
+        $dim=$facts.CaDimension
+        $entry=$Index.Evidence[$Account][$dim]
+        if (![object]::ReferenceEquals($facts.CaEntry,$entry)) { continue }
+        $matchesForCard=@($Candidates | Where-Object Dimension -CEQ $dim)
+        if ($matchesForCard.Count -ne 1) { continue }
+        $matched=$matchesForCard[0]
+        if ($dim -ceq 'Risk' -and $matched.Path -cne 'Role') { continue }
+        if ($dim -ceq 'General' -and $matched.Scope -ceq 'Scoped' -and $matched.Direction -ceq 'Exclude' -and
+            $matched.Path -ceq 'Direct' -and $card.Tag -ceq 'CA_COMPLIANCE') {
+            $pair=@($Candidates | Where-Object Dimension -CEQ ScopedGeneral)
+            if ($pair.Count -ne 1 -or $pair[0].Policy -cne $matched.Policy -or
+                $pair[0].SubjectRef -cne $matched.SubjectRef -or $pair[0].Reason -cne $matched.Reason) { continue }
+        }
+        $proof=$matched.Clone()
+        $proof.Producer=$source.Producer
+        $proof.Occurrence=$source.Position
+        $proof.Dependency=$facts.CaReason
+        $proof.Tag=$card.Tag
+        $proof
+    }
+}
+
 function Get-LoaCaDiagnosticReviewInput {
     <#
     .SYNOPSIS
-        Copies candidate evidence and existing Review positions separately, without asserting a link.
+        Keeps candidates separate from Review positions. Only an explicit same-run
+        trace can supply a proven dependency. It never proves account membership.
     #>
-    param($Index,[string]$Account,$Recommendations)
+    param($Index,[string]$Account,$Recommendations,$ReviewTrace)
+    $traced=$PSBoundParameters.ContainsKey('ReviewTrace')
+    if ($traced) {
+        if (!$Index.Run -or !$Index.Evidence.ContainsKey($Account)) { return }
+        if (!$Index.ContainsKey('Witnesses')) { $Index.Witnesses=@{} }
+        # Repeated capture makes the original ordering ambiguous. Invalidate both.
+        if ($Index.Witnesses.ContainsKey($Account)) {
+            $Index.Witnesses[$Account]=$null
+            return
+        }
+        $Index.Witnesses[$Account]=@{}
+    }
     $positions=@(for ($i=0; $i -lt $Recommendations.Count; $i++) {
         if ($Recommendations[$i].Confidence -eq 'Review') { $i+1 }
     })
     if (!$positions.Count) { return }
     $candidates=@(Get-LoaCaDiagnosticCandidate -Index $Index -Account $Account)
-    if ($candidates.Count) { @{Candidates=$candidates;ReviewOccurrences=$positions} }
+    if (!$candidates.Count) { return }
+    $result=@{Candidates=$candidates;ReviewOccurrences=$positions}
+    if ($traced) {
+        $frozen=$Index.Witnesses[$Account]
+        $result.Proven=@(Get-CaOccurrenceProof $Index $Account $Recommendations $ReviewTrace $candidates)
+        foreach ($proof in $result.Proven) { $frozen[$proof.Occurrence]=$proof.Clone() }
+    }
+    $result
 }
 
 Export-ModuleMember -Function Get-LoaCaDiagnosticIssue,Get-LoaCaDiagnosticCandidate,Format-LoaCaConsultantNotice,Get-LoaCaDiagnosticReviewInput
@@ -435,7 +532,7 @@ function Measure-LoaCaReviewLink {
         Consumes a single tenant run's optional index and returns only proven cause counts.
     .DESCRIPTION
         Findings are keyed by account, producer and original one-based position.
-        An absent count is unavailable. No current scenario supplies CaDependency.
+        An absent count is unavailable. Scenario dependencies require an original trace.
         The caller must also clear the index if it abandons the run before calling.
     #>
     param($Index,$Findings)
@@ -450,16 +547,18 @@ function Measure-LoaCaReviewLink {
             for ($i=0; $i -lt $cards.Count; $i++) {
                 $card=$cards[$i]
                 $proof=$card.CaDependency
-                if ($card.Confidence -cne 'Review' -or $proof -isnot [Collections.IDictionary] -or
-                    $card.Producer -isnot [string] -or [string]::IsNullOrWhiteSpace($card.Producer) -or
-                    $card.Producer -cne $proof.Producer -or $proof.Occurrence -isnot [int] -or
-                    $proof.Occurrence -ne $i+1) { continue }
+                if ($card.Confidence -cne 'Review' -or $proof -isnot [Collections.IDictionary]) { continue }
+                if (!$Index.Witnesses) { continue }
+                $saved=$Index.Witnesses[$account]
+                if (!$saved -or !$saved.ContainsKey($i+1)) { continue }
+                $expected=$saved[$i+1]
+                if ($proof.Dependency -isnot [string] -or $proof.Dependency -cne $expected.Dependency -or
+                    $proof.Producer -cne $expected.Producer -or $proof.Dimension -cne $expected.Dimension -or
+                    $card.Tag -isnot [string] -or $card.Tag -cne $expected.Tag -or
+                    $proof.Tag -isnot [string] -or $proof.Tag -cne $expected.Tag) { continue }
                 foreach ($match in $verified) {
-                    $valid=$true
-                    foreach ($key in $match.Keys) {
-                        if ($proof[$key] -isnot [string] -or $proof[$key] -cne $match[$key]) { $valid=$false; break }
-                    }
-                    if (!$valid) { continue }
+                    if (!(Test-CaReviewDependency $proof $match $card.Producer ($i+1))) { continue }
+                    if (!(Test-CaReviewDependency $expected $match $card.Producer ($i+1))) { continue }
                     $alias=$match.Alias
                     if (!$counts[$alias]) { $counts[$alias]=@{Accounts=0;Findings=0} }
                     $counts[$alias].Findings++

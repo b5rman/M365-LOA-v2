@@ -116,3 +116,25 @@ function Invoke-LoaSecureReports {
     }
 }
 Export-ModuleMember -Function New-LoaSecureOutputContext,Invoke-LoaSecureReports
+
+function Invoke-LoaSecureReviewRender {
+    <# .SYNOPSIS
+    Render a validated report set entirely inside an existing private stage.
+    #>
+    [CmdletBinding()]
+    param([Parameter(Mandatory)][string]$Stage,[Parameter(Mandatory)]$Snapshot,
+          [Parameter(Mandatory)][ValidatePattern('^\d{8}_\d{6}$')][string]$RunStamp)
+    $ErrorActionPreference='Stop'
+    $root=if ($env:LOA_RUNTIME_HOST -eq 'MemoryV1') {$global:LoaMemoryRoot} else {Split-Path $PSScriptRoot -Parent}
+    $csv=Join-Path $Stage "M365_LicenseOptimization_$RunStamp.csv"
+    $exec=Join-Path $Stage "M365_ExecutiveSummary_$RunStamp.csv"
+    $tenant=(@(Import-Csv -LiteralPath $exec|Where-Object {$_.Tier -eq 'Overview' -and $_.Category -eq 'Tenant'})[0]).Users
+    $common=@{OutputFolder=$Stage;ReportSnapshot=$Snapshot;ErrorAction='Stop'}
+    $null=Invoke-LoaSecureRenderer 'M365-Heatmap' $root ($common+@{ReportCsv=$csv;SummaryCsv=$exec;ReportPeriod=$Snapshot.Facts.Period})
+    $null=Invoke-LoaSecureRenderer 'M365-RemediationPlan' $root ($common+@{ReportCsv=$csv;TenantName=$tenant;AssessmentTextMode='Reviewed'})
+    $null=Invoke-LoaSecureRenderer 'M365-SummaryXLS' $root ($common+@{SourceXlsx=(Join-Path $Stage "M365_LicenseOptimization_$RunStamp.xlsx")})
+    $files=Assert-LoaReportSet -Snapshot $Snapshot -Folder $Stage -Secure
+    if ($files.Count -ne 3) { throw 'Incomplete Secure render.' }
+    $files
+}
+Export-ModuleMember -Function Invoke-LoaSecureReviewRender

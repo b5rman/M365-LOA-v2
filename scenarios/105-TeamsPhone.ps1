@@ -3,8 +3,9 @@
 @{
     Tag = 'TEAMS_PHONE'; Category = 'Teams Phone Review'; Tier = 2; Confidence = 'Review'; Priority = 105
     DependsOn = @('ActivityData')
+    ReviewEvidence = $true
     Evaluate = {
-        param([UserContext]$ctx, $priorResults, [hashtable]$tenant)
+        param([UserContext]$ctx, $priorResults, [hashtable]$tenant, [hashtable]$ReviewFacts)
         if (-not $ctx.IsLicensed) { return $null }
         if (-not $ctx.IsAccountEnabled) { return $null }
         if (-not $tenant -or -not $tenant.SkuData) { return $null }
@@ -332,6 +333,8 @@
                     }
                 }
                 $rec.Text = "$tpPreamble$tpRouteNote$dormancyNote"
+                # Preserve the exact number-protection decision outside the recommendation.
+                if ($null -ne $ReviewFacts) { $ReviewFacts[$rec] = @{ NumberProtection=[bool]$dormancyCoFired } }
                 if ($tenant -and $tenant['IncludeAssessmentText']) { $rec.Metadata.Presentation = @{ Live=$tpLiveRoute; Direct=$tpDrCount; Calls=$tpCpCount; Measured=$tpRouteAuthoritative; ZeroMinute=$zeroMinutePlanHeld; Days=$(if ($tpPstnAvailable) { $tpWindow }) } }
                 $rec.Savings = 0; $rec.Confidence = 'Review'; $rec.Tier = 2
                 $results.Add($rec)

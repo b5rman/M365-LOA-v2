@@ -219,6 +219,7 @@ if (spendText || potentialText) {
   coverChildren.push(emptyPara());
 }
 
+if (d.reportView?.AssessmentReview) coverChildren.push(para(d.reportView.AssessmentReview, { after: 120 }));
 if (d.reportView?.TrialNotice) coverChildren.push(para(d.reportView.TrialNotice, { after: 120 }));
 
 // Compliance cost callout -- its own guard: a compliance figure is reported whether or not the spend figures above

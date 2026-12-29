@@ -70,7 +70,7 @@ Get-RootFixture | ConvertTo-Json -Compress
         $row.scenarioCount | Should -Be 1
     }
     It 'rejects unsupported schema before writing' {
-        $f=New-RuntimeFixture 'schema';$f.Contract.schemaVersion=2;Save-RuntimeContract $f
+        $f=New-RuntimeFixture 'schema';$f.Contract.schemaVersion=3;Save-RuntimeContract $f
         $dest=Join-Path $TestDrive 'schema-export'
         {& $exporter -SourceRoot $f.Root -OutputDirectory $dest -Mode Disk} | Should -Throw '*contract*'
         Test-Path $dest | Should -BeFalse
@@ -279,5 +279,114 @@ Describe 'Source-owned report verification regions' {
         $null=[Management.Automation.Language.Parser]::ParseInput($region,[ref]$tokens,[ref]$errors)
         @($errors) | Should -BeNullOrEmpty
         $region.Trim().Length | Should -BeGreaterThan 80
+    }
+}
+
+Describe 'Consultant review runtime boundary' -Tag ReviewContract {
+    It 'rejects v1 claiming a review capability' {
+        $f=New-RuntimeFixture 'v1-claim'
+        $f.Contract.capabilities=@{consultantReview=@{version=1;privateSchema=1;module='modules/ConsultantReview.psm1'}}
+        Save-RuntimeContract $f
+        {& $exporter -SourceRoot $f.Root -OutputDirectory "$TestDrive/claim" -Mode Disk}|Should -Throw '*contract*'
+        Test-Path "$TestDrive/claim"|Should -BeFalse
+    }
+    It 'exports the pinned v2 review commands and dependencies in MemoryV1' {
+        $text=[IO.File]::ReadAllText("$PSScriptRoot/ConsultantReview/SecureContract.json").Replace("`r",'')
+        [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($text))) |
+            Should -BeExactly '9CBD97862DA40F413CC7AA3A23A6E31D4BC3AE33C3219917A7E8DE4CA67F5564'
+        $future=$text|ConvertFrom-Json -AsHashtable
+        $now=Get-Content "$repo/packaging/loa-runtime-contract.json" -Raw|ConvertFrom-Json -AsHashtable
+        $now.schemaVersion | Should -Be 2
+        $now.memorySourceVersion | Should -Be 1
+        foreach ($key in $future.capabilities.consultantReview.Keys) {
+            $now.capabilities.consultantReview[$key] | Should -BeExactly $future.capabilities.consultantReview[$key]
+        }
+        $now.moduleFiles | Should -Contain $future.capabilities.consultantReview.module
+        $now.moduleFiles | Should -Contain 'modules/ConsultantReviewWorkbook.psm1'
+        foreach($key in $future.entryPoints.Keys){$now.entryPoints[$key]|Should -BeExactly $future.entryPoints[$key]}
+        $now.entryPoints.Count|Should -Be 2
+        Compare-Object $now.moduleFiles $future.moduleFiles | Should -BeNullOrEmpty
+        $out=Join-Path $TestDrive 'v2-review'
+        $receipt=& $exporter -SourceRoot $repo -OutputDirectory $out -Mode Memory | ConvertFrom-Json -AsHashtable
+        $receipt.schemaVersion | Should -Be $future.receipt
+        foreach ($path in $receipt.files.Keys) {
+            $receipt.files[$path] | Should -Be (Get-FileHash -LiteralPath "$out/$path").Hash
+        }
+        foreach ($path in $future.moduleFiles + $now.dataFiles + $now.reportScripts) {
+            $receipt.files.ContainsKey($path) | Should -BeTrue -Because $path
+        }
+        $receipt.files.Keys | Where-Object { $_ -match '^(Invoke-LOAReportRegeneration|report/|postprocess/M365-(Assessment|Remediation)Doc)' } | Should -BeNullOrEmpty
+        # Load the review dependencies from adapted bytes. A command in another
+        # module is callable only when that module exports it to the host.
+        . ([scriptblock]::Create([IO.File]::ReadAllText("$out/modules/Classes.psm1")))
+        $loaded=@{}
+        $definitions=@{}
+        $scripts=@{}
+        try {
+            foreach ($name in 'Helpers','TagDisplay','TargetLicense','AssessmentText','RemediationText','RemediationEngine',
+                              'ExcelWriter','ReportSnapshot','SecureReports','ReportReproduce','ConsultantReviewWorkbook','ConsultantReview') {
+                $path="modules/$name.psm1"
+                $scriptBody=[scriptblock]::Create([IO.File]::ReadAllText("$out/$path"))
+                $scripts[$path]=$scriptBody.Ast
+                $loaded[$path]=New-Module -Name $name -ScriptBlock $scriptBody
+                $loaded[$path] | Import-Module -Scope Local -DisableNameChecking
+                foreach ($fn in $scriptBody.Ast.FindAll({param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst]},$true)) {
+                    if (!$definitions.ContainsKey($fn.Name)) { $definitions[$fn.Name]=@() }
+                    $definitions[$fn.Name]+=$path
+                }
+            }
+            $external=@('Get-LoaMemoryInventory','Get-LoaMemoryReviewCapability','Get-LoaMemoryScript',
+                        'Test-LoaMemoryFile','Open-ExcelPackage','node')
+            foreach ($path in @($future.exports.Keys)+'modules/ConsultantReviewWorkbook.psm1') {
+                foreach ($call in $scripts[$path].FindAll({param($n) $n -is [Management.Automation.Language.CommandAst]},$true)) {
+                    $command=$call.GetCommandName()
+                    if (!$command -or $definitions[$command] -contains $path) { continue }
+                    if ($definitions.ContainsKey($command)) {
+                        $owners=@($definitions[$command] | Where-Object { $_ -and $loaded[$_].ExportedFunctions.ContainsKey($command) })
+                        $owners | Should -Not -BeNullOrEmpty -Because "$path calls $command"
+                    } elseif ($command -eq 'Import-LoaMemoryModule') {
+                        $loaded.Keys | Should -Contain $call.CommandElements[1].Value
+                    } elseif ($command -notin $external) {
+                        Get-Command $command -CommandType Cmdlet -ErrorAction Stop | Out-Null
+                    }
+                }
+            }
+            foreach ($path in $future.exports.Keys) {
+                $module=$loaded[$path]
+                foreach ($command in $future.exports[$path].Keys) {
+                    $module.ExportedFunctions.Keys | Should -Contain $command
+                    foreach ($parameter in $future.exports[$path][$command]) {
+                        $module.ExportedFunctions[$command].Parameters.Keys | Should -Contain $parameter
+                    }
+                }
+            }
+        } finally {
+            # Scope Local still registers dynamic modules in the shared Pester runspace.
+            # Remove only instances created from this export, even on a failed assertion.
+            foreach ($instance in $loaded.Values) {
+                Remove-Module -ModuleInfo $instance -Force -ErrorAction Stop
+            }
+        }
+        $remaining=@(Get-Module -All | Where-Object { $loaded.Values -contains $_ })
+        $remaining.Count | Should -Be 0
+    }
+    It 'rejects malformed v2 <Case> before writing' -ForEach @(
+        @{Case='missing'; Change={param($c) $c.Remove('capabilities')}}
+        @{Case='version'; Change={param($c) $c.capabilities.consultantReview.version=2}}
+        @{Case='absent-version'; Change={param($c) $c.capabilities.consultantReview.Remove('version')}}
+        @{Case='boolean'; Change={param($c) $c.capabilities.consultantReview.privateSchema=$true}}
+        @{Case='module'; Change={param($c) $c.capabilities.consultantReview.module='modules/Helpers.psm1'}}
+        @{Case='function'; Change={param($c) $c.capabilities.consultantReview.function='Invoke-Test'}}
+        @{Case='count'; Change={param($c) $c.capabilities.consultantReview['Count']=3}}
+        @{Case='entry'; Change={param($c) $c.entryPoints.apply='Apply.ps1'}}
+        @{Case='dependency'; Change={param($c) $c.moduleFiles=@($c.moduleFiles -ne 'modules/ReportReproduce.psm1')}}
+        @{Case='word'; Change={param($c) $c.reportScripts[0]='postprocess/M365-AssessmentDoc.ps1'}}
+    ) {
+        $doc=Get-Content "$repo/packaging/loa-runtime-contract.json" -Raw | ConvertFrom-Json -AsHashtable
+        & $Change $doc
+        $doc | ConvertTo-Json -Depth 10 | Set-Content "$TestDrive/$Case.json"
+        $dest="$TestDrive/reject-$Case"
+        { & $exporter -SourceRoot $repo -OutputDirectory $dest -Mode Memory -ContractPath "$TestDrive/$Case.json" } | Should -Throw '*contract*'
+        Test-Path $dest | Should -BeFalse
     }
 }

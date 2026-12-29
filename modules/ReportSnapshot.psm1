@@ -237,10 +237,65 @@ function Get-LoaRightSizingNote($TargetLicense,[hashtable]$Actions) {
     $lines -join ' '
 }
 
+function Add-LoaReviewNotices($Public,$Counts) {
+    foreach ($scope in 'Assessment','Actions') {
+        $n=$Counts[$scope].Confirmed
+        $open=$Counts[$scope].Open
+        if ($n -isnot [int] -or $open -isnot [int] -or $n -lt 0 -or $open -lt 0) { throw 'Invalid review counts.' }
+        if (!$n) { continue }
+        $area=if ($scope -eq 'Assessment') { 'across the assessment' } else { 'for accounts in the action plan' }
+        $facts=if ($n -eq 1) { '1 fact' } else { "$n facts" }
+        $tail=if ($open -eq 1) { '1 review check remains open' }
+            elseif ($open) { "$open review checks remain open" }
+            else { 'the original estimates and other conditions still apply' }
+        $Public[$scope+'Review']="The consultant confirmed $facts $area, and $tail."
+    }
+}
+
+# R6 supplies the validated pair during private staging. Ordinary Reproduce
+# uses the original presentation, including its legacy compatibility path.
+function New-LoaReproductionView($Rows,$Plan,$Run,$Resolved) {
+    $counts=$null
+    if ($null -ne $Run -or $null -ne $Resolved) {
+        if (!$Run -or !$Resolved) { throw 'Incomplete review binding.' }
+        $view=New-LoaReviewedDisplay -Run $Run -Resolved $Resolved -Rows $Rows -Plan $Plan
+        $Rows=$view.Rows
+        $Plan=$view.Plan
+        $counts=$view.Counts
+    }
+    $byId=@{}
+    foreach ($r in $Rows) { $byId.Add($r.'User Principal Name',$r) }
+    $Plan.ComplianceLane=@(foreach ($p in $Plan.ComplianceLane) { ConvertTo-LoaCompliancePackage $p })
+    foreach ($p in (Get-LoaReportPackage $Plan)) {
+        foreach ($u in $p.Users) {
+            if ($p.Tags -contains 'UNASSIGNED_POOL' -or $p.Tags -contains 'TEAMS_ROOMS_BASIC') {
+                $u.Name=Format-LoaLicenseList $u.UPN $u.Name
+                continue
+            }
+            $r=$byId[$u.UPN]
+            if (!$r -or (ConvertTo-LoaReportMoney $u.SavingsEUR) -ne (ConvertTo-LoaReportMoney $r.'Estimated Annual Savings (EUR)')) {
+                throw 'Archived package member does not match this account export.'
+            }
+            if ($u -is [Collections.IDictionary]) {
+                $u['AssessmentSummary']=$r.'Assessment Summary'
+                $u['AssessmentDetails']=$r.'Assessment Details'
+                $u['Category']=$r.'Assessment Category'
+                $u['Licenses']=Format-LoaLicenseList $r.'Assigned Licenses' $r.'License Friendly Names'
+                continue
+            }
+            $u | Add-Member NoteProperty AssessmentSummary $r.'Assessment Summary' -Force
+            $u | Add-Member NoteProperty AssessmentDetails $r.'Assessment Details' -Force
+            $u | Add-Member NoteProperty Category $r.'Assessment Category' -Force
+            $u | Add-Member NoteProperty Licenses (Format-LoaLicenseList $r.'Assigned Licenses' $r.'License Friendly Names') -Force
+        }
+    }
+    @{Rows=$Rows;Plan=$Plan;Counts=$counts}
+}
+
 function New-LoaReportSnapshot {
     [CmdletBinding()]
     param([ValidateSet('Live','Reproduce','Reassess')]$Mode='Live',[string]$Stamp,[string]$Period,
-        $Rows,$Inventory,$Summary,$Plan,[hashtable]$SourceHashes=@{})
+        $Rows,$Inventory,$Summary,$Plan,[hashtable]$SourceHashes=@{},[hashtable]$ReviewCounts)
     $Plan = Get-LoaOrderedReportPlan $Plan
     $index = Get-LoaReportAccountIndex $Rows
     $indexed = $index.Accounts
@@ -338,6 +393,10 @@ function New-LoaReportSnapshot {
     if ($Mode -eq 'Reproduce') { $label+=" · Regenerated $today · Original results preserved" }
     if ($Mode -eq 'Reassess') { $label+=" · Reassessed $today · Current remediation and subscription rules applied to archived evidence" }
     $public=[ordered]@{Label=$label; Notes=$notes; Heading='Unassigned licenses · Billing review'}
+    if ($ReviewCounts) {
+        if ($Mode -ne 'Reproduce') { throw 'Review notices require Reproduce.' }
+        Add-LoaReviewNotices $public $ReviewCounts
+    }
     $public.RightSizingNote=Get-LoaRightSizingNote $Plan.TargetLicense $people
     $trialProducts=Get-LoaTrialProductMap $Inventory
     if ($trialProducts.Count) {
@@ -599,6 +658,8 @@ function Assert-LoaReportSet {
                 $expectedText='€'+([decimal]$amount).ToString('N0',[cultureinfo]'de-DE')
                 if ($amount -and !$body.Contains($expectedText)) { throw "$type is missing the expected amount $expectedText." }
             }
+            $notice=if ($type -eq 'AssessmentReport') { $Snapshot.Public.AssessmentReview } else { $Snapshot.Public.ActionsReview }
+            if ($notice -and !$body.Contains($notice)) { throw "$type is missing the review notice." }
             if (!$body.Contains($Snapshot.Public.Label)) { throw "$type is missing the report basis." }
             if ($Snapshot.Public.TrialNotice -and !$body.Contains($Snapshot.Public.TrialNotice)) { throw "$type is missing the trial disclosure." }
             foreach ($item in $Snapshot.Public.Notes) {

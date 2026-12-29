@@ -1,5 +1,12 @@
 {
-  "schemaVersion": 1,
+  "schemaVersion": 2,
+  "capabilities": {
+    "consultantReview": {
+      "version": 1,
+      "privateSchema": 1,
+      "module": "modules/ConsultantReview.psm1"
+    }
+  },
   "memorySourceVersion": 1,
   "entryPoints": {
     "audit": "Invoke-M365LOA.ps1",
@@ -36,6 +43,8 @@
     "modules/Classes.psm1",
     "modules/ComplianceCollection.psm1",
     "modules/Connection.psm1",
+    "modules/ConsultantReview.psm1",
+    "modules/ConsultantReviewWorkbook.psm1",
     "modules/DocxFinalize.psm1",
     "modules/EntraCollection.psm1",
     "modules/ExcelWriter.psm1",
@@ -47,6 +56,7 @@
     "modules/PstnCollection.psm1",
     "modules/RemediationEngine.psm1",
     "modules/RemediationText.psm1",
+    "modules/ReportReproduce.psm1",
     "modules/ReportSnapshot.psm1",
     "modules/ScenarioEngine.psm1",
     "modules/SecureReports.psm1",

@@ -382,11 +382,18 @@ Describe 'T9 same-run attribution' {
         $issues.Count | Should -Be 1
         $cards=@{}
         foreach ($seat in 'first','second','other') {
-            $proof=Get-LoaCaDiagnosticCandidate $index $seat
-            $proof.Producer='Example'
-            $proof.Occurrence=1
-            $cards[$seat]=@(@{Confidence='Review';Tag='repeat';Producer='Example';CaDependency=$proof},
-                @{Confidence='Review';Tag='repeat';Producer='Example';Text='DirectExclusion';Savings=10})
+            $producer='110-ComplianceGaps.ps1'
+            $pair=@(@{Confidence='Review';Tag='CA_COMPLIANCE';Producer=$producer},
+                @{Confidence='Review';Tag='CA_COMPLIANCE';Producer=$producer;Text='DirectExclusion';Savings=10})
+            $trace=@(for ($i=0; $i -lt 2; $i++) {
+                @{Position=$i+1;Producer=$producer;Card=$pair[$i]
+                    Facts=@{CaEntry=$map.Evidence[$seat].General;CaDimension='General';CaReason='Coverage'}}
+            })
+            $bound=Get-LoaCaDiagnosticReviewInput $index $seat $pair -ReviewTrace $trace
+            $bound.Proven.Count | Should -Be 2
+            $pair[0].CaDependency=$bound.Proven[0]
+            $cards[$seat]=$pair
+            if ($seat -eq 'first') { $repeatProof=$bound.Proven[1] }
         }
         $cards.other[0].Remove('CaDependency')
     }
@@ -395,13 +402,12 @@ Describe 'T9 same-run attribution' {
         $r.Count | Should -Be 1
         $r[$issues[0].Alias].Findings | Should -Be 2
         $r[$issues[0].Alias].Accounts | Should -Be 2
-        ($r | ConvertTo-Json) | Should -Not -Match 'first|second|other|Savings|repeat'
+        ($r | ConvertTo-Json) | Should -Not -Match 'first|second|other|Savings|repeat|CA_COMPLIANCE'
         $index.Count | Should -Be 0
     }
     It 'keeps repeated occurrences distinct on the same account' {
         $cards.Remove('second')
-        $cards.first[1].CaDependency=$cards.first[0].CaDependency.Clone()
-        $cards.first[1].CaDependency.Occurrence=2
+        $cards.first[1].CaDependency=$repeatProof
         $r=Measure-LoaCaReviewLink $index $cards
         $r.C001.Findings | Should -Be 2
         $r.C001.Accounts | Should -Be 1

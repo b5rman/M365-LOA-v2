@@ -181,6 +181,15 @@ Describe 'C2 policy and directory evidence' {
         $r.GroupReadEvidence[$id].Members.Contains('positive') | Should -BeFalse
         Should -Invoke Invoke-GraphWithRetry -ModuleName Helpers -Exactly -Times 2 -ParameterFilter { $Uri -like '*transitiveMembers/*' }
     }
+    It 'excludes <_> policies before collecting group evidence or offering review candidates' -ForEach 'disabled','enabledForReportingButNotEnforced' {
+        $global:c2.Policies[0].state=$_
+        $r=Collect
+        $r.CaPolicyListComplete | Should -BeTrue
+        $r.CaPoliciesSkipped | Should -Be 0
+        $r.CaPoliciesScoped | Should -BeNullOrEmpty
+        $r.CaPoliciesIncludeAll | Should -BeNullOrEmpty
+        $r.GroupReadEvidence.ContainsKey($id) | Should -BeFalse
+    }
     It 'keeps valid pages after an empty continuation, deduplicates by key only' {
         $global:c2.EmptyFirst=$true
         $global:c2.Policies+=@($global:c2.Policies[0],@{id='q';state='enabled';displayName='same';conditions=$global:c2.Policies[0].conditions})

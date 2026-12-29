@@ -1,10 +1,23 @@
 # Changelog
 
-Current: **v0.9.244**
+Current: **v0.9.246**
 
 Newest first. Every entry records what changed for the assessments a customer sees and the
 Pester test count the change was gated on. The current release is summarised in
 [README.md](README.md#version); everything else lives here.
+
+### v0.9.246 -- Keep customer reports with the original audit
+
+- Standard and Secure assessments now use the audit start time in the customer Excel filename. The Standard Word assessment uses it too. Consultant review can now match the completed reports even when an assessment runs past midnight. Standalone report generation is unchanged.
+- The review warning now indicates when a required report is missing. Secure can also identify a report with a different timestamp in the same run folder. The original reports remain available.
+- Verified on the release code in #516 with 25,115 Pester tests passed, 0 failed and 3 skipped across 172 containers. In a separate manual check of a synthetic Secure assessment that crossed midnight, costs, savings and compliance amounts stayed unchanged for all eight accounts. No seat sweep inputs changed. No new seat sweep or live tenant assessment was run.
+
+### v0.9.245 -- Consultant review for individual assessment questions
+
+- With [optional consultant review](README.md#optional-consultant-review), consultants can record dated evidence in a private workbook for eligible Teams Phone, Power BI Premium Per User and SharePoint Plan 2 questions. Unanswered questions keep their caveats. Saving the workbook leaves the reports unchanged.
+- Applying validated answers creates a separate set of reports with updated wording and preserves the originals and financial results. Secure packages with runtime contract v2 produce two HTML reports and one Excel assessment. Keep the workbook and supporting evidence private.
+- If workbook validation fails before Apply, correct the flagged answers and validate again. For an interrupted Apply, follow the recovery instructions in the guide and keep the submitted workbook unchanged.
+- Regression checks at release scale used synthetic seats. The merged test suite recorded 25,096 passed, 0 failed and 3 skipped across 171 containers. The seat comparison for #513 against v0.9.244 passed with 0 differences across 685,836 seats. #514 changed no comparison inputs. Live tenant validation remains pending.
 
 ### v0.9.244 -- Whole-account removals for never-signed-in and dormant accounts are held for review where the meeting count cannot be read, and such accounts get no shared-mailbox conversion beside an automation reading with calendar use; a guest saving can include one possible Entra ID P1 replacement where Conditional Access coverage is uncertain; the Power BI Premium Per User cost is kept where a proposed E5 change retains Power BI Pro
 

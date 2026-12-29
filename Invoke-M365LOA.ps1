@@ -22,6 +22,12 @@ using module .\modules\Classes.psm1
 
 .PARAMETER OutputProfile
     Standard preserves the script CLI. Secure creates a private working folder and the three customer deliverables with concise console output.
+.PARAMETER IncludeReviewNames
+    Include safe display names in the private workbook for this run only. Requires ConsultantReviewRoot.
+.PARAMETER ConsultantReviewRoot
+    Opt in to a private Standard or Secure review record. Supply an absolute private folder outside Git and audit output.
+    Use local unsynced folders without links. Limit an existing private root to the current user, SYSTEM and administrators.
+    The read-only replay copies and the manifest contain sensitive assessment information. Keep both private.
 .PARAMETER OutputFolder
     Directory for output files. Defaults to the output folder beside this script.
 .PARAMETER ReportPeriod
@@ -120,6 +126,8 @@ param(
     [string]$PriorReportPath,
     [ValidateSet('Standard','Secure')]
     [string]$OutputProfile = 'Standard',
+    [string]$ConsultantReviewRoot,
+    [switch]$IncludeReviewNames,
     [ValidateSet('Legacy','Reviewed')]
     [string]$AssessmentTextMode = 'Reviewed',
     [ValidateSet('Classic','Current')][string]$WordStyle = 'Classic'
@@ -205,6 +213,35 @@ $script:_restoreProgressPreference = {
 $script:_priorLoaOutputProfile = [Environment]::GetEnvironmentVariable('LOA_OUTPUT_PROFILE','Process')
 $script:_hadLoaOutputProfile = Test-Path Env:LOA_OUTPUT_PROFILE
 try {
+$reviewRequested=$PSBoundParameters.ContainsKey('ConsultantReviewRoot')
+if ($IncludeReviewNames -and !$reviewRequested) { throw 'IncludeReviewNames requires ConsultantReviewRoot.' }
+$reviewRun=$null
+$reviewFailure=$null
+if ($reviewRequested) {
+    $selected=$script:_priorLoaOutputProfile
+    if (($selected -and $selected -notin 'Secure','Standard') -or
+        ($selected -and $PSBoundParameters.ContainsKey('OutputProfile') -and $selected -ne $OutputProfile) -or
+        $AssessmentTextMode -ne 'Reviewed' -or $NoHeatmap) { throw 'Consultant review requires compatible Reviewed settings.' }
+    $AssessmentTextMode='Reviewed'
+    $WordStyle=if ($WordStyle -eq 'Current') {'Current'} else {'Classic'}
+    $ReportPeriod=$ReportPeriod.ToUpperInvariant()
+    $OutputProfile=if ($selected -eq 'Secure' -or $OutputProfile -eq 'Secure') {'Secure'} else {'Standard'}
+    if ($env:LOA_RUNTIME_HOST) {
+        if ($env:LOA_RUNTIME_HOST -cne 'MemoryV1' -or $OutputProfile -ne 'Secure' -or
+            !(Get-Command Get-LoaMemoryReviewCapability -ErrorAction Ignore) -or (Get-LoaMemoryReviewCapability) -ne 1) {
+            throw 'Consultant review requires a capable Secure host.'
+        }
+        Import-LoaMemoryModule 'modules/ConsultantReview.psm1'
+    } else {
+        if (!(Test-Path -LiteralPath "$PSScriptRoot/modules/ConsultantReview.psm1")) { throw 'Consultant review requires the review module.' }
+        Import-Module "$PSScriptRoot/modules/ConsultantReview.psm1" -Force -DisableNameChecking -ErrorAction Stop
+    }
+    if ($OutputProfile -eq 'Secure' -and !$PSBoundParameters.ContainsKey('OutputFolder') -and $env:LOA_DISTRIBUTION_ROOT) {
+        $OutputFolder=Join-Path $env:LOA_DISTRIBUTION_ROOT 'output'
+    }
+    $OutputFolder=$ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutputFolder)
+    Assert-LoaReviewRoot -Root $ConsultantReviewRoot -Archive $OutputFolder -ScriptRoot $PSScriptRoot
+}
 $env:LOA_OUTPUT_PROFILE = $OutputProfile
 if ($OutputProfile -eq 'Secure') {
     if (-not $PSBoundParameters.ContainsKey('AuditLogWaitMinutes')) { $AuditLogWaitMinutes = 90 }
@@ -274,9 +311,11 @@ if ($env:LOA_RUNTIME_HOST -eq 'MemoryV1') {
     Import-Module "$PSScriptRoot\modules\EntraCollection.psm1" -Force -DisableNameChecking
 }
 # Collection diagnostics are optional. Never call a previously loaded copy
-# after an import failure or create consultant output in the Secure profile.
+# after an import failure. Secure only uses the private, opted-in projection.
+$caLinkEnabled = $false
+if ($reviewRequested) { $caLinkEnabled = $true }
 $caDiagnosticsLoaded = $false
-if ($OutputProfile -eq 'Standard') {
+if ($OutputProfile -eq 'Standard' -or ($caLinkEnabled -and $reviewRequested)) {
     try {
         if ($env:LOA_RUNTIME_HOST -eq 'MemoryV1') {
             Import-LoaMemoryModule 'modules/CaConsultantDiagnostics.psm1'
@@ -406,6 +445,18 @@ $deliverableErrors = $secureOutput.Errors
 }
 
 $ts = Get-Date -Format 'yyyyMMdd_HHmmss'
+if ($reviewRequested) {
+    try {
+        $reviewSettings=@{IncludeReviewNames=$IncludeReviewNames.IsPresent; AssessmentTextMode=$AssessmentTextMode; OutputProfile=$OutputProfile
+            AuditLogWaitMinutes=$AuditLogWaitMinutes; AuditLogMaxInFlight=$AuditLogMaxInFlight
+            SignInMaxConcurrency=$SignInMaxConcurrency; MaxArchiveMailboxes=$MaxArchiveMailboxes
+            PowerPlatformAuditCoverageConfirmed=$PowerPlatformAuditCoverageConfirmed.IsPresent
+            Period=$ReportPeriod; WordStyle=$WordStyle; InactiveSignInDays=$InactiveSignInDays
+            SkipEXO=$SkipEXO; SkipPbiActivity=$SkipPbiActivity; SkipCompliance=$SkipCompliance
+            SkipAuditLog=$SkipAuditLog; SkipArchiveSize=$SkipArchiveSize; KeepHashedUPNs=$KeepHashedUPNs}
+        $reviewRun=New-LoaReviewRun -ScriptRoot $PSScriptRoot -RunStamp $ts -Settings $reviewSettings -Archive $OutputFolder
+    } catch { $reviewRun=$null; $reviewFailure="initialize/$($_.Exception.GetType().Name)" }
+}
 $logFile = Initialize-LogFile -OutputFolder $OutputFolder -VerboseLog:$VerboseLog
 Write-Log "Parameters: ReportPeriod=$ReportPeriod, InactiveSignInDays=$InactiveSignInDays, SkipEXO=$SkipEXO, SkipPbiActivity=$SkipPbiActivity, VerboseLog=$VerboseLog"
 
@@ -879,16 +930,15 @@ foreach ($account in $allUPNs) {
 $preCA = $caMap.General; $preRisk = $caMap.Risk
 $_scopedCa = $caMap.ScopedGeneral; $_scopedRisk = $caMap.ScopedRisk
 $_caUnknown = $caMap.UnknownGeneral; $_riskUnknown = $caMap.UnknownRisk
-# Only a disposable synthetic test copy enables this index. Release it before
-# reporting on every exit from analysis, independently of privacy close-out.
-$caLinkEnabled = $false
+# Release the index before reporting on every exit from analysis.
 $caLinkIndex = $null
 try {
 $caDiagnosticIssues = @()
 if ($caDiagnosticsLoaded) {
     try {
-        if ($caLinkEnabled -and $OutputProfile -eq 'Standard') {
+        if ($caLinkEnabled -and ($reviewRun -or $OutputProfile -eq 'Standard')) {
             $caDiagnosticIssues = @(Get-LoaCaDiagnosticIssue -EntraData $EntraData -ScopeMap $caMap -GuestUpns $_guestUpns -LinkIndex ([ref]$caLinkIndex))
+            if ($reviewRun -and $caLinkIndex.Run) { $caLinkIndex.Run=$reviewRun.RunKey }
         } else {
             $caDiagnosticIssues = @(Get-LoaCaDiagnosticIssue -EntraData $EntraData)
         }
@@ -1003,7 +1053,7 @@ Reset-ScenarioErrorTotal
 Clear-LoaWorkloadDataDiagnostic
 $presentationEvidence = if ($AssessmentTextMode -eq 'Reviewed') {
     # Optional cross-account evidence must never prevent an audit from completing.
-    try { New-LoaPresentationEvidence -Inventory $SkuInventoryData -Tenant $TenantContext }
+    try { New-LoaPresentationEvidence -Inventory $SkuInventoryData -Tenant $TenantContext -SharePointLoaded ($Reports.ReportLoadStatus.sharePointActivity -eq $true) }
     catch { Write-Verbose 'Additional presentation evidence is unavailable.' }
 }
 $sw = [System.Diagnostics.Stopwatch]::StartNew()
@@ -1330,7 +1380,14 @@ foreach ($upn in $allUPNs) {
         if ($ctx.IsSharedMailbox -and $ctx.MdoCoverageNonBuiltIn -and $ctx.MdoSharedDomainOk -and -not $_exHasMdo) { $exMdoScopedSharedCount++ }
 
         # Evaluate scenarios
-        $recommendations = Invoke-Scenarios -Scenarios $LoadedScenarios -Context $ctx -TenantContext $TenantContext
+        if ($reviewRun -and !$reviewRun.Invalid) {
+            $reviewTrace=[Collections.Generic.List[object]]::new()
+            if ($presentationEvidence) { $presentationEvidence.ReviewLayout=@{Owners=@{}} }
+            $status='Failed'
+            $recommendations = Invoke-Scenarios -Scenarios $LoadedScenarios -Context $ctx -TenantContext $TenantContext -ReviewTrace $reviewTrace
+        } else {
+            $recommendations = Invoke-Scenarios -Scenarios $LoadedScenarios -Context $ctx -TenantContext $TenantContext
+        }
         $primaryCategory = Get-PrimaryCategory -Results $recommendations
 
         # PR C (C3): ONE increment per user (a user carries at most one 176 card; the flag
@@ -1388,10 +1445,30 @@ foreach ($upn in $allUPNs) {
         continue
     }
 
-    # Outside the account failure path. Do not retain or export the projection.
+    # Only the current receipt's trace can carry a private dependency. A failed
+    # diagnostic leaves the original review and all audit outputs untouched.
     if ($caLinkIndex -and $caDiagnosticIssues.Count -and $recommendations.Count) {
-        try { $null = Get-LoaCaDiagnosticReviewInput -Index $caLinkIndex -Account $upn -Recommendations $recommendations }
-        catch { $null = $_ }
+        try {
+            if ($reviewRun -and !$reviewRun.Invalid) {
+                $caInput=Get-LoaCaDiagnosticReviewInput -Index $caLinkIndex -Account $upn -Recommendations $recommendations -ReviewTrace $reviewTrace
+                foreach ($bound in $caInput.Proven) {
+                    $source=$reviewTrace[$bound.Occurrence-1]
+                    $source.CaAccountRef=$caLinkIndex.Refs[$upn]
+                    $source.CaDependency=$bound
+                }
+            } else {
+                $null = Get-LoaCaDiagnosticReviewInput -Index $caLinkIndex -Account $upn -Recommendations $recommendations
+            }
+        } catch { $null = $_ }
+        finally { $caInput=$null; $bound=$null; $source=$null }
+    }
+
+    # The optional record cannot turn a successful account into a skipped one.
+    if ($reviewRun -and !$reviewRun.Invalid) {
+        try {
+            Add-LoaReviewOccurrence $reviewRun $row $recommendations $reviewTrace $status $ctx $TenantContext.AvailableData `
+                -SharePointLoaded ($Reports.ReportLoadStatus.sharePointActivity -eq $true) -Layout $presentationEvidence.ReviewLayout -TrialProducts $presentationEvidence.TrialProducts
+        } catch { $reviewRun.Invalid=$true; $reviewFailure="occurrence/$($_.Exception.GetType().Name)" }
     }
 
     # Progress indicator
@@ -1684,6 +1761,19 @@ if ($OutputProfile -eq 'Secure') {
 $secureOutput.ReportSnapshot=$_reportView
 # Customer deliverables. Source-owned policy; only completed files are promoted.
 Invoke-LoaSecureReports -Context $secureOutput -ScriptRoot $PSScriptRoot -Timestamp $ts -MainCsvPath $mainCsvPath -TenantDisplayName $tenantDisplayName -ReportPeriod $ReportPeriod -NoHeatmap:$NoHeatmap -AssessmentTextMode $AssessmentTextMode
+# Secure publishes into a new directory for this run only. The validated
+# workbook may still carry the renderer's clock. Never search another run.
+if (!$secureOutput.Errors.Count -and $secureOutput.ReportSnapshot.Facts.Run) {
+    $books=@(Get-ChildItem -LiteralPath $deliverablesFolder -File -Force -Filter 'M365_LicenseAssessment_*.xlsx' -ErrorAction Stop)
+    if ($books.Count -ne 1 -or $books[0].LinkType -or !$books[0].Length -or
+        $books[0].Name -cnotmatch '^M365_LicenseAssessment_\d{8}_\d{6}\.xlsx$') {
+        throw 'Missing, invalid or ambiguous customer workbook for this audit.'
+    }
+    $leaf="M365_LicenseAssessment_$ts.xlsx"
+    if ($books[0].Name -cne $leaf) {
+        [IO.File]::Move($books[0].FullName,(Join-Path $deliverablesFolder $leaf))
+    }
+}
 # End customer deliverables.
 } else {
 # Publish customer deliverables only after a read-back check. Source CSVs
@@ -1791,11 +1881,17 @@ if (Test-Path $remediationDocScript) {
         $detail=Open-ExcelPackage -Path $detailFile
         try { Add-LoaReportWorkbookView $detail $_reportView -Detailed; $detail.Save() } finally { $detail.Dispose() }
     }
-    foreach ($path in $ready.Values) {
+    # Publish only the validated files from this isolated stage. Standalone
+    # renderers retain their own clocks, including across midnight.
+    foreach ($kind in $ready.Keys) {
+        $path=$ready[$kind]
         $leaf=[IO.Path]::GetFileName($path)
+        if ($kind -in 'LicenseAssessment','AssessmentReport') {
+            $leaf="M365_$($kind)_$ts"+[IO.Path]::GetExtension($path)
+        }
         try {
             if (Test-Path -LiteralPath (Join-Path $_finalFolder $leaf)) { throw 'Report destination already exists.' }
-            Move-Item -LiteralPath $path -Destination $_finalFolder -ErrorAction Stop
+            Move-Item -LiteralPath $path -Destination (Join-Path $_finalFolder $leaf) -ErrorAction Stop
             Write-Host "  Published $leaf" -ForegroundColor DarkGreen
         } catch { $publicationErrors.Add("Could not publish $($leaf): $($_.Exception.Message)") }
     }
@@ -1914,6 +2010,53 @@ Write-Host "  M365 License Optimization Assessment complete" -ForegroundColor Gr
 $analysisGapLine = Get-LoaAnalysisGapLine -UserFailCount $userFailCount -UserCount $userCount -ScenarioErrorTotal $scenarioErrorTotal
 if ($analysisGapLine) {
     Write-Host "  $analysisGapLine" -ForegroundColor Yellow
+}
+if ($reviewRequested) {
+    try {
+        if (!$reviewRun -or $reviewRun.Invalid) { throw 'Capture unavailable.' }
+        $captureArgs=@{}
+        if ($OutputProfile -eq 'Secure') {
+            # Preserve minimal replay metadata only after successful promotion.
+            # Failure here must never suppress the original Secure reports.
+            $reviewText=Join-Path $OutputFolder "M365_OptimizationSummary_$ts.txt"
+            $date=[datetime]::ParseExact($ts,'yyyyMMdd_HHmmss',[cultureinfo]::InvariantCulture)
+            @($date.ToString('yyyy-MM-dd',[cultureinfo]::InvariantCulture),"Report Period: $ReportPeriod") |
+                Add-Content -LiteralPath $reviewText -Encoding utf8 -ErrorAction Stop
+            $captureArgs.Deliverables=$deliverablesFolder
+        }
+        $reviewFolder=Complete-LoaReviewRun @captureArgs -Run $reviewRun -TenantContext $TenantContext -Root $ConsultantReviewRoot -Archive $OutputFolder `
+            -Rows $userRows -Scenarios $LoadedScenarios -Attempted $userCount -Skipped $userSkipCount `
+            -Inventory $SkuInventoryData -UsageReports $Reports `
+            -Failed $userFailCount -ScenarioErrors $scenarioErrorTotal -DisplayMode $AssessmentTextMode -Snapshot $_reportView
+        Write-Host "  Private review record: $reviewFolder"
+        try {
+            if ($env:LOA_RUNTIME_HOST -eq 'MemoryV1') { Import-LoaMemoryModule 'modules/ConsultantReviewWorkbook.psm1' }
+            else { Import-Module "$PSScriptRoot/modules/ConsultantReviewWorkbook.psm1" -Force -DisableNameChecking -ErrorAction Stop }
+            $binding=@{Folder=$reviewFolder;Archive=$OutputFolder;RunKey=$reviewRun.RunKey}
+            if ($OutputProfile -eq 'Secure') { $binding.Archive=Join-Path $reviewFolder 'archive' }
+            $issued=Export-LoaReviewWorkbook -Run $binding -Revision 0
+            if ($issued) {
+                Write-Host "  Private consultant workbook: $issued"
+            } else {
+                $receipt=Get-Content -LiteralPath "$reviewFolder/manifest.json" -Raw | ConvertFrom-Json -AsHashtable
+                $counts=(Get-LoaReviewQuestions $receipt).Counts
+                Write-Host "  No individual questions. Unresolved findings $($counts.UnsupportedFindings), collection gaps $($counts.Gaps), unlinked observations $($counts.Unlinked), excluded $($counts.Excluded)."
+            }
+        } catch {
+            Write-Log "Private workbook unavailable ($($_.Exception.GetType().Name))." -Level WARN
+            Write-Host '  Private workbook unavailable. The private record and original audit remain intact.' -ForegroundColor Yellow
+        }
+    } catch {
+        if (!$reviewFailure) { $reviewFailure="finalize/$($_.Exception.GetType().Name)" }
+        # Use fixed messages only. The underlying error may contain private data.
+        $reason=switch ($_.Exception.Data['ReviewFailure']) {
+            'MissingReport'  { 'A required audit file is missing.' }
+            'DifferentStamp' { 'A required file was found only under a different audit timestamp.' }
+            default          { 'Private review capture or validation failed.' }
+        }
+        Write-Log "Private review record unavailable ($reviewFailure). $reason" -Level WARN
+        Write-Host "  Private review record unavailable. $reason The original audit is unchanged." -ForegroundColor Yellow
+    } finally { $reviewRun=$null; $reviewTrace=$null }
 }
 if ($env:LOA_OUTPUT_PROFILE -eq 'Secure') {
     Write-Verbose -Message "  Tenant: $tenantDisplayName"
