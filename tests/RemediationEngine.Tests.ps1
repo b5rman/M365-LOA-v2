@@ -2127,9 +2127,9 @@ Describe 'Spec Lane B -- RemediationActions.json EX-07(a)/EX-14 text sweep' {
             # beside a Cloud PC), so each check says which target it belongs to and a Cloud PC check joins them. The whole checklist is the key, joined
             # as the loop joins it: card 255 shares the desktop check and keeps its own wording.
             , @('F-series eligibility (screen size / shared-shift device) per Microsoft terms|User confirmation of no desktop need',
-                'For a Frontline (F3 or F1) target: F-series eligibility (screen size / shared-shift device) per Microsoft terms|For a Frontline (F3 or F1) target: user confirmation of no desktop need|For a Cloud PC holder: no plan below the one the assessment names (the Cloud PC needs Windows Enterprise, Intune and Entra ID P1)')
+                'For a Frontline (F3 or F1) target: F-series eligibility (screen size / shared-shift device) per Microsoft terms|For a Frontline (F3 or F1) target: user confirmation of no desktop need|For a Windows 365 Enterprise or Frontline Cloud PC holder: no plan below the one the assessment names')
             , @('Archive under 50 GB|Compliance add-on costs netted in the audit figures',
-                'Archive within the capacity the assessment states for its target plan (50 GB on the plan''s own archive; more only with the archiving add-on it names)|Compliance add-on costs netted in the audit figures|For a Cloud PC holder: no plan below the one the assessment names (the Cloud PC needs Windows Enterprise, Intune and Entra ID P1)')
+                'The plan the assessment names, with any archiving add-on it names, holds the archive at its current size|Compliance add-on costs netted in the audit figures|For a Windows 365 Enterprise or Frontline Cloud PC holder: no plan below the one the assessment names')
         )
         $holdCheckSteps = @(
             # Product labels only. The instructions and their conditions stay pinned.

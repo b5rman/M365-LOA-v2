@@ -227,7 +227,7 @@ $script:templates = @{
     }
     FRONTLINE_RESCUE = @{
         Title = 'Check archive coverage on the proposed plan'
-        Lead = 'Each assessment names its target plan. Confirm the archive is needed and fits the archive capacity stated there.'
+        Lead = 'Each assessment names its target plan. Confirm the archive is needed and that this plan, with any archiving add-on named there, holds it.'
         Action = 'Check desktop apps, security requirements and any Cloud PC license requirements before considering the plan named in each assessment. The estimate already includes required compliance add-ons.'
         Verify = 'Verify archive access and protection.'
     }

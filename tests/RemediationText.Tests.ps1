@@ -449,7 +449,7 @@ Describe 'Reviewed remediation packages' {
             R30='Power Platform.*Copilot.*retention'; R32='managed identity.*works without'
             R33='Cloud PC.*Citrix'; R36='sign-in history.*upcoming'; R38='no savings'
             R42='Intune.*Defender.*Conditional Access'; R45='below 2 GB.*retained license.*enable.*Otherwise.*Kiosk'
-            R48='F3 first.*F1.*no mailbox'; R49='50 GB on the plan''s own archive.*already includes'; R52='remove only.*retain'
+            R48='F3 first.*F1.*no mailbox'; R49='holds the archive at its current size.*already includes'; R52='remove only.*retain'
             R55='paid license.*data models.*F64'; R56='Pro.*Premium Per User.*Fabric.*Remove access only'
             R59='sign-ins.*loss.*Defender.*baseline'; R66='Keep the license.*uncertain'
             R67='log.*unavailable.*zero Teams'; R68='Keep the current license.*IDs only'
@@ -492,9 +492,10 @@ Describe 'Package wording follows the plan each assessment names (cards 080, 174
             [ordered]@{ 'catalogue title' = $Texts.Raw.Action; 'catalogue steps' = $Texts.Raw.Steps; 'reviewed title' = $Texts.Display.Title
                 'reviewed lead' = $Texts.Display.Lead; 'reviewed action' = (@($Texts.Display.Actions) -join ' ') }
         }
-        $cloudPcCheck = 'For a Cloud PC holder: no plan below the one the assessment names (the Cloud PC needs Windows Enterprise, Intune and Entra ID P1)'
-        # Card 080 proposes F3, F1, Office 365 E1, Business Basic or Microsoft 365 E3: any plan of those families, by name or by family.
-        $planName = '\b[EF][1-5]\b|F-series|Frontline|Business (Basic|Standard|Premium)|\bBasic\b'
+        $cloudPcCheck = 'For a Windows 365 Enterprise or Frontline Cloud PC holder: no plan below the one the assessment names'
+        # Card 080 proposes F3, F1, Office 365 E1, Business Basic or Microsoft 365 E3, some with an Exchange add-on: any plan of those families,
+        # by name or by family, whatever its case.
+        $planName = '\b[EF][1-5]\b|F-?series|Frontline|Kiosk|Business (Basic|Standard|Premium)|\bBasic\b|Exchange Online (Plan|Archiving)'
     }
 
     It '<Tag>: every text of the package, word for word' -ForEach @(
@@ -502,7 +503,7 @@ Describe 'Package wording follows the plan each assessment names (cards 080, 174
            RawTitle = 'Right-size web/mobile-only users'
            Checks = @('For a Frontline (F3 or F1) target: F-series eligibility (screen size / shared-shift device) per Microsoft terms'
                       'For a Frontline (F3 or F1) target: user confirmation of no desktop need'
-                      'For a Cloud PC holder: no plan below the one the assessment names (the Cloud PC needs Windows Enterprise, Intune and Entra ID P1)')
+                      'For a Windows 365 Enterprise or Frontline Cloud PC holder: no plan below the one the assessment names')
            CatalogueCheckCount = 3
            Question = 'Does this user need anything the plan named in the assessment does not include (desktop Office, storage, Cloud PC requirements)?'
            Steps = 'Confirm usage and the checks that apply to the plan each assessment names; reassign to that plan and no other; monitor first month'
@@ -512,14 +513,14 @@ Describe 'Package wording follows the plan each assessment names (cards 080, 174
            Verify = 'Monitor access during the first month.' }
         @{ Tag = 'FRONTLINE_RESCUE'
            RawTitle = 'Right-size web/mobile-only archive holders'
-           Checks = @('Archive within the capacity the assessment states for its target plan (50 GB on the plan''s own archive; more only with the archiving add-on it names)'
+           Checks = @('The plan the assessment names, with any archiving add-on it names, holds the archive at its current size'
                       'Compliance add-on costs netted in the audit figures'
-                      'For a Cloud PC holder: no plan below the one the assessment names (the Cloud PC needs Windows Enterprise, Intune and Entra ID P1)')
+                      'For a Windows 365 Enterprise or Frontline Cloud PC holder: no plan below the one the assessment names')
            CatalogueCheckCount = 3
            Question = 'Is the archive still required, and does the user need desktop apps?'
            Steps = 'Confirm archive need and size; move to the plan each assessment names, with any archiving add-on it names, and no other'
            Title = 'Check archive coverage on the proposed plan'
-           Lead = 'Each assessment names its target plan. Confirm the archive is needed and fits the archive capacity stated there.'
+           Lead = 'Each assessment names its target plan. Confirm the archive is needed and that this plan, with any archiving add-on named there, holds it.'
            Actions = 'Check desktop apps, security requirements and any Cloud PC license requirements before considering the plan named in each assessment. The estimate already includes required compliance add-ons.'
            Verify = 'Verify archive access and protection.' }
         @{ Tag = 'PBI_PPU_ACCESS_REVIEW'
@@ -580,15 +581,14 @@ Describe 'Package wording follows the plan each assessment names (cards 080, 174
         $fields = Get-PlanNamingFields (Get-PackageTexts $_)
         foreach ($name in $fields.Keys) {
             $fields[$name] | Should -Not -BeNullOrEmpty -Because "the $name is read"
-            $fields[$name] | Should -Not -CMatch $planName -Because "the $name tells every member what to do, whatever plan its assessment names"
+            $fields[$name] | Should -Not -Match $planName -Because "the $name tells every member what to do, whatever plan its assessment names"
         }
     }
 
     It 'control: the same reading finds the plans a single-target package names' {
         # Card 265's neighbour proposes F3 or F1 and nothing else, so it may name them. Without a hit here the test above would pass on any text.
         $fields = Get-PlanNamingFields (Get-PackageTexts 'FRONTLINE_DOWNGRADE')
-        $fields['reviewed title'] | Should -CMatch $planName
-        $fields['reviewed action'] | Should -CMatch $planName
+        foreach ($name in 'catalogue title', 'catalogue steps', 'reviewed title', 'reviewed action') { $fields[$name] | Should -Match $planName -Because "the $name names its plan" }
     }
 
     It 'the Cloud PC check stands in both packages of card 080, in the catalogue and in the reviewed copy' {
@@ -603,7 +603,7 @@ Describe 'Package wording follows the plan each assessment names (cards 080, 174
         # The package holds members bound for F3 or F1 and members bound for Microsoft 365 E3 beside a Cloud PC: a bare check reads as applying to all.
         $checks = @((Get-PackageTexts 'FRONTLINE').Display.Checks)
         $checks.Count | Should -Be 3
-        foreach ($check in $checks) { $check | Should -CMatch '^For a (Frontline \(F3 or F1\) target|Cloud PC holder): ' }
+        foreach ($check in $checks) { $check | Should -CMatch '^For a (Frontline \(F3 or F1\) target|Windows 365 Enterprise or Frontline Cloud PC holder): ' }
         @($checks | Where-Object { $_ -cmatch '^For a Frontline' }).Count | Should -Be 2
     }
 }
