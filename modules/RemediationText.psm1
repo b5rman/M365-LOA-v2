@@ -3,8 +3,8 @@ $script:templates = @{
     OVERLAPPING = @{
         Title = 'Check direct license assignments'
         Lead = 'Compare the services enabled by the direct and group assignments.'
-        Action = 'Remove only the direct assignments named in each assessment, and only if the group keeps every required service enabled. This simplifies administration without reducing license spend.'
-        Verify = 'Verify access through the group.'
+        Action = 'Remove only the direct assignments named in each assessment, and only if the group or groups named there keep every required service enabled between them. This simplifies administration without reducing license spend.'
+        Verify = 'Verify access through the group assignments.'
         Question = 'Does any service depend on the direct assignment?'
     }
     GUEST_REVIEW = @{
@@ -138,7 +138,7 @@ $script:templates = @{
         Title = 'Check older Office installations'
         Lead = 'Ask the user which devices are still in use.'
         Action = 'Deactivate only installations the user no longer needs.'
-        Verify = 'If desktop use remains at zero, review whether a smaller plan fits.'
+        Verify = 'Consider a smaller plan only where the account''s own assessment proposes one.'
     }
     CPC_DORMANT = @{
         Title = 'Review Cloud PC retirement'
@@ -214,9 +214,9 @@ $script:templates = @{
         Verify = 'Test the connection before changing the license.'
     }
     FRONTLINE = @{
-        Title = 'Check Frontline eligibility'
-        Lead = 'Confirm eligibility, storage requirements and desktop app needs.'
-        Action = 'Compare F1 and F3 against actual tasks. Consider a switch only if all required services remain available.'
+        Title = 'Check the proposed plan for web and mobile users'
+        Lead = 'Each assessment names its target plan. Confirm storage requirements and desktop app needs for that plan.'
+        Action = 'Compare the plan named in each assessment against actual tasks. Consider a switch only if all required services remain available, including the license requirements of a Cloud PC.'
         Verify = 'Monitor access during the first month.'
     }
     FRONTLINE_DOWNGRADE = @{
@@ -226,9 +226,9 @@ $script:templates = @{
         Verify = 'Verify storage and app access.'
     }
     FRONTLINE_RESCUE = @{
-        Title = 'Check archive coverage on E1 or Business Basic'
-        Lead = 'Confirm the archive is needed, under 50 GB and fits the proposed plan.'
-        Action = 'Check desktop apps and security requirements before considering E1 or Business Basic. The estimate already includes required compliance add-ons.'
+        Title = 'Check archive coverage on the proposed plan'
+        Lead = 'Each assessment names its target plan. Confirm the archive is needed and fits the archive capacity stated there.'
+        Action = 'Check desktop apps, security requirements and any Cloud PC license requirements before considering the plan named in each assessment. The estimate already includes required compliance add-ons.'
         Verify = 'Verify archive access and protection.'
     }
     TEAMS_UNBUNDLING = @{
@@ -270,7 +270,7 @@ $script:templates = @{
     PBI_PPU_ACCESS_REVIEW = @{
         Title = 'Review Premium Per User access'
         Lead = 'These accounts have Power BI Pro and recorded use of content that currently requires Premium Per User.'
-        Action = 'Check each account''s current Premium Per User access and any trial, how the workspace and data model are configured now, and whether access is still needed. Consider the Premium Per User add-on only where the need is confirmed and Power BI Pro stays assigned.'
+        Action = 'Check each account''s current Premium Per User access and any trial, how the workspace and data model are configured now, and whether access is still needed. Consider the Premium Per User add-on only where the need is confirmed and Power BI Pro stays assigned. Where access is no longer needed, ask the workspace owner to remove the account''s access to that content. This changes no license.'
         Verify = 'Test access to each required report.'
     }
     PBI_UNLICENSED_CONSUMER = @{

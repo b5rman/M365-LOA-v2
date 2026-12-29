@@ -449,7 +449,7 @@ Describe 'Reviewed remediation packages' {
             R30='Power Platform.*Copilot.*retention'; R32='managed identity.*works without'
             R33='Cloud PC.*Citrix'; R36='sign-in history.*upcoming'; R38='no savings'
             R42='Intune.*Defender.*Conditional Access'; R45='below 2 GB.*retained license.*enable.*Otherwise.*Kiosk'
-            R48='F3 first.*F1.*no mailbox'; R49='under 50 GB.*already includes'; R52='remove only.*retain'
+            R48='F3 first.*F1.*no mailbox'; R49='50 GB on the plan''s own archive.*already includes'; R52='remove only.*retain'
             R55='paid license.*data models.*F64'; R56='Pro.*Premium Per User.*Fabric.*Remove access only'
             R59='sign-ins.*loss.*Defender.*baseline'; R66='Keep the license.*uncertain'
             R67='log.*unavailable.*zero Teams'; R68='Keep the current license.*IDs only'
@@ -473,5 +473,137 @@ Describe 'Reviewed remediation packages' {
             $left.Status | Should -Be Reviewed
             $left.Actions -join ' ' | Should -BeExactly ($right.Actions -join ' ')
         }
+    }
+}
+
+Describe 'Package wording follows the plan each assessment names (cards 080, 174, 270 and 281)' {
+    BeforeAll {
+        # One package through the real plan: what the catalogue hands the engine (the Legacy page shows it) and the reviewed copy.
+        function Get-PackageTexts([string]$Tag) {
+            $plan = New-PackagePlan (New-MemberRow $Tag -Reviewed)
+            $view = ConvertTo-LoaRemediationDisplayPlan $plan
+            $raw = @(@($plan.Phases | ForEach-Object { $_.Packages }) + @($plan.ComplianceLane))
+            $shown = @(@($view.Phases | ForEach-Object { $_.Packages }) + @($view.ComplianceLane))
+            if ($raw.Count -ne 1 -or $shown.Count -ne 1) { throw "Expected one package for $Tag" }
+            @{ Raw = $raw[0]; Display = $shown[0].Display }
+        }
+        function Get-PlanNamingFields($Texts) {
+            # Where a package tells the reader which plan to move to. Checks and the question state conditions, so they may name one.
+            [ordered]@{ 'catalogue title' = $Texts.Raw.Action; 'catalogue steps' = $Texts.Raw.Steps; 'reviewed title' = $Texts.Display.Title
+                'reviewed lead' = $Texts.Display.Lead; 'reviewed action' = (@($Texts.Display.Actions) -join ' ') }
+        }
+        $cloudPcCheck = 'For a Cloud PC holder: no plan below the one the assessment names (the Cloud PC needs Windows Enterprise, Intune and Entra ID P1)'
+        # Card 080 proposes F3, F1, Office 365 E1, Business Basic or Microsoft 365 E3: any plan of those families, by name or by family.
+        $planName = '\b[EF][1-5]\b|F-series|Frontline|Business (Basic|Standard|Premium)|\bBasic\b'
+    }
+
+    It '<Tag>: every text of the package, word for word' -ForEach @(
+        @{ Tag = 'FRONTLINE'
+           RawTitle = 'Right-size web/mobile-only users'
+           Checks = @('For a Frontline (F3 or F1) target: F-series eligibility (screen size / shared-shift device) per Microsoft terms'
+                      'For a Frontline (F3 or F1) target: user confirmation of no desktop need'
+                      'For a Cloud PC holder: no plan below the one the assessment names (the Cloud PC needs Windows Enterprise, Intune and Entra ID P1)')
+           CatalogueCheckCount = 3
+           Question = 'Does this user need anything the plan named in the assessment does not include (desktop Office, storage, Cloud PC requirements)?'
+           Steps = 'Confirm usage and the checks that apply to the plan each assessment names; reassign to that plan and no other; monitor first month'
+           Title = 'Check the proposed plan for web and mobile users'
+           Lead = 'Each assessment names its target plan. Confirm storage requirements and desktop app needs for that plan.'
+           Actions = 'Compare the plan named in each assessment against actual tasks. Consider a switch only if all required services remain available, including the license requirements of a Cloud PC.'
+           Verify = 'Monitor access during the first month.' }
+        @{ Tag = 'FRONTLINE_RESCUE'
+           RawTitle = 'Right-size web/mobile-only archive holders'
+           Checks = @('Archive within the capacity the assessment states for its target plan (50 GB on the plan''s own archive; more only with the archiving add-on it names)'
+                      'Compliance add-on costs netted in the audit figures'
+                      'For a Cloud PC holder: no plan below the one the assessment names (the Cloud PC needs Windows Enterprise, Intune and Entra ID P1)')
+           CatalogueCheckCount = 3
+           Question = 'Is the archive still required, and does the user need desktop apps?'
+           Steps = 'Confirm archive need and size; move to the plan each assessment names, with any archiving add-on it names, and no other'
+           Title = 'Check archive coverage on the proposed plan'
+           Lead = 'Each assessment names its target plan. Confirm the archive is needed and fits the archive capacity stated there.'
+           Actions = 'Check desktop apps, security requirements and any Cloud PC license requirements before considering the plan named in each assessment. The estimate already includes required compliance add-ons.'
+           Verify = 'Verify archive access and protection.' }
+        @{ Tag = 'PBI_PPU_ACCESS_REVIEW'
+           RawTitle = 'Premium Per User access for Power BI Pro holders'
+           Checks = @('Current Premium Per User access checked per account, including any running trial'
+                      'Current workspace mode and data model location confirmed with the workspace owner'
+                      'Ongoing need for the content confirmed per account'
+                      'Power BI Pro confirmed as staying assigned, because the add-on builds on it')
+           CatalogueCheckCount = 4
+           Question = 'Does this account still need the Premium Per User content, and what entitlement covers it?'
+           Steps = 'Check whether the account already has Premium Per User access or a trial, whether the workspace and the data model are still in Premium Per User mode, and whether access is still needed; consider the Premium Per User add-on only where the need is confirmed and Power BI Pro stays assigned; where access is no longer needed, ask the workspace owner to remove the account''s access to that content, with no license change; the estimated cost is a planning figure and not a purchase order'
+           Title = 'Review Premium Per User access'
+           Lead = 'These accounts have Power BI Pro and recorded use of content that currently requires Premium Per User.'
+           Actions = 'Check each account''s current Premium Per User access and any trial, how the workspace and data model are configured now, and whether access is still needed. Consider the Premium Per User add-on only where the need is confirmed and Power BI Pro stays assigned. Where access is no longer needed, ask the workspace owner to remove the account''s access to that content. This changes no license.'
+           Verify = 'Test access to each required report. Keep any coverage costs separate from savings.' }
+        # Cards 281 and 270 have no checks in the catalogue: the reviewed copy shows the template's own check, and its question where the catalogue has none.
+        @{ Tag = 'OVERLAPPING'
+           RawTitle = 'Remove group-shadowed assignments'
+           Checks = @('Compare the services enabled by the direct and group assignments.')
+           CatalogueCheckCount = 0
+           Question = 'Does any service depend on the direct assignment?'
+           RawQuestion = ''
+           Steps = 'Remove the direct assignment of each license the assessment names, and no other; the group or groups it names keep the license assigned'
+           Title = 'Check direct license assignments'
+           Lead = 'Keep the direct assignment if any required service depends on it.'
+           Actions = 'Remove only the direct assignments named in each assessment, and only if the group or groups named there keep every required service enabled between them. This simplifies administration without reducing license spend.'
+           Verify = 'Verify access through the group assignments.' }
+        @{ Tag = 'STALE_ACTIVATION'
+           RawTitle = 'Review stale desktop activations'
+           Checks = @('Ask the user which devices are still in use.')
+           CatalogueCheckCount = 0
+           Question = 'Are the activated devices still in use?'
+           Steps = 'Review device list; deactivate stale installs; consider a smaller plan only where the account''s own assessment proposes one'
+           Title = 'Check older Office installations'
+           Lead = 'A recorded installation may still be needed.'
+           Actions = 'Deactivate only installations the user no longer needs.'
+           Verify = 'Consider a smaller plan only where the account''s own assessment proposes one.' }
+    ) {
+        $texts = Get-PackageTexts $Tag
+        $texts.Raw.Action | Should -BeExactly $RawTitle
+        $texts.Raw.Steps | Should -BeExactly $Steps
+        $catalogueChecks = @($texts.Raw.Prerequisites | Where-Object { $_ })
+        $catalogueChecks.Count | Should -Be $CatalogueCheckCount
+        if ($CatalogueCheckCount) { ($catalogueChecks -join '|') | Should -BeExactly ($Checks -join '|') }
+        $catalogueQuestion = if ($null -ne $RawQuestion) { $RawQuestion } else { $Question }
+        [string]$texts.Raw.VerificationQuestion | Should -BeExactly $catalogueQuestion
+        $texts.Display.Status | Should -Be Reviewed
+        $texts.Display.Title | Should -BeExactly $Title
+        $texts.Display.Lead | Should -BeExactly $Lead
+        @($texts.Display.Checks).Count | Should -Be $Checks.Count
+        (@($texts.Display.Checks) -join '|') | Should -BeExactly ($Checks -join '|')
+        $texts.Display.Question | Should -BeExactly $Question
+        (@($texts.Display.Actions) -join '|') | Should -BeExactly $Actions
+        $texts.Display.Verify | Should -BeExactly $Verify
+    }
+
+    It '<_>: no title, lead, action or step names a plan, because the card can propose more than one' -ForEach @('FRONTLINE', 'FRONTLINE_RESCUE') {
+        $fields = Get-PlanNamingFields (Get-PackageTexts $_)
+        foreach ($name in $fields.Keys) {
+            $fields[$name] | Should -Not -BeNullOrEmpty -Because "the $name is read"
+            $fields[$name] | Should -Not -CMatch $planName -Because "the $name tells every member what to do, whatever plan its assessment names"
+        }
+    }
+
+    It 'control: the same reading finds the plans a single-target package names' {
+        # Card 265's neighbour proposes F3 or F1 and nothing else, so it may name them. Without a hit here the test above would pass on any text.
+        $fields = Get-PlanNamingFields (Get-PackageTexts 'FRONTLINE_DOWNGRADE')
+        $fields['reviewed title'] | Should -CMatch $planName
+        $fields['reviewed action'] | Should -CMatch $planName
+    }
+
+    It 'the Cloud PC check stands in both packages of card 080, in the catalogue and in the reviewed copy' {
+        foreach ($tag in 'FRONTLINE', 'FRONTLINE_RESCUE') {
+            $texts = Get-PackageTexts $tag
+            @($texts.Raw.Prerequisites | Where-Object { $_ -ceq $cloudPcCheck }).Count | Should -Be 1 -Because "$tag, catalogue"
+            @($texts.Display.Checks | Where-Object { $_ -ceq $cloudPcCheck }).Count | Should -Be 1 -Because "$tag, reviewed copy"
+        }
+    }
+
+    It 'every check of the web and mobile package says which target it belongs to' {
+        # The package holds members bound for F3 or F1 and members bound for Microsoft 365 E3 beside a Cloud PC: a bare check reads as applying to all.
+        $checks = @((Get-PackageTexts 'FRONTLINE').Display.Checks)
+        $checks.Count | Should -Be 3
+        foreach ($check in $checks) { $check | Should -CMatch '^For a (Frontline \(F3 or F1\) target|Cloud PC holder): ' }
+        @($checks | Where-Object { $_ -cmatch '^For a Frontline' }).Count | Should -Be 2
     }
 }

@@ -2123,6 +2123,13 @@ Describe 'Spec Lane B -- RemediationActions.json EX-07(a)/EX-14 text sweep' {
             , @('MDO / Litigation Hold dependency', 'MDO / hold or retention dependency')
             # Card 265 (2026-12-14): the downgrade keeps a mailbox that may still be needed, so the check names it.
             , @('Zero email and OneDrive usage confirmed over 90 days', 'Zero email and OneDrive usage confirmed over 90 days; the mailbox is no longer required, or stays on the mailbox license the assessment names')
+            # Card 080 (2026-12-29): its two packages hold members bound for different plans (F3, F1, Office 365 E1, Business Basic, or Microsoft 365 E3
+            # beside a Cloud PC), so each check says which target it belongs to and a Cloud PC check joins them. The whole checklist is the key, joined
+            # as the loop joins it: card 255 shares the desktop check and keeps its own wording.
+            , @('F-series eligibility (screen size / shared-shift device) per Microsoft terms|User confirmation of no desktop need',
+                'For a Frontline (F3 or F1) target: F-series eligibility (screen size / shared-shift device) per Microsoft terms|For a Frontline (F3 or F1) target: user confirmation of no desktop need|For a Cloud PC holder: no plan below the one the assessment names (the Cloud PC needs Windows Enterprise, Intune and Entra ID P1)')
+            , @('Archive under 50 GB|Compliance add-on costs netted in the audit figures',
+                'Archive within the capacity the assessment states for its target plan (50 GB on the plan''s own archive; more only with the archiving add-on it names)|Compliance add-on costs netted in the audit figures|For a Cloud PC holder: no plan below the one the assessment names (the Cloud PC needs Windows Enterprise, Intune and Entra ID P1)')
         )
         $holdCheckSteps = @(
             # Product labels only. The instructions and their conditions stay pinned.
@@ -2133,6 +2140,10 @@ Describe 'Spec Lane B -- RemediationActions.json EX-07(a)/EX-14 text sweep' {
             , @('verify no litigation hold or active archive;', 'verify that no hold or retention policy applies and there is no active archive;')
             , @('Verify hold status in EXO; remove license where no hold applies', 'Verify hold and retention status; remove license where no hold or retention policy applies')
             , @('Confirm zero usage pattern; reassign F1', 'Check delegates, forwarding and shared mailbox access; keep any mailbox or Azure Virtual Desktop license the assessment names; reassign F1')
+            # Card 080 (2026-12-29): the steps point to the plan each assessment names and name none. Card 270: the package proposes no smaller plan itself.
+            , @('Confirm eligibility and usage; reassign to F3/F1; monitor first month', 'Confirm usage and the checks that apply to the plan each assessment names; reassign to that plan and no other; monitor first month')
+            , @('Confirm archive need; move to E1/Business Basic (both include a 50 GB archive natively)', 'Confirm archive need and size; move to the plan each assessment names, with any archiving add-on it names, and no other')
+            , @('deactivate stale installs; right-size if usage stays zero', 'deactivate stale installs; consider a smaller plan only where the account''s own assessment proposes one')
         )
         $drift = [System.Collections.Generic.List[string]]::new()
         foreach ($p in $script:sweepMasterRaw.Actions.PSObject.Properties) {
@@ -2208,7 +2219,7 @@ Describe 'Spec Lane B -- RemediationActions.json EX-07(a)/EX-14 text sweep' {
         $baseOverlap = $script:sweepMasterRaw.Actions.OVERLAPPING
         $overlap | Should -Not -BeNullOrEmpty -Because 'the excluded entry must still exist'
         $baseOverlap.Steps | Should -Be 'Remove direct assignment; group assignment remains authoritative' -Because 'non-vacuity: the immutable baseline carries the wording this change replaces'
-        $overlap.Steps | Should -BeExactly 'Remove the direct assignment of each license the assessment names, and no other; the group assignment it names remains authoritative'
+        $overlap.Steps | Should -BeExactly 'Remove the direct assignment of each license the assessment names, and no other; the group or groups it names keep the license assigned'
         (@($overlap.Prerequisites) -join '|') | Should -Be (@($baseOverlap.Prerequisites) -join '|') -Because 'the exclusion is scoped to Steps ONLY; Prerequisites drift on this entry must still be caught'
         foreach ($field in @('Hygiene', 'Action', 'Phase', 'EffortBaseMin', 'EffortPerUserMin', 'RiskClass')) {
             [string]$overlap.$field | Should -BeExactly ([string]$baseOverlap.$field) -Because "OVERLAPPING $field is untouched by audit finding 33"
