@@ -1,0 +1,92 @@
+Family,Card,Tags,Disposition,Evidence,Boundary
+Lifecycle,010,DISABLED_ACCOUNT DISABLED_ACCOUNT_REVIEW,Route,Disabled access and assigned licences,Reactivation and service ownership affect the recovery decision
+Lifecycle,010,SHARED_MAILBOX_HOLD INACTIVE_HOLD,Protection,Mailbox preservation evidence,Retention and hold release require separate authority
+Lifecycle,010,DISABLED_SHARED_MAILBOX,Route,Disabled mailbox and conversion route,Preservation and conversion determine the booked claim
+Lifecycle,020,SHARED_MAILBOX,Route,Shared mailbox assignment,Archive and storage constraints affect the release
+Lifecycle,020,SHARED_MAILBOX_RETAIN SHARED_MAILBOX_HOLD,Protection,Mailbox size and protection,The licence may be required for retention or services
+Lifecycle,026,NON_HUMAN_ADDON,Route,Assigned add-on and non-human account evidence,Service dependencies and prior claims determine the amount
+Lifecycle,028,DEVICE_ACCOUNT,Protection,Device assignment and policy evidence,Device use cannot authorize a policy exclusion
+Lifecycle,030,ONBOARDING_WATCH,Package,Account age and absence of sign-in,The onboarding action owns the follow-up and suppresses other routes
+Lifecycle,030,NEVER_SIGNED_IN,Route,No sign-in observed,Cancellation and downstream service rights affect the claim
+Lifecycle,030,AUTOMATION_ACCOUNT SHARED_MBX_CANDIDATE,Route,Service and mailbox evidence without a sign-in,Conversion or automation dependencies affect recovery
+Lifecycle,040,DORMANT DORMANT_ADMIN,Route,Stale access and role evidence,Recovery must preserve administrator and service access
+Lifecycle,040,STALE_SIGNIN,Package,Recent workload use despite old sign-in,Resolve the access path in the existing action
+Lifecycle,040,AUTOMATION_ACCOUNT SHARED_MBX_CANDIDATE,Route,Dormant account with service or mailbox signals,The proposed route depends on the account purpose
+Lifecycle,050,NO_ACTIVITY BACKGROUND_SYNC,Route,Workload evidence and sync signals,The reassignment or service route must be reconciled
+Lifecycle,050,COLD_STORAGE,Held,Stored mailbox or drive data,A person can confirm retention need but cannot clear preservation obligations
+Lifecycle,130,LEGACY_SERVICE,Route,Legacy service usage,Replacement and application continuity determine recovery
+Lifecycle,135,FORWARDING_MAILBOX,Route,Forwarding and mailbox activity,The destination cannot authorize conversion or release
+Lifecycle,155,UNLICENSED_DATA WORKLOAD_DATA_RISK INACTIVE_MAILBOX_FREE UNLICENSED_OD_DATA,Protection,Stored data without an assigned licence,Retention and access are separate operational decisions
+Lifecycle,160,ROOM_EQUIPMENT,Route,Resource mailbox and device type,Room entitlement and service dependencies require reconciliation
+Voice,105,TEAMS_PHONE,PhoneRoute,Unresolved provider without measured routing or protected number,Number and shared service checks remain open
+Voice,105,TEAMS_PHONE_RIGHTSIZE CALLING_PLAN_SHELFWARE,Route,Calling plan and call records,Line continuity and the booked plan are linked
+Voice,106,PSTN_RIGHTSIZE,Route,Calling plan consumption,A replacement depends on calling needs and tariffs
+Voice,180,E5_VOICE,Route,Voice usage and replacement components,Keep the selected replacement and its dependent compliance costs
+Voice,250,AUDIO_CONF_SHELFWARE,Route,Conferencing usage and existing coverage,Preserve replacement components and conferencing rights
+Collaboration,245,SPO_PLAN_MISMATCH,Plan2Need,Plan 2 feature need independent of file counters,Desktop use and suite change remain separate
+Analytics,174,PBI_PPU_ACCESS_REVIEW,PremiumAccess,Observed access and recorded coverage estimate,Continued need does not prove coverage or release a withheld amount
+Analytics,175,PBI_REVIEW,Collection,Missing activity under premium capacity,Collect workspace evidence before any reassignment
+Analytics,175,PBI_OVERLAP,Route,Overlapping plans,Preserve the claim and remaining coverage
+Analytics,176,PBI_SHELFWARE PBI_VIEWER_FREE PBI_VIEWER_BLOCKED,Route,Measured activity and workspace evidence,Viewer rights and capacity determine whether the change is feasible
+Analytics,177,PBI_UNLICENSED_CONSUMER,Protection,Access and current capacity,The required remedy depends on workspace and entitlement evidence
+Analytics,178,PBI_PPU_SHELFWARE PBI_PPU_TO_PRO PBI_PPU_UNRESOLVED,Route,Premium activity and content dependencies,The retained plan must still cover the content
+Analytics,240,PBI_PRO_WASTE,Route,Pro assignment and usage,Retain original replacement and prior claims
+Scope,025,NON_HUMAN_PREMIUM,Protection,Account type and scope gaps,Preserve the replacement deduction and zero boundary
+Scope,110,CA_COMPLIANCE,CaMembership,One charged general finding with a bound direct exclusion,Only historical non-membership may qualify this clause
+Scope,110,RISK_CA_COMPLIANCE CA_MDO_COMBINED COMPLIANCE_GAP MDO_COMPLIANCE PIM_COMPLIANCE,Protection,Risk and combined protection evidence,No transfer of a general exclusion answer to other controls
+Scope,125,GUEST_REVIEW GUEST_ROOM_REVIEW,Protection,Guest and room coverage,An uncertain exclusion cannot release replacement protection
+Protection,060,ADMIN_REVIEW,Protection,Privileged access evidence,Keep separation of duties and recovery access
+Protection,082,FRONTLINE_COMPLIANCE,Protection,Frontline eligibility signals,The remedy depends on entitlement and work pattern
+Protection,140,DEFENDER_REVIEW SECURITY_GAP,Protection,Defender coverage,An account response cannot establish equivalent protection
+Protection,142,COMPLIANCE_COVERAGE,Protection,Protection capabilities,Data requirements and control coverage need a separate decision
+Protection,200,ENTRA_P2_DOWNGRADE,Protection,Role and governance evidence,An unknown privilege cannot be cleared manually
+Protection,225,INTUNE_SHELFWARE,Protection,Managed devices and assigned coverage,Device counts cannot settle application protection and bundled services
+Protection,226,INTUNE_DEVICE_STALE INTUNE_DEVICE_NEVER_SYNCED,Protection,Device sync history,Endpoint ownership and retirement require verification by device
+Protection,227,INTUNE_ENROLLMENT_GAP,Protection,Enrollment evidence,Management and access requirements remain open
+Protection,230,DEFENDER_OVERLAP,Route,Overlapping protection,Preserve equivalent protection and existing claim
+Protection,232,ENTRA_BUNDLE ENTRA_SUITE_OVERLAP INTUNE_SUITE_OVERLAP,Route,Suite overlap and coexisting plans,Preserve privileged coverage and claims including card 200
+Protection,260,BIZ_PREMIUM_WASTE BIZ_PURVIEW_WASTE BIZ_PURVIEW_REVIEW,Protection,Security and compliance use,No manual release of assignment or policy dependencies
+Protection,272,EXTERNAL_SHARING,Protection,External file sharing,A data classification decision cannot establish required controls
+Protection,285,PURVIEW_UNDERUTILIZED PURVIEW_DLP_SCOPE PURVIEW_DLP_OVERLAP PURVIEW_DLP_EXCLUDED,Protection,Policy scope and enforcement,Exclusions and alternate protection need independent evidence
+Plans,070,DUPLICATE DUPLICATE_NOTE DUPLICATE_REVIEW,Route,Plan overlap and assignment,Keep component claims and excluded service dependencies
+Plans,080,FRONTLINE FRONTLINE_BLOCKED FRONTLINE_RESCUE,Route,Frontline candidate and hold evidence,A prerequisite or late hold cannot be overridden
+Plans,081,FRONTLINE_DOWNGRADE,Route,Business plan and usage,Work pattern and archive prerequisites affect eligibility
+Plans,085,SUITE_INVERSION E5_CONSOLIDATION,Route,Suite components,Only the complete stack determines the preferred route
+Plans,090,TEAMS_UNBUNDLING,Route,Teams rights and activity,Retained services and overlapping claims determine the route
+Plans,091,TEAMS_STANDALONE_SHELFWARE,Route,Standalone Teams use,Preserve paid-seat and trial distinctions
+Plans,095,INACTIVE_ADDON,Route,Add-on use and ownership,No approval to remove an existing claim
+Plans,145,BIZ_DOWNGRADE BIZ_BASIC_REVIEW,Route,Business suite usage,Desktop and capacity prerequisites affect the target
+Plans,185,BUNDLE,Route,Separate service components,Keep the complete replacement including device constraints
+Plans,190,ARBITRAGE E1_TO_BASIC E3_TO_E1 E3_TO_BP APPS_ARBITRAGE,Route,Plan mix and workload use,Preserve mutually exclusive substitutions and service requirements
+Plans,195,FRANKENSTEIN FRANKENSTEIN_FRONTLINE BIZ_PREMIUM_INVERSION FRANKENSTEIN_BUNDLE,Route,Custom service stack,Retain the complete dependency and pricing comparison
+Plans,215,WINDOWS_WASTE,Route,Windows signals and licensing,The retained platform and prerequisites must be proven
+Plans,220,VISIO_SEEDED,Route,Diagram use and product scope,Edition requirements affect replacement
+Plans,255,E3_TO_E1,Route,Suite and storage evidence,Do not override capacity and service holds
+Plans,256,EXO_ONLY_DOWNGRADE,Route,Mailbox and other workloads,Data and service retention determine the target
+Plans,265,F3_TO_F1,Route,Frontline services and workload evidence,Retain mailbox and virtual desktop dependencies
+Plans,278,BUNDLE_OPPORTUNITY,Protection,Bundle and role evidence,Preserve the privileged account safeguard and zero floor
+Plans,279,STANDALONE_APPS,Desktop,Web or mobile use and a named comparison,The same need can appear on 280 and affect replacement
+Plans,281,OVERLAPPING LICENSE_ERROR,Protection,Assignment paths and provisioning state,Verify the provider and inherited assignment before any release
+Adoption,100,COPILOT_ACTIVE COPILOT COPILOT_STUDIO COPILOT_SECURITY,Observation,Measured adoption or assigned product,Usage advice is not a request to confirm spend
+Adoption,100,COPILOT_PREREQUISITE COPILOT_RECLAIM AI_ADDON_OVERLAP AI_OVERLAP_REVIEW COPILOT_WATCHLIST,Route,Adoption window and add-on overlap,Prerequisites and reassignment interact with the paid stack
+Adoption,165,VIRAL_CLEANUP TEAMS_TRIAL_TRANSITION,Route,Trial and paid coverage,No automatic conversion of avoided purchase to savings
+Adoption,270,STALE_ACTIVATION,Package,Historical activation,The existing activation review owns follow-up
+Adoption,271,NEVER_ACTIVATED,Package,No activation recorded,The existing desktop review owns follow-up
+Adoption,273,DUPLICATE_PERSON,Identity,Matching display names,Neither identity nor intentional separation is proven across accounts
+Adoption,274,UNATTENDED_COHOLD UNATTENDED_HUMAN_USE,Protection,Automation and user activity,Role and automation eligibility remain separate
+Adoption,280,WEB_MOBILE_ONLY,Desktop,Web or mobile use,The same need can appear on 279 and affect replacement
+Adoption,280,USAGE_OBSERVATION NO_APP_CLIENT LOW_EXCHANGE LOW_TEAMS,Observation,Observed workload and app use or a collection gap,Never request manual confirmation of usage counters
+Adoption,283,POWER_APPS_REVIEW,Held,Power Apps collection is unconfirmed on live runs,Even a measured zero cannot settle model-driven use and flow dependencies
+Capacity,120,EXO_RIGHTSIZE,Route,Mailbox capacity and coverage,Preserve retention and archive access
+Capacity,150,CLOUD_PC,Definition,Cloud PC default,The producer assigns a specific tag before emitting a finding
+Capacity,150,CPC_PREREQUISITE,Protection,Cloud PC prerequisite coverage,Only a verified entitlement can resolve the gap
+Capacity,150,CPC_DORMANT CPC_LOW_USAGE CPC_NEVER_SIGNED_IN,Held,Connected hours and sign-in evidence,Ongoing need cannot clear onboarding or price gaps or change a booked replacement
+Capacity,150,DATA_GAP,Collection,Unavailable usage evidence,Missing usage cannot establish inactivity
+Capacity,170,STORAGE_WARNING,Held,Stored data and low usage,Retention need is a human decision with preservation dependencies
+Capacity,170,MAILBOX_STORAGE,Observation,Measured storage,A quota warning does not authorize reassignment
+Capacity,170,ONEDRIVE_STORAGE,Tenant,Measured size against default limit,Verify the applicable tenant or account limit outside this question set
+Capacity,170,ARCHIVE_STORAGE,Collection,Archive size and expansion state,Verify missing evidence and retention before changing the archive
+Capacity,205,EXO_KIOSK,Route,Mailbox usage and client protocols,Preserve coexisting actions and replacement claims
+Capacity,210,ARCHIVE_WASTE REDUNDANT_ARCHIVE OVER_LICENSED_ARCHIVE,Route,Archive configuration and current protection,Preserve applicable retention and assignment requirements
+Capacity,235,OD_KIOSK_WASTE,Observation,Measured drive use against kiosk limit,Capacity advice requires no confirmation of measured use
+Capacity,275,EXO_SHELFWARE,Route,Mailbox activity and delegation,Preserve forwarding and calendar safeguards
