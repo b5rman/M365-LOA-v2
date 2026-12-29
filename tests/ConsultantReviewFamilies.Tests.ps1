@@ -13,6 +13,24 @@ BeforeAll {
     $actions=(Get-Content "$root/remediation/RemediationActions.json" -Raw | ConvertFrom-Json -AsHashtable).Actions
     $decisions=Import-Csv "$PSScriptRoot/ConsultantReview/FamilyDecisions.csv"
     $ledger=@(Get-ReviewFamilyLedger $pin $advice $actions $decisions)
+
+    # These synthetic cases book no savings. The expected annual costs pin the
+    # catalogue amounts independently of the card and the private projection.
+    function Assert-FamilyWitnessMoney($Witness,[decimal]$Cost,[int]$Tier,[string]$Confidence) {
+        $Witness.Cards.Count | Should -Be 1
+        $Witness.Run.Accounts[0].Findings.Count | Should -Be 1
+        $card=$Witness.Cards[0]
+        $finding=$Witness.Run.Accounts[0].Findings[0]
+        foreach ($amounts in $card,$finding.Financial) {
+            $amounts.Savings | Should -BeOfType ([decimal])
+            $amounts.Savings | Should -Be 0d
+            $amounts.ComplianceCost | Should -BeOfType ([decimal])
+            $amounts.ComplianceCost | Should -Be $Cost
+            $amounts.Tier | Should -Be $Tier
+        }
+        $card.Confidence | Should -BeExactly $Confidence
+        $finding.Confidence | Should -BeExactly $Confidence
+    }
 }
 
 Describe 'R9 independent ledger' {
@@ -77,18 +95,18 @@ Describe 'R9 occurrence accounting' {
 
 Describe 'R9 producer witnesses' {
     It '<Family> keeps <Tag> separate from its suppressed twin and checks the actual private disposition' -ForEach @(
-        @{Family='Lifecycle';Id=28; Tag='DEVICE_ACCOUNT';Expected='NoApprovedRule'}
-        @{Family='Voice';Id=105;Tag='TEAMS_PHONE';Expected='PhoneRoute'}
-        @{Family='Collaboration';Id=245;Tag='SPO_PLAN_MISMATCH';Expected='Plan2Need'}
-        @{Family='Analytics';Id=175;Tag='PBI_REVIEW';Expected='NoApprovedRule'}
-        @{Family='Scope';Id=110;Tag='CA_COMPLIANCE';Expected='NoIndependentQuestion'}
-        @{Family='Protection';Id=60;Tag='ADMIN_REVIEW';Expected='NoApprovedRule'}
-        @{Family='Plans';Id=279;Tag='STANDALONE_APPS';Expected='NoIndependentQuestion'}
-        @{Family='Adoption';Id=283;Tag='POWER_APPS_REVIEW';Expected='NoApprovedRule'}
-        @{Family='Capacity';Id=235;Tag='OD_KIOSK_WASTE';Expected='NoIndependentQuestion'}
+        @{Family='Lifecycle';Id=28; Tag='DEVICE_ACCOUNT';Expected='NoApprovedRule';Cost=0d;Tier=2;Confidence='Review'}
+        @{Family='Voice';Id=105;Tag='TEAMS_PHONE';Expected='PhoneRoute';Cost=0d;Tier=2;Confidence='Review'}
+        @{Family='Collaboration';Id=245;Tag='SPO_PLAN_MISMATCH';Expected='Plan2Need';Cost=0d;Tier=2;Confidence='Review'}
+        @{Family='Analytics';Id=175;Tag='PBI_REVIEW';Expected='NoApprovedRule';Cost=0d;Tier=2;Confidence='Review'}
+        @{Family='Scope';Id=110;Tag='CA_COMPLIANCE';Expected='NoIndependentQuestion';Cost=76.92d;Tier=3;Confidence='High'}
+        @{Family='Protection';Id=60;Tag='ADMIN_REVIEW';Expected='NoApprovedRule';Cost=0d;Tier=2;Confidence='Review'}
+        @{Family='Plans';Id=279;Tag='STANDALONE_APPS';Expected='NoIndependentQuestion';Cost=0d;Tier=2;Confidence='Medium'}
+        @{Family='Adoption';Id=283;Tag='POWER_APPS_REVIEW';Expected='NoApprovedRule';Cost=0d;Tier=2;Confidence='Review'}
+        @{Family='Capacity';Id=235;Tag='OD_KIOSK_WASTE';Expected='NoIndependentQuestion';Cost=0d;Tier=2;Confidence='High'}
     ) {
         $case=Invoke-FamilyWitness $Id $defs $catalog
-        $case.Cards.Count | Should -Be 1
+        Assert-FamilyWitnessMoney $case $Cost $Tier $Confidence
         $case.Cards[0].Tag | Should -BeExactly $Tag
         $finding=$case.Run.Accounts[0].Findings[0]
         $source=@($ledger | Where-Object { $_.Producer -ceq $finding.Producer -and $_.Tag -ceq $Tag })
@@ -271,12 +289,10 @@ Describe 'R9 price and coverage guards' {
         @{Mode='Unlicensed';Cost=0;Confidence='High'}
     ) {
         $sample=Invoke-FamilyWitness 110 $defs $catalog -Mode $Mode
-        $sample.Cards.Count | Should -Be 1
+        Assert-FamilyWitnessMoney $sample $Cost 3 $Confidence
         $finding=$sample.Run.Accounts[0].Findings[0]
         $expectedTag=if ($Mode -like '*Combined') { 'CA_MDO_COMBINED' } else { 'CA_COMPLIANCE' }
         $finding.Tag | Should -BeExactly $expectedTag
-        [decimal]$finding.Financial.ComplianceCost | Should -Be ([decimal]$Cost)
-        $finding.Confidence | Should -BeExactly $Confidence
         $q=Get-LoaReviewQuestions $sample.Run
         $q.Counts.Questions | Should -Be 0
         $q.Investigations.Count | Should -Be 0
@@ -299,6 +315,7 @@ Describe 'R9 price and coverage guards' {
 
     It 'keeps an independent access fact and unresolved entitlement on 174' {
         $case=Invoke-FamilyWitness 174 $defs $catalog
+        Assert-FamilyWitnessMoney $case 102.00d 3 'Medium'
         $q=Get-LoaReviewQuestions $case.Run
         $q.Counts.Considered | Should -Be 1
         $q.Questions[0].Rule | Should -BeExactly 'PremiumAccess'
