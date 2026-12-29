@@ -3,8 +3,9 @@
 @{
     Tag = 'COMPLIANCE_GAP'; Category = 'Compliance Gap'; Tier = 3; Confidence = 'High'; Priority = 110
     DependsOn = @()
+    ReviewEvidence = $true
     Evaluate = {
-        param([UserContext]$ctx, $priorResults, [hashtable]$tenant)
+        param([UserContext]$ctx, $priorResults, [hashtable]$tenant, [hashtable]$ReviewFacts)
         $protectSignIn = ($ctx.IsAdmin -and -not $ctx.IsLowPrivAdmin) -or
             (Test-LoaAdminStatusUnresolved -Ctx $ctx -HighPrivilegeOnly)
         $protectionAdvice = 'Consider covering the licensing gap while keeping existing sign-in protection in place.'
@@ -523,6 +524,10 @@
             }
             if (-not $gap) { continue }
             $finding.Confidence = 'Review'
+            if ($null -ne $ReviewFacts -and $dimension.State -eq 'Unknown') {
+                $ReviewFacts[$finding] = @{ CaEntry=$dimension; CaReason='Coverage'
+                    CaDimension=$(if ($riskLeg) { 'ScopedRisk' } else { 'General' }) }
+            }
             $need = if ($riskLeg) { 'Risk-based Conditional Access may require Entra ID P2.' }
                     elseif ($_hasCaRoomsOnly) { 'The Teams Rooms entitlement may not cover personal sign-ins.' }
                     else { 'Conditional Access may require Entra ID P1.' }

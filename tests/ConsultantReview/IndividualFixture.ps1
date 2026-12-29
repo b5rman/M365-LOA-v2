@@ -1,7 +1,30 @@
 # Loaded only by the disposable capture worker. Supply inventory and observations,
 # never question keys, eligibility, report text, prices or a safety verdict.
-function Set-IndividualFixture($Fixture,$Tree,[ValidateSet('Pair','Measured','Access','Complete','Withheld','Dependent')]$Case) {
+function Set-IndividualFixture($Fixture,$Tree,[ValidateSet('Pair','Measured','Access','Complete','Withheld','Dependent','Membership')]$Case) {
     $id=$Fixture.Users[7]
+    if ($Case -eq 'Membership') {
+        # Three active accounts share a single unread exclusion. Neither their
+        # findings nor any outcome are injected. Leave the unrelated seats alone.
+        $inv=$Fixture.Inventory
+        $Fixture.Policies[0].conditions.users.excludeUsers=@(
+            $Fixture.Policies[0].conditions.users.excludeUsers | Where-Object { $_ -ne $inv.LkpUserObj[$id].Id }
+        )
+        foreach ($i in 3,4) {
+            $other=$Fixture.Users[$i]
+            $inv.UserLicenseMap[$other]='STANDARDPACK'
+            $inv.LkpUserObj[$other].UserType='Member'
+            foreach ($kind in 'M365App','Email','Teams','Mailbox') {
+                $Fixture.Lookups[$kind][$other]=$Fixture.Lookups[$kind][$id].PSObject.Copy()
+            }
+        }
+        foreach ($sku in $inv.SubscribedSkus) {
+            if ($sku.SkuPartNumber -in 'POWER_BI_PRO','STANDARDPACK') {
+                $sku.ConsumedUnits=3
+                $sku.PrepaidUnits.Enabled=3
+            }
+        }
+        return
+    }
     if ($Case -in 'Pair','Measured') {
         # Isolate a zero-cost routing question on the existing synthetic suite.
         # This is a test of the review path, not evidence that the actual suite includes voice.

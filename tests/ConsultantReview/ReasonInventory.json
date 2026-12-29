@@ -34,11 +34,11 @@
       "Body": "D63679E55146A30C80EBC6DE7557CAFFD8A29BE25584984F63919BE585CECD08"
     },
     "025-NonHumanPremium.ps1": {
-      "Guards": "42:4FF9F79DF7BCC54D5CDD792D58C145BAE7B1B6BF780FB34EE5075B3756E4F6C2",
+      "Guards": "44:8CA1C68366D7D044D2C674EA17FD48A3A452EEEBB09CAB42E3F558AAD0431826",
       "Default": "NON_HUMAN_PREMIUM",
       "Assignments": [],
       "Family": "Scope",
-      "Body": "4BB71DCB180F6FBCE789A1F5E58ADAA34F8A0A88249EB6236189A718CAD57757"
+      "Body": "F00067BDB02AEEBE4E43A89DACE2420A3F327A195C62F2FE6B1C1F593CCF9C14"
     },
     "026-NonHumanAddon.ps1": {
       "Guards": "22:8CF7DB702C0C0B19265212FB6DB69FED621C4773FFE2BB2CBA4CF243BD62756D",
@@ -243,7 +243,7 @@
       "Body": "4AB9992E4592C92FD0DAA77F3BCEFCF400152E6AC4E78C0C080B28F6A01A6FB8"
     },
     "110-ComplianceGaps.ps1": {
-      "Guards": "99:F522AA4D9D45BF5D9905BDEC912916B72FB3E000B984DF033B52B5D394DB4957",
+      "Guards": "101:6DC88DF32C13CD5E796160048C22D890466D6042AB86F320285AC53AB6AFD208",
       "Default": "COMPLIANCE_GAP",
       "Assignments": [
         "PIM_COMPLIANCE",
@@ -255,7 +255,7 @@
         "MDO_COMPLIANCE"
       ],
       "Family": "Scope",
-      "Body": "2ADE587362B2F49618D6A7F9AF8E53658BB9DD24B01CED34A186FA7176D58A6C"
+      "Body": "1A4F525BB704CBC7132BA9D5FE42B86CBBD603205F7C78917FFE51774B59EE76"
     },
     "120-ExoRightSizing.ps1": {
       "Guards": "47:BCE18E552D06D1D6C0CCCE77CB52B7B7A180F3EAAFF56E986CAEA0908CB667E9",
@@ -267,14 +267,14 @@
       "Body": "C22BE1D17B7A63773BAB88425C1806057E669E4898440276DD15F19891452CF5"
     },
     "125-GuestReview.ps1": {
-      "Guards": "259:437B99A4A6FB987D56339D785576949873910B62262E263C81176E247BAD619D",
+      "Guards": "262:FCA2EA97D32224E6E1B5800C7558D254236E4A035A20625B28A2D20299D41B68",
       "Default": "GUEST_REVIEW",
       "Assignments": [
         "GUEST_ROOM_REVIEW",
         "GUEST_ROOM_REVIEW"
       ],
       "Family": "Scope",
-      "Body": "C31B30479687F1337090E03FBE7C3EFF2D1FA347203A48EAA94313DF81B34EFA"
+      "Body": "CCC036072B8CA9BD06E1D84E0B2D12C0DC235A454825032AED56DAF5971DB278"
     },
     "130-LegacyServiceAccount.ps1": {
       "Guards": "116:06946AE8A559BECC5C1463E50B8281755ADACDD6180325C3168F215A22CFE4EE",
@@ -784,7 +784,7 @@
   },
   "Exclusions": {
     "Lifecycle": "Removal, retention, account type and identity are independent decisions. No safe release or retention wording from the pilot facts.",
-    "Scope": "No account-to-cause proof in this release. Membership, risk, replacement, combined protection and unlicensed legs stay unresolved. R8.",
+    "Scope": "Only a single proven direct group exclusion on a stable, charged 110 can ask about historical membership. Risk, roles, replacement, combined protection and unlicensed legs stay unresolved.",
     "Protection": "No authority to confirm privilege, device, governance, policy scope or equivalent protection. Preserve holds and costs.",
     "Plans": "Alternative, bundle, assignment, prerequisite and eligibility decisions depend on the complete replacement or claim. No independent pilot question.",
     "Capacity": "Measured storage and usage need no reconfirmation. Missing evidence needs recollection. No supported retention or capacity change.",
@@ -803,6 +803,16 @@
       "No": "CheckDependencies",
       "Witness": "New-Witness 105, Measured, Conference, Live, Direct, seven dormancy routes and booked, held and hedged conversion controls",
       "Retain": "Unmeasured calls, number and other service requirements"
+    },
+    "110-ComplianceGaps.ps1/CA_COMPLIANCE": {
+      "Evidence": "Unique same-run direct group exclusion and producer trace on a sole charged general finding",
+      "Resolution": "Individual membership in the exclusion group at audit time, including nested groups",
+      "Slots": "Bound detail and summary clause only",
+      "Dependencies": "Stable unchanged base, no savings or competing actions, original compliance package and charge",
+      "Yes": "Reconcile",
+      "No": "CheckDependencies",
+      "Witness": "Membership fixture, three independent accounts, supporting and unlicensed negative controls",
+      "Retain": "Conditional coverage, effective access, original confidence, all amounts and protections"
     },
     "174-PowerBiPpuAccessReview.ps1/PBI_PPU_ACCESS_REVIEW": {
       "Evidence": "Positive access evidence from producer, Days, Complete, final confidence and final cost or withheld status",
