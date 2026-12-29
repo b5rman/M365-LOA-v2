@@ -512,6 +512,8 @@ Describe 'Finding 28 card 030: the account with no sign-in on record and a calen
         @{ Name = 'sent mail';             Seat = @{ Mail = @{ Send = 20; Receive = 150; Read = 0; Created = 9; Interacted = 0 }; MailboxMB = 200 };   Quoted = $true }
         @{ Name = 'oversize, little mail'; Seat = @{ Mail = @{ Send = 0;  Receive = 30;  Read = 0; Created = 9; Interacted = 0 }; MailboxMB = 52000 }; Quoted = $true }
         @{ Name = 'Teams client';          Seat = @{ Mail = @{ Send = 0;  Receive = 150; Read = 0; Created = 9; Interacted = 0 }; MailboxMB = 200; TeamsWeb = $true }; Quoted = $false }
+        # The one shape of this list that both conversion exits would take: without it no seat here could carry SHARED_MBX_CANDIDATE or a conversion offer.
+        @{ Name = 'received mail alone';   Seat = @{ Mail = @{ Send = 0;  Receive = 150; Read = 0; Created = 9; Interacted = 0 }; MailboxMB = 200 };   Quoted = $true }
     ) {
         $splat = $Seat
         $held = New-CalSeat -Skus 'ENTERPRISEPACK' -Arm never -Upn 'svc_scan@contoso.com' -Verdict 'Automation' @splat
