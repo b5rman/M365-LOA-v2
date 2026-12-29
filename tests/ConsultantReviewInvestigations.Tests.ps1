@@ -204,6 +204,28 @@ Describe 'R8 separate workbook decisions' {
         Import-Module ImportExcel -RequiredVersion 7.8.10 -ErrorAction Stop
         Import-Module "$root/modules/ConsultantReviewWorkbook.psm1" -Force -ErrorAction Stop
         . "$PSScriptRoot/ConsultantReview/WorkbookFixture.ps1"
+        # Change only the defined name text. Re-saving through the writer would
+        # put the quotes back and conceal the spelling emitted by desktop Excel.
+        function Set-TestFilter($File,$Tab,$Filter) {
+            $zip=[IO.Compression.ZipFile]::Open($File,'Update')
+            try {
+                $part=$zip.GetEntry('xl/workbook.xml')
+                $stream=$part.Open()
+                try {
+                    $xml=[xml]::new()
+                    $xml.Load($stream)
+                    $nodes=@($xml.SelectNodes("//*[local-name()='definedName']") |
+                        Where-Object { $_.InnerText.StartsWith("'$Tab'!",[StringComparison]::Ordinal) })
+                    $nodes.Count | Should -Be 1
+                    $node=$nodes[0]
+                    $node.InnerText=$Filter
+                    $stream.SetLength(0)
+                    $stream.Position=0
+                    $xml.Save($stream)
+                } finally { $stream.Dispose() }
+            } finally { $zip.Dispose() }
+        }
+
         function New-InvestigationBook([switch]$Hold,[switch]$HoldAll) {
             $r=New-MembershipRun
             if ($Hold) { $r.Accounts[1].DisplayIssue='NoLayout' }
@@ -229,6 +251,62 @@ Describe 'R8 separate workbook decisions' {
             $binding=@{Folder=$folder;Archive=$archive;RunKey=$r.RunKey}
             $file=Export-LoaReviewWorkbook $binding 0 -WarningVariable notices -WarningAction SilentlyContinue
             @{Run=$binding;File=$file;Warnings=@($notices)}
+        }
+    }
+
+    Context 'workbook filters at revision <Revision>' -ForEach @(@{Revision=0},@{Revision=1}) {
+        BeforeAll {
+            # Filter validation precedes the revision check. Read the pristine
+            # workbook first so a bad filter cannot hide a stale revision.
+            function Read-TestRevision($File,$Run,$Revision) {
+                if ($Revision) {
+                    [IO.File]::WriteAllBytes($File,(Export-LoaReviewWorkbook $Run $Revision -AsBytes))
+                }
+                Read-LoaReviewDecisions $File $Run $Revision
+            }
+        }
+
+        It 'accepts the exact Investigations filter with and without quotes' {
+            $b=New-InvestigationBook
+            $original=Read-TestRevision $b.File $b.Run $Revision
+            $original.Decisions.Count | Should -Be 3
+            Set-TestFilter $b.File Investigations 'Investigations!$A$2:$G$3'
+            $saved=Read-LoaReviewDecisions $b.File $b.Run $Revision
+            $saved.Decisions.QuestionKey | Should -BeExactly $original.Decisions.QuestionKey
+            $saved.Progress.Pending | Should -Be 3
+        }
+
+        It 'rejects a changed filter on <Tab> (<Filter>)' -ForEach @(
+            @{Tab='Review queue';Filter='Review queue!$A$2:$R$5'}
+            @{Tab='Affected findings';Filter='Affected findings!$A$2:$G$5'}
+            @{Tab='Wording preview';Filter='Wording preview!$A$2:$F$5'}
+            @{Tab='Collection gaps';Filter='Collection gaps!$A$2:$B$3'}
+            # Try both the Investigations range and the host tab's own range.
+            @{Tab='Affected findings';Filter='Investigations!$A$2:$G$3'}
+            @{Tab='Affected findings';Filter='Investigations!$A$2:$G$5'}
+            @{Tab='Investigations';Filter='Investigations!$A$2:$G$4'}
+            @{Tab='Investigations';Filter='Investigations!$A$2:$H$3'}
+            @{Tab='Investigations';Filter='Investigations!A2:G3'}
+            @{Tab='Investigations';Filter='investigations!$A$2:$G$3'}
+            @{Tab='Investigations';Filter=' Investigations!$A$2:$G$3'}
+            @{Tab='Investigations';Filter='[1]Investigations!$A$2:$G$3'}
+        ) {
+            $held=$Tab -eq 'Collection gaps'
+            $b=New-InvestigationBook -Hold:$held
+            $original=Read-TestRevision $b.File $b.Run $Revision
+            $original.Decisions.Count | Should -Be ($held ? 2 : 3)
+            Set-TestFilter $b.File $Tab $Filter
+            { Read-LoaReviewDecisions $b.File $b.Run $Revision } | Should -Throw '*Invalid filter reference*'
+        }
+
+        It 'rejects <Filter> when there is no Investigations sheet' -ForEach @(
+            @{Filter='Investigations!$A$2:$G$3'}, @{Filter='Investigations!$A$2:$G$5'}
+        ) {
+            $run=New-WorkbookWitness $TestDrive
+            $file=Export-LoaReviewWorkbook $run 0
+            (Read-TestRevision $file $run $Revision).ParentRevision | Should -Be $Revision
+            Set-TestFilter $file 'Affected findings' $Filter
+            { Read-LoaReviewDecisions $file $run $Revision } | Should -Throw '*Invalid filter reference*'
         }
     }
 
