@@ -180,24 +180,7 @@ try {
         }
     } else { $options.OutputProfile='Standard' }
     $streams=. $entry -OutputFolder $liveFolder -KeepHashedUPNs -SkipEXO -SkipAuditLog @options *>&1
-    if ($Individual -ceq 'Membership') {
-        $messages=$streams -join [Environment]::NewLine
-        $captured=Get-Content -LiteralPath "$reviewFolder/manifest.json" -Raw | ConvertFrom-Json -AsHashtable -DateKind String -Depth 55
-        if ($captured.QueueVersion -ne 3) { throw 'Expected an investigation receipt.' }
-        $parents=(Get-LoaReviewQuestions $captured).Investigations
-        if ($parents.Count -ne 1) { throw 'Missing private grouping.' }
-        $auditText=Get-Content -LiteralPath $logFile -Raw
-        if (!$auditText) { throw 'Expected audit log.' }
-        foreach ($code in $captured.CaBinding,$parents[0].Key,$parents[0].Code) {
-            if (!$code -or $messages.Contains($code,[StringComparison]::OrdinalIgnoreCase) -or
-                $auditText.Contains($code,[StringComparison]::OrdinalIgnoreCase)) { throw 'Private code in diagnostic.' }
-        }
-        $notice='One enabled Conditional Access policy has an exclusion whose group membership could not be verified.'
-        if ($messages.Contains($notice) -ne ($Selector -ceq 'Standard') -or
-            $messages -match 'P001 / C001|CaMembership|Group match code') {
-            throw 'Unexpected Conditional Access diagnostic disclosure.'
-        }
-    }
+    if ($Individual) { Assert-IndividualDisclosure $Individual $Selector $streams $logFile $reviewFolder }
     if ($LateRender) {
         if (!$global:renderClocks['20261223_121200'] -or ($Selector -eq 'Standard' -and !$global:renderClocks['20261224_010000'])) {
             throw 'The render clocks did not advance.'

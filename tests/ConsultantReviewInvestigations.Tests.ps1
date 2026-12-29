@@ -171,14 +171,43 @@ Describe 'R8 frozen investigations' {
     }
 }
 
+Describe 'R8 diagnostic disclosure' {
+    BeforeAll {
+        . "$PSScriptRoot/ConsultantReview/IndividualFixture.ps1"
+        $notice='One enabled Conditional Access policy has an exclusion whose group membership could not be verified.'
+        $log=Join-Path $TestDrive 'diagnostic.log'
+        New-MembershipRun | ConvertTo-Json -Depth 20 | Set-Content "$TestDrive/manifest.json"
+    }
+    BeforeEach { Set-Content $log 'No private details.' }
+    It 'detects a standalone <Token> in the <Channel>' -ForEach @(
+        @{Token='P001';Channel='console'}
+        @{Token='C003';Channel='console'}
+        @{Token='P001-C001';Channel='console'}
+        @{Token='P1234';Channel='log'}
+        @{Token='C001';Channel='log'}
+    ) {
+        $messages=@($notice)
+        if ($Channel -eq 'log') {Add-Content $log "Record ($Token)."}
+        else { $messages+="Record ($Token)." }
+        { Assert-IndividualDisclosure Membership Standard $messages $log $TestDrive } | Should -Throw '*disclosure*'
+    }
+    It 'accepts a lowercase Standard selector and ignores identifier fragments' {
+        { Assert-IndividualDisclosure Membership standard @($notice,'prefix-C123-other','PC001') $log $TestDrive } | Should -Not -Throw
+    }
+    It 'still checks a lowercase membership request in Secure' {
+        { Assert-IndividualDisclosure membership Secure $notice $log $TestDrive } | Should -Throw '*disclosure*'
+    }
+}
+
 Describe 'R8 separate workbook decisions' {
     BeforeAll {
         Import-Module ImportExcel -RequiredVersion 7.8.10 -ErrorAction Stop
         Import-Module "$root/modules/ConsultantReviewWorkbook.psm1" -Force -ErrorAction Stop
         . "$PSScriptRoot/ConsultantReview/WorkbookFixture.ps1"
-        function New-InvestigationBook([switch]$Hold) {
+        function New-InvestigationBook([switch]$Hold,[switch]$HoldAll) {
             $r=New-MembershipRun
             if ($Hold) { $r.Accounts[1].DisplayIssue='NoLayout' }
+            if ($HoldAll) { foreach ($a in $r.Accounts) { $a.DisplayIssue='NoLayout' } }
             $path=Join-Path $TestDrive ([guid]::NewGuid().ToString('N'))
             $archive=Join-Path $path 'public'
             $folder=Join-Path $path $r.RunKey
@@ -198,13 +227,23 @@ Describe 'R8 separate workbook decisions' {
             [IO.File]::WriteAllText("$folder/manifest.json",$json)
             [IO.File]::WriteAllText("$folder/manifest.sha256",(Get-FixtureHash $json))
             $binding=@{Folder=$folder;Archive=$archive;RunKey=$r.RunKey}
-            $file=Export-LoaReviewWorkbook $binding 0
-            @{Run=$binding;File=$file}
+            $file=Export-LoaReviewWorkbook $binding 0 -WarningVariable notices -WarningAction SilentlyContinue
+            @{Run=$binding;File=$file;Warnings=@($notices)}
         }
     }
 
+    It 'retains a held-only investigation without issuing an empty workbook' {
+        $b=New-InvestigationBook -HoldAll
+        $b.File | Should -BeNullOrEmpty
+        Test-Path "$($b.Run.Folder)/ConsultantReview.xlsx" | Should -BeFalse
+        $b.Warnings.Count | Should -Be 1
+        $b.Warnings[0].Message | Should -Match 'withheld.*remain open'
+    }
+
     It 'shows the frozen total, opaque group code and held CSV row in the five-sheet workbook' {
-        $b=New-InvestigationBook -Hold -WarningAction SilentlyContinue
+        $b=New-InvestigationBook -Hold
+        $b.Warnings.Count | Should -Be 1
+        $b.Warnings[0].Message | Should -Match 'withheld.*remain open'
         Edit-WitnessBook $b.File {
             param($q,$links,$book)
             $book.Workbook.Worksheets.Count | Should -Be 5
@@ -291,6 +330,38 @@ Describe 'R8 capture boundary' {
         $f.CaEvidence.SubjectRef | Should -BeExactly $p.SubjectRef
         $f.CaEvidence.AccountRef | Should -BeExactly $a.AccountKey
         $f.CaEvidence.Run | Should -BeExactly $id
+    }
+
+    It 'rejects a guest producer even if all other evidence impersonates the permitted coverage finding' {
+        $p.Producer=$source.Producer='125-GuestReview.ps1'
+        $run.Producers=@($p.Producer)
+        Add-LoaReviewOccurrence $run $row @($card) @($source) Reviewed $ctx @() $false
+        $f=$run.Index.seat.Record.Findings[0]
+        $f.Producer | Should -BeExactly $p.Producer
+        $f.Tag | Should -BeExactly 'CA_COMPLIANCE'
+        $f.Reason | Should -BeExactly 'Unclassified'
+        $f.CaEvidence | Should -BeNullOrEmpty
+    }
+
+    It 'keeps a fully matched guest <_> witness out of membership decisions' -ForEach 'DirectInclusion','DirectExclusion','RoleExclusion' {
+        $p.Producer=$source.Producer='125-GuestReview.ps1'
+        $run.Producers=@($p.Producer)
+        $p.Tag=$card.Tag=$row.'All Tags'='GUEST_REVIEW'
+        $p.Dependency='GuestAccess'
+        $card.Priority=125
+        $p.Reason=$_
+        if ($_ -eq 'DirectInclusion') { $p.Direction='Include' }
+        if ($_ -eq 'RoleExclusion') {
+            $p.Path='Role'
+            $p.RoleRef=[guid]::NewGuid().ToString('N')
+        }
+        # Challenge the eligibility rule even with a positive charge and no saving.
+        Add-LoaReviewOccurrence $run $row @($card) @($source) Reviewed $ctx @() $false
+        $f=$run.Index.seat.Record.Findings[0]
+        $f.Producer | Should -BeExactly $p.Producer
+        $f.Tag | Should -BeExactly 'GUEST_REVIEW'
+        $f.Reason | Should -BeExactly 'Unclassified'
+        $f.CaEvidence | Should -BeNullOrEmpty
     }
 
     It 'never offers a <_> as an editable membership decision' -ForEach 'risk','role','combined','guest','premium','unpriced','inclusion','access check','untraceable source','other account','other run' {
