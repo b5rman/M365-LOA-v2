@@ -312,7 +312,44 @@
 
             $lkpCpcHours = if ($tenant.ContainsKey('LkpCloudPcUsageHours')) { $tenant.LkpCloudPcUsageHours } else { $null }
 
-            if ($lkpCpcHours -and $lkpCpcHours.ContainsKey($upn)) {
+            # A row of the report whose hours cell could not be read (blank, text, a JSON null) is not 0 hours and is not
+            # "no row" either (owner, 2026-12-29). The collector marks such a user in LkpCloudPcUsageUnread; the hours it
+            # could read on the user's other Cloud PCs stay in the hours lookup only when they are above 0 (a lower bound).
+            #   10 hours or more read elsewhere : no card, as for any user at 10 hours or more.
+            #   every row says never signed in  : that column is its own measured answer, so the Cloud PC is booked on it.
+            #   anything else                   : one notice at EUR 0 and no money card. This includes under 10 hours read
+            #                                     on another Cloud PC: a downsize would rest on a sum that is incomplete.
+            # A tenant context without the key (an older caller) reads as nobody unread.
+            $lkpCpcUnread = if ($tenant.ContainsKey('LkpCloudPcUsageUnread')) { $tenant.LkpCloudPcUsageUnread } else { $null }
+            $cpcUnread150 = if ($lkpCpcUnread -is [System.Collections.IDictionary] -and $lkpCpcUnread.ContainsKey($upn)) { $lkpCpcUnread[$upn] } else { $null }
+            $cpcUnreadNotice150 = $false
+
+            if ($null -ne $cpcUnread150) {
+                $cpcReadHours150 = if ($lkpCpcHours -and $lkpCpcHours.ContainsKey($upn)) { $lkpCpcHours[$upn] } else { $null }
+                $cpcEveryNeverSignedIn150 = ($cpcUnread150 -is [System.Collections.IDictionary]) -and ($cpcUnread150['EveryNeverSignedIn'] -eq $true)
+                if ($null -ne $cpcReadHours150 -and $cpcReadHours150 -ge 10) {
+                    # Use is shown by the hours that were read.
+                } elseif ($null -eq $cpcReadHours150 -and $cpcEveryNeverSignedIn150) {
+                    $rec = [Recommendation]::new()
+                    $rec.Savings = $cpcAnnualCost
+                    $rec.Tag = 'CPC_NEVER_SIGNED_IN'
+                    $rec.Category = 'Dormant Cloud PC'
+                    # Same evidence rule as the 0-hour arm: the user's own dormancy is a second signal, and a figure that
+                    # is not fully priced cannot carry more than Review.
+                    $rec.Confidence = if (-not $cpcFullyPriced) { 'Review' } elseif ($ctx.IsDormant -or ($ctx.SignInDataLoaded -and $ctx.LastSignIn -eq '')) { 'High' } else { 'Medium' }
+                    $rec.Text = "$cpcFriendly $cpcPriceTag has never been signed into since provisioning, according to the Cloud PC connection report. The report returned no readable connected hours for it.$cpcActivityStr The Cloud PC license may be a candidate for removal or reassignment.$cpcCostTail"
+                    $results.Add($rec)
+                } else {
+                    $cpcUnreadNotice150 = $true
+                    $rec = [Recommendation]::new()
+                    $rec.Tag = 'DATA_GAP'; $rec.Category = 'Data Gap'
+                    # The informational band, like the tenant-wide notice above: a card at EUR 0 must not take the primary slot.
+                    $rec.Priority = 282
+                    $rec.Text = "Cloud PC is provisioned ($cpcFriendly) but the Cloud PC connection report returned no readable connected hours for at least one Cloud PC of this account -- utilization cannot be assessed automatically. Check usage in the Intune admin center."
+                    $rec.Savings = 0; $rec.Confidence = 'Review'; $rec.Tier = 3
+                    $results.Add($rec)
+                }
+            } elseif ($lkpCpcHours -and $lkpCpcHours.ContainsKey($upn)) {
                 $cpcHours = $lkpCpcHours[$upn]
                 if ($cpcHours -eq 0) {
                     $rec = [Recommendation]::new()
@@ -481,7 +518,8 @@
             # advice however new the account is. Zeroing that on onboarding grounds would be
             # incoherent reasoning, not conservatism.
             $cpcUsageIsAbsentOrUnmeasured = -not ($lkpCpcHours -and $lkpCpcHours.ContainsKey($upn) -and $lkpCpcHours[$upn] -gt 0)
-            if ($onboardingWatch -and $cpcUsageIsAbsentOrUnmeasured) {
+            # The unread-hours notice claims nothing and says why itself, so neither hedge below adds its note to it.
+            if ($onboardingWatch -and $cpcUsageIsAbsentOrUnmeasured -and -not $cpcUnreadNotice150) {
                 for ($i = $cpcRecStartIndex; $i -lt $results.Count; $i++) {
                     $results[$i].Savings    = 0
                     $results[$i].Confidence = 'Review'
@@ -508,7 +546,7 @@
             # age, so the downsize delta must not be zeroed here.
             $lkpCpcAge = if ($tenant.ContainsKey('LkpCloudPcCreatedDate')) { $tenant.LkpCloudPcCreatedDate } else { $null }
             $cpcAgeDays = if ($lkpCpcAge -and $lkpCpcAge.ContainsKey($upn)) { $lkpCpcAge[$upn] } else { $null }
-            if ($null -ne $cpcAgeDays -and $cpcAgeDays -lt 30 -and $cpcUsageIsAbsentOrUnmeasured) {
+            if ($null -ne $cpcAgeDays -and $cpcAgeDays -lt 30 -and $cpcUsageIsAbsentOrUnmeasured -and -not $cpcUnreadNotice150) {
                 $cpcNewNote = " NOTE: this Cloud PC was provisioned $cpcAgeDays day(s) ago, so the absence of connection time is expected provisioning lag rather than evidence of an unused license -- no saving is claimed here. Re-check once it passes 30 days."
                 for ($i = $cpcRecStartIndex; $i -lt $results.Count; $i++) {
                     $results[$i].Savings    = 0

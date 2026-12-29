@@ -103,7 +103,7 @@ Describe 'Explicit pilot boundaries and exclusions' {
             }
         }
         foreach ($answer in $pin.Answers.Keys) { $matched.Contains($answer)|Should -BeTrue -Because "$answer must be produced" }
-        $total|Should -Be 252
+        $total|Should -Be 254
         $pin.Answers.Keys -join ',' |Should -BeExactly '105-TeamsPhone.ps1/TEAMS_PHONE,110-ComplianceGaps.ps1/CA_COMPLIANCE,174-PowerBiPpuAccessReview.ps1/PBI_PPU_ACCESS_REVIEW,245-SharePointMismatch.ps1/SPO_PLAN_MISMATCH'
         foreach ($gate in 'ScenarioEngine','Helpers','SummaryEngine','AssessmentText') {
             $pin.Pipelines[$gate].Guards|Should -Match '^[1-9]\d*:[A-F0-9]{64}$'
@@ -121,11 +121,11 @@ Describe 'R9 coverage across assessment families' {
         Test-Path -LiteralPath $path | Should -BeTrue -Because 'each final finding needs an independent disposition'
         . "$PSScriptRoot/ConsultantReview/FamilyCoverage.ps1"
         $ledger=@(Get-ReviewFamilyLedger $pin $advice $actions (Import-Csv $path))
-        $ledger.Count | Should -Be 254
+        $ledger.Count | Should -Be 256
         @($ledger | Where-Object Action | ForEach-Object Tag | Sort-Object -Unique).Count | Should -Be 97
         $expected=@{
             Lifecycle=55;Voice=8;Collaboration=1;Analytics=19;Scope=12;Protection=36
-            Plans=72;Adoption=26;Capacity=25
+            Plans=72;Adoption=26;Capacity=27
         }
         foreach ($group in $ledger | Group-Object Family) {
             $group.Count | Should -Be $expected[$group.Name] -Because $group.Name
