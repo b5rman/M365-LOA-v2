@@ -904,6 +904,234 @@ Describe 'The 200 -> 232 chain, the two ordering rules, the user row and the exe
     }
 }
 
+Describe 'Card 232 reads every Entra ID Governance and Entra Suite spelling (register item 24)' {
+    # Owner, 2026-12-30: Governance P2 beside a suite and the Frontline Entra Suite are read too. Microsoft Learn (Entra ID Governance licensing fundamentals):
+    # every standalone governance product has the same capabilities, the suites include them, and the step-up products require Entra ID P2.
+    BeforeDiscovery {
+        $governance = @(
+            @{ Gov = 'ENTRA_ID_GOVERNANCE'; Amount = 73.20d; Shown = 'Entra ID Governance' }
+            @{ Gov = 'Microsoft_Entra_ID_Governance'; Amount = 73.20d; Shown = 'Entra ID Governance' }
+            @{ Gov = 'ENTRA_ID_GOVERNANCE_FLW'; Amount = 49.20d; Shown = 'Entra ID Governance (FLW)' }
+            @{ Gov = 'ENTRA_ID_GOVERNANCE_P2'; Amount = 42.00d; Shown = 'Entra ID Governance P2' }
+            @{ Gov = 'ENTRA_ID_GOVERNANCE_P2_FLW'; Amount = 0d; Shown = 'Entra ID Governance P2 (FLW)' })
+        $suites = @(
+            @{ Suite = 'ENTRA_SUITE'; Base = @('SPE_F1'); SuiteShown = 'Entra Suite' }
+            @{ Suite = 'Microsoft_Entra_Suite'; Base = @('SPE_F1'); SuiteShown = 'Entra Suite' }
+            @{ Suite = 'ENTRA_SUITE_FLW'; Base = @('SPE_F1'); SuiteShown = 'Microsoft Entra Suite (FLW)' }
+            @{ Suite = 'Microsoft_Entra_Suite_Step_Up_for_Microsoft_Entra_ID_P2'; Base = @('SPE_F1', 'AAD_PREMIUM_P2'); SuiteShown = 'Entra Suite' })
+        $pairs = foreach ($s in $suites) { foreach ($g in $governance) { $s + $g } }
+        $priced = @($pairs | Where-Object { $_.Amount -gt 0 })
+        $unpriced = @($pairs | Where-Object { $_.Amount -eq 0 })
+        if ($priced.Count -ne 16 -or $unpriced.Count -ne 4) { throw 'the suite and governance table lost cases' }
+    }
+    BeforeAll {
+        $script:gfEuro = [string][char]0x20AC
+        $script:gfStepUp = 'Microsoft_Entra_Suite_Step_Up_for_Microsoft_Entra_ID_P2'
+        # 232's real Evaluate on its own: the card before any earlier card has claimed a license.
+        function script:Invoke-Gf232 {
+            param([Parameter(Mandatory)] [string[]]$Skus, $Tenant = (New-EgTenant -NoKey))
+            $out = @(& (Get-EgDefinition 'ENTRA_SUITE_OVERLAP').Evaluate (New-EgCtx -Skus $Skus) @{} $Tenant | Where-Object { $_ })
+            return , $out
+        }
+        # Every scenario in priority order, then the real row.
+        function script:Invoke-GfSeat {
+            param([Parameter(Mandatory)] [string[]]$Skus, $Tenant = (New-EgTenant -NoKey))
+            $ctx = New-EgCtx -Skus $Skus
+            Reset-ScenarioErrorTotal
+            $recs = @(Invoke-Scenarios -Scenarios @($script:egScenarios | Sort-Object { $_.Priority }) -Context $ctx -TenantContext $Tenant | Where-Object { $_ })
+            if ((Get-ScenarioErrorTotal) -gt 0) { throw 'an Evaluate threw (Invoke-Scenarios swallows it)' }
+            @{ Recs = $recs; Ctx = $ctx; Row = (Build-UserRow -Context $ctx -Recommendations $recs -PrimaryCategory (Get-PrimaryCategory -Results $recs)) }
+        }
+        function script:Get-GfStamp { param($Rec) if ($Rec.Metadata -and $Rec.Metadata.ContainsKey('FlaggedSkus')) { [string[]]$Rec.Metadata['FlaggedSkus'] } }
+        function script:Get-GfClaims { param($Recs, [string]$Sku) $hits = @($Recs | Where-Object { $_.Savings -gt 0 -and @(Get-GfStamp $_) -contains $Sku }); return , $hits }
+        function script:Assert-GfRow {
+            param($Seat, [decimal]$Amount)
+            $value = $Seat.Row.'Estimated Annual Savings (EUR)'
+            $value | Should -BeOfType ([decimal])
+            $value | Should -Be $Amount
+            $value | Should -BeLessOrEqual $Seat.Ctx.AnnualCost
+        }
+    }
+
+    It 'beside <Suite>, <Gov> is claimed at its own price and named as held' -ForEach $priced {
+        $cards = Invoke-Gf232 -Skus ($Base + $Suite + $Gov)
+        $cards.Count | Should -Be 1
+        $cards[0].Tag | Should -Be 'ENTRA_SUITE_OVERLAP'
+        $cards[0].Savings | Should -Be $Amount
+        $cards[0].Confidence | Should -Be 'High'
+        $cards[0].Tier | Should -Be 2
+        @(Get-GfStamp $cards[0]) | Should -Be @($Gov) -Because 'only the governance license is claimed, in the held spelling'
+        $cards[0].Text | Should -BeExactly "User has both $SuiteShown and standalone $Shown. Entra Suite natively includes Governance -- the standalone license is redundant. Annual overlap cost: $script:gfEuro$($Amount.ToString('N2', [cultureinfo]::InvariantCulture))"
+    }
+    It 'beside <Suite>, <Gov> is counted once when every card runs (070 or 232, never both)' -ForEach $priced {
+        $seat = Invoke-GfSeat -Skus ($Base + $Suite + $Gov)
+        $claims = Get-GfClaims $seat.Recs $Gov
+        $claims.Count | Should -Be 1
+        $claims[0].Savings | Should -Be $Amount
+        Assert-GfRow $seat $Amount
+    }
+    It 'beside <Suite>, <Gov> has no price: a review card that says so, books nothing and claims nothing' -ForEach $unpriced {
+        (Get-SkuMonthlyPrice $Gov) | Should -Be 0 -Because 'the case stands on a missing price'
+        $cards = Invoke-Gf232 -Skus ($Base + $Suite + $Gov)
+        $cards.Count | Should -Be 1
+        $cards[0].Tag | Should -Be 'ENTRA_SUITE_OVERLAP'
+        $cards[0].Savings | Should -Be 0
+        $cards[0].Confidence | Should -Be 'Review'
+        $cards[0].Tier | Should -Be 2
+        $cards[0].Priority | Should -Be 282 -Because 'a card at zero never heads a row over a card with an amount'
+        @(Get-GfStamp $cards[0]).Count | Should -Be 0
+        $cards[0].Text | Should -BeExactly "User has both $SuiteShown and standalone $Shown. Entra Suite natively includes Governance, so the standalone license may be redundant. No price is known for it, so no savings are counted here."
+        $seat = Invoke-GfSeat -Skus ($Base + $Suite + $Gov)
+        @($seat.Recs | Where-Object Tag -eq 'ENTRA_SUITE_OVERLAP').Count | Should -Be 1
+        Assert-GfRow $seat 0
+    }
+    It 'control: <_> without a governance license gets no card from 232' -ForEach @('ENTRA_SUITE', 'Microsoft_Entra_Suite', 'ENTRA_SUITE_FLW') {
+        (Invoke-Gf232 -Skus @('SPE_F1', $_)).Count | Should -Be 0
+    }
+    It 'control: <_> without a suite or Entra ID P2 gets no card from 232' -ForEach @('ENTRA_ID_GOVERNANCE', 'Microsoft_Entra_ID_Governance', 'ENTRA_ID_GOVERNANCE_FLW', 'ENTRA_ID_GOVERNANCE_P2', 'ENTRA_ID_GOVERNANCE_P2_FLW') {
+        (Invoke-Gf232 -Skus @('SPE_F1', $_)).Count | Should -Be 0
+    }
+
+    It 'two governance licenses beside <Suite> are each counted once, whatever their order' -ForEach @(
+        @{ Suite = 'ENTRA_SUITE'; Order = @('ENTRA_ID_GOVERNANCE', 'ENTRA_ID_GOVERNANCE_FLW') }
+        @{ Suite = 'ENTRA_SUITE'; Order = @('ENTRA_ID_GOVERNANCE_FLW', 'ENTRA_ID_GOVERNANCE') }
+        @{ Suite = 'ENTRA_SUITE_FLW'; Order = @('ENTRA_ID_GOVERNANCE', 'ENTRA_ID_GOVERNANCE_FLW') }) {
+        $seat = Invoke-GfSeat -Skus (@('SPE_F1', $Suite) + $Order)
+        (Get-GfClaims $seat.Recs 'ENTRA_ID_GOVERNANCE').Count | Should -Be 1
+        $front = Get-GfClaims $seat.Recs 'ENTRA_ID_GOVERNANCE_FLW'
+        $front.Count | Should -Be 1
+        $front[0].Tag | Should -Be 'ENTRA_SUITE_OVERLAP'
+        Assert-GfRow $seat 122.40d
+    }
+
+    It 'beside Entra ID P2 with Entra ID P1 from another license, <Gov> consolidates at its own price: <Amount>' -ForEach @(
+        @{ Gov = 'ENTRA_ID_GOVERNANCE'; Amount = 58.08d; Shown = 'Entra ID Governance'; Price = '6.10'; Sum = '15.24' }
+        @{ Gov = 'Microsoft_Entra_ID_Governance'; Amount = 58.08d; Shown = 'Entra ID Governance'; Price = '6.10'; Sum = '15.24' }
+        @{ Gov = 'ENTRA_ID_GOVERNANCE_FLW'; Amount = 34.08d; Shown = 'Entra ID Governance (FLW)'; Price = '4.10'; Sum = '13.24' }) {
+        $cards = Invoke-Gf232 -Skus @('SPE_F1', 'AAD_PREMIUM_P2', $Gov)
+        $cards.Count | Should -Be 1
+        $cards[0].Tag | Should -Be 'ENTRA_BUNDLE'
+        $cards[0].Savings | Should -Be $Amount
+        $cards[0].Confidence | Should -Be 'High'
+        $cards[0].Text | Should -Match ([regex]::Escape("Entra ID P2 ($($script:gfEuro)9.14/mo) + $Shown ($($script:gfEuro)$Price/mo) = $($script:gfEuro)$Sum/mo."))
+        # 200 claims the same P2 when it books its own downgrade: the two are alternatives, so 232 is shown at zero.
+        $seat = Invoke-GfSeat -Skus @('SPE_F1', 'AAD_PREMIUM_P2', $Gov)
+        $bundle = @($seat.Recs | Where-Object Tag -eq 'ENTRA_BUNDLE')
+        $bundle.Count | Should -Be 1
+        $bundle[0].Savings | Should -Be 0
+        $bundle[0].Confidence | Should -Be 'Review'
+        $bundle[0].Text | Should -Match 'would otherwise save about'
+        Assert-GfRow $seat 32.76d
+        # Where the account is confirmed to use a governance feature, 200 books nothing and the consolidation carries the row.
+        $used = Invoke-GfSeat -Skus @('SPE_F1', 'AAD_PREMIUM_P2', $Gov) -Tenant (New-EgTenant -Governance (New-EgEvidence -Dependents @{ AccessReviews = @('p2user@contoso.com') }))
+        Assert-GfRow $used $Amount
+    }
+    It 'Frontline governance beside a P2 whose downgrade 200 withheld follows 200: zero, Review, Priority 282' {
+        $ev = New-EgEvidence -Reasons @{ PimGroups = 'GroupDiscovery' } -AllExcept @(@{ Feature = 'PimGroups'; Except = @() })
+        $seat = Invoke-GfSeat -Skus @('SPE_F1', 'AAD_PREMIUM_P2', 'ENTRA_ID_GOVERNANCE_FLW') -Tenant (New-EgTenant -Governance $ev)
+        $bundle = @($seat.Recs | Where-Object Tag -eq 'ENTRA_BUNDLE')
+        $bundle.Count | Should -Be 1
+        $bundle[0].Savings | Should -Be 0
+        $bundle[0].Priority | Should -Be 282
+        Assert-GfRow $seat 0
+    }
+    It 'Frontline governance beside a P2 that is the only Entra ID P1 source: the Step-Up review card, priced and named as held, at zero' {
+        $cards = Invoke-Gf232 -Skus @('AAD_PREMIUM_P2', 'ENTRA_ID_GOVERNANCE_FLW')
+        $cards.Count | Should -Be 1
+        $cards[0].Tag | Should -Be 'ENTRA_BUNDLE'
+        $cards[0].Savings | Should -Be 0
+        $cards[0].Confidence | Should -Be 'Review'
+        $cards[0].Text | Should -Match ([regex]::Escape("+ Entra ID Governance (FLW) ($($script:gfEuro)4.10/mo) = $($script:gfEuro)13.24/mo. This is the user's only Entra ID P1 source"))
+        $cards[0].Text | Should -Not -Match 'Potential savings'
+    }
+
+    It 'never books an Entra ID P2 that <StepUp> requires (<Skus>)' -ForEach @(
+        @{ StepUp = 'ENTRA_ID_GOVERNANCE_P2'; Skus = @('SPE_F1', 'AAD_PREMIUM_P2', 'ENTRA_ID_GOVERNANCE_P2') }
+        @{ StepUp = 'ENTRA_ID_GOVERNANCE_P2_FLW'; Skus = @('SPE_F1', 'AAD_PREMIUM_P2', 'ENTRA_ID_GOVERNANCE_P2_FLW') }
+        @{ StepUp = 'ENTRA_ID_GOVERNANCE_P2'; Skus = @('AAD_PREMIUM_P2', 'ENTRA_ID_GOVERNANCE_P2') }
+        @{ StepUp = 'ENTRA_ID_GOVERNANCE_P2'; Skus = @('SPE_F1', 'AAD_PREMIUM_P2', 'ENTRA_ID_GOVERNANCE', 'ENTRA_ID_GOVERNANCE_P2') }
+        @{ StepUp = 'ENTRA_ID_GOVERNANCE_P2_FLW'; Skus = @('SPE_F1', 'AAD_PREMIUM_P2', 'ENTRA_ID_GOVERNANCE_P2_FLW', 'ENTRA_ID_GOVERNANCE_FLW') }
+        # The step-up has no price: only with a priced license ahead of it does the rule itself, and not the missing price, keep the card silent.
+        @{ StepUp = 'ENTRA_ID_GOVERNANCE_P2_FLW'; Skus = @('SPE_F1', 'AAD_PREMIUM_P2', 'ENTRA_ID_GOVERNANCE_FLW', 'ENTRA_ID_GOVERNANCE_P2_FLW') }
+        @{ StepUp = 'ENTRA_ID_GOVERNANCE_P2_FLW'; Skus = @('SPE_F1', 'AAD_PREMIUM_P2', 'ENTRA_ID_GOVERNANCE', 'ENTRA_ID_GOVERNANCE_P2_FLW') }) {
+        (Invoke-Gf232 -Skus $Skus).Count | Should -Be 0
+        $without = Invoke-Gf232 -Skus @('SPE_F1', 'AAD_PREMIUM_P2', 'ENTRA_ID_GOVERNANCE_FLW')
+        $without[0].Savings | Should -Be 34.08d -Because 'control: the consolidation books on a seat without a step-up'
+    }
+    It 'beside a P2, the standard license is the one consolidated when a Frontline one is held as well (<Order>)' -ForEach @(
+        @{ Order = @('ENTRA_ID_GOVERNANCE', 'ENTRA_ID_GOVERNANCE_FLW') }, @{ Order = @('ENTRA_ID_GOVERNANCE_FLW', 'ENTRA_ID_GOVERNANCE') }) {
+        $cards = Invoke-Gf232 -Skus (@('SPE_F1', 'AAD_PREMIUM_P2') + $Order)
+        $cards.Count | Should -Be 1
+        $cards[0].Savings | Should -Be 58.08d
+    }
+
+    It 'the Frontline Entra Suite keeps the licence ruling: P2 beside it goes to P1 through 200, no card removes it, and no suite is offered (<Base>)' -ForEach @(@{ Base = @() }, @{ Base = @('SPE_F1') }) {
+        $plain = Invoke-GfSeat -Skus ($Base + @('ENTRA_SUITE_FLW', 'AAD_PREMIUM_P2'))
+        @($plain.Recs | Where-Object { $_.Tag -in 'DUPLICATE', 'DUPLICATE_REVIEW', 'ENTRA_BUNDLE', 'ENTRA_SUITE_OVERLAP' }).Count | Should -Be 0
+        Assert-GfRow $plain 32.76d
+        $with = Invoke-GfSeat -Skus ($Base + @('ENTRA_SUITE_FLW', 'AAD_PREMIUM_P2', 'ENTRA_ID_GOVERNANCE'))
+        @($with.Recs | Where-Object Tag -eq 'ENTRA_BUNDLE').Count | Should -Be 0 -Because 'the account already holds a suite'
+        (Get-GfClaims $with.Recs 'AAD_PREMIUM_P2').Tag | Should -Be @('ENTRA_P2_DOWNGRADE')
+        (Get-GfClaims $with.Recs 'ENTRA_ID_GOVERNANCE').Tag | Should -Be @('ENTRA_SUITE_OVERLAP')
+        Assert-GfRow $with 105.96d
+    }
+
+    It 'only the long spelling of the same product borrows a price: <Gov> without its own price books <Amount>' -ForEach @(
+        @{ Gov = 'Microsoft_Entra_ID_Governance'; Amount = 73.20d }, @{ Gov = 'ENTRA_ID_GOVERNANCE_FLW'; Amount = 0d }, @{ Gov = 'ENTRA_ID_GOVERNANCE_P2'; Amount = 0d }) {
+        $prices = $script:egSkuData.MonthlyPrices
+        $kept = $prices[$Gov]
+        $kept | Should -BeGreaterThan 0
+        try {
+            $prices[$Gov] = [decimal]0
+            $cards = Invoke-Gf232 -Skus @('SPE_F1', 'ENTRA_SUITE_FLW', $Gov)
+        } finally { $prices[$Gov] = $kept }
+        $cards.Count | Should -Be 1
+        $cards[0].Savings | Should -Be $Amount
+    }
+    It 'beside a P2 the same rule holds: <Gov> without its own price gives <Cards> card(s)' -ForEach @(
+        @{ Gov = 'Microsoft_Entra_ID_Governance'; Cards = 1 }, @{ Gov = 'ENTRA_ID_GOVERNANCE_FLW'; Cards = 0 }) {
+        $prices = $script:egSkuData.MonthlyPrices
+        $kept = $prices[$Gov]
+        $kept | Should -BeGreaterThan 0
+        try {
+            $prices[$Gov] = [decimal]0
+            $found = Invoke-Gf232 -Skus @('SPE_F1', 'AAD_PREMIUM_P2', $Gov)
+        } finally { $prices[$Gov] = $kept }
+        $found.Count | Should -Be $Cards
+        if ($Cards -eq 1) { $found[0].Savings | Should -Be 58.08d }
+        (Invoke-Gf232 -Skus @('SPE_F1', 'AAD_PREMIUM_P2', $Gov)).Count | Should -Be 1 -Because 'control: with its price back the consolidation is shown'
+    }
+    It 'an account without an effective license set is read from its held licenses: <_>' -ForEach @('ENTRA_SUITE', 'Microsoft_Entra_Suite', 'ENTRA_SUITE_FLW') {
+        $ctx = New-EgCtx -Skus @('SPE_F1', $_, 'ENTRA_ID_GOVERNANCE_FLW') -Set @{ EffectiveSkuSet = $null }
+        $ctx.EffectiveSkuSet | Should -BeNullOrEmpty
+        $cards = @(& (Get-EgDefinition 'ENTRA_SUITE_OVERLAP').Evaluate $ctx @{} (New-EgTenant -NoKey) | Where-Object { $_ })
+        $cards.Count | Should -Be 1
+        $cards[0].Tag | Should -Be 'ENTRA_SUITE_OVERLAP'
+        $cards[0].Savings | Should -Be 49.20d
+    }
+    It 'a spelling the catalogue maps to <Canonical> is read as that product and claimed as held' -ForEach @(
+        @{ Canonical = 'ENTRA_ID_GOVERNANCE_FLW'; Skus = @('SPE_F1', 'ENTRA_SUITE', 'ZZ_VARIANT'); Tag = 'ENTRA_SUITE_OVERLAP'; Amount = 24.00d; Stamp = @('ZZ_VARIANT') }
+        @{ Canonical = 'ENTRA_SUITE_FLW'; Skus = @('SPE_F1', 'ZZ_VARIANT', 'ENTRA_ID_GOVERNANCE'); Tag = 'ENTRA_SUITE_OVERLAP'; Amount = 73.20d; Stamp = @('ENTRA_ID_GOVERNANCE') }
+        @{ Canonical = 'ENTRA_ID_GOVERNANCE_P2'; Skus = @('SPE_F1', 'AAD_PREMIUM_P2', 'ENTRA_ID_GOVERNANCE', 'ZZ_VARIANT'); Tag = 'ENTRA_BUNDLE'; Amount = $null; Stamp = @() }) {
+        $data = $script:egSkuData
+        try {
+            $data.PlanCapabilityAliases['ZZ_VARIANT'] = $Canonical
+            $data.MonthlyPrices['ZZ_VARIANT'] = [decimal]2.00
+            $cards = Invoke-Gf232 -Skus $Skus
+        } finally {
+            $data.PlanCapabilityAliases.Remove('ZZ_VARIANT')
+            $data.MonthlyPrices.Remove('ZZ_VARIANT')
+        }
+        if ($null -eq $Amount) { $cards.Count | Should -Be 0 -Because 'a step-up spelling keeps its Entra ID P2' }
+        else {
+            $cards.Count | Should -Be 1
+            $cards[0].Tag | Should -Be $Tag
+            $cards[0].Savings | Should -Be $Amount
+            @(Get-GfStamp $cards[0]) | Should -Be $Stamp
+        }
+    }
+}
+
 Describe 'Lane C boundaries -- the Azure sentence lives in one place, and nothing calls Azure Resource Manager' {
     It 'the Azure sentence is written once in production code (Helpers), and no scenario writes it' {
         $hits = @(Get-ChildItem -Path (Join-Path $script:egRoot 'modules'), (Join-Path $script:egRoot 'scenarios') -Filter '*.ps*1' -Recurse | Where-Object { (Get-Content -Raw -LiteralPath $_.FullName).Contains($script:egAzure) })
