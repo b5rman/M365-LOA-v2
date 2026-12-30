@@ -342,6 +342,7 @@
                 # none, so O365-family archive seats keep the pre-existing rescue untouched)
                 # AND not all three legs survive the removal via other held SKUs
                 # (Get-CpcPrereqSurvivors over the prior-claim-filtered pool).
+                $cpcSurvG1 = $null
                 $cpcRescueDependency080 = $false
                 if (($ctx.HasCpcEnterprise -or $cpcPrereqSkus080.Count -gt 0) -and
                     (Test-SkuBundlesCpcPrereq -Sku $userPremiumSku -SkuData $tenant.SkuData)) {
@@ -399,6 +400,7 @@
                     if ($cpcE3Save080 -gt 0) {
                         $rec.Tag = 'FRONTLINE_RESCUE'; $rec.Category = 'Frontline Right-Sizing'
                         $rec.Metadata['PlanTargetSku'] = $cpcE3Sku080   # keeps the desktop apps: what Set-LoaCopilotPlanHold asks
+                        if ($tenant -and $tenant['IncludeAssessmentText']) { $rec.Metadata.Presentation = @{ Target=$cpcE3Name080; CloudPcTarget=$true } }
                         $rec.Text = "Has $currentSuiteName ($([char]0x20AC)$($currentPrice.ToString('N2', [cultureinfo]::InvariantCulture))/mo) but only uses web/mobile apps. This account has archive coverage requirements ($mbDisp; $archiveSizeText080), so $f3FriendlyName is not suitable, and it also holds a $cpcG1Label080 license -- $currentSuiteName supplies Cloud PC licensing prerequisites (Windows 10/11 Enterprise, Microsoft Intune and Entra ID P1) that an E1/Business Basic rescue would remove, breaking the Cloud PC assignment. $cpcE3Name080 ($([char]0x20AC)$($cpcE3Price080.ToString('N2', [cultureinfo]::InvariantCulture))/mo) keeps both the archive rights and the Cloud PC prerequisites. A downgrade may be worth considering. Potential savings: $([char]0x20AC)$([math]::Round($currentPrice - $cpcE3Price080, 2).ToString('N2', [cultureinfo]::InvariantCulture))/mo ($([char]0x20AC)$($cpcE3Save080.ToString('N2', [cultureinfo]::InvariantCulture))/yr)."
                         $rec.Savings = $cpcE3Save080; $rec.Confidence = 'Medium'; $rec.Tier = 2
                         if (-not ($exoDataVerified080 -or $holdAnswered080)) {
@@ -777,7 +779,20 @@
                         $rec.Text += " Office is activated on $winActTotal Windows/Mac devices; confirm this account's desktop Office needs before changing licences."
                     }
                     $rec.Savings = [decimal]$selected080.AnnualSaving; $rec.Confidence = 'Medium'; $rec.Tier = 2
-                    if ($tenant -and $tenant['IncludeAssessmentText']) { $rec.Metadata.Presentation = @{ Target=$targetName080; Monthly=$targetPrice080; Basis=$selected080.CapacityBasis } }
+                    if ($tenant -and $tenant['IncludeAssessmentText']) {
+                        $rec.Metadata.Presentation = @{ Target=$targetName080; Monthly=$targetPrice080; Basis=$selected080.CapacityBasis }
+                        # Only describe coverage already confirmed by the Cloud PC gate. Drop the same one
+                        # source seat, then omit redundant providers from the explanation, never from the audit.
+                        if ($cpcSurvG1) {
+                            $providers080 = [Collections.Generic.List[string]]::new([string[]]$survivorPool080)
+                            [void]$providers080.Remove($userPremiumSku)
+                            foreach ($sku080 in ($providers080 | Sort-Object)) {
+                                $left080 = Get-CpcPrereqSurvivors -SkuList $providers080 -RemovedSku $sku080 -SkuData $tenant.SkuData
+                                if ($left080.Intune -and $left080.Entra -and $left080.Windows) { [void]$providers080.Remove($sku080) }
+                            }
+                            $rec.Metadata.Presentation.CloudPcProviders = @($providers080 | Sort-Object -Unique | ForEach-Object { Resolve-SkuFriendlyName $_ })
+                        }
+                    }
                     if (-not ($exoDataVerified080 -or $holdAnswered080)) {
                         $rec.Text += " If no hold or retention policy applies, the price difference would be $([char]0x20AC)$($monthlySaving080.ToString('N2', [cultureinfo]::InvariantCulture))/mo ($([char]0x20AC)$($selected080.AnnualSaving.ToString('N2', [cultureinfo]::InvariantCulture))/yr). Hold status could not be verified this run (Exchange Online mailbox data is not available for this account) -- confirm no hold or retention policy applies before downgrading."
                         $rec.Savings = [decimal]0; $rec.Confidence = 'Review'
@@ -894,6 +909,7 @@
                 $rec = [Recommendation]::new()
                 $rec.Tag = 'FRONTLINE'; $rec.Category = 'Frontline Right-Sizing'
                 $rec.Metadata['PlanTargetSku'] = $e3TargetSku   # this arm moves to E3, not to a Frontline plan
+                if ($tenant -and $tenant['IncludeAssessmentText']) { $rec.Metadata.Presentation = @{ Target=$e3TargetName; CloudPcTarget=$true } }
                 # Code-review follow-up (cubic, PR #142): see FRONTLINE_RESCUE's identical note above.
                 $rec.Metadata.FlaggedSkus = [string[]]@($userPremiumSku)
                 # Task C9 fix wave 1 (FIX 1 re-sweep): "but E3 avoids..." was a bare

@@ -304,6 +304,8 @@ function Get-LoaFindingText {
         '\bhold(?:, retention and archive| and (?:auto-expanding )?archive)? (?:status|state)(?: and (?:mailbox use|any additional archive state))? could not be (?:verified|checked)\b' +
         '|\bhold state cannot be read from Microsoft 365\b|\bcould not verify the mailbox''s hold or archive (?:state|status)\b')
     $target = $facts.Target
+    # A later hold can withdraw the proposed move after the scenario recorded its display name.
+    if ($facts.CloudPcTarget -and ($rec.Savings -le 0 -or $tag -eq 'FRONTLINE_BLOCKED')) { $target = $null }
     $days = $ReportPeriod.TrimStart('D','d')
     $mb = Format-LoaSize $c.MailboxSizeMB
     $archive = Format-LoaSize $c.ArchiveSizeMB
@@ -672,7 +674,23 @@ function Get-LoaFindingText {
         'OVERLAPPING' {
             # Audit finding 33: only the licences whose direct assignment is proven removable. OverlappingSkus is the descriptive list and can name one that is not.
             $product = if ($c.RemovableDirectSkus) { " for $(Format-LoaLicenseList $c.RemovableDirectSkus)" }
-            "Direct and group assignments overlap$product. Keeping only the group assignment could simplify administration if it enables every required service. This does not reduce license spend."
+            # As on card 281, two groups can share a name. Count providers per license.
+            $joint = $false
+            foreach ($part in $c.RemovableDirectPartNums) {
+                if ($c.RemovableDirectGroupsBySku -and $c.RemovableDirectGroupsBySku.ContainsKey($part) -and
+                    @($c.RemovableDirectGroupsBySku[$part] | Where-Object { $_ }).Count -gt 1) {
+                    $joint = $true
+                    break
+                }
+            }
+            if ($joint) {
+                $direct = if ($c.RemovableDirectPartNums.Count -gt 1) { 'assignments' } else { 'assignment' }
+                "The group assignments together cover the same services$product. Consider removing only the redundant direct $direct. This does not reduce license spend."
+            } elseif ($c.RemovableDirectPartNums.Count -gt 1) {
+                "Direct and group assignments overlap$product. For each license, consider keeping only the group assignment. This does not reduce license spend."
+            } else {
+                "Direct and group assignments overlap$product. Keeping only the group assignment could simplify administration if it enables every required service. This does not reduce license spend."
+            }
         }
         'LICENSE_ERROR' { Get-LoaAssignmentText $c.LicenseErrors $Evidence.Seats }
         'VIRAL_CLEANUP' { 'A trial or self-service license could conflict with the assigned suite. Confirm whether it is still needed and who assigned it.' }
@@ -748,7 +766,9 @@ function Get-LoaFindingText {
             }
         }
         { $_ -in 'FRONTLINE','FRONTLINE_DOWNGRADE' } {
-            if ($tag -eq 'FRONTLINE_DOWNGRADE' -and $c.ODStorageMB -gt 2048) {
+            if ($facts.CloudPcTarget -and $target) {
+                "Consider $target to preserve Cloud PC access while reducing license costs."
+            } elseif ($tag -eq 'FRONTLINE_DOWNGRADE' -and $c.ODStorageMB -gt 2048) {
                 "OneDrive storage ($od) exceeds the proposed 2 GB limit. Review options that preserve the storage the user needs."
             } else {
                 if ('GUEST_REVIEW' -in $otherTags -and !$guestSizeKnown) { $mail = '' }
@@ -763,7 +783,20 @@ function Get-LoaFindingText {
             $size = if ($archive) { "The archive contains $archive." } else { 'Confirm the required archive capacity.' }
             $plan = if ($target) { $target } else { 'the alternative plan' }
             $cost = if ($facts.Monthly -gt 0) { " Proposed purchases cost $(Format-LoaAmount $facts.Monthly) a month." }
-            "$size Check whether $plan and the required add-ons preserve the archive, security coverage and app access.$cost"
+            if ($facts.CloudPcTarget -and $target) {
+                "$size Consider $target to preserve archive coverage and Cloud PC access."
+            } elseif ($facts.CloudPcProviders -and $rec.Savings -gt 0) {
+                $names = $facts.CloudPcProviders -join ' and '
+                $keep = "This option assumes continued use of $names for Cloud PC access."
+                $archiving = switch ($facts.Basis) {
+                    'PurchasedModernEoa' { ' with Exchange Online Archiving' }
+                    'RetainedModernEoa' { ' with the existing Exchange Online Archiving add-on' }
+                }
+                $detail += " $keep"
+                "$size Consider $plan$archiving if it meets the account's security and app needs. $keep$cost"
+            } else {
+                "$size Check whether $plan and the required add-ons preserve the archive, security coverage and app access.$cost"
+            }
         }
         'F3_TO_F1' {
             'Before considering F1, verify mailbox and OneDrive needs, delegated access, forwarding and shared mailboxes. Preserve any required mailbox or Azure Virtual Desktop license.'
@@ -984,6 +1017,7 @@ function Get-LoaFindingText {
     }
     # Keep branch-specific warnings attached to the option even in a filtered package.
     $action = Get-LoaActionName $tag $products $target
+    if ($tag -eq 'FRONTLINE_RESCUE' -and $facts.CloudPcTarget -and $target) { $action = "the move to $target with archive coverage" }
     if ($tag -in 'DORMANT_ADMIN','SHARED_MAILBOX','DISABLED_SHARED_MAILBOX' -and $c.SkuList.Count -eq 1 -and $c.LicenseFriendly) {
         $product = Format-LoaLicenseList $c.LicenseFriendly
         if ($product -and $product -ne $c.SkuList[0] -and $product -notmatch '[_;]') { $action = "the $product assignment" }
