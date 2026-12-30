@@ -6,6 +6,13 @@ Newest first. Every entry records what changed for the assessments a customer se
 Pester test count the change was gated on. The current release is summarised in
 [README.md](README.md#version); everything else lives here.
 
+### Unreleased -- Assessment advice and optional consultant review
+
+- Reviewed assessments give a suggested next step and distinguish missing SharePoint measurements from measured inactivity. A trial or right-sizing notice alone no longer hides eligible questions. Standard can publish reviewed reports from a read-only archive.
+- [Consultant review](README.md#optional-consultant-review) groups related Conditional Access questions on **Investigations**. Verify membership separately for each eligible account. A confirmed exclusion that could affect a charge blocks publication for the entire run. Desktop Excel can save the sheet’s filter without quotes and the workbook still validates.
+- Keep the original trusted installation, package, pricing and private record for unfinished reviews. Older workbooks can fail validation after an upgrade. If the matching original cannot complete the review, preserve the original audit and arrange a new assessment. Never transfer answers between runs.
+- The right-sizing view checks recorded savings before suggesting Microsoft 365 F1 from F3. For Microsoft 365 E3 and E5 accounts with a Cloud PC, it also checks which plans would retain the required services. A move from E5 to E3 depends on savings recorded by the assessment. The view can move amounts from committed to additional savings. The assessed savings per account stay unchanged.
+
 ### v0.9.246 -- Keep customer reports with the original audit
 
 - Standard and Secure assessments now use the audit start time in the customer Excel filename. The Standard Word assessment uses it too. Consultant review can now match the completed reports even when an assessment runs past midnight. Standalone report generation is unchanged.
