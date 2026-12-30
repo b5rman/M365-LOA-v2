@@ -1327,10 +1327,7 @@ Describe 'Cards 050, 135 and 278: a meeting cell that cannot be read' {
         }
         $script:cvNoChange = 'This card proposes no license change until the calendar is checked.'
         $script:cvNoContact = 'A free Mail Contact has no calendar, so that conversion is not proposed until the calendar is checked.'
-        $script:cvColdStep = @{
-            'removal'      = 'The email activity report holds no readable meeting count for this mailbox, so check its calendar before converting the mailbox or removing the license.'
-            'smaller plan' = "The email activity report holds no readable meeting count for this mailbox, so check its calendar before converting the mailbox. The license itself is covered by this account's separate right-size assessment, which keeps a license in place."
-        }
+        $script:cvColdStep = 'The email activity report holds no readable meeting count for this mailbox, so check its calendar before converting the mailbox or changing the license.'
         $script:cvIdleLead = @{
             NO_ACTIVITY     = 'No email, Teams, OneDrive or SharePoint activity was recorded in the report period.'
             BACKGROUND_SYNC = 'OneDrive synced 5 files in the background.'
@@ -1400,8 +1397,8 @@ Describe 'Cards 050, 135 and 278: a meeting cell that cannot be read' {
     It '050: the storage card beside a held card does not propose removing the license: <Case>' -ForEach @(@{ Case = 'smaller plan' }, @{ Case = 'removal' }) {
         $held = Get-CalCard (Invoke-CalSet (New-CvIdle $Case -BigMailbox -Mail $script:cvBlank)) 'COLD_STORAGE'
         $held.Count | Should -Be 1
-        $held[0].Text | Should -Match ([regex]::Escape($script:cvColdStep[$Case]))
-        $held[0].Text | Should -Not -Match 'Consider converting|and removing the license|until the calendar'
+        $held[0].Text | Should -Match ([regex]::Escape($script:cvColdStep))
+        $held[0].Text | Should -Not -Match 'Consider converting|removing the license|until the calendar|right-size assessment' -Because 'the held card beside it names no smaller plan'
         $twin = Get-CalCard (Invoke-CalSet (New-CvIdle $Case -BigMailbox)) 'COLD_STORAGE'
         $twin[0].Text | Should -Match $(if ($Case -eq 'removal') { 'and removing the license\.' } else { 'separate right-size assessment' }) -Because 'beside a measured zero the advice stays'
         $twin[0].Text | Should -Not -Match 'calendar'
@@ -1414,7 +1411,7 @@ Describe 'Cards 050, 135 and 278: a meeting cell that cannot be read' {
         $move.Text | Should -Match 'is not viable: the primary mailbox \(60 GB\) exceeds the 50 GB quota'
         $move.Metadata.ContainsKey('CalendarUnreadHeld') | Should -BeFalse -Because 'the quota holds this card, not the calendar'
         $cold = (Get-CalCard $run 'COLD_STORAGE')[0].Text
-        $cold | Should -Match ([regex]::Escape($script:cvColdStep['smaller plan']))
+        $cold | Should -Match ([regex]::Escape($script:cvColdStep))
         $cold | Should -Not -Match 'not proposed|because'
     }
     It '050: a held card carries no note about the figure or the move it no longer proposes' {
