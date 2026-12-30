@@ -1014,6 +1014,8 @@ Describe 'Card 232 reads every Entra ID Governance and Entra Suite spelling (reg
         $cards[0].Savings | Should -Be $Amount
         $cards[0].Confidence | Should -Be 'High'
         $cards[0].Text | Should -Match ([regex]::Escape("Entra ID P2 ($($script:gfEuro)9.14/mo) + $Shown ($($script:gfEuro)$Price/mo) = $($script:gfEuro)$Sum/mo."))
+        # Microsoft Learn (Microsoft Entra licensing) lists what the suite includes. Entra ID P2 itself is not on that list.
+        $cards[0].Text | Should -Match ([regex]::Escape("Consolidating into Entra Suite ($($script:gfEuro)10.40/mo) -- which includes Entra ID Governance, Entra ID Protection, Entra Internet Access and Entra Private Access -- is an option."))
         # 200 claims the same P2 when it books its own downgrade: the two are alternatives, so 232 is shown at zero.
         $seat = Invoke-GfSeat -Skus @('SPE_F1', 'AAD_PREMIUM_P2', $Gov)
         $bundle = @($seat.Recs | Where-Object Tag -eq 'ENTRA_BUNDLE')

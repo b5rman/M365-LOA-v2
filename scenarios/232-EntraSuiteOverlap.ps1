@@ -144,8 +144,8 @@
         #
         # BF-081 (same-seat class b): 070-DuplicateDetection (Priority 70, runs first) already
         # covers part of these pairs -- ENTRA_SUITE's suiteIncludes carries ENTRA_ID_GOVERNANCE and
-        # ENTRA_ID_GOVERNANCE_P2, so its Pass 1 flags the long-form standalone, and its component
-        # pass flags the short-form one. Both were MEASURED claiming the full EUR 73.20 while this
+        # ENTRA_ID_GOVERNANCE_P2, so it flags the standalone license in both the short and the long
+        # spelling. Both were MEASURED claiming the full EUR 73.20 while this
         # check booked the same EUR 73.20 again: EUR 146.40 against a EUR 73.20 licence, with two
         # cards giving the same advice. So each held governance license is asked about on its own
         # (Test-SkuClaimedByPrior on the HELD spelling): one 070 claimed is left to 070, and a 070
@@ -255,7 +255,7 @@
                     $figureSentence232 = if ($conditionalVoice232) { " Consolidating would otherwise save about $([char]0x20AC)$($savings.ToString('N2', [cultureinfo]::InvariantCulture))/yr." } else { " Potential savings: $([char]0x20AC)$($savings.ToString('N2', [cultureinfo]::InvariantCulture))/yr." }
                     $rec = [Recommendation]::new()
                     $rec.Tag = 'ENTRA_BUNDLE'
-                    $rec.Text = "Entra ID P2 ($([char]0x20AC)$($p2Price.ToString('N2', [cultureinfo]::InvariantCulture))/mo) + $($bundleGov232.Name) ($([char]0x20AC)$($govPrice.ToString('N2', [cultureinfo]::InvariantCulture))/mo) = $([char]0x20AC)$($combinedCost.ToString('N2', [cultureinfo]::InvariantCulture))/mo. Consolidating into Entra Suite ($([char]0x20AC)$($suitePrice.ToString('N2', [cultureinfo]::InvariantCulture))/mo) -- which includes both plus Entra Internet Access and Private Access -- is an option.$figureSentence232"
+                    $rec.Text = "Entra ID P2 ($([char]0x20AC)$($p2Price.ToString('N2', [cultureinfo]::InvariantCulture))/mo) + $($bundleGov232.Name) ($([char]0x20AC)$($govPrice.ToString('N2', [cultureinfo]::InvariantCulture))/mo) = $([char]0x20AC)$($combinedCost.ToString('N2', [cultureinfo]::InvariantCulture))/mo. Consolidating into Entra Suite ($([char]0x20AC)$($suitePrice.ToString('N2', [cultureinfo]::InvariantCulture))/mo) -- which includes Entra ID Governance, Entra ID Protection, Entra Internet Access and Entra Private Access -- is an option.$figureSentence232"
                     $rec.Savings = $savings; $rec.Confidence = 'High'; $rec.Tier = 2
                     $results.Add($rec)
                 }
