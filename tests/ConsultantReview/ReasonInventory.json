@@ -778,7 +778,7 @@
       "Boundary": "Combined summaries, conditional text at any confidence and supporting details depend on exact display slots. No inference from prose."
     },
     "SummaryEngine": {
-      "Guards": "375:5D57F2FA86F823260495B0FB83EBC64A6B80F260C4538AD6402A895D659C5803",
+      "Guards": "375:3B5B41187A3C274F2A5864031112FC6537C29B7F8673843B460048C521FC2A54",
       "Boundary": "Tenant-level spend, unassigned pool, capacity, audit coverage, trial, subscription, aggregate and other disclosures have no individual locator. No consultation or repricing."
     }
   },
