@@ -3297,7 +3297,7 @@ function Export-DeltaReport {
         $s = ("$s" -replace "[$([char]0x20AC) ]", '').Trim()
         if (-not $s) { return [decimal]0 }
         $v = [decimal]0
-        if ($s -match '^-?[\d.]+,\d{1,2}$') {
+        if ($s -match '^-?[\d.]+,\d+$') {
             $s2 = $s -replace '\.', '' -replace ',', '.'
             if ([decimal]::TryParse($s2, [System.Globalization.NumberStyles]::Any,
                 [System.Globalization.CultureInfo]::InvariantCulture, [ref]$v)) { return $v }
