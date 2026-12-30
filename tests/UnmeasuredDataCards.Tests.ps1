@@ -24,11 +24,12 @@ BeforeAll {
     function script:New-UdcSeat {
         param(
             [string[]]$Skus = @('SPE_E3'),
-            [ValidateSet('Exchange', 'Ca', 'Mdo', 'Mailbox', 'AppUsage', 'TeamsDevice', 'Devices', 'SignIn')][string[]]$Failed = @(),
+            [ValidateSet('Exchange', 'Ca', 'Mdo', 'Mailbox', 'AppUsage', 'TeamsDevice', 'Devices', 'SignIn', 'Activations')][string[]]$Failed = @(),
             [string]$MailboxType = 'UserMailbox', [string]$RecipientType = 'UserMailbox', [string]$ArchiveStatus = 'None', [string]$GraphArchive = 'False',
             [long]$MailboxBytes = 10MB, [long]$OneDriveBytes = 0, [int]$Mail = 5, [int]$Devices = 0,
             [AllowNull()][string]$SignIn = 'yesterday', [AllowNull()][string]$NonInteractive = 'yesterday',
-            [string[]]$AppColumns = @(), [string[]]$TeamsColumns = @(), [string]$CaPolicies = '', [string]$MdoCoverage = ''
+            [string[]]$AppColumns = @(), [string[]]$TeamsColumns = @(), [string]$CaPolicies = '', [string]$MdoCoverage = '',
+            [int]$WindowsActivations = 0, [int]$MacActivations = 0, [int]$MobileActivations = 0, [hashtable]$SwitchedOff = @{}
         )
         $upn = $script:udcUpn
         $exchange = 'Exchange' -notin $Failed
@@ -45,6 +46,11 @@ BeforeAll {
             LkpLicAssignment = @{}; SkuIdToPartNumber = @{}; GroupNameCache = @{}; SubscribedSkus = @()
         }
         if ($Skus) { $inventory.UserLicenseMap[$upn] = $Skus -join '; '; $inventory.UserDisabledPlansMap[$upn] = @() }
+        if ($SwitchedOff.Count) {
+            $inventory.UserLicenseOffTokensMap[$upn] = @{}
+            foreach ($held in $SwitchedOff.Keys) { $inventory.UserLicenseOffTokensMap[$upn][$held] = [string[]]$SwitchedOff[$held] }
+            $inventory.UserDisabledPlansMap[$upn] = [string[]]@($SwitchedOff.Values | ForEach-Object { $_ })
+        }
         if ($exchange) {
             $inventory.LkpMailboxType['other@contoso.com'] = 'UserMailbox'
             $inventory.LkpRecipientType[$upn] = $RecipientType
@@ -71,8 +77,13 @@ BeforeAll {
             foreach ($column in 'Used Web', 'Used Windows', 'Used iOS') { $row[$column] = $(if ($column -in $TeamsColumns) { 'Yes' } else { 'No' }) }
             $lookups.TeamsDevice[$upn] = [pscustomobject]$row
         }
+        # Rows without the report's load status are what no run leaves; the pair below makes sure the card asks the token, not the rows.
+        if ($WindowsActivations -or $MacActivations -or $MobileActivations) {
+            $lookups.Activations[$upn] = @([pscustomobject]@{ 'User Principal Name' = $upn; 'Product Type' = 'MICROSOFT 365 APPS FOR ENTERPRISE'; 'Windows' = "$WindowsActivations"; 'Mac' = "$MacActivations"; 'iOS' = "$MobileActivations"; 'Android' = '0' })
+        }
         $status = @{}
         foreach ($report in 'emailActivity', 'teamsActivity', 'oneDriveActivity', 'sharePointActivity', 'activations', 'copilotUsage', 'emailAppUsage') { $status[$report] = $true }
+        $status.activations = 'Activations' -notin $Failed
         $status.m365AppDetail = 'AppUsage' -notin $Failed
         $status.teamsDeviceUsage = 'TeamsDevice' -notin $Failed
         $entra = @{ AdminRoles = @{}; AdminRolesLoaded = $true; AdminRolesComplete = $true; PimEligibleRoles = $null; PimActiveRoles = $null; CaDataLoaded = ('Ca' -notin $Failed); ManagedDeviceCount = @{}; ManagedDevices = @{} }
@@ -193,6 +204,58 @@ Describe 'Card 245 says when desktop use could not be checked' {
     }
     It 'stays away from a desktop user (control)' {
         (Get-UdcCard -Seat (New-UdcSeat -AppColumns 'Windows', 'Word (Windows)') -Tag 'SPO_PLAN_MISMATCH').Count | Should -Be 0
+    }
+}
+
+Describe 'Card 245 states the desktop activations it did read, without reading them as use' {
+    BeforeAll { $script:udcOpen245b = 'Desktop Office app use could not be checked this run, so it is not known whether this user needs the suite for the desktop apps.' }
+    It 'names <Count> beside the open question when only the usage report is missing' -ForEach @(
+        @{ Count = '1 desktop activation';  With = @{ WindowsActivations = 1 } }
+        @{ Count = '1 desktop activation';  With = @{ MacActivations = 1 } }
+        @{ Count = '3 desktop activations'; With = @{ WindowsActivations = 2; MacActivations = 1; MobileActivations = 4 } }
+    ) {
+        $cards = Get-UdcCard -Seat (New-UdcSeat -Failed 'AppUsage' @With) -Tag 'SPO_PLAN_MISMATCH'
+        $cards.Count | Should -Be 1 -Because 'an activation is not use, so it does not stand in for the usage report'
+        $cards[0].Text | Should -BeLike "*right-sizing review. The activations report lists $Count for this account, which does not show recent use. $script:udcOpen245b"
+        $cards[0].Confidence | Should -Be 'Review'
+    }
+    It 'says nothing about activations when <Case>' -ForEach @(
+        @{ Case = 'the activations report is missing too'; With = @{ Failed = 'AppUsage', 'Activations'; WindowsActivations = 2 }; Open = $true }
+        @{ Case = 'the report lists none';                 With = @{ Failed = 'AppUsage' }; Open = $true }
+        @{ Case = 'the report lists phones only';          With = @{ Failed = 'AppUsage'; MobileActivations = 2 }; Open = $true }
+        @{ Case = 'the usage report was read';             With = @{ WindowsActivations = 2 }; Open = $false }
+    ) {
+        $cards = Get-UdcCard -Seat (New-UdcSeat @With) -Tag 'SPO_PLAN_MISMATCH'
+        $cards.Count | Should -Be 1
+        $cards[0].Text | Should -Not -Match 'activation'
+        $cards[0].Text.EndsWith($script:udcOpen245b) | Should -Be $Open
+    }
+}
+
+Describe 'Card 245 names the license that supplies SharePoint Plan 2' {
+    BeforeAll {
+        $script:udcZero245 = ", but shows zero SharePoint activity (no files viewed, edited, or shared) in the last 90 days. If SharePoint collaboration is not part of this user's workflow, a license with fewer collaboration features may be more cost-effective -- this observation may support a broader right-sizing review."
+    }
+    It 'reads "Holds <Lead>" for <Case>' -ForEach @(
+        @{ Case = 'the standalone license alone';                   Skus = @('SHAREPOINTENTERPRISE'); Off = @{}; Lead = 'SharePoint Online (Plan 2)' }
+        @{ Case = 'the standalone license beside a mailbox plan';   Skus = @('EXCHANGEENTERPRISE', 'SHAREPOINTENTERPRISE'); Off = @{}; Lead = 'SharePoint Online (Plan 2)' }
+        @{ Case = 'the standalone license beside Office 365 E1';    Skus = @('STANDARDPACK', 'SHAREPOINTENTERPRISE'); Off = @{}; Lead = 'SharePoint Online (Plan 2)' }
+        @{ Case = 'a suite whose own SharePoint plan is off, beside the standalone license'; Skus = @('SPE_E3', 'SHAREPOINTENTERPRISE'); Off = @{ SPE_E3 = @('SHAREPOINTENTERPRISE', 'SHAREPOINTSTANDARD') }; Lead = 'SharePoint Online (Plan 2)' }
+        @{ Case = 'a suite whose own SharePoint plan is off, beside a live one';             Skus = @('ENTERPRISEPACK', 'SPE_E3'); Off = @{ ENTERPRISEPACK = @('SHAREPOINTENTERPRISE', 'SHAREPOINTSTANDARD') }; Lead = 'Microsoft 365 E3 which includes SharePoint Plan 2' }
+        @{ Case = 'a suite (control)';                              Skus = @('SPE_E3'); Off = @{}; Lead = 'Microsoft 365 E3 which includes SharePoint Plan 2' }
+        @{ Case = 'a suite beside the standalone license (control)'; Skus = @('SPE_E3', 'SHAREPOINTENTERPRISE'); Off = @{}; Lead = 'Microsoft 365 E3 which includes SharePoint Plan 2' }
+        @{ Case = 'a suite with another plan off (control)';        Skus = @('SPE_E3', 'SHAREPOINTENTERPRISE'); Off = @{ SPE_E3 = @('YAMMER_ENTERPRISE') }; Lead = 'Microsoft 365 E3 which includes SharePoint Plan 2' }
+    ) {
+        $cards = Get-UdcCard -Seat (New-UdcSeat -Skus $Skus -SwitchedOff $Off) -Tag 'SPO_PLAN_MISMATCH'
+        $cards.Count | Should -Be 1
+        $cards[0].Text | Should -BeExactly "Holds $Lead$script:udcZero245"
+        $cards[0].Confidence | Should -Be 'Review'
+        $cards[0].Tier | Should -Be 2
+    }
+    It 'does not ask a standalone holder about "the suite" when the usage report is missing' {
+        $cards = Get-UdcCard -Seat (New-UdcSeat -Skus 'SHAREPOINTENTERPRISE' -Failed 'AppUsage' -WindowsActivations 2) -Tag 'SPO_PLAN_MISMATCH'
+        $cards.Count | Should -Be 1
+        $cards[0].Text | Should -BeExactly "Holds SharePoint Online (Plan 2)$script:udcZero245"
     }
 }
 

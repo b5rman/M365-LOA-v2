@@ -1,4 +1,4 @@
-# 245-SharePointMismatch.ps1 - E3/E5 user with zero SharePoint activity
+# 245-SharePointMismatch.ps1 - user holding SharePoint Plan 2 (in a suite or standalone) with zero SharePoint activity
 # Matrix: E3/E5 include SharePoint Plan 2; supports downgrade evidence -- gated on the
 # SHAREPOINTENTERPRISE service-plan token (via ctx.EffectiveSkuSet) rather than a
 # hardcoded suite partnumber list, so every E3/E5 variant (incl. EEA/no-Teams) is
@@ -12,9 +12,9 @@
         if (-not $ctx.IsAccountEnabled) { return $null }
         if ($ctx.IsSharedMailbox -or $ctx.IsRoomOrEquipment) { return $null }
 
-        # Only E3/E5 enterprise suites with SharePoint Plan 2 -- SHAREPOINTENTERPRISE is
-        # the service-plan token every E3/E5 SKU (incl. EEA/no-Teams variants) expands to
-        # via suiteIncludes.
+        # SHAREPOINTENTERPRISE is the service-plan token every suite with SharePoint Plan 2
+        # (incl. EEA/no-Teams variants) expands to via suiteIncludes. It is also the part number
+        # of the standalone SharePoint Online (Plan 2), so its holder passes here without a suite.
         if (-not $ctx.EffectiveSkuSet.Contains('SHAREPOINTENTERPRISE')) { return $null }
 
         # Check for zero SharePoint activity
@@ -42,24 +42,40 @@
         # PSTN-relevant evidence and must not suppress this finding.
         $pstnEvidence245 = Test-HasPstnEvidence -Ctx $ctx -Tenant $tenant
         if ($pstnEvidence245.Authoritative -and $pstnEvidence245.HasUsage) { return $null }  # Confirmed active PSTN calling
-        if ($ctx.UsesDesktop) { return $null }                 # Desktop app activations (E3+ feature)
-        # Without the apps usage report that line cannot fire for anyone, so the card says the question is open. The report, not
-        # this user's row: no row in a report that loaded is a measured zero.
-        $desktopOpenNote = if (@($tenant.AvailableData) -notcontains 'M365AppUsageData') {
-            " Desktop Office app use could not be checked this run, so it is not known whether this user needs the suite for the desktop apps."
-        } else { "" }
+        if ($ctx.UsesDesktop) { return $null }                 # Desktop app use from the apps usage report (E3+ feature)
 
         # Resolve the friendly name of the assigned SKU that actually carries SharePoint
         # Plan 2 (data-driven via SuiteIncludes, not a hardcoded partnumber list) so the
-        # rec text names the real culprit SKU even for EEA/no-Teams variants.
+        # rec text names the real culprit SKU even for EEA/no-Teams variants. A suite whose own
+        # SharePoint plan is switched off does not supply it ($null: nothing recorded as off).
         $suiteIncludes = if ($tenant -and $tenant.SkuData) { $tenant.SkuData.SuiteIncludes } else { $null }
         $spPlan2Sku = $ctx.SkuList | Where-Object {
-            $suiteIncludes -and $suiteIncludes.ContainsKey($_) -and $suiteIncludes[$_] -contains 'SHAREPOINTENTERPRISE'
+            if (-not ($suiteIncludes -and $suiteIncludes.ContainsKey($_) -and $suiteIncludes[$_] -contains 'SHAREPOINTENTERPRISE')) { return $false }
+            $ownSet = Get-LoaLicenseEffectiveSet -Ctx $ctx -Tenant $tenant -Sku $_
+            $null -eq $ownSet -or $ownSet.Contains('SHAREPOINTENTERPRISE')
         } | Select-Object -First 1
-        $skuName = Resolve-SkuFriendlyName $spPlan2Sku
+        # ConsultantReview's Format-ReviewClause matches both leads word for word and throws on any other;
+        # AssessmentText quotes the suite lead only. Change them together.
+        $standalone = -not $spPlan2Sku -and $ctx.SkuList -contains 'SHAREPOINTENTERPRISE'
+        $lead = if ($standalone) { "Holds $(Resolve-SkuFriendlyName 'SHAREPOINTENTERPRISE')" }
+                else { "Holds $(Resolve-SkuFriendlyName $spPlan2Sku) which includes SharePoint Plan 2" }
+
+        # Without the apps usage report the UsesDesktop line cannot fire for anyone, so the card says the question is open. The
+        # report, not this user's row: no row in a report that loaded is a measured zero. The question is about a suite, so a
+        # standalone license does not raise it. The activations report cannot answer it: it counts the computers Office was
+        # activated on, not use. Its count is stated where there is one; none listed is not proof (shared computers).
+        $desktopOpenNote = ""
+        if (-not $standalone -and @($tenant.AvailableData) -notcontains 'M365AppUsageData') {
+            $activations = if (@($tenant.AvailableData) -contains 'ActivationsData') { Get-DesktopActivationCount -Lookups $tenant.Lookups -Upn $ctx.UPN } else { 0 }
+            if ($activations -gt 0) {
+                $desktopOpenNote = " The activations report lists $(Get-LoaCountPhrase -Count $activations -Singular 'desktop activation') for this account, which does not show recent use."
+            }
+            # AssessmentText matches this sentence at the END of the card: keep it last.
+            $desktopOpenNote += " Desktop Office app use could not be checked this run, so it is not known whether this user needs the suite for the desktop apps."
+        }
         $rpDays = if ($tenant -and $tenant.ContainsKey('ReportPeriod')) { $tenant.ReportPeriod -replace '\D','' } else { '90' }
         $rec = [Recommendation]::new()
-        $rec.Text = "Holds $skuName which includes SharePoint Plan 2, but shows zero SharePoint activity (no files viewed, edited, or shared) in the last $rpDays days. If SharePoint collaboration is not part of this user's workflow, a license with fewer collaboration features may be more cost-effective -- this observation may support a broader right-sizing review.$desktopOpenNote"
+        $rec.Text = "$lead, but shows zero SharePoint activity (no files viewed, edited, or shared) in the last $rpDays days. If SharePoint collaboration is not part of this user's workflow, a license with fewer collaboration features may be more cost-effective -- this observation may support a broader right-sizing review.$desktopOpenNote"
         $rec.Savings = 0; $rec.Confidence = 'Review'; $rec.Tier = 2
         return $rec
     }

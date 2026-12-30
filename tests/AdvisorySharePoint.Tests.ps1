@@ -28,6 +28,8 @@ Describe 'Plan 2 statement and captured evidence' -ForEach @($true,$false) {
     }
     It 'distinguishes <condition> without changing the card, with desktop measured <desktopMeasured>' -ForEach @(
         @{condition='measured';valid=$true}
+        @{condition='standalone license';valid=$true}
+        @{condition='standalone license unloaded';valid=$false}
         @{condition='unloaded';valid=$false}
         @{condition='no signal';valid=$false}
         @{condition='no activity token';valid=$false}
@@ -53,12 +55,13 @@ Describe 'Plan 2 statement and captured evidence' -ForEach @($true,$false) {
             if($desktopMeasured){'M365AppUsageData'}
         )}
         $opts=@{}
-        if($condition -ne 'no signal'){ $opts.SharePointLoaded=$condition -ne 'unloaded' }
+        if($condition -ne 'no signal'){ $opts.SharePointLoaded=$condition -notlike '*unloaded' }
         $evidence=New-LoaPresentationEvidence -Tenant $tenant -Inventory @{} @opts
         $evidence.ReviewLayout=@{Owners=@{}}
         $desktop=if(!$desktopMeasured){' Desktop app use could not be verified.'}
         $note=if(!$desktopMeasured){' Desktop Office app use could not be checked this run, so it is not known whether this user needs the suite for the desktop apps.'}
-        $lead=if($condition -eq 'no product label'){'Holds  which includes SharePoint Plan 2'}else{'Holds Example Suite which includes SharePoint Plan 2'}
+        $lead=if($condition -eq 'no product label'){'Holds  which includes SharePoint Plan 2'}elseif($condition -like 'standalone*'){'Holds SharePoint Online (Plan 2)'}else{'Holds Example Suite which includes SharePoint Plan 2'}
+        if($condition -like 'standalone*'){$note=''} # Card 245 asks about the suite only where one supplies the plan.
         $original="$lead, but shows zero SharePoint activity (no files viewed, edited, or shared) in the last 30 days. If SharePoint collaboration is not part of this user's workflow, a license with fewer collaboration features may be more cost-effective -- this observation may support a broader right-sizing review.$note"
         $rec=[Recommendation]::new()
         $rec.Tag='SPO_PLAN_MISMATCH'
@@ -89,7 +92,7 @@ Describe 'Plan 2 statement and captured evidence' -ForEach @($true,$false) {
         $summary=$row.'Assessment Summary'
         $detail=$row.'Assessment Details'
         $summary|Should -BeExactly "$history$desktop A smaller plan depends on whether SharePoint Plan 2 features are needed."
-        if ($condition -eq 'no product label') { $lead='SharePoint Plan 2 is included' }
+        if ($condition -in 'no product label','standalone license unloaded') { $lead='SharePoint Plan 2 is included' }
         if ($valid) { $detail|Should -BeExactly $original }
         else { $detail|Should -BeExactly "$lead. $history Consider a smaller plan only if the user can work without Plan 2 features.$desktop" }
         $account.Slots.Clauses.Count|Should -Be 1
