@@ -23,8 +23,8 @@ permissions:
   checks: read
 
 # One run per pull request: a newer push cancels the run still going for the same pull
-# request, so superseded pushes do not queue up behind each other on the self-hosted
-# machine. A push to master gets a group of its own (its run id), so every master commit
+# request, so superseded pushes do not queue up behind each other. A push to master gets
+# a group of its own (its run id), so every master commit
 # runs to its own result: nothing cancels it, and no later push replaces it while it waits
 # (GitHub keeps only one waiting run per group, which a shared master group would lose).
 concurrency:
@@ -33,33 +33,26 @@ concurrency:
 
 jobs:
   test:
-    # Defence in depth: a pull request from a FORK never runs on the owner's machine, because
-    # it would execute untrusted code there. Fork pull-request workflows are also switched off
-    # in the repository settings today, so this condition only matters if that setting ever
-    # changes; a push to master and a pull request from this repository are unaffected.
+    # Kept from the time this job ran on the owner's own machine: a pull request from a FORK
+    # does not run it. Fork pull-request workflows are also switched off in the repository
+    # settings, so this condition only matters if that setting ever changes; a push to master
+    # and a pull request from this repository are unaffected.
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
-    # GitHub-hosted jobs are refused for this private repository since 2026-10-05 (failed
-    # account payments / spending limit), so the suite runs on the repository owner's own
-    # Windows machine, installed as a Windows service under NT AUTHORITY\NETWORK SERVICE (a
-    # built-in account). The repository is private, so only collaborators can trigger a run.
-    # The machine needs a PowerShell 7 (pwsh) and git on its system PATH: the steps before the
-    # provisioning step run on that pwsh, every step after it on the PowerShell 7.7.0 the job
-    # provisions (see that step). The job installs the
-    # pinned PowerShell modules it uses (Pester, PSScriptAnalyzer, ImportExcel and the two
-    # Microsoft Graph SDK modules the suite mocks) itself, so it does not rely on a
-    # preinstalled image. Three runner services run on this machine, all under that account,
-    # so this job and the analysis job can run at the same time and share the account's
-    # CurrentUser module folder and TEMP (see the module install step). This job takes one of
-    # the two labelled loa-test (LOA, LOA 2); the third, labelled seat-sweep (LOA 3), is kept
-    # for the seat sweep (seat-sweep.yml), which holds its runner for an hour or more, so a
-    # sweep and a test run never wait for each other.
-    runs-on: [self-hosted, Windows, X64, loa-test]
-    # The suite takes about 7.5 minutes in one process (459 s in CI run 37985601025) and runs
-    # here as three parallel shards, each stopped after 45 minutes (-TimeoutSeconds in
-    # tools/Invoke-LoaSuite.ps1). The cap stays 15 minutes above that, so the suite runner can still
-    # name the shard it stopped; that leaves room for the installs (on a machine without the
-    # cached PowerShell 7.7.0, its download and check, about 110 MB) and stops a hang from holding a
-    # runner for the 360-minute default.
+    # A GitHub-hosted runner: a fresh Windows machine for every run, with 2 cores, 16 GB and its
+    # own pwsh (7.6 on the image of 2026-12). The repository is public, so these runners cost
+    # nothing, and a test run no longer occupies the owner's machine, where it made the seat
+    # sweep and every session's own test and mutant runs wait. The steps before the provisioning
+    # step run on the image's pwsh, every step after it on the PowerShell 7.7.0 the job
+    # provisions (see that step). The job installs the pinned PowerShell modules it uses
+    # (Pester, PSScriptAnalyzer, ImportExcel and the two Microsoft Graph SDK modules the suite
+    # mocks) itself, so it does not rely on what the image carries. The seat sweep
+    # (seat-sweep.yml) stays on the owner's machine: it needs its stored verdicts and many cores.
+    runs-on: windows-latest
+    # The suite runs here as two parallel shards, one for each core, each stopped after 45 minutes
+    # (-TimeoutSeconds in tools/Invoke-LoaSuite.ps1). The cap stays 15 minutes above that, so the
+    # suite runner can still name the shard it stopped; that leaves room for the installs (the
+    # PowerShell 7.7.0 download and check, about 110 MB, and the modules, on every run) and stops a
+    # hang from holding a runner for the 360-minute default.
     timeout-minutes: 60
     steps:
       # Full history: tests/RemediationEngine.Tests.ps1's byte-identity gates read the immutable
@@ -144,8 +137,9 @@ jobs:
         run: npm install --no-save --ignore-scripts docx@9.6.1
 
       # PowerShell 7.7.0, side by side with the runner's system pwsh, in the runner's tool cache: the official Windows
-      # zip, checked against the release's SHA-256 list and Microsoft's Authenticode signature, provisioned once under a
-      # machine-wide lock (two runner services share this machine). A cached copy is re-verified on every run: it must
+      # zip, checked against the release's SHA-256 list and Microsoft's Authenticode signature, provisioned under a
+      # machine-wide lock (needed where runner services share one machine; a hosted runner is a machine of its own, so
+      # there the lock is never contended and the zip is fetched on every run). A cached copy is re-verified on every run: it must
       # still carry a valid Microsoft signature and report 7.7.0, or the job fails instead of running the suite on
       # something else. The step then puts it first on PATH for this job only (GITHUB_PATH), so every later step runs on
       # 7.7.0, and so does every child 'pwsh' the suite starts: its shard workers (tools/Invoke-LoaSuite.ps1 uses its own
@@ -222,13 +216,13 @@ jobs:
 
       # Every Install-Module in this repository's workflows runs inside ONE machine-wide named
       # lock (the same one in script-analysis.yml) and installs a module only when that exact
-      # version is missing. The two runner services on this machine share one CurrentUser
-      # module folder and one TEMP, and a push starts this job and the analysis job together:
-      # two `Install-Module -Force` calls at once would overwrite a module folder another job
-      # has already loaded. Installing only what is missing means a warm machine installs
-      # nothing and holds the lock for seconds, and a version that is installed is never
-      # written again. Waiting more than 10 minutes for the lock fails the step (this job's
-      # cap is 60). A holder that is killed leaves the lock abandoned; the next job takes it.
+      # version is missing. That matters where runner services share one machine, one
+      # CurrentUser module folder and one TEMP: two `Install-Module -Force` calls at once would
+      # overwrite a module folder another job has already loaded, and a warm machine installs
+      # nothing. On a hosted runner each job has a machine of its own, so the lock is never
+      # contended and whatever the image lacks is installed on every run. Waiting more than 10
+      # minutes for the lock fails the step (this job's cap is 60). A holder that is killed
+      # leaves the lock abandoned; the next job takes it.
       #
       # Each install retries: the PowerShell Gallery is intermittently unreachable
       # ("Unable to resolve package source 'https://www.powershellgallery.com/api/v2'"),
@@ -248,7 +242,7 @@ jobs:
       #    dependency.
       #  - Microsoft.Graph.Authentication and Microsoft.Graph.Identity.DirectoryManagement 2.36.1:
       #    the suite mocks Microsoft Graph SDK cmdlets and Pester can only mock a command that
-      #    exists; the hosted image had Graph preinstalled, a self-hosted runner does not.
+      #    exists, and the pin must not depend on what a runner image happens to carry.
       #    Authentication goes first because DirectoryManagement requires it.
       #  - ImportExcel 7.8.10, the version the suite is gated on locally. ExcelWriter.Tests.ps1
       #    and SummaryXLS.Tests.ps1 self-skip without it.
@@ -356,15 +350,15 @@ jobs:
               }
           }
 
-          # The suite runs as three shards in child pwsh processes (tools/Invoke-LoaSuite.ps1), the
-          # test files split by the seconds each takes (tools/LoaSuite.Timings.psd1); in one process
-          # it took 459 s in CI run 37985601025. A shard process starts with nothing loaded, so the
+          # The suite runs as two shards in child pwsh processes (tools/Invoke-LoaSuite.ps1), one for
+          # each core of the hosted runner, the test files split by the seconds each takes
+          # (tools/LoaSuite.Timings.psd1). A shard process starts with nothing loaded, so the
           # pins above are not inherited: the same ones are imported in every shard (keep the list
           # in step with the pin block). The step fails on anything that is not a clean pass -- a
           # failed test, a test file that does not parse or whose Describe throws while Pester
           # discovers it (neither counts as a failed test), a shard that crashes, times out or
           # writes no result, a file that was not run.
-          ./tools/Invoke-LoaSuite.ps1 -Shards 3 -PinnedModule 'Microsoft.Graph.Authentication=2.36.1', 'Microsoft.Graph.Identity.DirectoryManagement=2.36.1', 'ImportExcel=7.8.10'
+          ./tools/Invoke-LoaSuite.ps1 -Shards 2 -PinnedModule 'Microsoft.Graph.Authentication=2.36.1', 'Microsoft.Graph.Identity.DirectoryManagement=2.36.1', 'ImportExcel=7.8.10'
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       # Everything the runner wrote: its plan, suite-result.json (the totals and the failed checks)

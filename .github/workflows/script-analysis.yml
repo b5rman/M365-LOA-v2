@@ -26,19 +26,15 @@ jobs:
     # in the repository settings today, so this condition only matters if that setting ever
     # changes; a push to master and a pull request from this repository are unaffected.
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
-    # GitHub-hosted jobs are refused for this private repository since 2026-10-05 (failed
-    # account payments / spending limit), so the gate runs on the repository owner's own
-    # Windows machine, installed as a Windows service under NT AUTHORITY\NETWORK SERVICE (a
-    # built-in account). The repository is private, so only collaborators can trigger a run.
-    # The machine needs PowerShell 7 (pwsh) and git on its system PATH, and no junction or
-    # symbolic link may sit anywhere in the runner folder's path (the analyzer refuses
-    # reparse points). Three runner services run on this machine, all under that account, so
-    # this job and the Pester job can run at the same time and share the account's
-    # CurrentUser module folder and TEMP (see the module install step). This job takes one of
-    # the two labelled loa-test; the third, labelled seat-sweep, is kept for the seat sweep.
-    runs-on: [self-hosted, Windows, X64, loa-test]
-    # A hang must not hold a runner for the 360-minute default.
-    timeout-minutes: 10
+    # A GitHub-hosted runner, like the Pester job (pester.yml says why): a fresh Windows machine
+    # for every run, free for this public repository, so the gate no longer occupies the owner's
+    # machine. It runs on the image's own pwsh (PowerShell 7 is enough for the analyzer) and
+    # installs its two pinned modules itself. No junction or symbolic link may sit anywhere in
+    # the runner's work folder path (the analyzer refuses reparse points).
+    runs-on: windows-latest
+    # A hang must not hold a runner for the 360-minute default. Twenty minutes, not ten: a hosted runner has 2
+    # cores and installs the two modules on every run.
+    timeout-minutes: 20
     steps:
       # Full history, for the documentation-only check below: it diffs the two commits THIS event
       # moved between (github.event.before and after), which a depth-1 clone does not hold. The

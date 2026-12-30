@@ -795,10 +795,10 @@ Describe 'The workflows use the scope step' {
         $steps[0] | Should -BeLike '*fetch-depth: 0*'
     }
 
-    It 'runs the sharded suite from the Pester workflow with three shards, and uploads what the runner writes' {
+    It 'runs the sharded suite from the Pester workflow with two shards, one for each core of the hosted runner, and uploads what the runner writes' {
         $run = @(Get-WorkflowStep -Name 'pester.yml' | Where-Object { $_ -like '*name: Run Pester Tests*' })
         $run.Count | Should -Be 1
-        $run[0] | Should -BeLike '*./tools/Invoke-LoaSuite.ps1 -Shards 3*'
+        $run[0] | Should -BeLike '*./tools/Invoke-LoaSuite.ps1 -Shards 2 *'
         $run[0] | Should -BeLike '*if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }*'
         $run[0] | Should -Not -BeLike '*Invoke-Pester*' -Because 'the runner starts Pester, in its shards'
         foreach ($pin in 'Microsoft.Graph.Authentication=2.36.1', 'Microsoft.Graph.Identity.DirectoryManagement=2.36.1', 'ImportExcel=7.8.10') {
@@ -969,13 +969,15 @@ Describe 'The seat-sweep workflow holds a money pull request to its sweep' {
 }
 
 Describe 'The runners: the test and analysis jobs and the seat sweep never wait for each other' {
-    # Three runner services on the owner's machine: LOA and LOA 2 carry loa-test, LOA 3 carries seat-sweep. A sweep holds its
-    # runner for an hour or more, so each kind of job is held to its own runners by label.
-    It 'runs <File> on the runners labelled loa-test, never on the sweep''s' -ForEach @(@{ File = 'pester.yml' }, @{ File = 'script-analysis.yml' }) {
+    # The test and analysis jobs run on GitHub-hosted runners (free for this public repository), so they no longer
+    # occupy the owner's machine. The seat sweep stays there, on the runner service labelled seat-sweep: it needs its
+    # stored verdicts and many cores, and it holds its runner for an hour or more.
+    It 'runs <File> on a GitHub-hosted Windows runner, never on the owner''s machine' -ForEach @(@{ File = 'pester.yml' }, @{ File = 'script-analysis.yml' }) {
         $code = (@((Get-Content -LiteralPath (Join-Path $script:workflowDir $File) -Raw) -split "`r?`n" | Where-Object { $_ -notmatch '^\s*#' })) -join "`n"
         $runsOn = @([regex]::Matches($code, '(?m)^\s+runs-on:\s*(.+)$') | ForEach-Object { $_.Groups[1].Value.Trim() })
         $runsOn.Count | Should -BeGreaterThan 0
-        foreach ($r in $runsOn) { $r | Should -BeExactly '[self-hosted, Windows, X64, loa-test]' }
+        foreach ($r in $runsOn) { $r | Should -BeExactly 'windows-latest' }
+        $code | Should -Not -Match 'self-hosted' -Because 'a self-hosted label would put the job back on the owner''s machine'
     }
     It 'runs the seat sweep on the runner labelled seat-sweep only' {
         $code = (@((Get-Content -LiteralPath (Join-Path $script:workflowDir 'seat-sweep.yml') -Raw) -split "`r?`n" | Where-Object { $_ -notmatch '^\s*#' })) -join "`n"
