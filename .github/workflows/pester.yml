@@ -23,43 +23,51 @@ permissions:
   checks: read
 
 # One run per pull request: a newer push cancels the run still going for the same pull
-# request, so superseded pushes do not queue up behind each other on the self-hosted
-# machine. A push to master gets a group of its own (its run id), so every master commit
+# request, so superseded pushes do not queue up behind each other. A push to master gets
+# a group of its own (its run id), so every master commit
 # runs to its own result: nothing cancels it, and no later push replaces it while it waits
 # (GitHub keeps only one waiting run per group, which a shared master group would lose).
 concurrency:
   group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
+# The shape: the suite is too long for one hosted runner (2 cores: 52 minutes with four shards, 73 with two, measured
+# 2026-12-30), so it runs as SLICES. The `slice` job runs four times side by side, each on a machine of its own with one
+# quarter of the test files (tools/Invoke-LoaSuite.ps1 -Slice k -SliceCount 4), and the `test` job adds the four results
+# up (-MergeFrom) and is the one check to read: it passes only when every slice ran, passed, and the slices together
+# hold every test file exactly once. The check runs are named `slice (1)` to `slice (4)` and `test`.
 jobs:
-  test:
-    # Defence in depth: a pull request from a FORK never runs on the owner's machine, because
-    # it would execute untrusted code there. Fork pull-request workflows are also switched off
-    # in the repository settings today, so this condition only matters if that setting ever
-    # changes; a push to master and a pull request from this repository are unaffected.
-    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
-    # GitHub-hosted jobs are refused for this private repository since 2026-10-05 (failed
-    # account payments / spending limit), so the suite runs on the repository owner's own
-    # Windows machine, installed as a Windows service under NT AUTHORITY\NETWORK SERVICE (a
-    # built-in account). The repository is private, so only collaborators can trigger a run.
-    # The machine needs a PowerShell 7 (pwsh) and git on its system PATH: the steps before the
-    # provisioning step run on that pwsh, every step after it on the PowerShell 7.7.0 the job
-    # provisions (see that step). The job installs the
-    # pinned PowerShell modules it uses (Pester, PSScriptAnalyzer, ImportExcel and the two
-    # Microsoft Graph SDK modules the suite mocks) itself, so it does not rely on a
-    # preinstalled image. Three runner services run on this machine, all under that account,
-    # so this job and the analysis job can run at the same time and share the account's
-    # CurrentUser module folder and TEMP (see the module install step). This job takes one of
-    # the two labelled loa-test (LOA, LOA 2); the third, labelled seat-sweep (LOA 3), is kept
-    # for the seat sweep (seat-sweep.yml), which holds its runner for an hour or more, so a
-    # sweep and a test run never wait for each other.
-    runs-on: [self-hosted, Windows, X64, loa-test]
-    # The suite takes about 7.5 minutes in one process (459 s in CI run 37985601025) and runs
-    # here as three parallel shards, each stopped after 45 minutes (-TimeoutSeconds in
-    # tools/Invoke-LoaSuite.ps1). The cap stays 15 minutes above that, so the suite runner can still
-    # name the shard it stopped; that leaves room for the installs (on a machine without the
-    # cached PowerShell 7.7.0, its download and check, about 110 MB) and stops a hang from holding a
-    # runner for the 360-minute default.
+  slice:
+    # No fork condition, on this job or on `test`: both run on GitHub-hosted runners with a read-only
+    # token, so nothing of the owner's is exposed when a fork's pull request runs them (which it
+    # does only once the owner has approved that run). A condition that skipped them for a fork
+    # would show that pull request with a skipped `test`, and a skipped check reads as passed. The
+    # jobs that run on the owner's machine (script-analysis.yml, seat-sweep.yml) keep theirs.
+    # A GitHub-hosted runner: a fresh Windows machine for every run, with 2 cores, 16 GB and its
+    # own pwsh (7.6 on the image of 2026-12). The repository is public, so these runners cost
+    # nothing, and a test run no longer occupies the owner's machine, where it made the seat
+    # sweep and every session's own test and mutant runs wait. The steps before the provisioning
+    # step run on the image's pwsh, every step after it on the PowerShell 7.7.0 the job
+    # provisions (see that step). The job installs the pinned PowerShell modules it uses
+    # (Pester, PSScriptAnalyzer, ImportExcel and the two Microsoft Graph SDK modules the suite
+    # mocks) itself, so it does not rely on what the image carries. Two jobs stay on the owner's
+    # machine: the seat sweep (seat-sweep.yml), which needs its stored verdicts and many cores, and
+    # the analysis (script-analysis.yml), because PSScriptAnalyzer 1.25.0 fails at random on this
+    # 2-core runner.
+    runs-on: windows-latest
+    # One job per slice. A slice that fails does not stop the others: the `test` job reports all of them.
+    strategy:
+      fail-fast: false
+      matrix:
+        slice: [1, 2, 3, 4]
+    # What the scope step decided, for the `test` job (every slice decides the same).
+    outputs:
+      docs_only: ${{ steps.scope.outputs.docs_only }}
+    # A slice runs as four parallel shards (the runner has four logical processors), each stopped after 45 minutes
+    # (-TimeoutSeconds in tools/Invoke-LoaSuite.ps1). The cap stays 15 minutes above that, so the
+    # suite runner can still name the shard it stopped; that leaves room for the installs (the
+    # PowerShell 7.7.0 download and check, about 110 MB, and the modules, on every run) and stops a
+    # hang from holding a runner for the 360-minute default.
     timeout-minutes: 60
     steps:
       # Full history: tests/RemediationEngine.Tests.ps1's byte-identity gates read the immutable
@@ -77,7 +85,8 @@ jobs:
       # previous head left it, read as a log over merge-base..base (merge commits' own changes
       # included) so that a change made and then reverted counts; and the check run of this same job on
       # the previous head commit (github.event.before) concluded `success`, which the step reads from the
-      # checks API with the token below. It then writes docs_only=true, and every later step, carrying
+      # checks API with the token below (the job to look up is `test`, the job that adds the slices up: this
+      # job's own check runs are named `slice (n)`, so the step is told the name). It then writes docs_only=true, and every later step, carrying
       # `if: steps.scope.outputs.docs_only != 'true'`, is skipped: the job still ends green (a required
       # status check stays satisfied) in seconds.
       # Unknown never skips: an opened or reopened pull request, an all-zero or missing `before` commit,
@@ -111,7 +120,7 @@ jobs:
           LOA_BEFORE: ${{ github.event.before }}
           LOA_AFTER: ${{ github.event.after }}
           LOA_SHA: ${{ github.sha }}
-        run: ./tools/Get-CiChangeScope.ps1 -EventName $env:LOA_EVENT_NAME -Action $env:LOA_EVENT_ACTION -Before $env:LOA_BEFORE -After $env:LOA_AFTER -Sha $env:LOA_SHA
+        run: ./tools/Get-CiChangeScope.ps1 -EventName $env:LOA_EVENT_NAME -Action $env:LOA_EVENT_ACTION -Before $env:LOA_BEFORE -After $env:LOA_AFTER -Sha $env:LOA_SHA -JobName test
 
       # Required by the emitted-JavaScript syntax guard in tests/HeatmapHtml.Tests.ps1
       # and tests/RemediationPlanHtml.Tests.ps1 (node --check on every inline <script>
@@ -144,8 +153,9 @@ jobs:
         run: npm install --no-save --ignore-scripts docx@9.6.1
 
       # PowerShell 7.7.0, side by side with the runner's system pwsh, in the runner's tool cache: the official Windows
-      # zip, checked against the release's SHA-256 list and Microsoft's Authenticode signature, provisioned once under a
-      # machine-wide lock (two runner services share this machine). A cached copy is re-verified on every run: it must
+      # zip, checked against the release's SHA-256 list and Microsoft's Authenticode signature, provisioned under a
+      # machine-wide lock (needed where runner services share one machine; a hosted runner is a machine of its own, so
+      # there the lock is never contended and the zip is fetched on every run). A cached copy is re-verified on every run: it must
       # still carry a valid Microsoft signature and report 7.7.0, or the job fails instead of running the suite on
       # something else. The step then puts it first on PATH for this job only (GITHUB_PATH), so every later step runs on
       # 7.7.0, and so does every child 'pwsh' the suite starts: its shard workers (tools/Invoke-LoaSuite.ps1 uses its own
@@ -222,13 +232,13 @@ jobs:
 
       # Every Install-Module in this repository's workflows runs inside ONE machine-wide named
       # lock (the same one in script-analysis.yml) and installs a module only when that exact
-      # version is missing. The two runner services on this machine share one CurrentUser
-      # module folder and one TEMP, and a push starts this job and the analysis job together:
-      # two `Install-Module -Force` calls at once would overwrite a module folder another job
-      # has already loaded. Installing only what is missing means a warm machine installs
-      # nothing and holds the lock for seconds, and a version that is installed is never
-      # written again. Waiting more than 10 minutes for the lock fails the step (this job's
-      # cap is 60). A holder that is killed leaves the lock abandoned; the next job takes it.
+      # version is missing. That matters where runner services share one machine, one
+      # CurrentUser module folder and one TEMP: two `Install-Module -Force` calls at once would
+      # overwrite a module folder another job has already loaded, and a warm machine installs
+      # nothing. On a hosted runner each job has a machine of its own, so the lock is never
+      # contended and whatever the image lacks is installed on every run. Waiting more than 10
+      # minutes for the lock fails the step (this job's cap is 60). A holder that is killed
+      # leaves the lock abandoned; the next job takes it.
       #
       # Each install retries: the PowerShell Gallery is intermittently unreachable
       # ("Unable to resolve package source 'https://www.powershellgallery.com/api/v2'"),
@@ -248,7 +258,7 @@ jobs:
       #    dependency.
       #  - Microsoft.Graph.Authentication and Microsoft.Graph.Identity.DirectoryManagement 2.36.1:
       #    the suite mocks Microsoft Graph SDK cmdlets and Pester can only mock a command that
-      #    exists; the hosted image had Graph preinstalled, a self-hosted runner does not.
+      #    exists, and the pin must not depend on what a runner image happens to carry.
       #    Authentication goes first because DirectoryManagement requires it.
       #  - ImportExcel 7.8.10, the version the suite is gated on locally. ExcelWriter.Tests.ps1
       #    and SummaryXLS.Tests.ps1 self-skip without it.
@@ -356,23 +366,74 @@ jobs:
               }
           }
 
-          # The suite runs as three shards in child pwsh processes (tools/Invoke-LoaSuite.ps1), the
-          # test files split by the seconds each takes (tools/LoaSuite.Timings.psd1); in one process
-          # it took 459 s in CI run 37985601025. A shard process starts with nothing loaded, so the
+          # This job runs one slice of the suite: the test files are split four ways by the seconds each
+          # takes (tools/LoaSuite.Timings.psd1), and this slice's quarter runs as four shards in child pwsh
+          # processes (tools/Invoke-LoaSuite.ps1). A shard process starts with nothing loaded, so the
           # pins above are not inherited: the same ones are imported in every shard (keep the list
           # in step with the pin block). The step fails on anything that is not a clean pass -- a
           # failed test, a test file that does not parse or whose Describe throws while Pester
           # discovers it (neither counts as a failed test), a shard that crashes, times out or
           # writes no result, a file that was not run.
-          ./tools/Invoke-LoaSuite.ps1 -Shards 3 -PinnedModule 'Microsoft.Graph.Authentication=2.36.1', 'Microsoft.Graph.Identity.DirectoryManagement=2.36.1', 'ImportExcel=7.8.10'
+          ./tools/Invoke-LoaSuite.ps1 -Slice ${{ matrix.slice }} -SliceCount 4 -Shards 4 -PinnedModule 'Microsoft.Graph.Authentication=2.36.1', 'Microsoft.Graph.Identity.DirectoryManagement=2.36.1', 'ImportExcel=7.8.10'
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-      # Everything the runner wrote: its plan, suite-result.json (the totals and the failed checks)
-      # and, for each shard, the NUnit XML (shard-N.xml; the shards' files together hold every
-      # test), the result and the console log.
+      # Everything the runner wrote for this slice: its plan, suite-result.json (the totals, the failed
+      # checks and the slice's files; the `test` job reads it) and, for each shard, the NUnit XML
+      # (shard-N.xml; the shards' files of the four slices together hold every test), the result and the
+      # console log.
       - name: Upload Test Results
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always() && steps.scope.outputs.docs_only != 'true'
         with:
+          name: test-results-slice-${{ matrix.slice }}
+          path: output/test-shards/
+
+  test:
+    # The one check to read, and the one the Markdown-only skip looks up on the previous head. It waits for the four
+    # slices and runs whatever they ended as, so a failed or cancelled slice ends this job red instead of leaving it out.
+    # Nothing beside always() may stand in this condition: a job that is skipped reads as passed.
+    needs: slice
+    if: always()
+    runs-on: windows-latest
+    # Seconds of work: a shallow checkout, four small downloads and the sums. Ten minutes stop a hang.
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Download the slices' results
+        if: needs.slice.outputs.docs_only != 'true'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: test-results-slice-*
+          path: slices
+
+      # Adds the four slices up and prints the totals line (Passed=... Total=... Containers=... Slices=4). It fails on a
+      # slice that is missing, did not pass or ran another commit, and when the slices do not hold every test file under
+      # tests/ exactly once; a slice that crashed before it wrote a result is a missing slice. Needs no Pester.
+      - name: Add the slices up
+        if: needs.slice.outputs.docs_only != 'true'
+        shell: pwsh
+        run: |
+          ./tools/Invoke-LoaSuite.ps1 -MergeFrom slices -SliceCount 4
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      # The merged suite-result.json: the totals and one entry per slice.
+      - name: Upload Test Results
+        if: always() && needs.slice.outputs.docs_only != 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
           name: test-results
           path: output/test-shards/
+
+      # Belt and braces: whatever the steps above made of it, a slice job that did not end green ends this job red. On a
+      # Markdown-only change the slices end green with every step skipped, and so does this job.
+      - name: Fail when a slice job did not succeed
+        if: always() && needs.slice.result != 'success'
+        shell: pwsh
+        env:
+          LOA_SLICE_RESULT: ${{ needs.slice.result }}
+        run: |
+          Write-Host "::error::The slice jobs ended as '$env:LOA_SLICE_RESULT', not 'success'."
+          exit 1

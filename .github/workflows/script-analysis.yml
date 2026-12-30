@@ -21,15 +21,20 @@ concurrency:
 
 jobs:
   analyze:
-    # Defence in depth: a pull request from a FORK never runs on the owner's machine, because
-    # it would execute untrusted code there. Fork pull-request workflows are also switched off
-    # in the repository settings today, so this condition only matters if that setting ever
-    # changes; a push to master and a pull request from this repository are unaffected.
+    # A pull request from a FORK is not meant to run on the owner's machine: it would execute
+    # untrusted code there. A push to master and a pull request from this repository are
+    # unaffected. This condition is no security boundary: the repository is public since
+    # 2026-12-20, and a fork's pull request brings its own copy of this file, without the
+    # condition if it likes. What stands between a fork and this machine is the repository
+    # setting that holds a fork's workflows for the owner's approval: never approve such a run
+    # without reading what the pull request does to .github/workflows.
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
-    # GitHub-hosted jobs are refused for this private repository since 2026-10-05 (failed
-    # account payments / spending limit), so the gate runs on the repository owner's own
-    # Windows machine, installed as a Windows service under NT AUTHORITY\NETWORK SERVICE (a
-    # built-in account). The repository is private, so only collaborators can trigger a run.
+    # The gate runs on the repository owner's own Windows machine, installed as a Windows
+    # service under NT AUTHORITY\NETWORK SERVICE (a built-in account), and not on a hosted
+    # runner like the test suite: PSScriptAnalyzer 1.25.0 fails at random on the 2-core hosted
+    # runner (the first of two runs there on 2026-12-30 ended in a NullReferenceException) and
+    # has not done so in a whole-repository scan on this machine. The repository is public:
+    # see the note on forks above.
     # The machine needs PowerShell 7 (pwsh) and git on its system PATH, and no junction or
     # symbolic link may sit anywhere in the runner folder's path (the analyzer refuses
     # reparse points). Three runner services run on this machine, all under that account, so
