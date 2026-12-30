@@ -1520,10 +1520,14 @@ Describe 'LoaSuite limits -- the shard limit and the cap of the CI job' {
         $shardSeconds = [int]$parameter[0].DefaultValue.SafeGetValue()
 
         $workflow = Get-Content -LiteralPath (Join-Path $script:repoRoot '.github/workflows/pester.yml') -Raw
+        # Two jobs, in this order: the slice job, which runs shards, and the job that adds the slices up, which runs none.
         $caps = [regex]::Matches($workflow, '(?m)^    timeout-minutes: (\d+)\s*$')
-        $caps.Count | Should -Be 1 -Because 'the workflow has one job, and that job has a cap'
+        $caps.Count | Should -Be 2 -Because 'the workflow has two jobs, and each has a cap'
         $calls = [regex]::Matches($workflow, '(?m)^\s+\./tools/Invoke-LoaSuite\.ps1 .*$')
-        $calls.Count | Should -Be 1
+        $calls.Count | Should -Be 2
+        $calls[0].Value | Should -Match ' -Slice ' -Because 'the first call is the one that runs shards'
+        $calls[1].Value | Should -Match ' -MergeFrom ' -Because 'the second only adds results up'
+        $workflow.IndexOf($caps[0].Value) | Should -BeLessThan $workflow.IndexOf($calls[0].Value) -Because 'the first cap is the cap of the job that runs shards'
         $calls[0].Value | Should -Not -Match '-Timeout' -Because 'the default read above must be the limit CI runs with'
 
         (([int]$caps[0].Groups[1].Value * 60) - $shardSeconds) | Should -BeGreaterOrEqual 900

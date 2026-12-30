@@ -743,10 +743,23 @@ Describe 'The workflows use the scope step' {
             $text = Get-Content -LiteralPath (Join-Path $script:workflowDir $Name) -Raw
             (@($text -split "`r?`n" | Where-Object { $_ -notmatch '^\s*#' })) -join "`n"
         }
-        function script:Get-WorkflowStep {
-            param([Parameter(Mandatory)][string]$Name)
+        function script:Get-WorkflowJob {
+            # The text of one job: from its "  <id>:" line up to the next job's. Without -Job, the first job of the file.
+            param([Parameter(Mandatory)][string]$Name, [string]$Job)
             $code = Get-WorkflowCode -Name $Name
-            $inSteps = $code.Substring($code.IndexOf("`n    steps:") + 1)
+            $inJobs = $code.Substring($code.IndexOf("`njobs:") + 1)
+            $blocks = [ordered]@{}
+            foreach ($match in [regex]::Matches($inJobs, '(?ms)^  ([A-Za-z_-]+):[ \t]*\n(.*?)(?=^  [A-Za-z_-]+:[ \t]*$|\z)')) { $blocks[$match.Groups[1].Value] = $match.Groups[2].Value }
+            if ($blocks.Count -eq 0) { throw "No job found in $Name." }
+            if (-not $Job) { return $blocks[0] }
+            if (-not $blocks.Contains($Job)) { throw "$Name has no job '$Job' (it has: $(@($blocks.Keys) -join ', '))." }
+            $blocks[$Job]
+        }
+        function script:Get-WorkflowStep {
+            # The steps of one job (the first job of the file unless -Job names another).
+            param([Parameter(Mandatory)][string]$Name, [string]$Job)
+            $block = Get-WorkflowJob -Name $Name -Job $Job
+            $inSteps = $block.Substring($block.IndexOf("    steps:"))
             $parts = [regex]::Split($inSteps, '(?m)^      - ')
             @($parts | Select-Object -Skip 1 | ForEach-Object { '      - ' + $_ })
         }
@@ -795,10 +808,29 @@ Describe 'The workflows use the scope step' {
         $steps[0] | Should -BeLike '*fetch-depth: 0*'
     }
 
-    It 'runs the sharded suite from the Pester workflow with two shards, one for each core of the hosted runner, and uploads what the runner writes' {
+    It 'reads a workflow job by job: the first job without a name, any job by its id, and no step of another job' {
+        # The checks below read one job's steps. A reader that ran on into the next job would let that job's steps
+        # satisfy, or break, a check about this one.
+        $first = @(Get-WorkflowStep -Name 'pester.yml')
+        $slice = @(Get-WorkflowStep -Name 'pester.yml' -Job 'slice')
+        $test = @(Get-WorkflowStep -Name 'pester.yml' -Job 'test')
+        ($first -join '') | Should -BeExactly ($slice -join '') -Because 'slice is the first job of the file'
+        $slice.Count | Should -Be 8
+        $test.Count | Should -Be 5
+        ($slice -join '') | Should -Not -BeLike '*-MergeFrom*'
+        ($test -join '') | Should -Not -BeLike '*Get-CiChangeScope.ps1*'
+        { Get-WorkflowStep -Name 'pester.yml' -Job 'absent' } | Should -Throw "*has no job 'absent'*"
+        @(Get-WorkflowStep -Name 'script-analysis.yml').Count | Should -BeGreaterThan 3
+    }
+
+    It 'runs the suite as four slices of four shards, one job each, and uploads what each runner writes' {
+        # One hosted runner needs 52 to 73 minutes for the whole suite (measured 2026-12-30), so the suite is spread over
+        # four of them. The matrix, the count the slices are told and the count the merge expects are one number.
+        $job = Get-WorkflowJob -Name 'pester.yml' -Job 'slice'
+        $job | Should -BeLike '*strategy:*fail-fast: false*matrix:*slice: `[1, 2, 3, 4`]*' -Because 'a failed slice must not cancel the others: the test job reports all of them'
         $run = @(Get-WorkflowStep -Name 'pester.yml' | Where-Object { $_ -like '*name: Run Pester Tests*' })
         $run.Count | Should -Be 1
-        $run[0] | Should -BeLike '*./tools/Invoke-LoaSuite.ps1 -Shards 2 *'
+        $run[0] | Should -BeLike '*./tools/Invoke-LoaSuite.ps1 -Slice ${{ matrix.slice }} -SliceCount 4 -Shards 4 *'
         $run[0] | Should -BeLike '*if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }*'
         $run[0] | Should -Not -BeLike '*Invoke-Pester*' -Because 'the runner starts Pester, in its shards'
         foreach ($pin in 'Microsoft.Graph.Authentication=2.36.1', 'Microsoft.Graph.Identity.DirectoryManagement=2.36.1', 'ImportExcel=7.8.10') {
@@ -806,6 +838,39 @@ Describe 'The workflows use the scope step' {
         }
         $upload = @(Get-WorkflowStep -Name 'pester.yml' | Where-Object { $_ -like '*actions/upload-artifact@*' })
         $upload[0] | Should -BeLike '*path: output/test-shards/*'
+        $upload[0] | Should -BeLike '*name: test-results-slice-${{ matrix.slice }}*' -Because 'four jobs cannot upload under one name, and the test job downloads by this pattern'
+    }
+
+    It 'looks up the previous run of the job that adds the slices up, and hands its own decision to that job' {
+        # A slice's check runs are named "slice (n)", so the scope step is told the job whose verdict counts: test.
+        $steps = @(Get-WorkflowStep -Name 'pester.yml')
+        $steps[1] | Should -BeLike '*./tools/Get-CiChangeScope.ps1 * -JobName test*'
+        @((Get-WorkflowCode -Name 'pester.yml') -split "`n" | Where-Object { $_ -match '^  test:\s*$' }).Count | Should -Be 1 -Because 'the job the lookup names must exist under that id'
+        (Get-WorkflowJob -Name 'pester.yml' -Job 'slice') | Should -BeLike '*outputs:*docs_only: ${{ steps.scope.outputs.docs_only }}*'
+    }
+
+    It 'adds the slices up in one job named test, which runs whatever the slices ended as and fails unless they succeeded' {
+        $job = Get-WorkflowJob -Name 'pester.yml' -Job 'test'
+        $job | Should -BeLike '*needs: slice*'
+        $job | Should -BeLike "*if: always() && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)*" -Because 'without always() a failed slice would skip this job, and a skipped check reads as nothing wrong'
+        $steps = @(Get-WorkflowStep -Name 'pester.yml' -Job 'test')
+        $skipGate = "if: needs.slice.outputs.docs_only != 'true'"
+        $steps[0] | Should -BeLike '*actions/checkout@*'
+        $download = @($steps | Where-Object { $_ -like '*actions/download-artifact@*' })
+        $download.Count | Should -Be 1
+        $download[0] | Should -Match 'actions/download-artifact@[0-9a-f]{40} '
+        $download[0] | Should -BeLike '*pattern: test-results-slice-`**path: slices*'
+        $download[0] | Should -BeLike "*$skipGate*"
+        $merge = @($steps | Where-Object { $_ -like '*Invoke-LoaSuite.ps1*' })
+        $merge.Count | Should -Be 1
+        $merge[0] | Should -BeLike '*./tools/Invoke-LoaSuite.ps1 -MergeFrom slices -SliceCount 4*'
+        $merge[0] | Should -BeLike '*if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }*'
+        $merge[0] | Should -BeLike "*$skipGate*"
+        $steps.IndexOf($download[0]) | Should -BeLessThan $steps.IndexOf($merge[0])
+        $guard = $steps[-1]
+        $guard | Should -BeLike "*if: always() && needs.slice.result != 'success'*" -Because 'a slice job that did not end green ends this job red, whatever the merge made of it'
+        $guard | Should -BeLike '*exit 1*'
+        foreach ($step in $steps) { $step | Should -Not -BeLike '*github.token*' -Because 'only the scope step reads the token' }
     }
     It 'runs the suite on a verified PowerShell 7.7.0, provisioned before the modules are installed and the suite starts' {
         # PowerShell 7.7 is the one runtime the LOA supports (README, Requirements). The job provisions 7.7.0 itself, checked, and puts it
@@ -974,10 +1039,10 @@ Describe 'The runners: the test and analysis jobs and the seat sweep never wait 
     # the two labelled loa-test (LOA, LOA 2), and the seat sweep on the one labelled seat-sweep (LOA 3), which it holds
     # for an hour or more. The analysis stays because PSScriptAnalyzer 1.25.0 fails at random on the 2-core hosted runner
     # (it did on the first of two runs there, 2026-12-30) and has not done so in a whole-repository scan on this machine.
-    It 'runs the test suite on a GitHub-hosted Windows runner, never on the owner''s machine' {
+    It 'runs the test suite on GitHub-hosted Windows runners, never on the owner''s machine' {
         $code = (@((Get-Content -LiteralPath (Join-Path $script:workflowDir 'pester.yml') -Raw) -split "`r?`n" | Where-Object { $_ -notmatch '^\s*#' })) -join "`n"
         $runsOn = @([regex]::Matches($code, '(?m)^\s+runs-on:\s*(.+)$') | ForEach-Object { $_.Groups[1].Value.Trim() })
-        $runsOn | Should -Be @('windows-latest')
+        $runsOn | Should -Be @('windows-latest', 'windows-latest') -Because 'the slice job and the job that adds the slices up'
         $code | Should -Not -Match 'self-hosted' -Because 'a self-hosted label would put the suite back on the owner''s machine'
     }
     It 'runs the analysis on the runners labelled loa-test, never on the sweep''s' {
