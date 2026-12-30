@@ -9,6 +9,9 @@ using module ..\modules\Classes.psm1
 # HOW THE SEATS ARE BUILT. A raw email report row goes through the real Build-UserContext, the whole scenario set in order, the real
 # row, a CSV round trip and the real remediation plan. Synthetic contoso seats, production email thresholds (50 / 500).
 #
+# Since register item 14 (2026-12-30) card 030's EUR 0 card no longer keeps card 090 down, except where it suggests a shared mailbox,
+# where calls were recorded and in the onboarding window. Those rows hold the Teams-free move alone (Assert-CalSwapOnly).
+#
 # A test marked (control) passes on master 7f627bd: it is there so that the change cannot satisfy the others by removing what must stay.
 
 BeforeDiscovery {
@@ -152,6 +155,19 @@ BeforeAll {
         $Value | Should -Be $Amount -Because $Because
     }
     function script:Get-CalRowMoney { param($Run) return $Run.Row.'Estimated Annual Savings (EUR)' }
+    # Register item 14 (owner decision 2026-12-30): 030's EUR 0 card for an account in use keeps the account, so card 090's move to the
+    # suite without Teams books beside it. It is the only saving on the row, and the account is in that card's package and no other.
+    function script:Assert-CalSwapOnly {
+        param($Run, [decimal]$Amount = 93.48d)
+        $card = @(Get-CalCard $Run 'NEVER_SIGNED_IN')
+        $card.Count | Should -Be 1
+        Assert-CalMoney $card[0].Savings 0 'card 030 itself books nothing'
+        $card[0].Metadata['AccountInUse'] | Should -BeTrue
+        @($Run.Recs | Where-Object { $_.Savings -gt 0 } | ForEach-Object { $_.Tag }) | Should -Be @('TEAMS_UNBUNDLING') -Because 'no other card books'
+        Assert-CalMoney (Get-CalRowMoney $Run) $Amount 'the row'
+        $packages = Get-CalPackages $Run
+        @($packages.Keys | Where-Object { $packages[$_] -contains $Run.Seat.Ctx.UPN }) | Should -Be @('Swap to Teams-free suite (EEA)')
+    }
 }
 
 AfterAll {
@@ -317,6 +333,68 @@ Describe 'Finding 28 card 275: the standalone mailbox with no mail and a calenda
     }
 }
 
+Describe 'Card 091: the standalone Teams license with no Teams activity and a calendar (owner decision 2026-12-30)' {
+    # The card books the license on "no use of the bundled Exchange Online Kiosk mailbox". Desktop apps are the use that keeps 050 off
+    # the seat and that 091 does not count, so the measured-zero twin books. No seat here carries card 030; those beside it are in
+    # tests/HoldWaitingRemovalStandDown.Tests.ps1.
+    BeforeAll {
+        function script:Invoke-CalTeams {
+            param([AllowNull()][hashtable]$Mail = $script:calZeroMail, [switch]$CalendarOnly, [string]$Upn = 'seat@contoso.com')
+            $seat = New-CalSeat -Skus @('Microsoft_Teams_EEA_New') -Mail $Mail -Upn $Upn
+            if (-not $CalendarOnly) { $seat.Ctx.UsesDesktop = $true; $seat.Ctx.HasAnyActivity = $true }
+            $run = Invoke-CalSet $seat
+            (Get-CalCard $run 'NEVER_SIGNED_IN').Count | Should -Be 0 -Because 'these are the accounts without card 030'
+            return $run
+        }
+        function script:Assert-CalTeamsBooked {
+            param($Run)
+            $card = @(Get-CalCard $Run 'TEAMS_STANDALONE_SHELFWARE')
+            $card.Count | Should -Be 1
+            Assert-CalMoney $card[0].Savings 88.80d '091'
+            $card[0].Tier | Should -Be 1
+            Assert-CalMoney (Get-CalRowMoney $Run) 88.80d 'the row'
+        }
+        function script:Assert-CalTeamsDown {
+            param($Run)
+            (Get-CalCard $Run 'TEAMS_STANDALONE_SHELFWARE').Count | Should -Be 0
+            Assert-CalMoney (Get-CalRowMoney $Run) 0 'the row'
+        }
+    }
+    It '(control) a measured-zero calendar is booked as before' {
+        Assert-CalTeamsBooked (Invoke-CalTeams)
+    }
+    It '<Name>: the card stands down in the whole set and the row books nothing' -ForEach $script:calUsed {
+        $mail = @{ Send = 0; Receive = 0; Read = 0; Created = $Created; Interacted = $Interacted }
+        Assert-CalTeamsDown (Invoke-CalTeams -Mail $mail)
+        Assert-CalTeamsDown (Invoke-CalTeams -Mail $mail -CalendarOnly)
+    }
+    It 'a blank or invalid cell on a present column withholds the claim: <Cell> in <Column>' -ForEach @(
+        @{ Cell = '';    Column = 'Created' }, @{ Cell = '';    Column = 'Interacted' }
+        @{ Cell = 'x3';  Column = 'Created' }, @{ Cell = $null; Column = 'Interacted' }
+    ) {
+        $mail = $script:calZeroMail.Clone(); $mail[$Column] = $Cell
+        Assert-CalTeamsDown (Invoke-CalTeams -Mail $mail -Upn 'unread@contoso.com')
+    }
+    It 'a positive count beside a missing column still stands the card down' {
+        Assert-CalTeamsDown (Invoke-CalTeams -Mail @{ Send = 0; Receive = 0; Read = 0; Interacted = 35 })
+    }
+    It '(control) <Why> keeps the booking: nothing says the calendar was used' -ForEach @(
+        @{ Why = 'a report without the meeting columns'; Mail = @{ Send = 0; Receive = 0; Read = 0 } }
+        @{ Why = 'an account without a report row';      Mail = $null }
+    ) {
+        Assert-CalTeamsBooked (Invoke-CalTeams -Mail $Mail)
+    }
+    It '(control) calendar use beside mail keeps the EUR 0 review card, which already says the bundled mailbox shows activity' {
+        $run = Invoke-CalTeams -Mail @{ Send = 0; Receive = 30; Read = 0; Created = 9; Interacted = 35 }
+        $card = @(Get-CalCard $run 'TEAMS_STANDALONE_SHELFWARE')
+        $card.Count | Should -Be 1
+        Assert-CalMoney $card[0].Savings 0 '091'
+        $card[0].Tier | Should -Be 2
+        $card[0].Text | Should -Match 'the bundled Exchange Online Kiosk mailbox, Office for the Web, SharePoint, or OneDrive shows activity'
+        Assert-CalMoney (Get-CalRowMoney $run) 0 'the row'
+    }
+}
+
 Describe 'Finding 28 card 040: the dormant account with no mail and a calendar' {
     It '(control) the priced shared-mailbox conversion of a received-mail account is the same card, price and package beside a calendar: <Name>' -ForEach $script:calUsed {
         $base = Invoke-CalSet (New-CalSeat -Skus 'ENTERPRISEPACK' -Arm dormant -MailboxMB 200 -Mail @{ Send = 0; Receive = 150; Read = 0; Created = 0; Interacted = 0 })
@@ -451,14 +529,14 @@ Describe 'Finding 28 card 030: the account with no sign-in on record and a calen
         $card[0].Metadata['RemediationIneligible'] | Should -BeTrue
         $card[0].Text | Should -Match ([regex]::Escape("yet activity was detected in the last 90 days (calendar activity: $Says)"))
         $card[0].Text | Should -Not -Match 'genuinely never signed in'
-        Assert-CalMoney (Get-CalRowMoney $run) 0 'the row'
+        Assert-CalSwapOnly $run
         (Get-CalCsvRow $run).'Remediation Ineligible Tags' | Should -Match 'NEVER_SIGNED_IN'
         (Get-CalPackages $run).Keys | Should -Not -Contain 'Reclaim never-used licenses'
     }
     It 'beside an automation reading the whole account is not booked: <Name>' -ForEach $script:calUsed {
         $run = Invoke-CalSet (New-CalSeat -Skus 'ENTERPRISEPACK' -Arm never -Verdict 'Automation' -Mail @{ Send = 0; Receive = 0; Read = 0; Created = $Created; Interacted = $Interacted })
         (Get-CalTags $run) | Should -Not -Contain 'AUTOMATION_ACCOUNT'
-        Assert-CalMoney (Get-CalRowMoney $run) 0 'the row'
+        Assert-CalSwapOnly $run
         (Get-CalCard $run 'NEVER_SIGNED_IN').Count | Should -Be 1
     }
     It '(control) a verdict that reads automation books the whole account on a measured-zero calendar' {
@@ -473,17 +551,17 @@ Describe 'Finding 28 card 030: the account with no sign-in on record and a calen
         Assert-CalMoney $card[0].Savings 0 'NEVER_SIGNED_IN'
         $card[0].Tier | Should -Be 2
         $card[0].Metadata['RemediationIneligible'] | Should -BeTrue
-        Assert-CalMoney (Get-CalRowMoney $run) 0 'the row'
+        Assert-CalSwapOnly $run
     }
     It 'the service name does not book what the automation reading leaves beside a calendar' {
         $run = Invoke-CalSet (New-CalSeat -Skus 'ENTERPRISEPACK' -Arm never -Upn 'svc_scan@contoso.com' -Verdict 'Automation' -Mail @{ Send = 0; Receive = 0; Read = 0; Created = 9; Interacted = 0 })
         (Get-CalTags $run) | Should -Not -Contain 'AUTOMATION_ACCOUNT'
-        Assert-CalMoney (Get-CalRowMoney $run) 0 'the row'
+        Assert-CalSwapOnly $run
     }
     It 'sent mail beside the calendar does not restore the service-name booking, and no package acts on the card' {
         $run = Invoke-CalSet (New-CalSeat -Skus 'ENTERPRISEPACK' -Arm never -Upn 'svc_scan@contoso.com' -Mail @{ Send = 20; Receive = 30; Read = 0; Created = 9; Interacted = 0 })
         (Get-CalTags $run) | Should -Not -Contain 'AUTOMATION_ACCOUNT'
-        Assert-CalMoney (Get-CalRowMoney $run) 0 'the row'
+        Assert-CalSwapOnly $run
         (Get-CalCard $run 'NEVER_SIGNED_IN')[0].Metadata['RemediationIneligible'] | Should -BeTrue
         (Get-CalPackages $run).Keys | Should -Not -Contain 'Reclaim never-used licenses'
     }
@@ -505,7 +583,7 @@ Describe 'Finding 28 card 030: the account with no sign-in on record and a calen
         @($card[0].Text -split '(?<=\.)\s+(?=[A-Z])').Count | Should -BeLessOrEqual 7
         $card[0].Text | Should -Match 'calendar activity: 9 meetings created'
         $card[0].Text | Should -Not -Match 'shared-mailbox conversion|conversion to a shared mailbox'
-        Assert-CalMoney (Get-CalRowMoney $run) 0 'the row'
+        Assert-CalSwapOnly $run
     }
     It 'a held seat quotes the sign-in reading and says nothing about a conversion: <Name>' -ForEach @(
         @{ Name = 'no mail';               Seat = @{ Mail = @{ Send = 0;  Receive = 0;   Read = 0; Created = 9; Interacted = 0 } };                    Quoted = $true }
@@ -526,7 +604,7 @@ Describe 'Finding 28 card 030: the account with no sign-in on record and a calen
         $card[0].Metadata['RemediationIneligible'] | Should -BeTrue
         $card[0].Text.Contains('consistent with unattended automation') | Should -Be $Quoted
         $card[0].Text | Should -Not -Match 'shared-mailbox conversion|conversion to a shared mailbox'
-        Assert-CalMoney (Get-CalRowMoney $run) 0 'the row'
+        if ($Quoted) { Assert-CalSwapOnly $run } else { Assert-CalMoney (Get-CalRowMoney $run) 0 'the row' }   # Teams client use leaves card 090 nothing to propose
     }
     It 'the same automation reading without a service name gets no conversion either: <MailboxMB> MB' -ForEach @(
         @{ MailboxMB = 200 }
@@ -561,21 +639,21 @@ Describe 'Finding 28 card 030: the account with no sign-in on record and a calen
     }
     # The same arm beside every other measured activity: a name explains none of it away, as on the dormant card.
     It 'a service-pattern account with measured activity is reviewed, not booked: <Name>' -ForEach @(
-        @{ Name = 'sent mail';            Says = 'email activity';               Set = { param($c) $c.EmailSend = 20; $c.EmailTotal = 20 } }
-        @{ Name = 'one message sent';     Says = 'email activity';               Set = { param($c) $c.EmailSend = 1; $c.EmailTotal = 1 } }
-        @{ Name = 'a little mail in';     Says = 'received mail in the last 90'; Set = { param($c) $c.EmailReceive = 30; $c.EmailTotal = 30 } }
-        @{ Name = 'mail read';            Says = 'mailbox read activity';        Set = { param($c) $c.EmailRead = 4 } }
-        @{ Name = 'Teams activity';       Says = 'Teams activity';               Set = { param($c) $c.TeamsTotal = 5; $c.TeamsChatMsg = 5 } }
-        @{ Name = 'a meeting organized';  Says = 'organized Teams meetings';     Set = { param($c) $c.TeamsMeetingsOrganized = 1 } }
-        @{ Name = 'Teams desktop client'; Says = 'Teams client usage: desktop';  Set = { param($c) $c.TeamsUsesDesktop = $true } }
-        @{ Name = 'Teams web client';     Says = 'Teams client usage: web';      Set = { param($c) $c.TeamsUsesWeb = $true } }
-        @{ Name = 'Teams mobile client';  Says = 'Teams client usage: mobile';   Set = { param($c) $c.TeamsUsesMobile = $true } }
-        @{ Name = 'OneDrive sync';        Says = 'OneDrive activity';            Set = { param($c) $c.ODTotal = 5; $c.ODSynced = 5 } }
-        @{ Name = 'SharePoint files';     Says = 'SharePoint activity';          Set = { param($c) $c.SPTotal = 5; $c.SPViewed = 5 } }
-        @{ Name = 'desktop apps';         Says = 'desktop app usage';            Set = { param($c) $c.UsesDesktop = $true } }
-        @{ Name = 'web apps';             Says = 'web app usage';                Set = { param($c) $c.UsesWeb = $true } }
-        @{ Name = 'mobile apps';          Says = 'mobile app usage';             Set = { param($c) $c.UsesMobile = $true } }
-        @{ Name = 'Power BI report view'; Says = 'Power BI';                     Set = { param($c) $c.PbiRole = 'Viewer'; $c.PbiEventCount = 3 } }
+        @{ Swap = $true;  Name = 'sent mail';            Says = 'email activity';               Set = { param($c) $c.EmailSend = 20; $c.EmailTotal = 20 } }
+        @{ Swap = $true;  Name = 'one message sent';     Says = 'email activity';               Set = { param($c) $c.EmailSend = 1; $c.EmailTotal = 1 } }
+        @{ Swap = $false; Name = 'a little mail in';     Says = 'received mail in the last 90'; Set = { param($c) $c.EmailReceive = 30; $c.EmailTotal = 30 } }
+        @{ Swap = $true;  Name = 'mail read';            Says = 'mailbox read activity';        Set = { param($c) $c.EmailRead = 4 } }
+        @{ Swap = $false; Name = 'Teams activity';       Says = 'Teams activity';               Set = { param($c) $c.TeamsTotal = 5; $c.TeamsChatMsg = 5 } }
+        @{ Swap = $false; Name = 'a meeting organized';  Says = 'organized Teams meetings';     Set = { param($c) $c.TeamsMeetingsOrganized = 1 } }
+        @{ Swap = $false; Name = 'Teams desktop client'; Says = 'Teams client usage: desktop';  Set = { param($c) $c.TeamsUsesDesktop = $true } }
+        @{ Swap = $false; Name = 'Teams web client';     Says = 'Teams client usage: web';      Set = { param($c) $c.TeamsUsesWeb = $true } }
+        @{ Swap = $false; Name = 'Teams mobile client';  Says = 'Teams client usage: mobile';   Set = { param($c) $c.TeamsUsesMobile = $true } }
+        @{ Swap = $true;  Name = 'OneDrive sync';        Says = 'OneDrive activity';            Set = { param($c) $c.ODTotal = 5; $c.ODSynced = 5 } }
+        @{ Swap = $true;  Name = 'SharePoint files';     Says = 'SharePoint activity';          Set = { param($c) $c.SPTotal = 5; $c.SPViewed = 5 } }
+        @{ Swap = $true;  Name = 'desktop apps';         Says = 'desktop app usage';            Set = { param($c) $c.UsesDesktop = $true } }
+        @{ Swap = $true;  Name = 'web apps';             Says = 'web app usage';                Set = { param($c) $c.UsesWeb = $true } }
+        @{ Swap = $true;  Name = 'mobile apps';          Says = 'mobile app usage';             Set = { param($c) $c.UsesMobile = $true } }
+        @{ Swap = $true;  Name = 'Power BI report view'; Says = 'Power BI';                     Set = { param($c) $c.PbiRole = 'Viewer'; $c.PbiEventCount = 3 } }
     ) {
         $seat = New-CalSeat -Skus 'ENTERPRISEPACK' -Arm never -Upn 'svc_scan@contoso.com'
         & $Set $seat.Ctx
@@ -592,7 +670,7 @@ Describe 'Finding 28 card 030: the account with no sign-in on record and a calen
         $card[0].Confidence | Should -BeExactly 'Review'
         $card[0].Text.Contains($Says) | Should -BeTrue -Because "the card names the activity: $($card[0].Text)"
         $card[0].Metadata['RemediationIneligible'] | Should -BeTrue
-        Assert-CalMoney (Get-CalRowMoney $run) 0 'the row'
+        if ($Swap) { Assert-CalSwapOnly $run } else { Assert-CalMoney (Get-CalRowMoney $run) 0 'the row' }
         (Get-CalPackages $run).Keys | Should -Not -Contain 'Convert automation to workload identity'
         (Get-CalPackages $run).Keys | Should -Not -Contain 'Reclaim never-used licenses'
     }
@@ -603,7 +681,7 @@ Describe 'Finding 28 card 030: the account with no sign-in on record and a calen
         $seat.Ctx.EmailSend = 20; $seat.Ctx.EmailTotal = 20; $seat.Ctx.HasAnyActivity = $true
         $run = Invoke-CalSet $seat
         (Get-CalTags $run) | Should -Not -Contain 'AUTOMATION_ACCOUNT'
-        Assert-CalMoney (Get-CalRowMoney $run) 0 'the row'
+        Assert-CalSwapOnly $run
     }
     It 'the summary text gives a synchronization account with sent mail no advice meant for a person: <Role>' -ForEach @(
         @{ Role = 'Directory Synchronization Accounts'; Person = $false }
@@ -702,7 +780,7 @@ Describe 'Finding 28 card 030: the account with no sign-in on record and a calen
         $run = Invoke-CalSet (New-CalSeat -Skus 'ENTERPRISEPACK' -Arm never -Mail $Mail)
         $card = Get-CalCard $run 'NEVER_SIGNED_IN'
         $card[0].Tier | Should -Be 2
-        Assert-CalMoney (Get-CalRowMoney $run) 0 'the row'
+        Assert-CalSwapOnly $run
     }
 }
 
@@ -907,7 +985,7 @@ Describe 'Cards 030 and 040: an automation reading beside calendar use gets no s
             return $seat
         }
         function script:Assert-HaNoConversion {
-            param($Run, [string]$Tag)
+            param($Run, [string]$Tag, [decimal]$Amount = 93.48d)
             (Get-CalTags $Run) | Should -Not -Contain 'SHARED_MBX_CANDIDATE'
             $card = Get-CalCard $Run $Tag
             $card.Count | Should -Be 1
@@ -920,15 +998,14 @@ Describe 'Cards 030 and 040: an automation reading beside calendar use gets no s
             $card[0].Text.Contains($script:haEvidence.Trim()) | Should -BeTrue -Because 'the card quotes the sign-in reading that keeps the conversion closed'
             (Get-CalPackages $Run).Keys | Should -Not -Contain 'Convert to shared mailboxes'
             (Get-CalPackages $Run).Keys | Should -Not -Contain 'Review stale sign-in accounts'
-            if ($Tag -eq 'NEVER_SIGNED_IN') { ((Get-CalPackages $Run).Values | ForEach-Object { $_ }) | Should -Not -Contain $Run.Seat.Ctx.UPN -Because 'no package acts on this account' }
+            if ($Tag -eq 'NEVER_SIGNED_IN') { Assert-CalSwapOnly $Run $Amount }
         }
     }
-    It '030, an ordinary name: the review card at EUR 0, no conversion and no package: <Name>' -ForEach $script:calUsed {
+    It '030, an ordinary name: the review card at EUR 0, no conversion and no package of its own: <Name>' -ForEach $script:calUsed {
         $run = Invoke-CalSet (New-HaSeat -Arm never -Created $Created -Interacted $Interacted)
-        (Get-CalTags $run) | Should -Be @('NEVER_SIGNED_IN')
+        (Get-CalTags $run) | Should -Be @('NEVER_SIGNED_IN', 'TEAMS_UNBUNDLING')
         Assert-HaNoConversion $run 'NEVER_SIGNED_IN'
         $run.Recs[0].Text | Should -Match ([regex]::Escape($Says))
-        Assert-CalMoney (Get-CalRowMoney $run) 0 'the row'
     }
     It '030: the archive-size variant of the conversion is closed too' {
         $run = Invoke-CalSet (New-HaSeat -Arm never -MailboxMB 52000)
@@ -936,20 +1013,19 @@ Describe 'Cards 030 and 040: an automation reading beside calendar use gets no s
     }
     It '030: below the conversion limits the review card suggests no conversion either' {
         $run = Invoke-CalSet (New-HaSeat -Arm never -Receive 60)
-        (Get-CalTags $run) | Should -Be @('NEVER_SIGNED_IN')
+        (Get-CalTags $run) | Should -Be @('NEVER_SIGNED_IN', 'TEAMS_UNBUNDLING')
         Assert-HaNoConversion $run 'NEVER_SIGNED_IN'
     }
     It '030: the review card quotes the reading wherever the automation card stood down on calendar use, also without mail' {
         $run = Invoke-CalSet (New-HaSeat -Arm never -Receive 0 -MailboxMB 10)
-        (Get-CalTags $run) | Should -Be @('NEVER_SIGNED_IN')
+        (Get-CalTags $run) | Should -Be @('NEVER_SIGNED_IN', 'TEAMS_UNBUNDLING')
         $run.Recs[0].Text.Contains($script:haEvidence.Trim()) | Should -BeTrue
         $run.Recs[0].Metadata['RemediationIneligible'] | Should -BeTrue
-        Assert-CalMoney (Get-CalRowMoney $run) 0 'the row'
+        Assert-CalSwapOnly $run
     }
-    It '030: on Microsoft 365 E3 the row falls to EUR 0 as well' {
+    It '030: on Microsoft 365 E3 the row keeps the Teams swap alone as well' {
         $run = Invoke-CalSet (New-HaSeat -Arm never -Skus 'SPE_E3')
-        Assert-HaNoConversion $run 'NEVER_SIGNED_IN'
-        Assert-CalMoney (Get-CalRowMoney $run) 0 'the row'
+        Assert-HaNoConversion $run 'NEVER_SIGNED_IN' 38.88d
     }
     It '(control) 030: without an automation reading the mailbox with a calendar converts at High, any name: <Upn>' -ForEach @(
         @{ Upn = 'seat@contoso.com' }
@@ -1026,14 +1102,14 @@ Describe 'Cards 030 and 040: an automation reading beside calendar use gets no s
     }
 }
 
-Describe 'Card 030: the EUR 0 card of an account with measured activity is in no remediation package' {
+Describe 'Card 030: the EUR 0 card of an account with measured activity is in no remediation package of its own' {
     BeforeAll {
         Import-Module "$PSScriptRoot\..\modules\AssessmentText.psm1" -Force -DisableNameChecking
     }
-    It 'the card is marked and the account is in no package: <Name>' -ForEach @(
-        @{ Name = 'sends mail';        Mail = @{ Send = 20; Receive = 30; Read = 0; Created = 0; Interacted = 0 }; TeamsWeb = $false }
+    It 'the card is marked and puts the account in no package: <Name>' -ForEach @(
+        @{ Name = 'sends mail';        Mail = @{ Send = 20; Receive = 30; Read = 0; Created = 0; Interacted = 0 }; TeamsWeb = $false; Swap = $true }
         @{ Name = 'receives mail';     Mail = @{ Send = 0;  Receive = 30; Read = 0; Created = 0; Interacted = 0 }; TeamsWeb = $false }
-        @{ Name = 'reads mail';        Mail = @{ Send = 0;  Receive = 0;  Read = 4; Created = 0; Interacted = 0 }; TeamsWeb = $false }
+        @{ Name = 'reads mail';        Mail = @{ Send = 0;  Receive = 0;  Read = 4; Created = 0; Interacted = 0 }; TeamsWeb = $false; Swap = $true }
         @{ Name = 'Teams client use';  Mail = @{ Send = 0;  Receive = 0;  Read = 0; Created = 0; Interacted = 0 }; TeamsWeb = $true }
         @{ Name = 'mail and calendar'; Mail = @{ Send = 0;  Receive = 12; Read = 0; Created = 9; Interacted = 0 }; TeamsWeb = $false }
     ) {
@@ -1046,7 +1122,7 @@ Describe 'Card 030: the EUR 0 card of an account with measured activity is in no
         (Get-CalCsvRow $run).'Remediation Ineligible Tags' | Should -Match '(^|; )NEVER_SIGNED_IN(;|$)'
         $packages = Get-CalPackages $run
         $packages.Keys | Should -Not -Contain 'Reclaim never-used licenses'
-        ($packages.Values | ForEach-Object { $_ }) | Should -Not -Contain 'seat@contoso.com'
+        if ($Swap) { Assert-CalSwapOnly $run } else { ($packages.Values | ForEach-Object { $_ }) | Should -Not -Contain 'seat@contoso.com' }
     }
     It 'the short summary still states what the audit recorded, not a generic line' {
         $seat = New-CalSeat -Skus 'ENTERPRISEPACK' -Arm never -Mail @{ Send = 0; Receive = 10; Read = 0; Created = 0; Interacted = 0 }
