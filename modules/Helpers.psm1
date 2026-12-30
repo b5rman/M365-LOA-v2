@@ -2856,12 +2856,17 @@ function Get-LoaExchangeDlpGate {
     if ((Get-LoaDlpValue -Source $Tenant -Name 'UserDisabledPlansMap') -is [System.Collections.IDictionary] -and
         (Get-LoaDlpValue -Source $Tenant -Name 'UserLicenseOffTokensMap') -is [System.Collections.IDictionary]) {
         $offEntry = Get-LoaUserLicenseOffEntry -Ctx $Ctx -Tenant $Tenant
+        # Every part number is compared in the held list's cleaned form. A key lookup in the
+        # switched-off entry does not ignore a zero-width character, and -contains does not ignore a space.
+        $offKeys = @(if ($offEntry) { $offEntry.Keys | ForEach-Object { ("$_" -replace '[\u200B\uFEFF]', '').Trim() } })
         # Assigned before use: the helper returns the set behind a unary comma.
         $claimed = Get-PriorClaimedSkus -PriorResults $PriorResults
+        $claimed = @($claimed | ForEach-Object { ("$_" -replace '[\u200B\uFEFF]', '').Trim() })
+        $removed = @($RemovedSkus | ForEach-Object { ("$_" -replace '[\u200B\uFEFF]', '').Trim() })
         $held = @($Ctx.SkuList | ForEach-Object { ("$_" -replace '[\u200B\uFEFF]', '').Trim() })
         foreach ($sku in $script:LoaExchangeDlpSurvivorSkus) {
-            if ($held -notcontains $sku -or $RemovedSkus -contains $sku -or $claimed -contains $sku) { continue }
-            if ($offEntry -and $offEntry.Contains($sku)) { continue }
+            if ($held -notcontains $sku -or $removed -contains $sku -or $claimed -contains $sku) { continue }
+            if ($offKeys -contains $sku) { continue }
             $survivors.Add($sku)
         }
     }
