@@ -481,11 +481,14 @@ Describe 'The remediation plan trues down paid seats only' {
 
 Describe 'The dashboard reads a paid-part pool row' {
     BeforeAll {
-        Import-Module (Join-Path $script:ppRoot 'modules\Classes.psm1') -Force -DisableNameChecking
         $folder = Join-Path $TestDrive 'heatmap'
         New-Item -ItemType Directory -Path $folder -Force | Out-Null
         # The dashboard reads the full account-row column set, so this one row comes from the production row builder.
-        $context = & (Get-Module Classes) { [UserContext]::new() }
+        # The context is of the class Build-UserRow itself takes. This block used to re-import the class file by force. Once a process
+        # has loaded more script files than PowerShell keeps in its script cache (a long CI shard), such a re-import gives the class a
+        # new identity: Build-UserRow then refuses the context, and so does every later test file of the process.
+        $contextType = (Get-Command Build-UserRow).Parameters['Context'].ParameterType
+        $context = $contextType::new()
         $context.UPN = 'user@contoso.com'; $context.DisplayName = 'Synthetic user'; $context.AssignedSkus = 'SPE_E3'; $context.SkuList = @('SPE_E3'); $context.IsLicensed = $true
         $context.AnnualCost = 476.04d; $context.MonthlyCost = 39.67d; $context.CaPolicies = ''; $context.RiskPolicies = ''; $context.MdoPolicyCoverage = ''
         $userRow = Build-UserRow -Context $context -Recommendations @() -PrimaryCategory 'No Findings' -SkuInventoryData @{ LkpLicAssignment = @{}; SkuIdToPartNumber = @{}; GroupNameCache = @{} }

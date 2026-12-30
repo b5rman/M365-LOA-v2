@@ -124,6 +124,42 @@ function Invoke-GuestCaVariants($Map,$Rules,$Actions,$Work) {
     $variants
 }
 
+# The frozen tree carries the titles card 080's two packages had before the
+# package wording change (register item 10). Only the title is declared, and
+# only on a package filed under that tag alone with the frozen title: tags,
+# members and amounts stay under comparison. A list with a new title is put
+# back in the order Get-B1Package gives it (per phase: amount, then title).
+# Returns the number of titles set.
+function Set-GuestCaPackageTitles($Record) {
+    $titles=@{
+        FRONTLINE=@('Downgrade web/mobile-only to F-series','Right-size web/mobile-only users')
+        FRONTLINE_RESCUE=@('Downgrade archive-holders to E1/Basic','Right-size web/mobile-only archive holders')
+    }
+    $owners=@($Record)
+    if ($Record.GuestVariants) { $owners+=@($Record.GuestVariants.Values) }
+    $set=0
+    foreach ($owner in $owners) {
+        $changed=0
+        foreach ($package in @($owner.Packages)) {
+            $tag=@($package.Tags | Where-Object { $titles.ContainsKey("$_") })
+            if (!$tag.Count) { continue }
+            if ($tag.Count -ne 1 -or @($package.Tags).Count -ne 1 -or $package.Action -cne $titles[$tag[0]][0]) {
+                throw "Unexpected frozen package title for $($package.Tags -join ',')"
+            }
+            $package.Action=$titles[$tag[0]][1]
+            $changed++
+        }
+        if ($changed) {
+            $owner.Packages=@(foreach ($phase in @($owner.Packages | ForEach-Object { $_.Phase } | Select-Object -Unique)) {
+                $owner.Packages | Where-Object { $_.Phase -eq $phase } |
+                    Sort-Object -Stable -Property @{Expression={$_.Amount};Descending=$true},@{Expression={$_.Action}}
+            })
+        }
+        $set+=$changed
+    }
+    $set
+}
+
 function New-GuestCaReference($Root,$Work) {
     $pin='68bfe9b4d44dbe8ffdd3c51df8e29c573cd71412'
     $parts='modules','scenarios','data','remediation','postprocess','Invoke-M365LOA.ps1'
