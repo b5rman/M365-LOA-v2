@@ -18,6 +18,10 @@ Describe 'Guest replacements through the full ordered pipeline' {
             $arms[$label]=Get-Content "$work/Seats.json" -Raw | ConvertFrom-Json -AsHashtable -DateKind String
             if ($arms[$label].Count -ne 120) { throw "Incomplete $label" }
         }
+        # Declared difference: card 080's package title on the frozen tree (the NoMail seats). Everything else of a package stays compared.
+        $retitled=0
+        foreach ($record in $arms.Base.Values) { $retitled+=Set-GuestCaPackageTitles $record }
+        if (!$retitled) { throw 'No frozen package carried the old title' }
     }
 
     It 'keeps the original and new bookings for <_> with both text settings' -ForEach @(

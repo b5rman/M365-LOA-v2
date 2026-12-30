@@ -1034,8 +1034,11 @@ Describe 'The remaining routes through the row, the export and the remediation p
         $run.Money | Should -Be $Money
         $run.Earning | Should -BeExactly $Earning
         $removal = @('Reclaim disabled-account licenses', 'Unlicense disabled shared mailboxes', 'Unlicense active shared mailboxes', 'Right-size non-human to EXO Plan 2', 'Reclaim never-used licenses', 'Reclaim dormant-user licenses',
-            'Reclaim abandoned-device licenses', 'Downgrade web/mobile-only to F-series', 'Downgrade archive-holders to E1/Basic', 'Reclaim guest-account licenses', 'Right-size resource-account licensing', 'Reclaim held disabled accounts')
+            'Reclaim abandoned-device licenses', 'Right-size web/mobile-only users', 'Right-size web/mobile-only archive holders', 'Reclaim guest-account licenses', 'Right-size resource-account licensing', 'Reclaim held disabled accounts')
         if ($Earning -ne 'NO_ACTIVITY') { $removal += 'Reclaim zero-activity licenses' }
+        # A title the catalogue no longer carries would guard nothing and still pass.
+        $titles = @($script:tpActions.Actions.Values | ForEach-Object { $_.Action })
+        foreach ($title in $removal) { $title | Should -BeIn $titles -Because 'the list names packages by their catalogue title' }
         foreach ($action in $run.Packages) { $action | Should -Not -BeIn $removal }
     }
 }

@@ -12,8 +12,9 @@ using module ..\modules\Classes.psm1
 
 BeforeDiscovery {
     $script:imapRoutes = @(
-        @{ Route = '081'; Skus = @('STANDARDPACK'); Tag = 'FRONTLINE_DOWNGRADE'; Held = 'FRONTLINE_DOWNGRADE'; Amount = '60.24';  Scenario = 'FRONTLINE_DOWNGRADE' }
-        @{ Route = '080'; Skus = @('SPE_E3');       Tag = 'FRONTLINE';           Held = 'FRONTLINE_BLOCKED';   Amount = '366.96'; Scenario = 'FRONTLINE' }
+        # F3 is the part number of the F3 plan each route moves to: Office 365 F3 from a Business plan, Microsoft 365 F3 (SPE_F1) from Microsoft 365 E3.
+        @{ Route = '081'; Skus = @('STANDARDPACK'); Tag = 'FRONTLINE_DOWNGRADE'; Held = 'FRONTLINE_DOWNGRADE'; Amount = '60.24';  Scenario = 'FRONTLINE_DOWNGRADE'; F3 = 'DESKLESSPACK' }
+        @{ Route = '080'; Skus = @('SPE_E3');       Tag = 'FRONTLINE';           Held = 'FRONTLINE_BLOCKED';   Amount = '366.96'; Scenario = 'FRONTLINE';           F3 = 'SPE_F1' }
     )
     $script:imapUnusedCells = @(
         @{ Name = 'a blank';             Value = '' }
@@ -393,7 +394,7 @@ Describe 'Finding 10: the F1 target' {
         $run = Invoke-ImapSet -Seat (New-ImapSeat -Skus $Skus -App (New-ImapAppRow -Cells @{ 'POP3 App' = '2026-12-10' }) -NoMail) -Only $Scenario
         $card = Get-ImapCard $run $Tag
         $card.Count | Should -Be 1
-        $card[0].Metadata['PlanTargetSku'] | Should -Not -BeExactly 'M365_F1'
+        $card[0].Metadata['PlanTargetSku'] | Should -BeExactly $F3 -Because 'the card names the F3 plan, whose kiosk mailbox keeps POP'
         Assert-ImapMoney $run $Amount
     }
     It '<Route> keeps the F1 move beside dated IMAP where an active Exchange Online Plan 1 stays' -ForEach $script:imapRoutes {
@@ -409,7 +410,7 @@ Describe 'Finding 10: the F1 target' {
         $off = Invoke-ImapSet -Seat (New-ImapSeat -Skus ($Skus + 'EXCHANGESTANDARD') -App $pop -NoMail -Off @{ EXCHANGESTANDARD = @('EXCHANGE_S_STANDARD') }) -Only $Scenario
         $card = Get-ImapCard $off $Tag
         $card.Count | Should -Be 1
-        $card[0].Metadata['PlanTargetSku'] | Should -Not -BeExactly 'M365_F1'
+        $card[0].Metadata['PlanTargetSku'] | Should -BeExactly $F3 -Because 'a full mailbox whose plan is off keeps no POP, so the card names the F3 plan'
     }
 }
 
