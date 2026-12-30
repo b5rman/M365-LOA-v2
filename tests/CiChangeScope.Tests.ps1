@@ -844,7 +844,7 @@ Describe 'The workflows use the scope step' {
     It 'looks up the previous run of the job that adds the slices up, and hands its own decision to that job' {
         # A slice's check runs are named "slice (n)", so the scope step is told the job whose verdict counts: test.
         $steps = @(Get-WorkflowStep -Name 'pester.yml')
-        $steps[1] | Should -BeLike '*./tools/Get-CiChangeScope.ps1 * -JobName test*'
+        @($steps[1] -split "`n" | Where-Object { $_ -match 'Get-CiChangeScope\.ps1' }) | Should -Match ' -JobName test\s*$' -Because 'exactly the id of the job that adds the slices up'
         @((Get-WorkflowCode -Name 'pester.yml') -split "`n" | Where-Object { $_ -match '^  test:\s*$' }).Count | Should -Be 1 -Because 'the job the lookup names must exist under that id'
         (Get-WorkflowJob -Name 'pester.yml' -Job 'slice') | Should -BeLike '*outputs:*docs_only: ${{ steps.scope.outputs.docs_only }}*'
     }
@@ -852,7 +852,12 @@ Describe 'The workflows use the scope step' {
     It 'adds the slices up in one job named test, which runs whatever the slices ended as and fails unless they succeeded' {
         $job = Get-WorkflowJob -Name 'pester.yml' -Job 'test'
         $job | Should -BeLike '*needs: slice*'
-        $job | Should -BeLike "*if: always() && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)*" -Because 'without always() a failed slice would skip this job, and a skipped check reads as nothing wrong'
+        # A skipped job reads as nothing wrong (GitHub counts it as passing for a required check), so nothing may skip
+        # this job: no condition beside always(). A fork condition here, as the jobs on the owner's machine have, would
+        # skip it for a fork's pull request and show that pull request as passing with no test run.
+        @($job -split "`n" | Where-Object { $_ -match '^    if:' }) | Should -Be @('    if: always()')
+        (Get-WorkflowCode -Name 'pester.yml') | Should -Not -Match 'head\.repo\.full_name' -Because 'both jobs run on hosted runners with a read-only token; a fork condition would only make them skippable'
+        (Get-WorkflowCode -Name 'pester.yml') | Should -Not -Match 'continue-on-error' -Because 'a slice that may fail would reach this job as a success'
         $steps = @(Get-WorkflowStep -Name 'pester.yml' -Job 'test')
         $skipGate = "if: needs.slice.outputs.docs_only != 'true'"
         $steps[0] | Should -BeLike '*actions/checkout@*'
