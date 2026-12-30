@@ -570,11 +570,11 @@
       "Body": "8D82F5DC850DF8F6FE6780F805249C78B9C9310667649813488DDBE039978555"
     },
     "245-SharePointMismatch.ps1": {
-      "Guards": "13:876595545CAB2CAF361503099337974CEF434DA01F23783A207B0C90468654E8",
+      "Guards": "17:B86F8906C07E0F9D6092B3F422918DC77EBB36C6371ADCE46A39101A94B94B08",
       "Default": "SPO_PLAN_MISMATCH",
       "Assignments": [],
       "Family": "Collaboration",
-      "Body": "3E4EB310BE4D725E2EE6F05FD153F1F4B5B3E0C609F7CDA49147A2E9E0D2B0AF"
+      "Body": "8B70F6104F4524E3BFCA0F49625E068D3EFE473A7DC6A489E4D2B7671B7FAC46"
     },
     "250-AudioConfShelfware.ps1": {
       "Guards": "56:ED86D982171C34EB61BFD3E5FE81AEBDA2E9015E797DA5CD1132AED3F1A208CF",
@@ -774,7 +774,7 @@
       "Boundary": "Final hold, retag, claim, winner, scope and Power BI cost guards are read-only. Retags cannot impersonate another producer."
     },
     "AssessmentText": {
-      "Guards": "695:1EE51C8CFA29C3B9324BE814BD93342D9BB33A1AD346E4A839041FFA03F7FFDD",
+      "Guards": "696:4F032E1325413D9097E1F145DD941470C08C71379526B228F53944719597F9CC",
       "Boundary": "Combined summaries, conditional text at any confidence and supporting details depend on exact display slots. No inference from prose."
     },
     "SummaryEngine": {
