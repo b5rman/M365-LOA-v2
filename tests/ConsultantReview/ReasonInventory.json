@@ -89,7 +89,7 @@
       "Body": "AB028BD4DD0B6E295D9F5139CA9387AA64B27D081A12287835BB59637AE95139"
     },
     "050-NoActivity.ps1": {
-      "Guards": "171:D03E211D3E526DA28349C64851691F186E978BF4BEA50188784D28472CFB1A26",
+      "Guards": "172:56ECFF60F817212E278442A17447A8E7CC88D692E834C4E6E52AB80A21695FB2",
       "Default": "NO_ACTIVITY",
       "Assignments": [
         "BACKGROUND_SYNC",
@@ -102,7 +102,7 @@
         "COLD_STORAGE"
       ],
       "Family": "Lifecycle",
-      "Body": "F28BFEEF03B909436E62C81516EE9D38436D1EC88FA7C8D449C176AE99363446"
+      "Body": "54E5D7964C9A178302BDD38CF403B59BA3A58E0A7E964889411AE045800C6A2B"
     },
     "060-AdminReview.ps1": {
       "Guards": "20:A93533A0F45370BB0A0E5660D4AF4008CC4EF3524EFF8594521A5FF3E3C7548C",
@@ -770,7 +770,7 @@
       "Boundary": "Dependency gates and final confidence, order and holds apply before capture. No extra question from a hold."
     },
     "Helpers": {
-      "Guards": "124:21E7BF1F4F46295381459030A90C2C8A8B01DB1681ADCE81655424D190ECE9A2",
+      "Guards": "124:166A8E323DE6AF991AA91D0B696D5999D74E540403351628AD3D997938BEB509",
       "Boundary": "Final hold, retag, claim, winner, scope and Power BI cost guards are read-only. Retags cannot impersonate another producer."
     },
     "AssessmentText": {

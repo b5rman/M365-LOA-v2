@@ -1327,6 +1327,10 @@ Describe 'Cards 050, 135 and 278: a meeting cell that cannot be read' {
         }
         $script:cvNoChange = 'This card proposes no license change until the calendar is checked.'
         $script:cvNoContact = 'A free Mail Contact has no calendar, so that conversion is not proposed until the calendar is checked.'
+        $script:cvColdStep = @{
+            'removal'      = 'The email activity report holds no readable meeting count for this mailbox, so check its calendar before converting the mailbox or removing the license.'
+            'smaller plan' = "The email activity report holds no readable meeting count for this mailbox, so check its calendar before converting the mailbox. The license itself is covered by this account's separate right-size assessment, which keeps a license in place."
+        }
         $script:cvIdleLead = @{
             NO_ACTIVITY     = 'No email, Teams, OneDrive or SharePoint activity was recorded in the report period.'
             BACKGROUND_SYNC = 'OneDrive synced 5 files in the background.'
@@ -1396,11 +1400,42 @@ Describe 'Cards 050, 135 and 278: a meeting cell that cannot be read' {
     It '050: the storage card beside a held card does not propose removing the license: <Case>' -ForEach @(@{ Case = 'smaller plan' }, @{ Case = 'removal' }) {
         $held = Get-CalCard (Invoke-CalSet (New-CvIdle $Case -BigMailbox -Mail $script:cvBlank)) 'COLD_STORAGE'
         $held.Count | Should -Be 1
-        $held[0].Text | Should -Match 'Removing the license is not proposed until the calendar is checked, because the email activity report holds no readable meeting count for this mailbox\.'
-        $held[0].Text | Should -Not -Match 'and removing the license|right-size assessment|converting the mailbox'
+        $held[0].Text | Should -Match ([regex]::Escape($script:cvColdStep[$Case]))
+        $held[0].Text | Should -Not -Match 'Consider converting|and removing the license|until the calendar'
         $twin = Get-CalCard (Invoke-CalSet (New-CvIdle $Case -BigMailbox)) 'COLD_STORAGE'
         $twin[0].Text | Should -Match $(if ($Case -eq 'removal') { 'and removing the license\.' } else { 'separate right-size assessment' }) -Because 'beside a measured zero the advice stays'
         $twin[0].Text | Should -Not -Match 'calendar'
+    }
+    It '050: beside a move the mailbox quota blocks, the storage card asks for the calendar and does not name it as the cause' {
+        $seat = New-CvIdle 'smaller plan' -Mail $script:cvBlank
+        $seat.Ctx.MailboxSizeMB = 60 * 1024
+        $run = Invoke-CalSet $seat
+        $move = (Get-CalCard $run 'NO_ACTIVITY')[0]
+        $move.Text | Should -Match 'is not viable: the primary mailbox \(60 GB\) exceeds the 50 GB quota'
+        $move.Metadata.ContainsKey('CalendarUnreadHeld') | Should -BeFalse -Because 'the quota holds this card, not the calendar'
+        $cold = (Get-CalCard $run 'COLD_STORAGE')[0].Text
+        $cold | Should -Match ([regex]::Escape($script:cvColdStep['smaller plan']))
+        $cold | Should -Not -Match 'not proposed|because'
+    }
+    It '050: a held card carries no note about the figure or the move it no longer proposes' {
+        $note = 'The account is excluded from a policy whose group list was incomplete. The estimate retains a provisional licensing allowance.'
+        $runs = foreach ($mail in $script:calZeroMail, $script:cvBlank) {
+            $seat = New-CalSeat -Skus 'SPE_E3', 'WIN10_VDA_E3' -Mail $mail
+            $seat.Tenant.AvdEvidence = @{ Loaded = $false }; $seat.Tenant.UserLicenseOffTokensMap = @{}
+            $view = Get-LoaCaEvidenceView $seat.Ctx
+            $view.General.Note = $note; $view.General.State = 'Unknown'
+            $seat.Ctx.CaScopeEvidence = $view
+            Invoke-CalSet $seat
+        }
+        $booked = (Get-CalCard $runs[0] 'NO_ACTIVITY')[0]
+        $booked.Savings | Should -BeGreaterThan 0
+        $booked.Text.Contains($note) | Should -BeTrue -Because 'the booked card carries the note this test is about'
+        $booked.Metadata['AvdKeeperSku'] | Should -BeExactly 'WIN10_VDA_E3'
+        $held = (Get-CalCard $runs[1] 'NO_ACTIVITY')[0]
+        $held.Metadata['CalendarUnreadHeld'] | Should -BeTrue
+        $held.Text | Should -BeExactly "$($script:cvIdleLead['NO_ACTIVITY']) $($script:cvUnread) $($script:cvNoChange)"
+        (Get-CvSummary $runs[0]) | Should -Match 'which covers Azure Virtual Desktop access'
+        (Get-CvSummary $runs[1]) | Should -Not -Match 'licensing allowance|which covers Azure Virtual Desktop access'
     }
 
     It '135, <Arm>, <Name>: the conversion is held at EUR 0 and the forward is still named' -ForEach @(
@@ -1443,6 +1478,17 @@ Describe 'Cards 050, 135 and 278: a meeting cell that cannot be read' {
     It '135: the hold stamp of a booked conversion on a litigation hold does not survive' {
         (Get-CalCard (Invoke-CalSet (New-CvForward 'recent' -LitigationHold)) 'FORWARDING_MAILBOX')[0].Metadata['HoldBlocked'] | Should -BeTrue -Because 'the booked card carries the stamp this test is about'
         Assert-CvHeld (Invoke-CalSet (New-CvForward 'recent' -LitigationHold -Mail $script:cvBlank)) 'FORWARDING_MAILBOX' 'This mailbox forwards its mail to desk@partner.example.' $script:cvNoContact
+    }
+    It '135, <Arm>: a conversion that earlier cards already count in full is held too' -ForEach @(@{ Arm = 'recent' }, @{ Arm = 'dormant' }) {
+        $twin = Invoke-CalSet (New-CvForward $Arm -Skus 'POWER_BI_PRO')
+        $card = (Get-CalCard $twin 'FORWARDING_MAILBOX')[0]
+        Assert-CalMoney $card.Savings 0 'the netted card'
+        $card.Text | Should -Match 'Converting to a free Mail Contact'
+        $card.Metadata.ContainsKey('RemediationIneligible') | Should -BeFalse -Because 'beside a measured zero the conversion is still proposed'
+        $run = Invoke-CalSet (New-CvForward $Arm -Skus 'POWER_BI_PRO' -Mail $script:cvBlank)
+        Assert-CvHeld $run 'FORWARDING_MAILBOX' 'This mailbox forwards its mail to desk@partner.example.' $script:cvNoContact -OtherPackages 'Reclaim unused add-on licenses'
+        "$($run.Row.'Savings Breakdown')" | Should -BeExactly 'INACTIVE_ADDON=145.20'
+        Assert-CalMoney (Get-CalRowMoney $run) 145.2d 'the row: the add-on reclaim does not rest on the calendar'
     }
     It '135: a card a mail read already holds is not rewritten' {
         $card = Get-CalCard (Invoke-CalSet (New-CvForward 'recent' -Mail @{ Send = 0; Receive = 0; Read = 1; Created = ''; Interacted = '' })) 'FORWARDING_MAILBOX'

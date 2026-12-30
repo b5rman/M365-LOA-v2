@@ -1525,7 +1525,10 @@
                 $coldLicenceAdvice = if ($phone050.Blocked -and -not $rightSize050Fired) {
                     "Migrating OneDrive content to a SharePoint Archive site may be worth considering. Removing the license is not proposed while this is open.$($phone050.Note)"
                 } elseif ($calendar050.State -eq 'ValueUnread') {
-                    "Migrating OneDrive content to a SharePoint Archive site may be worth considering. Removing the license is not proposed until the calendar is checked, because the email activity report holds no readable meeting count for this mailbox."
+                    # The open question only, never a cause: a quota, a hold or a policy may be what stops the card beside this one.
+                    $calendarStep050 = if ($rightSize050Fired) { "converting the mailbox. The license itself is covered by this account's separate right-size assessment, which keeps a license in place." }
+                                       else { 'converting the mailbox or removing the license.' }
+                    "Migrating OneDrive content to a SharePoint Archive site may be worth considering. The email activity report holds no readable meeting count for this mailbox, so check its calendar before $calendarStep050"
                 } elseif ($rightSize050Fired) {
                     "Consider converting the mailbox to Shared or Inactive and migrating OneDrive content to a SharePoint Archive site. The license itself is covered by this account's separate right-size assessment, which keeps a license in place."
                 } else {
