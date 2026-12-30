@@ -1085,8 +1085,8 @@
             # account under the removal of never-used licenses. In the onboarding window the card is re-stamped as the watch,
             # which has its own package; there only a calendar-only card is marked, as before.
             if (-not $onboardingBand030 -or $calendarOnly030) { $rec.Metadata['RemediationIneligible'] = $true }
-            # Owner decision 2026-12-30: this card keeps the account and its licenses, so it is no removal and a smaller saving on the same
-            # account may book beside it (Test-DormancyRemovalPresent -HoldSafe reads the marker). Not marked where a smaller saving would
+            # Owner decision 2026-12-30: this card proposes no removal, so a later card may book its own saving on the same account, as it does
+            # on one that signs in (Test-DormancyRemovalPresent -HoldSafe reads the marker). Not marked where such a saving would
             # contradict the card or rest on too little: the card itself suggests a shared mailbox, calls were recorded (whatever other use
             # there is), or the account is in the onboarding window. A later hold on this card takes the marker off again.
             if (-not $onboardingBand030 -and -not $hasLivePstn030 -and $sharedMbxNote -eq '') { $rec.Metadata['AccountInUse'] = $true }

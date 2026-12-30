@@ -303,13 +303,16 @@ BeforeDiscovery {
         @{ Reason = 'mail sent under a litigation hold';           Seat = @{ Traits = @('never', 'hold', 'fwdOneSend') } }
     )
     # The other cards that read the tag's presence, each on its own licences beside a use that leaves 090 out of the way (Teams use)
-    # or beside 090. Amounts at list price.
+    # or beside 090. Amounts at list price. Books = every tag that books, Row = the row total: both are the same without card 030.
+    # On Business Basic + Apps for Business 090 and 195 both claim the Business Basic, on an account that signs in too: that overlap is
+    # older than card 030's marker and is a question of card 195.
     $script:hbInUseCards = @(
-        @{ Card = 'TEAMS_STANDALONE_SHELFWARE'; Amount = 88.80d; Skus = @('Microsoft_Teams_EEA_New');                       Seat = @{ Traits = @('never'); Override = @{ UsesDesktop = $true; HasAnyActivity = $true } } }
-        @{ Card = 'BUNDLE';                     Amount = 69.12d; Skus = @('ENTERPRISEPACK', 'EMS', 'WIN10_PRO_ENT_SUB');    Seat = @{ Traits = @('never', 'teamsLowUse') } }
-        @{ Card = 'BIZ_PREMIUM_INVERSION';      Amount = 83.40d; Skus = @('O365_BUSINESS_PREMIUM', 'AAD_PREMIUM', 'INTUNE_A'); Seat = @{ Traits = @('never', 'teamsLowUse') } }
-        @{ Card = 'FRANKENSTEIN_BUNDLE';        Amount = 62.16d; Skus = @('O365_BUSINESS_ESSENTIALS', 'O365_BUSINESS');     Seat = @{ Traits = @('never', 'fwdOneSend') } }
-        @{ Card = 'VISIO_SEEDED';               Amount = 51.60d; Skus = @('O365_BUSINESS_PREMIUM', 'VISIOONLINE_PLAN1');    Seat = @{ Traits = @('never'); Override = @{ SPTotal = 5; HasAnyActivity = $true } } }
+        @{ Card = 'TEAMS_STANDALONE_SHELFWARE'; Amount = 88.80d; Row = 88.80d; Books = @('TEAMS_STANDALONE_SHELFWARE'); Skus = @('Microsoft_Teams_EEA_New'); Seat = @{ Traits = @('never'); Override = @{ UsesDesktop = $true; HasAnyActivity = $true } } }
+        @{ Card = 'BUNDLE';                     Amount = 69.12d; Row = 69.12d; Books = @('BUNDLE'); Skus = @('ENTERPRISEPACK', 'EMS', 'WIN10_PRO_ENT_SUB'); Seat = @{ Traits = @('never', 'teamsLowUse') } }
+        @{ Card = 'BIZ_PREMIUM_INVERSION';      Amount = 83.40d; Row = 83.40d; Books = @('BIZ_PREMIUM_INVERSION'); Skus = @('O365_BUSINESS_PREMIUM', 'AAD_PREMIUM', 'INTUNE_A'); Seat = @{ Traits = @('never', 'teamsLowUse') } }
+        @{ Card = 'FRANKENSTEIN_BUNDLE';        Amount = 62.16d; Row = 79.80d; Books = @('FRANKENSTEIN_BUNDLE', 'TEAMS_UNBUNDLING'); Skus = @('O365_BUSINESS_ESSENTIALS', 'O365_BUSINESS'); Seat = @{ Traits = @('never', 'fwdOneSend') } }
+        @{ Card = 'VISIO_SEEDED';               Amount = 51.60d; Row = 74.52d; Books = @('TEAMS_UNBUNDLING', 'VISIO_SEEDED'); Skus = @('O365_BUSINESS_PREMIUM', 'VISIOONLINE_PLAN1'); Seat = @{ Traits = @('never'); Override = @{ SPTotal = 5; HasAnyActivity = $true } } }
+        @{ Card = 'CALLING_PLAN_SHELFWARE';     Amount = 124.80d; Row = 124.80d; Books = @('CALLING_PLAN_SHELFWARE'); Skus = @('ENTERPRISEPACK', 'MCOPSTN1'); Seat = @{ Traits = @('never', 'teamsLowUse'); Pstn = $true }; OtherWithout030 = @('E3_TO_E1') }
     )
     # The accounts whose card is NOT marked. Offer = the card itself suggests converting the mailbox to a shared one.
     $script:hbInUseKept = @(
@@ -854,7 +857,20 @@ Describe 'Card 030 at EUR 0 for an account in use keeps the account, so the smal
         $run = Invoke-HbSeat @Seat -Skus $Skus
         $null = Get-HbInUseCard $run
         (Get-HbTagSum $run.Recs $Card) | Should -Be $Amount
-        (Get-HbRowSavings $run.Row) | Should -BeLessOrEqual $run.Annual
+        # Exactly these tags book, and the row is their sum: a card that newly books beside them fails here.
+        $booking = { param($Recs) (@($Recs | Where-Object { $_.Savings -gt 0 } | ForEach-Object { $_.Tag } | Sort-Object -Unique)) -join ',' }
+        (& $booking $run.Recs) | Should -Be ($Books -join ',')
+        (Get-HbRowSavings $run.Row) | Should -Be $Row
+        $without = Invoke-HbSeat @Seat -Skus $Skus -Without 'NEVER_SIGNED_IN'
+        (& $booking $without.Recs) | Should -Be (@(@($Books) + @($OtherWithout030) | Where-Object { $_ } | Sort-Object -Unique) -join ',') -Because 'control: card 030 takes away only what changes the mailbox plan'
+    }
+
+    It '250 speaks beside it: Office 365 E5 with little Teams use and a complete call log gets the Audio Conferencing review' {
+        $run = Invoke-HbSeat -Traits @('never', 'teamsLowUse') -Skus @('ENTERPRISEPREMIUM') -Pstn
+        (Get-HbInUseCard $run).Metadata['AccountInUse'] | Should -BeTrue
+        $card = @(Get-HbRecs $run.Recs 'AUDIO_CONF_SHELFWARE')
+        $card.Count | Should -Be 1
+        $card[0].Savings | Should -Be 0 -Because 'the edition without Audio Conferencing has the same price in the price list'
     }
 
     It 'a card that changes the mailbox plan still stands down: E3 to E1 and Office 365 E1 to Business Basic book only without 030' -ForEach @(

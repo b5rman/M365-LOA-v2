@@ -14386,8 +14386,8 @@ function Test-LoaAccountInUseRec {
     .SYNOPSIS
         True when a recommendation books nothing and carries Metadata.AccountInUse = $true. PRIVATE: not exported.
     .DESCRIPTION
-        030 puts the marker on its EUR 0 card for an account whose use was measured (owner decision 2026-12-30): the card keeps the
-        account, so it is no removal. Read by Test-DormancyRemovalPresent alone; the other claim helpers read the booked figure,
+        030 puts the marker on its EUR 0 card for an account whose use was measured (owner decision 2026-12-30): the card proposes
+        no removal. Read by Test-DormancyRemovalPresent alone; the other claim helpers read the booked figure,
         which is 0 on such a card. Kept apart from HoldBlocked, which says a litigation hold makes a booked removal wait. A card
         with a saving, a card without a Metadata dictionary and a value other than $true all read as not marked (a claim).
     #>
@@ -14604,8 +14604,9 @@ function Test-DormancyRemovalPresent {
         key counts, as before.
 
         -HoldSafe also passes over 030's EUR 0 card for an account in use (owner decision 2026-12-30): that card
-        keeps the account, so a saving that leaves the mailbox plan alone does not contradict it. The marker is
-        read through the one private Test-LoaAccountInUseRec.
+        proposes no removal, so the caller decides on its own evidence, as on an account that signs in. Nine of the
+        ten callers keep the mailbox plan; 091 can reclaim a standalone Teams license, the account's only one
+        included. The marker is read through the one private Test-LoaAccountInUseRec.
 
         -Tags names the tags to test; the default is the four above. A card whose own list named fewer passes
         its subset, so adopting this helper widens nothing.
