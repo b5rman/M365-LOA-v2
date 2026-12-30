@@ -30,20 +30,6 @@
         # 2026-10-09 route ruling: advice about using or fitting a licence that a booked whole-account route removes is void (Helpers' Test-WholeAccountRouteBooked: savings-aware, no hold-safe reading).
         if (Test-WholeAccountRouteBooked $priorResults) { return $null }
 
-        # Suppress when user is anchored to E5 by active E5-exclusive workloads
-        # In these cases "zero SharePoint" is noise — the user needs E5 regardless
-        # Task D2 (2026-07-20 deep review Slice 2): ctx.TeamsCalls ("1:1 Call Count") is
-        # VoIP/video usage available on ANY Teams license -- it says nothing about whether
-        # this user needs PSTN telephony (Phone System/Calling Plan), so reading it as
-        # "E5-anchoring" evidence was a category error (raw TeamsCalls read as if it meant
-        # something it does not). Test-HasPstnEvidence's authoritative branch (the real
-        # getPstnCalls log, when CallRecords.Read.All is granted) is the only signal
-        # trusted to anchor this user to the suite; its VoIP/video proxy fallback is not
-        # PSTN-relevant evidence and must not suppress this finding.
-        $pstnEvidence245 = Test-HasPstnEvidence -Ctx $ctx -Tenant $tenant
-        if ($pstnEvidence245.Authoritative -and $pstnEvidence245.HasUsage) { return $null }  # Confirmed active PSTN calling
-        if ($ctx.UsesDesktop) { return $null }                 # Desktop app use from the apps usage report (E3+ feature)
-
         # Resolve the friendly name of the assigned SKU that actually carries SharePoint
         # Plan 2 (data-driven via SuiteIncludes, not a hardcoded partnumber list) so the
         # rec text names the real culprit SKU even for EEA/no-Teams variants. A suite whose own
@@ -54,9 +40,25 @@
             $ownSet = Get-LoaLicenseEffectiveSet -Ctx $ctx -Tenant $tenant -Sku $_
             $null -eq $ownSet -or $ownSet.Contains('SHAREPOINTENTERPRISE')
         } | Select-Object -First 1
+        $standalone = -not $spPlan2Sku -and $ctx.SkuList -contains 'SHAREPOINTENTERPRISE'
+
+        # Suppress when user is anchored to E5 by active E5-exclusive workloads
+        # In these cases "zero SharePoint" is noise — the user needs E5 regardless
+        # A standalone SharePoint license is not anchored by either: calls and desktop apps do not use it.
+        # Task D2 (2026-07-20 deep review Slice 2): ctx.TeamsCalls ("1:1 Call Count") is
+        # VoIP/video usage available on ANY Teams license -- it says nothing about whether
+        # this user needs PSTN telephony (Phone System/Calling Plan), so reading it as
+        # "E5-anchoring" evidence was a category error (raw TeamsCalls read as if it meant
+        # something it does not). Test-HasPstnEvidence's authoritative branch (the real
+        # getPstnCalls log, when CallRecords.Read.All is granted) is the only signal
+        # trusted to anchor this user to the suite; its VoIP/video proxy fallback is not
+        # PSTN-relevant evidence and must not suppress this finding.
+        $pstnEvidence245 = Test-HasPstnEvidence -Ctx $ctx -Tenant $tenant
+        if (-not $standalone -and $pstnEvidence245.Authoritative -and $pstnEvidence245.HasUsage) { return $null }  # Confirmed active PSTN calling
+        if (-not $standalone -and $ctx.UsesDesktop) { return $null }  # Desktop app use from the apps usage report (E3+ feature)
+
         # ConsultantReview's Format-ReviewClause matches both leads word for word and throws on any other;
         # AssessmentText quotes the suite lead only. Change them together.
-        $standalone = -not $spPlan2Sku -and $ctx.SkuList -contains 'SHAREPOINTENTERPRISE'
         $lead = if ($standalone) { "Holds $(Resolve-SkuFriendlyName 'SHAREPOINTENTERPRISE')" }
                 else { "Holds $(Resolve-SkuFriendlyName $spPlan2Sku) which includes SharePoint Plan 2" }
 

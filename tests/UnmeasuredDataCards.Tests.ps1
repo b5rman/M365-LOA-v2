@@ -257,6 +257,24 @@ Describe 'Card 245 names the license that supplies SharePoint Plan 2' {
         $cards.Count | Should -Be 1
         $cards[0].Text | Should -BeExactly "Holds SharePoint Online (Plan 2)$script:udcZero245"
     }
+    # Desktop Office use and phone calls are reasons to keep a suite. Neither is a use of a separate SharePoint license.
+    It 'keeps the card for <Case> with <Use>: <Cards>' -ForEach @(
+        foreach ($use in 'desktop Office use', 'phone calls') {
+            @{ Use = $use; Cards = 1; Case = 'the standalone license beside Microsoft 365 Apps'; Skus = @('OFFICESUBSCRIPTION', 'SHAREPOINTENTERPRISE'); Off = @{} }
+            @{ Use = $use; Cards = 1; Case = 'the standalone license beside a suite whose own SharePoint plan is off'; Skus = @('SPE_E3', 'SHAREPOINTENTERPRISE'); Off = @{ SPE_E3 = @('SHAREPOINTENTERPRISE', 'SHAREPOINTSTANDARD') } }
+            @{ Use = $use; Cards = 0; Case = 'a suite (control)'; Skus = @('SPE_E3'); Off = @{} }
+            @{ Use = $use; Cards = 0; Case = 'a suite beside the standalone license (control)'; Skus = @('SPE_E3', 'SHAREPOINTENTERPRISE'); Off = @{} }
+        }
+    ) {
+        $desktop = $Use -eq 'desktop Office use'
+        $seat = New-UdcSeat -Skus $Skus -SwitchedOff $Off -AppColumns $(if ($desktop) { 'Windows', 'Word (Windows)' } else { @() })
+        if (-not $desktop) { $seat.Tenant.PstnCallProfile = @{ $seat.Ctx.UPN = @{ Total = 4; Conference = 0 } } }
+        $seat.Ctx.UsesDesktop | Should -Be $desktop
+        (Test-HasPstnEvidence -Ctx $seat.Ctx -Tenant $seat.Tenant).HasUsage | Should -Be (-not $desktop)
+        $found = Get-UdcCard -Seat $seat -Tag 'SPO_PLAN_MISMATCH'
+        $found.Count | Should -Be $Cards
+        if ($Cards) { $found[0].Text | Should -BeExactly "Holds SharePoint Online (Plan 2)$script:udcZero245" }
+    }
 }
 
 Describe 'Card 225 claims web-only use only from both reports' {
