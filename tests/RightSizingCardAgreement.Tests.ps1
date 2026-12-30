@@ -708,3 +708,133 @@ Describe 'The plan page words every reason the view can give' {
         foreach ($sentence in $kept) { $sentence | Should -Not -Match 'the Frontline Right-Sizing finding|finding books no' -Because 'a finding can name a move at EUR 0, or not be on the row at all' }
     }
 }
+
+Describe 'Reviewed wording follows the selected plan and the assignments that stay' {
+    BeforeAll {
+        Import-Module "$PSScriptRoot/../modules/AssessmentText.psm1" -DisableNameChecking
+        function Get-ReviewedSeatText($Seat) {
+            $Seat.Tenant.IncludeAssessmentText = $true
+            $run = Get-RsRun $Seat -QuietPhone
+            $evidence = New-LoaPresentationEvidence -Tenant $Seat.Tenant -Inventory $Seat.Inventory -SharePointLoaded $true
+            # Presentation consumes the typed row before any culture-specific CSV conversion.
+            $row = Build-UserRow -Context $Seat.Ctx -Recommendations $run.Recs -PrimaryCategory (Get-PrimaryCategory -Results $run.Recs) -SkuInventoryData $Seat.Inventory
+            New-LoaAssessmentPresentation -Context $Seat.Ctx -Recommendations $run.Recs -Row $row -Evidence $evidence
+        }
+    }
+
+    It 'names the selected Cloud PC plan for <Edition>, archive <Archive>' -ForEach @(
+        @{ Edition = 'Enterprise'; Archive = $false }
+        @{ Edition = 'Frontline'; Archive = $false }
+        @{ Edition = 'Enterprise'; Archive = $true }
+        @{ Edition = 'Frontline'; Archive = $true }
+        @{ Edition = 'Enterprise without Teams'; Archive = $false }
+        @{ Edition = 'Enterprise without Teams'; Archive = $true }
+    ) {
+        $pc = if ($Edition -eq 'Frontline') { $script:rsFrontlinePc } else { $script:rsCloudPc }
+        $source = if ($Edition -like '*without Teams') { 'Microsoft_365_E5_(no_Teams)' } else { 'SPE_E5' }
+        $target = if ($Edition -like '*without Teams') { 'Microsoft 365 E3 (no Teams)' } else { 'Microsoft 365 E3' }
+        $set = if ($Archive) { @{ HasArchiveMailbox = $true; ArchiveStatus = 'Active'; ArchiveSizeMB = 60000 } } else { @{} }
+        $text = Get-ReviewedSeatText (New-RsSeat -Skus @($source, $pc) -PhoneOff -Set $set)
+        $text.Summary | Should -BeLike "*Consider $target *Cloud PC*"
+        $text.Summary | Should -BeLike "*annual estimate applies to the move to $target*"
+        $text.Summary | Should -Not -Match 'Frontline option|alternative plan|required add-ons|SPE_E3'
+        if ($Archive) { $text.Summary | Should -BeLike '*60,000 MB*' }
+        if ($source -eq 'SPE_E5') { $text.Summary | Should -Not -Match 'E3 \(no Teams\)' }
+    }
+
+    It 'keeps the existing F3 distinct from the archive purchase and the separate E3 comparison' {
+        $set = @{ HasArchiveMailbox = $true; ArchiveStatus = 'Active'; ArchiveSizeMB = 60000 }
+        $text = Get-ReviewedSeatText (New-RsSeat -Skus @('SPE_E5', $script:rsCloudPc, 'SPE_F1') -PhoneOff -Set $set)
+        foreach ($part in $text.Summary, $text.Details) {
+            $part | Should -BeLike '*Office 365 E1*'
+            $part | Should -BeLike '*Microsoft 365 F3*Cloud PC*'
+            $part | Should -Not -Match 'SPE_F1|STANDARDPACK'
+        }
+        $text.Summary | Should -BeLike '*Exchange Online Archiving*'
+        $text.Summary | Should -Not -Match 'Microsoft 365 E3'
+    }
+
+    It 'does not infer a Cloud PC dependency from a second suite alone' {
+        $text = Get-ReviewedSeatText (New-RsSeat -Skus @('SPE_E5','SPE_F1') -PhoneOff -Set @{
+            HasArchiveMailbox = $true; ArchiveStatus = 'Active'; ArchiveSizeMB = 60000
+        })
+        $text.Summary | Should -BeLike '*Office 365 E1*'
+        $text.Summary | Should -Not -Match 'Cloud PC'
+    }
+
+    It 'names the existing Cloud PC coverage for <Case>' -ForEach @(
+        @{ Case = 'split providers'; Extra = @('EMS','WIN10_VDA_E3'); Names = @('Enterprise Mobility + Security E3','Windows 10/11 Enterprise E3') }
+        @{ Case = 'a redundant identity add-on'; Extra = @('SPE_F1','AAD_PREMIUM_P2'); Names = @('Microsoft 365 F3') }
+        @{ Case = 'a retained archive add-on'; Extra = @('SPE_F1','EXCHANGEARCHIVE_ADDON'); Names = @('Microsoft 365 F3','existing Exchange Online Archiving') }
+    ) {
+        $seat = New-RsSeat -Skus (@('SPE_E5',$script:rsCloudPc) + $Extra) -PhoneOff -Set @{
+            HasArchiveMailbox = $true; ArchiveStatus = 'Active'; ArchiveSizeMB = 60000
+        }
+        # Isolate the source card. In a combined run the duplicate card can already claim EMS or the archiving add-on.
+        $seat.Tenant.IncludeAssessmentText = $true
+        $frontline = & "$PSScriptRoot/../scenarios/080-FrontlinePipeline.ps1"
+        $card = & $frontline.Evaluate $seat.Ctx @{} $seat.Tenant
+        $card.Tag | Should -BeExactly 'FRONTLINE_RESCUE'
+        $row = Build-UserRow -Context $seat.Ctx -Recommendations @($card) -PrimaryCategory $card.Category -SkuInventoryData $seat.Inventory
+        $text = New-LoaAssessmentPresentation -Context $seat.Ctx -Recommendations @($card) -Row $row
+        foreach ($name in $Names) { $text.Summary | Should -BeLike "*$name*" }
+        $text.Summary | Should -Not -Match 'Entra ID P2|SPE_F1|WIN10_VDA_E3'
+    }
+
+    It 'does not count the EMS license already claimed by a duplicate finding as retained' {
+        $seat = New-RsSeat -Skus @('SPE_E5',$script:rsCloudPc,'EMS','WIN10_VDA_E3') -PhoneOff -Set @{
+            HasArchiveMailbox = $true; ArchiveStatus = 'Active'; ArchiveSizeMB = 60000
+        }
+        $text = Get-ReviewedSeatText $seat
+        $text.Summary | Should -BeLike '*Consider Microsoft 365 E3 *Cloud PC*'
+        $text.Summary | Should -Not -Match 'continued use of Enterprise Mobility'
+    }
+
+    It 'keeps held and legacy Cloud PC recommendations free of new advice, archive <_>' -ForEach $false,$true {
+        $set = if ($_) { @{ HasArchiveMailbox = $true; ArchiveStatus = 'Active'; ArchiveSizeMB = 60000 } } else { @{} }
+        $seat = New-RsSeat -Skus @('SPE_E5',$script:rsCloudPc) -PhoneOff -Set $set
+        $card = @((Get-RsRun $seat -QuietPhone).Recs | Where-Object Tag -in 'FRONTLINE','FRONTLINE_RESCUE')
+        $card.Count | Should -Be 1
+        $card[0].Metadata.Presentation | Should -BeNullOrEmpty
+        $seat.Tenant.ExoConnected = $false
+        $text = Get-ReviewedSeatText $seat
+        $text.Summary | Should -Match 'hold|retention'
+        $text.Summary | Should -Not -Match 'Microsoft 365 E3|annual estimate applies'
+    }
+
+    It 'does not promote a plan held for phone service, archive <_>' -ForEach $false,$true {
+        $set = if ($_) { @{ HasArchiveMailbox = $true; ArchiveStatus = 'Active'; ArchiveSizeMB = 60000 } } else { @{} }
+        $text = Get-ReviewedSeatText (New-RsSeat -Skus @('SPE_E5',$script:rsCloudPc) -Set $set)
+        $text.Summary | Should -Match 'phone|calling'
+        $text.Summary | Should -Not -Match 'Consider Microsoft 365 E3|annual estimate applies|Frontline option'
+    }
+
+    It 'uses the verified assignments for <Case>' -ForEach @(
+        @{ Case = 'two providers'; Groups = @('One','Two'); Joint = $true }
+        @{ Case = 'two providers with the same name'; Groups = @('One','One'); Joint = $true }
+        @{ Case = 'a single provider beside unrelated groups'; Groups = @('One'); Joint = $false }
+        @{ Case = 'two independent assignments'; Groups = @('One'); Joint = $false; Second = $true }
+        @{ Case = 'one joint and one independent assignment'; Groups = @('One','Two'); Joint = $true; Second = $true }
+        @{ Case = 'missing provider map'; Groups = @(); Joint = $false }
+    ) {
+        $seat = New-RsSeat -Skus @('SPE_E3') -PhoneOff -Set @{ UsesDesktop = $true }
+        $seat.Ctx.RemovableDirectPartNums.Add('SPE_E3')
+        $seat.Ctx.RemovableDirectSkus = 'Microsoft 365 E3'
+        $seat.Ctx.RemovableDirectGroupsBySku = if ($Groups.Count) { @{ SPE_E3 = $Groups; Other = @('Other A','Other B') } }
+        if ($Second) {
+            $seat.Ctx.RemovableDirectPartNums.Add('POWER_BI_PRO')
+            $seat.Ctx.RemovableDirectSkus += '; Power BI Pro'
+            $seat.Ctx.RemovableDirectGroupsBySku.POWER_BI_PRO = @('Three')
+        }
+        $text = Get-ReviewedSeatText $seat
+        $text.Summary | Should -BeLike '*Microsoft 365 E3*does not reduce license spend*'
+        if ($Joint) {
+            $text.Summary | Should -Match 'group assignments together'
+            if ($Second) { $text.Summary | Should -Match 'redundant direct assignments\.' }
+            else { $text.Summary | Should -Match 'redundant direct assignment\.' }
+            $text.Summary | Should -Not -Match 'the group assignment\b'
+        } else {
+            $text.Summary | Should -Match 'the group assignment\b'
+        }
+    }
+}

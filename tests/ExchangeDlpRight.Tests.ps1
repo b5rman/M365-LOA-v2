@@ -3561,3 +3561,108 @@ Describe '265 and 275 keep a mailbox for a guest whose review is held over the D
         (script:Get-Card $run 'EXO_SHELFWARE').Text | Should -BeLikeExactly '*An active archive mailbox also depends on licensed archive coverage.'
     }
 }
+
+# The #452 follow-up: the gate cleaned the held list only. A removed, claimed or switched-off part number is now
+# read in the same cleaned form, so a zero-width character or a surrounding space cannot count a survivor.
+Describe 'The Exchange DLP gate compares every part number in one cleaned form' {
+    BeforeDiscovery {
+        $zw = [string][char]0x200B; $bom = [string][char]0xFEFF; $sp = 'SHAREPOINTENTERPRISE'
+        $script:dlpSpellings = @(
+            @{ How = 'no extra character'; Spelling = $sp }
+            @{ How = 'U+200B inside'; Spelling = "SHAREPOINT${zw}ENTERPRISE" }
+            @{ How = 'U+FEFF in front'; Spelling = "$bom$sp" }
+            @{ How = 'U+FEFF behind'; Spelling = "$sp$bom" }
+            @{ How = 'a trailing space'; Spelling = "$sp " }
+            @{ How = 'a leading space'; Spelling = " $sp" }
+            @{ How = 'a space inside U+FEFF'; Spelling = "$bom $sp $bom" }
+            @{ How = 'lower case'; Spelling = $sp.ToLowerInvariant() }
+        )
+        $script:dlpEntryCases = @(foreach ($entry in 'removed', 'claimed', 'switched-off') {
+            foreach ($s in $script:dlpSpellings) { @{ Entry = $entry; How = $s.How; Spelling = $s.Spelling } }
+        })
+        $script:dlpCardCases = @($script:dlpEntryCases | Where-Object { $_.Entry -ne 'removed' })
+    }
+    BeforeAll {
+        # One seat: Exchange Online (Plan 2) goes, SharePoint Online (Plan 2) is held with every plan on.
+        # $Entry says which list names $Spelling; 'none' leaves the survivor alone.
+        function script:New-CleanFormCase([string]$Entry, [string]$Spelling) {
+            $case = @{ Removed = @('EXCHANGEENTERPRISE'); Priors = @{}; Off = @{} }
+            switch ($Entry) {
+                'removed' { $case.Removed = @('EXCHANGEENTERPRISE', $Spelling) }
+                'claimed' {
+                    $rec = [Recommendation]::new(); $rec.Tag = 'DUPLICATE'; $rec.Savings = 1
+                    $rec.Metadata.FlaggedSkus = [string[]]@($Spelling)
+                    $case.Priors = @{ DUPLICATE = @($rec) }
+                }
+                'switched-off' { $case.Off = @{ $script:upn = @{ $Spelling = @('SHAREPOINTENTERPRISE') } } }
+            }
+            $case.Tenant = script:New-DlpTenant -Compliance (script:New-CoveredData) -OffTokens $case.Off
+            $case
+        }
+        function script:Get-CleanFormGate([string]$Entry, [string]$Spelling) {
+            $case = script:New-CleanFormCase $Entry $Spelling
+            Get-LoaExchangeDlpGate -Ctx (script:New-DlpCtx -Skus @('EXCHANGEENTERPRISE', 'SHAREPOINTENTERPRISE')) -Tenant $case.Tenant -PriorResults $case.Priors -RemovedSkus $case.Removed
+        }
+    }
+    It 'counts the survivor while no list names it' {
+        $g = script:Get-CleanFormGate 'none' ''
+        $g.Blocked | Should -BeFalse
+        @($g.Survivors) | Should -Be @('SHAREPOINTENTERPRISE')
+    }
+    It 'does not count a survivor the <Entry> list names with <How>' -ForEach $script:dlpEntryCases {
+        $g = script:Get-CleanFormGate $Entry $Spelling
+        $g.Blocked | Should -BeTrue
+        @($g.Survivors).Count | Should -Be 0
+    }
+    It 'still counts the survivor when the <_> list names another licence with the same extra characters' -ForEach @('removed', 'claimed', 'switched-off') {
+        $other = " $([char]0xFEFF)SHAREPOINT$([char]0x200B)STANDARD "
+        (script:Get-CleanFormGate $_ $other).Blocked | Should -BeFalse
+    }
+    It 'counts a held survivor spelled with <How>' -ForEach $script:dlpSpellings {
+        $ctx = script:New-DlpCtx -Skus @('EXCHANGEENTERPRISE', $Spelling)
+        $t = script:New-DlpTenant -Compliance (script:New-CoveredData)
+        $g = Get-LoaExchangeDlpGate -Ctx $ctx -Tenant $t -PriorResults @{} -RemovedSkus @('EXCHANGEENTERPRISE')
+        $g.Blocked | Should -BeFalse
+        @($g.Survivors) | Should -Be @('SHAREPOINTENTERPRISE')
+    }
+    It 'reads a cleaned switched-off key whatever the entry holds for it' {
+        $off = @{ $script:upn = @{ "SHAREPOINTENTERPRISE$([char]0xFEFF) " = @() } }
+        $t = script:New-DlpTenant -Compliance (script:New-CoveredData) -OffTokens $off
+        $ctx = script:New-DlpCtx -Skus @('EXCHANGEENTERPRISE', 'SHAREPOINTENTERPRISE')
+        (Get-LoaExchangeDlpGate -Ctx $ctx -Tenant $t -PriorResults @{} -RemovedSkus @('EXCHANGEENTERPRISE')).Blocked | Should -BeTrue
+    }
+    It '120 books the move while no list names the survivor' {
+        $case = script:New-CleanFormCase 'none' ''
+        $r = @(& $script:s120.Evaluate (script:New-DlpCtx -Skus @('EXCHANGEENTERPRISE', 'SHAREPOINTENTERPRISE')) $case.Priors $case.Tenant)
+        $r.Count | Should -Be 1
+        $r[0].Savings | Should -Be 40.80d
+        $r[0].Metadata.ContainsKey('RemediationIneligible') | Should -BeFalse
+    }
+    It '120 books nothing where the <Entry> list names the survivor with <How>' -ForEach $script:dlpCardCases {
+        $case = script:New-CleanFormCase $Entry $Spelling
+        $r = @(& $script:s120.Evaluate (script:New-DlpCtx -Skus @('EXCHANGEENTERPRISE', 'SHAREPOINTENTERPRISE')) $case.Priors $case.Tenant)
+        $r.Count | Should -Be 1
+        $r[0].Savings | Should -Be 0
+        $r[0].Metadata['RemediationIneligible'] | Should -BeTrue
+        $r[0].Text | Should -BeLikeExactly "*$($script:sCovered) $($script:verify)*"
+    }
+    It 'asks the move gate for a removed right spelled with <How>' -ForEach @(
+        @{ How = 'U+FEFF and a space'; Sku = " $([char]0xFEFF)EXCHANGEENTERPRISE " }
+        @{ How = 'U+200B inside'; Sku = "EXCHANGE$([char]0x200B)ENTERPRISE" }
+    ) {
+        $ctx = script:New-DlpCtx -Skus @('EXCHANGEENTERPRISE', 'SHAREPOINTENTERPRISE')
+        $t = script:New-DlpTenant -Compliance (script:New-CoveredData)
+        $survivor = "SHAREPOINTENTERPRISE$([char]0xFEFF) "
+        (Get-LoaExchangeDlpMoveGate -Ctx $ctx -Tenant $t -PriorResults @{} -RemovedSkus @($Sku)).Blocked | Should -BeFalse
+        (Get-LoaExchangeDlpMoveGate -Ctx $ctx -Tenant $t -PriorResults @{} -RemovedSkus @($Sku)).State | Should -Not -Be 'NotAsked'
+        (Get-LoaExchangeDlpMoveGate -Ctx $ctx -Tenant $t -PriorResults @{} -RemovedSkus @($Sku, $survivor)).Blocked | Should -BeTrue
+        (Get-LoaExchangeDlpMoveGate -Ctx $ctx -Tenant $t -PriorResults @{} -RemovedSkus @($Sku, $survivor) -TargetSkus @($Sku)).State | Should -Be 'NotAsked'
+        (Get-LoaExchangeDlpMoveGate -Ctx $ctx -Tenant $t -PriorResults @{} -RemovedSkus @(" EXCHANGESTANDARD$([char]0xFEFF)")).State | Should -Be 'NotAsked'
+    }
+    It 'holds a removal that names the survivor with a space, through the removal gate' {
+        $ctx = script:New-DlpCtx -Skus @('EXCHANGEENTERPRISE', 'SHAREPOINTENTERPRISE')
+        $t = script:New-DlpTenant -Compliance (script:New-CoveredData)
+        (Get-LoaExchangeDlpRemovalGate -Ctx $ctx -Tenant $t -PriorResults @{} -RemovedSkus @('EXCHANGEENTERPRISE', ' SHAREPOINTENTERPRISE ') -StaysInUse).Blocked | Should -BeTrue
+        (Get-LoaExchangeDlpRemovalGate -Ctx $ctx -Tenant $t -PriorResults @{} -RemovedSkus @('EXCHANGEENTERPRISE') -StaysInUse).Blocked | Should -BeFalse
+    }
+}
