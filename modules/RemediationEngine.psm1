@@ -40,14 +40,19 @@ if (-not (Get-Command Test-SkuIsPerServerLicense -ErrorAction SilentlyContinue) 
 function ConvertTo-RemDecimal {
     # KEEP IN SYNC with Parse-Decimal in M365-Heatmap.ps1 -- same locale-robust contract:
     # Input is a string CSV cell (not a typed [decimal]).
-    # European (1.234,56 / 114,96 / -114,96): comma decimal separator, optional dot thousands,
-    #   accepts 1-2 decimal digits (\d{1,2}), leading minus preserved by the s2 transform.
-    # US (1,234.56), plain (114.96), empty -> 0, never throws.
-    param([string]$s)
+    # European (1.234,56 / 114,96 / -114,96 / 12,125): a single comma is the decimal separator, whatever number of
+    #   digits follows it, optional dot thousands, leading minus preserved by the s2 transform. Export-Csv writes a
+    #   decimal in the machine's culture and never groups its digits, so a 12.125 unit price is "12,125" under nl-BE.
+    # US (1,234.56), plain (114.96), empty -> 0, never throws unless -Strict.
+    # -Strict (a unit price): a cell that holds digits but is no amount throws. One without digits (blank, N/A) is 0, no price.
+    param([string]$s, [switch]$Strict)
     $s = ("$s" -replace "[$([char]0x20AC) ]", '').Trim()
     if (-not $s) { return [decimal]0 }
     $v = [decimal]0
-    if ($s -match '^-?[\d.]+,\d{1,2}$') {
+    if ($Strict -and $s -match '\d' -and $s -notmatch '^-?(?:\d+(?:[.,]\d+)?|\d{1,3}(?:,\d{3})+\.\d+|\d{1,3}(?:\.\d{3})+,\d+)$') {
+        throw "The license inventory has a unit price that cannot be read. Check the 'Monthly Unit Price (EUR)' column of the M365_SkuInventory file."
+    }
+    if ($s -match '^-?[\d.]+,\d+$') {
         $s2 = $s -replace '\.', '' -replace ',', '.'
         if ([decimal]::TryParse($s2, [System.Globalization.NumberStyles]::Any,
             [System.Globalization.CultureInfo]::InvariantCulture, [ref]$v)) { return $v }
@@ -642,7 +647,7 @@ function Build-RemediationPlan {
             # Only the unassigned seats shown to be paid: a trial seat has nothing to true down.
             $paidPool = Get-LoaPaidPool -InventoryRow $s
             $avail = $paidPool.PaidAvailable
-            $price = ConvertTo-RemDecimal $s.'Monthly Unit Price (EUR)'
+            $price = ConvertTo-RemDecimal $s.'Monthly Unit Price (EUR)' -Strict
             if ($avail -le 0 -or $price -le 0) { continue }
             # A tenant-level subscription is bought, not assigned: never a seat to true down (SummaryEngine's pool skips
             # the same set, by the same test -- the catalogue's list and the subscription's own AppliesTo flag).

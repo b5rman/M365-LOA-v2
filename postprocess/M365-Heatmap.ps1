@@ -214,15 +214,20 @@ $disclaimer4 = "Usage data is based on the last $usagePeriodDays days of Microso
 
 # ── Helper: parse EUR amount ─────────────────────────────────────────────────
 # Handles both European (16560,0 / 1.234,56) and standard (1,234.56) formats
-function Parse-Decimal([string]$s) {
+function Parse-Decimal([string]$s, [switch]$Strict) {
     $s = ($s -replace '[\u20AC ]','').Trim()
     if (-not $s) { return [decimal]0 }
     $v = [decimal]0
-    # European format: ends with comma + 1-2 digits (e.g. "16560,0" or "1.234,56"),
+    # -Strict (a unit price): a cell that holds digits but is no amount throws. One without digits (blank, N/A) is 0, no price.
+    if ($Strict -and $s -match '\d' -and $s -notmatch '^-?(?:\d+(?:[.,]\d+)?|\d{1,3}(?:,\d{3})+\.\d+|\d{1,3}(?:\.\d{3})+,\d+)$') {
+        throw "The license inventory has a unit price that cannot be read. Check the 'Monthly Unit Price (EUR)' column of the M365_SkuInventory file."
+    }
+    # European format: a single comma is the decimal separator, whatever number of digits follows it (e.g. "16560,0",
+    # "1.234,56" or the unit price "12,125": Export-Csv writes a decimal in the machine's culture and never groups its digits),
     # optional leading minus -- KEEP IN SYNC with ConvertTo-RemDecimal (RemediationEngine.psm1),
     # which is negative-aware; without -? a value like "-114,96" fell through and lost its
     # decimal comma (parsed as -11496, a 100x error). (audit #10)
-    if ($s -match '^-?[\d.]+,\d{1,2}$') {
+    if ($s -match '^-?[\d.]+,\d+$') {
         $s2 = $s -replace '\.','' -replace ',','.'
         if ([decimal]::TryParse($s2,[System.Globalization.NumberStyles]::Any,
             [System.Globalization.CultureInfo]::InvariantCulture,[ref]$v)) { return $v }
@@ -1915,7 +1920,7 @@ $skuInventoryJs = @($skuInvRows | ForEach-Object {
         total     = if ($_totRaw -match '\d') { [int]$_totRaw } else { 0 }
         consumed  = if ($_conRaw -match '\d') { [int]$_conRaw } else { 0 }
         available = if ($_avaRaw -match '\d') { [int]$_avaRaw } else { 0 }
-        price     = Parse-Decimal "$($_.'Monthly Unit Price (EUR)')"
+        price     = Parse-Decimal "$($_.'Monthly Unit Price (EUR)')" -Strict
         annual    = Parse-Decimal "$($_.'Annual Total Cost (EUR)')"
         status    = "$($_.'Subscription Status')"
         renew     = "$($_.'Next Lifecycle Date')"
