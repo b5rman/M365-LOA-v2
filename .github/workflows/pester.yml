@@ -34,9 +34,10 @@ concurrency:
 jobs:
   test:
     # Kept from the time this job ran on the owner's own machine: a pull request from a FORK
-    # does not run it. Fork pull-request workflows are also switched off in the repository
-    # settings, so this condition only matters if that setting ever changes; a push to master
-    # and a pull request from this repository are unaffected.
+    # does not run it. A push to master and a pull request from this repository are unaffected.
+    # This condition is no security boundary: the repository is public, and a fork's pull
+    # request brings its own copy of this file. What stands between a fork and a run is the
+    # repository setting that holds a fork's workflows for the owner's approval.
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     # A GitHub-hosted runner: a fresh Windows machine for every run, with 2 cores, 16 GB and its
     # own pwsh (7.6 on the image of 2026-12). The repository is public, so these runners cost
