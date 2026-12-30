@@ -6849,22 +6849,22 @@ Describe 'Invoke-SeatSweep.ps1 -- the default grid reaches the service-name arm 
 }
 
 Describe 'Invoke-SeatSweep.ps1 -- the default grid reaches cards 030 and 040 beside an automation reading with calendar use and beside a meeting count that cannot be read' {
-    # Register items 2 and 5 (2026-12-25). Swept on the current tree twice (nothing else is compared), on Office 365 E3 and Microsoft 365 E3.
+    # Register items 2 and 5 (2026-12-25; cards 050 and 135 2026-12-30). Swept on the current tree twice (nothing else is compared), on Office 365 E3 and Microsoft 365 E3.
     BeforeAll {
         $script:hcOut = Join-Path $TestDrive 'held-cards-grid'
         $script:hcStacks = @('ENTERPRISEPACK', 'SPE_E3')
         $script:hcGrid = Import-PowerShellDataFile -Path (Join-Path $script:toolsDir 'SeatSweep.Grid.psd1') -SkipLimitCheck
         $script:hcShapes = @($script:hcGrid.Shapes.Keys | Where-Object { $_ -cmatch 'MeetingUnread$|CalConv(Created|Zero)Auto$' } | Sort-Object)
-        if ($script:hcShapes.Count -ne 9) { throw "expected the nine shapes, found $($script:hcShapes.Count): an empty list would sweep the whole grid" }
+        if ($script:hcShapes.Count -ne 13) { throw "expected the thirteen shapes, found $($script:hcShapes.Count): an empty list would sweep the whole grid" }
         $script:hcDiff = & (Join-Path $script:toolsDir 'Invoke-SeatSweep.ps1') -BaselinePath $script:repoRoot -CandidatePath $script:repoRoot `
             -Families 'Enterprise' -PstnData $true -Shapes $script:hcShapes -Stacks $script:hcStacks -OutputDirectory $script:hcOut -PassThru
         $script:hcRun = Get-Content (Join-Path $script:hcOut 'run-candidate.json') -Raw | ConvertFrom-Json
         function script:Get-HcSeat { param([string]$Shape, [string]$Stack) @($script:hcRun.seats | Where-Object { $_.shape -eq $Shape -and $_.stack -eq $Stack })[0] }
         function script:Get-HcTags { param($Seat) @($Seat.recs | ForEach-Object { $_.tag }) }
     }
-    It 'sweeps clean: nine shapes on two stacks, every seat present, no scenario error, every trait key applied' {
+    It 'sweeps clean: thirteen shapes on two stacks, every seat present, no scenario error, every trait key applied' {
         $script:hcDiff.invariants.verdict | Should -Be 'PASS'
-        $script:hcDiff.seatsCompared | Should -Be 18
+        $script:hcDiff.seatsCompared | Should -Be 26
         $script:hcDiff.seatsDiffering | Should -Be 0
         $script:hcRun.scenarioErrors | Should -Be 0
         $script:hcRun.grid.PSObject.Properties.Name | Should -Contain 'unsupportedTraitKeys'
@@ -6915,6 +6915,23 @@ Describe 'Invoke-SeatSweep.ps1 -- the default grid reaches cards 030 and 040 bes
         $seat.recs[0].tier | Should -Be 2
         (ConvertTo-StableDecimal $seat.recs[0].savings) | Should -Be 0
         (ConvertTo-StableDecimal $seat.rowSav) | Should -Be 0
+        (ConvertTo-StableDecimal $seat.annual) | Should -BeGreaterThan 0
+    }
+    It 'a blank meeting cell holds <Tag> on <Shape> at Tier 2 and EUR 0, the row at EUR <Row>: <Stack>' -ForEach @(
+        foreach ($stack in 'ENTERPRISEPACK', 'SPE_E3') {
+            @{ Shape = 'nonGuestNoActMeetingUnread';          Tag = 'NO_ACTIVITY';        Stack = $stack; Row = 0d }
+            @{ Shape = 'nonGuestOdSyncStaleMeetingUnread';    Tag = 'BACKGROUND_SYNC';    Stack = $stack; Row = 0d }
+            # Signed in, the move to Microsoft 365 F3 books its own smaller figure beside the held conversion, as beside a positive meeting count.
+            @{ Shape = 'nonGuestForwardMeetingUnread';        Tag = 'FORWARDING_MAILBOX'; Stack = $stack; Row = $(if ($stack -eq 'SPE_E3') { 366.96d } else { 221.88d }) }
+            @{ Shape = 'nonGuestDormantForwardMeetingUnread'; Tag = 'FORWARDING_MAILBOX'; Stack = $stack; Row = 0d }
+        }
+    ) {
+        $seat = Get-HcSeat $Shape $Stack
+        $card = @($seat.recs | Where-Object { $_.tag -eq $Tag })
+        $card.Count | Should -Be 1
+        $card[0].tier | Should -Be 2
+        (ConvertTo-StableDecimal $card[0].savings) | Should -Be 0
+        (ConvertTo-StableDecimal $seat.rowSav) | Should -Be $Row
         (ConvertTo-StableDecimal $seat.annual) | Should -BeGreaterThan 0
     }
     It '(control) a blank meeting cell does not hold the shared-mailbox conversion on <Shape>: <Stack>' -ForEach @(

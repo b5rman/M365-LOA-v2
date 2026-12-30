@@ -120,9 +120,11 @@
         $hasMailReads050 = [int]$ctx.EmailRead -gt 0
         # Audit finding 28: a meeting created or interacted with in the email report is use of the mailbox no counter above holds, so it
         # follows the mail-read exit here, in the gate and in the passive-sync test. Only a positive count counts (Get-LoaCalendarUseReading):
-        # a measured zero, a blank or invalid cell and a missing column leave the account as it was.
+        # a measured zero, a blank or invalid cell and a missing column leave this route as it was. On a blank or invalid cell the scenario
+        # engine then holds the booked card at EUR 0 (Set-LoaCalendarUnreadHold); here only the storage card's license advice reads it.
         # KEEP IN LOCKSTEP WITH 170, which carries the same term in its activity conjunct and in its sync-only wording predicate.
-        $hasCalendarUse050 = (Get-LoaCalendarUseReading -Ctx $ctx).Used
+        $calendar050 = Get-LoaCalendarUseReading -Ctx $ctx
+        $hasCalendarUse050 = $calendar050.Used
 
         # Audit-log PR 2 (spec 6.2): a person the Purview audit log shows at work -- a Power Apps launch, a flow or an agent authored, an agent
         # or Copilot interaction (agent authoring included: someone who builds agents without conversing with them is at work) -- is not an idle
@@ -1522,6 +1524,8 @@
                 # the card that actually owns the figure).
                 $coldLicenceAdvice = if ($phone050.Blocked -and -not $rightSize050Fired) {
                     "Migrating OneDrive content to a SharePoint Archive site may be worth considering. Removing the license is not proposed while this is open.$($phone050.Note)"
+                } elseif ($calendar050.State -eq 'ValueUnread') {
+                    "Migrating OneDrive content to a SharePoint Archive site may be worth considering. Removing the license is not proposed until the calendar is checked, because the email activity report holds no readable meeting count for this mailbox."
                 } elseif ($rightSize050Fired) {
                     "Consider converting the mailbox to Shared or Inactive and migrating OneDrive content to a SharePoint Archive site. The license itself is covered by this account's separate right-size assessment, which keeps a license in place."
                 } else {

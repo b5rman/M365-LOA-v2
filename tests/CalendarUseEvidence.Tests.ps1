@@ -3,8 +3,9 @@ using module ..\modules\Classes.psm1
 # Audit finding 28: a mailbox used through its calendar (meetings created, meetings interacted with) is not an unused mailbox. The
 # Graph email report row carries 'Meeting Created Count' and 'Meeting Interacted Count'; UserContext keeps neither, so five cards that
 # book "unused" money fired on a person who lives in the calendar and reads and sends no mail. Stage 1 = the guards: 275 stands down,
-# and 030, 040, 050 and 135 (170 beside 050) change their route, ONLY on a positive count. A measured zero, a blank or invalid cell and
-# a missing column leave each of them where it was; 275 alone withholds its claim from a seat whose present calendar cell is unreadable.
+# and 030, 040, 050 and 135 (170 beside 050) change their route, ONLY on a positive count. A measured zero and a missing column leave
+# each of them where it was. A blank or invalid cell withholds 275's claim and holds a booked card of the other four at EUR 0 (register
+# item 5, the two Describes at the end).
 #
 # HOW THE SEATS ARE BUILT. A raw email report row goes through the real Build-UserContext, the whole scenario set in order, the real
 # row, a CSV round trip and the real remediation plan. Synthetic contoso seats, production email thresholds (50 / 500).
@@ -737,9 +738,7 @@ Describe 'Finding 28 card 050: the signed-in account with nothing else, beside a
         $run = Invoke-CalSet (New-CalSeat -Skus 'ENTERPRISEPACK' -OdSync -Mail @{ Send = 0; Receive = 0; Read = 4; Created = 0; Interacted = 0 })
         (Get-CalTags $run) | Should -Not -Contain 'BACKGROUND_SYNC'
     }
-    It '(control) a measured zero, a blank, an invalid cell and a missing column change nothing: <Name>' -ForEach @(
-        @{ Name = 'blank created';      Mail = @{ Send = 0; Receive = 0; Read = 0; Created = '';   Interacted = 0 } }
-        @{ Name = 'invalid interacted'; Mail = @{ Send = 0; Receive = 0; Read = 0; Created = 0;    Interacted = 'x3' } }
+    It '(control) a missing column changes nothing: <Name>' -ForEach @(
         @{ Name = 'created missing';    Mail = @{ Send = 0; Receive = 0; Read = 0; Interacted = 0 } }
         @{ Name = 'both missing';       Mail = @{ Send = 0; Receive = 0; Read = 0 } }
     ) {
@@ -852,7 +851,7 @@ Describe 'Finding 28 card 135: the forwarding mailbox with a calendar' {
         Assert-CalMoney $card[0].Savings 0 '135'
         $card[0].Text | Should -Not -Match 'meeting'
     }
-    It '(control) <Arm>: a measured zero, a blank, an invalid cell and a missing column change nothing' -ForEach @(@{ Arm = 'recent' }, @{ Arm = 'dormant' }) {
+    It '(control) <Arm>: card 135 itself reads a blank, an invalid cell and a missing column alike; the hold on an unread cell follows it' -ForEach @(@{ Arm = 'recent' }, @{ Arm = 'dormant' }) {
         foreach ($mail in @{ Send = 0; Receive = 0; Read = 0; Created = ''; Interacted = 0 }, @{ Send = 0; Receive = 0; Read = 0; Created = 0; Interacted = 'x3' },
             @{ Send = 0; Receive = 0; Read = 0; Interacted = 0 }, @{ Send = 0; Receive = 0; Read = 0; Created = 0 }, @{ Send = 0; Receive = 0; Read = 0 }) {
             $card = @(Invoke-CalScenario '135-ForwardingMailbox.ps1' (New-CalForward $Arm -Mail $mail))
@@ -1275,9 +1274,213 @@ Describe 'Cards 030 and 040: a meeting cell that cannot be read holds the whole-
     It '(control) a card of another scenario with the same tag name is left alone' {
         $rec = [Recommendation]::new(); $rec.Tag = 'DORMANT'; $rec.Savings = 100d; $rec.Tier = 1; $rec.Confidence = 'High'; $rec.Text = 'other'
         $seat = New-CalSeat -Skus 'ENTERPRISEPACK' -Arm dormant -Mail @{ Send = 0; Receive = 0; Read = 0; Created = ''; Interacted = '' }
-        Set-LoaCalendarUnreadHold -Rec $rec -Ctx $seat.Ctx -ScenarioTag 'NO_ACTIVITY'
+        Set-LoaCalendarUnreadHold -Rec $rec -Ctx $seat.Ctx -ScenarioTag 'BUNDLE_OPPORTUNITY'
         Assert-CalMoney $rec.Savings 100d 'the card of another scenario'
         Set-LoaCalendarUnreadHold -Rec $rec -Ctx $seat.Ctx -ScenarioTag 'DORMANT'
         Assert-CalMoney $rec.Savings 0 'the card of 040'
+    }
+}
+
+# Register item 5, second half (cards 050, 135 and 278). The rule of 030 and 040 above, extended: a booked card of 050 and the Mail
+# Contact conversion of 135 rest on a quiet calendar, so a blank or invalid meeting cell holds them at EUR 0. Card 278 does not rest on
+# it: Microsoft 365 Business Standard keeps the mailbox and its calendar, and the card books the same figure beside a positive count.
+Describe 'Cards 050, 135 and 278: a meeting cell that cannot be read' {
+    BeforeAll {
+        $script:cvUnread = 'The email activity report holds no readable meeting count for this mailbox, so calendar use could not be checked.'
+        $script:cvBlank = @{ Send = 0; Receive = 0; Read = 0; Created = ''; Interacted = 0 }
+        $script:cvNine = @{ Send = 0; Receive = 0; Read = 0; Created = 9; Interacted = 0 }
+        $script:cvFwd = 'desk@partner.example'
+        # The booking shapes of 050. The last interactive sign-in of the recent arm lies 10 days back, which 050 reads as recent: it then
+        # proposes a smaller plan or nothing. 60 days back under a 90-day window is its whole-account case.
+        function script:New-CvIdle {
+            param([string]$Case, [AllowNull()][hashtable]$Mail = $script:calZeroMail, [switch]$LitigationHold, [switch]$BigMailbox, [string[]]$Extra = @())
+            $base = if ($Case -eq 'business') { 'O365_BUSINESS_PREMIUM' } else { 'ENTERPRISEPACK' }
+            $seat = New-CalSeat -Skus (@($base) + $Extra) -Mail $Mail -OdSync:($Case -eq 'sync') -LitigationHold:$LitigationHold -BigMailbox:$BigMailbox
+            if ($Case -in 'removal', 'sync') { $seat.Ctx.DaysSinceSignIn = 60; $seat.Tenant.InactiveSignInDays = 90 }
+            if ($Case -eq 'business') { $seat.Tenant.TenantFamily = 'Business'; $seat.Tenant.BusinessFamilyConsumed = 10 }
+            return $seat
+        }
+        function script:New-CvForward {
+            param([string]$Arm, [AllowNull()][hashtable]$Mail = $script:calZeroMail, [string[]]$Skus = @('EXCHANGESTANDARD'), [switch]$LitigationHold)
+            return New-CalSeat -Skus $Skus -Arm $Arm -Forward $script:cvFwd -TeamsWeb:($Arm -eq 'recent') -Mail $Mail -LitigationHold:$LitigationHold
+        }
+        function script:New-CvBundle {
+            param([string]$Family, [hashtable]$Mail, [string[]]$Skus, [string]$Forward = '')
+            $seat = New-CalSeat -Skus $Skus -Mail $Mail -TeamsWeb -Forward $Forward
+            $seat.Tenant.TenantFamily = $Family; $seat.Tenant.BusinessFamilyConsumed = 10
+            return $seat
+        }
+        function script:Assert-CvHeld {
+            param($Run, [string]$Tag, [string]$Starts, [string]$Ends, [string[]]$OtherPackages = @())
+            $card = Get-CalCard $Run $Tag
+            $card.Count | Should -Be 1 -Because 'the card stays, so a card that stands down on its presence stays down'
+            Assert-CalMoney $card[0].Savings 0 "the $Tag card"
+            $card[0].Tier | Should -Be 2 -Because 'the row builder books a Tier 1 card at EUR 0 at the whole annual cost'
+            $card[0].Confidence | Should -BeExactly 'Review'
+            $card[0].Metadata['RemediationIneligible'] | Should -BeTrue
+            $card[0].Metadata['CalendarUnreadHeld'] | Should -BeTrue
+            foreach ($key in 'FlaggedSkus', 'HoldBlocked', 'NoActRightsizeSave', 'RightSizeTargetSku') { $card[0].Metadata.ContainsKey($key) | Should -BeFalse -Because "a held card leaves no $key behind" }
+            $card[0].Text | Should -BeExactly "$Starts $($script:cvUnread) $Ends"
+            "$($Run.Row.'Savings Breakdown')" | Should -Not -Match $Tag
+            $packages = Get-CalPackages $Run
+            @($packages.Keys | Where-Object { $packages[$_] -contains $Run.Seat.Ctx.UPN } | Sort-Object) | Should -Be $OtherPackages -Because 'no package acts on a held card'
+        }
+        $script:cvNoChange = 'This card proposes no license change until the calendar is checked.'
+        $script:cvNoContact = 'A free Mail Contact has no calendar, so that conversion is not proposed until the calendar is checked.'
+        $script:cvIdleLead = @{
+            NO_ACTIVITY     = 'No email, Teams, OneDrive or SharePoint activity was recorded in the report period.'
+            BACKGROUND_SYNC = 'OneDrive synced 5 files in the background.'
+        }
+        function script:Get-CvSummary {
+            param($Run)
+            Import-Module "$PSScriptRoot\..\modules\AssessmentText.psm1" -Force -DisableNameChecking
+            $shown = New-LoaAssessmentPresentation -Context $Run.Seat.Ctx -Recommendations $Run.Recs -Row $Run.Row -Evidence @{}
+            $shown.Status | Should -Not -Be 'Legacy'
+            return "$($shown.Summary) $($shown.Details)"
+        }
+    }
+
+    It '050, <Case>, <Name>: the card is held at EUR 0' -ForEach @(
+        foreach ($shape in @{ Case = 'smaller plan'; Tag = 'NO_ACTIVITY' }, @{ Case = 'business'; Tag = 'NO_ACTIVITY' }, @{ Case = 'removal'; Tag = 'NO_ACTIVITY' }, @{ Case = 'sync'; Tag = 'BACKGROUND_SYNC' }) {
+            @{ Case = $shape.Case; Tag = $shape.Tag; Name = 'both cells blank';      Created = ''; Interacted = '' }
+            @{ Case = $shape.Case; Tag = $shape.Tag; Name = 'blank beside a zero';   Created = ''; Interacted = 0 }
+            @{ Case = $shape.Case; Tag = $shape.Tag; Name = 'invalid beside a zero'; Created = 0;  Interacted = 'x3' }
+        }
+    ) {
+        $run = Invoke-CalSet (New-CvIdle $Case -Mail @{ Send = 0; Receive = 0; Read = 0; Created = $Created; Interacted = $Interacted })
+        Assert-CvHeld $run $Tag $script:cvIdleLead[$Tag] $script:cvNoChange
+        (Get-CalTags $run) | Should -Be (Get-CalTags (Invoke-CalSet (New-CvIdle $Case))) -Because 'the held card lets no other card in and drives none out'
+        Assert-CalMoney (Get-CalRowMoney $run) 0 'the row'
+        $run.Row.'Assessment Tier' | Should -Be 2
+    }
+    It '(control) 050, <Case>, <Name>: the card books EUR <Books> at Tier 1' -ForEach @(
+        foreach ($shape in @{ Case = 'smaller plan'; Tag = 'NO_ACTIVITY'; Books = 226.56d }, @{ Case = 'business'; Tag = 'NO_ACTIVITY'; Books = 48.48d },
+            @{ Case = 'removal'; Tag = 'NO_ACTIVITY'; Books = 330.96d }, @{ Case = 'sync'; Tag = 'BACKGROUND_SYNC'; Books = 330.96d }) {
+            @{ Case = $shape.Case; Tag = $shape.Tag; Books = $shape.Books; Name = 'measured zero';  Mail = @{ Send = 0; Receive = 0; Read = 0; Created = 0; Interacted = 0 } }
+            @{ Case = $shape.Case; Tag = $shape.Tag; Books = $shape.Books; Name = 'columns absent'; Mail = @{ Send = 0; Receive = 0; Read = 0 } }
+            @{ Case = $shape.Case; Tag = $shape.Tag; Books = $shape.Books; Name = 'no report row';  Mail = $null }
+        }
+    ) {
+        $run = Invoke-CalSet (New-CvIdle $Case -Mail $Mail)
+        $card = Get-CalCard $run $Tag
+        $card.Count | Should -Be 1
+        $card[0].Tier | Should -Be 1
+        Assert-CalMoney $card[0].Savings $Books 'the card'
+        Assert-CalMoney (Get-CalRowMoney $run) $Books 'the row'
+        $card[0].Metadata.ContainsKey('CalendarUnreadHeld') | Should -BeFalse
+        ((Get-CalPackages $run).Values | ForEach-Object { $_ }) | Should -Contain $run.Seat.Ctx.UPN
+    }
+    It '(control) 050, <Case>: a positive meeting count takes the card away, as before' -ForEach @(@{ Case = 'smaller plan' }, @{ Case = 'business' }, @{ Case = 'removal' }, @{ Case = 'sync' }) {
+        $run = Invoke-CalSet (New-CvIdle $Case -Mail $script:cvNine)
+        @(Get-CalTags $run | Where-Object { $_ -in 'NO_ACTIVITY', 'BACKGROUND_SYNC' }).Count | Should -Be 0
+        @($run.Recs | Where-Object { $_.Metadata.ContainsKey('CalendarUnreadHeld') }).Count | Should -Be 0
+    }
+    It '050: a card the Exchange DLP gate already holds keeps that question and is not rewritten' {
+        $seat = New-CvIdle 'removal' -Mail $script:cvBlank
+        $seat.Tenant.ComplianceData = @{ Loaded = $true; DlpPoliciesLoaded = $false; DlpReadState = 'Failed'; DlpPolicies = @() }
+        $card = Get-CalCard (Invoke-CalSet $seat) 'NO_ACTIVITY'
+        Assert-CalMoney $card[0].Savings 0 'the card'
+        $card[0].Text | Should -Match 'Verify the remaining Exchange DLP licence'
+        $card[0].Text.Contains($script:cvUnread) | Should -BeFalse
+        $card[0].Metadata.ContainsKey('CalendarUnreadHeld') | Should -BeFalse
+    }
+    It '050: the short summary of <Case> asks for the calendar and names no plan' -ForEach @(
+        @{ Case = 'smaller plan'; Asks = 'Check its calendar before treating this account as unused\.' }
+        @{ Case = 'removal';      Asks = 'Check its calendar before treating this account as unused\.' }
+        @{ Case = 'sync';         Asks = 'Check its calendar before considering the removal of all licenses of this account\.' }
+    ) {
+        $shown = Get-CvSummary (Invoke-CalSet (New-CvIdle $Case -Mail $script:cvBlank))
+        $shown | Should -Match "The email activity report gave no readable meeting count for this mailbox\. $Asks"
+        $shown | Should -Not -Match 'Office 365 E1|smaller plan'
+    }
+    It '050: the storage card beside a held card does not propose removing the license: <Case>' -ForEach @(@{ Case = 'smaller plan' }, @{ Case = 'removal' }) {
+        $held = Get-CalCard (Invoke-CalSet (New-CvIdle $Case -BigMailbox -Mail $script:cvBlank)) 'COLD_STORAGE'
+        $held.Count | Should -Be 1
+        $held[0].Text | Should -Match 'Removing the license is not proposed until the calendar is checked, because the email activity report holds no readable meeting count for this mailbox\.'
+        $held[0].Text | Should -Not -Match 'and removing the license|right-size assessment|converting the mailbox'
+        $twin = Get-CalCard (Invoke-CalSet (New-CvIdle $Case -BigMailbox)) 'COLD_STORAGE'
+        $twin[0].Text | Should -Match $(if ($Case -eq 'removal') { 'and removing the license\.' } else { 'separate right-size assessment' }) -Because 'beside a measured zero the advice stays'
+        $twin[0].Text | Should -Not -Match 'calendar'
+    }
+
+    It '135, <Arm>, <Name>: the conversion is held at EUR 0 and the forward is still named' -ForEach @(
+        foreach ($arm in 'recent', 'dormant', 'never') {
+            @{ Arm = $arm; Name = 'both cells blank';      Created = ''; Interacted = '' }
+            @{ Arm = $arm; Name = 'blank beside a zero';   Created = ''; Interacted = 0 }
+            @{ Arm = $arm; Name = 'invalid beside a zero'; Created = 0;  Interacted = 'x3' }
+        }
+    ) {
+        $run = Invoke-CalSet (New-CvForward $Arm -Mail @{ Send = 0; Receive = 0; Read = 0; Created = $Created; Interacted = $Interacted })
+        Assert-CvHeld $run 'FORWARDING_MAILBOX' 'This mailbox forwards its mail to desk@partner.example.' $script:cvNoContact
+        Assert-CalMoney (Get-CalRowMoney $run) 0 'the row'
+        @($run.Recs | Where-Object { $_.Savings -gt 0 }).Count | Should -Be 0
+    }
+    It '(control) 135, <Arm>, <Name>: the row books the mailbox once, EUR 42.00' -ForEach @(
+        foreach ($arm in 'recent', 'dormant', 'never') {
+            @{ Arm = $arm; Name = 'measured zero';  Mail = @{ Send = 0; Receive = 0; Read = 0; Created = 0; Interacted = 0 } }
+            @{ Arm = $arm; Name = 'columns absent'; Mail = @{ Send = 0; Receive = 0; Read = 0 } }
+        }
+    ) {
+        $run = Invoke-CalSet (New-CvForward $Arm -Mail $Mail)
+        Assert-CalMoney (Get-CalRowMoney $run) 42d 'the row'
+        @($run.Recs | Where-Object { $_.Metadata.ContainsKey('CalendarUnreadHeld') }).Count | Should -Be 0
+    }
+    It '135 on Office 365 E3, dormant: card 135 no longer books what card 040 withheld' {
+        Assert-CalMoney (Get-CalRowMoney (Invoke-CalSet (New-CvForward 'dormant' -Skus 'ENTERPRISEPACK'))) 330.96d 'the row beside a measured zero'
+        $run = Invoke-CalSet (New-CvForward 'dormant' -Skus 'ENTERPRISEPACK' -Mail $script:cvBlank)
+        (Get-CalCard $run 'DORMANT')[0].Metadata['CalendarUnreadHeld'] | Should -BeTrue
+        Assert-CvHeld $run 'FORWARDING_MAILBOX' 'This mailbox forwards its mail to desk@partner.example.' $script:cvNoContact
+        Assert-CalMoney (Get-CalRowMoney $run) 0 'the row'
+    }
+    It '135 on Office 365 E3, signed in: beside the held card the row books what it books beside a positive count' {
+        $used = Invoke-CalSet (New-CvForward 'recent' -Skus 'ENTERPRISEPACK' -Mail $script:cvNine)
+        Assert-CalMoney (Get-CalRowMoney $used) 226.56d 'the row beside a positive count'
+        $run = Invoke-CalSet (New-CvForward 'recent' -Skus 'ENTERPRISEPACK' -Mail $script:cvBlank)
+        Assert-CvHeld $run 'FORWARDING_MAILBOX' 'This mailbox forwards its mail to desk@partner.example.' $script:cvNoContact -OtherPackages 'Downgrade E3 to E1'
+        "$($run.Row.'Savings Breakdown')" | Should -BeExactly 'E3_TO_E1=226.56'
+        Assert-CalMoney (Get-CalRowMoney $run) 226.56d 'the row: a move to a plan that keeps the mailbox and its calendar'
+    }
+    It '135: the hold stamp of a booked conversion on a litigation hold does not survive' {
+        (Get-CalCard (Invoke-CalSet (New-CvForward 'recent' -LitigationHold)) 'FORWARDING_MAILBOX')[0].Metadata['HoldBlocked'] | Should -BeTrue -Because 'the booked card carries the stamp this test is about'
+        Assert-CvHeld (Invoke-CalSet (New-CvForward 'recent' -LitigationHold -Mail $script:cvBlank)) 'FORWARDING_MAILBOX' 'This mailbox forwards its mail to desk@partner.example.' $script:cvNoContact
+    }
+    It '135: a card a mail read already holds is not rewritten' {
+        $card = Get-CalCard (Invoke-CalSet (New-CvForward 'recent' -Mail @{ Send = 0; Receive = 0; Read = 1; Created = ''; Interacted = '' })) 'FORWARDING_MAILBOX'
+        Assert-CalMoney $card[0].Savings 0 'the card'
+        $card[0].Text | Should -Match 'recorded 1 read action'
+        $card[0].Metadata.ContainsKey('CalendarUnreadHeld') | Should -BeFalse
+    }
+    It '135: the short summary asks for the calendar before the change to a mail contact' {
+        Get-CvSummary (Invoke-CalSet (New-CvForward 'recent' -Mail $script:cvBlank)) |
+            Should -Match 'The email activity report gave no readable meeting count for this mailbox\. Check its calendar before considering the change to a mail contact\.'
+    }
+
+    It '(control) 278, <Name>: a blank cell books what a positive count books, and card 275 books beside a measured zero' -ForEach @(
+        @{ Name = 'Apps for Enterprise'; Family = 'Mixed';    Apps = 'OFFICESUBSCRIPTION'; Books = 83.16d }
+        @{ Name = 'Apps for Business';   Family = 'Business'; Apps = 'O365_BUSINESS';      Books = 27.72d }
+    ) {
+        foreach ($mail in $script:cvBlank, $script:cvNine) {
+            $run = Invoke-CalSet (New-CvBundle $Family $mail 'EXCHANGESTANDARD', $Apps)
+            $card = Get-CalCard $run 'BUNDLE_OPPORTUNITY'
+            Assert-CalMoney $card[0].Savings $Books '278'
+            $card[0].Metadata.ContainsKey('CalendarUnreadHeld') | Should -BeFalse
+            Assert-CalMoney (Get-CalRowMoney $run) $Books 'the row'
+        }
+        $zero = Invoke-CalSet (New-CvBundle $Family $script:calZeroMail 'EXCHANGESTANDARD', $Apps)
+        (Get-CalTags $zero) | Should -Not -Contain 'BUNDLE_OPPORTUNITY'
+        "$($zero.Row.'Savings Breakdown')" | Should -BeExactly 'EXO_SHELFWARE=42.00'
+    }
+    It '(control) 278 on Exchange Kiosk books the same whatever the meeting cells hold' {
+        foreach ($mail in $script:cvBlank, $script:calZeroMail, $script:cvNine) {
+            Assert-CalMoney (Get-CalCard (Invoke-CalSet (New-CvBundle 'Business' $mail 'EXCHANGEDESKLESS', 'O365_BUSINESS')) 'BUNDLE_OPPORTUNITY')[0].Savings 6.48d '278'
+        }
+    }
+    It '278 beside a held forwarding mailbox books its own smaller figure, as beside a positive count' {
+        Assert-CalMoney (Get-CalRowMoney (Invoke-CalSet (New-CvBundle 'Business' $script:calZeroMail 'EXCHANGESTANDARD', 'O365_BUSINESS' -Forward $script:cvFwd))) 180.6d 'the conversion beside a measured zero'
+        foreach ($mail in $script:cvBlank, $script:cvNine) {
+            $run = Invoke-CalSet (New-CvBundle 'Business' $mail 'EXCHANGESTANDARD', 'O365_BUSINESS' -Forward $script:cvFwd)
+            "$($run.Row.'Savings Breakdown')" | Should -BeExactly 'BUNDLE_OPPORTUNITY=27.72'
+            Assert-CalMoney (Get-CalRowMoney $run) 27.72d 'the row'
+        }
     }
 }
