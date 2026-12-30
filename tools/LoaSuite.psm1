@@ -167,6 +167,27 @@ function Get-SuitePlan {
 
 # -- reading and judging the results -----------------------------------------------------------
 
+function Get-SuiteSlice {
+    # One slice of the suite: shard number -Slice of a split into -SliceCount, over ALL the test files. Every job of a
+    # sliced CI run calls this with the same files and timings, so the slices are the shards of one split: together
+    # they hold every file exactly once. (The merge checks that; it is not taken on trust.) The files come back as
+    # they were handed over, in name order, so the slice can be split into shards in turn.
+    param(
+        [Parameter(Mandatory)][object[]]$File,
+        [Parameter(Mandatory)]$Timing,
+        [Parameter(Mandatory)][int]$Slice,
+        [Parameter(Mandatory)][int]$SliceCount
+    )
+    if ($SliceCount -lt 1) { throw "SliceCount must be at least 1, got $SliceCount." }
+    if ($Slice -lt 1 -or $Slice -gt $SliceCount) { throw "Slice must be between 1 and $SliceCount, got $Slice." }
+    # Get-SuitePlan never makes more shards than files; a slice beyond that would hold nothing and pass over nothing.
+    if ($File.Count -lt $SliceCount) { throw "Only $($File.Count) test file(s) for $SliceCount slices: a slice without a file is not a pass." }
+    $plan = @(Get-SuitePlan -File $File -Timing $Timing -ShardCount $SliceCount)
+    $mine = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+    foreach ($item in $plan[$Slice - 1].Files) { [void]$mine.Add($item.Key) }
+    foreach ($item in $File) { if ($mine.Contains($item.Key)) { $item } }
+}
+
 function Read-ShardResult {
     param([Parameter(Mandatory)][string]$ResultPath)
     if (-not (Test-Path -LiteralPath $ResultPath -PathType Leaf)) {
@@ -496,8 +517,16 @@ function Format-SuiteReceipt {
 }
 
 function Assert-SuiteRequest {
-    param([switch]$UpdateTimings, [switch]$PlanOnly)
+    param([switch]$UpdateTimings, [switch]$PlanOnly, [int]$Slice = 0, [int]$SliceCount = 0, [string]$MergeFrom = '')
     if ($UpdateTimings -and $PlanOnly) { throw '-UpdateTimings needs a real run; it cannot be combined with -PlanOnly.' }
+    if ($MergeFrom) {
+        # The merge runs nothing. It may be told how many slices to expect (-SliceCount), and nothing else.
+        if ($Slice -gt 0 -or $PlanOnly -or $UpdateTimings) { throw '-MergeFrom adds up slices that have run; it cannot be combined with -Slice, -PlanOnly or -UpdateTimings.' }
+        return
+    }
+    if (($Slice -gt 0) -ne ($SliceCount -gt 0)) { throw '-Slice and -SliceCount go together: which slice, and of how many.' }
+    # Save-SuiteTiming rewrites the whole timings file from the files that ran; a slice ran only some of them.
+    if ($Slice -gt 0 -and $UpdateTimings) { throw '-UpdateTimings needs the whole suite; it cannot be combined with -Slice.' }
 }
 
 function Clear-SuiteOutput {
@@ -534,9 +563,11 @@ function Get-SuiteResultDocument {
         [Parameter(Mandatory)][AllowEmptyCollection()][object[]]$Failure,
         [Parameter(Mandatory)][double]$WallSeconds,
         [Parameter(Mandatory)][int]$FileCount,
-        [Parameter(Mandatory)][System.Collections.IDictionary]$Receipt
+        [Parameter(Mandatory)][System.Collections.IDictionary]$Receipt,
+        # For a sliced run: Number, Count and Files (the keys of the slice's test files). The merge reads it.
+        [System.Collections.IDictionary]$Slice
     )
-    return [ordered]@{
+    $document = [ordered]@{
         Verdict = $(if ($Failure.Count -eq 0) { 'PASS' } else { 'FAIL' })
         Passed = $Total.Passed; Failed = $Total.Failed; Skipped = $Total.Skipped; NotRun = $Total.NotRun; Inconclusive = $Total.Inconclusive
         Total = $Total.Total; Containers = $Total.Containers; Files = $FileCount
@@ -556,6 +587,9 @@ function Get-SuiteResultDocument {
         })
         Failures = @($Failure | ForEach-Object { [ordered]@{ Check = $_.Check; Shard = $_.Shard; Message = $_.Message } })
     }
+    # A whole run has no Slice entry: that is how the merge tells a slice's result from any other.
+    if ($null -ne $Slice) { $document['Slice'] = [ordered]@{ Number = [int]$Slice['Number']; Count = [int]$Slice['Count']; Files = @($Slice['Files']) } }
+    return $document
 }
 
 function Format-SuiteSummary {
@@ -571,6 +605,155 @@ function Format-SuiteSummary {
 }
 
 # -- the timings file --------------------------------------------------------------------------
+
+# -- slices: one run spread over several machines, and adding them up ---------------------------
+
+function Read-SuiteSliceResult {
+    # One slice's suite-result.json, as the merge reads it. Document is $null, and Problem says why, for anything
+    # that is not the readable result of a sliced run.
+    param([Parameter(Mandatory)][string]$Path)
+    $unread = { param($why) [pscustomobject]@{ Source = $Path; Document = $null; Problem = $why } }
+    if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { return (& $unread 'holds no result file') }
+    try { $json = [System.IO.File]::ReadAllText($Path, $script:Utf8NoBom) | ConvertFrom-Json -ErrorAction Stop }
+    catch { return (& $unread "holds a result that is not valid JSON ($($_.Exception.Message))") }
+    if ($json -isnot [pscustomobject]) { return (& $unread 'holds a result that is not a JSON object') }
+    $missing = @(@('Verdict', 'Passed', 'Failed', 'Skipped', 'NotRun', 'Inconclusive', 'Total', 'Containers') | Where-Object { $null -eq $json.PSObject.Properties[$_] })
+    if ($missing.Count -gt 0) { return (& $unread "holds a result without: $($missing -join ', ')") }
+    $slice = Get-OptionalProperty -Object $json -Name 'Slice' -Default $null
+    if ($null -eq $slice) { return (& $unread 'is not the result of a slice (it has no Slice entry)') }
+    try {
+        $receipt = Get-OptionalProperty -Object $json -Name 'Receipt' -Default $null
+        $number = Get-OptionalProperty -Object $slice -Name 'Number' -Default $null
+        $count = Get-OptionalProperty -Object $slice -Name 'Count' -Default $null
+        if ($null -eq $number -or $null -eq $count) { throw 'the Slice entry lacks its Number or its Count' }
+        $document = [pscustomobject]@{
+            Verdict = [string]$json.Verdict
+            Passed = [int]$json.Passed; Failed = [int]$json.Failed; Skipped = [int]$json.Skipped
+            NotRun = [int]$json.NotRun; Inconclusive = [int]$json.Inconclusive; Total = [int]$json.Total
+            Containers = [int]$json.Containers
+            Files = [int](Get-OptionalProperty -Object $json -Name 'Files' -Default 0)
+            Seconds = [double](Get-OptionalProperty -Object $json -Name 'Seconds' -Default 0)
+            Number = [int]$number; Count = [int]$count
+            FileKeys = [string[]]@(@(Get-OptionalProperty -Object $slice -Name 'Files' -Default @()) | Where-Object { $null -ne $_ } | ForEach-Object { [string]$_ })
+            Commit = [string](Get-OptionalProperty -Object $receipt -Name 'Commit' -Default '')
+            TrackedChangesSha256 = [string](Get-OptionalProperty -Object $receipt -Name 'TrackedChangesSha256' -Default '')
+            PesterRequested = [string](Get-OptionalProperty -Object $receipt -Name 'PesterRequested' -Default '')
+            FailureCount = @(@(Get-OptionalProperty -Object $json -Name 'Failures' -Default @()) | Where-Object { $null -ne $_ }).Count
+        }
+    } catch {
+        return (& $unread "holds a result with a missing or invalid field ($($_.Exception.Message))")
+    }
+    return [pscustomobject]@{ Source = $Path; Document = $document; Problem = '' }
+}
+
+function Get-SuiteMerge {
+    # Adds the slices of one run up, and fails on anything that keeps the sum from being the whole suite:
+    #   SliceResult   a result that cannot be read, or is not a slice's
+    #   SliceSet      the slices are not exactly 1..n once each, disagree on n, or n is not what was asked for
+    #   SliceSource   the slices did not run the same commit, tracked changes and Pester
+    #   SliceVerdict  a slice's own run did not pass
+    #   SliceFiles    the files of the slices are not exactly the test files found: one in no slice, one in
+    #                 two, one that is not in the suite
+    # A slice's own verdict already covers its shards and containers; this covers what no single slice can see.
+    param(
+        [Parameter(Mandatory)][AllowEmptyCollection()][object[]]$Slice,
+        [Parameter(Mandatory)][object[]]$File,
+        [int]$SliceCount = 0
+    )
+    $failures = [System.Collections.Generic.List[object]]::new()
+    foreach ($entry in @($Slice | Where-Object { $null -eq $_.Document })) {
+        Add-Failure -List $failures -Check 'SliceResult' -Shard 0 -Message "$($entry.Source) $($entry.Problem)"
+    }
+    $read = @($Slice | Where-Object { $null -ne $_.Document } | ForEach-Object { $_.Document } | Sort-Object -Property Number -Stable)
+
+    if ($read.Count -eq 0) {
+        Add-Failure -List $failures -Check 'SliceSet' -Shard 0 -Message 'no slice result was found'
+    } else {
+        $counts = @($read | ForEach-Object { $_.Count } | Sort-Object -Unique)
+        if ($counts.Count -gt 1) {
+            Add-Failure -List $failures -Check 'SliceSet' -Shard 0 -Message "the slices disagree on the number of slices ($($counts -join ', '))"
+        } else {
+            $declared = [int]$counts[0]
+            if ($SliceCount -gt 0 -and $declared -ne $SliceCount) {
+                Add-Failure -List $failures -Check 'SliceSet' -Shard 0 -Message "$SliceCount slices were asked for, and the results are slices of $declared"
+            }
+            $expectedCount = if ($SliceCount -gt 0) { $SliceCount } else { $declared }
+            foreach ($number in 1..$expectedCount) {
+                $times = @($read | Where-Object { $_.Number -eq $number }).Count
+                if ($times -eq 0) { Add-Failure -List $failures -Check 'SliceSet' -Shard $number -Message "slice $number of $expectedCount is missing" }
+                elseif ($times -gt 1) { Add-Failure -List $failures -Check 'SliceSet' -Shard $number -Message "slice $number is there $times times" }
+            }
+            foreach ($document in @($read | Where-Object { $_.Number -lt 1 -or $_.Number -gt $expectedCount })) {
+                Add-Failure -List $failures -Check 'SliceSet' -Shard 0 -Message "a result calls itself slice $($document.Number) of $($document.Count)"
+            }
+        }
+        $sources = @($read | ForEach-Object { "commit '$($_.Commit)', tracked changes '$($_.TrackedChangesSha256)', Pester '$($_.PesterRequested)'" } | Sort-Object -Unique)
+        if ($sources.Count -gt 1) {
+            Add-Failure -List $failures -Check 'SliceSource' -Shard 0 -Message "the slices did not run the same source: $($sources -join ' | ')"
+        }
+        foreach ($document in $read) {
+            if ($document.Verdict -cne 'PASS') {
+                Add-Failure -List $failures -Check 'SliceVerdict' -Shard $document.Number -Message "slice $($document.Number) of $($document.Count) did not pass ($($document.FailureCount) problem(s) in its own result)"
+            }
+        }
+    }
+
+    $seen = [hashtable]::new([System.StringComparer]::OrdinalIgnoreCase)
+    foreach ($document in $read) {
+        foreach ($key in $document.FileKeys) { $seen[$key] = 1 + $(if ($seen.ContainsKey($key)) { $seen[$key] } else { 0 }) }
+    }
+    $expected = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+    foreach ($item in $File) { [void]$expected.Add($item.Key) }
+    $inNone = @($expected | Where-Object { -not $seen.ContainsKey($_) } | Sort-Object)
+    $unknown = @($seen.Keys | Where-Object { -not $expected.Contains($_) } | Sort-Object)
+    $repeated = @($seen.Keys | Where-Object { $seen[$_] -gt 1 } | Sort-Object)
+    if ($inNone.Count -gt 0 -or $unknown.Count -gt 0 -or $repeated.Count -gt 0) {
+        $detail = @()
+        if ($inNone.Count -gt 0) { $detail += "in no slice: $(Format-NameList $inNone)" }
+        if ($unknown.Count -gt 0) { $detail += "not among the test files found: $(Format-NameList $unknown)" }
+        if ($repeated.Count -gt 0) { $detail += "in more than one slice: $(Format-NameList $repeated)" }
+        Add-Failure -List $failures -Check 'SliceFiles' -Shard 0 -Message "the slices do not hold the $($File.Count) test file(s) exactly once; $($detail -join '; ')"
+    }
+
+    $total = [ordered]@{ Passed = 0; Failed = 0; Skipped = 0; NotRun = 0; Inconclusive = 0; Total = 0; Containers = 0 }
+    foreach ($document in $read) {
+        foreach ($name in @($total.Keys)) { $total[$name] += $document.$name }
+    }
+    return [pscustomobject]@{ Total = $total; Failures = $failures.ToArray(); Slices = $read }
+}
+
+function Format-SuiteMergeSummary {
+    # The same leading fields as a run's own summary line, so whoever reads the totals reads one shape.
+    param([Parameter(Mandatory)]$Merge)
+    $seconds = @($Merge.Slices | ForEach-Object { [double]$_.Seconds })
+    $longest = if ($seconds.Count -gt 0) { ($seconds | Measure-Object -Maximum).Maximum } else { 0 }
+    $perSlice = (@($seconds | ForEach-Object { Format-Duration $_ })) -join ','
+    $total = $Merge.Total
+    return ('Passed={0} Failed={1} Skipped={2} NotRun={3} Inconclusive={4} Total={5} Containers={6} Slices={7} Seconds={8} SliceSeconds={9}' -f
+        $total.Passed, $total.Failed, $total.Skipped, $total.NotRun, $total.Inconclusive, $total.Total, $total.Containers, @($Merge.Slices).Count, (Format-Duration $longest), $perSlice)
+}
+
+function Get-SuiteMergeDocument {
+    param([Parameter(Mandatory)]$Merge, [Parameter(Mandatory)][int]$FileCount)
+    $seconds = @($Merge.Slices | ForEach-Object { [double]$_.Seconds })
+    $total = $Merge.Total
+    return [ordered]@{
+        Verdict = $(if (@($Merge.Failures).Count -eq 0) { 'PASS' } else { 'FAIL' })
+        Passed = $total.Passed; Failed = $total.Failed; Skipped = $total.Skipped; NotRun = $total.NotRun; Inconclusive = $total.Inconclusive
+        Total = $total.Total; Containers = $total.Containers; Files = $FileCount
+        Slices = @($Merge.Slices).Count
+        # The slices ran side by side on machines of their own: the run took as long as its longest slice.
+        Seconds = $(if ($seconds.Count -gt 0) { [math]::Round(($seconds | Measure-Object -Maximum).Maximum, 1) } else { 0 })
+        SliceResults = @($Merge.Slices | ForEach-Object {
+            [ordered]@{
+                Slice = $_.Number; Count = $_.Count; Verdict = $_.Verdict; Files = @($_.FileKeys).Count
+                Passed = $_.Passed; Failed = $_.Failed; Skipped = $_.Skipped; NotRun = $_.NotRun; Inconclusive = $_.Inconclusive; Total = $_.Total
+                Seconds = [math]::Round($_.Seconds, 1); Commit = $_.Commit; Pester = $_.PesterRequested
+            }
+        })
+        Failures = @($Merge.Failures | ForEach-Object { [ordered]@{ Check = $_.Check; Shard = $_.Shard; Message = $_.Message } })
+    }
+}
 
 function Get-MeasuredDuration {
     param([Parameter(Mandatory)][object[]]$Shard, [Parameter(Mandatory)][object[]]$File)
@@ -826,6 +1009,7 @@ Export-ModuleMember -Function Format-Duration, Get-SuiteTestFile, Get-SuiteTimin
     Read-ShardResult, Get-ShardFailure, Get-ContainerCountFailure, Get-SuiteTotal,
     ConvertTo-PinList, ConvertTo-PesterVersion, Get-PesterHostRequirement, Assert-PesterEngine, Get-SuiteSourceReceipt, Format-SuiteReceipt,
     Assert-SuiteRequest, Clear-SuiteOutput, Get-SuitePlanDocument, Get-SuiteResultDocument, Format-SuiteSummary,
+    Get-SuiteSlice, Read-SuiteSliceResult, Get-SuiteMerge, Format-SuiteMergeSummary, Get-SuiteMergeDocument,
     Get-MeasuredDuration, Format-SuiteTiming, Save-SuiteTiming,
     Close-SuiteShard, Wait-SuiteShard,
     ConvertTo-ContainerEntry, Get-ShardFailureLine, Import-ShardModule, Get-ShardConfiguration, Write-ShardResult

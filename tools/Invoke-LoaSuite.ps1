@@ -71,6 +71,21 @@
 .PARAMETER WorkerPath
     The script that runs one shard. Defaults to tools/LoaSuite.Worker.ps1 next to this script; the
     parameter exists so the runner can be tested against a stand-in worker.
+.PARAMETER Slice
+    Run one slice of the suite only: slice -Slice of -SliceCount (both are needed). The test files are split into
+    -SliceCount groups by the same rule that fills the shards, and this run takes group number -Slice, splits it
+    into -Shards shards and judges it by all the checks above, over its own files. suite-result.json then
+    carries a Slice entry (its number, the count and its files). For a CI run spread over several small machines:
+    every job runs one slice, and a last job adds them up with -MergeFrom. Not with -UpdateTimings.
+.PARAMETER SliceCount
+    How many slices the suite is split into. With -MergeFrom: how many slices to expect (optional).
+.PARAMETER MergeFrom
+    Adds up the slices of one run and runs nothing: reads every suite-result.json below this directory (each
+    slice's in a folder of its own), and passes only when the slices are exactly 1..n once each, ran the same
+    commit and Pester, each passed, and together hold every test file under -Path exactly once (checks
+    SliceResult, SliceSet, SliceSource, SliceVerdict, SliceFiles). Prints one line per slice and a summary line
+    with the same leading fields as a run's own, and writes the merged suite-result.json to -OutputDirectory,
+    which must not lie inside this directory. Needs no Pester.
 .PARAMETER UpdateTimings
     After a run in which every check passed, rewrite -TimingsPath from the seconds measured per file
     (every file found, the whole directory). A run that failed leaves the file alone.
@@ -102,7 +117,10 @@ param(
     [string[]]$PinnedModule = @(),
     [string]$WorkerPath = (Join-Path $PSScriptRoot 'LoaSuite.Worker.ps1'),
     [switch]$UpdateTimings,
-    [switch]$PlanOnly
+    [switch]$PlanOnly,
+    [ValidateRange(0, [int]::MaxValue)][int]$Slice = 0,
+    [ValidateRange(0, [int]::MaxValue)][int]$SliceCount = 0,
+    [string]$MergeFrom = ''
 )
 
 Set-StrictMode -Version Latest
@@ -219,10 +237,39 @@ function Write-ShardReport {
 # -- main --------------------------------------------------------------------------------------
 
 try {
-    Assert-SuiteRequest -UpdateTimings:$UpdateTimings -PlanOnly:$PlanOnly
-    $engine = ConvertTo-PesterVersion $PesterVersion
+    Assert-SuiteRequest -UpdateTimings:$UpdateTimings -PlanOnly:$PlanOnly -Slice $Slice -SliceCount $SliceCount -MergeFrom $MergeFrom
     $testRoot = ConvertTo-FullPath $Path
     $outputRoot = ConvertTo-FullPath $OutputDirectory
+
+    if ($MergeFrom) {
+        # Adds up what the slices of one run wrote. Nothing is run, so no engine is needed or looked for.
+        $mergeRoot = ConvertTo-FullPath $MergeFrom
+        if (-not (Test-Path -LiteralPath $mergeRoot -PathType Container)) { throw "Slice results directory not found: $mergeRoot" }
+        $separator = [System.IO.Path]::DirectorySeparatorChar
+        if (($outputRoot.TrimEnd($separator) + $separator).StartsWith($mergeRoot.TrimEnd($separator) + $separator, [System.StringComparison]::OrdinalIgnoreCase)) {
+            throw "-OutputDirectory ($outputRoot) lies inside -MergeFrom ($mergeRoot): the merged result would be read as a slice the next time."
+        }
+        $suiteFiles = @(Get-SuiteTestFile -Directory $testRoot)
+        $entries = @(Get-ChildItem -LiteralPath $mergeRoot -Filter 'suite-result.json' -File -Recurse | Sort-Object -Property FullName | ForEach-Object { Read-SuiteSliceResult -Path $_.FullName })
+        $merge = Get-SuiteMerge -Slice $entries -File $suiteFiles -SliceCount $SliceCount
+        [void][System.IO.Directory]::CreateDirectory($outputRoot)
+        [System.IO.File]::WriteAllText((Join-Path $outputRoot 'suite-result.json'), ((Get-SuiteMergeDocument -Merge $merge -FileCount $suiteFiles.Count) | ConvertTo-Json -Depth 6), $utf8NoBom)
+        foreach ($document in $merge.Slices) {
+            Write-Host ("[slice {0} of {1}] {2}, {3} files, {4} s: Passed={5} Failed={6} Skipped={7} NotRun={8} Inconclusive={9} Containers={10}" -f `
+                    $document.Number, $document.Count, $document.Verdict, @($document.FileKeys).Count, (Format-Duration $document.Seconds),
+                $document.Passed, $document.Failed, $document.Skipped, $document.NotRun, $document.Inconclusive, $document.Containers)
+        }
+        foreach ($failure in $merge.Failures) { Write-Host "FAIL [$($failure.Check)] $($failure.Message)" }
+        Write-Host (Format-SuiteMergeSummary -Merge $merge)
+        if (@($merge.Failures).Count -gt 0) {
+            Write-Host "Suite FAILED: $(@($merge.Failures).Count) problem(s). Results: $outputRoot"
+            exit 1
+        }
+        Write-Host "Suite passed. Results: $outputRoot"
+        exit 0
+    }
+
+    $engine = ConvertTo-PesterVersion $PesterVersion
     $timingsFull = ConvertTo-FullPath $TimingsPath
     $workerFull = ConvertTo-FullPath $WorkerPath
     $pins = @(ConvertTo-PinList -Spec $PinnedModule)
@@ -238,6 +285,14 @@ try {
     $files = @(Get-SuiteTestFile -Directory $testRoot)
     $timing = Get-SuiteTiming -TimingsFile $timingsFull
     if ($timing.Problem) { Write-Warning "Timings: $($timing.Problem). A file without a usable timing is estimated from its size." }
+    $sliceInfo = $null
+    if ($SliceCount -gt 0) {
+        # From here on the run is about this slice's files only: the split, the shards, the container check, the result.
+        $suiteFileCount = $files.Count
+        $files = @(Get-SuiteSlice -File $files -Timing $timing -Slice $Slice -SliceCount $SliceCount)
+        $sliceInfo = [ordered]@{ Number = $Slice; Count = $SliceCount; Files = @($files | ForEach-Object { $_.Key }) }
+        Write-Host "Slice $Slice of ${SliceCount}: $($files.Count) of $suiteFileCount test files"
+    }
     $plan = @(Get-SuitePlan -File $files -Timing $timing -ShardCount $Shards)
     if ($plan.Count -lt $Shards) { Write-Host "Only $($files.Count) test file(s): running $($plan.Count) shard(s), not $Shards." }
 
@@ -269,7 +324,7 @@ try {
     }
     foreach ($failure in @(Get-ContainerCountFailure -Shard $shardRuns -File $files -TestRoot $testRoot)) { $failures.Add($failure) }
     $total = Get-SuiteTotal -Shard $shardRuns
-    $document = Get-SuiteResultDocument -Total $total -Shard $shardRuns -Failure $failures.ToArray() -WallSeconds $wall.Elapsed.TotalSeconds -FileCount $files.Count -Receipt $receipt
+    $document = Get-SuiteResultDocument -Total $total -Shard $shardRuns -Failure $failures.ToArray() -WallSeconds $wall.Elapsed.TotalSeconds -FileCount $files.Count -Receipt $receipt -Slice $sliceInfo
     [System.IO.File]::WriteAllText((Join-Path $outputRoot 'suite-result.json'), ($document | ConvertTo-Json -Depth 6), $utf8NoBom)
 
     foreach ($shardRun in $shardRuns) { Write-ShardReport -Shard $shardRun }
