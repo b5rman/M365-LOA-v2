@@ -6679,8 +6679,11 @@ Describe 'Invoke-SeatSweep.ps1 -- the default grid reaches the cards a calendar 
             (ConvertTo-StableDecimal $seat.rowSav) | Should -Be 0 -Because $shape
         }
     }
-    It '030 books the whole account on measured zeros and holds it to a Review card of EUR 0 beside either positive: <Stack>' -ForEach @(
-        @{ Stack = 'EXCHANGESTANDARD' }, @{ Stack = 'ENTERPRISEPACK' }, @{ Stack = 'SPE_E3' }
+    # The review card keeps the account, so the Teams-free suite (090) books its own smaller figure beside it (owner decision 2026-12-30), as beside 040's.
+    It '030 books the whole account on measured zeros and holds it to a Review card of EUR 0 beside either positive, the row at EUR <Row>: <Stack>' -ForEach @(
+        @{ Stack = 'EXCHANGESTANDARD'; Row = 0d; Books = @() }
+        @{ Stack = 'ENTERPRISEPACK'; Row = 93.48d; Books = @('TEAMS_UNBUNDLING') }
+        @{ Stack = 'SPE_E3'; Row = 38.88d; Books = @('TEAMS_UNBUNDLING') }
     ) {
         $zero = Get-CgSeat 'nonGuestNeverCalZero' $Stack
         $rec = Get-CgRec $zero 'NEVER_SIGNED_IN'
@@ -6692,7 +6695,9 @@ Describe 'Invoke-SeatSweep.ps1 -- the default grid reaches the cards a calendar 
             $card.Count | Should -Be 1 -Because $shape
             $card[0].tier | Should -Be 2
             $card[0].confidence | Should -Be 'Review'
-            (ConvertTo-StableDecimal $seat.rowSav) | Should -Be 0 -Because $shape
+            (ConvertTo-StableDecimal $card[0].savings) | Should -Be 0 -Because $shape
+            (@($seat.recs | Where-Object { [decimal]$_.savings -gt 0 } | ForEach-Object { $_.tag }) -join ',') | Should -Be ($Books -join ',') -Because $shape
+            (ConvertTo-StableDecimal $seat.rowSav) | Should -Be $Row -Because $shape
         }
     }
     It '040 books the dormant account on measured zeros and routes either positive to STALE_SIGNIN at EUR 0: <Stack>' -ForEach @(
@@ -6823,10 +6828,11 @@ Describe 'Invoke-SeatSweep.ps1 -- the default grid reaches the service-name arm 
         (ConvertTo-StableDecimal $seat.annual) | Should -BeGreaterThan 0
         (ConvertTo-StableDecimal $seat.rowSav) | Should -Be (ConvertTo-StableDecimal $seat.annual)
     }
-    # With a Teams web client as the one use, the Frontline move (080) books its own smaller figure, as it does on an ordinary name.
+    # With a Teams web client as the one use, the Frontline move (080) books its own smaller figure, as it does on an ordinary name. Beside sent mail the
+    # Teams-free suite (090) does (owner decision 2026-12-30). Read mail: the card suggests a shared mailbox, so nothing books beside it.
     It '<Shape>, <Stack>: the review card at EUR 0, the row at EUR <Row>' -ForEach @(
-        @{ Shape = 'nonGuestNeverSvcSent';     Stack = 'ENTERPRISEPACK'; Row = 0 }
-        @{ Shape = 'nonGuestNeverSvcSent';     Stack = 'SPE_E3';         Row = 0 }
+        @{ Shape = 'nonGuestNeverSvcSent';     Stack = 'ENTERPRISEPACK'; Row = 93.48d }
+        @{ Shape = 'nonGuestNeverSvcSent';     Stack = 'SPE_E3';         Row = 38.88d }
         @{ Shape = 'nonGuestNeverSvcRead';     Stack = 'ENTERPRISEPACK'; Row = 0 }
         @{ Shape = 'nonGuestNeverSvcRead';     Stack = 'SPE_E3';         Row = 0 }
         @{ Shape = 'nonGuestNeverSvcTeamsWeb'; Stack = 'ENTERPRISEPACK'; Row = 221.88d }
@@ -6873,12 +6879,15 @@ Describe 'Invoke-SeatSweep.ps1 -- the default grid reaches cards 030 and 040 bes
         $script:hcGrid.Traits['calConvBlank'].Email.'Meeting Created Count' | Should -BeExactly ''
         $script:hcGrid.Traits['calConvBlank'].Email.'Receive Count' | Should -Be 150
     }
-    It '030 beside an automation reading and calendar use offers no conversion and books nothing: <Stack>' -ForEach @(@{ Stack = 'ENTERPRISEPACK' }, @{ Stack = 'SPE_E3' }) {
+    It '030 beside an automation reading and calendar use offers no conversion and books nothing itself, the row at EUR <Row>: <Stack>' -ForEach @(
+        @{ Stack = 'ENTERPRISEPACK'; Row = 93.48d }
+        @{ Stack = 'SPE_E3';         Row = 38.88d }
+    ) {
         $seat = Get-HcSeat 'nonGuestNeverCalConvCreatedAuto' $Stack
-        (Get-HcTags $seat) | Should -Be @('NEVER_SIGNED_IN')
+        (Get-HcTags $seat) | Should -Be @('NEVER_SIGNED_IN', 'TEAMS_UNBUNDLING')
         $seat.recs[0].tier | Should -Be 2
         (ConvertTo-StableDecimal $seat.recs[0].savings) | Should -Be 0
-        (ConvertTo-StableDecimal $seat.rowSav) | Should -Be 0
+        (ConvertTo-StableDecimal $seat.rowSav) | Should -Be $Row -Because 'the Teams-free suite card books its own smaller figure beside the review card, as beside 040'
         (ConvertTo-StableDecimal $seat.annual) | Should -BeGreaterThan 0
     }
     It '040 beside an automation reading and calendar use keeps the stale sign-in card and offers no conversion, the row at EUR <Row>: <Stack>' -ForEach @(
