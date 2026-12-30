@@ -25,6 +25,8 @@ function Get-GuestCaExpected($Baseline,$Actual,$Case,$ZeroControl) {
     if ($name -eq 'DirectOut') {
         # All six controls now include the sponsor and license value wording.
         $e=ConvertTo-Json -InputObject $Baseline -Depth 80 -Compress -WarningAction Stop | ConvertFrom-Json -AsHashtable -DateKind String
+        # The archive rescue of position 10 and the NoMail variant are filed under card 080's two retitled packages.
+        if ((Set-GuestCaPackageTitles $e) -ne 2) { throw 'Unexpected retitled packages DirectOut' }
         foreach ($variant in 'Shared','NoMail','BreakEven','Small','Covered','AddOn') {
             Set-GuestCaWording $e.GuestVariants[$variant] $Actual.GuestVariants[$variant] $name $variant
         }
@@ -49,6 +51,7 @@ function Get-GuestCaExpected($Baseline,$Actual,$Case,$ZeroControl) {
     if ($name -notin 'FirstOut','SecondOut','FirstIn','ShortIn','DirectIn','List' -or
         $Case.Current -ne '43404' -or $Case.Future -ne '35712') { throw "Unknown guest change $name" }
     $e=ConvertTo-Json -InputObject $Baseline -Depth 80 -Compress -WarningAction Stop | ConvertFrom-Json -AsHashtable -DateKind String
+    $retitled=Set-GuestCaPackageTitles $e
     $row=$e.Rows[3]
     $card=$row.Cards[0]
     $export=$e.Export[3]
@@ -89,6 +92,9 @@ function Get-GuestCaExpected($Baseline,$Actual,$Case,$ZeroControl) {
         }
         if ($old - (ConvertTo-GuestCaCents $line.'Annual Amount (EUR)') -ne 7692) { throw "Wrong summary delta $name" }
     }
+    # DirectIn: the archive rescue of position 10 and the NoMail variant. List: the NoMail variant alone. The role schedules: none.
+    $wanted=switch ($name) { DirectIn { 2 } List { 1 } default { 0 } }
+    if ($retitled -ne $wanted) { throw "Unexpected retitled packages $name ($retitled)" }
     if ($name -notin 'DirectIn','List') { return $e }
     foreach ($variant in Get-GuestCaVariantLedger) {
         $key=$variant.Name
