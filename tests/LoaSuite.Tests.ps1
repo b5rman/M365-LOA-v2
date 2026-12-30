@@ -11,7 +11,7 @@
 #      planning, timings, the result files, judging each kind of failure (one anomaly per case, so a check
 #      that is removed or loosened leaves its own case red), waiting for processes (stand-in process
 #      objects, so no real limit has to pass), the shard side (what the worker writes) and the report;
-#   2. the runner as a process: ten runs are started TOGETHER in one BeforeAll and each It reads one of
+#   2. the runner as a process: fifteen runs are started TOGETHER in one BeforeAll and each It reads one of
 #      them. One run starts real Pester shards over throwaway test files (the only place that happens;
 #      the real suite is never run from here), one runs the real worker under a stand-in ENGINE (a tiny
 #      module named Pester at a version nobody installs), four go around a stand-in worker that writes
@@ -1336,6 +1336,179 @@ Describe 'LoaSuite run files and report' {
     }
 }
 
+Describe 'LoaSuite slices -- one run spread over several machines' {
+    # A hosted CI runner is too small for the whole suite, so the workflow runs it as SLICES: each job runs
+    # Invoke-LoaSuite.ps1 -Slice k -SliceCount n on a machine of its own, and a last job adds the slices up
+    # (-MergeFrom). Every slice job computes the same split, so the slices hold every test file exactly once;
+    # the merge does not take that on trust.
+    BeforeAll {
+        function script:New-SliceEntry {
+            # What Read-SuiteSliceResult returns for one slice's suite-result.json. Everything defaults to a clean pass.
+            param(
+                [int]$Number = 1, [int]$Count = 2, [string[]]$Files = @('a.Tests.ps1'), [string]$Verdict = 'PASS',
+                [int]$Passed = 3, [int]$Failed = 0, [int]$Skipped = 0, [string]$Commit = 'abc123', [string]$Engine = '4.5.6',
+                [double]$Seconds = 10, [int]$FailureCount = 0, [string]$Problem = ''
+            )
+            if ($Problem) { return [pscustomobject]@{ Source = "slice-$Number/suite-result.json"; Document = $null; Problem = $Problem } }
+            [pscustomobject]@{
+                Source = "slice-$Number/suite-result.json"; Problem = ''
+                Document = [pscustomobject]@{
+                    Verdict = $Verdict; Passed = $Passed; Failed = $Failed; Skipped = $Skipped; NotRun = 0; Inconclusive = 0
+                    Total = $Passed + $Failed + $Skipped; Containers = $Files.Count; Files = $Files.Count; Seconds = $Seconds
+                    Number = $Number; Count = $Count; FileKeys = @($Files); Commit = $Commit; TrackedChangesSha256 = ''
+                    PesterRequested = $Engine; FailureCount = $FailureCount
+                }
+            }
+        }
+        function script:Get-MergeChecks {
+            param($Merge)
+            (@($Merge.Failures | ForEach-Object { $_.Check } | Sort-Object -Unique)) -join ','
+        }
+    }
+
+    It 'Get-SuiteSlice: the slices are the shards of one split, so together they hold every file exactly once' {
+        $files = New-PlanFile -Name 'a.Tests.ps1', 'b.Tests.ps1', 'c.Tests.ps1', 'd.Tests.ps1', 'e.Tests.ps1', 'f.Tests.ps1', 'g.Tests.ps1' -Bytes 10, 20, 30, 40, 50, 60, 70
+        $timing = New-PlanTiming -Seconds @{ 'a.Tests.ps1' = 10; 'b.Tests.ps1' = 9; 'c.Tests.ps1' = 8; 'd.Tests.ps1' = 7; 'e.Tests.ps1' = 6; 'f.Tests.ps1' = 5; 'g.Tests.ps1' = 4 }
+        $plan = @(Get-SuitePlan -File $files -Timing $timing -ShardCount 3)
+        $seen = [System.Collections.Generic.List[string]]::new()
+        foreach ($number in 1..3) {
+            $slice = @(Get-SuiteSlice -File $files -Timing $timing -Slice $number -SliceCount 3)
+            $keys = @($slice | ForEach-Object { $_.Key })
+            ($keys -join ',') | Should -Be ((@($plan[$number - 1].Files | ForEach-Object { $_.Key })) -join ',') -Because "slice $number is shard $number of the three-way split"
+            foreach ($key in $keys) { $seen.Add($key) }
+            # The files come back as they were handed over (size included), so the slice can be split into shards in turn.
+            (@($slice | ForEach-Object { $_.Bytes }) -join ',') | Should -Be ((@($files | Where-Object { $keys -contains $_.Key } | ForEach-Object { $_.Bytes })) -join ',')
+        }
+        $seen.Count | Should -Be 7
+        ((@($seen | Sort-Object)) -join ',') | Should -Be 'a.Tests.ps1,b.Tests.ps1,c.Tests.ps1,d.Tests.ps1,e.Tests.ps1,f.Tests.ps1,g.Tests.ps1'
+        (@(Get-SuiteSlice -File $files -Timing $timing -Slice 1 -SliceCount 1 | ForEach-Object { $_.Key }) -join ',') | Should -Be 'a.Tests.ps1,b.Tests.ps1,c.Tests.ps1,d.Tests.ps1,e.Tests.ps1,f.Tests.ps1,g.Tests.ps1' -Because 'one slice is the whole suite'
+    }
+
+    It 'Get-SuiteSlice: gives the same slice on every call' {
+        $files = New-PlanFile -Name 'a.Tests.ps1', 'b.Tests.ps1', 'c.Tests.ps1', 'd.Tests.ps1', 'e.Tests.ps1'
+        $timing = New-PlanTiming -Seconds @{ 'a.Tests.ps1' = 4; 'b.Tests.ps1' = 4; 'c.Tests.ps1' = 3; 'd.Tests.ps1' = 3; 'e.Tests.ps1' = 1 }
+        $first = (@(Get-SuiteSlice -File $files -Timing $timing -Slice 2 -SliceCount 2 | ForEach-Object { $_.Key })) -join ','
+        $second = (@(Get-SuiteSlice -File $files -Timing $timing -Slice 2 -SliceCount 2 | ForEach-Object { $_.Key })) -join ','
+        $first | Should -Not -BeNullOrEmpty
+        $second | Should -Be $first
+    }
+
+    It 'Get-SuiteSlice: refuses a slice outside 1..count, a count below 1, and more slices than files' {
+        $files = New-PlanFile -Name 'a.Tests.ps1', 'b.Tests.ps1'
+        $timing = New-PlanTiming
+        { Get-SuiteSlice -File $files -Timing $timing -Slice 0 -SliceCount 2 } | Should -Throw '*Slice must be between 1 and 2, got 0*'
+        { Get-SuiteSlice -File $files -Timing $timing -Slice 3 -SliceCount 2 } | Should -Throw '*Slice must be between 1 and 2, got 3*'
+        { Get-SuiteSlice -File $files -Timing $timing -Slice 1 -SliceCount 0 } | Should -Throw '*SliceCount must be at least 1, got 0*'
+        # A slice without a file would start nothing and report a pass over nothing.
+        { Get-SuiteSlice -File $files -Timing $timing -Slice 1 -SliceCount 3 } | Should -Throw '*Only 2 test file(s) for 3 slices*'
+    }
+
+    It 'Assert-SuiteRequest: a slice needs its number and its count together, and neither a slice nor a merge rewrites the timings or only plans' {
+        { Assert-SuiteRequest -Slice 1 -SliceCount 4 } | Should -Not -Throw
+        { Assert-SuiteRequest -Slice 2 } | Should -Throw '*-Slice and -SliceCount go together*'
+        { Assert-SuiteRequest -Slice 1 -SliceCount 4 -UpdateTimings } | Should -Throw '*-UpdateTimings needs the whole suite*'
+        { Assert-SuiteRequest -MergeFrom 'C:\slices' } | Should -Not -Throw
+        { Assert-SuiteRequest -MergeFrom 'C:\slices' -SliceCount 4 } | Should -Not -Throw -Because 'the merge may be told how many slices to expect'
+        { Assert-SuiteRequest -MergeFrom 'C:\slices' -Slice 1 -SliceCount 4 } | Should -Throw '*-MergeFrom adds up slices that have run*'
+        { Assert-SuiteRequest -MergeFrom 'C:\slices' -PlanOnly } | Should -Throw '*-MergeFrom adds up slices that have run*'
+        { Assert-SuiteRequest -MergeFrom 'C:\slices' -UpdateTimings } | Should -Throw '*-MergeFrom adds up slices that have run*'
+    }
+
+    It 'Get-SuiteResultDocument: a sliced run says which slice it is and which files it holds; a whole run has no Slice entry' {
+        $shards = @([pscustomobject]@{ Shard = 1; Plan = [pscustomobject]@{ Files = @(1, 2) }; Seconds = 3.0; ExitCode = 0; TimedOut = $false; Result = (New-ParsedResult) })
+        $total = Get-SuiteTotal -Shard $shards
+        $whole = Get-SuiteResultDocument -Total $total -Shard $shards -Failure @() -WallSeconds 1 -FileCount 2 -Receipt ([ordered]@{})
+        $sliced = Get-SuiteResultDocument -Total $total -Shard $shards -Failure @() -WallSeconds 1 -FileCount 2 -Receipt ([ordered]@{}) -Slice ([ordered]@{ Number = 2; Count = 4; Files = @('a.Tests.ps1', 'sub/b.Tests.ps1') })
+        $whole.Contains('Slice') | Should -BeFalse
+        "$($sliced.Slice.Number) $($sliced.Slice.Count) $(@($sliced.Slice.Files) -join ',')" | Should -Be '2 4 a.Tests.ps1,sub/b.Tests.ps1'
+    }
+
+    It 'Read-SuiteSliceResult: reads what a sliced run wrote, and says why it cannot read anything else' {
+        $folder = Join-Path $TestDrive ('slice-read-' + [guid]::NewGuid().ToString('N'))
+        [void](New-Item -ItemType Directory -Path $folder -Force)
+        $good = [ordered]@{
+            Verdict = 'PASS'; Passed = 5; Failed = 0; Skipped = 1; NotRun = 0; Inconclusive = 0; Total = 6; Containers = 2; Files = 2; Shards = 2; Seconds = 12.5
+            Receipt = [ordered]@{ PesterRequested = '4.5.6'; Commit = 'abc123'; TrackedChangesSha256 = 'F00D' }
+            Slice = [ordered]@{ Number = 2; Count = 4; Files = @('a.Tests.ps1', 'sub/b.Tests.ps1') }
+            Failures = @([ordered]@{ Check = 'X'; Shard = 1; Message = 'm' })
+        }
+        $path = Join-Path $folder 'good.json'
+        [System.IO.File]::WriteAllText($path, ($good | ConvertTo-Json -Depth 6), $script:utf8NoBom)
+        $read = Read-SuiteSliceResult -Path $path
+        $read.Problem | Should -Be ''
+        $read.Source | Should -Be $path
+        $d = $read.Document
+        "$($d.Verdict) $($d.Passed) $($d.Failed) $($d.Skipped) $($d.NotRun) $($d.Inconclusive) $($d.Total) $($d.Containers) $($d.Files) $($d.Seconds)" | Should -Be 'PASS 5 0 1 0 0 6 2 2 12.5'
+        "$($d.Number) $($d.Count) $($d.FileKeys -join ',') $($d.Commit) $($d.TrackedChangesSha256) $($d.PesterRequested) $($d.FailureCount)" | Should -Be '2 4 a.Tests.ps1,sub/b.Tests.ps1 abc123 F00D 4.5.6 1'
+
+        (Read-SuiteSliceResult -Path (Join-Path $folder 'absent.json')).Problem | Should -BeLike '*no result file*'
+        $bad = Join-Path $folder 'bad.json'
+        [System.IO.File]::WriteAllText($bad, '{ not json', $script:utf8NoBom)
+        (Read-SuiteSliceResult -Path $bad).Problem | Should -BeLike '*not valid JSON*'
+        (Read-SuiteSliceResult -Path $bad).Document | Should -BeNullOrEmpty
+        $whole = [ordered]@{} + $good
+        $whole.Remove('Slice')
+        [System.IO.File]::WriteAllText($bad, ($whole | ConvertTo-Json -Depth 6), $script:utf8NoBom)
+        (Read-SuiteSliceResult -Path $bad).Problem | Should -BeLike '*not the result of a slice*'
+        $short = [ordered]@{} + $good
+        $short.Remove('Total')
+        [System.IO.File]::WriteAllText($bad, ($short | ConvertTo-Json -Depth 6), $script:utf8NoBom)
+        (Read-SuiteSliceResult -Path $bad).Problem | Should -BeLike '*without: Total*'
+        $noNumber = [ordered]@{} + $good
+        $noNumber.Slice = [ordered]@{ Count = 4; Files = @('a.Tests.ps1') }
+        [System.IO.File]::WriteAllText($bad, ($noNumber | ConvertTo-Json -Depth 6), $script:utf8NoBom)
+        (Read-SuiteSliceResult -Path $bad).Problem | Should -BeLike '*missing or invalid field*'
+    }
+
+    It 'Get-SuiteMerge: passes when every slice is there once, passed, on one commit, and the files add up; the totals are the sums' {
+        $files = New-PlanFile -Name 'a.Tests.ps1', 'b.Tests.ps1', 'c.Tests.ps1'
+        $entries = @(
+            (New-SliceEntry -Number 2 -Count 2 -Files 'b.Tests.ps1' -Passed 4 -Skipped 1 -Seconds 20),
+            (New-SliceEntry -Number 1 -Count 2 -Files 'a.Tests.ps1', 'c.Tests.ps1' -Passed 3 -Seconds 12.5))
+        $merge = Get-SuiteMerge -Slice $entries -File $files -SliceCount 2
+        @($merge.Failures).Count | Should -Be 0
+        "$($merge.Total.Passed) $($merge.Total.Failed) $($merge.Total.Skipped) $($merge.Total.NotRun) $($merge.Total.Inconclusive) $($merge.Total.Total) $($merge.Total.Containers)" | Should -Be '7 0 1 0 0 8 3'
+        (@($merge.Slices | ForEach-Object { $_.Number }) -join ',') | Should -Be '1,2' -Because 'the slices are reported in their own order, whatever order the files were found in'
+        Format-SuiteMergeSummary -Merge $merge | Should -BeExactly 'Passed=7 Failed=0 Skipped=1 NotRun=0 Inconclusive=0 Total=8 Containers=3 Slices=2 Seconds=20.0 SliceSeconds=12.5,20.0'
+        @((Get-SuiteMerge -Slice $entries -File $files).Failures).Count | Should -Be 0 -Because 'without an expected count the slices'' own count decides'
+    }
+
+    It 'Get-SuiteMerge fails on <Name>' -ForEach @(
+        @{ Name = 'a slice that is not there'; Entries = @(@{ Number = 1; Files = @('a.Tests.ps1') }); Files = @('a.Tests.ps1', 'b.Tests.ps1'); Checks = 'SliceFiles,SliceSet'; Like = '*slice 2 of 2 is missing*' }
+        @{ Name = 'a slice that is there twice'; Entries = @(@{ Number = 1; Files = @('a.Tests.ps1') }, @{ Number = 1; Files = @('a.Tests.ps1') }, @{ Number = 2; Files = @('b.Tests.ps1') }); Files = @('a.Tests.ps1', 'b.Tests.ps1'); Checks = 'SliceFiles,SliceSet'; Like = '*slice 1 is there 2 times*' }
+        @{ Name = 'slices that disagree on how many there are'; Entries = @(@{ Number = 1; Files = @('a.Tests.ps1') }, @{ Number = 2; Count = 3; Files = @('b.Tests.ps1') }); Files = @('a.Tests.ps1', 'b.Tests.ps1'); Checks = 'SliceSet'; Like = '*disagree on the number of slices*' }
+        @{ Name = 'another number of slices than the workflow asked for'; Entries = @(@{ Number = 1; Files = @('a.Tests.ps1') }, @{ Number = 2; Files = @('b.Tests.ps1') }); Files = @('a.Tests.ps1', 'b.Tests.ps1'); Expected = 3; Checks = 'SliceSet'; Like = '*3 slices were asked for*' }
+        @{ Name = 'a slice that ran another commit'; Entries = @(@{ Number = 1; Files = @('a.Tests.ps1') }, @{ Number = 2; Files = @('b.Tests.ps1'); Commit = 'def456' }); Files = @('a.Tests.ps1', 'b.Tests.ps1'); Checks = 'SliceSource'; Like = '*did not run the same source*' }
+        @{ Name = 'a slice that ran another engine'; Entries = @(@{ Number = 1; Files = @('a.Tests.ps1') }, @{ Number = 2; Files = @('b.Tests.ps1'); Engine = '9.9.9' }); Files = @('a.Tests.ps1', 'b.Tests.ps1'); Checks = 'SliceSource'; Like = '*did not run the same source*' }
+        @{ Name = 'a slice that did not pass'; Entries = @(@{ Number = 1; Files = @('a.Tests.ps1') }, @{ Number = 2; Files = @('b.Tests.ps1'); Verdict = 'FAIL'; Failed = 1; FailureCount = 2 }); Files = @('a.Tests.ps1', 'b.Tests.ps1'); Checks = 'SliceVerdict'; Like = '*slice 2 of 2 did not pass*2 problem(s)*' }
+        @{ Name = 'a test file that is in no slice'; Entries = @(@{ Number = 1; Files = @('a.Tests.ps1') }, @{ Number = 2; Files = @('b.Tests.ps1') }); Files = @('a.Tests.ps1', 'b.Tests.ps1', 'c.Tests.ps1'); Checks = 'SliceFiles'; Like = '*in no slice: c.Tests.ps1*' }
+        @{ Name = 'a file a slice ran that is not in the suite'; Entries = @(@{ Number = 1; Files = @('a.Tests.ps1', 'x.Tests.ps1') }, @{ Number = 2; Files = @('b.Tests.ps1') }); Files = @('a.Tests.ps1', 'b.Tests.ps1'); Checks = 'SliceFiles'; Like = '*not among the test files found: x.Tests.ps1*' }
+        @{ Name = 'a file that two slices ran'; Entries = @(@{ Number = 1; Files = @('a.Tests.ps1', 'b.Tests.ps1') }, @{ Number = 2; Files = @('b.Tests.ps1') }); Files = @('a.Tests.ps1', 'b.Tests.ps1'); Checks = 'SliceFiles'; Like = '*in more than one slice: b.Tests.ps1*' }
+        @{ Name = 'a result that cannot be read'; Entries = @(@{ Number = 1; Files = @('a.Tests.ps1') }, @{ Number = 2; Problem = 'holds a result that is not valid JSON' }); Files = @('a.Tests.ps1', 'b.Tests.ps1'); Checks = 'SliceFiles,SliceResult,SliceSet'; Like = '*slice-2/suite-result.json holds a result that is not valid JSON*' }
+        @{ Name = 'no result at all'; Entries = @(); Files = @('a.Tests.ps1'); Checks = 'SliceFiles,SliceSet'; Like = '*no slice result was found*' }
+    ) {
+        $entries = @(foreach ($spec in $Entries) { New-SliceEntry @spec })
+        $expected = if ($_.ContainsKey('Expected')) { $_.Expected } else { 0 }
+        $merge = Get-SuiteMerge -Slice $entries -File (New-PlanFile -Name $Files) -SliceCount $expected
+        Get-MergeChecks $merge | Should -Be $Checks
+        ((@($merge.Failures | ForEach-Object { $_.Message })) -join "`n") | Should -BeLike $Like
+    }
+
+    It 'Get-SuiteMergeDocument: says PASS only without a failure, and carries the totals, each slice and the failures' {
+        $files = New-PlanFile -Name 'a.Tests.ps1', 'b.Tests.ps1'
+        $good = Get-SuiteMerge -Slice @((New-SliceEntry -Number 1 -Files 'a.Tests.ps1'), (New-SliceEntry -Number 2 -Files 'b.Tests.ps1' -Seconds 30)) -File $files
+        $bad = Get-SuiteMerge -Slice @((New-SliceEntry -Number 1 -Files 'a.Tests.ps1')) -File $files
+        $pass = Get-SuiteMergeDocument -Merge $good -FileCount 2
+        $fail = Get-SuiteMergeDocument -Merge $bad -FileCount 2
+        $pass.Verdict | Should -Be 'PASS'
+        $fail.Verdict | Should -Be 'FAIL'
+        "$($pass.Passed) $($pass.Total) $($pass.Containers) $($pass.Files) $($pass.Slices) $($pass.Seconds)" | Should -Be '6 6 2 2 2 30'
+        "$($pass.SliceResults[1].Slice) $($pass.SliceResults[1].Count) $($pass.SliceResults[1].Verdict) $($pass.SliceResults[1].Files) $($pass.SliceResults[1].Seconds) $($pass.SliceResults[1].Commit)" | Should -Be '2 2 PASS 1 30 abc123'
+        @($pass.Failures).Count | Should -Be 0
+        (@($fail.Failures | ForEach-Object { $_.Check } | Sort-Object -Unique) -join ',') | Should -Be 'SliceFiles,SliceSet'
+    }
+}
+
 Describe 'LoaSuite limits -- the shard limit and the cap of the CI job' {
     It 'the CI job leaves the suite at least 15 minutes beyond the limit of one shard' {
         # Were the job stopped first, the run would end without naming the shard that was too slow.
@@ -1347,10 +1520,14 @@ Describe 'LoaSuite limits -- the shard limit and the cap of the CI job' {
         $shardSeconds = [int]$parameter[0].DefaultValue.SafeGetValue()
 
         $workflow = Get-Content -LiteralPath (Join-Path $script:repoRoot '.github/workflows/pester.yml') -Raw
+        # Two jobs, in this order: the slice job, which runs shards, and the job that adds the slices up, which runs none.
         $caps = [regex]::Matches($workflow, '(?m)^    timeout-minutes: (\d+)\s*$')
-        $caps.Count | Should -Be 1 -Because 'the workflow has one job, and that job has a cap'
+        $caps.Count | Should -Be 2 -Because 'the workflow has two jobs, and each has a cap'
         $calls = [regex]::Matches($workflow, '(?m)^\s+\./tools/Invoke-LoaSuite\.ps1 .*$')
-        $calls.Count | Should -Be 1
+        $calls.Count | Should -Be 2
+        $calls[0].Value | Should -Match ' -Slice ' -Because 'the first call is the one that runs shards'
+        $calls[1].Value | Should -Match ' -MergeFrom ' -Because 'the second only adds results up'
+        $workflow.IndexOf($caps[0].Value) | Should -BeLessThan $workflow.IndexOf($calls[0].Value) -Because 'the first cap is the cap of the job that runs shards'
         $calls[0].Value | Should -Not -Match '-Timeout' -Because 'the default read above must be the limit CI runs with'
 
         (([int]$caps[0].Groups[1].Value * 60) - $shardSeconds) | Should -BeGreaterOrEqual 900
@@ -1359,7 +1536,7 @@ Describe 'LoaSuite limits -- the shard limit and the cap of the CI job' {
 
 Describe 'Invoke-LoaSuite -- the runner as a process' {
     BeforeAll {
-        # Ten runs are started together and each It reads one of them: what takes time here is starting pwsh,
+        # Fifteen runs are started together and each It reads one of them: what takes time here is starting pwsh,
         # not running anything, and the runs share nothing (each has a directory of its own).
         function script:Start-RunnerProcess {
             param([Parameter(Mandatory)][string[]]$Argument, [string]$ModulePath)
@@ -1593,7 +1770,42 @@ function Invoke-Pester {
         $script:missingMarker = Join-Path $TestDrive ('marker-' + [guid]::NewGuid().ToString('N'))
         $script:missing = New-StandInCase -Behavior @{ 'a.Tests.ps1' = @{ Marker = $script:missingMarker } }
 
+        # Two slices of one four-file suite, each a run of its own with its own output directory, as two CI jobs would be;
+        # a slice number beyond the count; and two merges over hand-written slice results (a merge runs nothing).
+        $script:sliced = New-StandInCase -Behavior @{
+            'a.Tests.ps1' = @{ Passed = 2; Skipped = 0; Seconds = 1 }; 'b.Tests.ps1' = @{ Passed = 3; Skipped = 1; Seconds = 1 }
+            'c.Tests.ps1' = @{ Passed = 2; Skipped = 0; Seconds = 1 }; 'd.Tests.ps1' = @{ Passed = 3; Skipped = 1; Seconds = 1 }
+        }
+        $script:slicedTwo = [pscustomobject]@{ Root = $script:sliced.Root; Tests = $script:sliced.Tests; Output = (Join-Path $script:sliced.Root 'out two'); Timings = $script:sliced.Timings; Worker = $script:sliced.Worker }
+        $script:slicedBeyond = [pscustomobject]@{ Root = $script:sliced.Root; Tests = $script:sliced.Tests; Output = (Join-Path $script:sliced.Root 'out beyond'); Timings = $script:sliced.Timings; Worker = $script:sliced.Worker }
+        function script:Write-SliceDocument {
+            param([Parameter(Mandatory)][string]$Directory, [Parameter(Mandatory)][int]$Number, [Parameter(Mandatory)][string[]]$Files, [int]$Passed = 4)
+            $document = [ordered]@{
+                Verdict = 'PASS'; Passed = $Passed; Failed = 0; Skipped = 1; NotRun = 0; Inconclusive = 0; Total = $Passed + 1; Containers = $Files.Count; Files = $Files.Count
+                Shards = 1; Seconds = 10.5 * $Number
+                Receipt = [ordered]@{ PesterRequested = '5.7.1'; Commit = 'abc123'; TrackedChangesSha256 = '' }
+                ShardResults = @(); Failures = @()
+                Slice = [ordered]@{ Number = $Number; Count = 2; Files = @($Files) }
+            }
+            $folder = Join-Path $Directory "test-results-slice-$Number"
+            [void](New-Item -ItemType Directory -Path $folder -Force)
+            [System.IO.File]::WriteAllText((Join-Path $folder 'suite-result.json'), ($document | ConvertTo-Json -Depth 6), $script:utf8NoBom)
+        }
+        $script:merged = New-RunnerCase -File @{ 'a.Tests.ps1' = '# not run'; 'b.Tests.ps1' = '# not run'; 'c.Tests.ps1' = '# not run' }
+        $script:mergedSlices = Join-Path $script:merged.Root 'slices'
+        Write-SliceDocument -Directory $script:mergedSlices -Number 1 -Files 'a.Tests.ps1', 'c.Tests.ps1' -Passed 4
+        Write-SliceDocument -Directory $script:mergedSlices -Number 2 -Files 'b.Tests.ps1' -Passed 6
+        $script:mergedShort = New-RunnerCase -File @{ 'a.Tests.ps1' = '# not run'; 'b.Tests.ps1' = '# not run'; 'c.Tests.ps1' = '# not run' }
+        $script:mergedShortSlices = Join-Path $script:mergedShort.Root 'slices'
+        Write-SliceDocument -Directory $script:mergedShortSlices -Number 1 -Files 'a.Tests.ps1', 'c.Tests.ps1'
+
         $started = [ordered]@{
+            sliceOne = Start-RunnerProcess -Argument (Get-CaseArgument $script:sliced -StandIn -Extra '-Shards', '1', '-Slice', '1', '-SliceCount', '2')
+            sliceTwo = Start-RunnerProcess -Argument (Get-CaseArgument $script:slicedTwo -StandIn -Extra '-Shards', '2', '-Slice', '2', '-SliceCount', '2')
+            sliceBeyond = Start-RunnerProcess -Argument (Get-CaseArgument $script:slicedBeyond -StandIn -Extra '-Slice', '3', '-SliceCount', '2')
+            # A merge needs no engine: it is asked for one that is not installed.
+            merge = Start-RunnerProcess -Argument (Get-CaseArgument $script:merged -Engine '9.9.8' -Extra '-MergeFrom', $script:mergedSlices, '-SliceCount', '2')
+            mergeShort = Start-RunnerProcess -Argument (Get-CaseArgument $script:mergedShort -Extra '-MergeFrom', $script:mergedShortSlices, '-SliceCount', '2')
             real = Start-RunnerProcess -ModulePath $script:realPins -Argument (Get-CaseArgument $script:real -Extra '-Shards', '2', '-PinnedModule', 'LoaSuiteFakePinA=1.2.3')
             fail = Start-RunnerProcess -Argument (Get-CaseArgument $script:fail -StandIn -Extra '-Shards', '3', '-UpdateTimings')
             pass = Start-RunnerProcess -Argument (Get-CaseArgument $script:pass -StandIn -Extra '-Shards', '5', '-PinnedModule', 'LoaSuiteFakeA=1.2.3,LoaSuiteFakeB=2.0', '-UpdateTimings')
@@ -1811,6 +2023,60 @@ function Invoke-Pester {
         $run.ExitCode | Should -Be 1 -Because $run.Output
         $run.Output | Should -BeLike '*No *.Tests.ps1 files*'
         Test-Path -LiteralPath (Join-Path $script:empty.Output 'suite-result.json') | Should -BeFalse
+    }
+
+    It 'a slice runs its own files only, says which slice it is, and passes on its own containers; two slices hold every file once and add up' {
+        $one = $script:processRun.sliceOne
+        $two = $script:processRun.sliceTwo
+        $one.ExitCode | Should -Be 0 -Because $one.Output
+        $two.ExitCode | Should -Be 0 -Because $two.Output
+        $one.Output | Should -BeLike '*Slice 1 of 2: 2 of 4 test files*'
+        $two.Output | Should -BeLike '*Slice 2 of 2: 2 of 4 test files*'
+        # Four files of equal weight: the split deals them out in turn, so slice 1 holds a and c, slice 2 holds b and d.
+        $first = Read-Document $script:sliced
+        $second = Read-Document $script:slicedTwo
+        "$($first.Slice.Number) $($first.Slice.Count) $(@($first.Slice.Files) -join ',')" | Should -Be '1 2 a.Tests.ps1,c.Tests.ps1'
+        "$($second.Slice.Number) $($second.Slice.Count) $(@($second.Slice.Files) -join ',')" | Should -Be '2 2 b.Tests.ps1,d.Tests.ps1'
+        "$($first.Verdict) $($first.Containers) $($first.Files) $($first.Shards)" | Should -Be 'PASS 2 2 1'
+        "$($second.Verdict) $($second.Containers) $($second.Files) $($second.Shards)" | Should -Be 'PASS 2 2 2' -Because 'a slice is split into shards like any run'
+        Get-SummaryTotals $one.Output | Should -Be '2 0 0 0 0 2 2 1'
+        Get-SummaryTotals $two.Output | Should -Be '6 0 2 0 0 8 2 2'
+
+        # What the two runs wrote is what the merge reads: no failure, and the sums.
+        $entries = @((Read-SuiteSliceResult -Path (Join-Path $script:sliced.Output 'suite-result.json')), (Read-SuiteSliceResult -Path (Join-Path $script:slicedTwo.Output 'suite-result.json')))
+        $merge = Get-SuiteMerge -Slice $entries -File @(Get-SuiteTestFile -Directory $script:sliced.Tests) -SliceCount 2
+        (@($merge.Failures | ForEach-Object { $_.Message }) -join '; ') | Should -Be ''
+        "$($merge.Total.Passed) $($merge.Total.Skipped) $($merge.Total.Total) $($merge.Total.Containers)" | Should -Be '8 2 10 4'
+    }
+
+    It 'refuses a slice number beyond the count with exit code 1, before any shard starts or anything is written' {
+        $run = $script:processRun.sliceBeyond
+        $run.ExitCode | Should -Be 1 -Because $run.Output
+        $run.Output | Should -BeLike '*Slice must be between 1 and 2, got 3*'
+        $run.Output | Should -Not -BeLike '*stand-in shard*'
+        Test-Path -LiteralPath $script:slicedBeyond.Output | Should -BeFalse
+    }
+
+    It '-MergeFrom adds the slices up without an engine: exit 0, one summary line, and the merged result' {
+        $run = $script:processRun.merge
+        $run.ExitCode | Should -Be 0 -Because $run.Output
+        $run.Output | Should -BeLike '*`[slice 1 of 2`] PASS, 2 files*'
+        $run.Output | Should -BeLike '*`[slice 2 of 2`] PASS, 1 files*'
+        $run.Output | Should -Match '(?m)^Passed=10 Failed=0 Skipped=2 NotRun=0 Inconclusive=0 Total=12 Containers=3 Slices=2 Seconds=21\.0 SliceSeconds=10\.5,21\.0\s*$'
+        $run.Output | Should -BeLike '*Suite passed*'
+        $run.Output | Should -Not -BeLike '*stand-in shard*'
+        $document = Read-Document $script:merged
+        "$($document.Verdict) $($document.Passed) $($document.Total) $($document.Containers) $($document.Files) $($document.Slices) $(@($document.SliceResults).Count) $(@($document.Failures).Count)" | Should -Be 'PASS 10 12 3 3 2 2 0'
+        Test-Path -LiteralPath (Join-Path $script:merged.Output 'suite-plan.json') | Should -BeFalse -Because 'a merge plans nothing'
+    }
+
+    It '-MergeFrom fails with exit code 1 when a slice is missing, names it, and still writes the result' {
+        $run = $script:processRun.mergeShort
+        $run.ExitCode | Should -Be 1 -Because $run.Output
+        $run.Output | Should -BeLike '*FAIL `[SliceSet`] slice 2 of 2 is missing*'
+        $run.Output | Should -BeLike '*FAIL `[SliceFiles`]*in no slice: b.Tests.ps1*'
+        $run.Output | Should -BeLike '*Suite FAILED: 2 problem(s)*'
+        (Read-Document $script:mergedShort).Verdict | Should -Be 'FAIL'
     }
 
     It 'refuses -UpdateTimings together with -PlanOnly with exit code 1, before it writes anything' {
