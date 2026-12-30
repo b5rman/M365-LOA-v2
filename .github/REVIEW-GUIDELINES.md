@@ -329,8 +329,8 @@ Population, consequence, idiom, test -- in four sentences.
 - `ExchangeOnlineManagement` below 3.9.x is preferred on purpose (cert-auth regression): the
   setup script installs 3.7.2, and the run imports the highest installed version below 3.9 and
   only warns when 3.9.x is all there is. The warning instead of a refusal is deliberate.
-- CI runs the full suite and the static analysis on GitHub-hosted runners, and the seat sweep
-  on the owner's self-hosted runner. A check that ends red within seconds with no steps did not
+- CI runs the full suite on a GitHub-hosted runner, and the static analysis and the seat sweep
+  on the owner's self-hosted runners. A check that ends red within seconds with no steps did not
   start: read the run's annotation before calling it a test failure. A change to Markdown only
   may end green without running the tests.
 - Not findings in this repository: comment or code line length; the

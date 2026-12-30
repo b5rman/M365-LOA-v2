@@ -45,8 +45,10 @@ jobs:
     # step run on the image's pwsh, every step after it on the PowerShell 7.7.0 the job
     # provisions (see that step). The job installs the pinned PowerShell modules it uses
     # (Pester, PSScriptAnalyzer, ImportExcel and the two Microsoft Graph SDK modules the suite
-    # mocks) itself, so it does not rely on what the image carries. The seat sweep
-    # (seat-sweep.yml) stays on the owner's machine: it needs its stored verdicts and many cores.
+    # mocks) itself, so it does not rely on what the image carries. Two jobs stay on the owner's
+    # machine: the seat sweep (seat-sweep.yml), which needs its stored verdicts and many cores, and
+    # the analysis (script-analysis.yml), because PSScriptAnalyzer 1.25.0 fails at random on this
+    # 2-core runner.
     runs-on: windows-latest
     # The suite runs here as two parallel shards, one for each core, each stopped after 45 minutes
     # (-TimeoutSeconds in tools/Invoke-LoaSuite.ps1). The cap stays 15 minutes above that, so the

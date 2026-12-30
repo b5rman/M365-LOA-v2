@@ -969,15 +969,21 @@ Describe 'The seat-sweep workflow holds a money pull request to its sweep' {
 }
 
 Describe 'The runners: the test and analysis jobs and the seat sweep never wait for each other' {
-    # The test and analysis jobs run on GitHub-hosted runners (free for this public repository), so they no longer
-    # occupy the owner's machine. The seat sweep stays there, on the runner service labelled seat-sweep: it needs its
-    # stored verdicts and many cores, and it holds its runner for an hour or more.
-    It 'runs <File> on a GitHub-hosted Windows runner, never on the owner''s machine' -ForEach @(@{ File = 'pester.yml' }, @{ File = 'script-analysis.yml' }) {
-        $code = (@((Get-Content -LiteralPath (Join-Path $script:workflowDir $File) -Raw) -split "`r?`n" | Where-Object { $_ -notmatch '^\s*#' })) -join "`n"
+    # The test suite runs on a GitHub-hosted runner (free for this public repository), so a test run no longer occupies
+    # the owner's machine. Two kinds of job stay there, each held to its own runner services by label: the analysis job on
+    # the two labelled loa-test (LOA, LOA 2), and the seat sweep on the one labelled seat-sweep (LOA 3), which it holds
+    # for an hour or more. The analysis stays because PSScriptAnalyzer 1.25.0 fails at random on the 2-core hosted runner
+    # (it did on the first of two runs there, 2026-12-30) and has not done so in a whole-repository scan on this machine.
+    It 'runs the test suite on a GitHub-hosted Windows runner, never on the owner''s machine' {
+        $code = (@((Get-Content -LiteralPath (Join-Path $script:workflowDir 'pester.yml') -Raw) -split "`r?`n" | Where-Object { $_ -notmatch '^\s*#' })) -join "`n"
         $runsOn = @([regex]::Matches($code, '(?m)^\s+runs-on:\s*(.+)$') | ForEach-Object { $_.Groups[1].Value.Trim() })
-        $runsOn.Count | Should -BeGreaterThan 0
-        foreach ($r in $runsOn) { $r | Should -BeExactly 'windows-latest' }
-        $code | Should -Not -Match 'self-hosted' -Because 'a self-hosted label would put the job back on the owner''s machine'
+        $runsOn | Should -Be @('windows-latest')
+        $code | Should -Not -Match 'self-hosted' -Because 'a self-hosted label would put the suite back on the owner''s machine'
+    }
+    It 'runs the analysis on the runners labelled loa-test, never on the sweep''s' {
+        $code = (@((Get-Content -LiteralPath (Join-Path $script:workflowDir 'script-analysis.yml') -Raw) -split "`r?`n" | Where-Object { $_ -notmatch '^\s*#' })) -join "`n"
+        $runsOn = @([regex]::Matches($code, '(?m)^\s+runs-on:\s*(.+)$') | ForEach-Object { $_.Groups[1].Value.Trim() })
+        $runsOn | Should -Be @('[self-hosted, Windows, X64, loa-test]')
     }
     It 'runs the seat sweep on the runner labelled seat-sweep only' {
         $code = (@((Get-Content -LiteralPath (Join-Path $script:workflowDir 'seat-sweep.yml') -Raw) -split "`r?`n" | Where-Object { $_ -notmatch '^\s*#' })) -join "`n"
