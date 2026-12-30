@@ -712,7 +712,9 @@ function Get-LoaFindingText {
             "$fit$archiveNote$usage Office 365 E1 may fit if web and mobile apps suffice and retention, app protection and security continue."
         }
         'SPO_PLAN_MISMATCH' {
-            $desktop = if ($Evidence.Apps -eq $false -or
+            # Desktop use bears on a suite only. Card 245 leaves it out for the standalone license; so does ConsultantReview.
+            $desktop = if (([string]$rec.Text).StartsWith('Holds SharePoint Online (Plan 2),', [StringComparison]::Ordinal)) { $null }
+            elseif ($Evidence.Apps -eq $false -or
                 ($null -eq $Evidence.Apps -and ([string]$rec.Text).EndsWith(' Desktop Office app use could not be checked this run, so it is not known whether this user needs the suite for the desktop apps.', [StringComparison]::Ordinal))) {
                 ' Desktop app use could not be verified.'
             }

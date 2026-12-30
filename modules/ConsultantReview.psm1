@@ -265,7 +265,9 @@ function Add-LoaReviewOccurrence($Run,$Row,$Recommendations,$Trace,[string]$Stat
         switch ($source.Producer) {
             '245-SharePointMismatch.ps1' {
                 $reason='Plan2Need'; $dimension='SharePoint'
-                $facts.DesktopMeasured=($AvailableData -contains 'M365AppUsageData')
+                # False leaves the desktop question open. It is about a suite, so the standalone license never has it.
+                $facts.DesktopMeasured=($AvailableData -contains 'M365AppUsageData') -or
+                    ([string]$card.Text).StartsWith('Holds SharePoint Online (Plan 2),',[StringComparison]::Ordinal)
                 # ActivityData can come from an unrelated workload. Missing counts cannot prove zero.
                 $complete=$SharePointLoaded -and $AvailableData -contains 'ActivityData' -and $null -ne $Context.SharePoint
                 foreach ($column in 'Viewed Or Edited File Count','Shared Internally File Count','Shared Externally File Count','Visited Page Count') {

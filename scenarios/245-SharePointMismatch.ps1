@@ -57,8 +57,8 @@
         if (-not $standalone -and $pstnEvidence245.Authoritative -and $pstnEvidence245.HasUsage) { return $null }  # Confirmed active PSTN calling
         if (-not $standalone -and $ctx.UsesDesktop) { return $null }  # Desktop app use from the apps usage report (E3+ feature)
 
-        # ConsultantReview's Format-ReviewClause matches both leads word for word and throws on any other;
-        # AssessmentText quotes the suite lead only. Change them together.
+        # ConsultantReview and AssessmentText match both leads word for word, and Format-ReviewClause throws on any other.
+        # Change them together.
         $lead = if ($standalone) { "Holds $(Resolve-SkuFriendlyName 'SHAREPOINTENTERPRISE')" }
                 else { "Holds $(Resolve-SkuFriendlyName $spPlan2Sku) which includes SharePoint Plan 2" }
 
