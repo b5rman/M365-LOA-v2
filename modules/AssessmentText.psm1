@@ -973,6 +973,7 @@ function Get-LoaFindingText {
         'PURVIEW_DLP_EXCLUDED' { 'The audit found scoped data loss prevention policies without a confirmed match to this account. Other protection requirements may still justify coverage.' }
         'PURVIEW_DLP_OVERLAP' { 'Consider keeping E5 unless E3 covers all required controls, including data loss prevention.' }
         'PURVIEW_DLP_SCOPE' { 'The account falls within a data loss prevention policy. The workloads in scope determine the licensing needed to maintain protection.' }
+        { $_ -eq 'STANDALONE_APPS' -and $meta.SharedActivationReview } { 'Only web or mobile app use was recorded. The activation report shows shared computer activation. Confirm how Office is deployed before considering a different plan.'; break }
         { $_ -in 'STANDALONE_APPS','WEB_MOBILE_ONLY' } { 'Only web or mobile app use was recorded. Consider a plan without desktop apps if remote sessions and offline work do not require desktop rights.' }
         'TEAMS_STANDALONE_SHELFWARE' { 'Consider retaining the separate Teams license for calling, meetings or bundled services. Reassignment depends on those needs being covered elsewhere or ending.' }
         'UNATTENDED_COHOLD' { 'The process owner can identify which licenses support the automation. Consider releasing only assignments the unattended process no longer needs.' }

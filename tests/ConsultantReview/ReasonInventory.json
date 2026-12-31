@@ -681,11 +681,11 @@
       "Body": "482748713271F6C8D3F901264A9064688D15E1879677019F4446DBA68996EB2E"
     },
     "279-StandaloneAppsReview.ps1": {
-      "Guards": "18:8B1EA8D521D1B9EDA300E9E378D54E508F875FC2F6278B2FBA7BBC6D9E9441E4",
+      "Guards": "20:AC66E191A7D6D5CEB98467745D2FA3EC82CF9B50823B76F1230AB02B5D5EBFA5",
       "Default": "STANDALONE_APPS",
       "Assignments": [],
       "Family": "Plans",
-      "Body": "17A3CAFCEAE3F802407D3630AE62D5FFA5F284155C8510163DC4A51549D32BE0"
+      "Body": "2A9A6B472EF9C275E3E529AB0D1017A1AAC01D44128AB839AF4006B763A352CD"
     },
     "280-UsageObservations.ps1": {
       "Guards": "25:56C48335A02080FC44CD2DAC6ED17DF329E0AF8C81ECC2D8745195238FD6658E",
@@ -774,7 +774,7 @@
       "Boundary": "Final hold, retag, claim, winner, scope and Power BI cost guards are read-only. Retags cannot impersonate another producer."
     },
     "AssessmentText": {
-      "Guards": "696:4F032E1325413D9097E1F145DD941470C08C71379526B228F53944719597F9CC",
+      "Guards": "697:262C05F666239330FBD5D83DAE25A865DA8EF4EC38CF6C0E55F376312F6F996E",
       "Boundary": "Combined summaries, conditional text at any confidence and supporting details depend on exact display slots. No inference from prose."
     },
     "SummaryEngine": {

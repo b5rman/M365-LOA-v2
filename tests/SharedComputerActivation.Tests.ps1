@@ -534,3 +534,69 @@ Describe 'Finding 36 -- the short summary and the right-sizing view follow the h
         }
     }
 }
+
+# Register item 40. The package of a held move IS that move: a second card of the same tag that books nothing does not bring the account in,
+# whichever question holds the move.
+Describe 'Finding 36 and register item 40 -- a held move stays out of its package beside an add-on card' {
+    It 'keeps the account out of the Business Standard package where <Hold> holds the move' -ForEach @(
+        @{ Hold = 'Azure Virtual Desktop'; Stamp = 'AvdRightsBlockedSkus'; Extra = @{ AvdEvidence = @{ Loaded = $false } } }
+        @{ Hold = 'Exchange data loss prevention'; Stamp = 'ExchangeDlpBlockedSkus'; Extra = @{ ComplianceData = @{ Loaded = $false } } }
+    ) {
+        $seat = script:Invoke-SaSeat -Skus 'SPB;M365_DEFENDER_SUITE_BUSINESS' -Activations @(script:New-SaRow 'No') -TenantExtra $Extra -Tags 'BIZ_PREMIUM_WASTE'
+        $cards = script:Get-SaCard $seat 'BIZ_PREMIUM_WASTE'
+        $cards.Count | Should -Be 2
+        @($cards | Where-Object { $_.Metadata.ContainsKey($Stamp) -and $_.Savings -eq 0 }).Count | Should -Be 1
+        @($cards | Where-Object { -not $_.Metadata.ContainsKey('RemediationIneligible') }).Count | Should -Be 1 -Because 'the control is an unmarked add-on card'
+        @($cards | Where-Object { $_.Metadata.ContainsKey('SharedActivationBlockedSkus') }).Count | Should -Be 0 -Because 'shared computer activation is not what holds it here'
+        @($seat.Csv.'Remediation Ineligible Tags' -split '; ') | Should -Contain 'BIZ_PREMIUM_WASTE'
+        @(script:Get-SaPackages $seat | Where-Object { $_.Action -eq 'Downgrade Business Premium to Standard' }).Count | Should -Be 0
+    }
+    It 'keeps a package whose second card books: <Name>' -ForEach @(@{ Name = 'a saving'; Field = 'Savings' }, @{ Name = 'a cost'; Field = 'ComplianceCost' }) {
+        $seat = script:Invoke-SaSeat -Skus 'SPB;M365_DEFENDER_SUITE_BUSINESS' -Activations @(script:New-SaRow 'No') -TenantExtra @{ AvdEvidence = @{ Loaded = $false } } -Tags 'BIZ_PREMIUM_WASTE'
+        $recs = [Recommendation[]]@($seat.Recs)
+        @($recs | Where-Object { -not $_.Metadata.ContainsKey('RemediationIneligible') })[0].$Field = [decimal]12
+        $row = Build-UserRow -Context $seat.Ctx -Recommendations $recs -PrimaryCategory (Get-PrimaryCategory -Results $recs) -SkuInventoryData @{}
+        @($row.'Remediation Ineligible Tags' -split '; ') | Should -Not -Contain 'BIZ_PREMIUM_WASTE'
+    }
+}
+
+Describe 'Register item 40 -- card 279 and an account that uses Office on a shared computer' {
+    BeforeAll {
+        $script:saNoPlan = 'The activation report shows shared computer activation for this account, so no smaller plan is named. Confirm how Office is deployed for this user before any change.'
+        $script:saPlan = 'may be worth exploring if no desktop dependency exists.'
+        function script:Get-Sa279([string]$Skus = 'OFFICESUBSCRIPTION', $Shared = 'Yes', [hashtable]$Off = @{}) {
+            script:Invoke-SaSeat -Skus $Skus -Activations @(script:New-SaRow $Shared) -WordOnWindows 'No' -Tags 'STANDALONE_APPS' -OffPlans $Off
+        }
+    }
+    It 'names no smaller plan where the report says Yes' {
+        $card = script:Get-SaCard (script:Get-Sa279) 'STANDALONE_APPS'
+        $card.Count | Should -Be 1
+        $card[0].Savings | Should -Be 0
+        $card[0].Text | Should -BeLikeExactly "*(no desktop app usage detected in the last 90 days). $script:saNoPlan Annual cost: *"
+        $card[0].Text | Should -Not -Match 'downgrade|worth exploring'
+        $card[0].Metadata['SharedActivationReview'] | Should -BeTrue
+    }
+    It 'says so in the short summary as well' {
+        $read = { param($Seat) "$((New-LoaAssessmentPresentation -Context $Seat.Ctx -Row $Seat.Row -Recommendations $Seat.Recs).Summary)" }
+        $text = & $read (script:Get-Sa279)
+        $text | Should -BeLike '*The activation report shows shared computer activation. Confirm how Office is deployed before considering a different plan.*'
+        $text | Should -Not -BeLike '*Consider a plan without desktop apps*'
+        & $read (script:Get-Sa279 -Shared 'No') | Should -BeLike '*Consider a plan without desktop apps*'
+    }
+    It 'keeps the smaller plan where <Name>' -ForEach @(
+        @{ Name = 'the report says No'; Skus = 'OFFICESUBSCRIPTION'; Shared = 'No' }
+        @{ Name = 'the report has no such column'; Skus = 'OFFICESUBSCRIPTION'; Shared = '<absent>' }
+        @{ Name = 'the license is Apps for business, which has no such right'; Skus = 'O365_BUSINESS'; Shared = 'Yes' }
+        @{ Name = 'another license keeps the right'; Skus = 'OFFICESUBSCRIPTION;SPE_E3'; Shared = 'Yes' }
+    ) {
+        $card = script:Get-SaCard (script:Get-Sa279 -Skus $Skus -Shared $Shared) 'STANDALONE_APPS'
+        $card.Count | Should -Be 1
+        $card[0].Text | Should -BeLike "*$script:saPlan*"
+        $card[0].Text | Should -Not -Match 'no smaller plan is named'
+        $card[0].Metadata.ContainsKey('SharedActivationReview') | Should -BeFalse
+    }
+    It 'names no smaller plan where the other license has its Office apps switched off' {
+        $card = script:Get-SaCard (script:Get-Sa279 -Skus 'OFFICESUBSCRIPTION;SPE_E3' -Off @{ SPE_E3 = @('OFFICESUBSCRIPTION') }) 'STANDALONE_APPS'
+        $card[0].Text | Should -BeLikeExactly "*$script:saNoPlan*"
+    }
+}

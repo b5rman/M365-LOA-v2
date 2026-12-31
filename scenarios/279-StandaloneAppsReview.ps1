@@ -72,6 +72,11 @@
             $standaloneTarget = if ($copilotBlocked279) { '' } else { Resolve-SkuFriendlyName $webPlan279 }
         }
         $targetText279 = if ($standaloneTarget) { " A downgrade to $standaloneTarget may be worth exploring if no desktop dependency exists." } else { ' No smaller plan is named until that use is reviewed: it would have no desktop apps.' }
+        # Register item 40 (owner, 2026-12-30): a smaller plan has no shared computer activation. Asked only of a license that carries the
+        # right, and only while no other license on the account keeps it.
+        $sharedUse279 = $ctx.SharedComputerActivated -eq $true -and (Test-LoaSkuCarriesSharedActivation -Sku $appSku -SkuData $tenant.SkuData) -and
+            -not (Get-LoaSharedActivationSurvivor -Ctx $ctx -Tenant $tenant -PriorResults $priorResults -RemovedSku $appSku)
+        if ($sharedUse279) { $targetText279 = ' The activation report shows shared computer activation for this account, so no smaller plan is named. Confirm how Office is deployed for this user before any change.' }
         if ($copilotUse279) { $targetText279 = " $copilotUse279$targetText279" }
 
         # RC6 ord 89: identical shape to 190-Arbitrage's ord-66 fix -- the gate is
@@ -82,6 +87,7 @@
         $rec = [Recommendation]::new()
         $rec.Text = "$appName ($([char]0x20AC)$($appCost.ToString('N2', [cultureinfo]::InvariantCulture))/mo) assigned but user only uses web/mobile versions (no desktop app usage detected in the last $rpDays279 days).$targetText279 Annual cost: $([char]0x20AC)$($appAnnual.ToString('N2', [cultureinfo]::InvariantCulture))."
         $rec.Savings = 0; $rec.Confidence = 'Medium'; $rec.Tier = 2
+        if ($sharedUse279) { $rec.Metadata['SharedActivationReview'] = $true }   # for the short summary
         return $rec
     }
 }
