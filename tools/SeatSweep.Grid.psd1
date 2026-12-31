@@ -38,8 +38,8 @@
 #
 # The grid started as the PR #255 review sweep (laneE-adv7, 16,168 seats), ported verbatim except
 # for two shape names (gNoMbxOd5g / gNoMbxCaOd5g, which the prototype called *BigOd* while
-# setting 5 GB), and has been extended since. CURRENT TOTAL: 719,196 seats
-# (599 shapes x 300 stacks x 2 families x 2 PstnData states) + 396 policy controls -- register item 24, card 232's governance and suite spellings (five stacks, no shape and no trait) -- four stacks of register item 38 (two E3 suites in both list orders; 291 before) and three stacks of register items 41 and 44 (2026-12-30; 288 before) -- cards 050 and 135, register item 5 (four shapes with a blank
+# setting 5 GB), and has been extended since. CURRENT TOTAL: 721,596 seats
+# (601 shapes x 300 stacks x 2 families x 2 PstnData states) + 396 policy controls -- cards 080 and 081, register item 35 (one trait, SMTP sending on an idle mailbox, and two shapes of the F1-shaped seat: SMTP sending and a service-account name; 702,424 seats before them) -- register item 24, card 232's governance and suite spellings (five stacks, no shape and no trait) -- four stacks of register item 38 (two E3 suites in both list orders; 291 before) and three stacks of register items 41 and 44 (2026-12-30; 288 before) -- cards 050 and 135, register item 5 (four shapes with a blank
 # meeting cell: the idle member, the abandoned sync, the external forward signed in and dormant; 685,836 seats before them) -- cards 030 and 040, register items 2 and 5 (two traits, the automation
 # reading and the conversion mailbox with a blank meeting cell, and nine shapes; 675,468 seats before them) -- audit finding 36, shared computer activation (four shapes of the
 # active member: Yes, unreadable, unreadable beside Windows app use, not measured; two stacks: Exchange Online Kiosk and Plan 1 beside Microsoft 365 Apps
@@ -1317,6 +1317,8 @@
         f3Stored   = @{ Mailbox = @{ 'User Principal Name' = 'testuser@contoso.com'; 'Storage Used (Byte)' = '314572800' } }
         f3Unread   = @{ Email = @{ 'User Principal Name' = 'testuser@contoso.com' }; Mailbox = $null }
         f3NoRow    = @{ Mailbox = $null }
+        # Register item 35: SMTP sending on the idle mailbox. An F3 kiosk mailbox keeps it and F1 has no mailbox.
+        f3Smtp     = @{ EmailApp = @{ 'SMTP App' = 'True' }; EmailClientsStr = 'SMTP' }
         # The usage row behind the base seat's 1,500 MB mailbox: without it a standalone Exchange plan cannot be shown to hold the mail.
         mbxRow     = @{ Mailbox = @{ 'User Principal Name' = 'testuser@contoso.com'; 'Storage Used (Byte)' = '1572864000' } }
         # 2026-10-22, 050's BACKGROUND_SYNC seat: OneDrive synced 5 files in the background and nothing else moved (the Base's sign-in 10
@@ -2242,6 +2244,9 @@
         nonGuestF1FitMbxStored             = @('f1Fit', 'f3Stored')
         nonGuestF1FitMbxLegacy             = @('f1Fit', 'legacyPop')
         nonGuestF1FitMbxUnread             = @('f1Fit', 'f3Unread')
+        # Register item 35: 080 and 081 ask the same checks before they name F1. SMTP sending and a service-account name had no seat.
+        nonGuestF1FitMbxSmtp               = @('f1Fit', 'f3Smtp')
+        nonGuestF1FitMbxSvcName            = @('f1Fit', 'svcName')
         nonGuestF1FitNoMbx                 = @('f1Fit', 'noMbx', 'f3NoRow')
         nonGuestF1FitNoMbxDisKiosk         = @('f1Fit', 'noMbx', 'f3NoRow', 'disF3Kiosk')
         # Audit finding 32: the email-only seat 090 and 256 speak to, 130's legacy-protocol seat and 135's forward-only seat, each with

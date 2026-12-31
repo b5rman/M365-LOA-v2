@@ -233,6 +233,14 @@ BeforeAll {
         $Context.Mailbox = [PSCustomObject]@{ 'User Principal Name' = $Context.UPN; 'Storage Used (Byte)' = '1048576' }
     }
 
+    # Register item 35 (owner, 2026-12-30): cards 080 and 081 name Microsoft 365 F1 only where card 265's mailbox checks pass. A test of
+    # their F1 arm takes the idle-mailbox facts above and this tenant, which says Exchange Online was read. Opt-in, like the facts.
+    function script:Get-ExoReadTenant {
+        param([Parameter(Mandatory)][hashtable]$Tenant)
+        $copy = $Tenant.Clone(); $copy.ExoConnected = $true
+        return $copy
+    }
+
     # Audit finding 29: 135 books its conversion only on an email report row with a measured 0 for sends and for reads. Received mail
     # alone, the counters and the row in step. Opt-in, like the two facts beside it.
     function script:Set-InboundMail {
@@ -13066,7 +13074,8 @@ Describe 'Scenario evaluation -- 081-BusinessToFrontline' {
         $ctx.UsesWeb = $true
         $ctx.EmailTotal = 0; $ctx.ODTotal = 0; $ctx.SPTotal = 0
         $ctx.MailboxSizeMB = 1; $ctx.Email = $true; $ctx.OneDrive = $true
-        $results = Invoke-Scenarios -Scenarios @($script:scenario081) -Context $ctx -TenantContext $script:tenant
+        Set-IdleMailboxFacts $ctx; $ctx.MailboxType = 'UserMailbox'   # a mailbox the Exchange read returned
+        $results = Invoke-Scenarios -Scenarios @($script:scenario081) -Context $ctx -TenantContext (Get-ExoReadTenant $script:tenant)
         $results.Count | Should -Be 1
         $results[0].Confidence | Should -Be 'Medium'
         $results[0].Savings | Should -BeGreaterThan 0
@@ -13303,7 +13312,8 @@ Describe 'Scenario evaluation -- 081-BusinessToFrontline' {
         $ctx.UsesWeb = $true
         $ctx.EmailTotal = 0; $ctx.ODTotal = 0; $ctx.SPTotal = 0
         $ctx.MailboxSizeMB = 1; $ctx.Email = $true; $ctx.OneDrive = $true
-        $results = Invoke-Scenarios -Scenarios @($script:scenario081) -Context $ctx -TenantContext $script:tenant
+        Set-IdleMailboxFacts $ctx; $ctx.MailboxType = 'UserMailbox'   # a mailbox the Exchange read returned
+        $results = Invoke-Scenarios -Scenarios @($script:scenario081) -Context $ctx -TenantContext (Get-ExoReadTenant $script:tenant)
         $results.Count | Should -Be 1
         $results[0].Tag | Should -Be 'FRONTLINE_DOWNGRADE'
         $results[0].Confidence | Should -Be 'Medium'
@@ -13322,7 +13332,8 @@ Describe 'Scenario evaluation -- 081-BusinessToFrontline' {
         $ctx.UsesMobile = $true
         $ctx.EmailTotal = 0; $ctx.ODTotal = 0; $ctx.SPTotal = 0
         $ctx.MailboxSizeMB = 1; $ctx.Email = $true; $ctx.OneDrive = $true
-        $results = Invoke-Scenarios -Scenarios @($script:scenario081) -Context $ctx -TenantContext $script:tenant
+        Set-IdleMailboxFacts $ctx; $ctx.MailboxType = 'UserMailbox'   # a mailbox the Exchange read returned
+        $results = Invoke-Scenarios -Scenarios @($script:scenario081) -Context $ctx -TenantContext (Get-ExoReadTenant $script:tenant)
         $results.Count | Should -Be 1
         $results[0].Tag | Should -Be 'FRONTLINE_DOWNGRADE'
         $results[0].Confidence | Should -Be 'Medium'
@@ -13826,7 +13837,8 @@ Describe 'Round-2 batch C wave C3 (BF-071) -- E1 / Business Basic spellings' {
 
         It 'Microsoft 365 Business Basic (M365_BUSINESS_BASIC spelling) gets the with-Teams Frontline target' {
             $ctx = New-C3F1Ctx -SkuList @('M365_BUSINESS_BASIC')
-            $results = Invoke-Scenarios -Scenarios @($script:scenario081) -Context $ctx -TenantContext $script:c3Tenant
+            Set-IdleMailboxFacts $ctx; $ctx.MailboxType = 'UserMailbox'   # a mailbox the Exchange read returned
+            $results = Invoke-Scenarios -Scenarios @($script:scenario081) -Context $ctx -TenantContext (Get-ExoReadTenant $script:c3Tenant)
             $rec = @($results | Where-Object { $_.Tag -eq 'FRONTLINE_DOWNGRADE' })
             $rec.Count | Should -Be 1
             $rec[0].Savings | Should -Be (Get-C3Annual -Source 'M365_BUSINESS_BASIC' -Target 'M365_F1')
@@ -13834,7 +13846,8 @@ Describe 'Round-2 batch C wave C3 (BF-071) -- E1 / Business Basic spellings' {
 
         It 'Microsoft 365 Business Basic (SMB_BUSINESS_ESSENTIALS spelling) gets the with-Teams Frontline target' {
             $ctx = New-C3F1Ctx -SkuList @('SMB_BUSINESS_ESSENTIALS')
-            $results = Invoke-Scenarios -Scenarios @($script:scenario081) -Context $ctx -TenantContext $script:c3Tenant
+            Set-IdleMailboxFacts $ctx; $ctx.MailboxType = 'UserMailbox'   # a mailbox the Exchange read returned
+            $results = Invoke-Scenarios -Scenarios @($script:scenario081) -Context $ctx -TenantContext (Get-ExoReadTenant $script:c3Tenant)
             $rec = @($results | Where-Object { $_.Tag -eq 'FRONTLINE_DOWNGRADE' })
             $rec.Count | Should -Be 1
             $rec[0].Savings | Should -Be (Get-C3Annual -Source 'SMB_BUSINESS_ESSENTIALS' -Target 'M365_F1')
@@ -13842,7 +13855,8 @@ Describe 'Round-2 batch C wave C3 (BF-071) -- E1 / Business Basic spellings' {
 
         It 'Microsoft 365 Business Basic (no Teams) gets the NO-TEAMS Frontline target' {
             $ctx = New-C3F1Ctx -SkuList @('Microsoft_365_Business_Basic_(no Teams)')
-            $results = Invoke-Scenarios -Scenarios @($script:scenario081) -Context $ctx -TenantContext $script:c3Tenant
+            Set-IdleMailboxFacts $ctx; $ctx.MailboxType = 'UserMailbox'   # a mailbox the Exchange read returned
+            $results = Invoke-Scenarios -Scenarios @($script:scenario081) -Context $ctx -TenantContext (Get-ExoReadTenant $script:c3Tenant)
             $rec = @($results | Where-Object { $_.Tag -eq 'FRONTLINE_DOWNGRADE' })
             $rec.Count | Should -Be 1
             $rec[0].Savings | Should -Be (Get-C3Annual -Source 'Microsoft_365_Business_Basic_(no Teams)' -Target 'Microsoft_365_F1_EEA_(no_Teams)')
@@ -13851,7 +13865,8 @@ Describe 'Round-2 batch C wave C3 (BF-071) -- E1 / Business Basic spellings' {
 
         It 'Office 365 E1 EEA (no Teams) gets the NO-TEAMS Frontline target' {
             $ctx = New-C3F1Ctx -SkuList @('Office_365_w/o_Teams_Bundle_E1')
-            $results = Invoke-Scenarios -Scenarios @($script:scenario081) -Context $ctx -TenantContext $script:c3Tenant
+            Set-IdleMailboxFacts $ctx; $ctx.MailboxType = 'UserMailbox'   # a mailbox the Exchange read returned
+            $results = Invoke-Scenarios -Scenarios @($script:scenario081) -Context $ctx -TenantContext (Get-ExoReadTenant $script:c3Tenant)
             $rec = @($results | Where-Object { $_.Tag -eq 'FRONTLINE_DOWNGRADE' })
             $rec.Count | Should -Be 1
             $rec[0].Savings | Should -Be (Get-C3Annual -Source 'Office_365_w/o_Teams_Bundle_E1' -Target 'Microsoft_365_F1_EEA_(no_Teams)')
@@ -13862,7 +13877,8 @@ Describe 'Round-2 batch C wave C3 (BF-071) -- E1 / Business Basic spellings' {
     Context '081 and 190 partition holds for the widened spellings' {
         It 'Same seat: 081 books the Frontline saving and 190 stands down' {
             $ctx = New-C3F1Ctx -SkuList @('Office_365_E1_(no_Teams)')
-            $results = Invoke-Scenarios -Scenarios @($script:scenario081, $script:scenario190) -Context $ctx -TenantContext $script:c3Tenant
+            Set-IdleMailboxFacts $ctx; $ctx.MailboxType = 'UserMailbox'   # a mailbox the Exchange read returned
+            $results = Invoke-Scenarios -Scenarios @($script:scenario081, $script:scenario190) -Context $ctx -TenantContext (Get-ExoReadTenant $script:c3Tenant)
             @($results | Where-Object { $_.Tag -eq 'FRONTLINE_DOWNGRADE' }).Count | Should -Be 1
             @($results | Where-Object { $_.Tag -eq 'E1_TO_BASIC' }).Count | Should -Be 0 -Because 'one seat, one saving'
         }
@@ -14165,7 +14181,8 @@ Describe 'Scenario evaluation -- 080-FrontlinePipeline extended 2' {
         $ctx.OneDrive = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
         $ctx.M365App  = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
         $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
-        $results = Invoke-Scenarios -Scenarios @($script:scenario080ext2) -Context $ctx -TenantContext $script:tenant080ext2
+        Set-IdleMailboxFacts $ctx; $ctx.MailboxType = 'UserMailbox'   # a mailbox the Exchange read returned
+        $results = Invoke-Scenarios -Scenarios @($script:scenario080ext2) -Context $ctx -TenantContext (Get-ExoReadTenant $script:tenant080ext2)
         $results.Count | Should -Be 1
         $results[0].Tag | Should -Be 'FRONTLINE'
         $results[0].Text | Should -Match 'F1'
@@ -43878,7 +43895,8 @@ Describe 'Batch C2 -- BF-108 / BF-091: 080 targets follow the source Teams posit
             $c.MailboxSizeMB = 1
             $c.Email = [PSCustomObject]@{ 'User Principal Name' = $c.UPN }
             $c.OneDrive = [PSCustomObject]@{ 'User Principal Name' = $c.UPN }
-            $res = Invoke-Scenarios -Scenarios @($script:c2s080) -Context $c -TenantContext $script:c2t080
+            Set-IdleMailboxFacts $c; $c.MailboxType = 'UserMailbox'   # a mailbox the Exchange read returned
+            $res = Invoke-Scenarios -Scenarios @($script:c2s080) -Context $c -TenantContext (Get-ExoReadTenant $script:c2t080)
             $rec = @($res | Where-Object { $_.Tag -eq 'FRONTLINE' })[0]
             $rec | Should -Not -BeNullOrEmpty
             $rec.Text | Should -Match ([regex]::Escape((Resolve-SkuFriendlyName 'Microsoft_365_F1_EEA_(no_Teams)')))
@@ -45341,7 +45359,8 @@ Describe 'BF-063 -- a mailbox being read never gets a calendar-only F1 target' {
     It 'NON-VACUITY CONTROL: 080 with EmailRead = 0 still selects F1 and books the larger F1 delta' {
         $ctx = New-D2F1Ctx080
         $ctx.EmailRead = 0
-        $results = @(Invoke-Scenarios -Scenarios @($script:d2b63s080) -Context $ctx -TenantContext (New-TestTenantContext))
+        Set-IdleMailboxFacts $ctx; $ctx.MailboxType = 'UserMailbox'   # a mailbox the Exchange read returned
+        $results = @(Invoke-Scenarios -Scenarios @($script:d2b63s080) -Context $ctx -TenantContext (Get-ExoReadTenant (New-TestTenantContext)))
         $rec = @($results | Where-Object { $_.Tag -eq 'FRONTLINE' })[0]
         $rec | Should -Not -BeNullOrEmpty
         $src = Get-SkuMonthlyPrice 'SPE_E3'; $f1 = Get-SkuMonthlyPrice 'M365_F1'
@@ -45364,7 +45383,8 @@ Describe 'BF-063 -- a mailbox being read never gets a calendar-only F1 target' {
     It 'NON-VACUITY CONTROL: 081 with EmailRead = 0 still selects F1 and books the larger F1 delta' {
         $ctx = New-D2F1Ctx081
         $ctx.EmailRead = 0
-        $results = @(Invoke-Scenarios -Scenarios @($script:d2b63s081) -Context $ctx -TenantContext (New-TestTenantContext))
+        Set-IdleMailboxFacts $ctx; $ctx.MailboxType = 'UserMailbox'   # a mailbox the Exchange read returned
+        $results = @(Invoke-Scenarios -Scenarios @($script:d2b63s081) -Context $ctx -TenantContext (Get-ExoReadTenant (New-TestTenantContext)))
         $rec = @($results | Where-Object { $_.Tag -eq 'FRONTLINE_DOWNGRADE' })[0]
         $rec | Should -Not -BeNullOrEmpty
         $src = Get-SkuMonthlyPrice 'STANDARDPACK'; $f1 = Get-SkuMonthlyPrice 'M365_F1'
@@ -58533,7 +58553,8 @@ Describe 'Task S6 -- compliance + remainder compaction (110/232/255/256/265/271/
             $ctx.Email = $true; $ctx.OneDrive = $true
             $ctx.M365App = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
             $ctx.ActiveUser = [PSCustomObject]@{ 'User Principal Name' = $ctx.UPN }
-            $results = Invoke-Scenarios -Scenarios @($script:s6s080) -Context $ctx -TenantContext (Disable-TestPhonePlan (New-TestTenantContext))
+            Set-IdleMailboxFacts $ctx
+            $results = Invoke-Scenarios -Scenarios @($script:s6s080) -Context $ctx -TenantContext (Get-ExoReadTenant (Disable-TestPhonePlan (New-TestTenantContext)))
             $rec = $results | Where-Object { $_.Tag -eq 'FRONTLINE' } | Select-Object -First 1
             $rec | Should -Not -BeNullOrEmpty
             $rec.Text | Should -Match 'NO Power Apps/Automate rights' -Because 'non-vacuity: this fixture must land on the F1-target card'
