@@ -5668,7 +5668,7 @@ function Set-LoaCopilotUseHold {
     $Rec.Savings = [decimal]0
     $Rec.Confidence = 'Review'
     $Rec.Tier = 2
-    foreach ($key in 'FlaggedSkus', 'ClaimsUnassessedCost', 'HoldBlocked', 'NoActRightsizeSave', 'RightSizeTargetSku', 'SwapTargetSku', 'WholeStackRemovedSkus', 'ExchangeTargetSkus') { [void]$Rec.Metadata.Remove($key) }
+    foreach ($key in 'FlaggedSkus', 'ClaimsUnassessedCost', 'HoldBlocked', 'AccountInUse', 'NoActRightsizeSave', 'RightSizeTargetSku', 'SwapTargetSku', 'WholeStackRemovedSkus', 'ExchangeTargetSkus') { [void]$Rec.Metadata.Remove($key) }
     $Rec.Metadata['RemediationIneligible'] = $true
     $Rec.Metadata['CopilotUseHeld'] = $true
     # No ConversionBlocked on a held conversion: that marker lets the cards that propose a smaller plan speak, which would contradict
@@ -6708,7 +6708,7 @@ function Set-LoaTeamsPhoneHold {
     $Rec.Savings = [decimal]0
     $Rec.Confidence = 'Review'
     $Rec.Tier = 2
-    foreach ($key in 'FlaggedSkus', 'SwapTargetSku', 'WholeStackRemovedSkus', 'ExchangeTargetSkus', 'HoldBlocked', 'RightSizeTargetSku', 'ClaimsUnassessedCost') { [void]$Rec.Metadata.Remove($key) }
+    foreach ($key in 'FlaggedSkus', 'SwapTargetSku', 'WholeStackRemovedSkus', 'ExchangeTargetSkus', 'HoldBlocked', 'RightSizeTargetSku', 'ClaimsUnassessedCost', 'AccountInUse') { [void]$Rec.Metadata.Remove($key) }
     $Rec.Metadata['RemediationIneligible'] = $true
     $Rec.Metadata['TeamsPhoneBlockedSkus'] = [string[]]@($RemovedSkus)
     # The license stays, so cards that keep it may speak: Test-SharedMbxConversionClaimed reads a conversion without this marker as still proposed.
@@ -6746,31 +6746,44 @@ function Set-LoaAdminEvidenceHold {
 function Set-LoaCalendarUnreadHold {
     <#
     .SYNOPSIS
-        Holds a booked whole-account card of 030 or 040 on an account whose meeting counts could not be read. Called by Invoke-Scenarios
+        Holds a booked card of 030, 040, 050 or 135 on an account whose meeting counts could not be read. Called by Invoke-Scenarios
         for every card.
     .DESCRIPTION
-        Calendar use takes these cards away (Get-LoaCalendarUseReading, state Used). A meeting cell that is blank or invalid on a present
-        column (state ValueUnread) is not a zero, so the card is held for that account: Tier 2, Review, EUR 0, no license claimed, not for
-        remediation. Tier 2 is not a detail: the row builder fills a Tier-1 zero with the whole annual cost. The card stays, so a card
-        that stands down on the PRESENCE of its tag stays down. A card that stands down only beside a booked removal
-        (Test-FullCostRemovalClaimed and the other savings-aware readers) is released, as beside every other held card of 030 and 040:
-        a duplicate license, an unused add-on, a Copilot reclaim and the like may book their own case beside this card. A measured
-        zero, a missing column and an account without a report row book as before, and so does the shared-mailbox conversion, because
-        a shared mailbox keeps its calendar. A card another gate already holds at EUR 0 (Exchange DLP, telephone service, Copilot use)
-        is left as that gate wrote it: it proposes no change either, and it does not name the calendar.
+        Calendar use takes the money of these cards away (Get-LoaCalendarUseReading, state Used). A meeting cell that is blank or invalid
+        on a present column (state ValueUnread) is not a zero, so the card is held for that account: Tier 2, Review, EUR 0, no license
+        claimed, not for remediation. Tier 2 is not a detail: the row builder fills a Tier-1 zero with the whole annual cost. The card
+        stays, so a card that stands down on the PRESENCE of its tag stays down. A card that stands down only beside a booked card
+        (Test-FullCostRemovalClaimed and the other savings-aware readers) is released, as beside every other held card of these files:
+        a duplicate license, an unused add-on, a Copilot reclaim and the like may book their own case beside a held 030, 040 or 135, and
+        beside a held 135 a move to a plan that keeps the mailbox (080, 255, 278). 050's smaller-plan arm is held with its removal arms: it rests on
+        the same "no activity", and its NoActRightsizeSave stamp goes with the figure. A measured zero, a missing column and an account
+        without a report row book as before, and so does the shared-mailbox conversion, because a shared mailbox keeps its calendar.
+        A card already at EUR 0 is left as it was written, with one exception: a 135 card that earlier cards net to EUR 0 still proposes
+        the Mail Contact, so it is held too. RemediationIneligible tells it from a 135 card another question already holds. 050's own
+        EUR 0 arms (a blocked move, unread app or Exchange data) keep their text, which may name a smaller plan as a condition.
     .PARAMETER ScenarioTag
-        The tag of the scenario that produced the card (its definition's Tag): only cards of 030 and 040 are held.
+        The tag of the scenario that produced the card (its definition's Tag): only cards of 030, 040, 050 and 135 are held.
     #>
     param([Parameter(Mandatory)] $Rec, [Parameter(Mandatory)] $Ctx, [string]$ScenarioTag = '')
-    if ($ScenarioTag -notin 'NEVER_SIGNED_IN', 'DORMANT') { return }
-    if ($Rec.Savings -le 0 -or "$($Rec.Tag)" -eq 'SHARED_MBX_CANDIDATE') { return }
+    if ($ScenarioTag -notin 'NEVER_SIGNED_IN', 'DORMANT', 'NO_ACTIVITY', 'FORWARDING_MAILBOX') { return }
+    $openConversion = "$($Rec.Tag)" -eq 'FORWARDING_MAILBOX' -and -not $Rec.Metadata['RemediationIneligible']
+    if (($Rec.Savings -le 0 -and -not $openConversion) -or "$($Rec.Tag)" -eq 'SHARED_MBX_CANDIDATE') { return }
     if ((Get-LoaCalendarUseReading -Ctx $Ctx).State -ne 'ValueUnread') { return }
     $signIn = if ("$($Ctx.LastSignIn)") { "No interactive sign-in for $(Get-LoaCountPhrase -Count ([long]$Ctx.DaysSinceSignIn) -Singular 'day')." } else { 'No interactive sign-in is on record.' }
-    $Rec.Text = "$signIn The email activity report holds no readable meeting count for this mailbox, so calendar use could not be checked. This card proposes no license change until the calendar is checked."
+    $lead = switch ("$($Rec.Tag)") {
+        'NO_ACTIVITY'        { 'No email, Teams, OneDrive or SharePoint activity was recorded in the report period.' }
+        'BACKGROUND_SYNC'    { "OneDrive synced $(Get-LoaCountPhrase -Count ([long]$Ctx.ODSynced) -Singular 'file') in the background." }
+        'FORWARDING_MAILBOX' { "This mailbox forwards its mail to $($Ctx.ForwardingTarget)." }   # 135 proposes the conversion for an external address only
+        default              { $signIn }
+    }
+    $held = if ("$($Rec.Tag)" -eq 'FORWARDING_MAILBOX') { 'A free Mail Contact has no calendar, so that conversion is not proposed until the calendar is checked.' }
+            else { 'This card proposes no license change until the calendar is checked.' }
+    $Rec.Text = "$lead The email activity report holds no readable meeting count for this mailbox, so calendar use could not be checked. $held"
     $Rec.Savings = [decimal]0
     $Rec.Confidence = 'Review'
     $Rec.Tier = 2
-    foreach ($key in 'FlaggedSkus', 'SwapTargetSku', 'WholeStackRemovedSkus', 'ExchangeTargetSkus', 'HoldBlocked', 'RightSizeTargetSku', 'ClaimsUnassessedCost') { [void]$Rec.Metadata.Remove($key) }
+    # CaScopeNote and AvdKeeperSku print a sentence about the figure or the move this card no longer proposes.
+    foreach ($key in 'CaScopeNote', 'AvdKeeperSku', 'NoActRightsizeSave', 'FlaggedSkus', 'SwapTargetSku', 'WholeStackRemovedSkus', 'ExchangeTargetSkus', 'HoldBlocked', 'RightSizeTargetSku', 'ClaimsUnassessedCost') { [void]$Rec.Metadata.Remove($key) }
     $Rec.Metadata['RemediationIneligible'] = $true
     $Rec.Metadata['CalendarUnreadHeld'] = $true
 }
@@ -11461,11 +11474,11 @@ function Get-LoaCalendarUseReading {
         activity". A decision that rests on that asks here. The same meeting may sit in both counts, so they are never added.
 
         Created and Interacted are each @{ State; Value } as Get-LoaEmailReportCell reads them. State names the account:
-          Used          either count reads above 0, whatever the other cell holds. The only state the scenarios 030, 040, 050
-                        and 135 read themselves: the card that rests on a quiet calendar does not book.
+          Used          either count reads above 0, whatever the other cell holds. The only state on which 030, 040, 050 and 135
+                        change their own route: the card that rests on a quiet calendar does not book.
           ValueUnread   no count above 0, and a present column holds a blank or invalid cell. Wins over a missing column.
-                        It holds a booked whole-account card of 030 and 040 (Set-LoaCalendarUnreadHold, in the scenario engine)
-                        and withdraws 275's card; 050 and 135 do not read it.
+                         It holds a booked card of 030, 040, 050 and 135 (Set-LoaCalendarUnreadHold, in the scenario engine) and
+                         withdraws 275's card and 091's booking; 050's storage card reads it for its text. 278 does not read it: the plan it proposes keeps the mailbox and its calendar.
           RowAbsent     no row for the account (Test-ActivityReportRowAbsent): there is nothing to read.
           ColumnAbsent  no count above 0, every cell present reads 0, and a column is not in the report.
           Measured      both counts are there and read 0.
@@ -14381,6 +14394,23 @@ function Test-LoaHoldBlockedRec {
                   $mdProp.Value.ContainsKey('HoldBlocked') -and $mdProp.Value['HoldBlocked'] -eq $true)
 }
 
+function Test-LoaAccountInUseRec {
+    <#
+    .SYNOPSIS
+        True when a recommendation books nothing and carries Metadata.AccountInUse = $true. PRIVATE: not exported.
+    .DESCRIPTION
+        030 puts the marker on its EUR 0 card for an account whose use was measured (owner decision 2026-12-30): the card proposes
+        no removal. Read by Test-DormancyRemovalPresent alone; the other claim helpers read the booked figure,
+        which is 0 on such a card. Kept apart from HoldBlocked, which says a litigation hold makes a booked removal wait. A card
+        with a saving, a card without a Metadata dictionary and a value other than $true all read as not marked (a claim).
+    #>
+    param($Rec)
+    if ($null -eq $Rec -or $Rec.Savings -gt 0) { return $false }
+    $mdProp = $Rec.PSObject.Properties['Metadata']
+    return [bool]($mdProp -and ($mdProp.Value -is [System.Collections.IDictionary]) -and
+                  $mdProp.Value.ContainsKey('AccountInUse') -and $mdProp.Value['AccountInUse'] -eq $true)
+}
+
 function Test-ForwardingReclaimBooked {
     <#
     .SYNOPSIS
@@ -14568,7 +14598,8 @@ function Test-DormancyRemovalPresent {
     .SYNOPSIS
         True when a prior scenario fired a rec under any of the four dormancy tags (DORMANT, DORMANT_ADMIN,
         AUTOMATION_ACCOUNT, NEVER_SIGNED_IN) -- by PRESENCE, whatever the rec books. With -HoldSafe, a rec
-        stamped Metadata.HoldBlocked = $true does not count.
+        stamped Metadata.HoldBlocked = $true does not count, and neither does a EUR 0 rec marked
+        Metadata.AccountInUse = $true.
     .DESCRIPTION
         The presence-based counterpart of Test-FullCostRemovalClaimed, for the cards that stand down on the
         TAG rather than on its figure: a Savings-0 dormancy card (an admin's base DORMANT card, the admin
@@ -14584,6 +14615,11 @@ function Test-DormancyRemovalPresent {
         confirmed litigation hold, so it does not count: a tag whose recs are ALL stamped reads as absent, and
         one stamped rec beside an unstamped one still counts. Without the switch the stamp is ignored: every
         key counts, as before.
+
+        -HoldSafe also passes over 030's EUR 0 card for an account in use (owner decision 2026-12-30): that card
+        proposes no removal, so the caller decides on its own evidence, as on an account that signs in. Nine of the
+        ten callers keep the mailbox plan; 091 can reclaim a standalone Teams license, the account's only one
+        included. The marker is read through the one private Test-LoaAccountInUseRec.
 
         -Tags names the tags to test; the default is the four above. A card whose own list named fewer passes
         its subset, so adopting this helper widens nothing.
@@ -14602,7 +14638,7 @@ function Test-DormancyRemovalPresent {
         if (-not $holdSafeOn) { return $true }
         $tagRecs = @($priorResults[$t] | Where-Object { $_ })
         if ($tagRecs.Count -eq 0) { return $true }
-        if (@($tagRecs | Where-Object { -not (Test-LoaHoldBlockedRec $_) }).Count -gt 0) { return $true }
+        if (@($tagRecs | Where-Object { -not (Test-LoaHoldBlockedRec $_) -and -not (Test-LoaAccountInUseRec $_) }).Count -gt 0) { return $true }
     }
     return $false
 }

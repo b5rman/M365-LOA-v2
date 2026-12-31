@@ -168,6 +168,10 @@
         # does NOT transfer, since there the read that routed the seat WAS activity).
         $bundledMeasuredActive091 = ($ctx.EmailTotal -gt 0) -or ([int]$ctx.EmailRead -gt 0) -or $ctx.UsesWeb -or ($ctx.ODTotal -gt 0) -or $spCountsAsBundled
         $bundledActive = $bundledMeasuredActive091 -or (-not $m365AppMeasured091)
+        # Owner decision 2026-12-30: the reclaim arm below says the bundled mailbox has no use, and no term above reads the calendar. Where a
+        # meeting count is positive, or a present cell cannot be read, nothing is booked (the states 275 withdraws on). The EUR 0 review
+        # card of an account with other bundled use stays: it already says the bundled workloads show activity.
+        if (-not $bundledActive -and (Get-LoaCalendarUseReading -Ctx $ctx).State -in 'Used', 'ValueUnread') { return $null }
 
         # Disclosure appended to the reclaim branch when SharePoint activity exists but is
         # attributable to a co-held, independently SharePoint-providing SKU instead of this

@@ -736,6 +736,60 @@ Describe 'Cards 125, 130 and 135 write nothing beside a recorded call either (ow
     }
 }
 
+Describe 'A recorded call and the calendar together: cards 091 and 135 (owner decisions 2026-12-30)' {
+    # Each evidence stops the card alone, and neither may bring back what the other took away.
+    BeforeAll {
+        function script:New-TpCalendarSeat {
+            param([string]$Card, [string]$Calendar, [string]$Log, [switch]$Mail)
+            $seat = if ($Card -eq '135') { New-TpSeat -Skus @('SPE_E3') -Log $Log -Forward } else { New-TpSeat -Skus @('Microsoft_Teams_EEA_New') -Log $Log -Quiet:(-not $Mail) }
+            # Desktop apps keep 050 off the account; 091 does not count them.
+            if ($Card -eq '091') { $seat.Ctx.UsesDesktop = $true; $seat.Ctx.HasAnyActivity = $true }
+            if ($Calendar -ne 'absent') {
+                $count = switch ($Calendar) { 'used' { 9 } 'unread' { '' } 'zero' { 0 } default { throw "unknown calendar $Calendar" } }
+                $seat.Ctx.Email | Add-Member -NotePropertyName 'Meeting Created Count' -NotePropertyValue $count
+                $seat.Ctx.Email | Add-Member -NotePropertyName 'Meeting Interacted Count' -NotePropertyValue 0
+            }
+            (Get-LoaCalendarUseReading -Ctx $seat.Ctx).State | Should -Be @{ used = 'Used'; unread = 'ValueUnread'; zero = 'Measured'; absent = 'ColumnAbsent' }[$Calendar]
+            $seat
+        }
+    }
+
+    It '091, calendar <Calendar>, log <Log>: <Cards> card(s), the row books <Money>' -ForEach @(
+        foreach ($calendar in 'used', 'unread', 'zero', 'absent') {
+            foreach ($log in 'pstn', 'conference', 'pstnCut') { @{ Calendar = $calendar; Log = $log; Cards = 0; Money = 0d } }
+            foreach ($log in 'zero', 'none') {
+                $books = $calendar -in 'zero', 'absent'
+                @{ Calendar = $calendar; Log = $log; Cards = [int]$books; Money = $(if ($books) { 88.80d } else { 0d }) }
+            }
+        }
+    ) {
+        $run = Invoke-TpChain -Seat (New-TpCalendarSeat -Card '091' -Calendar $Calendar -Log $Log)
+        @($run.Recs | Where-Object { $_.Tag -eq 'TEAMS_STANDALONE_SHELFWARE' }).Count | Should -Be $Cards
+        $run.Money | Should -Be ([decimal]$Money)
+        @($run.Packages | Where-Object { $_ -eq 'Reclaim unused standalone Teams licenses' }).Count | Should -Be $Cards
+    }
+
+    It '091 with the bundled mailbox in use, calendar <Calendar>, log <Log>: <Cards> EUR 0 card(s)' -ForEach @(
+        # The calendar leaves this EUR 0 review card alone; the call does not.
+        foreach ($calendar in 'used', 'unread', 'zero') { @{ Calendar = $calendar; Log = 'pstn'; Cards = 0 }; @{ Calendar = $calendar; Log = 'none'; Cards = 1 } }
+    ) {
+        $run = Invoke-TpChain -Seat (New-TpCalendarSeat -Card '091' -Calendar $Calendar -Log $Log -Mail)
+        @($run.Recs | Where-Object { $_.Tag -eq 'TEAMS_STANDALONE_SHELFWARE' }).Count | Should -Be $Cards
+        $run.Money | Should -Be 0d
+    }
+
+    It '135 beside a meeting count that cannot be read, log <Log>: <Cards> card(s), none of them booked' -ForEach @(
+        @{ Log = 'pstn'; Cards = 0 }, @{ Log = 'pstnCut'; Cards = 0 }, @{ Log = 'none'; Cards = 1 }
+    ) {
+        $run = Invoke-TpChain -Seat (New-TpCalendarSeat -Card '135' -Calendar unread -Log $Log)
+        $card = @($run.Recs | Where-Object { $_.Tag -eq 'FORWARDING_MAILBOX' })
+        $card.Count | Should -Be $Cards
+        foreach ($c in $card) { $c.Savings | Should -BeOfType ([decimal]); $c.Savings | Should -Be 0 }
+        # Control: the same account with a measured-zero calendar and no call books the conversion.
+        (Invoke-TpChain -Seat (New-TpCalendarSeat -Card '135' -Calendar zero -Log none)).Earning | Should -Match 'FORWARDING_MAILBOX'
+    }
+}
+
 Describe 'The whole scenario set, the row and the remediation package (audit finding 32)' {
     It '<Name>, log <Log>: the row books <Money> from <Earning>' -ForEach @(
         foreach ($log in 'pstn', 'dr') {
