@@ -62,6 +62,7 @@ Exchange Online plan. The second takes every license of the account, so no licen
 ## The right-sizing view follows the checks
 
 The right-sizing view of the remediation plan reads the export, not the tenant. Where a check has already answered, the view follows it.
+A recorded telephone call or conference dial-in counts as Teams in use: the view then names no edition without Teams, as checks 31 and 37 make no suggestion.
 From a Frontline F3 plan it shows Microsoft 365 F1 only where check 47 booked that move for the account. Otherwise it keeps the plan held and says which applies:
 the finding is held for review, the assessment books no such move, or the export cannot tell. A mail that was opened counts as use of the mailbox, and a read
 count that was not measured is not read as zero.

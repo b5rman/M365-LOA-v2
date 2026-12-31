@@ -517,9 +517,12 @@ function Get-UsageBaseTier {
     # Audit finding 31: Copilot use in Teams, or use that may have been there, says the same as no measurement: keep the position held.
     $copilot = ConvertFrom-LoaCopilotPlanEvidence -Text $(if ($IgnoreCopilot) { '' } else { Get-RowField $UserRow 'Copilot Plan Evidence' })
     $copilotTeams = $copilot.Apps -contains 'Teams' -or $copilot.Unreadable.Count -gt 0 -or $copilot.Unnamed -or ($copilot.AuditPrompt -and $copilot.Apps.Count -eq 0)
+    # A recorded telephone call or conference dial-in is Teams in use, as cards 090 and 091 read it (owner, 2026-12-31): beside a measured
+    # zero the edition without Teams is not named. Compared with the exact text Get-LoaTelephoneActivityEvidence writes; anything else is no call.
+    $callRecorded = (Get-RowField $UserRow 'Telephone Activity Evidence') -ceq 'Calls recorded'
     $teamsPos = if ($null -eq $teamsSum -or ($teamsSum -le 0 -and $copilotTeams)) {
         if (Test-TlNoTeams -Held $CurrentBaseSku -SkuData $SkuData) { 'NoTeams' } else { 'WithTeams' }
-    } elseif ($teamsSum -gt 0) { 'WithTeams' } else { 'NoTeams' }
+    } elseif ($teamsSum -gt 0 -or $callRecorded) { 'WithTeams' } else { 'NoTeams' }
 
     # B1 -- 080-FrontlinePipeline.ps1:198 parity. ALL FOUR conjuncts, every one measured: zero email
     # AND zero OneDrive AND zero SharePoint AND a measured mailbox under 5 MB. The pre-fold gate

@@ -1422,6 +1422,117 @@ Describe 'Telephone Activity Evidence: its column of the export (finding 32)' {
     }
 }
 
+Describe 'The right-sizing view reads a recorded call as Teams in use (owner decision 2026-12-31)' {
+    # The view reads the export. Without this it named the edition without Teams beside a call, where cards 090 and 091 write nothing.
+    BeforeAll {
+        function script:Get-TpViewRow {
+            param([string[]]$Skus, [string]$Log, [switch]$Desktop, [switch]$Cards)
+            $seat = New-TpSeat -Skus $Skus -Log $Log
+            $seat.Ctx.UsesDesktop = [bool]$Desktop
+            $seat.Ctx.MissingDataSources = [string[]]@()
+            $seat.Ctx.TelephoneActivityEvidence = Get-LoaTelephoneActivityEvidence -Ctx $seat.Ctx -Tenant $seat.Tenant
+            $row = if ($Cards) { (Invoke-TpChain -Seat $seat).Row } else { Build-UserRow -Context $seat.Ctx -Recommendations @() -PrimaryCategory 'OK' -SkuInventoryData $seat.Inventory }
+            $row.'Missing Data Sources' = ''
+            $row
+        }
+        function script:Get-TpView { param($Row) Build-TargetLicenseModel -UserRow (@($Row) | ConvertTo-Csv | ConvertFrom-Csv) -SkuData $script:tpSku }
+        function script:Get-TpViewAnswer { param($Model) '{0}|{1}|{2}|{3}|{4}|{5}' -f $Model.TargetBaseSku, $Model.TargetTeams, $Model.DeltaBaseAnnualEUR, $Model.Confidence, $Model.Blocked, $Model.Evidence }
+        $script:tpTeamsColumns = 'Teams: Team Chat', 'Teams: Private Chat', 'Teams: Calls', 'Teams: Meetings', 'Teams: Meetings Organized'
+    }
+
+    It '<Name>, desktop apps in use = <Desktop>, log <Log>, after every card: names <Target>, a year <Amount>' -ForEach @(
+        $cases = @(
+            @{ Name = 'Microsoft 365 E3'; Skus = @('SPE_E3'); Desktop = $true; Called = @('SPE_E3', 0d); Quiet = @('Microsoft_365_E3_(no_Teams)', 38.88d) }
+            @{ Name = 'Office 365 E3'; Skus = @('ENTERPRISEPACK'); Desktop = $true; Called = @('ENTERPRISEPACK', 0d); Quiet = @('O365_w/o_Teams_Bundle_E3', 93.48d) }
+            @{ Name = 'Business Premium'; Skus = @('SPB'); Desktop = $true; Called = @('SPB', 0d); Quiet = @('Microsoft_365_Business_Premium_(no_Teams)', 33.84d) }
+            @{ Name = 'Office 365 E1'; Skus = @('STANDARDPACK'); Desktop = $true; Called = @('STANDARDPACK', 0d); Quiet = @('Office_365_E1_(no_Teams)', 33.84d) }
+            @{ Name = 'Microsoft 365 E3'; Skus = @('SPE_E3'); Desktop = $false; Called = @('SPE_F1', 366.96d); Quiet = @('Microsoft_365_F3_EEA_(no_Teams)', 378.60d) }
+            @{ Name = 'Office 365 E3'; Skus = @('ENTERPRISEPACK'); Desktop = $false; Called = @('DESKLESSPACK', 286.80d); Quiet = @('Office_365_F3_EEA_(no_Teams)', 258.96d) }
+            @{ Name = 'Business Premium'; Skus = @('SPB'); Desktop = $false; Called = @('SPE_F1', 120.12d); Quiet = @('Microsoft_365_F3_EEA_(no_Teams)', 131.76d) }
+            @{ Name = 'Office 365 E1'; Skus = @('STANDARDPACK'); Desktop = $false; Called = @('DESKLESSPACK', 60.24d); Quiet = @('Office_365_F3_EEA_(no_Teams)', 32.40d) }
+        )
+        foreach ($case in $cases) {
+            foreach ($log in 'pstn', 'dr', 'conference', 'pstnCut', 'drCut') { $case + @{ Log = $log; Target = $case.Called[0]; Amount = $case.Called[1]; Teams = 'WithTeams' } }
+            # Controls: a proven zero, a log that is not complete and no log keep the answer the view gave before.
+            foreach ($log in 'zero', 'zeroCpCut', 'zeroDrOff', 'none') { $case + @{ Log = $log; Target = $case.Quiet[0]; Amount = $case.Quiet[1]; Teams = 'NoTeams' } }
+        }
+    ) {
+        $model = Get-TpView (Get-TpViewRow -Skus $Skus -Log $Log -Desktop:$Desktop -Cards)
+        $model.Population | Should -BeExactly 'Assessed'
+        $model.TargetBaseSku | Should -BeExactly $Target
+        $model.TargetTeams | Should -BeExactly $Teams
+        $model.DeltaBaseAnnualEUR | Should -BeOfType ([decimal])
+        $model.DeltaBaseAnnualEUR | Should -Be ([decimal]$Amount)
+        $model.Blocked | Should -BeFalse
+        # What the view counts as captured or as additional belongs to a license change, never to the edition without Teams beside a call.
+        @($model.Slices | Where-Object { $_.ToSku -match 'no_Teams|w/o_Teams|NO_TEAMS' }).Count | Should -Be $(if ($Teams -eq 'WithTeams') { 0 } else { @($model.Slices | Where-Object { $_.Kind -in 'TeamsUnbundle', 'Collapsed' }).Count })
+        if ($Teams -eq 'NoTeams') { @($model.Slices).Count | Should -BeGreaterThan 0 }
+    }
+
+    It '<Name>, desktop apps in use = <Desktop>: the answer beside a call is the answer beside Teams activity' -ForEach @(
+        foreach ($desktop in $true, $false) {
+            foreach ($stack in @(
+                @{ Name = 'Microsoft 365 E3'; Skus = @('SPE_E3') }, @{ Name = 'Business Standard'; Skus = @('O365_BUSINESS_PREMIUM') }, @{ Name = 'Business Basic'; Skus = @('O365_BUSINESS_ESSENTIALS') }
+                @{ Name = 'Microsoft 365 F3'; Skus = @('SPE_F1') }, @{ Name = 'E3 without Teams'; Skus = @('Microsoft_365_E3_(no_Teams)') }
+                @{ Name = 'E3 without Teams + Teams Enterprise'; Skus = @('Microsoft_365_E3_(no_Teams)', 'Microsoft_Teams_EEA_New') }
+                @{ Name = 'E3 + Teams Phone'; Skus = @('SPE_E3', 'MCOEV') }, @{ Name = 'E3 + calling plan'; Skus = @('SPE_E3', 'MCOPSTN1') }, @{ Name = 'Microsoft 365 E5'; Skus = @('SPE_E5') })) {
+                $stack + @{ Desktop = $desktop }
+            }
+        }
+    ) {
+        $called = Get-TpViewRow -Skus $Skus -Log pstn -Desktop:$Desktop
+        foreach ($column in $script:tpTeamsColumns) { "$($called.$column)" | Should -BeExactly '0' -Because 'a blank count would keep the plan for another reason' }
+        $active = Get-TpViewRow -Skus $Skus -Log pstn -Desktop:$Desktop
+        $active.'Teams: Private Chat' = 4
+        Get-TpViewAnswer (Get-TpView $called) | Should -BeExactly (Get-TpViewAnswer (Get-TpView $active))
+    }
+
+    It 'an E3 without Teams, <Name>, log <Log>: a smaller plan is named as <Target>, a year <Amount>' -ForEach @(
+        # A call is made in Teams, so the smaller plan is named with it, also where the license held has none (the test above compares two rows that both hold a call).
+        foreach ($stack in @(@{ Name = 'alone'; Skus = @('Microsoft_365_E3_(no_Teams)') }, @{ Name = 'with Teams Enterprise'; Skus = @('Microsoft_365_E3_(no_Teams)', 'Microsoft_Teams_EEA_New') })) {
+            $stack + @{ Log = 'pstn'; Target = 'SPE_F1'; Teams = 'WithTeams'; Amount = 328.08d }
+            $stack + @{ Log = 'none'; Target = 'Microsoft_365_F3_EEA_(no_Teams)'; Teams = 'NoTeams'; Amount = 339.72d }
+        }
+    ) {
+        $model = Get-TpView (Get-TpViewRow -Skus $Skus -Log $Log)
+        $model.TargetBaseSku | Should -BeExactly $Target
+        $model.TargetTeams | Should -BeExactly $Teams
+        $model.DeltaBaseAnnualEUR | Should -Be ([decimal]$Amount)
+    }
+
+    It 'Teams counts that were not measured keep the edition held, call or no call: <Name>' -ForEach @(
+        @{ Name = 'with Teams'; Skus = @('SPE_E3'); Teams = 'WithTeams' }, @{ Name = 'without Teams'; Skus = @('Microsoft_365_E3_(no_Teams)'); Teams = 'NoTeams' }
+    ) {
+        $answers = foreach ($log in 'pstn', 'none') {
+            $row = Get-TpViewRow -Skus $Skus -Log $log
+            foreach ($column in $script:tpTeamsColumns) { $row.$column = '' }
+            $model = Get-TpView $row
+            $model.TargetTeams | Should -BeExactly $Teams
+            $model.DeltaBaseAnnualEUR | Should -BeGreaterThan 0
+            Get-TpViewAnswer $model
+        }
+        $answers[0] | Should -BeExactly $answers[1]
+    }
+
+    It 'only the exact text of the column counts as a call: "<Cell>"' -ForEach @(
+        foreach ($cell in 'calls recorded', 'Calls recorded: 3', 'No calls recorded', '', '(no column)') { @{ Cell = $cell } }
+    ) {
+        $row = Get-TpViewRow -Skus @('SPE_E3') -Log pstn -Desktop
+        $row.'Telephone Activity Evidence' | Should -BeExactly 'Calls recorded'
+        if ($Cell -eq '(no column)') { $row = $row | Select-Object -Property * -ExcludeProperty 'Telephone Activity Evidence' } else { $row.'Telephone Activity Evidence' = $Cell }
+        $model = Get-TpView $row
+        $model.TargetBaseSku | Should -BeExactly 'Microsoft_365_E3_(no_Teams)'
+        $model.DeltaBaseAnnualEUR | Should -Be 38.88d
+    }
+
+    It 'the remediation plan totals of an account with a call hold nothing for the edition without Teams' {
+        $rows = foreach ($log in 'pstn', 'none') { Get-TpViewRow -Skus @('SPE_E3') -Log $log -Desktop -Cards }
+        $plans = foreach ($row in $rows) { (Get-TpPlan @($row)) | ConvertTo-Json -Depth 12 }
+        $plans[0] | Should -Not -Match 'no_Teams'
+        $plans[1] | Should -Match 'no_Teams'
+    }
+}
+
 Describe 'The seat sweep reaches the telephone checks (audit finding 32)' {
     BeforeAll {
         $root = $script:tpRoot
