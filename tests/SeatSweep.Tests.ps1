@@ -704,10 +704,8 @@ Describe 'SeatSweep.Grid.psd1 -- the default grid' {
         }
     }
     It 'covers the expanded Exchange review matrix without removing an existing axis' {
-        $script:grid.Shapes.Count | Should -Be 601 -Because '599 before the two F1-shaped shapes of register item 35 (SMTP sending, a service-account name); 595 before the four shapes of cards 050 and 135 (a blank meeting cell); 586 before the nine shapes of cards 030 and 040 (an automation reading beside the conversion mailbox, a blank meeting cell); 582 before the four shared computer activation shapes of audit finding 36; 578 before the four Azure Virtual Desktop shapes of cards 050 and 130 (the idle member and the legacy-protocol mailbox, each on an unread tenant and on one in use); 574 before the four Azure Virtual Desktop shapes (the email-only member on an unread tenant, one in use and one read without use, and the active member on an unread tenant); 570 before the four partial admin-role coverage shapes of audit finding 07; 564 before the six service-name shapes of 030 (measured zeros, a blank send cell, one message sent and one read, each beside seven received, a Teams web client and a mailbox that receives 150 messages); 562 before the two IMAP shapes of audit finding 10 (dated IMAP use on the web-only measured mailbox, and the same with a standalone Exchange Online Plan 2 switched off); 558 before the four Power BI viewer shapes of audit finding 34 (a Premium Per User workspace and its ordinary control, each with the Microsoft 365 E5 Power BI Pro plan on and off); 552 before the six conversion shapes of audit finding 28 (the never signed in and the dormant mailbox that receives 150 messages, beside a measured-zero calendar and a positive in each column); 533 before the nineteen calendar shapes of audit finding 28 (a measured-zero twin and a positive in each column on seven seats, and a blank cell on the standalone mailbox); 523 before the ten Copilot use shapes of the plan changes (audit finding 31); 515 before the eight Copilot use shapes of audit finding 31; 507 before the eight recorded-call shapes of the remaining telephone routes (audit finding 32); 485 before the 22 forwarding shapes of audit finding 29; 481 before the four telephone shapes of audit finding 32; 474 before the seven mailbox shapes of card 265 (2026-12-14); 465 before the nine removal and conversion DLP shapes of audit finding 37; 457 before the eight DLP twins of the remaining routes (audit finding 37); 453 before the four SharePoint-row shapes of the background-sync seat (audit finding 30); 431 before the twenty-two Exchange data loss prevention shapes of audit finding 37; 418 before the thirteen shapes of audit finding 27 (six email-only and seven web-only seats on the 1 TB boundary and the unmeasured states); 411 before the seven OneDrive storage shapes of audit finding 26; 401 before the ten hold-evidence shapes of audit finding 01 (eDiscovery, exclusion and unresolved markers); 348 before Lane B (24 Intune evidence shapes), Lane D (12 licence-state shapes) and Lane C (10 governance evidence shapes); 394 before the four room shapes and the three guest shapes (two shared-mailbox, one without Exchange) of the room provider rule and the guest netting (2026-11-22)'
-        $script:grid.Stacks.Count | Should -Be 300 -Because '295 before the five governance and Entra Suite spellings of card 232 (register item 24, merged from master); 291 before the four stacks of register item 38 (Microsoft 365 E3 and Office 365 E3, with and without Teams, in both list orders); 288 before the three stacks of register items 41 and 44 (the Entra Suite with Entra ID P1 and P2, with Microsoft 365 E3 and P2, and Office 365 E3 with its add-ons beside Microsoft 365 E3); 286 before the two stacks of card 278 with Microsoft 365 Apps for enterprise (audit finding 36); 284 before the two Teams trial stacks of audit finding 45; 280 before the four Microsoft 365 F3 stacks of audit finding 17 (both editions beside a Windows VDA license, and F3 beside Windows Enterprise E3 and beside Microsoft 365 E3); 277 before the three stacks of audit finding 10 (Office 365 E1 and Microsoft 365 E3 beside a standalone Exchange Online Plan 1, Office 365 E1 beside a standalone Plan 2); 275 before the call queue and shared phone stacks (audit finding 32, the remaining routes); 268 before the seven telephone stacks of audit finding 32; 266 before the two Exchange Online (Plan 2) stacks beside a licence that keeps the Exchange DLP right (audit finding 37); 265 before the Office 365 E1 + Office 365 F3 stack of audit finding 26; 245 before the two Teams Rooms stacks of 2026-11-21, 247 before the seven Teams Rooms follow-up stacks of 2026-11-22, 254 before the four stacks of the guest Teams Phone netting and the room provider rule, 258 before the two stacks of 085 beside a whole-account shared-mailbox route, 260 before the two stacks of 180 and 250 beside 070''s removal of the E5, 262 before the three stacks of 085''s consolidation beside 105''s Teams Phone swap (2026-11-23)'
-        (@($script:grid.Families).Count * @($script:grid.PstnData).Count *
-            $script:grid.Shapes.Count * $script:grid.Stacks.Count) | Should -Be 721200
+        # The shape and stack counts were pinned here as numbers until 2027-01-01. Two pull requests that each added a shape rewrote
+        # the same three lines and conflicted every time; the names are pinned in tests/SeatSweepGridInventory.txt instead (below).
         $script:grid.Shapes.ContainsKey('exConfirmedArchiveAbsent') | Should -BeTrue
         @($script:grid.Shapes['exConfirmedArchiveAbsent']) | Should -Contain 'archiveConfirmedAbsent'
         $confirmedAbsent = $script:grid.Traits['archiveConfirmedAbsent']
@@ -858,17 +856,33 @@ Describe 'SeatSweep.Grid.psd1 -- the default grid' {
         (& $trait 'exForwardNoRowTeamsWeb').Email | Should -BeNullOrEmpty
         foreach ($shape in 'exForwardBlankSendTeamsWeb', 'exForwardNoRowTeamsWeb', 'exForwardZeroTeamsWeb') { (& $trait $shape).TeamsUsesWeb | Should -BeTrue -Because "$shape : or 050 takes the seat before 275" }
     }
-    It 'states the grid''s size in its header comment, so the CURRENT TOTAL line cannot go stale (2026-10-22)' {
+    It 'names every shape and every stack of the grid in tests/SeatSweepGridInventory.txt, and nothing else' {
+        # One line per shape and per stack, in place of a count: a shape or a stack that silently leaves the grid fails here by
+        # name, and two pull requests that each add one touch different lines of the file, so they no longer conflict.
+        $inventory = [string[]]@(Get-Content -LiteralPath (Join-Path $PSScriptRoot 'SeatSweepGridInventory.txt'))
+        $inventory.Count | Should -BeGreaterThan 800 -Because 'non-vacuity: the grid has about 600 shapes and 290 stacks'
+        $fromGrid = [string[]](@($script:grid.Shapes.Keys | ForEach-Object { "shape $_" }) + @($script:grid.Stacks | ForEach-Object { "stack $(@($_) -join '+')" }))
+        $listed = [System.Collections.Generic.HashSet[string]]::new($inventory, [System.StringComparer]::Ordinal)
+        $present = [System.Collections.Generic.HashSet[string]]::new($fromGrid, [System.StringComparer]::Ordinal)
+        @($fromGrid | Where-Object { -not $listed.Contains($_) }) | Should -BeNullOrEmpty -Because 'a shape or a stack added to the grid gets its line in the inventory'
+        @($inventory | Where-Object { -not $present.Contains($_) }) | Should -BeNullOrEmpty -Because 'a line whose shape or stack is gone is a seat that silently left the sweep'
+    }
+    It 'keeps the inventory sorted and free of duplicates, so two additions land on different lines' {
+        $inventory = [string[]]@(Get-Content -LiteralPath (Join-Path $PSScriptRoot 'SeatSweepGridInventory.txt'))
+        $sorted = [string[]]$inventory.Clone()
+        [System.Array]::Sort($sorted, [System.StringComparer]::Ordinal)
+        $inventory | Should -BeExactly $sorted -Because 'an unsorted file invites everybody to append at the end, where two additions conflict'
+        @($inventory | Group-Object -CaseSensitive | Where-Object Count -gt 1) | Should -BeNullOrEmpty
+        @($inventory | Where-Object { $_ -cnotmatch '^(shape|stack) \S' }) | Should -BeNullOrEmpty -Because 'every line is "shape <name>" or "stack <part numbers joined with +>"'
+    }
+    It 'states no seat total in the grid''s header: every pull request that added a shape rewrote that line' {
+        # Until 2027-01-01 the header carried "CURRENT TOTAL: N seats (A shapes x B stacks ...)" and a test held it to the grid. The
+        # sweep prints the total when it runs; the header says where the names are and where an addition is described.
         $headerText = [System.IO.File]::ReadAllText($script:gridPath)
-        $sizeLine = [regex]::Match($headerText, 'CURRENT TOTAL:\s*([\d,]+) seats\s*\r?\n#\s*\((\d+) shapes x (\d+) stacks x (\d+) families x (\d+) PstnData states\) \+ (\d+) policy controls')
-        $sizeLine.Success | Should -BeTrue -Because 'the header names the four core factors and the sparse controls'
-        [int]$sizeLine.Groups[2].Value | Should -Be $script:grid.Shapes.Count
-        [int]$sizeLine.Groups[3].Value | Should -Be $script:grid.Stacks.Count
-        [int]$sizeLine.Groups[4].Value | Should -Be @($script:grid.Families).Count
-        [int]$sizeLine.Groups[5].Value | Should -Be @($script:grid.PstnData).Count
-        $extras = (Get-SweepScopeMatrix $script:grid).Count
-        [int]$sizeLine.Groups[6].Value | Should -Be $extras
-        [int]($sizeLine.Groups[1].Value -replace ',', '') | Should -Be ($script:grid.Shapes.Count * $script:grid.Stacks.Count * @($script:grid.Families).Count * @($script:grid.PstnData).Count + $extras)
+        $headerText | Should -Not -Match 'CURRENT TOTAL'
+        # The history further down still tells what the grid held at an earlier date; what may not come back is today's count.
+        $headerText.Contains("$($script:grid.Shapes.Count) shapes x $(@($script:grid.Stacks).Count) stacks") | Should -BeFalse
+        $headerText | Should -Match 'tests/SeatSweepGridInventory\.txt'
     }
     It 'carries the thirty audit-log traits, each with real booleans, a complete family table and a profile entry for the Base UPN, and the facts its group rests on (2026-10-22; the eight Copilot-intensity traits and the two first-party-agent traits 2026-10-24; the two Power Apps review controls 2026-10-24)' {
         # The worker hands each trait's _Tenant block to the swept tree's Set-AuditLogContextFields. A block that lost a key, a real boolean or the
