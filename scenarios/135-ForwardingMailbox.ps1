@@ -180,7 +180,8 @@
         $copilotUndated135 = $copilotUse135.InUse -and -not $copilotUse135.Confirmed
         # Audit finding 28: a meeting created or interacted with in the email report is use of the mailbox that a Mail Contact cannot carry
         # (it has no calendar), so a positive count holds the conversion like a send or a read. ONLY a positive count: a measured zero, a
-        # blank or invalid cell and a missing column change nothing. The count does not say who or what made the meeting.
+        # blank or invalid cell and a missing column leave this route as it was, and on a blank or invalid cell the scenario engine then holds
+        # a booked conversion at EUR 0 (Set-LoaCalendarUnreadHold). The count does not say who or what made the meeting.
         $calendar135 = Get-LoaCalendarUseReading -Ctx $ctx
         $mailHeld135 = -not $mail135.InteractionClear -or $copilotUndated135 -or $calendar135.Used
         $mailRowAbsent135 = $mail135.Send.State -eq 'RowAbsent'

@@ -54,11 +54,12 @@
         #
         # LANDMINE, recorded rather than fixed (A3): this term is TAG-WIDE, while Checks 1
         # and 3 can price off an internal SHORT-FORM fallback row when the held long-form
-        # spelling has none (:101-102, :254-255). 025 stamps and prices only SKUs whose own
+        # spelling has none. 025 stamps and prices only SKUs whose own
         # Get-SkuMonthlyPrice is above zero, so on a seat holding an unpriced long-form
         # spelling 025's figure would NOT contain that licence and this stand-down would be
         # wrong. Unreachable while M365SkuPricing.csv prices both spellings of
-        # ENTRA_ID_GOVERNANCE and INTUNE_SUITE. If it ever bites, make those two checks
+        # ENTRA_ID_GOVERNANCE and INTUNE_SUITE (no other governance spelling has a fallback:
+        # without a price it books nothing here either). If it ever bites, make those two checks
         # SKU-precise against 025's stamp the way 230's per-SKU guard already is.
         #
         # ALL THREE SAVINGS-AWARE, the 070/BF-015 idiom, and each has a real Savings-0 arm
@@ -87,6 +88,17 @@
         # 2026-10-09 hold ruling: a removal that waits on a litigation hold (Metadata.HoldBlocked) is not a claim against this card -- its remedy keeps the Exchange plan and archive.
         if (Test-ForwardingReclaimBooked $priorResults -HoldSafe) { return $null }
 
+        # ROOM_EQUIPMENT (2026-12-31, seat sweep): 160 puts the licenses on a room or equipment account
+        # forward for removal, books them in full and stamps each one it priced. A governance license or
+        # an Entra ID P2 it names is not booked again by Checks 1 and 2 (measured: 73.20 beside 160's
+        # 182.28 on an account costing 182.28). Same reader as 180 and 250. SAVINGS-AWARE: a room card at
+        # 0 keeps the license, so the overlap stays live. Read per license, not as a return: a license
+        # 160 left out of its figure keeps its card.
+        $roomClaimedSkus232 = if ($priorResults.ContainsKey('ROOM_EQUIPMENT')) {
+            @($priorResults['ROOM_EQUIPMENT'] | Where-Object { $_.Savings -gt 0 } |
+                ForEach-Object { if ($_.Metadata -and $_.Metadata.ContainsKey('FlaggedSkus')) { $_.Metadata.FlaggedSkus } })
+        } else { @() }
+
         $results = [System.Collections.Generic.List[Recommendation]]::new()
 
         # Detect Entra-related SKUs. Real Graph skuPartNumbers are the long-form
@@ -97,23 +109,44 @@
         # Check both EffectiveSkuSet (post-suite-expansion) and raw SkuList (covers either the
         # short-form appearing directly, or EffectiveSkuSet not being populated) so this fires
         # on live tenant data instead of only on invented literals.
-        $hasEntraSuite = ($ctx.EffectiveSkuSet -and $ctx.EffectiveSkuSet.Contains('ENTRA_SUITE')) -or
-            @($ctx.SkuList | Where-Object { $_ -in @('ENTRA_SUITE', 'Microsoft_Entra_Suite') }).Count -gt 0
-        $hasEntraGov = ($ctx.EffectiveSkuSet -and $ctx.EffectiveSkuSet.Contains('ENTRA_ID_GOVERNANCE')) -or
-            @($ctx.SkuList | Where-Object { $_ -in @('ENTRA_ID_GOVERNANCE', 'Microsoft_Entra_ID_Governance') }).Count -gt 0
-        # Standalone-only variant for Check 1: EffectiveSkuSet already contains ENTRA_ID_GOVERNANCE
-        # for Suite holders via suiteIncludes expansion (Suite -> AAD_PREMIUM, AAD_PREMIUM_P2,
-        # ENTRA_ID_GOVERNANCE, ENTRA_ID_GOVERNANCE_P2 -- see M365SkuData.json), so $hasEntraGov
-        # above is true for a user who only ever bought Suite. Check 1 flags a redundant DUAL
-        # purchase, so it must look only at the raw SkuList, not the suite-expanded set.
         #
-        # BF-081: bind the HELD spelling rather than discarding it into a bare boolean. Both
-        # the price lookup and the single-claimant guard below need to know WHICH of the two
-        # Governance partnumbers this user actually holds -- 070-DuplicateDetection stamps
-        # Metadata.FlaggedSkus with the held spelling, so a guard hardcoded to the short form
-        # would silently miss every long-form ('Microsoft_Entra_ID_Governance') holder.
-        $heldGovSku = @($ctx.SkuList | Where-Object { $_ -in @('ENTRA_ID_GOVERNANCE', 'Microsoft_Entra_ID_Governance') }) | Select-Object -First 1
-        $hasStandaloneEntraGov = $null -ne $heldGovSku
+        # Register item 24 (owner, 2026-12-30): every spelling of both products is read, from the
+        # shared lists plus the long forms those lists do not hold. Membership is held OR canonical;
+        # the price, the name and the FlaggedSkus stamp stay on the HELD spelling.
+        $skuData232 = if ($tenant.SkuData) { $tenant.SkuData } else { @{} }
+        $entraSuiteSkus232 = @('Microsoft_Entra_Suite') + $(if ($skuData232.ContainsKey('EntraSuiteSkus')) { $skuData232.EntraSuiteSkus } else { @('ENTRA_SUITE', 'ENTRA_SUITE_FLW') })
+        $entraGovSkus232 = @('Microsoft_Entra_ID_Governance') + $(if ($skuData232.ContainsKey('EntraGovSkus')) { $skuData232.EntraGovSkus } else {
+            @('ENTRA_ID_GOVERNANCE', 'ENTRA_ID_GOVERNANCE_P2', 'ENTRA_ID_GOVERNANCE_FLW', 'ENTRA_ID_GOVERNANCE_P2_FLW') })
+        # The two spellings of the full product. They sort first and keep the name the card has always used.
+        $standardGovSkus232 = @('ENTRA_ID_GOVERNANCE', 'Microsoft_Entra_ID_Governance')
+        # The governance step-ups. Microsoft Learn (Entra ID Governance licensing fundamentals): they
+        # require a product with Entra ID P2. The full and the Frontline license need only P1 or P2.
+        $govStepUpSkus232 = @('ENTRA_ID_GOVERNANCE_P2', 'ENTRA_ID_GOVERNANCE_P2_FLW')
+
+        $heldSuiteSkus = @($ctx.SkuList | Where-Object { $_ -in $entraSuiteSkus232 -or (Resolve-SkuCanonicalBase -Sku $_ -SkuData $skuData232) -in $entraSuiteSkus232 })
+        # The effective set also covers the Suite Step-Up, whose suiteIncludes row carries ENTRA_SUITE.
+        $inclusiveSuite = $ctx.EffectiveSkuSet -and $ctx.EffectiveSkuSet.Contains('ENTRA_SUITE')
+        $hasEntraSuite = $inclusiveSuite -or $heldSuiteSkus.Count -gt 0
+
+        # Governance is read from the raw SkuList only. EffectiveSkuSet already contains
+        # ENTRA_ID_GOVERNANCE for Suite holders via suiteIncludes expansion (see M365SkuData.json), so
+        # it is true for a user who only ever bought Suite, while Check 1 flags a redundant DUAL
+        # purchase and Check 2 prices a license the user holds.
+        #
+        # BF-081: keep the HELD spelling rather than a bare boolean. Both the price lookup and the
+        # single-claimant guard below need to know WHICH partnumber this user actually holds --
+        # 070-DuplicateDetection stamps Metadata.FlaggedSkus with the held spelling, so a guard
+        # hardcoded to the short form would silently miss every other holder.
+        $heldGov232 = @($ctx.SkuList | ForEach-Object {
+            $base = if ($_ -in $entraGovSkus232) { $_ } else { Resolve-SkuCanonicalBase -Sku $_ -SkuData $skuData232 }
+            if ($base -in $entraGovSkus232) {
+                $isStandard = $base -in $standardGovSkus232
+                [PSCustomObject]@{
+                    Sku = $_; IsStandard = $isStandard; NeedsP2 = $base -in $govStepUpSkus232
+                    Name = if ($isStandard) { 'Entra ID Governance' } else { Resolve-SkuFriendlyName $_ }
+                }
+            }
+        } | Sort-Object -Property @{ Expression = 'IsStandard'; Descending = $true } -Stable)
         $hasEntraP2 = @($ctx.SkuList | Where-Object { $_ -eq 'AAD_PREMIUM_P2' }).Count -gt 0
         $hasIntuneSuite = ($ctx.EffectiveSkuSet -and $ctx.EffectiveSkuSet.Contains('INTUNE_SUITE')) -or
             @($ctx.SkuList | Where-Object { $_ -in @('INTUNE_SUITE', 'Microsoft_Intune_Suite') -or $_ -match '^INTUNE_SUITE' }).Count -gt 0
@@ -121,32 +154,40 @@
         # Check 1: Entra Governance + Entra Suite = redundant (Suite includes Governance)
         #
         # BF-081 (same-seat class b): 070-DuplicateDetection (Priority 70, runs first) already
-        # covers this exact pair -- Entra Suite's suiteIncludes carries ENTRA_ID_GOVERNANCE, so
-        # its Pass 1 flags the long-form standalone, and its component pass flags the short-form
-        # one. Both were MEASURED claiming the full EUR 73.20 while this check booked the same
-        # EUR 73.20 again: EUR 146.40 against a EUR 73.20 licence, with two cards giving the
-        # same advice. SKU-precise (Test-SkuClaimedByPrior on the HELD spelling), so a 070 claim
-        # on some other redundant licence leaves this finding intact.
-        # 2026-10-09 hold ruling: a removal that waits on a litigation hold (Metadata.HoldBlocked) is not a claim against this card -- its remedy keeps the Exchange plan and archive.
-        $entraGovClaimed = $hasStandaloneEntraGov -and
-            (Test-SkuClaimedByPrior -PriorResults $priorResults -Tags @('DUPLICATE', 'DUPLICATE_REVIEW') -Sku $heldGovSku -HoldSafe)
-        if ($hasEntraSuite -and $hasStandaloneEntraGov -and -not $entraGovClaimed) {
-            # Price off the HELD partnumber, falling back to the internal short-form row when
-            # the held spelling has none -- Check 3's own held-literal rule (:177-180 below),
-            # so an unpriced long-form spelling degrades to the known row instead of to zero.
-            $govMonthly = Get-SkuMonthlyPrice $heldGovSku
-            if ($govMonthly -le 0) { $govMonthly = Get-SkuMonthlyPrice "ENTRA_ID_GOVERNANCE" }
-            $govPrice = [math]::Round($govMonthly * 12, 2)
-            # Price guard scoped to this check only -- checks 2 and 3 below must still run
-            if ($govPrice -gt 0) {
+        # covers part of these pairs -- ENTRA_SUITE's suiteIncludes carries ENTRA_ID_GOVERNANCE and
+        # ENTRA_ID_GOVERNANCE_P2, so it flags the standalone license in both the short and the long
+        # spelling. Both were MEASURED claiming the full EUR 73.20 while this
+        # check booked the same EUR 73.20 again: EUR 146.40 against a EUR 73.20 licence, with two
+        # cards giving the same advice. So each held governance license is asked about on its own
+        # (Test-SkuClaimedByPrior on the HELD spelling): one 070 claimed is left to 070, and a 070
+        # claim on some other redundant licence leaves this finding intact.
+        # The amount is the governance license alone. No Entra ID P2 beside the suite is claimed here.
+        if ($hasEntraSuite) {
+            $suiteName232 = if ($inclusiveSuite -or @($heldSuiteSkus | Where-Object { $_ -in @('ENTRA_SUITE', 'Microsoft_Entra_Suite') }).Count -gt 0) { 'Entra Suite' } else { Resolve-SkuFriendlyName $heldSuiteSkus[0] }
+            foreach ($gov in $heldGov232) {
+                # 2026-10-09 hold ruling: a removal that waits on a litigation hold (Metadata.HoldBlocked) is not a claim against this card -- its remedy keeps the Exchange plan and archive.
+                if (Test-SkuClaimedByPrior -PriorResults $priorResults -Tags @('DUPLICATE', 'DUPLICATE_REVIEW') -Sku $gov.Sku -HoldSafe) { continue }
+                if ($roomClaimedSkus232 -contains $gov.Sku) { continue }
+                # Price off the HELD partnumber. Only the two spellings of the full product share a
+                # price: the other products cost less, so borrowing its row would overstate them.
+                $govMonthly = Get-SkuMonthlyPrice $gov.Sku
+                if ($govMonthly -le 0 -and $gov.IsStandard) { $govMonthly = Get-SkuMonthlyPrice "ENTRA_ID_GOVERNANCE" }
+                $govAnnual = [math]::Round($govMonthly * 12, 2)
                 $rec = [Recommendation]::new()
-                $rec.Tag = 'ENTRA_SUITE_OVERLAP'
-                $rec.Text = "User has both Entra Suite and standalone Entra ID Governance. Entra Suite natively includes Governance -- the standalone license is redundant. Annual overlap cost: $([char]0x20AC)$($govPrice.ToString('N2', [cultureinfo]::InvariantCulture))"
-                $rec.Savings = $govPrice; $rec.Confidence = 'High'; $rec.Tier = 2
-                # Producer contract (cross-cutting rule): a scenario that prices ONE named SKU
-                # out of the user's stack must say which, so later single-claimant guards can
-                # be SKU-precise about it instead of keying on this scenario's tag.
-                $rec.Metadata = @{ FlaggedSkus = [string[]]@($heldGovSku) }
+                $rec.Tag = 'ENTRA_SUITE_OVERLAP'; $rec.Tier = 2
+                if ($govAnnual -gt 0) {
+                    $rec.Text = "User has both $suiteName232 and standalone $($gov.Name). Entra Suite natively includes Governance -- the standalone license is redundant. Annual overlap cost: $([char]0x20AC)$($govAnnual.ToString('N2', [cultureinfo]::InvariantCulture))"
+                    $rec.Savings = $govAnnual; $rec.Confidence = 'High'
+                    # Producer contract (cross-cutting rule): a scenario that prices ONE named SKU
+                    # out of the user's stack must say which, so later single-claimant guards can
+                    # be SKU-precise about it instead of keying on this scenario's tag.
+                    $rec.Metadata = @{ FlaggedSkus = [string[]]@($gov.Sku) }
+                } else {
+                    # No price: say so, book nothing and stamp nothing. Priority 282 keeps a card at
+                    # zero from heading a row over a card with an amount.
+                    $rec.Text = "User has both $suiteName232 and standalone $($gov.Name). Entra Suite natively includes Governance, so the standalone license may be redundant. No price is known for it, so no savings are counted here."
+                    $rec.Savings = 0; $rec.Confidence = 'Review'; $rec.Priority = 282
+                }
                 $results.Add($rec)
             }
         }
@@ -200,7 +241,14 @@
         # nothing left to consolidate. SKU-precise on purpose: a 070 claim on some OTHER redundant
         # license (an Entra ID P1 under Microsoft 365 E3, say) leaves this consolidation live.
         # 2026-10-09 hold ruling: a removal that waits on a litigation hold (Metadata.HoldBlocked) is not a claim against this card -- its remedy keeps the Exchange plan and archive.
-        if ($hasEntraP2 -and $hasEntraGov -and -not $hasEntraSuite -and
+        # A held governance step-up requires that Entra ID P2, so on such a seat the P2 is not offered
+        # for consolidation at all: acting on it would leave the step-up without its prerequisite.
+        # With a full and a Frontline license both held, the full one is priced (it sorts first).
+        $bundleGov232 = $heldGov232 | Select-Object -First 1
+        $stepUpNeedsP2 = @($heldGov232 | Where-Object { $_.NeedsP2 }).Count -gt 0
+        # Once 160 removes the P2 or the governance license there is nothing left to consolidate.
+        $roomClaimedPair232 = $roomClaimedSkus232 -contains 'AAD_PREMIUM_P2' -or ($bundleGov232 -and $roomClaimedSkus232 -contains $bundleGov232.Sku)
+        if ($hasEntraP2 -and $bundleGov232 -and -not $stepUpNeedsP2 -and -not $roomClaimedPair232 -and -not $hasEntraSuite -and
             -not (Test-SkuClaimedByPrior -PriorResults $priorResults -Tags @('DEFENDER_OVERLAP', 'DUPLICATE', 'DUPLICATE_REVIEW') -Sku 'AAD_PREMIUM_P2' -HoldSafe)) {
             $otherP1Skus = @($ctx.SkuList | Where-Object {
                 $_ -ne 'AAD_PREMIUM_P2' -and (Get-PlanCapabilities $_) -and
@@ -209,7 +257,8 @@
             $hasOtherP1Source = $otherP1Skus.Count -gt 0
 
             $p2Price = Get-SkuMonthlyPrice "AAD_PREMIUM_P2"
-            $govPrice = Get-SkuMonthlyPrice "ENTRA_ID_GOVERNANCE"
+            $govPrice = Get-SkuMonthlyPrice $bundleGov232.Sku
+            if ($govPrice -le 0 -and $bundleGov232.IsStandard) { $govPrice = Get-SkuMonthlyPrice "ENTRA_ID_GOVERNANCE" }
             $combinedCost = $p2Price + $govPrice
 
             if ($hasOtherP1Source) {
@@ -220,7 +269,7 @@
                     $figureSentence232 = if ($conditionalVoice232) { " Consolidating would otherwise save about $([char]0x20AC)$($savings.ToString('N2', [cultureinfo]::InvariantCulture))/yr." } else { " Potential savings: $([char]0x20AC)$($savings.ToString('N2', [cultureinfo]::InvariantCulture))/yr." }
                     $rec = [Recommendation]::new()
                     $rec.Tag = 'ENTRA_BUNDLE'
-                    $rec.Text = "Entra ID P2 ($([char]0x20AC)$($p2Price.ToString('N2', [cultureinfo]::InvariantCulture))/mo) + Entra ID Governance ($([char]0x20AC)$($govPrice.ToString('N2', [cultureinfo]::InvariantCulture))/mo) = $([char]0x20AC)$($combinedCost.ToString('N2', [cultureinfo]::InvariantCulture))/mo. Consolidating into Entra Suite ($([char]0x20AC)$($suitePrice.ToString('N2', [cultureinfo]::InvariantCulture))/mo) -- which includes both plus Entra Internet Access and Private Access -- is an option.$figureSentence232"
+                    $rec.Text = "Entra ID P2 ($([char]0x20AC)$($p2Price.ToString('N2', [cultureinfo]::InvariantCulture))/mo) + $($bundleGov232.Name) ($([char]0x20AC)$($govPrice.ToString('N2', [cultureinfo]::InvariantCulture))/mo) = $([char]0x20AC)$($combinedCost.ToString('N2', [cultureinfo]::InvariantCulture))/mo. Consolidating into Entra Suite ($([char]0x20AC)$($suitePrice.ToString('N2', [cultureinfo]::InvariantCulture))/mo) -- which includes Entra ID Governance, Entra ID Protection, Entra Internet Access and Entra Private Access -- is an option.$figureSentence232"
                     $rec.Savings = $savings; $rec.Confidence = 'High'; $rec.Tier = 2
                     $results.Add($rec)
                 }
@@ -250,7 +299,7 @@
                     $figureSentence232 = if ($conditionalVoice232) { " Consolidating would otherwise save about $([char]0x20AC)$($savings.ToString('N2', [cultureinfo]::InvariantCulture))/yr." } else { " Potential savings: $([char]0x20AC)$($savings.ToString('N2', [cultureinfo]::InvariantCulture))/yr." }
                     $rec = [Recommendation]::new()
                     $rec.Tag = 'ENTRA_BUNDLE'
-                    $rec.Text = "Entra ID P2 ($([char]0x20AC)$($p2Price.ToString('N2', [cultureinfo]::InvariantCulture))/mo) + Entra ID Governance ($([char]0x20AC)$($govPrice.ToString('N2', [cultureinfo]::InvariantCulture))/mo) = $([char]0x20AC)$($combinedCost.ToString('N2', [cultureinfo]::InvariantCulture))/mo. This is the user's only Entra ID P1 source, and Microsoft Entra Suite requires a P1 base -- the Microsoft Entra Suite Step-Up add-on for Entra ID P2 ($([char]0x20AC)$($stepUpPrice.ToString('N2', [cultureinfo]::InvariantCulture))/mo) keeps the existing P2 in place and layers on Suite features (Internet Access, Private Access) without dropping the P1 prerequisite.$figureSentence232"
+                    $rec.Text = "Entra ID P2 ($([char]0x20AC)$($p2Price.ToString('N2', [cultureinfo]::InvariantCulture))/mo) + $($bundleGov232.Name) ($([char]0x20AC)$($govPrice.ToString('N2', [cultureinfo]::InvariantCulture))/mo) = $([char]0x20AC)$($combinedCost.ToString('N2', [cultureinfo]::InvariantCulture))/mo. This is the user's only Entra ID P1 source, and Microsoft Entra Suite requires a P1 base -- the Microsoft Entra Suite Step-Up add-on for Entra ID P2 ($([char]0x20AC)$($stepUpPrice.ToString('N2', [cultureinfo]::InvariantCulture))/mo) keeps the existing P2 in place and layers on Suite features (Internet Access, Private Access) without dropping the P1 prerequisite.$figureSentence232"
                     $rec.Savings = $savings; $rec.Confidence = 'High'; $rec.Tier = 2
                     $results.Add($rec)
                 } else {
@@ -266,7 +315,7 @@
                     # two sentences. The zero-fork voice (BF-130/D9) lives on the OTHER
                     # branches of this file and is untouched here; this arm books nothing and
                     # quotes no figure, so no money wording moves.
-                    $rec.Text = "Entra ID P2 ($([char]0x20AC)$($p2Price.ToString('N2', [cultureinfo]::InvariantCulture))/mo) + Entra ID Governance ($([char]0x20AC)$($govPrice.ToString('N2', [cultureinfo]::InvariantCulture))/mo) = $([char]0x20AC)$($combinedCost.ToString('N2', [cultureinfo]::InvariantCulture))/mo. This is the user's only Entra ID P1 source, so Microsoft Entra Suite (which requires a P1 base) is not a direct swap. Consolidating via the Microsoft Entra Suite Step-Up add-on for Entra ID P2 may be worth reviewing with current Step-Up pricing before acting."
+                    $rec.Text = "Entra ID P2 ($([char]0x20AC)$($p2Price.ToString('N2', [cultureinfo]::InvariantCulture))/mo) + $($bundleGov232.Name) ($([char]0x20AC)$($govPrice.ToString('N2', [cultureinfo]::InvariantCulture))/mo) = $([char]0x20AC)$($combinedCost.ToString('N2', [cultureinfo]::InvariantCulture))/mo. This is the user's only Entra ID P1 source, so Microsoft Entra Suite (which requires a P1 base) is not a direct swap. Consolidating via the Microsoft Entra Suite Step-Up add-on for Entra ID P2 may be worth reviewing with current Step-Up pricing before acting."
                     $rec.Savings = 0; $rec.Confidence = 'Review'; $rec.Tier = 2
                     $results.Add($rec)
                 }

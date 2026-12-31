@@ -855,7 +855,8 @@ BeforeAll {
         @{ Key = 'f1-080'; File = '080-FrontlinePipeline.ps1'; Skus = @('SPE_E3'); Mdo = $false; Exo = $false; Apps = $false }
         @{ Key = 'f1-080m'; File = '080-FrontlinePipeline.ps1'; Skus = @('SPE_E3'); Mdo = $true; Exo = $false; Apps = $false }
         @{ Key = 'f1-081b'; File = '081-BusinessToFrontline.ps1'; Skus = @('O365_BUSINESS_ESSENTIALS'); Mdo = $false; Exo = $false; Apps = $false }
-        @{ Key = 'f1-081h'; File = '081-BusinessToFrontline.ps1'; Skus = @('O365_BUSINESS_ESSENTIALS'); Mdo = $false; Exo = $true; Apps = $false }
+        # Register item 35: with Exchange Online not read, 081 names F1 only where a full mailbox stays on the account.
+        @{ Key = 'f1-081h'; File = '081-BusinessToFrontline.ps1'; Skus = @('O365_BUSINESS_ESSENTIALS', 'EXCHANGESTANDARD'); Mdo = $false; Exo = $true; Apps = $false }
         @{ Key = 'f1-081x'; File = '081-BusinessToFrontline.ps1'; Skus = @('O365_BUSINESS_ESSENTIALS'); Mdo = $false; Exo = $false; Apps = $true }
     )
     foreach ($f1Arm in $f1Arms) {

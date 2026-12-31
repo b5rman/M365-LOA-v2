@@ -583,7 +583,7 @@ remediation/
 App registration/
   LOA-App-Registration-Setup.ps1         # App registration and certificate setup
 tools/
-  Invoke-SeatSweep.ps1                   # Differential seat sweep: the full check set over 685,836 synthetic seats (685,440 core plus 396 policy controls) on two trees, every difference classified -- the gate for any change to a figure
+  Invoke-SeatSweep.ps1                   # Differential seat sweep: the full check set over 702,424 synthetic seats (702,028 core plus 396 policy controls) on two trees, every difference classified -- the gate for any change to a figure
   SeatSweep.Worker.ps1                   # Its per-tree worker (runs in a child pwsh, one per tree)
   SeatSweep.Compare.psm1                 # Its comparator and markdown summary
   SeatSweep.Grid.psd1                    # Its seat grid as data: licence stacks, account shapes, traits, tenant axes
@@ -691,17 +691,37 @@ A normal audit needs no workbook. To collect a private review queue, use PowerSh
 ./Invoke-M365LOA.ps1 -ConsultantReviewRoot 'D:\Private reviews'
 ```
 
-Record the exact private run folder printed by the audit. It is separate from the original reports. Open **ConsultantReview.xlsx** there and use the existing filters on **Review queue**. Enter a dated answer and evidence in the editable cells, or leave the question open. Save and close Excel. Saving alone changes no report. A run with no eligible questions may still have collection gaps. An open check retains its caveat. Each answer covers one account. It cannot change a price, recommendation or licence assignment.
+Record the exact private run folder printed by the audit. If the console lists a private workbook, open **ConsultantReview.xlsx** there. A **Review** label does not always have a workbook question. Check collection warnings even when there are no questions.
 
-If **Investigations** appears, use the policy and group codes to find the corresponding questions. The account count includes held CSV rows, which stay read-only. These codes are local to the audit. They cannot be matched to the separate directory diagnostic by label. The LOA does not archive exclusion lists. You need your own dated policy record showing the excluded groups. To identify a group, open PowerShell 7.7 in the private folder containing the workbook. Use this offline check with a group object ID from the exclusion list archived at the time of the audit. It prints only the run-specific group match code.
+### Record an answer
 
-```powershell
-$group = ([guid](Read-Host 'Archived group object ID')).ToString('D'); [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes("$((Get-Item .).Name)/$group"))).Substring(0,32).ToLowerInvariant()
-```
+Use the yellow cells on **Review queue**. Record only what the evidence establishes for that account during the audit period. Use plain text, up to 500 characters per field and 120 for **Source reference**. Do not start a line with `=`, `+`, `@` or `-`.
 
-A matching code identifies the group only. Use an administrator or service record covering direct and nested membership on the audit date for each account. Leave it pending if the code or historical evidence is unavailable. A verified **No** confirms only non-membership. Licence coverage remains open. A **Yes** could affect the charge. Validate first. Applying a material conflict blocks publication for the entire run until reconciliation, even when other answers are safe.
+- **Confirmed** — choose **Yes** or **No** in **Answer**. Set **Disposition** to **Run period**. Enter the actual **Verified date** as **yyyy-MM-dd**, from the audit date through today. Select **Source category**, give a **Source reference** and describe the evidence in **Private note** (at least three characters).
+- **Pending** — leave the answer and evidence fields blank. To explain a gap, choose **Needs more evidence** and give the reason in **Private note**.
+- **Conflicting evidence** — if the evidence contradicts the assessment or could change the action, protection or amount, use the dispute option under **Disposition**. Stop and consult the assessment owner before sharing. A workbook answer cannot change licences, savings or compliance charges.
 
-For Standard, substitute the original source directory, stamp and private folder below. Preview validates the decisions. Apply rerenders and checks the whole set before publishing a new version.
+### Match a Conditional Access group
+
+If **Investigations** appears, one investigation can cover several accounts. On **Investigations**, find the **Policy** and **Exclusion group** codes. Filter the queue’s **Known evidence** column for that pair. The **Investigations** sheet is read-only. The account count includes **Held** rows, which cannot be answered. Answer each eligible account separately.
+
+The audit does not archive exclusion lists. Use the exclusion list from a policy record dated to the audit. Open PowerShell 7.7 in the original private run folder printed by the assessment, alongside the workbook. Keep the original folder name and location. Run this offline command for each candidate group and enter its object ID when prompted.
+
+~~~powershell
+& { $run = (Get-Item -LiteralPath .).Name; $id = [guid]::Empty; if ($run -cnotmatch '^[0-9a-f]{32}$' -or !(Test-Path -LiteralPath './manifest.json' -PathType Leaf)) { Write-Warning 'Open the original private run folder.' } elseif ([guid]::TryParse((Read-Host 'Archived group object ID'), [ref]$id) -and $id -ne [guid]::Empty) { [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes("$run/$id"))).Substring(0,32).ToLowerInvariant() } else { Write-Warning 'Check the group object ID.' } }
+~~~
+
+Compare the result with **Group match code**. A match identifies the group for this audit only. It cannot establish membership. A code from a different run or a separate diagnostic cannot be used here.
+
+For each account, use dated evidence of direct and nested membership on the audit date. In **Source category**, select **Administrator** or **Service record** to match the evidence. Record the verification date and private reference.
+
+- **No** confirms only that the account was outside this group. Licence coverage remains open.
+- **Yes** requires reconciliation. It blocks updated reports for the entire run. Check the compliance charge with the assessment owner before sharing.
+- Leave the question **Pending** if the group cannot be matched or membership on the audit date cannot be established. Current membership alone is insufficient.
+
+### Validate before publishing
+
+Save the workbook and close Excel. Saving alone changes no report. For Standard, use the original report folder, audit stamp and private run folder. Choose a separate destination and keep it for all revisions.
 
 ```powershell
 $review = @{
@@ -712,22 +732,43 @@ $review = @{
     Destination = 'D:\Reviewed reports'
 }
 ./Invoke-LOAReportRegeneration.ps1 @review -ValidateReviewOnly
+```
+
+Check the outcome and open questions. Validation alone publishes nothing. If the result is **Restricted** or **Reconcile**, stop and review the evidence with the assessment owner. Validation does not record a dispute. Applying a dispute or a confirmed **Yes** to group membership records a conflict that blocks all further publication for that run. Preserve the record and arrange a new assessment.
+
+Only after successful validation, use the same PowerShell session to apply the answers.
+
+```powershell
 ./Invoke-LOAReportRegeneration.ps1 @review
 ```
 
-For a Secure package with review support, follow its bundled guide. Each audit, validation and Apply needs internet access for the licence check. Validation and Apply do not connect to the tenant. From the extracted package use the printed run folder in place of the example.
+For Secure, follow the bundled guide. In a package with the review menu, choose **1** to start with a private review, **4** to run without one, or **2** to continue and validate. Use the same Windows account and extracted folder. Each audit, validation and Apply needs internet access for the licence check. Validation and Apply do not connect to the tenant.
+
+For Secure command-line use, start a review-enabled audit from the extracted package.
 
 ```powershell
 .\M365-LOA.exe -ConsultantReviewRoot "D:\Private reviews"
-.\M365-LOA.exe --validate-review -ConsultantReviewFolder "D:\Private reviews\run-001"
-.\M365-LOA.exe --apply-review -ConsultantReviewFolder "D:\Private reviews\run-001" -Destination "D:\Reviewed reports"
 ```
 
-Keep the original trusted package, dependencies and private run together for any unfinished reviews. An earlier workbook can fail validation after an upgrade because the audit records the versions of its inputs. Finish that review with the matching original package. If it is unavailable, start a new assessment. Never copy decisions between runs.
+After editing and closing the workbook, replace the example folder with the actual private run folder printed by the audit.
 
-Use the refreshed workbook for later decisions. For a correction supply the current revision and reason on Apply, for example `-SupersedeRevision 1 -CorrectionReason 'Evidence withdrawn'`. To reopen a fact, clear the answer and verification fields and set Pending. A material dispute requires reconciliation and a new assessment. Withdraw previously distributed reports manually.
+```powershell
+.\M365-LOA.exe --validate-review -ConsultantReviewFolder "D:\Private reviews\<printed-run-id>"
+```
 
-Close Excel and retry an interrupted Apply with the same destination and unchanged inputs. Preserve the journal and previous files. If the private failure record says the workbook changed, preserve edits separately and restore submitted.xlsx from the work folder matching the pending journal ID before retrying. Restore verified backups on missing or incompatible input. Do not edit the manifest or receipts. Repeating an unchanged submission returns the intact prior set.
+Only after successful validation, apply using the same private run folder. The same conflict rules apply as for Standard.
+
+```powershell
+.\M365-LOA.exe --apply-review -ConsultantReviewFolder "D:\Private reviews\<printed-run-id>" -Destination "D:\Reviewed reports"
+```
+
+### Corrections and unfinished reviews
+
+Keep the original trusted installation, package, pricing file, dependencies and private record for unfinished reviews. An earlier workbook can fail validation after an upgrade. If the matching original cannot complete the review, preserve the original audit and ask the assessment owner about a fresh assessment. Never copy decisions between runs.
+
+Use the refreshed workbook. To reopen a question, set **Status** to **Pending** and clear **Answer**, **Verified date**, **Source category**, **Source reference**, **Private note** and **Disposition**. Save, close and validate again. To change an accepted **Confirmed** or **Not applicable** entry, choose **C** in the Secure menu or supply the current revision and reason on Apply, for example `-SupersedeRevision 1 -CorrectionReason 'Evidence withdrawn'`. Never clear a genuine conflict to publish. A material dispute requires reconciliation and a new assessment. Withdraw affected copies already shared.
+
+For a Secure menu interruption, keep all files intact and contact internal support. For a command-line retry, close Excel and repeat the interrupted Apply with the same destination and unchanged inputs. Preserve the journal and previous files. If the private failure record says the workbook changed, preserve edits separately and restore submitted.xlsx from the work folder matching the pending journal ID before retrying. Restore verified backups on missing or incompatible input. Do not edit the manifest or receipts. Repeating an unchanged submission returns the intact prior set.
 
 Share copies of only the five Standard customer files or the three Secure files in the new deliverables folder. Secure omits Word. Keep the original, private archive, workbooks, work folders, receipts, backups and notes restricted under the engagement retention policy. Include all copies when authorized disposal is due. Never share an entire run directory.
 

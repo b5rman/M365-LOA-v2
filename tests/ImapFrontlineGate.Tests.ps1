@@ -12,8 +12,9 @@ using module ..\modules\Classes.psm1
 
 BeforeDiscovery {
     $script:imapRoutes = @(
-        @{ Route = '081'; Skus = @('STANDARDPACK'); Tag = 'FRONTLINE_DOWNGRADE'; Held = 'FRONTLINE_DOWNGRADE'; Amount = '60.24';  Scenario = 'FRONTLINE_DOWNGRADE' }
-        @{ Route = '080'; Skus = @('SPE_E3');       Tag = 'FRONTLINE';           Held = 'FRONTLINE_BLOCKED';   Amount = '366.96'; Scenario = 'FRONTLINE' }
+        # F3 is the part number of the F3 plan each route moves to: Office 365 F3 from a Business plan, Microsoft 365 F3 (SPE_F1) from Microsoft 365 E3.
+        @{ Route = '081'; Skus = @('STANDARDPACK'); Tag = 'FRONTLINE_DOWNGRADE'; Held = 'FRONTLINE_DOWNGRADE'; Amount = '60.24';  Scenario = 'FRONTLINE_DOWNGRADE'; F3 = 'DESKLESSPACK'; F1Amount = '71.64' }
+        @{ Route = '080'; Skus = @('SPE_E3');       Tag = 'FRONTLINE';           Held = 'FRONTLINE_BLOCKED';   Amount = '366.96'; Scenario = 'FRONTLINE';           F3 = 'SPE_F1';       F1Amount = '443.28' }
     )
     $script:imapUnusedCells = @(
         @{ Name = 'a blank';             Value = '' }
@@ -36,6 +37,16 @@ BeforeDiscovery {
     $script:imapRouteUnread = @(foreach ($route in $script:imapRoutes) { foreach ($state in $script:imapUnread) { $route + $state } })
     $script:imapRouteUnused = @(foreach ($route in $script:imapRoutes) { foreach ($cell in $script:imapUnusedCells) { $route + $cell } })
     $script:imapRouteUsed = @(foreach ($route in $script:imapRoutes) { foreach ($cell in $script:imapUsedCells) { $route + $cell } })
+    # Register item 35: the reasons card 265 holds its F1 move on that 080 and 081 did not ask about.
+    $script:needReasons = @(
+        @{ Reason = 'Forwarding';      Why = 'forwarding is set' }
+        @{ Reason = 'BasicProtocols';  Why = 'SMTP sending is in use' }
+        @{ Reason = 'ServiceAccount';  Why = 'the account has a service-account name' }
+        @{ Reason = 'EmailUnmeasured'; Why = 'the read count is blank' }
+        @{ Reason = 'ProtocolsUnread'; Why = 'the email app usage report was not collected' }
+        @{ Reason = 'ExoUnread';       Why = 'the tenant context does not say Exchange Online was read' }
+    )
+    $script:needRouteReasons = @(foreach ($route in $script:imapRoutes) { foreach ($reason in $script:needReasons) { $route + $reason } })
 }
 
 BeforeAll {
@@ -139,9 +150,9 @@ BeforeAll {
     function script:Get-ImapCard { param($Run, [string]$Tag) return , @($Run.Recs | Where-Object { $_.Tag -eq $Tag }) }
     # The packages that hold the seat, from the exported CSV text.
     function script:Get-ImapPackages {
-        param($Run)
+        param($Run, [string]$Upn = $script:imapUpn)
         $plan = Build-RemediationPlan -UserRows @($Run.Csv) -ActionData $script:imapActions -Config @{ HourlyRateEUR = [decimal]125 } -SkuData $script:imapSku
-        foreach ($phase in @($plan.Phases)) { foreach ($package in @($phase.Packages)) { if (@($package.Users | Where-Object { $_.UPN -eq $script:imapUpn }).Count -gt 0) { $package.Action } } }
+        foreach ($phase in @($plan.Phases)) { foreach ($package in @($phase.Packages)) { if (@($package.Users | Where-Object { $_.UPN -eq $Upn }).Count -gt 0) { $package.Action } } }
     }
     # The row's own amount: present, a decimal, and exact.
     function script:Assert-ImapMoney {
@@ -165,6 +176,32 @@ BeforeAll {
         }
         $Card.Text | Should -Not -Match '[Ss]avings|would free|would reduce|/yr'
         $Card.Text | Should -Match 'A move to a Frontline plan is not proposed while that access is in use\.$'
+    }
+    # Register item 35: the account the F1 route takes (no mail, a 1 MB mailbox), with one of card 265's mailbox reasons.
+    function script:New-NeedSeat {
+        param([string[]]$Skus, [string]$Reason)
+        switch ($Reason) {
+            'None'           { return New-ImapSeat -Skus $Skus -App (New-ImapAppRow) -NoMail }
+            'Forwarding'     { return New-ImapSeat -Skus $Skus -App (New-ImapAppRow) -NoMail -Set @{ ForwardingTarget = 'other@contoso.com' } }
+            'BasicProtocols' { return New-ImapSeat -Skus $Skus -App (New-ImapAppRow -Cells @{ 'SMTP App' = '2026-12-10' }) -NoMail }
+            'ProtocolsUnread' { return New-ImapSeat -Skus $Skus -App $null -Without 'EmailAppUsageData' -NoMail }
+            'ServiceAccount' {
+                $keep = $script:imapUpn
+                try { $script:imapUpn = 'svc_scanner@contoso.com'; return New-ImapSeat -Skus $Skus -App (New-ImapAppRow) -NoMail }
+                finally { $script:imapUpn = $keep }
+            }
+            'EmailUnmeasured' {
+                $seat = New-ImapSeat -Skus $Skus -App (New-ImapAppRow) -NoMail
+                $seat.Ctx.Email.'Read Count' = ''
+                return $seat
+            }
+            'ExoUnread' {
+                $seat = New-ImapSeat -Skus $Skus -App (New-ImapAppRow) -NoMail
+                $seat.Tenant.Remove('ExoConnected')
+                return $seat
+            }
+        }
+        throw "no seat for $Reason"
     }
     function script:Get-ImapPhoneOff { return @{ SPE_E5 = @('MCOEV') } }
 }
@@ -393,7 +430,7 @@ Describe 'Finding 10: the F1 target' {
         $run = Invoke-ImapSet -Seat (New-ImapSeat -Skus $Skus -App (New-ImapAppRow -Cells @{ 'POP3 App' = '2026-12-10' }) -NoMail) -Only $Scenario
         $card = Get-ImapCard $run $Tag
         $card.Count | Should -Be 1
-        $card[0].Metadata['PlanTargetSku'] | Should -Not -BeExactly 'M365_F1'
+        $card[0].Metadata['PlanTargetSku'] | Should -BeExactly $F3 -Because 'the card names the F3 plan, whose kiosk mailbox keeps POP'
         Assert-ImapMoney $run $Amount
     }
     It '<Route> keeps the F1 move beside dated IMAP where an active Exchange Online Plan 1 stays' -ForEach $script:imapRoutes {
@@ -409,7 +446,44 @@ Describe 'Finding 10: the F1 target' {
         $off = Invoke-ImapSet -Seat (New-ImapSeat -Skus ($Skus + 'EXCHANGESTANDARD') -App $pop -NoMail -Off @{ EXCHANGESTANDARD = @('EXCHANGE_S_STANDARD') }) -Only $Scenario
         $card = Get-ImapCard $off $Tag
         $card.Count | Should -Be 1
-        $card[0].Metadata['PlanTargetSku'] | Should -Not -BeExactly 'M365_F1'
+        $card[0].Metadata['PlanTargetSku'] | Should -BeExactly $F3 -Because 'a full mailbox whose plan is off keeps no POP, so the card names the F3 plan'
+    }
+}
+
+Describe 'Register item 35: a mailbox reason takes the account off F1' {
+    It '<Route> books the F1 move at EUR <F1Amount> where no reason applies (control)' -ForEach $script:imapRoutes {
+        $seat = New-NeedSeat -Skus $Skus -Reason None
+        @((Get-LoaMailboxNeed -Ctx $seat.Ctx -Tenant $seat.Tenant).Reasons).Count | Should -Be 0
+        $run = Invoke-ImapSet -Seat $seat -Only $Scenario
+        $card = Get-ImapCard $run $Tag
+        $card.Count | Should -Be 1
+        $card[0].Metadata['PlanTargetSku'] | Should -BeExactly 'M365_F1'
+        Assert-ImapMoney $run $F1Amount
+    }
+    It '<Route> falls back to the F3 plan at EUR <Amount> where <Why>' -ForEach $script:needRouteReasons {
+        $seat = New-NeedSeat -Skus $Skus -Reason $Reason
+        @((Get-LoaMailboxNeed -Ctx $seat.Ctx -Tenant $seat.Tenant).Reasons) | Should -Be @($Reason) -Because 'the seat carries this one reason and no other'
+        $run = Invoke-ImapSet -Seat $seat -Only $Scenario
+        $card = Get-ImapCard $run $Tag
+        $card.Count | Should -Be 1
+        $card[0].Metadata['PlanTargetSku'] | Should -BeExactly $F3 -Because 'the F3 plan keeps a mailbox'
+        $card[0].Text | Should -Not -Match 'no mailbox|\bF1\b'
+        Assert-ImapMoney $run $Amount
+        @(Get-ImapPackages $run $seat.Ctx.UPN).Count | Should -Be 1
+    }
+    It '<Route> keeps the F1 move where <Why> and an active Exchange Online Plan 1 stays' -ForEach $script:needRouteReasons {
+        $seat = New-NeedSeat -Skus ($Skus + 'EXCHANGESTANDARD') -Reason $Reason
+        $run = Invoke-ImapSet -Seat $seat -Only $Scenario
+        (Get-ImapCard $run $Tag)[0].Metadata['PlanTargetSku'] | Should -BeExactly 'M365_F1' -Because 'the mailbox stays on the plan that is kept'
+    }
+    It '<Route> names the F3 plan, at EUR 0, where Exchange Online was not connected' -ForEach $script:imapRoutes {
+        $seat = New-NeedSeat -Skus $Skus -Reason None
+        $seat.Tenant.ExoConnected = $false
+        $run = Invoke-ImapSet -Seat $seat -Only $Scenario
+        $card = Get-ImapCard $run $Tag
+        $card.Count | Should -Be 1
+        $card[0].Metadata['PlanTargetSku'] | Should -BeExactly $F3
+        Assert-ImapMoney $run 0
     }
 }
 

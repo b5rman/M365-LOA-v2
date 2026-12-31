@@ -78,7 +78,8 @@ function ConvertTo-LoaDecimal {
         if ($lastComma -gt $lastDot) { $s = ($s -replace '\.', '') -replace ',', '.' }  # European 1.234,56
         else                         { $s = $s -replace ',', '' }                        # US 1,234.56
     } elseif ($lastComma -ge 0) {
-        if ($s -match ',\d{1,2}$') { $s = $s -replace ',', '.' } else { $s = $s -replace ',', '' }
+        # A comma groups digits only when it repeats (1,234,567). A single one is the decimal separator, whatever follows it.
+        if ($s -match '^-?\d{1,3}(?:,\d{3}){2,}$') { $s = $s -replace ',', '' } else { $s = $s -replace ',', '.' }
     }
     $r = [decimal]0
     if ([decimal]::TryParse($s, [System.Globalization.NumberStyles]::Any,

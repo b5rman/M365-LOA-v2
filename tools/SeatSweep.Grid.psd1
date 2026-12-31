@@ -38,8 +38,10 @@
 #
 # The grid started as the PR #255 review sweep (laneE-adv7, 16,168 seats), ported verbatim except
 # for two shape names (gNoMbxOd5g / gNoMbxCaOd5g, which the prototype called *BigOd* while
-# setting 5 GB), and has been extended since. CURRENT TOTAL: 685,836 seats
-# (595 shapes x 288 stacks x 2 families x 2 PstnData states) + 396 policy controls -- cards 030 and 040, register items 2 and 5 (two traits, the automation
+# setting 5 GB), and has been extended since. CURRENT TOTAL: 704,768 seats
+# (601 shapes x 293 stacks x 2 families x 2 PstnData states) + 396 policy controls -- cards 080 and 081, register item 35 (one trait, SMTP sending on an idle mailbox, and two shapes of the F1-shaped seat: SMTP sending and a service-account name; 702,424 seats before them) -- register item 24, card 232's governance and suite spellings (five stacks,
+# no shape and no trait; 690,444 seats before it) -- cards 050 and 135, register item 5 (four shapes with a blank
+# meeting cell: the idle member, the abandoned sync, the external forward signed in and dormant; 685,836 seats before them) -- cards 030 and 040, register items 2 and 5 (two traits, the automation
 # reading and the conversion mailbox with a blank meeting cell, and nine shapes; 675,468 seats before them) -- audit finding 36, shared computer activation (four shapes of the
 # active member: Yes, unreadable, unreadable beside Windows app use, not measured; two stacks: Exchange Online Kiosk and Plan 1 beside Microsoft 365 Apps
 # for enterprise; 666,204 seats before it) -- audit finding 07, partial admin-role coverage (three traits with the role-evidence stamps and four shapes: a confirmed admin whose role-based policy scope is open, an account of unresolved membership, active and dormant, and one beside an open low-privilege role; no stack; 652,080 seats before it) -- the service-name arm of 030 (one trait with a service account's sign-in name and six shapes on the
@@ -1316,6 +1318,8 @@
         f3Stored   = @{ Mailbox = @{ 'User Principal Name' = 'testuser@contoso.com'; 'Storage Used (Byte)' = '314572800' } }
         f3Unread   = @{ Email = @{ 'User Principal Name' = 'testuser@contoso.com' }; Mailbox = $null }
         f3NoRow    = @{ Mailbox = $null }
+        # Register item 35: SMTP sending on the idle mailbox. An F3 kiosk mailbox keeps it and F1 has no mailbox.
+        f3Smtp     = @{ EmailApp = @{ 'SMTP App' = 'True' }; EmailClientsStr = 'SMTP' }
         # The usage row behind the base seat's 1,500 MB mailbox: without it a standalone Exchange plan cannot be shown to hold the mail.
         mbxRow     = @{ Mailbox = @{ 'User Principal Name' = 'testuser@contoso.com'; 'Storage Used (Byte)' = '1572864000' } }
         # 2026-10-22, 050's BACKGROUND_SYNC seat: OneDrive synced 5 files in the background and nothing else moved (the Base's sign-in 10
@@ -2241,6 +2245,9 @@
         nonGuestF1FitMbxStored             = @('f1Fit', 'f3Stored')
         nonGuestF1FitMbxLegacy             = @('f1Fit', 'legacyPop')
         nonGuestF1FitMbxUnread             = @('f1Fit', 'f3Unread')
+        # Register item 35: 080 and 081 ask the same checks before they name F1. SMTP sending and a service-account name had no seat.
+        nonGuestF1FitMbxSmtp               = @('f1Fit', 'f3Smtp')
+        nonGuestF1FitMbxSvcName            = @('f1Fit', 'svcName')
         nonGuestF1FitNoMbx                 = @('f1Fit', 'noMbx', 'f3NoRow')
         nonGuestF1FitNoMbxDisKiosk         = @('f1Fit', 'noMbx', 'f3NoRow', 'disF3Kiosk')
         # Audit finding 32: the email-only seat 090 and 256 speak to, 130's legacy-protocol seat and 135's forward-only seat, each with
@@ -2326,6 +2333,12 @@
         nonGuestSvcNeverMeetingUnread      = @('never', 'calBlank', 'svcName')
         nonGuestNeverConvMeetingUnread     = @('never', 'calConvBlank')
         nonGuestDormantConvMeetingUnread   = @('dormant', 'calConvBlank')
+        # Register item 5, second half (2026-12-30): the same blank cell holds 050's cards (the idle member, the abandoned sync at the whole annual cost) and
+        # 135's Mail Contact conversion (signed in with a Teams web client, and dormant, where 040 is held too and 135 used to book in its place).
+        nonGuestNoActMeetingUnread         = @('calBlank')
+        nonGuestOdSyncStaleMeetingUnread   = @('odSyncOnly', 'syncStaleSignIn', 'calBlank')
+        nonGuestForwardMeetingUnread       = @('b2bFwd', 'fwdTeamsWeb', 'calBlank')
+        nonGuestDormantForwardMeetingUnread = @('dormant', 'b2bFwd', 'calBlank')
         # Audit finding 32, the remaining routes: the seat of each removal or downgrade card with recorded calls (the twin without the trait has none).
         nonGuestNoActCalls                 = @('pstnCalls')
         nonGuestOdSyncStaleCalls           = @('odSyncOnly', 'syncStaleSignIn', 'pstnCalls')
@@ -2992,7 +3005,16 @@
         @('MCOCAP', 'EXCHANGESTANDARD'),
         # Audit finding 45: a Teams trial where no paid license has Teams (165's transition review) and where the suite has it (165's cleanup).
         @('Microsoft_365_E3_(no_Teams)', 'TEAMS_EXPLORATORY'),
-        @('SPE_E3', 'TEAMS_EXPLORATORY')
+        @('SPE_E3', 'TEAMS_EXPLORATORY'),
+        # Register item 24: card 232 reads every Entra ID Governance and Entra Suite spelling. Every governance stack above holds the standard one.
+        # Frontline governance beside the suite (232 alone: 070's bundle row lacks the spelling), Governance P2 beside the long suite spelling, the standard
+        # license beside the Frontline suite, Frontline governance beside Entra ID P2 (200's downgrade or 232's consolidation, never both), and a Governance P2
+        # beside the P2 it requires, where 232 books no consolidation.
+        @('SPE_F1', 'ENTRA_SUITE', 'ENTRA_ID_GOVERNANCE_FLW'),
+        @('SPE_F1', 'Microsoft_Entra_Suite', 'ENTRA_ID_GOVERNANCE_P2'),
+        @('SPE_F1', 'ENTRA_SUITE_FLW', 'ENTRA_ID_GOVERNANCE'),
+        @('SPE_F1', 'AAD_PREMIUM_P2', 'ENTRA_ID_GOVERNANCE_FLW'),
+        @('SPE_F1', 'AAD_PREMIUM_P2', 'ENTRA_ID_GOVERNANCE', 'ENTRA_ID_GOVERNANCE_P2')
     )
 
     # -- the service plans each licence carries, for the _DisabledPlans traits (2026-10-01) --
