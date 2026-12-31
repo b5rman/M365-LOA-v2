@@ -772,8 +772,14 @@ Describe 'Reviewed wording follows the selected plan and the assignments that st
         }
         # Isolate the source card. In a combined run the duplicate card can already claim EMS or the archiving add-on.
         $seat.Tenant.IncludeAssessmentText = $true
-        $frontline = & "$PSScriptRoot/../scenarios/080-FrontlinePipeline.ps1"
-        $card = & $frontline.Evaluate $seat.Ctx @{} $seat.Tenant
+        # Through the engine: a card loaded and called from this file no longer finds the type [UserContext] once the process has
+        # parsed some 1,000 other scripts, as a CI shard does.
+        $frontline = @($script:rsScenarios | Where-Object { $_.Tag -eq 'FRONTLINE' })
+        Reset-ScenarioErrorTotal
+        $cards = @(Invoke-Scenarios -Scenarios $frontline -Context $seat.Ctx -TenantContext $seat.Tenant)
+        Get-ScenarioErrorTotal | Should -Be 0
+        $cards.Count | Should -Be 1
+        $card = $cards[0]
         $card.Tag | Should -BeExactly 'FRONTLINE_RESCUE'
         $row = Build-UserRow -Context $seat.Ctx -Recommendations @($card) -PrimaryCategory $card.Category -SkuInventoryData $seat.Inventory
         $text = New-LoaAssessmentPresentation -Context $seat.Ctx -Recommendations @($card) -Row $row

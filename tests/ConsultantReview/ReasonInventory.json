@@ -89,7 +89,7 @@
       "Body": "AB028BD4DD0B6E295D9F5139CA9387AA64B27D081A12287835BB59637AE95139"
     },
     "050-NoActivity.ps1": {
-      "Guards": "170:6EC412A6729018061AA11B12673C1F2FA62687201CE1AC8FF122FECF20190F9B",
+      "Guards": "171:D03E211D3E526DA28349C64851691F186E978BF4BEA50188784D28472CFB1A26",
       "Default": "NO_ACTIVITY",
       "Assignments": [
         "BACKGROUND_SYNC",
@@ -102,7 +102,7 @@
         "COLD_STORAGE"
       ],
       "Family": "Lifecycle",
-      "Body": "380543AD41977EEDB16C0A142F97B01370C644376CD31DAACB10D1C64E723AFF"
+      "Body": "F6EF5277D34BCCE25053F873CAD3C48EF5647CE65686A832F0D9A82F8B851EC4"
     },
     "060-AdminReview.ps1": {
       "Guards": "20:A93533A0F45370BB0A0E5660D4AF4008CC4EF3524EFF8594521A5FF3E3C7548C",
@@ -288,7 +288,7 @@
       "Default": "FORWARDING_MAILBOX",
       "Assignments": [],
       "Family": "Lifecycle",
-      "Body": "7B4635C41D6F3305BFC5A677C081FEFC338CC85EECE06FEAB6BA0E87E28F6284"
+      "Body": "C0DF53DD0681326B976970A6B7DC0C42B9F484505BC484FBEBB093541D1FA613"
     },
     "140-SecurityGap.ps1": {
       "Guards": "40:DF997ED5DAE43F66D19A175232D7A1A51F1E08D04293A690AFFD3C8777A83DCE",
@@ -770,11 +770,11 @@
       "Boundary": "Dependency gates and final confidence, order and holds apply before capture. No extra question from a hold."
     },
     "Helpers": {
-      "Guards": "119:A45217E12B0DC8463F9CFC94A7DFDB072FAD2E283343AE338D92AF502099DCD8",
+      "Guards": "124:166A8E323DE6AF991AA91D0B696D5999D74E540403351628AD3D997938BEB509",
       "Boundary": "Final hold, retag, claim, winner, scope and Power BI cost guards are read-only. Retags cannot impersonate another producer."
     },
     "AssessmentText": {
-      "Guards": "693:06C8B613F922411966C972A0FD121F50F1C5235834164FED8013D599CCDE05FE",
+      "Guards": "696:4F032E1325413D9097E1F145DD941470C08C71379526B228F53944719597F9CC",
       "Boundary": "Combined summaries, conditional text at any confidence and supporting details depend on exact display slots. No inference from prose."
     },
     "SummaryEngine": {
