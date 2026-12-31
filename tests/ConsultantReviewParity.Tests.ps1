@@ -135,9 +135,14 @@ Describe 'R0 frozen reference and candidate through all five renderers' -Tag Ful
         . "$driver/SharePointDisplay.ps1"
         $prediction=Invoke-ReviewCapture "$work/advice" -Frozen -DisplayPrediction
         Assert-ReviewReference $prediction $pin
-        foreach ($field in 'RawRows','Cards','Facts','ArchiveFacts','Summary') {
+        foreach ($field in 'RawRows','Cards','Facts','ArchiveFacts') {
             if (@(Compare-LoaReviewEvidence @{Data=$reference[$field]} @{Data=$prediction[$field]}).Count) { throw "Unexpected prediction change in $field" }
         }
+        # Register item 48: the prediction prints the new label on one summary row. The reference itself stays as captured.
+        . "$PSScriptRoot/B1Parity/SummaryLabel.ps1"
+        $labelled=@{Summary=$reference.Summary} | ConvertTo-Json -Depth 90 -WarningAction Stop -Compress | ConvertFrom-Json -AsHashtable -DateKind String -Depth 95
+        Set-FrozenSummaryLabel $labelled
+        if (@(Compare-LoaReviewEvidence @{Data=$labelled.Summary} @{Data=$prediction.Summary}).Count) { throw 'Unexpected prediction change in Summary' }
         Assert-ReviewR0Advice $reference $prediction
         $approved=Get-Plan2R0Expectation $prediction
         $candidate=Invoke-ReviewCapture "$work/candidate"

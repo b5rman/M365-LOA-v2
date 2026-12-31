@@ -72,6 +72,8 @@ Describe 'H0 same replies through the real mapping and booking workers' -Tag Fin
                 $diff=@(Compare-GuestCaRecord $base $second)
                 if ($diff) { throw "Master self-comparison failed on $diff" }
             }
+            # Declared difference: the renamed SharePoint row, set once every check of the frozen record has passed.
+            Set-FrozenSummaryLabel $base
             $results[$name]=$base
         }
     }

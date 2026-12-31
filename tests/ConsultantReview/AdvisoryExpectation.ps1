@@ -98,6 +98,13 @@ function Set-ReviewFixtureAdvice([string]$Tree) {
         $source = $source.Insert($hits[0].Index + $hits[0].Length, (($pair.Value -join $eol) + $eol))
     }
     [IO.File]::WriteAllText($path,$source,[Text.UTF8Encoding]::new($true))
+
+    # Register item 48 renamed one executive summary row. The label alone moves; its count and place are compared.
+    . "$PSScriptRoot/../B1Parity/SummaryLabel.ps1"
+    $path = "$Tree/modules/SummaryEngine.psm1"
+    $source = [IO.File]::ReadAllText($path)
+    if ($source.Split($summaryLabelOld,[StringSplitOptions]::None).Count -ne 2) { throw 'Expected one frozen summary label' }
+    [IO.File]::WriteAllText($path,$source.Replace($summaryLabelOld,$summaryLabelNew))
 }
 
 # Predict only approved subtitles. Do not edit the reference objects.

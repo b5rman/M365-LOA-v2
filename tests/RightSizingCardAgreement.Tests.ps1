@@ -75,8 +75,9 @@ BeforeAll {
 
     # All scenarios in order, the real row, a CSV round trip, then the view and the plan from that text.
     # -QuietPhone: the telephone logs are complete and show no call. -Drop: columns an older export does not have. -Cells: cells set by hand.
+    # -PlanSku: another catalogue for the plan and the view than the one the cards were built with.
     function script:Get-RsRun {
-        param($Seat, [switch]$QuietPhone, [string[]]$Drop = @(), [hashtable]$Cells = @{})
+        param($Seat, [switch]$QuietPhone, [string[]]$Drop = @(), [hashtable]$Cells = @{}, [hashtable]$PlanSku = $script:rsSku)
         Reset-ScenarioErrorTotal
         $Seat.Ctx.CopilotPlanEvidence = Get-LoaCopilotPlanEvidence -Ctx $Seat.Ctx -Tenant $Seat.Tenant
         $Seat.Ctx.AvdEvidence = Get-LoaAvdEvidenceLabel -Tenant $Seat.Tenant
@@ -87,10 +88,18 @@ BeforeAll {
         if ($QuietPhone) { $csv[0].'Telephone Activity Evidence' = $script:rsQuietPhone }
         foreach ($column in $Cells.Keys) { $csv[0].$column = $Cells[$column] }
         foreach ($column in $Drop) { $csv[0].PSObject.Properties.Remove($column) }
-        $plan = Build-RemediationPlan -UserRows $csv -ActionData $script:rsActions -Config @{ HourlyRateEUR = [decimal]125 } -SkuData $script:rsSku
+        $plan = Build-RemediationPlan -UserRows $csv -ActionData $script:rsActions -Config @{ HourlyRateEUR = [decimal]125 } -SkuData $PlanSku
         $view = @($plan.TargetLicense.Users)
         if ($view.Count -ne 1) { throw "expected one account in the right-sizing view, found $($view.Count)" }
         return @{ Recs = $recs; Csv = $csv[0]; Plan = $plan; View = $view[0]; Totals = $plan.TargetLicense }
+    }
+    # The catalogue without the Exchange plan in the row of one license.
+    function script:Get-RsSkuWithoutExchange([string]$Sku) {
+        $copy = @{}; foreach ($key in $script:rsSku.Keys) { $copy[$key] = $script:rsSku[$key] }
+        $copy.SuiteIncludes = @{}; foreach ($key in $script:rsSku.SuiteIncludes.Keys) { $copy.SuiteIncludes[$key] = $script:rsSku.SuiteIncludes[$key] }
+        $copy.SuiteIncludes[$Sku] = @($copy.SuiteIncludes[$Sku] | Where-Object { $_ -ne 'EXCHANGEENTERPRISE' })
+        if ($copy.SuiteIncludes[$Sku].Count -ne $script:rsSku.SuiteIncludes[$Sku].Count - 1) { throw "the row of $Sku does not name Exchange Online (Plan 2) once" }
+        return $copy
     }
     function script:Get-RsCard { param($Run, [string]$Tag) return , @($Run.Recs | Where-Object { $_.Tag -eq $Tag }) }
     # The view's three totals for the one account, each present and a decimal before it is compared.
@@ -437,10 +446,10 @@ Describe 'An account with a Cloud PC is shown the plan card 080 proposes' {
         $run.View.BlockCodes | Should -Contain 'VDI_OR_CLOUD_PC'
         @($run.View.BlockCodes | Where-Object { $_ -like 'CLOUD_PC_*' }).Count | Should -Be 0 -Because 'the Cloud PC keeps its prerequisites whatever the plan'
         $run.View.Evidence | Should -Not -BeLike '*Frontline Right-Sizing finding*'
-        # Committed is 0: the plan packages the first finding that books an amount on the row, here the duplicate one and not card 256's
-        # move, so the view counts the move as additional.
+        # The plan files the row under the first finding that books, here the duplicate one. Card 256 booked its move behind it, more than the
+        # view's own move is worth, so the view counts the whole move as captured (register item 39).
         ($run.Csv.'Savings Breakdown' -split ';')[0] | Should -Match '^DUPLICATE=' -Because 'the control of the totals is a row whose first booked finding is not a base move'
-        Assert-RsTotals $run -Opportunity 541.56d -Committed 0d -Additional 541.56d
+        Assert-RsTotals $run -Opportunity 541.56d -Committed 541.56d -Additional 0d
     }
     It 'keeps Microsoft 365 E5 where card 256 holds its move for the Cloud PC' {
         $run = Get-RsRun (New-RsSeat -Skus @('Microsoft_365_E5_(no_Teams)', $script:rsCloudPc) -PhoneOff -Set @{ UsesWeb = $false; WebApps = [string[]]@(); TeamsTotal = 0; TeamsUsesWeb = $false }) -QuietPhone
@@ -524,9 +533,9 @@ Describe 'An account with a Cloud PC is shown the plan card 080 proposes' {
         $run.View.BlockCodes | Should -Contain 'CLOUD_PC_PLAN'
         $run.View.Evidence | Should -BeLike "*the other licenses held are not shown to supply all of Intune, Entra ID P1 and Windows Enterprise for this account's Windows 365 Cloud PC, so this view keeps the plan held*"
     }
-    It 'says which plan was considered where Microsoft 365 E3 itself is withheld: E5 with a mailbox of 110,000 MB' {
-        $run = Get-RsRun (New-RsSeat -Skus @('SPE_E5', $script:rsCloudPc) -PhoneOff -Set @{ MailboxSizeMB = 110000 }) -QuietPhone
-        $run.View.Blocked | Should -BeTrue -Because 'the control of this test is a mailbox Microsoft 365 E3 cannot hold'
+    It 'says which plan was considered where Microsoft 365 E3 itself is withheld: E5 with a mailbox of 110,000 MB and a catalogue that does not show the Exchange plan of E3' {
+        $run = Get-RsRun (New-RsSeat -Skus @('SPE_E5', $script:rsCloudPc) -PhoneOff -Set @{ MailboxSizeMB = 110000 }) -QuietPhone -PlanSku (Get-RsSkuWithoutExchange 'SPE_E3')
+        $run.View.Blocked | Should -BeTrue -Because 'the control of this test is a mailbox this catalogue does not show Microsoft 365 E3 can hold'
         $run.View.BlockCodes | Should -Contain 'MAILBOX_QUOTA'
         $run.View.TargetBaseSku | Should -BeExactly 'SPE_E5'
         $run.View.Evidence | Should -BeLike '*so this view considers no plan below Microsoft 365 E3*'
@@ -842,5 +851,143 @@ Describe 'Reviewed wording follows the selected plan and the assignments that st
         } else {
             $text.Summary | Should -Match 'the group assignment\b'
         }
+    }
+}
+
+# Register item 37. Microsoft lists the same 100 GB mailbox for Microsoft 365 E3 and E5, and both carry Exchange Online (Plan 2)
+# (learn.microsoft.com/office365/servicedescriptions/exchange-online-service-description/exchange-online-limits, read 2026-12-30).
+Describe 'The view does not withhold a move for the mailbox size where both plans carry the same Exchange plan' {
+    It 'shows Microsoft 365 E3 from E5 as card 080 books it, with a mailbox of <Size> MB' -ForEach @(
+        @{ Size = 40000 }, @{ Size = 46081 }, @{ Size = 60000 }, @{ Size = 95000 }, @{ Size = 110000 }
+    ) {
+        $run = Get-RsRun (New-RsSeat -Skus @('SPE_E5', $script:rsCloudPc) -PhoneOff -Set @{ MailboxSizeMB = $Size }) -QuietPhone
+        $card = Get-RsCard $run 'FRONTLINE'
+        $card.Count | Should -Be 1
+        $card[0].Savings | Should -Be 256.44d
+        $run.View.TargetTier | Should -BeExactly 'E3'
+        $run.View.Blocked | Should -BeFalse
+        $run.View.BlockCodes | Should -Not -Contain 'MAILBOX_QUOTA'
+        Assert-RsTotals $run -Opportunity 295.32d -Committed 256.44d -Additional 38.88d
+    }
+    It 'still withholds <To> from <From> for a mailbox of <Size> MB' -ForEach @(
+        @{ From = 'E5'; To = 'E1'; Size = 46081; Sku = 'SPE_E5' }
+        @{ From = 'E3'; To = 'E1'; Size = 46081; Sku = 'SPE_E3' }
+        @{ From = 'E3'; To = 'F3'; Size = 2049; Sku = 'SPE_E3' }
+        @{ From = 'BusinessPremium'; To = 'BusinessStandard'; Size = 92161; Sku = 'SPB' }
+    ) {
+        $row = [pscustomobject]@{ 'Assigned Licenses' = $Sku; 'Mailbox Size (MB)' = "$Size" }
+        $below = [pscustomobject]@{ 'Assigned Licenses' = $Sku; 'Mailbox Size (MB)' = "$($Size - 1)" }
+        $codes = InModuleScope TargetLicense -Parameters @{ rows = @($row, $below); from = $From; to = $To; base = $Sku; sd = $script:rsSku } {
+            foreach ($r in $rows) { ,@((Get-TargetLicenseBlockers -UserRow $r -CandidateTier $to -CurrentTier $from -Family 'Enterprise' -CurrentBaseSku $base -SkuData $sd).Codes) }
+        }
+        $codes[0] | Should -Contain 'MAILBOX_QUOTA'
+        $codes[1] | Should -Not -Contain 'MAILBOX_QUOTA' -Because 'the control is one MB less'
+    }
+    It 'asks the question as before where the catalogue does not show the Exchange plan of <Missing>' -ForEach @(@{ Missing = 'SPE_E5' }, @{ Missing = 'SPE_E3' }) {
+        $sku = Get-RsSkuWithoutExchange $Missing
+        $row = [pscustomobject]@{ 'Assigned Licenses' = 'SPE_E5'; 'Mailbox Size (MB)' = '60000' }
+        $codes = InModuleScope TargetLicense -Parameters @{ r = $row; sd = $sku } {
+            @((Get-TargetLicenseBlockers -UserRow $r -CandidateTier 'E3' -CurrentTier 'E5' -Family 'Enterprise' -CurrentBaseSku 'SPE_E5' -SkuData $sd).Codes)
+        }
+        $codes | Should -Contain 'MAILBOX_QUOTA'
+    }
+    It 'asks the question as before, without an error, where the catalogue has no license contents at all' {
+        $sku = $script:rsSku.Clone()
+        $sku.Remove('SuiteIncludes')
+        $row = [pscustomobject]@{ 'Assigned Licenses' = 'SPE_E5'; 'Mailbox Size (MB)' = '60000' }
+        $codes = InModuleScope TargetLicense -Parameters @{ r = $row; sd = $sku } {
+            @((Get-TargetLicenseBlockers -UserRow $r -CandidateTier 'E3' -CurrentTier 'E5' -Family 'Enterprise' -CurrentBaseSku 'SPE_E5' -SkuData $sd).Codes)
+        }
+        $codes | Should -Contain 'MAILBOX_QUOTA'
+    }
+}
+
+# Register item 39 (owner, 2026-12-30). The plan files a row under one card. Where that card is another one (a duplicate license), the move's
+# own card can still have booked its amount, and the package total holds it: the view counts it as captured, up to that amount.
+Describe 'The view counts a move as captured where its own card booked it behind another card' {
+    BeforeAll {
+        $script:rsUnpackaged = '*does not yet package as a remediation action*'
+        # The first run of a pair without its extra license, for the amounts the pair has to agree on.
+        function script:Get-RsCells([string]$Tags, [string]$Breakdown, [string]$Savings) {
+            @{ 'All Tags' = $Tags; 'Savings Breakdown' = $Breakdown; 'Estimated Annual Savings (EUR)' = $Savings }
+        }
+        function script:New-RsPlainE3 { New-RsSeat -Skus @('SPE_E3') -Set @{ MailboxSizeMB = 3000 } }
+    }
+    It 'counts it: <Name>' -ForEach @(
+        @{ Name = 'Microsoft 365 E3 beside Entra ID P1'; Skus = @('SPE_E3', 'AAD_PREMIUM'); Booked = 371.64d; Committed = 371.64d; Additional = 33.84d; Row = 448.56d }
+        @{ Name = 'Office 365 E3 beside Exchange Online Plan 1'; Skus = @('ENTERPRISEPACK', 'EXCHANGESTANDARD'); Booked = 226.56d; Committed = 226.56d; Additional = 33.84d; Row = 268.56d }
+    ) {
+        $run = Get-RsRun (New-RsSeat -Skus $Skus -Set @{ MailboxSizeMB = 3000 })
+        (Get-RsCard $run 'DUPLICATE')[0].Savings | Should -BeGreaterThan 0
+        (Get-RsCard $run 'E3_TO_E1')[0].Savings | Should -Be $Booked
+        $packages = @($run.Plan.Phases.Packages | Where-Object { $_ })
+        @($packages | ForEach-Object { $_.Tags }) | Should -Contain 'DUPLICATE' -Because 'the control is a row filed under the other card'
+        @($packages | ForEach-Object { $_.Tags }) | Should -Not -Contain 'E3_TO_E1'
+        [math]::Round([decimal]($packages | Measure-Object -Property SavingsEUR -Sum).Sum, 2) | Should -Be $Row -Because 'the package total holds the move'
+        $run.View.Realization | Should -BeExactly 'Committed'
+        $run.View.Evidence | Should -Not -BeLike $script:rsUnpackaged
+        Assert-RsTotals $run -Opportunity ($Committed + $Additional) -Committed $Committed -Additional $Additional
+        $alone = Get-RsRun (New-RsSeat -Skus @($Skus[0]) -Set @{ MailboxSizeMB = 3000 })
+        [decimal]$alone.Totals.CommittedAnnualEUR | Should -Be $Committed -Because 'the other license does not change the move'
+    }
+    It 'counts the move of card 255 for a mail-only account on E3 without Teams' {
+        $run = Get-RsRun (New-RsSeat -Skus @('Microsoft_365_E3_(no_Teams)', 'AAD_PREMIUM') -Set @{ UsesWeb = $false; WebApps = [string[]]@(); TeamsTotal = 0; TeamsUsesWeb = $false })
+        $run.Csv.'Savings Breakdown' | Should -Match '^DUPLICATE=[\d.]+;'
+        Assert-RsTotals $run -Opportunity 339.72d -Committed 339.72d -Additional 0d
+    }
+    It 'counts no more than the card booked: <Name>' -ForEach @(
+        @{ Name = 'less than the move is worth'; Breakdown = 'DUPLICATE=76.92;E3_TO_E1=120.00'; Savings = '196.92'; Committed = 120d }
+        @{ Name = 'the row total leaves only part of it'; Breakdown = 'DUPLICATE=300.00;E3_TO_E1=371.64'; Savings = '476.04'; Committed = 176.04d; ByTotal = $true }
+        @{ Name = 'a third card has its own part'; Breakdown = 'DUPLICATE=76.92;PBI_SHELFWARE=100.00;E3_TO_E1=371.64'; Savings = '400.00'; Committed = 223.08d; ByTotal = $true }
+        @{ Name = 'two cards share the tag of the move'; Breakdown = 'DUPLICATE=76.92;E3_TO_E1=60.00;E3_TO_E1=60.00'; Savings = '196.92'; Committed = 120d }
+        @{ Name = 'the row total is above what the cards name'; Breakdown = 'DUPLICATE=76.92;E3_TO_E1=120.00'; Savings = '300.00'; Committed = 120d }
+    ) {
+        $run = Get-RsRun (New-RsPlainE3) -Cells (Get-RsCells 'DUPLICATE; PBI_SHELFWARE; E3_TO_E1' $Breakdown $Savings)
+        Assert-RsTotals $run -Opportunity 405.48d -Committed $Committed -Additional (405.48d - $Committed)
+        $run.View.Confidence | Should -BeExactly 'Review'
+        $run.View.Divergence | Should -BeTrue
+        $byCard = 'The card for this move booked less than this base move and may name another plan -- only what it booked counts as captured; review which plan applies.'
+        $byRow = 'The booked savings on this account leave only part of this base move -- only that part counts as captured; review which plan applies.'
+        $said, $notSaid = if ($ByTotal) { $byRow, $byCard } else { $byCard, $byRow }
+        $run.View.Evidence | Should -BeLike "*$said*"
+        $run.View.Evidence | Should -Not -BeLike "*$notSaid*"
+        $run.View.DivergenceNote | Should -BeExactly $said
+        $run.View.Evidence | Should -Not -BeLike '*The package the plan files this account under booked less*'
+    }
+    It 'reads the move whose tag the row carries, not another one the amounts name' {
+        $run = Get-RsRun (New-RsPlainE3) -Cells (Get-RsCells 'DUPLICATE; EXO_ONLY_DOWNGRADE' 'DUPLICATE=76.92;E3_TO_E1=20.00;EXO_ONLY_DOWNGRADE=380.00' '476.92')
+        Assert-RsTotals $run -Opportunity 405.48d -Committed 371.64d -Additional 33.84d
+    }
+    It 'counts nothing: <Name>' -ForEach @(
+        @{ Name = 'the card of the move booked nothing'; Tags = 'DUPLICATE; E3_TO_E1'; Breakdown = 'DUPLICATE=76.92'; Savings = '76.92' }
+        @{ Name = 'another card already takes the whole row'; Tags = 'DUPLICATE; E3_TO_E1'; Breakdown = 'DUPLICATE=476.04;E3_TO_E1=371.64'; Savings = '476.04' }
+        @{ Name = 'the amount belongs to a tag the row does not carry'; Tags = 'DUPLICATE'; Breakdown = 'DUPLICATE=76.92;E3_TO_E1=371.64'; Savings = '448.56' }
+        @{ Name = 'the plan moves the account to a larger suite'; Tags = 'SUITE_INVERSION; E3_TO_E1'; Breakdown = 'SUITE_INVERSION=76.92;E3_TO_E1=371.64'; Savings = '448.56' }
+        @{ Name = 'a larger suite booked as well, behind the duplicate'; Tags = 'DUPLICATE; E5_CONSOLIDATION; E3_TO_E1'; Breakdown = 'DUPLICATE=76.92;E5_CONSOLIDATION=20.00;E3_TO_E1=371.64'; Savings = '468.56' }
+    ) {
+        $run = Get-RsRun (New-RsPlainE3) -Cells (Get-RsCells $Tags $Breakdown $Savings)
+        Assert-RsTotals $run -Opportunity 405.48d -Committed 0d -Additional 405.48d
+        $run.View.Realization | Should -BeExactly 'Additional'
+        $run.View.Evidence | Should -BeLike $script:rsUnpackaged
+    }
+    It 'still counts the move beside a card for a larger suite that booked nothing' {
+        $run = Get-RsRun (New-RsPlainE3) -Cells (Get-RsCells 'DUPLICATE; E5_CONSOLIDATION; E3_TO_E1' 'DUPLICATE=76.92;E3_TO_E1=371.64' '448.56')
+        Assert-RsTotals $run -Opportunity 405.48d -Committed 371.64d -Additional 33.84d
+    }
+    It 'counts nothing on an export without the Savings Breakdown column' {
+        $run = Get-RsRun (New-RsSeat -Skus @('SPE_E3', 'AAD_PREMIUM') -Set @{ MailboxSizeMB = 3000 }) -Drop 'Savings Breakdown'
+        Assert-RsTotals $run -Opportunity 405.48d -Committed 0d -Additional 405.48d
+    }
+    It 'keeps the ceiling for a move to Exchange Online alone: booked <Booked>' -ForEach @(
+        @{ Booked = '100.00'; Savings = '176.92'; Committed = 100d; Note = 'the base view books only the amount captured for that move.' }
+        @{ Booked = '380.00'; Savings = '456.92'; Committed = 371.64d; Note = 'the base view books only the conservative ladder E1 delta.' }
+    ) {
+        $run = Get-RsRun (New-RsPlainE3) -Cells (Get-RsCells 'DUPLICATE; EXO_ONLY_DOWNGRADE' "DUPLICATE=76.92;EXO_ONLY_DOWNGRADE=$Booked" $Savings)
+        Assert-RsTotals $run -Opportunity 405.48d -Committed $Committed -Additional (405.48d - $Committed)
+        $run.View.DivergenceNote | Should -BeExactly "Plan package moves this user off-ladder to standalone Exchange; $Note"
+    }
+    It 'leaves a row filed under the move itself as it was: the ceiling applies behind another card only' {
+        $run = Get-RsRun (New-RsPlainE3) -Cells (Get-RsCells 'E3_TO_E1; DUPLICATE' 'E3_TO_E1=120.00;DUPLICATE=76.92' '196.92')
+        Assert-RsTotals $run -Opportunity 405.48d -Committed 371.64d -Additional 33.84d
     }
 }

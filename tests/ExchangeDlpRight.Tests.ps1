@@ -3666,3 +3666,54 @@ Describe 'The Exchange DLP gate compares every part number in one cleaned form' 
         (Get-LoaExchangeDlpRemovalGate -Ctx $ctx -Tenant $t -PriorResults @{} -RemovedSkus @('EXCHANGEENTERPRISE') -StaysInUse).Blocked | Should -BeFalse
     }
 }
+
+# Register item 42: the same rule for the question whether a full Exchange plan stays on the account (audit finding 10).
+Describe 'The full Exchange plan that stays is read in one cleaned form' {
+    BeforeDiscovery {
+        $zw = [string][char]0x200B; $bom = [string][char]0xFEFF; $plan = 'EXCHANGESTANDARD'
+        $spellings = @(
+            @{ How = 'no extra character'; Spelling = $plan }
+            @{ How = 'U+200B inside'; Spelling = "EXCHANGE${zw}STANDARD" }
+            @{ How = 'U+FEFF in front'; Spelling = "$bom$plan" }
+            @{ How = 'a leading space'; Spelling = " $plan" }
+            @{ How = 'a trailing space'; Spelling = "$plan " }
+            @{ How = 'a space inside U+FEFF'; Spelling = "$bom $plan $bom" }
+            @{ How = 'lower case'; Spelling = $plan.ToLowerInvariant() }
+        )
+        $script:ferCases = @(foreach ($list in 'removed', 'claimed', 'switched-off') {
+            foreach ($s in $spellings) { @{ List = $list; How = $s.How; Spelling = $s.Spelling } }
+        })
+    }
+    BeforeAll {
+        # Microsoft 365 E3 goes, Exchange Online (Plan 1) is held beside it. $List says which list names $Spelling; 'none' leaves it alone.
+        function script:Test-FerRemains([string]$List, [string]$Spelling, [string[]]$Off = @('EXCHANGE_S_STANDARD')) {
+            $removed = @('SPE_E3'); $priors = @{}; $offTokens = @{}
+            switch ($List) {
+                'removed' { $removed = @('SPE_E3', $Spelling) }
+                'claimed' {
+                    $rec = [Recommendation]::new(); $rec.Tag = 'DUPLICATE'; $rec.Savings = 1
+                    $rec.Metadata.FlaggedSkus = [string[]]@($Spelling)
+                    $priors = @{ DUPLICATE = @($rec) }
+                }
+                'switched-off' { $offTokens = @{ $script:upn = @{ $Spelling = $Off } } }
+            }
+            $tenant = script:New-DlpTenant -Compliance (script:New-CoveredData) -OffTokens $offTokens
+            Test-LoaFullExchangeRemains -Ctx (script:New-DlpCtx -Skus @('SPE_E3', 'EXCHANGESTANDARD')) -Tenant $tenant -PriorResults $priors -RemovedSkus $removed
+        }
+    }
+    It 'counts the plan while no list names it' { script:Test-FerRemains 'none' '' | Should -BeTrue }
+    It 'does not count a plan the <List> list names with <How>' -ForEach $script:ferCases {
+        script:Test-FerRemains $List $Spelling | Should -BeFalse
+    }
+    It 'still counts the plan when the <_> list names another license with the same extra characters' -ForEach @('removed', 'claimed', 'switched-off') {
+        script:Test-FerRemains $_ " $([char]0xFEFF)EXCHANGE$([char]0x200B)ENTERPRISE " | Should -BeTrue
+    }
+    It 'still counts the plan when only another service of that license is switched off' {
+        script:Test-FerRemains 'switched-off' ' EXCHANGESTANDARD' -Off @('YAMMER_ENTERPRISE') | Should -BeTrue
+    }
+    It 'reads both entries where one license stands in the switched-off list twice' {
+        $entry = [ordered]@{ 'EXCHANGESTANDARD' = @('EXCHANGE_S_STANDARD'); ' EXCHANGESTANDARD' = @('YAMMER_ENTERPRISE') }
+        $tenant = script:New-DlpTenant -Compliance (script:New-CoveredData) -OffTokens @{ $script:upn = $entry }
+        Test-LoaFullExchangeRemains -Ctx (script:New-DlpCtx -Skus @('SPE_E3', 'EXCHANGESTANDARD')) -Tenant $tenant -PriorResults @{} -RemovedSkus @('SPE_E3') | Should -BeFalse
+    }
+}

@@ -2213,6 +2213,17 @@ Describe 'Product section stays count-only by design (decision D7)' {
         $saRow.'Annual Amount (EUR)' | Should -BeNullOrEmpty -Because 'the Product section is documented count-only, even when real savings exist'
     }
 
+    It 'the SharePoint row says what it counts: every holder of SharePoint Plan 2, a standalone license included (register item 48)' {
+        $rows = @(
+            (New-MockUserRow -UPN 'suite@c.com' -AnnualCost 476.04 -Category 'SharePoint Underutilization' -Tags 'SPO_PLAN_MISMATCH')
+            (New-MockUserRow -UPN 'standalone@c.com' -AnnualCost 100 -Category 'SharePoint Underutilization' -Tags 'SPO_PLAN_MISMATCH')
+        )
+        $spRows = @(Build-ExecutiveSummary -UserRows $rows -SkuInventoryData @{} | Where-Object { $_.Tier -eq 'Product' -and $_.Category -like 'SharePoint Underutilization*' })
+        $spRows.Count | Should -Be 1
+        $spRows[0].Category | Should -BeExactly 'SharePoint Underutilization (SharePoint Plan 2, activity zero or unknown)'
+        $spRows[0].Users | Should -Be 2
+    }
+
     It 'Product section source carries the count-only convention comment (D7 documentation requirement)' {
         $source = Get-Content (Join-Path $PSScriptRoot '..' 'modules' 'SummaryEngine.psm1') -Raw
         $source | Should -Match 'D7' -Because 'the Product section blank-amount convention must be documented in source, not left implicit'

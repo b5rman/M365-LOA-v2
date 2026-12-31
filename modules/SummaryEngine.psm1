@@ -1691,7 +1691,7 @@ function Build-ExecutiveSummary {
     & $addRow "Product" "Visio Seeded Overlap (Plan 1 alongside suite)" (& $tagCount @('VISIO_SEEDED')) "" ""
     & $addRow "Product" "Archive Add-On Waste (redundant or unprovisioned)" (& $tagCount @('ARCHIVE_WASTE','REDUNDANT_ARCHIVE','OVER_LICENSED_ARCHIVE')) "" ""
     & $addRow "Product" "OneDrive Kiosk Risk (F1/F3 near 2 GB ceiling)" (& $tagCount @('OD_KIOSK_WASTE')) "" ""
-    & $addRow "Product" "SharePoint Underutilization (E3/E5 zero SP)" (& $tagCount @('SPO_PLAN_MISMATCH')) "" ""
+    & $addRow "Product" "SharePoint Underutilization (SharePoint Plan 2, activity zero or unknown)" (& $tagCount @('SPO_PLAN_MISMATCH')) "" ""
     & $addRow "Product" "External Sharing Review (DLP gap)" (& $tagCount @('EXTERNAL_SHARING')) "" ""
 
     # -- Copilot --

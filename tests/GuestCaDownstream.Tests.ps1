@@ -22,6 +22,9 @@ Describe 'Guest replacements through the full ordered pipeline' {
         $retitled=0
         foreach ($record in $arms.Base.Values) { $retitled+=Set-GuestCaPackageTitles $record }
         if (!$retitled) { throw 'No frozen package carried the old title' }
+        # Declared difference: the renamed SharePoint row of the executive summary, once in every frozen record.
+        . "$driver/SummaryLabel.ps1"
+        foreach ($record in $arms.Base.Values) { Set-FrozenSummaryLabel $record }
     }
 
     It 'keeps the original and new bookings for <_> with both text settings' -ForEach @(
