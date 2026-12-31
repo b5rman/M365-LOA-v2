@@ -27,7 +27,7 @@
         # once. Review, because that route needs the legacy-protocol access retired: a Mail Contact
         # cannot sign in, and the protocols follow the signed-in account, which needs a licence. NEVER
         # a return: this file zeroes rather than returns on every arm, because 256 defers on this
-        # tag's presence (see the dormant branch below).
+        # tag's presence (see the dormant branch below). The one exception is a recorded telephone call.
         # Keyed on 130 having FIRED, not on its figure: the protocol use is measured either way, and
         # 130 also books 0 on a person at work, unverified Exchange data or an unpriced target --
         # keyed on the booked figure, those seats lost the caveat and booked the whole licence at
@@ -164,6 +164,10 @@
         # Audit finding 32: the conversion takes every license away, a telephone service included. Asked for an internal target too:
         # that card books nothing, and its package still proposes to retire the account.
         $phoneGate135 = Get-LoaTeamsPhoneGate -Ctx $ctx -Tenant $tenant -PriorResults $priorResults -RemovedSkus @($ctx.SkuList)
+        # A recorded call contradicts a mailbox that only forwards, whatever the gate's state: without a voice license it answers None.
+        # No card then, as in 090, 091, 125, 130 and 256 (owner, 2026-12-30). A return is safe here: 256 defers on this
+        # tag's presence, and on a recorded call it writes no card itself.
+        if ($phoneGate135.CallsRecorded) { return $null }
         $held135 = $dlpBlocked135 -or $phoneGate135.Blocked
         $heldNote135 = "$(if ($phoneGate135.Blocked) { $phoneGate135.Note })$($dlpGate135.Note)"
         $heldClause135 = "A free Mail Contact would remove the mailbox and the license, so that conversion is not proposed while this is open.$heldNote135"

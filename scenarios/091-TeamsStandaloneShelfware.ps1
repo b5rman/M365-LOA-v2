@@ -87,7 +87,9 @@
         # Audit finding 32: where this license is what keeps a telephone service working, it is not put forward. Asked before
         # every return below: the arms that book nothing feed the same "reclaim" package.
         $phoneGate091 = Get-LoaTeamsPhoneGate -Ctx $ctx -Tenant $tenant -PriorResults $priorResults -RemovedSkus @($tsSku)
-        if ($phoneGate091.State -eq 'Calls') { return $null }
+        # A recorded call contradicts "zero Teams activity", whatever the gate's state: without a voice license it answers None (owner,
+        # 2026-12-30; as in 090 and 256).
+        if ($phoneGate091.CallsRecorded) { return $null }
         if ($phoneGate091.Blocked) {
             $tsPriceLabel = if ($tsCost -gt 0) { " ($([char]0x20AC)$($tsCost.ToString('N2', [cultureinfo]::InvariantCulture))/mo)" } else { "" }
             $rec = [Recommendation]::new()
