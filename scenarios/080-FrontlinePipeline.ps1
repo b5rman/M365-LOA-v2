@@ -1042,7 +1042,11 @@
         # Audit finding 10: F1 has no mailbox, and the F3 kiosk mailbox keeps POP access. A full mailbox that stays keeps it too.
         $popUsed080 = (Get-LoaMailProtocolReading -Ctx $ctx -Tenant $tenant -Protocol POP3) -eq 'Used' -and
             -not (Test-LoaFullExchangeRemains -Ctx $ctx -Tenant $tenant -PriorResults $priorResults -RemovedSkus @($userPremiumSku))
-        if ($ctx.EmailTotal -eq 0 -and [int]$ctx.EmailRead -eq 0 -and $ctx.ODTotal -eq 0 -and $ctx.SPTotal -eq 0 -and $null -ne $ctx.MailboxSizeMB -and $ctx.MailboxSizeMB -lt 5 -and $ctx.Email -and $ctx.OneDrive -and $cpcPrereqSkus080.Count -eq 0 -and -not $popUsed080 -and $ppUse080.State -ne 'Positive' -and -not $authoringBlocks080) {
+        # Owner decision 2026-12-30 (register item 35): F1 gives no mailbox, so each reason card 265 holds its F1 move on (Get-LoaMailboxNeed)
+        # keeps the account on the F3 target, whose kiosk mailbox stays. A full mailbox that stays on the account answers them all.
+        $mailboxNeeded080 = -not $tenant -or (@((Get-LoaMailboxNeed -Ctx $ctx -Tenant $tenant).Reasons).Count -gt 0 -and
+            -not (Test-LoaFullExchangeRemains -Ctx $ctx -Tenant $tenant -PriorResults $priorResults -RemovedSkus @($userPremiumSku)))
+        if (-not $mailboxNeeded080 -and $ctx.EmailTotal -eq 0 -and [int]$ctx.EmailRead -eq 0 -and $ctx.ODTotal -eq 0 -and $ctx.SPTotal -eq 0 -and $null -ne $ctx.MailboxSizeMB -and $ctx.MailboxSizeMB -lt 5 -and $ctx.Email -and $ctx.OneDrive -and $cpcPrereqSkus080.Count -eq 0 -and -not $popUsed080 -and $ppUse080.State -ne 'Positive' -and -not $authoringBlocks080) {
             $targetSku = $f1TargetSku
             $targetPrice = Get-SkuMonthlyPrice $targetSku
             $isF1Target = $true
