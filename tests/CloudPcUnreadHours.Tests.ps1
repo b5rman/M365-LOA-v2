@@ -570,8 +570,10 @@ Describe 'Card 215 -- the Windows license beside a Cloud PC with unread hours' {
         $card[0].Savings | Should -Be $script:cuhWinAnnual
     }
 
-    It 'books it as before when one of two Cloud PCs was never signed into and every hours cell was read (control)' {
-        $card = Get-CuhWindowsCard (Get-CuhRun -Cells '0', '0' -NeverSignedIn 'false', 'true' -Days '40' -WindowsOnMac)
+    # Pins the behaviour of the per-user flag where NO hours cell is unread, on purpose: there one never-signed-in row still
+    # stands for the user, 12 read hours on the other Cloud PC or not. This change leaves that as it was.
+    It 'keeps the any-row never-signed-in flag where every hours cell was read: 12 read hours beside a never-signed-in Cloud PC still book (control)' {
+        $card = Get-CuhWindowsCard (Get-CuhRun -Cells '12', '0' -NeverSignedIn 'false', 'true' -Days '40' -WindowsOnMac)
         $card.Count | Should -Be 1
         $card[0].Savings | Should -Be $script:cuhWinAnnual
     }
@@ -616,6 +618,14 @@ Describe 'Card 271 -- Office never activated beside a Cloud PC with unread hours
         $card = Get-CuhOfficeCard (Get-CuhRun -Cells '""', '0' -NeverSignedIn 'true' -Days 'null' -NoOfficeRoute)
         $card.Count | Should -Be 1
         $card[0].Text | Should -Match "The assigned Cloud PC shows no connection in the report's window"
+    }
+
+    # As on card 215: with no unread cell the any-row flag stands as before, on purpose.
+    It 'keeps the any-row never-signed-in flag where every hours cell was read: says no connection beside 12 read hours (control)' {
+        $card = Get-CuhOfficeCard (Get-CuhRun -Cells '12', '0' -NeverSignedIn 'false', 'true' -Days '40' -NoOfficeRoute)
+        $card.Count | Should -Be 1
+        $card[0].Text | Should -Match "The assigned Cloud PC shows no connection in the report's window"
+        $card[0].Text | Should -Not -Match 'connected hours'
     }
 
     It 'names the hours that were read beside an unread cell' {
