@@ -553,6 +553,28 @@ Describe 'Card 215 -- the Windows license beside a Cloud PC with unread hours' {
         $card[0].Savings | Should -Be 0
         $card[0].Text | Should -Match 'Cloud PC shows recent use'
     }
+
+    # The per-user never-signed-in flag is true when any row says so; card 215 skips both hedges on it.
+    It 'holds it as unverified when one Cloud PC was signed into with unread hours and the other never was' {
+        $card = Get-CuhWindowsCard (Get-CuhRun -Cells '""', '0' -NeverSignedIn 'false', 'true' -Days '40' -WindowsOnMac)
+        $card.Count | Should -Be 1
+        $card[0].Savings | Should -BeOfType [decimal]
+        $card[0].Savings | Should -Be 0
+        $card[0].Confidence | Should -Be 'Review'
+        $card[0].Text | Should -Match 'could not be verified'
+    }
+
+    It 'books the Windows license when every Cloud PC row says never signed into, unread hours or not (control)' {
+        $card = Get-CuhWindowsCard (Get-CuhRun -Cells '""', '0' -NeverSignedIn 'true' -Days 'null' -WindowsOnMac)
+        $card.Count | Should -Be 1
+        $card[0].Savings | Should -Be $script:cuhWinAnnual
+    }
+
+    It 'books it as before when one of two Cloud PCs was never signed into and every hours cell was read (control)' {
+        $card = Get-CuhWindowsCard (Get-CuhRun -Cells '0', '0' -NeverSignedIn 'false', 'true' -Days '40' -WindowsOnMac)
+        $card.Count | Should -Be 1
+        $card[0].Savings | Should -Be $script:cuhWinAnnual
+    }
 }
 
 Describe 'Card 271 -- Office never activated beside a Cloud PC with unread hours' {
@@ -572,8 +594,35 @@ Describe 'Card 271 -- Office never activated beside a Cloud PC with unread hours
     ) {
         $card = Get-CuhOfficeCard (Get-CuhRun -Cells $Cell -Days '40' -NoOfficeRoute)
         $card.Count | Should -Be 1
-        $card[0].Text | Should -Match 'the connection report returned no readable connected hours for it -- verify Cloud PC use'
-        $card[0].Text | Should -Not -Match 'no usage row|shows no connection'
+        $card[0].Text | Should -Match 'the connection report returned no readable connected hours for at least one Cloud PC of this account -- verify Cloud PC use'
+        $card[0].Text | Should -Not -Match 'no usage row|shows no connection|hours for it'
+    }
+
+    It 'says so for at least one Cloud PC when the other read 0 hours' {
+        $card = Get-CuhOfficeCard (Get-CuhRun -Cells '""', '0' -Days '40' -NoOfficeRoute)
+        $card.Count | Should -Be 1
+        $card[0].Text | Should -Match 'no readable connected hours for at least one Cloud PC of this account'
+        $card[0].Text | Should -Not -Match 'no usage row|shows no connection|hours for it'
+    }
+
+    It 'says so when one Cloud PC was signed into with unread hours and the other never was' {
+        $card = Get-CuhOfficeCard (Get-CuhRun -Cells '""', '0' -NeverSignedIn 'false', 'true' -Days '40' -NoOfficeRoute)
+        $card.Count | Should -Be 1
+        $card[0].Text | Should -Match 'no readable connected hours for at least one Cloud PC of this account'
+        $card[0].Text | Should -Not -Match 'shows no connection'
+    }
+
+    It 'says the Cloud PC shows no connection when every row says never signed into (control)' {
+        $card = Get-CuhOfficeCard (Get-CuhRun -Cells '""', '0' -NeverSignedIn 'true' -Days 'null' -NoOfficeRoute)
+        $card.Count | Should -Be 1
+        $card[0].Text | Should -Match "The assigned Cloud PC shows no connection in the report's window"
+    }
+
+    It 'names the hours that were read beside an unread cell' {
+        $card = Get-CuhOfficeCard (Get-CuhRun -Cells '""', '4' -Days '40' -NoOfficeRoute)
+        $card.Count | Should -Be 1
+        $card[0].Text | Should -Match 'The assigned Cloud PC shows 4 connected hours'
+        $card[0].Text | Should -Not -Match 'no readable connected hours'
     }
 
     It 'keeps the no-row sentence for a tenant context without the unread map (control)' {

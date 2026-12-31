@@ -200,18 +200,22 @@
         $naCpcHeld = @($ctx.SkuList | Where-Object { $_ -match '^(CPC_|Windows_365_)' }).Count -gt 0
         $naCpcUsageLoaded = ($tenant.ContainsKey('CloudPcUsageLoaded') -and [bool]$tenant.CloudPcUsageLoaded)
         $naCpcHours = if (-not [string]::IsNullOrWhiteSpace([string]$ctx.CpcUsageHours)) { [decimal]$ctx.CpcUsageHours } else { $null }
+        # The per-user never-signed-in flag is true when ANY Cloud PC row says so. Beside a row with unread hours it
+        # stands only when EVERY row says so: a Cloud PC that was signed into may still be the route to Office.
+        $naCpcUnread = Get-LoaCpcUnreadHours -Ctx $ctx -Tenant $tenant
+        $naCpcNeverSignedIn = $ctx.CpcNeverSignedIn -and ($null -eq $naCpcUnread -or $naCpcUnread.EveryNeverSignedIn -eq $true)
         $verifyClause = if ($hasConfirmedRoute) {
             ""
         } elseif ($naCpcHeld) {
             if (-not $naCpcUsageLoaded) {
                 " A Cloud PC license is assigned but its connection data was not collected this run -- verify Cloud PC use (plus Citrix or web/mobile usage outside the report window) before any change."
-            } elseif ($ctx.CpcNeverSignedIn -or ($null -ne $naCpcHours -and $naCpcHours -le 0)) {
+            } elseif ($naCpcNeverSignedIn -or ($null -ne $naCpcHours -and $naCpcHours -le 0)) {
                 " The assigned Cloud PC shows no connection in the report's window, so it is not a mitigating route -- verify $(if ($naSharedNote) { 'shared computer use, and' } else { 'only' }) Citrix or web/mobile usage outside the report window before any change."
             } elseif ($null -ne $naCpcHours) {
                 $naCpcHoursDisp = if ($naCpcHours -eq 1) { '1 connected hour' } else { "$naCpcHours connected hours" }
                 " The assigned Cloud PC shows $naCpcHoursDisp in the report's window -- Office use there would not appear as a local activation, so weigh that route before any change."
-            } elseif ($null -ne (Get-LoaCpcUnreadHours -Ctx $ctx -Tenant $tenant)) {
-                " A Cloud PC license is assigned but the connection report returned no readable connected hours for it -- verify Cloud PC use (plus Citrix or web/mobile usage outside the report window) before any change."
+            } elseif ($null -ne $naCpcUnread) {
+                " A Cloud PC license is assigned but the connection report returned no readable connected hours for at least one Cloud PC of this account -- verify Cloud PC use (plus Citrix or web/mobile usage outside the report window) before any change."
             } else {
                 " A Cloud PC license is assigned but the connection report returned no usage row for it -- verify Cloud PC use (plus Citrix or web/mobile usage outside the report window) before any change."
             }

@@ -209,7 +209,12 @@
         $cpcAllBusiness215 = $hasCpcSku -and (@($cpcSkus215 | Where-Object { $_ -notmatch '^(CPC_B_|Windows_365_Business)' }).Count -eq 0)
         $cpcActivelyUsed = $false
         $cpcUnverifiedGap = $false
-        if ($hasCpcSku -and -not $ctx.CpcNeverSignedIn) {
+        # The per-user never-signed-in flag is true when ANY Cloud PC row says so. Beside a row with unread hours it
+        # stands only when EVERY row says so (the rule card 150 books on): otherwise a Cloud PC that was signed into
+        # and whose hours were not measured would skip both hedges below.
+        $cpcUnread215 = Get-LoaCpcUnreadHours -Ctx $ctx -Tenant $tenant
+        $cpcNeverSignedIn215 = $ctx.CpcNeverSignedIn -and ($null -eq $cpcUnread215 -or $cpcUnread215.EveryNeverSignedIn -eq $true)
+        if ($hasCpcSku -and -not $cpcNeverSignedIn215) {
             # Missing-value semantics (CodeRabbit, PR #39): $null, '' and whitespace-only all
             # count as ABSENT data -- [int]'   ' casts to 0 in PowerShell, so an unguarded
             # cast would read a whitespace CpcDaysSinceSignIn as "0 days ago" and wrongly
@@ -220,7 +225,7 @@
             $cpcHasUsageHours = (-not $cpcHoursMissing -and [double]$ctx.CpcUsageHours -gt 0)
             if ($cpcRecentConnection -or $cpcHasUsageHours) {
                 $cpcActivelyUsed = $true
-            } elseif ($cpcHoursMissing -and ($cpcDaysMissing -or $null -ne (Get-LoaCpcUnreadHours -Ctx $ctx -Tenant $tenant))) {
+            } elseif ($cpcHoursMissing -and ($cpcDaysMissing -or $null -ne $cpcUnread215)) {
                 # CPC SKU is provisioned but no usage/connection data came back for this user --
                 # unverifiable, not confirmed-idle (mirrors 150-CloudPcUtilization's DATA GAP path).
                 # The same holds for a report row whose connected hours could not be read (a blank, text, a JSON null),
