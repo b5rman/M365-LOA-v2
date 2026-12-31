@@ -929,14 +929,14 @@ Describe 'Card 232 reads every Entra ID Governance and Entra Suite spelling (reg
         $script:gfStepUp = 'Microsoft_Entra_Suite_Step_Up_for_Microsoft_Entra_ID_P2'
         # 232's real Evaluate on its own: the card before any earlier card has claimed a license.
         function script:Invoke-Gf232 {
-            param([Parameter(Mandatory)] [string[]]$Skus, $Tenant = (New-EgTenant -NoKey))
-            $out = @(& (Get-EgDefinition 'ENTRA_SUITE_OVERLAP').Evaluate (New-EgCtx -Skus $Skus) @{} $Tenant | Where-Object { $_ })
+            param([Parameter(Mandatory)] [string[]]$Skus, $Tenant = (New-EgTenant -NoKey), [hashtable]$Prior = @{})
+            $out = @(& (Get-EgDefinition 'ENTRA_SUITE_OVERLAP').Evaluate (New-EgCtx -Skus $Skus) $Prior $Tenant | Where-Object { $_ })
             return , $out
         }
         # Every scenario in priority order, then the real row.
         function script:Invoke-GfSeat {
-            param([Parameter(Mandatory)] [string[]]$Skus, $Tenant = (New-EgTenant -NoKey))
-            $ctx = New-EgCtx -Skus $Skus
+            param([Parameter(Mandatory)] [string[]]$Skus, $Tenant = (New-EgTenant -NoKey), [hashtable]$Set = @{})
+            $ctx = New-EgCtx -Skus $Skus -Set $Set
             Reset-ScenarioErrorTotal
             $recs = @(Invoke-Scenarios -Scenarios @($script:egScenarios | Sort-Object { $_.Priority }) -Context $ctx -TenantContext $Tenant | Where-Object { $_ })
             if ((Get-ScenarioErrorTotal) -gt 0) { throw 'an Evaluate threw (Invoke-Scenarios swallows it)' }
@@ -944,6 +944,13 @@ Describe 'Card 232 reads every Entra ID Governance and Entra Suite spelling (reg
         }
         function script:Get-GfStamp { param($Rec) if ($Rec.Metadata -and $Rec.Metadata.ContainsKey('FlaggedSkus')) { [string[]]$Rec.Metadata['FlaggedSkus'] } }
         function script:Get-GfClaims { param($Recs, [string]$Sku) $hits = @($Recs | Where-Object { $_.Savings -gt 0 -and @(Get-GfStamp $_) -contains $Sku }); return , $hits }
+        # 160's card as an earlier card: the amount it books and the licenses it names.
+        function script:New-GfRoomPrior {
+            param([decimal]$Savings, [string[]]$Named)
+            $rec = [Recommendation]::new()
+            $rec.Tag = 'ROOM_EQUIPMENT'; $rec.Tier = 2; $rec.Savings = $Savings; $rec.Confidence = 'High'; $rec.Metadata = @{ FlaggedSkus = $Named }
+            @{ ROOM_EQUIPMENT = @($rec) }
+        }
         function script:Assert-GfRow {
             param($Seat, [decimal]$Amount)
             $value = $Seat.Row.'Estimated Annual Savings (EUR)'
@@ -1065,6 +1072,42 @@ Describe 'Card 232 reads every Entra ID Governance and Entra Suite spelling (reg
         $cards = Invoke-Gf232 -Skus (@('SPE_F1', 'AAD_PREMIUM_P2') + $Order)
         $cards.Count | Should -Be 1
         $cards[0].Savings | Should -Be 58.08d
+    }
+
+    # The seat sweep of 2026-12-31: on a disabled room 160 books every license on the account, and 232 booked the governance license again.
+    It 'on a room, 160 books the whole stack and 232 adds nothing: <Skus>' -ForEach @(
+        @{ Skus = @('SPE_F1', 'ENTRA_SUITE', 'ENTRA_ID_GOVERNANCE_FLW'); Alone = 49.20d }
+        @{ Skus = @('SPE_F1', 'Microsoft_Entra_Suite', 'ENTRA_ID_GOVERNANCE_P2'); Alone = 42.00d }
+        @{ Skus = @('SPE_F1', 'ENTRA_SUITE_FLW', 'ENTRA_ID_GOVERNANCE'); Alone = 73.20d }
+        @{ Skus = @('SPE_F1', 'AAD_PREMIUM_P2', 'ENTRA_ID_GOVERNANCE_FLW'); Alone = 34.08d }
+        @{ Skus = @('SPE_E3', 'AAD_PREMIUM_P2', 'ENTRA_ID_GOVERNANCE'); Alone = 58.08d }) {
+        $room = @{ IsRoomOrEquipment = $true; MailboxType = 'RoomMailbox'; IsAccountEnabled = $false; LastSignIn = ''; DaysSinceSignIn = '' }
+        $seat = Invoke-GfSeat -Skus $Skus -Set $room
+        $booked = @($seat.Recs | Where-Object { $_.Tag -eq 'ROOM_EQUIPMENT' -and $_.Savings -gt 0 })
+        $booked.Count | Should -Be 1 -Because 'the case stands on a booked room card'
+        @(Get-GfStamp $booked[0]) | Should -Contain $Skus[-1]
+        @($seat.Recs | Where-Object { $_.Tag -in 'ENTRA_SUITE_OVERLAP', 'ENTRA_BUNDLE' }).Count | Should -Be 0
+        [math]::Round([decimal]($seat.Recs | Measure-Object -Property Savings -Sum).Sum, 2) | Should -BeLessOrEqual ([decimal]$seat.Ctx.AnnualCost)
+        Assert-GfRow $seat $booked[0].Savings
+        (Invoke-Gf232 -Skus $Skus)[0].Savings | Should -Be $Alone -Because 'control: without the room card the same licenses book'
+    }
+    It 'beside <Suite>, a room card at <Savings> naming <Named> leaves 232 with <Left>' -ForEach @(
+        @{ Suite = 'ENTRA_SUITE'; Savings = 283.08; Named = @('SPE_F1', 'ENTRA_ID_GOVERNANCE_FLW'); Left = @('ENTRA_ID_GOVERNANCE') }
+        @{ Suite = 'ENTRA_SUITE'; Savings = 283.08; Named = @('SPE_F1', 'ENTRA_ID_GOVERNANCE'); Left = @('ENTRA_ID_GOVERNANCE_FLW') }
+        @{ Suite = 'ENTRA_SUITE'; Savings = 27.60; Named = @('SPE_F1'); Left = @('ENTRA_ID_GOVERNANCE', 'ENTRA_ID_GOVERNANCE_FLW') }
+        @{ Suite = 'ENTRA_SUITE'; Savings = 0; Named = @('ENTRA_ID_GOVERNANCE', 'ENTRA_ID_GOVERNANCE_FLW'); Left = @('ENTRA_ID_GOVERNANCE', 'ENTRA_ID_GOVERNANCE_FLW') }) {
+        $cards = Invoke-Gf232 -Skus @('SPE_F1', $Suite, 'ENTRA_ID_GOVERNANCE', 'ENTRA_ID_GOVERNANCE_FLW') -Prior (New-GfRoomPrior -Savings $Savings -Named $Named)
+        @($cards | ForEach-Object { Get-GfStamp $_ }) | Should -Be $Left
+        @($cards | Where-Object { $_.Savings -le 0 }).Count | Should -Be 0
+    }
+    It 'beside Entra ID P2, a room card at <Savings> naming <Named> leaves <Count> consolidation card(s)' -ForEach @(
+        @{ Savings = 109.68; Named = @('AAD_PREMIUM_P2'); Count = 0 }
+        @{ Savings = 49.20; Named = @('ENTRA_ID_GOVERNANCE_FLW'); Count = 0 }
+        @{ Savings = 27.60; Named = @('SPE_F1'); Count = 1 }
+        @{ Savings = 0; Named = @('AAD_PREMIUM_P2', 'ENTRA_ID_GOVERNANCE_FLW'); Count = 1 }) {
+        $cards = Invoke-Gf232 -Skus @('SPE_F1', 'AAD_PREMIUM_P2', 'ENTRA_ID_GOVERNANCE_FLW') -Prior (New-GfRoomPrior -Savings $Savings -Named $Named)
+        $cards.Count | Should -Be $Count
+        if ($Count -eq 1) { $cards[0].Tag | Should -Be 'ENTRA_BUNDLE'; $cards[0].Savings | Should -Be 34.08d }
     }
 
     It 'the Frontline Entra Suite keeps the licence ruling: P2 beside it goes to P1 through 200, no card removes it, and no suite is offered (<Base>)' -ForEach @(@{ Base = @() }, @{ Base = @('SPE_F1') }) {

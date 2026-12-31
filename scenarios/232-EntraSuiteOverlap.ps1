@@ -88,6 +88,17 @@
         # 2026-10-09 hold ruling: a removal that waits on a litigation hold (Metadata.HoldBlocked) is not a claim against this card -- its remedy keeps the Exchange plan and archive.
         if (Test-ForwardingReclaimBooked $priorResults -HoldSafe) { return $null }
 
+        # ROOM_EQUIPMENT (2026-12-31, seat sweep): 160 puts the licenses on a room or equipment account
+        # forward for removal, books them in full and stamps each one it priced. A governance license or
+        # an Entra ID P2 it names is not booked again by Checks 1 and 2 (measured: 73.20 beside 160's
+        # 182.28 on an account costing 182.28). Same reader as 180 and 250. SAVINGS-AWARE: a room card at
+        # 0 keeps the license, so the overlap stays live. Read per license, not as a return: a license
+        # 160 left out of its figure keeps its card.
+        $roomClaimedSkus232 = if ($priorResults.ContainsKey('ROOM_EQUIPMENT')) {
+            @($priorResults['ROOM_EQUIPMENT'] | Where-Object { $_.Savings -gt 0 } |
+                ForEach-Object { if ($_.Metadata -and $_.Metadata.ContainsKey('FlaggedSkus')) { $_.Metadata.FlaggedSkus } })
+        } else { @() }
+
         $results = [System.Collections.Generic.List[Recommendation]]::new()
 
         # Detect Entra-related SKUs. Real Graph skuPartNumbers are the long-form
@@ -156,6 +167,7 @@
             foreach ($gov in $heldGov232) {
                 # 2026-10-09 hold ruling: a removal that waits on a litigation hold (Metadata.HoldBlocked) is not a claim against this card -- its remedy keeps the Exchange plan and archive.
                 if (Test-SkuClaimedByPrior -PriorResults $priorResults -Tags @('DUPLICATE', 'DUPLICATE_REVIEW') -Sku $gov.Sku -HoldSafe) { continue }
+                if ($roomClaimedSkus232 -contains $gov.Sku) { continue }
                 # Price off the HELD partnumber. Only the two spellings of the full product share a
                 # price: the other products cost less, so borrowing its row would overstate them.
                 $govMonthly = Get-SkuMonthlyPrice $gov.Sku
@@ -234,7 +246,9 @@
         # With a full and a Frontline license both held, the full one is priced (it sorts first).
         $bundleGov232 = $heldGov232 | Select-Object -First 1
         $stepUpNeedsP2 = @($heldGov232 | Where-Object { $_.NeedsP2 }).Count -gt 0
-        if ($hasEntraP2 -and $bundleGov232 -and -not $stepUpNeedsP2 -and -not $hasEntraSuite -and
+        # Once 160 removes the P2 or the governance license there is nothing left to consolidate.
+        $roomClaimedPair232 = $roomClaimedSkus232 -contains 'AAD_PREMIUM_P2' -or ($bundleGov232 -and $roomClaimedSkus232 -contains $bundleGov232.Sku)
+        if ($hasEntraP2 -and $bundleGov232 -and -not $stepUpNeedsP2 -and -not $roomClaimedPair232 -and -not $hasEntraSuite -and
             -not (Test-SkuClaimedByPrior -PriorResults $priorResults -Tags @('DEFENDER_OVERLAP', 'DUPLICATE', 'DUPLICATE_REVIEW') -Sku 'AAD_PREMIUM_P2' -HoldSafe)) {
             $otherP1Skus = @($ctx.SkuList | Where-Object {
                 $_ -ne 'AAD_PREMIUM_P2' -and (Get-PlanCapabilities $_) -and
