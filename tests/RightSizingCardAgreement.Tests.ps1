@@ -891,6 +891,15 @@ Describe 'The view does not withhold a move for the mailbox size where both plan
         }
         $codes | Should -Contain 'MAILBOX_QUOTA'
     }
+    It 'asks the question as before, without an error, where the catalogue has no license contents at all' {
+        $sku = $script:rsSku.Clone()
+        $sku.Remove('SuiteIncludes')
+        $row = [pscustomobject]@{ 'Assigned Licenses' = 'SPE_E5'; 'Mailbox Size (MB)' = '60000' }
+        $codes = InModuleScope TargetLicense -Parameters @{ r = $row; sd = $sku } {
+            @((Get-TargetLicenseBlockers -UserRow $r -CandidateTier 'E3' -CurrentTier 'E5' -Family 'Enterprise' -CurrentBaseSku 'SPE_E5' -SkuData $sd).Codes)
+        }
+        $codes | Should -Contain 'MAILBOX_QUOTA'
+    }
 }
 
 # Register item 39 (owner, 2026-12-30). The plan files a row under one card. Where that card is another one (a duplicate license), the move's
@@ -928,8 +937,8 @@ Describe 'The view counts a move as captured where its own card booked it behind
     }
     It 'counts no more than the card booked: <Name>' -ForEach @(
         @{ Name = 'less than the move is worth'; Breakdown = 'DUPLICATE=76.92;E3_TO_E1=120.00'; Savings = '196.92'; Committed = 120d }
-        @{ Name = 'the row total leaves only part of it'; Breakdown = 'DUPLICATE=300.00;E3_TO_E1=371.64'; Savings = '476.04'; Committed = 176.04d }
-        @{ Name = 'a third card has its own part'; Breakdown = 'DUPLICATE=76.92;PBI_SHELFWARE=100.00;E3_TO_E1=371.64'; Savings = '400.00'; Committed = 223.08d }
+        @{ Name = 'the row total leaves only part of it'; Breakdown = 'DUPLICATE=300.00;E3_TO_E1=371.64'; Savings = '476.04'; Committed = 176.04d; ByTotal = $true }
+        @{ Name = 'a third card has its own part'; Breakdown = 'DUPLICATE=76.92;PBI_SHELFWARE=100.00;E3_TO_E1=371.64'; Savings = '400.00'; Committed = 223.08d; ByTotal = $true }
         @{ Name = 'two cards share the tag of the move'; Breakdown = 'DUPLICATE=76.92;E3_TO_E1=60.00;E3_TO_E1=60.00'; Savings = '196.92'; Committed = 120d }
         @{ Name = 'the row total is above what the cards name'; Breakdown = 'DUPLICATE=76.92;E3_TO_E1=120.00'; Savings = '300.00'; Committed = 120d }
     ) {
@@ -937,7 +946,12 @@ Describe 'The view counts a move as captured where its own card booked it behind
         Assert-RsTotals $run -Opportunity 405.48d -Committed $Committed -Additional (405.48d - $Committed)
         $run.View.Confidence | Should -BeExactly 'Review'
         $run.View.Divergence | Should -BeTrue
-        $run.View.Evidence | Should -BeLike '*The card for this move booked less than this base move*only what it booked counts as captured*'
+        $byCard = 'The card for this move booked less than this base move and may name another plan -- only what it booked counts as captured; review which plan applies.'
+        $byRow = 'The booked savings on this account leave only part of this base move -- only that part counts as captured; review which plan applies.'
+        $said, $notSaid = if ($ByTotal) { $byRow, $byCard } else { $byCard, $byRow }
+        $run.View.Evidence | Should -BeLike "*$said*"
+        $run.View.Evidence | Should -Not -BeLike "*$notSaid*"
+        $run.View.DivergenceNote | Should -BeExactly $said
         $run.View.Evidence | Should -Not -BeLike '*The package the plan files this account under booked less*'
     }
     It 'reads the move whose tag the row carries, not another one the amounts name' {
@@ -949,23 +963,28 @@ Describe 'The view counts a move as captured where its own card booked it behind
         @{ Name = 'another card already takes the whole row'; Tags = 'DUPLICATE; E3_TO_E1'; Breakdown = 'DUPLICATE=476.04;E3_TO_E1=371.64'; Savings = '476.04' }
         @{ Name = 'the amount belongs to a tag the row does not carry'; Tags = 'DUPLICATE'; Breakdown = 'DUPLICATE=76.92;E3_TO_E1=371.64'; Savings = '448.56' }
         @{ Name = 'the plan moves the account to a larger suite'; Tags = 'SUITE_INVERSION; E3_TO_E1'; Breakdown = 'SUITE_INVERSION=76.92;E3_TO_E1=371.64'; Savings = '448.56' }
+        @{ Name = 'a larger suite booked as well, behind the duplicate'; Tags = 'DUPLICATE; E5_CONSOLIDATION; E3_TO_E1'; Breakdown = 'DUPLICATE=76.92;E5_CONSOLIDATION=20.00;E3_TO_E1=371.64'; Savings = '468.56' }
     ) {
         $run = Get-RsRun (New-RsPlainE3) -Cells (Get-RsCells $Tags $Breakdown $Savings)
         Assert-RsTotals $run -Opportunity 405.48d -Committed 0d -Additional 405.48d
         $run.View.Realization | Should -BeExactly 'Additional'
         $run.View.Evidence | Should -BeLike $script:rsUnpackaged
     }
+    It 'still counts the move beside a card for a larger suite that booked nothing' {
+        $run = Get-RsRun (New-RsPlainE3) -Cells (Get-RsCells 'DUPLICATE; E5_CONSOLIDATION; E3_TO_E1' 'DUPLICATE=76.92;E3_TO_E1=371.64' '448.56')
+        Assert-RsTotals $run -Opportunity 405.48d -Committed 371.64d -Additional 33.84d
+    }
     It 'counts nothing on an export without the Savings Breakdown column' {
         $run = Get-RsRun (New-RsSeat -Skus @('SPE_E3', 'AAD_PREMIUM') -Set @{ MailboxSizeMB = 3000 }) -Drop 'Savings Breakdown'
         Assert-RsTotals $run -Opportunity 405.48d -Committed 0d -Additional 405.48d
     }
     It 'keeps the ceiling for a move to Exchange Online alone: booked <Booked>' -ForEach @(
-        @{ Booked = '100.00'; Savings = '176.92'; Committed = 100d }
-        @{ Booked = '380.00'; Savings = '456.92'; Committed = 371.64d }
+        @{ Booked = '100.00'; Savings = '176.92'; Committed = 100d; Note = 'the base view books only the amount captured for that move.' }
+        @{ Booked = '380.00'; Savings = '456.92'; Committed = 371.64d; Note = 'the base view books only the conservative ladder E1 delta.' }
     ) {
         $run = Get-RsRun (New-RsPlainE3) -Cells (Get-RsCells 'DUPLICATE; EXO_ONLY_DOWNGRADE' "DUPLICATE=76.92;EXO_ONLY_DOWNGRADE=$Booked" $Savings)
         Assert-RsTotals $run -Opportunity 405.48d -Committed $Committed -Additional (405.48d - $Committed)
-        $run.View.DivergenceNote | Should -BeLike 'Plan package moves this user off-ladder to standalone Exchange*'
+        $run.View.DivergenceNote | Should -BeExactly "Plan package moves this user off-ladder to standalone Exchange; $Note"
     }
     It 'leaves a row filed under the move itself as it was: the ceiling applies behind another card only' {
         $run = Get-RsRun (New-RsPlainE3) -Cells (Get-RsCells 'E3_TO_E1; DUPLICATE' 'E3_TO_E1=120.00;DUPLICATE=76.92' '196.92')

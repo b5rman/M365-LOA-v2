@@ -105,7 +105,9 @@ $script:TlCloudPcStandAsidePattern = '(^|;)\s*(' + (($script:TL_CloudPcStandAsid
 
 # D2 = suite consolidation/upgrade tags. A user carrying one of these is being consolidated UP or
 # sideways by a package while the usage model may still identify a base DOWNGRADE. These tags are
-# NEVER in a slice's RealizingTags, so such a base slice stays Additional (never double-added). The
+# NEVER in a slice's RealizingTags, so none of them commits a base slice (never double-added). Such a slice
+# is Committed only for the base move's own card: where the plan files the row under it, or (register item
+# 39) where it booked behind another card and none of these tags booked. The
 # aggregate's ConsolidationLine counts rows via the IsD2Consolidation flag Build sets from this set.
 # Defined here (Build consumes it); Get-TargetLicenseAggregate references this constant, never
 # redeclares it.
@@ -789,7 +791,7 @@ function Get-TargetLicenseBlockers {
     # Register item 37: not asked where both rungs carry Exchange Online (Plan 2), as Microsoft 365 E5 and E3 do. The mailbox plan does not
     # change, and Get-MailboxQuotaGB answers 50 GB for an enterprise suite that has 100 GB.
     $mbx = Get-TlMeasuredNumber (Get-TlCell $UserRow 'Mailbox Size (MB)')
-    $planRows = if ($SkuData) { $SkuData.SuiteIncludes } else { $null }
+    $planRows = if ($SkuData -and $SkuData.ContainsKey('SuiteIncludes')) { $SkuData.SuiteIncludes } else { $null }
     $samePlan = @($CurrentTier, $CandidateTier | Where-Object {
         $planRows -and $script:TlTierQuotaSku.ContainsKey("$_") -and @($planRows[$script:TlTierQuotaSku["$_"]]) -contains 'EXCHANGEENTERPRISE'
     }).Count -eq 2
@@ -1706,16 +1708,19 @@ function Build-TargetLicenseModel {
     }
     # Register item 39 (owner, 2026-12-30): the plan files a row under ONE card. Where that card realizes no base move (a duplicate license),
     # the move's own card can still have booked, and the package total holds its amount. The base slice then reads that card, up to what the
-    # row total leaves for it once every other booked card is taken off ('Savings Breakdown' is raw, the row total is capped). Not behind a
-    # D2 card: a consolidation upward and this move are alternatives.
+    # row total leaves for it once every other booked card is taken off ('Savings Breakdown' is raw, the row total is capped). Not where a
+    # D2 card booked: a consolidation upward and this move are alternatives.
     $behindTag = ''; $behindEur = [decimal]0
+    $behindByTotal = $false   # the row total, not the card's own amount, sets the ceiling: the row says so
     $moveTags = @($script:TL_BaseTierTags + $script:TL_OffLadderTags)
-    if ($savTag -and $null -ne $bookedByTag -and $moveTags -notcontains $savTag -and $script:TL_D2Tags -notcontains $savTag) {
+    if ($savTag -and $null -ne $bookedByTag -and $moveTags -notcontains $savTag -and
+        @($script:TL_D2Tags | Where-Object { $bookedByTag.ContainsKey($_) -and $bookedByTag[$_] -gt 0 }).Count -eq 0) {
         $behindTag = "$($tags | Where-Object { $moveTags -contains $_ -and $bookedByTag.ContainsKey($_) -and $bookedByTag[$_] -gt 0 } | Select-Object -First 1)"
         if ($behindTag) {
             $othersEur = [decimal]0
             foreach ($key in $bookedByTag.Keys) { if ($key -ne $behindTag) { $othersEur += $bookedByTag[$key] } }
             $behindEur = [Math]::Max([decimal]0, [Math]::Min([decimal]$bookedByTag[$behindTag], [decimal]$savEur - $othersEur))
+            $behindByTotal = $behindEur -lt [decimal]$bookedByTag[$behindTag]
         }
     }
     foreach ($sl in $slices) {
@@ -1765,8 +1770,9 @@ function Build-TargetLicenseModel {
             # halves were not separable, which renaming it would erase.
             if ($sl.Kind -eq 'BaseTier') { $sl.Kind='OffLadderBase' }
             $row.Divergence=$true
-            $row.DivergenceNote='Plan package moves this user off-ladder to standalone Exchange; the base view books only the conservative ladder E1 delta.'
-            if ($null -eq $bookedCap -or $bookedCap -ge [decimal]$sl.MonthlyEUR) { $sl.Realized=$true; $sl.Bucket='Committed'; $finalSlices.Add($sl); $anyRealized=$true; continue }
+            $wholeDelta = $null -eq $bookedCap -or $bookedCap -ge [decimal]$sl.MonthlyEUR
+            $row.DivergenceNote="Plan package moves this user off-ladder to standalone Exchange; the base view books only $(if ($wholeDelta) { 'the conservative ladder E1 delta' } else { 'the amount captured for that move' })."
+            if ($wholeDelta) { $sl.Realized=$true; $sl.Bucket='Committed'; $finalSlices.Add($sl); $anyRealized=$true; continue }
             $impliedTier = $usage.Tier   # booked less than the ladder delta: the ceiling below splits the slice
         }
         if ($isBaseSlice -and $impliedTier -ne $usage.Tier) {
@@ -1833,7 +1839,7 @@ function Build-TargetLicenseModel {
     $row.TargetStack = [string[]]@(@($tgt.TargetSku) + $retained)
 
     # D2 consolidation: the plan consolidates this user up/sideways while the usage model identified a
-    # base downgrade (which stays Additional -- a D2 tag is in no slice's RealizingTags, so nothing is
+    # base downgrade (a D2 tag is in no slice's RealizingTags, so it commits nothing and nothing is
     # double-added). Flag it for the aggregate's ConsolidationLine, which counts IsD2Consolidation.
     if ($isD2 -and -not $row.Divergence) {
         $row.Divergence=$true
@@ -1853,9 +1859,12 @@ function Build-TargetLicenseModel {
     # that proposes a base change, so the E3 rule needs no separate check.
     # Register item 9: the package booked less than this base move, so it may name a dearer plan than the one shown (card 080 names Microsoft 365
     # E3 for a Cloud PC under the tag of its Frontline move). The existing Divergence fields carry it, and the Evidence says it in words.
+    $behindNote = if (-not $behindTag) { '' }
+                  elseif ($behindByTotal) { 'The booked savings on this account leave only part of this base move -- only that part counts as captured; review which plan applies.' }
+                  else { 'The card for this move booked less than this base move and may name another plan -- only what it booked counts as captured; review which plan applies.' }
     if ($bookedCapBound -and -not $row.Divergence) {
         $row.Divergence=$true
-        $row.DivergenceNote='The plan package booked less than this base move and may name another plan -- Committed is what the package booked; review which applies.'
+        $row.DivergenceNote=if ($behindNote) { $behindNote } else { 'The plan package booked less than this base move and may name another plan -- Committed is what the package booked; review which applies.' }
     }
     $conf = 'Medium'
     if ($addon.Review -or $row.Divergence) { $conf='Review' }
@@ -1892,8 +1901,8 @@ function Build-TargetLicenseModel {
     }
     # Identifier-free by contract (SKU / tier / EUR only): the T3 leak test reads this field, and a
     # UPN or display name here would put a person's identity on a customer-facing card.
-    $capCard = if ($behindTag) { 'The card for this move' } else { 'The package the plan files this account under' }
-    $capNote = if ($bookedCapBound) { " $capCard booked less than this base move and may name another plan -- only what it booked counts as captured; review which plan applies." } else { '' }
+    $capNote = if (-not $bookedCapBound) { '' } elseif ($behindNote) { " $behindNote" }
+               else { ' The package the plan files this account under booked less than this base move and may name another plan -- only what it booked counts as captured; review which plan applies.' }
     # Register item 9: Microsoft 365 E3 for a Cloud PC is the assessment's choice, so the row does not say the usage indicates it.
     $usageLead = if ($usage.CloudPcLifted) { "usage indicates a plan below E3, and $($usage.Tier) ($($usage.Teams)) is considered for the Windows 365 Cloud PC" } else { "usage indicates $($usage.Tier) ($($usage.Teams))" }
     $row.Evidence = "Current base $(Format-LoaLicenseList $cur.BaseSku) ($($cur.Tier), $($cur.Teams)) at EUR $(Format-TlAmount $cur.MonthlyEUR)/mo -- $usageLead. Target $(Format-LoaLicenseList $tgt.TargetSku) at EUR $(Format-TlAmount $targetTotal)/mo -- base delta EUR $(Format-TlAmount $delta)/mo (EUR $(Format-TlAmount ($delta*12))/yr).$altNote$addNote$secNote$blkNote$capNote$unpackagedNote"
