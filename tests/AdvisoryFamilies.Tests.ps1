@@ -232,7 +232,7 @@ Describe 'Registration defaults with only retagged outputs' {
     It '<Producer> replaces its default on all <Outputs> output paths' -ForEach @(
         @{Producer='100';Outputs=8}
         @{Producer='110';Outputs=7}
-        @{Producer='150';Outputs=5}
+        @{Producer='150';Outputs=7}
         @{Producer='190';Outputs=5}
         @{Producer='195';Outputs=4}
         @{Producer='210';Outputs=2}

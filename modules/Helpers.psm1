@@ -6103,6 +6103,24 @@ function Test-IsPremiumSuite {
     return $Set.Contains($canonical)
 }
 
+function Get-LoaCpcUnreadHours {
+    <#
+    .SYNOPSIS
+        The collector's entry for an account that has a Cloud PC report row whose connected hours could not be read
+        (a blank, text or a JSON null), or $null.
+    .DESCRIPTION
+        SkuInventory's Get-LoaCloudPcUsageHourLookups builds the map (TenantContext.LkpCloudPcUsageUnread): upn ->
+        @{ Cells; EveryNeverSignedIn }. Such an account has no CpcUsageHours unless hours above 0 were read on another of
+        its Cloud PCs, so "no hours" on it means not measured, never idle. Fails to $null (nobody unread) on a tenant
+        context without the map: card 150, 215 and 271 then behave as they did before the map existed.
+    #>
+    param($Ctx, $Tenant)
+    if ($null -eq $Ctx -or $Tenant -isnot [System.Collections.IDictionary] -or -not $Tenant.Contains('LkpCloudPcUsageUnread')) { return $null }
+    $unreadMap = $Tenant['LkpCloudPcUsageUnread']
+    if ($unreadMap -isnot [System.Collections.IDictionary] -or [string]::IsNullOrWhiteSpace([string]$Ctx.UPN) -or -not $unreadMap.Contains($Ctx.UPN)) { return $null }
+    return $unreadMap[$Ctx.UPN]
+}
+
 function Get-CpcFamilyFloorPrice {
     <#
     .SYNOPSIS
@@ -15815,6 +15833,7 @@ Export-ModuleMember -Function @(
     'Format-LoaLicenseErrorEvidence',
     'Get-SkuMonthlyPrice',
     'Get-CpcFamilyFloorPrice',
+    'Get-LoaCpcUnreadHours',
     'Test-CpcEnterpriseSku',
     'Test-CpcRequiresSuitePrereq',
     'Get-StandaloneAppsSkus',
