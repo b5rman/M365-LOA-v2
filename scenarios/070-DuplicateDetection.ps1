@@ -186,6 +186,7 @@
         # Set-LoaDuplicateClaimKept reads it when a later card moves the providing suite to a plan that no longer covers a claimed licence: that licence then stays, and this
         # card's hit list is written again without it. No figure, tier or text in this scenario moves.
         $hitOf070 = [ordered]@{}
+        $switchOnPlansBy070 = [ordered]@{}   # claimed part number -> the plan names its switch-on sentence waits for (Metadata.ClaimNotes)
         # The Entra Suite (register item 44, the license expert's ruling of 2026-10-11): Microsoft Entra Suite includes neither Entra ID P1 nor P2 and REQUIRES an Entra ID P1
         # base (Learn, Microsoft Entra licensing: 'a Microsoft Entra ID P1 subscription or a package that includes Microsoft Entra ID P1'). The catalogue row of ENTRA_SUITE
         # lists AAD_PREMIUM and AAD_PREMIUM_P2 all the same, and Pass 1 read a part number in a row as 'included': it put a standalone P1 forward beside the Suite (the Suite's
@@ -315,7 +316,7 @@
                         $hasVacuousChildHit = $true
                     } else {
                         $duplicateHits.Add("$(Resolve-SkuFriendlyName $otherSku) (included in $(Resolve-SkuFriendlyName $sku), whose $(& $planPhrase070 $plans070) switched off for this user)")
-                        $switchOnSkus070.Add($otherSku)
+                        $switchOnSkus070.Add($otherSku); $switchOnPlansBy070[$otherSku] = [string[]]@($plans070)
                         foreach ($n in $plans070) { if (-not $switchOnPlans070.Contains($n)) { $switchOnPlans070.Add($n) } }
                     }
                     [void]$alreadyFlagged.Add($otherSku); $coveredBy070[$otherSku] = [string]$sku; $hitOf070[$otherSku] = $duplicateHits[$duplicateHits.Count - 1]
@@ -437,7 +438,7 @@
                                 } else {
                                     $duplicateHits.Add("$(Resolve-SkuFriendlyName $otherSku) (fully covered by $(Resolve-SkuFriendlyName $sku), whose $planText070 switched off for this user)")
                                 }
-                                $switchOnSkus070.Add($otherSku)
+                                $switchOnSkus070.Add($otherSku); $switchOnPlansBy070[$otherSku] = [string[]]@($plans070)
                                 foreach ($n in $plans070) { if (-not $switchOnPlans070.Contains($n)) { $switchOnPlans070.Add($n) } }
                             } elseif ($null -ne $plan2QuotaGB070) {
                                 $duplicateHits.Add("$(Resolve-SkuFriendlyName $otherSku) (covered by $(Resolve-SkuFriendlyName $sku), which already provides a $plan2QuotaGB070 GB mailbox and Exchange Online Archiving)")
@@ -576,7 +577,10 @@
         }
         $rec.Savings = $dupAnnualWaste
         $rec.Tier    = 2
-        $rec.Metadata = @{ FlaggedSkus = [string[]]@($alreadyFlagged); CoveredBy = $coveredBy070; ClaimHits = $hitOf070 }
+        # ClaimNotes (review of 2026-12-31): the two sentences above that speak of one claimed licence, and the plans each switch-on licence waits for, so that Helpers'
+        # Set-LoaDuplicateClaimKept can take a sentence off the card with the claim it belongs to.
+        $rec.Metadata = @{ FlaggedSkus = [string[]]@($alreadyFlagged); CoveredBy = $coveredBy070; ClaimHits = $hitOf070
+            ClaimNotes = @{ SwitchOn = $switchOnNote070; SwitchOnPlans = $switchOnPlansBy070; Governance = $govPrereqNote070 } }
         if ($null -ne $p1Supplier070 -and $alreadyFlagged.Contains('AAD_PREMIUM_P2')) { $rec.Metadata['EntraBaseSupplier'] = [string]$p1Supplier070 }
 
         $results = [System.Collections.Generic.List[Recommendation]]::new()

@@ -225,7 +225,7 @@ function Invoke-Scenarios {
                 Set-LoaSharedActivationHold -Rec $rec -Ctx $Context -Tenant $TenantContext -PriorResults $priorResults   # finding 36: a move off a license with shared computer activation
                 Set-LoaCalendarUnreadHold -Rec $rec -Ctx $Context -ScenarioTag $scenario.Tag   # a booked card of 030, 040, 050 or 135 beside a meeting count that could not be read
                 Set-LoaAdminEvidenceHold -Rec $rec -Ctx $Context -ScenarioTag $scenario.Tag   # finding 07: last, so it holds whatever the others left booked
-                # Register items 36 and 38: after every hold, so a card that a hold zeroed withdraws nothing; a take-over that no longer books more is not filed.
+                # Register items 36 and 38: after the hold steps above, so a card one of them zeroed withdraws nothing; a take-over that no longer books more is not filed. The recheck after the loop comes later.
                 if (-not (Complete-LoaMoveClaim -Rec $rec -PriorResults $priorResults)) { continue }
 
                 $allResults.Add($rec)

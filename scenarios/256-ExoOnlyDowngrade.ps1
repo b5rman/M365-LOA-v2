@@ -722,7 +722,8 @@
                 ($_ -in $e5Canonicals) -or
                 ((Resolve-SkuCanonicalBase -Sku $_ -SkuData $tenant.SkuData) -in $e5Canonicals)))
         })
-        $keptDuplicates256 = Get-LoaDuplicateClaimsOnMovedSuite -PriorResults $priorResults -MovedSku $userSuite -TargetSku $targetSku -SkuData $tenant.SkuData -SuiteClass $suiteClass256
+        $reattributed256 = @{}   # a claim another licence that stays still covers: it stays claimed, under that provider
+        $keptDuplicates256 = Get-LoaDuplicateClaimsOnMovedSuite -PriorResults $priorResults -MovedSku $userSuite -TargetSku $targetSku -SkuData $tenant.SkuData -SuiteClass $suiteClass256 -Ctx $ctx -Tenant $tenant -Reattributed $reattributed256
         $survivorPool256 = @($ctx.SkuList | Where-Object { $_ -notin $claimedSkus256 -or $_ -in $keptDuplicates256 })
         $entraToken256 = if ($bundlesEntraP2) { 'AAD_PREMIUM_P2' } else { 'AAD_PREMIUM' }
         $survivesEntra256 = Test-ComplianceTokenSurvives -SkuList $survivorPool256 -RemovedSku $userSuite -Token $entraToken256   -SkuData $tenant.SkuData -DisabledPlans $disabledPlans256
@@ -1310,7 +1311,7 @@
         }
         # Register item 36: only a BOOKED move withdraws 070's claim on the licences that stay with the standalone Exchange plan (after every zeroing above).
         # Invoke-Scenarios settles it after its hold steps (Helpers' Complete-LoaMoveClaim): a hold can still take this card's saving.
-        if (@($keptDuplicates256).Count -gt 0) { $rec.Metadata['PendingKeptDuplicates'] = @{ Skus = [string[]]@($keptDuplicates256); MovedSku = [string]$userSuite; TargetSku = [string]$targetSku } }
+        if (@($keptDuplicates256).Count -gt 0 -or $reattributed256.Count -gt 0) { $rec.Metadata['PendingKeptDuplicates'] = @{ Skus = [string[]]@($keptDuplicates256); MovedSku = [string]$userSuite; TargetSku = [string]$targetSku; Reattributed = $reattributed256 } }
         # Register item 38: beside a booked 255 or 090 card on this suite, only a card that books MORE is written; the engine withdraws theirs once the holds have run.
         if ($takeOver256.Count -gt 0) {
             [decimal]$earlier256 = 0

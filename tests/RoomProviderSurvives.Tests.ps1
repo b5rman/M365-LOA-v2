@@ -402,7 +402,7 @@ Describe 'Scenario 070 records what each claim rests on -- Metadata CoveredBy' {
         @($card.Metadata['CoveredBy'].Keys) | Should -Be @('AAD_PREMIUM_P2')
         $card.Metadata['CoveredBy']['AAD_PREMIUM_P2'] | Should -BeOfType ([string])
         $card.Metadata['CoveredBy']['AAD_PREMIUM_P2'] | Should -BeExactly 'SPE_E5'
-        (Get-RpsMetaKeys $card) | Should -BeExactly 'ClaimHits,CoveredBy,FlaggedSkus' -Because 'the stamp, the provider of each claim and how each claim was found (register item 36) are the only keys'
+        (Get-RpsMetaKeys $card) | Should -BeExactly 'ClaimHits,ClaimNotes,CoveredBy,FlaggedSkus' -Because 'the stamp, the provider of each claim, how each claim was found and the sentences that belong to one claim (register item 36) are the only keys'
         $card.Text | Should -BeExactly "Redundant with suite: $(Get-RpsName 'AAD_PREMIUM_P2') (included in $(Get-RpsName 'SPE_E5')). The redundant SKU(s) may be candidates for removal. Annual overlap cost: $(Format-RpsEuro (Get-RpsAnnual @('AAD_PREMIUM_P2')))." -Because '(control) the text is the text of master'
     }
 

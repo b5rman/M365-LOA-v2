@@ -626,7 +626,9 @@
         # Register item 36 (owner decision 2026-12-30): a licence 070 put forward only because THIS E3 covers it, and that Office 365 E1 does not cover, is no duplicate once
         # the E3 is moved (Enterprise Mobility + Security E3, a standalone Entra ID P1 or Intune beside Microsoft 365 E3). It stays with the new plan, so it is a survivor here
         # and keeps supplying what it includes; where this card books, 070's claim on it is withdrawn at the stamp below. A second E3 beside this one is not such a licence.
-        $keptDuplicates255 = Get-LoaDuplicateClaimsOnMovedSuite -PriorResults $priorResults -MovedSku $userE3 -TargetSku $e1Sku -SkuData $tenant.SkuData -SuiteClass @($e3Suites)
+        # A claim that another licence that stays still covers (Entra ID P1 beside Enterprise Mobility + Security E3) is not returned: it stays claimed, under that provider.
+        $reattributed255 = @{}
+        $keptDuplicates255 = Get-LoaDuplicateClaimsOnMovedSuite -PriorResults $priorResults -MovedSku $userE3 -TargetSku $e1Sku -SkuData $tenant.SkuData -SuiteClass @($e3Suites) -Ctx $ctx -Tenant $tenant -Reattributed $reattributed255
         $survivorPool255 = @($ctx.SkuList | Where-Object { $_ -notin $claimedSkus255 -or $_ -in $keptDuplicates255 })
         # AUDIT FINDING 27 -- STORED ONEDRIVE DATA (owner decisions 2026-12-03; twin of 190's E3_TO_E1 arm). The downgrade is booked only when the account's stored
         # bytes are shown to fit what remains: the licences that stay plus the E1 target (Helpers' Get-LoaOneDriveFitAfterSwap -- raw bytes, largest allowance, never
@@ -1032,7 +1034,7 @@
         if ($rec.Savings -gt 0) { $rec.Metadata.FlaggedSkus = [string[]]@($userE3) }
         # Register item 36: only a BOOKED move withdraws 070's claim on the licences that stay with Office 365 E1. A held or hedged card moves nothing, and 070's claim stands: the engine step reads this card's saving.
         # Invoke-Scenarios settles it after its hold steps (Helpers' Complete-LoaMoveClaim): a hold can still take this card's saving.
-        if (@($keptDuplicates255).Count -gt 0) { $rec.Metadata['PendingKeptDuplicates'] = @{ Skus = [string[]]@($keptDuplicates255); MovedSku = [string]$userE3; TargetSku = [string]$e1Sku } }
+        if (@($keptDuplicates255).Count -gt 0 -or $reattributed255.Count -gt 0) { $rec.Metadata['PendingKeptDuplicates'] = @{ Skus = [string[]]@($keptDuplicates255); MovedSku = [string]$userE3; TargetSku = [string]$e1Sku; Reattributed = $reattributed255 } }
         if ($ctx.CaScopeEvidence -and $userE3Family -in 'SPE_E3','MICROSOFT365_E3' -and $srcBundlesEntraP1 -and -not $survivesCa255) {
             $rec.Metadata.CaScopeNote = (Get-LoaCaEvidenceView $ctx).General.Note
             $rec.Metadata.CaReplacement = $addCa
