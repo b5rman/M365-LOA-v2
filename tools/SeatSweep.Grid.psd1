@@ -38,8 +38,9 @@
 #
 # The grid started as the PR #255 review sweep (laneE-adv7, 16,168 seats), ported verbatim except
 # for two shape names (gNoMbxOd5g / gNoMbxCaOd5g, which the prototype called *BigOd* while
-# setting 5 GB), and has been extended since. CURRENT TOTAL: 702,496 seats
-# (595 shapes x 295 stacks x 2 families x 2 PstnData states) + 396 policy controls -- four stacks of register item 38 (two E3 suites in both list orders; 291 before) and three stacks of register items 41 and 44 (2026-12-30; 288 before); cards 030 and 040, register items 2 and 5 (two traits, the automation
+# setting 5 GB), and has been extended since. CURRENT TOTAL: 707,216 seats
+# (599 shapes x 295 stacks x 2 families x 2 PstnData states) + 396 policy controls -- four stacks of register item 38 (two E3 suites in both list orders; 291 before) and three stacks of register items 41 and 44 (2026-12-30; 288 before) -- cards 050 and 135, register item 5 (four shapes with a blank
+# meeting cell: the idle member, the abandoned sync, the external forward signed in and dormant; 685,836 seats before them) -- cards 030 and 040, register items 2 and 5 (two traits, the automation
 # reading and the conversion mailbox with a blank meeting cell, and nine shapes; 675,468 seats before them) -- audit finding 36, shared computer activation (four shapes of the
 # active member: Yes, unreadable, unreadable beside Windows app use, not measured; two stacks: Exchange Online Kiosk and Plan 1 beside Microsoft 365 Apps
 # for enterprise; 666,204 seats before it) -- audit finding 07, partial admin-role coverage (three traits with the role-evidence stamps and four shapes: a confirmed admin whose role-based policy scope is open, an account of unresolved membership, active and dormant, and one beside an open low-privilege role; no stack; 652,080 seats before it) -- the service-name arm of 030 (one trait with a service account's sign-in name and six shapes on the
@@ -2326,6 +2327,12 @@
         nonGuestSvcNeverMeetingUnread      = @('never', 'calBlank', 'svcName')
         nonGuestNeverConvMeetingUnread     = @('never', 'calConvBlank')
         nonGuestDormantConvMeetingUnread   = @('dormant', 'calConvBlank')
+        # Register item 5, second half (2026-12-30): the same blank cell holds 050's cards (the idle member, the abandoned sync at the whole annual cost) and
+        # 135's Mail Contact conversion (signed in with a Teams web client, and dormant, where 040 is held too and 135 used to book in its place).
+        nonGuestNoActMeetingUnread         = @('calBlank')
+        nonGuestOdSyncStaleMeetingUnread   = @('odSyncOnly', 'syncStaleSignIn', 'calBlank')
+        nonGuestForwardMeetingUnread       = @('b2bFwd', 'fwdTeamsWeb', 'calBlank')
+        nonGuestDormantForwardMeetingUnread = @('dormant', 'b2bFwd', 'calBlank')
         # Audit finding 32, the remaining routes: the seat of each removal or downgrade card with recorded calls (the twin without the trait has none).
         nonGuestNoActCalls                 = @('pstnCalls')
         nonGuestOdSyncStaleCalls           = @('odSyncOnly', 'syncStaleSignIn', 'pstnCalls')

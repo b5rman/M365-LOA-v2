@@ -329,9 +329,11 @@ Population, consequence, idiom, test -- in four sentences.
 - `ExchangeOnlineManagement` below 3.9.x is preferred on purpose (cert-auth regression): the
   setup script installs 3.7.2, and the run imports the highest installed version below 3.9 and
   only warns when 3.9.x is all there is. The warning instead of a refusal is deliberate.
-- CI runs the full suite and the static analysis on the owner's self-hosted runners. A hosted
-  check that ends red within seconds with no steps is a billing refusal, not a test failure. A
-  change to Markdown only may end green without running the tests.
+- CI runs the full suite on GitHub-hosted runners (four `slice` jobs and one `test` check that
+  adds them up; read `test`), and the static analysis and the seat sweep
+  on the owner's self-hosted runners. A check that ends red within seconds with no steps did not
+  start: read the run's annotation before calling it a test failure. A change to Markdown only
+  may end green without running the tests.
 - Not findings in this repository: comment or code line length; the
   `Where-Object { $_sku = $_; ... }` outer-item capture idiom; leading-underscore local
   variable names (`$_cpCandidates`, `$_tagDisplayMap`, `$_combinedArbitrageSeats` -- an
