@@ -2685,10 +2685,12 @@ Describe 'Task 5 -- 081 falls back from F1 to F3 on a confirmed Power Apps launc
 
     It '<Arm> arm: <Name>, once <Family> is confirmed, sends the Business Basic seat to the F3 target (Office 365 F3); the seat with no audit data, the unconfirmed twin and the twin confirmed for another family keep F1 and master''s text' -ForEach $ksF1Arms {
         $armSwitches = @{ ExoUnverified = ($Arm -eq 'hold'); AppsUnmeasured = ($Arm -eq 'hedge') }
+        # Register item 35: with Exchange Online not read, F1 is named only where a full mailbox stays on the account.
+        $armSkus = if ($Arm -eq 'hold') { @($script:ksF1Basic) + 'EXCHANGESTANDARD' } else { $script:ksF1Basic }
         $auditProfile = @{ $script:ksUpn = @{ $Entry = $Value } }
         $booksMoney = ($Arm -eq 'booked')
 
-        $master = Get-KsNaRun (New-KsF1Seat -Skus $script:ksF1Basic) (New-KsF1Tenant -NoAudit @armSwitches) -Scenarios $script:ksF1Only081
+        $master = Get-KsNaRun (New-KsF1Seat -Skus $armSkus) (New-KsF1Tenant -NoAudit @armSwitches) -Scenarios $script:ksF1Only081
         $masterCard = Get-KsF1Card $master 'FRONTLINE_DOWNGRADE'
         $masterCard.Text | Should -BeLike '*Microsoft 365 F1 (*' -Because 'non-vacuity: master offers F1 to this seat'
         $masterCard.Text | Should -BeLike '*no Power Apps or Power Automate for Microsoft 365*'
@@ -2701,7 +2703,7 @@ Describe 'Task 5 -- 081 falls back from F1 to F3 on a confirmed Power Apps launc
             $masterCard.Confidence | Should -BeExactly 'Review'
         }
 
-        $hit = Get-KsNaRun (New-KsF1Seat -Skus $script:ksF1Basic) (New-KsF1Tenant -AuditProfile $auditProfile -Confirmed @($Family) @armSwitches) -Scenarios $script:ksF1Only081
+        $hit = Get-KsNaRun (New-KsF1Seat -Skus $armSkus) (New-KsF1Tenant -AuditProfile $auditProfile -Confirmed @($Family) @armSwitches) -Scenarios $script:ksF1Only081
         Assert-KsInt $hit.Seat.$Prop $Value $Prop
         $card = Get-KsF1Card $hit 'FRONTLINE_DOWNGRADE'
         $card.Tier | Should -Be 2
@@ -2723,11 +2725,11 @@ Describe 'Task 5 -- 081 falls back from F1 to F3 on a confirmed Power Apps launc
         }
         (@($card.Metadata['FlaggedSkus']) -join ',') | Should -BeExactly 'O365_BUSINESS_ESSENTIALS'
 
-        $twin = Get-KsNaRun (New-KsF1Seat -Skus $script:ksF1Basic) (New-KsF1Tenant -AuditProfile $auditProfile -Confirmed @() @armSwitches) -Scenarios $script:ksF1Only081
+        $twin = Get-KsNaRun (New-KsF1Seat -Skus $armSkus) (New-KsF1Tenant -AuditProfile $auditProfile -Confirmed @() @armSwitches) -Scenarios $script:ksF1Only081
         Assert-KsInt $twin.Seat.$Prop $Value "$Prop (stamped on the unconfirmed twin)"
         Assert-KsNaSameRun $twin $master 'the unconfirmed twin'
         $others = @('powerapps', 'flow', 'copilot') | Where-Object { $_ -ne $Family }
-        Assert-KsNaSameRun (Get-KsNaRun (New-KsF1Seat -Skus $script:ksF1Basic) (New-KsF1Tenant -AuditProfile $auditProfile -Confirmed $others @armSwitches) -Scenarios $script:ksF1Only081) $master 'a twin whose family is not the confirmed one'
+        Assert-KsNaSameRun (Get-KsNaRun (New-KsF1Seat -Skus $armSkus) (New-KsF1Tenant -AuditProfile $auditProfile -Confirmed $others @armSwitches) -Scenarios $script:ksF1Only081) $master 'a twin whose family is not the confirmed one'
     }
 
     It 'the F3 card of a confirmed launch is, text and figure, the card master writes for the same seat when it READS its mail (BF-063), on every arm: <Arm>' -ForEach @(@{ Arm = 'booked' }, @{ Arm = 'hold' }, @{ Arm = 'hedge' }) {
@@ -2860,12 +2862,14 @@ Describe 'Task 5 -- 081''s F1 callouts are three-state: today''s callout while t
             'measured' { "$measuredCallout The audit log shows no Power Apps launch or flow authoring by this account $Window." }
         }
         $armSwitches = @{ ExoUnverified = ($Arm -eq 'hold'); AppsUnmeasured = ($Arm -eq 'hedge') }
+        # Register item 35: with Exchange Online not read, F1 is named only where a full mailbox stays on the account.
+        $armSkus = if ($Arm -eq 'hold') { @($script:ksF1Basic) + 'EXCHANGESTANDARD' } else { $script:ksF1Basic }
 
-        $base = Get-KsNaRun (New-KsF1Seat -Skus $script:ksF1Basic) (New-KsF1Tenant -NoAudit @armSwitches) -Scenarios $script:ksF1Only081
+        $base = Get-KsNaRun (New-KsF1Seat -Skus $armSkus) (New-KsF1Tenant -NoAudit @armSwitches) -Scenarios $script:ksF1Only081
         $baseCard = Get-KsF1Card $base 'FRONTLINE_DOWNGRADE'
         ([regex]::Matches($baseCard.Text, [regex]::Escape($unreadCallout))).Count | Should -Be 1 -Because 'non-vacuity: master''s callout is in master''s card once'
 
-        $run = Get-KsNaRun (New-KsF1Seat -Skus $script:ksF1Basic) (New-KsF1StateTenant $Case @armSwitches) -Scenarios $script:ksF1Only081
+        $run = Get-KsNaRun (New-KsF1Seat -Skus $armSkus) (New-KsF1StateTenant $Case @armSwitches) -Scenarios $script:ksF1Only081
         $card = Get-KsF1Card $run 'FRONTLINE_DOWNGRADE'
         $card.Text | Should -BeExactly $baseCard.Text.Replace($unreadCallout, $expected) -Because "$Arm arm, $State : only the callout and the sentence after it change"
         if ($Kind -eq 'unread') { $card.Text | Should -BeExactly $baseCard.Text -Because "$State : the unread card is master's card, byte for byte" }
