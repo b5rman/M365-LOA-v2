@@ -3110,18 +3110,20 @@ Describe 'Task 4 -- D1: a confirmed agent AUTHORING event keeps the seat off Mic
             }
         ) {
             $switches = @{ ExoUnverified = ($Arm -eq 'hold'); AppsUnmeasured = ($Arm -eq 'hedge') }
-            $master = Get-T4FRun -File '081-BusinessToFrontline.ps1' -Skus @($Sku) -Tenant (New-T4FTenant -NoAudit @switches)
+            # Register item 35: with Exchange Online not read, F1 is named only where a full mailbox stays on the account.
+            $armSkus = if ($Arm -eq 'hold') { @($Sku, 'EXCHANGESTANDARD') } else { @($Sku) }
+            $master = Get-T4FRun -File '081-BusinessToFrontline.ps1' -Skus $armSkus -Tenant (New-T4FTenant -NoAudit @switches)
             $master.Card.Text | Should -BeLike '*Microsoft 365 F1 (*' -Because 'non-vacuity: master offers F1 to this seat'
-            $reads = Get-T4FRun -File '081-BusinessToFrontline.ps1' -Skus @($Sku) -Tenant (New-T4FTenant -NoAudit @switches) -Set @{ EmailRead = 25 }
+            $reads = Get-T4FRun -File '081-BusinessToFrontline.ps1' -Skus $armSkus -Tenant (New-T4FTenant -NoAudit @switches) -Set @{ EmailRead = 25 }
             $reads.Card.Text | Should -BeLike '*Office 365 F3 (*' -Because 'non-vacuity: a mail read is what sends master''s seat to F3'
-            $launch = Get-T4FRun -File '081-BusinessToFrontline.ps1' -Skus @($Sku) -Tenant (New-T4FTenant -Entry $script:t4fLaunch -Confirmed @('powerapps') @switches)
+            $launch = Get-T4FRun -File '081-BusinessToFrontline.ps1' -Skus $armSkus -Tenant (New-T4FTenant -Entry $script:t4fLaunch -Confirmed @('powerapps') @switches)
             Assert-T4FSame $launch.Card $reads.Card 'a confirmed launch against a mail read'
 
             $f1Figure = Get-T4FFigure $Sku 'M365_F1'
             $f3Figure = Get-T4FFigure $Sku 'DESKLESSPACK'
             $f3Figure | Should -BeLessThan $f1Figure -Because 'non-vacuity: the fall-back moves the row down'
             foreach ($confirmed in @(@('copilot'), $script:t4fAll3)) {
-                $hit = Get-T4FRun -File '081-BusinessToFrontline.ps1' -Skus @($Sku) -Tenant (New-T4FTenant -Entry $script:t4fAuthoring -Confirmed $confirmed @switches)
+                $hit = Get-T4FRun -File '081-BusinessToFrontline.ps1' -Skus $armSkus -Tenant (New-T4FTenant -Entry $script:t4fAuthoring -Confirmed $confirmed @switches)
                 Assert-CiInt $hit.Seat.PpAgentAuthoringEvents 1 'PpAgentAuthoringEvents'
                 (Test-AuditLogAgentAuthoringBlocksF1 -Ctx $hit.Seat -Tenant $hit.Tenant -SourceSku $Sku) | Should -BeTrue -Because 'non-vacuity: the reader blocks this seat'
                 $hit.Cards.Count | Should -Be 1
@@ -3223,18 +3225,20 @@ Describe 'Task 4 -- D1: a confirmed agent AUTHORING event keeps the seat off Mic
             @{ Source = 'Microsoft_365_E3_(no_Teams)'; Arm = 'booked'; F3 = 'Microsoft_365_F3_EEA_(no_Teams)'; F1 = 'Microsoft_365_F1_EEA_(no_Teams)' }
         ) {
             $switches = @{ ExoUnverified = ($Arm -eq 'hold') }
-            $master = Get-T4FRun -File '080-FrontlinePipeline.ps1' -Skus @($Source) -Tenant (New-T4FTenant -NoAudit @switches)
+            # Register item 35: with Exchange Online not read, F1 is named only where a full mailbox stays on the account.
+            $armSkus = if ($Arm -eq 'hold') { @($Source, 'EXCHANGESTANDARD') } else { @($Source) }
+            $master = Get-T4FRun -File '080-FrontlinePipeline.ps1' -Skus $armSkus -Tenant (New-T4FTenant -NoAudit @switches)
             $master.Card.Text | Should -BeLike "*A downgrade to $(Resolve-SkuFriendlyName $F1) (*" -Because 'non-vacuity: master offers F1 to this seat'
-            $reads = Get-T4FRun -File '080-FrontlinePipeline.ps1' -Skus @($Source) -Tenant (New-T4FTenant -NoAudit @switches) -Set @{ EmailRead = 25 }
+            $reads = Get-T4FRun -File '080-FrontlinePipeline.ps1' -Skus $armSkus -Tenant (New-T4FTenant -NoAudit @switches) -Set @{ EmailRead = 25 }
             $reads.Card.Text | Should -BeLike "*A downgrade to $(Resolve-SkuFriendlyName $F3) (*" -Because 'non-vacuity: a mail read is what sends master''s seat to F3'
-            $launch = Get-T4FRun -File '080-FrontlinePipeline.ps1' -Skus @($Source) -Tenant (New-T4FTenant -Entry $script:t4fLaunch -Confirmed @('powerapps') @switches)
+            $launch = Get-T4FRun -File '080-FrontlinePipeline.ps1' -Skus $armSkus -Tenant (New-T4FTenant -Entry $script:t4fLaunch -Confirmed @('powerapps') @switches)
             Assert-T4FSame $launch.Card $reads.Card 'a confirmed launch against a mail read'
 
             $f1Figure = Get-T4FFigure $Source $F1
             $f3Figure = Get-T4FFigure $Source $F3
             $f3Figure | Should -BeLessThan $f1Figure -Because 'non-vacuity: the fall-back moves the row down'
             foreach ($confirmed in @(@('copilot'), $script:t4fAll3)) {
-                $hit = Get-T4FRun -File '080-FrontlinePipeline.ps1' -Skus @($Source) -Tenant (New-T4FTenant -Entry $script:t4fAuthoring -Confirmed $confirmed @switches)
+                $hit = Get-T4FRun -File '080-FrontlinePipeline.ps1' -Skus $armSkus -Tenant (New-T4FTenant -Entry $script:t4fAuthoring -Confirmed $confirmed @switches)
                 Assert-CiInt $hit.Seat.PpAgentAuthoringEvents 1 'PpAgentAuthoringEvents'
                 (Test-AuditLogAgentAuthoringBlocksF1 -Ctx $hit.Seat -Tenant $hit.Tenant -SourceSku $Source) | Should -BeTrue -Because 'non-vacuity: the reader blocks this seat'
                 $hit.Cards.Count | Should -Be 1
