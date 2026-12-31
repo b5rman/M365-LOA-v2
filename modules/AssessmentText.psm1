@@ -973,6 +973,7 @@ function Get-LoaFindingText {
         'PURVIEW_DLP_EXCLUDED' { 'The audit found scoped data loss prevention policies without a confirmed match to this account. Other protection requirements may still justify coverage.' }
         'PURVIEW_DLP_OVERLAP' { 'Consider keeping E5 unless E3 covers all required controls, including data loss prevention.' }
         'PURVIEW_DLP_SCOPE' { 'The account falls within a data loss prevention policy. The workloads in scope determine the licensing needed to maintain protection.' }
+        { $_ -eq 'STANDALONE_APPS' -and $meta.SharedActivationReview } { 'Only web or mobile app use was recorded. The activation report shows shared computer activation. Confirm how Office is deployed before considering a different plan.'; break }
         { $_ -in 'STANDALONE_APPS','WEB_MOBILE_ONLY' } { 'Only web or mobile app use was recorded. Consider a plan without desktop apps if remote sessions and offline work do not require desktop rights.' }
         'TEAMS_STANDALONE_SHELFWARE' { 'Consider retaining the separate Teams license for calling, meetings or bundled services. Reassignment depends on those needs being covered elsewhere or ending.' }
         'UNATTENDED_COHOLD' { 'The process owner can identify which licenses support the automation. Consider releasing only assignments the unattended process no longer needs.' }
@@ -1053,7 +1054,8 @@ function Get-LoaFindingText {
         $message = "Defer $label. " + ($blockers -join ' ')
         $detail = "$message $detail"
         $rank = 0
-    } elseif ($meta.RemediationIneligible -or $meta.ConversionBlocked) {
+    } elseif (($meta.RemediationIneligible -and (!$facts.SummaryStands -or $openDlp)) -or $meta.ConversionBlocked) {
+        # SummaryStands (050): the card only stays out of the remediation packages. What it says, and its place, do not change.
         $message = if ($meta.AdminEvidenceHeld) { 'This run could not confirm whether the account holds an administrator role. Verify its role assignments before this change.' }
                    elseif ($meta.CalendarUnreadHeld) {
                        $calendarStep = switch ($tag) { 'NO_ACTIVITY' { 'treating this account as unused' } 'FORWARDING_MAILBOX' { 'considering the change to a mail contact' } default { 'considering the removal of all licenses of this account' } }

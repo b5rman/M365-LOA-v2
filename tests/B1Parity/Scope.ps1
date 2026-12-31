@@ -1,8 +1,11 @@
 # The frozen worker has no mapped records. Verify their semantics independently
 # before comparing every pre-existing field. Inclusion retains the CSV estimate
 # correction at positions one and three, plus the 025 allowance at position four.
+. "$PSScriptRoot/SummaryLabel.ps1"
+
 function Compare-B1ScopeResults($Reference,$Observed,$Shape) {
     $expected=ConvertTo-Json -InputObject $Reference -Depth 60 -Compress | ConvertFrom-Json -AsHashtable -DateKind String
+    Set-FrozenSummaryLabel $expected
     # Account four still has a positive remainder. Account eight keeps
     # its original 70.08 booking and all claims under the O3 boundary.
     if ($Shape -eq 'Inclusion') {

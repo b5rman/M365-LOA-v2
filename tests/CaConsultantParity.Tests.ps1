@@ -113,6 +113,16 @@ Describe 'Standard consultant comparison against pinned master' {
                 }
                 $book.Exports[$csv]=$book.Exports[$csv].Replace($oldPair,$newPair)
             }
+            # Register item 48 renamed one executive summary row. The label alone moves, in the row and in its own CSV.
+            . "$PSScriptRoot/B1Parity/SummaryLabel.ps1"
+            Set-FrozenSummaryLabel $book
+            $overview="M365_ExecutiveSummary_$($book.Facts.Run).csv"
+            $printed=@($book.Exports.psbase.Keys | Where-Object { $book.Exports[$_].Contains($summaryLabelOld) })
+            if ($printed.Count -ne 1 -or $printed[0] -cne $overview -or
+                $book.Exports[$overview].Split($summaryLabelOld,[StringSplitOptions]::None).Length -ne 2) {
+                throw "Unexpected reference summary label in $($printed -join ', ')"
+            }
+            $book.Exports[$overview]=$book.Exports[$overview].Replace($summaryLabelOld,$summaryLabelNew)
             # The consultant notice belongs to the Standard information stream only.
             $notice='  One enabled Conditional Access policy has an exclusion whose group membership could not be verified. The membership request returned 404. The read-only reference check can show whether the group still resolves.'
             if ($mode -eq 'Missing') {

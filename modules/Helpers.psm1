@@ -14370,16 +14370,24 @@ function Test-LoaFullExchangeRemains {
                        $Tenant['UserDisabledPlansMap'].Contains($upn)) { @($Tenant['UserDisabledPlansMap'][$upn]) } else { @() }
         if (@($flatOff | Where-Object { & $isFullPlan $_ }).Count -gt 0) { return $false }
     }
-    # Assigned before use: the helper returns the set behind a unary comma.
+    # Assigned before use: the helper returns the set behind a unary comma. All three lists are read in the held list's cleaned form.
     $claimed = if ($null -ne $PriorResults) { Get-PriorClaimedSkus -PriorResults $PriorResults } else { @() }
+    $claimed = @(foreach ($name in $claimed) { ("$name" -replace '[\u200B\uFEFF]', '').Trim() })
     $removed = @($RemovedSkus | ForEach-Object { ("$_" -replace '[\u200B\uFEFF]', '').Trim() })
+    $offBySku = @{}
+    if ($null -ne $entry) {
+        foreach ($key in @($entry.Keys)) {
+            $name = ("$key" -replace '[\u200B\uFEFF]', '').Trim()
+            $offBySku[$name] = @(@($offBySku[$name]) + @($entry[$key]) | Where-Object { $_ })
+        }
+    }
     foreach ($held in @($Ctx.SkuList)) {
         if ([string]::IsNullOrWhiteSpace([string]$held)) { continue }
         $sku = ("$held" -replace '[\u200B\uFEFF]', '').Trim()
         if ($removed -contains $sku -or @($claimed) -contains $sku) { continue }
         if ($Ctx.IsRoomOrEquipment -ne $true -and (Test-SkuIsTeamsRoomsLicense -Sku $sku)) { continue }
         $own = @{}
-        if ($null -ne $entry -and $entry.Contains($sku)) { $own[$sku] = $entry[$sku] }
+        if ($offBySku.ContainsKey($sku)) { $own[$sku] = $offBySku[$sku] }
         if ($own.Count -gt 0 -and @($own[$sku] | Where-Object { & $isFullPlan $_ }).Count -gt 0) { continue }
         $slice = Get-LoaEffectiveSkuSet -SkuList @($sku) -SuiteIncludes $rows -LicenseOffTokens $own
         if ($null -ne $slice -and @($script:LoaFullExchangePlanTokens | Where-Object { $slice.Contains($_) }).Count -gt 0) { return $true }
