@@ -105,9 +105,10 @@ $script:TlCloudPcStandAsidePattern = '(^|;)\s*(' + (($script:TL_CloudPcStandAsid
 
 # D2 = suite consolidation/upgrade tags. A user carrying one of these is being consolidated UP or
 # sideways by a package while the usage model may still identify a base DOWNGRADE. These tags are
-# NEVER in a slice's RealizingTags, so none of them commits a base slice (never double-added). Such a slice
-# is Committed only for the base move's own card: where the plan files the row under it, or (register item
-# 39) where it booked behind another card and none of these tags booked. The
+# NEVER in a slice's RealizingTags, so none of them commits a base slice (never double-added). On a row the
+# plan files under a card, such a slice is Committed only for the base move's own card: where the row is filed
+# under it, or (register item 39) where it booked behind another card and none of these tags booked. A row
+# without a filing card falls back to Test-SliceRealized's own rule (the move's tag and booked savings). The
 # aggregate's ConsolidationLine counts rows via the IsD2Consolidation flag Build sets from this set.
 # Defined here (Build consumes it); Get-TargetLicenseAggregate references this constant, never
 # redeclares it.
@@ -1707,8 +1708,9 @@ function Build-TargetLicenseModel {
         }
     }
     # Register item 39 (owner, 2026-12-30): the plan files a row under ONE card. Where that card realizes no base move (a duplicate license),
-    # the move's own card can still have booked, and the package total holds its amount. The base slice then reads that card, up to what the
-    # row total leaves for it once every other booked card is taken off ('Savings Breakdown' is raw, the row total is capped). Not where a
+    # the move's own card can still have booked, and the package total holds its amount. A base slice that filing card cannot realize then
+    # reads the move's own card (a collapsed slice filed under the Teams card stays with that card), up to what the row total
+    # leaves for it once every other booked card is taken off ('Savings Breakdown' is raw, the row total is capped). Not where a
     # D2 card booked: a consolidation upward and this move are alternatives.
     $behindTag = ''; $behindEur = [decimal]0
     $behindByTotal = $false   # the row total, not the card's own amount, sets the ceiling: the row says so
