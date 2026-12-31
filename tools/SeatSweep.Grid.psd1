@@ -38,8 +38,8 @@
 #
 # The grid started as the PR #255 review sweep (laneE-adv7, 16,168 seats), ported verbatim except
 # for two shape names (gNoMbxOd5g / gNoMbxCaOd5g, which the prototype called *BigOd* while
-# setting 5 GB), and has been extended since. CURRENT TOTAL: 685,836 seats
-# (595 shapes x 288 stacks x 2 families x 2 PstnData states) + 396 policy controls -- cards 030 and 040, register items 2 and 5 (two traits, the automation
+# setting 5 GB), and has been extended since. CURRENT TOTAL: 702,496 seats
+# (595 shapes x 295 stacks x 2 families x 2 PstnData states) + 396 policy controls -- four stacks of register item 38 (two E3 suites in both list orders; 291 before) and three stacks of register items 41 and 44 (2026-12-30; 288 before); cards 030 and 040, register items 2 and 5 (two traits, the automation
 # reading and the conversion mailbox with a blank meeting cell, and nine shapes; 675,468 seats before them) -- audit finding 36, shared computer activation (four shapes of the
 # active member: Yes, unreadable, unreadable beside Windows app use, not measured; two stacks: Exchange Online Kiosk and Plan 1 beside Microsoft 365 Apps
 # for enterprise; 666,204 seats before it) -- audit finding 07, partial admin-role coverage (three traits with the role-evidence stamps and four shapes: a confirmed admin whose role-based policy scope is open, an account of unresolved membership, active and dormant, and one beside an open low-privilege role; no stack; 652,080 seats before it) -- the service-name arm of 030 (one trait with a service account's sign-in name and six shapes on the
@@ -2763,15 +2763,26 @@
         # so 070 books the standalone one as a duplicate at its full price, and 200 stays silent
         # (its own gate reads the bundle).
         @('EMSPREMIUM', 'AAD_PREMIUM_P2', 'TEAMS_COMMERCIAL_TRIAL'),
-        # The Entra Suite beside a standalone P2, no trial. The suite's bundle row carries P2, so
-        # 070 books the standalone one as a duplicate at its full price; 200 does not count the
-        # suite as a bundler (a prerequisite product, sold as an add-on to an Entra ID P2) and
-        # downgraded the same P2 beside it, so the two summed past the licence. No stack held the
-        # Entra Suite, so no sweep saw it. The control for 200's stand-down beside 070's claim.
+        # The Entra Suite beside a standalone P2 and no other Entra ID P1, no trial. Since register item 44 (2026-12-30) 070
+        # puts nothing forward here: the Suite needs an Entra ID P1 base and includes neither P1 nor P2, and this P2 is the
+        # only base on the account. 200 books its step down to P1 instead (070 booked the whole P2 before).
         @('ENTRA_SUITE', 'AAD_PREMIUM_P2'),
-        # The same beside the trial: 050's Savings-0 card no longer stands the two down, and 200
-        # now defers to 070's claim on the P2, so the seat books the duplicate alone.
+        # The same beside the trial, which no card reads as a reason to stand down.
         @('ENTRA_SUITE', 'AAD_PREMIUM_P2', 'TEAMS_COMMERCIAL_TRIAL'),
+        # Register item 44, the two seats where 070 still claims the P2 beside the Suite: a standalone Entra ID P1 that stays
+        # as the base (070 booked P1 and P2 together before), and Microsoft 365 E3 as the base -- the control, and on the
+        # shapes where 255 moves that E3 to Office 365 E1 the seat where the P2 is kept as the base that is left.
+        @('ENTRA_SUITE', 'AAD_PREMIUM_P2', 'AAD_PREMIUM'),
+        @('SPE_E3', 'ENTRA_SUITE', 'AAD_PREMIUM_P2'),
+        # Register item 41: Office 365 E3 listed before the Microsoft 365 E3 that makes it a duplicate, with the add-ons 085
+        # folds into an E5. 085 built its consolidation on the Office 365 E3 that 070 removes; it now reads the E3 that stays.
+        @('ENTERPRISEPACK', 'MCOEV', 'POWER_BI_PRO', 'SPE_E3'),
+        # Register item 38: two E3 suites, each pair in both list orders. 070 removes the Office 365 E3; 255 and 090 read the
+        # Microsoft 365 E3 that stays whatever the order, and on the email-only shapes 256 takes that suite over where it books more.
+        @('Microsoft_365_E3_(no_Teams)', 'Office_365_E3_(no_Teams)'),
+        @('Office_365_E3_(no_Teams)', 'Microsoft_365_E3_(no_Teams)'),
+        @('SPE_E3', 'ENTERPRISEPACK'),
+        @('ENTERPRISEPACK', 'SPE_E3'),
         # Two licences whose Microsoft product name says free: Business Apps (free) and Microsoft
         # Teams Trial. Both were named and unpriced, with no bundle row or profile, and neither part
         # number carries a trial or free marker, so a rule that reads the NAME would take them for

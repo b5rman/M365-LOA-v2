@@ -437,10 +437,16 @@ Describe 'An account with a Cloud PC is shown the plan card 080 proposes' {
         $run.View.BlockCodes | Should -Contain 'VDI_OR_CLOUD_PC'
         @($run.View.BlockCodes | Where-Object { $_ -like 'CLOUD_PC_*' }).Count | Should -Be 0 -Because 'the Cloud PC keeps its prerequisites whatever the plan'
         $run.View.Evidence | Should -Not -BeLike '*Frontline Right-Sizing finding*'
-        # Committed is 0: the plan packages the first finding that books an amount on the row, here the duplicate one and not card 256's
-        # move, so the view counts the move as additional.
-        ($run.Csv.'Savings Breakdown' -split ';')[0] | Should -Match '^DUPLICATE=' -Because 'the control of the totals is a row whose first booked finding is not a base move'
-        Assert-RsTotals $run -Opportunity 541.56d -Committed 0d -Additional 541.56d
+        # Register item 36 (owner decision 2026-12-30): Enterprise Mobility + Security is a duplicate only while Microsoft 365 E5 stays, and card 256 moves that suite
+        # to a plan that does not cover it. The duplicate finding is withdrawn to a EUR 0 note (until then it booked 131.04 beside the move and was the first booked
+        # finding of the row, so the view counted the move as additional). Card 256's move is now the first booked finding: the plan packages it and the view counts it as committed.
+        $run.Csv.'Savings Breakdown' | Should -BeExactly 'EXO_ONLY_DOWNGRADE=597.00'
+        @($run.Recs | Where-Object { $_.Tag -in @('DUPLICATE', 'DUPLICATE_REVIEW') }).Count | Should -Be 0
+        $note = @($run.Recs | Where-Object { $_.Tag -eq 'DUPLICATE_NOTE' })
+        $note.Count | Should -Be 1
+        $note[0].Savings | Should -Be 0d
+        @($note[0].Metadata['KeptWithMovedPlan']) | Should -Be @('EMS')
+        Assert-RsTotals $run -Opportunity 541.56d -Committed 541.56d -Additional 0d
     }
     It 'keeps Microsoft 365 E5 where card 256 holds its move for the Cloud PC' {
         $run = Get-RsRun (New-RsSeat -Skus @('Microsoft_365_E5_(no_Teams)', $script:rsCloudPc) -PhoneOff -Set @{ UsesWeb = $false; WebApps = [string[]]@(); TeamsTotal = 0; TeamsUsesWeb = $false }) -QuietPhone

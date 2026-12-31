@@ -53,7 +53,14 @@
         # the repo has already settled against. A map entry would have left the card firing.
         $e3Suites = @($tenant.SkuData.E3Suites | Where-Object { $_ -notlike 'M365EDU_*' -and $_ -notmatch 'Unattended_License' })
         $e5AddOns = $tenant.SkuData.E5AddOns
-        $hasE3 = $ctx.SkuList | Where-Object { $_ -in $e3Suites } | Select-Object -First 1
+        # Register item 41 (owner decision 2026-12-30): the base is the first E3 that 070-DuplicateDetection has NOT put forward for removal. 070 runs first and
+        # stamps the suite it calls a duplicate of another held suite (Office 365 E3 beside Microsoft 365 E3); a consolidation built on that suite booked a second
+        # saving on a license already on its way out, and which E3 was read depended on the order of the license list. With every held E3 claimed there is no base
+        # that stays, and the card is not put forward. The add-ons are filtered on the same claim below.
+        $hasE3 = $ctx.SkuList | Where-Object {
+            $_ -in $e3Suites -and
+            -not (Test-SkuClaimedByPrior -PriorResults $priorResults -Tags @('DUPLICATE', 'DUPLICATE_REVIEW') -Sku $_ -HoldSafe)
+        } | Select-Object -First 1
         if (-not $hasE3) { return $null }
 
         # BF-077 (same-seat class a): 080-FrontlinePipeline (Priority 80, runs first) prices a

@@ -122,12 +122,9 @@
         # SKU test was missing: 090 takes the FIRST Teams-bundled entry in SkuList order
         # (090:186) while this scenario takes the first USABLE suite (:311-314) -- two
         # different selection algorithms over one SkuList, so on a co-hold they can land on
-        # different seats and a claim on the other one must not delete this card. Collected
-        # here with its four siblings; tested below, where the pick exists.
-        $teamsUnbundlingClaimedSkus256 = if ($priorResults.ContainsKey('TEAMS_UNBUNDLING')) {
-            @($priorResults['TEAMS_UNBUNDLING'] | Where-Object { $_.Savings -gt 0 } |
-                ForEach-Object { if ($_.Metadata -and $_.Metadata.ContainsKey('FlaggedSkus')) { $_.Metadata.FlaggedSkus } })
-        } else { @() }
+        # different seats and a claim on the other one must not delete this card. Since register
+        # item 38 the booked 090 card that names the picked suite is read below the pick, in the
+        # $takeOver256 loop (savings-aware and SKU-precise, as here).
         # BF-160 consumer half: SUITE_INVERSION prices consolidating a base suite plus its
         # paid add-ons INTO an E5, and 085:289 stamps that base alongside the absorbed
         # add-ons. When the base IS the suite this scenario priced, the two are mutually
@@ -168,11 +165,8 @@
         } else { @() }
         # BF-138/BF-146: 255-E3ToE1Downgrade prices the FIRST held E3Suites spelling. A seat
         # can hold an Office 365 E1 alongside that E3 -- this scenario would price the E1 --
-        # and a claim on the E3 says nothing about it.
-        $e3ToE1ClaimedSkus256 = if ($priorResults.ContainsKey('E3_TO_E1')) {
-            @($priorResults['E3_TO_E1'] | Where-Object { $_.Savings -gt 0 } |
-                ForEach-Object { if ($_.Metadata -and $_.Metadata.ContainsKey('FlaggedSkus')) { $_.Metadata.FlaggedSkus } })
-        } else { @() }
+        # and a claim on the E3 says nothing about it. Since register item 38 the booked 255 card
+        # that names the picked suite is read below the pick, in the $takeOver256 loop.
         # Savings-aware defer to 250-AudioConfShelfware (Priority 250, runs first) -- added
         # 2026-07-12 (external-review money batch): both scenarios propose mutually
         # exclusive swap targets for the SAME E5 license (E5 without Audio Conferencing vs
@@ -322,15 +316,15 @@
         # Single-claimant: skip a suite already claimed by 070-DuplicateDetection's
         # suite-covers-suite pass (Metadata.FlaggedSkus) -- the same class of double-claim
         # PR3's final review blocked 091 on. Found 2026-07-05.
-        $suiteCandidates = @($ctx.SkuList | Where-Object {
-            (
-                ($_ -in $exoOnlySuites) -or
-                (($_ -notmatch 'unattended') -and (
-                    ($_ -in $e5Canonicals) -or
-                    ((Resolve-SkuCanonicalBase -Sku $_ -SkuData $tenant.SkuData) -in $e5Canonicals)))
-            ) -and
-            -not (Test-SkuClaimedByPrior -PriorResults $priorResults -Tags @('DUPLICATE','DUPLICATE_REVIEW') -Sku $_)
+        # Register item 38: the suites 070 put forward are kept apart ($claimedSuites256), because a take-over further down is limited to accounts that hold one.
+        $heldSuites256 = @($ctx.SkuList | Where-Object {
+            ($_ -in $exoOnlySuites) -or
+            (($_ -notmatch 'unattended') -and (
+                ($_ -in $e5Canonicals) -or
+                ((Resolve-SkuCanonicalBase -Sku $_ -SkuData $tenant.SkuData) -in $e5Canonicals)))
         })
+        $claimedSuites256 = @($heldSuites256 | Where-Object { Test-SkuClaimedByPrior -PriorResults $priorResults -Tags @('DUPLICATE','DUPLICATE_REVIEW') -Sku $_ })
+        $suiteCandidates = @($heldSuites256 | Where-Object { $_ -notin $claimedSuites256 })
         # USABLE-PREFERRED pick, not a bare first-match (190-Arbitrage.ps1:218-248's idiom) --
         # and REQUIRED by the widening above rather than an optional polish. Before BF-107 the
         # E5 half of this gate was three priced, fully described spellings, so SkuList order
@@ -389,7 +383,18 @@
         # tested against the suite THIS scenario priced rather than against the tag alone.
         if ($frontlineClaimedSkus256 -contains $userSuite) { return $null }
         if ($e5VoiceClaimedSkus256 -contains $userSuite) { return $null }
-        if ($e3ToE1ClaimedSkus256 -contains $userSuite) { return $null }
+        # Register item 38 (owner decisions 2026-12-30): on an account where 070 put a SECOND suite forward, a BOOKED E3 to E1 move (255) or Teams swap (090) of this suite no longer
+        # ends this card here. This scenario runs after both and prices the same license against a standalone Exchange plan: where it books MORE than they do, it takes the license
+        # over and their cards become EUR 0 notes; where it books less, or nothing, it writes no card and their saving stands (every return below). The cards are collected here and
+        # settled at the end. On every other account the earlier card keeps the suite, as before (the general rule is register item 54, not built).
+        $takeOver256 = [System.Collections.Generic.List[object]]::new()
+        foreach ($takeTag256 in 'E3_TO_E1', 'TEAMS_UNBUNDLING') {
+            if (-not $priorResults.ContainsKey($takeTag256)) { continue }
+            foreach ($takeCard256 in @($priorResults[$takeTag256])) {
+                if ($takeCard256.Savings -gt 0 -and $takeCard256.Metadata -and $takeCard256.Metadata.ContainsKey('FlaggedSkus') -and @($takeCard256.Metadata.FlaggedSkus) -contains $userSuite) { $takeOver256.Add($takeCard256) }
+            }
+        }
+        if ($takeOver256.Count -gt 0 -and $claimedSuites256.Count -eq 0) { return $null }
         # AUDIT FINDING 27: an E3_TO_E1 card that books nothing because the stored OneDrive data is not shown to fit Office 365 E1 names its suite
         # (Metadata.OneDriveFitBlockedSku). A standalone Exchange plan carries no OneDrive at all, so this scenario would only add a second EUR 0
         # storage card for the same suite: it stands down on THAT marker and suite, never on every zeroed E3_TO_E1 card (the hedged ones keep it live).
@@ -413,7 +418,6 @@
         # BF-158 / BF-160, same placement rule and same reason: 090 and 085 each price ONE
         # licence and stamp it, so each claim is tested against the suite THIS scenario
         # priced rather than against the tag alone.
-        if ($teamsUnbundlingClaimedSkus256 -contains $userSuite) { return $null }
         if ($suiteInversionClaimedSkus256 -contains $userSuite) { return $null }
         # BF-107 (cubic P2): the fail-closed fallback above can hand back a PRICED candidate
         # whose bundle composition is unestablishable -- no suiteIncludes row of its own AND
@@ -709,7 +713,17 @@
         $disabledPlans256 = if ($tenant -and $tenant.ContainsKey('UserDisabledPlansMap') -and $tenant.UserDisabledPlansMap -and
                                 $tenant.UserDisabledPlansMap.ContainsKey($ctx.UPN)) { $tenant.UserDisabledPlansMap[$ctx.UPN] } else { $null }
         $claimedSkus256 = Get-PriorClaimedSkus -PriorResults $priorResults
-        $survivorPool256 = @($ctx.SkuList | Where-Object { $_ -notin $claimedSkus256 })
+        # Register item 36 (owner decision 2026-12-30; twin of 255): a licence 070 put forward only because THIS suite covers it, and that the standalone Exchange plan does not
+        # cover, is no duplicate once the suite is moved. It stays with the new plan, so it is a survivor here; where this card books, 070's claim on it is withdrawn at the
+        # return below. The suite class is the membership test of $suiteCandidates without its claim filter: a second suite beside this one is not such a licence.
+        $suiteClass256 = @($ctx.SkuList | Where-Object {
+            ($_ -in $exoOnlySuites) -or
+            (($_ -notmatch 'unattended') -and (
+                ($_ -in $e5Canonicals) -or
+                ((Resolve-SkuCanonicalBase -Sku $_ -SkuData $tenant.SkuData) -in $e5Canonicals)))
+        })
+        $keptDuplicates256 = Get-LoaDuplicateClaimsOnMovedSuite -PriorResults $priorResults -MovedSku $userSuite -TargetSku $targetSku -SkuData $tenant.SkuData -SuiteClass $suiteClass256
+        $survivorPool256 = @($ctx.SkuList | Where-Object { $_ -notin $claimedSkus256 -or $_ -in $keptDuplicates256 })
         $entraToken256 = if ($bundlesEntraP2) { 'AAD_PREMIUM_P2' } else { 'AAD_PREMIUM' }
         $survivesEntra256 = Test-ComplianceTokenSurvives -SkuList $survivorPool256 -RemovedSku $userSuite -Token $entraToken256   -SkuData $tenant.SkuData -DisabledPlans $disabledPlans256
         $survivesMdo256   = Test-ComplianceTokenSurvives -SkuList $survivorPool256 -RemovedSku $userSuite -Token 'ATP_ENTERPRISE' -SkuData $tenant.SkuData -DisabledPlans $disabledPlans256
@@ -959,6 +973,7 @@
             $phoneRec.Text = "Holds $(Resolve-SkuFriendlyName $userSuite)$suitePriceLabel but shows activity in email only$actNote. A move to a standalone Exchange Online plan is not proposed while the telephone service is open.$($phoneGate256.Note)$(if ($odBlocked256) { $odNote256 })$($dlpGate256.Note)"
             Set-LoaTeamsPhoneHold -Rec $phoneRec -RemovedSkus @($userSuite)
             if ($dlpBlocked256) { $phoneRec.Metadata['ExchangeDlpBlockedSkus'] = [string[]]@($userSuite) }
+            if ($takeOver256.Count -gt 0) { return $null }   # register item 38: a held card takes nothing over
             return $phoneRec
         }
 
@@ -1097,6 +1112,7 @@
             $cpcRec.Savings = 0
             $cpcRec.Confidence = 'Review'
             $cpcRec.Tier = 2
+            if ($takeOver256.Count -gt 0) { return $null }   # register item 38: a card at EUR 0 takes nothing over
             return $cpcRec
         }
 
@@ -1291,6 +1307,17 @@
             # above the note construction silently collapses every figure-bearing variant into
             # the figure-free else arm (pinned by mutation).
             if ($rec.Savings -gt 0) { $rec.Savings = 0 }
+        }
+        # Register item 36: only a BOOKED move withdraws 070's claim on the licences that stay with the standalone Exchange plan (after every zeroing above).
+        # Invoke-Scenarios settles it after its hold steps (Helpers' Complete-LoaMoveClaim): a hold can still take this card's saving.
+        if (@($keptDuplicates256).Count -gt 0) { $rec.Metadata['PendingKeptDuplicates'] = @{ Skus = [string[]]@($keptDuplicates256); MovedSku = [string]$userSuite; TargetSku = [string]$targetSku } }
+        # Register item 38: beside a booked 255 or 090 card on this suite, only a card that books MORE is written; the engine withdraws theirs once the holds have run.
+        if ($takeOver256.Count -gt 0) {
+            [decimal]$earlier256 = 0
+            foreach ($takeCard256 in $takeOver256) { $earlier256 += [decimal]$takeCard256.Savings }
+            if ([decimal]$rec.Savings -le $earlier256) { return $null }
+            $rec.Metadata['PendingTakeOver'] = $takeOver256.ToArray()
+            $rec.Metadata['TakeOverTargetSku'] = [string]$targetSku
         }
         return $rec
     }

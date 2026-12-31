@@ -9421,6 +9421,249 @@ function Get-PriorClaimedSkus {
     return , [string[]]$claimed.ToArray()
 }
 
+function Get-LoaDuplicateClaimsOnMovedSuite {
+    <#
+    .SYNOPSIS
+        The licenses 070-DuplicateDetection put forward as duplicates of a suite that a later card moves to a smaller plan,
+        and that stop being duplicates once that move is made.
+    .DESCRIPTION
+        Register item 36 (owner decision 2026-12-30). 070 runs first and puts a license forward because another held license
+        covers it, and records that provider in Metadata.CoveredBy (claimed part number -> provider part number). A card that
+        moves the provider to a plan without that coverage takes the reason away: Enterprise Mobility + Security E3 is a
+        duplicate of Microsoft 365 E3, and not of the Office 365 E1 that replaces it. The audit holds no evidence that the
+        account can do without what the license provides, so the license stays with the new plan and its removal is not
+        counted. This is a rule of its own, not the increment model of 2026-11-23: that one settles two uses of ONE license,
+        this one two cards on two licenses of which one is the other's reason.
+
+        A claim is returned when ALL of these hold: its card books money (a card at 0 claims nothing); its recorded provider is
+        -MovedSku; it is not itself a suite of the moving card's own class (-SuiteClass: a second E3 beside the moved one stays
+        a duplicate, the moving card's evidence covers what an E3 offers over the target); and the target does not cover it.
+        The target covers a license when its catalogue row names the license (or its coverage alias), or when every plan in
+        the license's own row is in the target's row. A target without a catalogue row covers nothing: the claim is returned
+        and the saving withheld, the direction that books less. A partial-row license (SkuData.PartialSuiteRows) is covered
+        only by name, as in 070.
+
+        The Entra Suite's base (register item 44): 070 puts a standalone Entra ID P2 forward beside Microsoft Entra Suite only where another
+        license supplies the Entra ID P1 base the Suite requires, and names that license in Metadata.EntraBaseSupplier. When -MovedSku is that
+        license and the target's row carries neither Entra ID P1 nor P2, the P2 is returned too: it is the base that is left.
+
+        Callers: 255-E3ToE1Downgrade and 256-ExoOnlyDowngrade, which (1) leave the returned licenses in their pool of
+        licenses that stay, and (2) on a BOOKED move hand them to Set-LoaDuplicateClaimKept.
+    .OUTPUTS
+        System.String[] (leading-comma return: assign it, do not pipe it). Empty when nothing qualifies or an input is missing.
+    #>
+    param(
+        [Parameter(Mandatory)] [AllowNull()] $PriorResults,
+        [Parameter(Mandatory)] [AllowEmptyString()] [string]$MovedSku,
+        [Parameter(Mandatory)] [AllowEmptyString()] [string]$TargetSku,
+        [AllowNull()] $SkuData,
+        [string[]]$SuiteClass = @()
+    )
+    $kept = [System.Collections.Generic.List[string]]::new()
+    if ($null -eq $PriorResults -or [string]::IsNullOrWhiteSpace($MovedSku) -or [string]::IsNullOrWhiteSpace($TargetSku)) { return , [string[]]@() }
+    $rows = if ($null -ne $SkuData -and $null -ne $SkuData.SuiteIncludes) { $SkuData.SuiteIncludes } else { $null }
+    $aliases = if ($null -ne $SkuData -and $null -ne $SkuData.SkuCoverageAliases) { $SkuData.SkuCoverageAliases } else { $null }
+    $partial = if ($null -ne $SkuData -and $null -ne $SkuData.PartialSuiteRows) { @($SkuData.PartialSuiteRows) } else { @() }
+    $targetRow = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    if ($null -ne $rows -and $rows.ContainsKey($TargetSku)) { foreach ($token in @($rows[$TargetSku])) { if ($token) { [void]$targetRow.Add([string]$token) } } }
+    # A part number and what its coverage alias chain resolves to (two hops, as 070 reads it).
+    $namesOf = {
+        param([string]$Name)
+        $all = [System.Collections.Generic.List[string]]::new(); $all.Add($Name)
+        if ($null -ne $aliases -and $aliases.ContainsKey($Name)) {
+            $first = [string]$aliases[$Name]; $all.Add($first)
+            if ($first -ne $Name -and $aliases.ContainsKey($first)) { $all.Add([string]$aliases[$first]) }
+        }
+        return , $all.ToArray()
+    }
+    $inTarget = {
+        param([string]$Name)
+        foreach ($candidate in (& $namesOf $Name)) { if ($targetRow.Contains($candidate)) { return $true } }
+        return $false
+    }
+    foreach ($tag in 'DUPLICATE', 'DUPLICATE_REVIEW') {
+        if (-not $PriorResults.ContainsKey($tag)) { continue }
+        foreach ($rec in @($PriorResults[$tag])) {
+            if ($null -eq $rec -or $rec.Savings -le 0 -or $null -eq $rec.Metadata) { continue }
+            $coveredBy = if ($rec.Metadata.ContainsKey('CoveredBy') -and $rec.Metadata['CoveredBy'] -is [System.Collections.IDictionary]) { $rec.Metadata['CoveredBy'] } else { @{} }
+            foreach ($claimed in @($coveredBy.Keys)) {
+                if ([string]$coveredBy[$claimed] -ne $MovedSku) { continue }
+                if ($SuiteClass -contains $claimed) { continue }
+                if (& $inTarget ([string]$claimed)) { continue }
+                $ownRow = if ($null -ne $rows -and $rows.ContainsKey([string]$claimed) -and $partial -notcontains $claimed) { @($rows[[string]$claimed] | Where-Object { $_ }) } else { @() }
+                if ($ownRow.Count -gt 0 -and @($ownRow | Where-Object { -not (& $inTarget ([string]$_)) }).Count -eq 0) { continue }
+                if (-not $kept.Contains([string]$claimed)) { $kept.Add([string]$claimed) }
+            }
+            if ($rec.Metadata.ContainsKey('EntraBaseSupplier') -and [string]$rec.Metadata['EntraBaseSupplier'] -eq $MovedSku -and
+                $rec.Metadata.ContainsKey('FlaggedSkus') -and (@($rec.Metadata['FlaggedSkus']) -contains 'AAD_PREMIUM_P2') -and
+                -not $targetRow.Contains('AAD_PREMIUM') -and -not $targetRow.Contains('AAD_PREMIUM_P2') -and -not $kept.Contains('AAD_PREMIUM_P2')) { $kept.Add('AAD_PREMIUM_P2') }
+        }
+    }
+    return , [string[]]$kept.ToArray()
+}
+
+function Complete-LoaMoveClaim {
+    <#
+    .SYNOPSIS
+        Settles what a card that moves a suite to a smaller plan asked for while it was written, once every hold has had its say.
+    .DESCRIPTION
+        Register items 36 and 38 (owner decisions 2026-12-30). Invoke-Scenarios calls it for every card after the hold steps
+        and before the card is filed, because a hold can still take the saving the card had when its scenario returned:
+        - Metadata.PendingKeptDuplicates (@{ Skus; MovedSku; TargetSku }, from 255 and 256): 070's claim on those licenses is
+          withdrawn only where this card still books (Set-LoaDuplicateClaimKept);
+        - Metadata.PendingTakeOver (the booked 255 or 090 cards on the suite 256 priced): where this card still books MORE
+          than those cards together, they become EUR 0 notes (Set-LoaCardTakenOver) and this card owns the license; where it
+          does not, this card is not filed at all (the answer is $false) and the earlier cards keep their saving.
+        Both keys are working data and leave the card here. Answers $true when the card is to be filed.
+    #>
+    param([Parameter(Mandatory)] $Rec, [Parameter(Mandatory)] [AllowNull()] $PriorResults)
+    if ($null -eq $Rec -or $null -eq $Rec.Metadata) { return $true }
+    $file = $true
+    if ($Rec.Metadata.ContainsKey('PendingTakeOver')) {
+        $cards = @($Rec.Metadata['PendingTakeOver'] | Where-Object { $null -ne $_ })
+        [void]$Rec.Metadata.Remove('PendingTakeOver')
+        if ($cards.Count -gt 0) {
+            [decimal]$earlier = 0
+            foreach ($card in $cards) { $earlier += [decimal]$card.Savings }
+            if ([decimal]$Rec.Savings -gt $earlier) {
+                foreach ($card in $cards) { Set-LoaCardTakenOver -Rec $card -By $Rec }
+                # A note 070's card carries about the earlier move names that move's target: it follows the card that now owns the license.
+                # Only the sentence of a card that still claims another license is rewritten: 256 takes a suite over only where 070 claimed a second suite, so that card is
+                # never the note with every claim withdrawn.
+                $moved = if ($Rec.Metadata.ContainsKey('FlaggedSkus')) { [string]@($Rec.Metadata['FlaggedSkus'])[0] } else { '' }
+                $target = if ($Rec.Metadata.ContainsKey('TakeOverTargetSku')) { [string]$Rec.Metadata['TakeOverTargetSku'] } else { '' }
+                if ($moved -and $target -and $null -ne $PriorResults) {
+                    foreach ($tag in 'DUPLICATE', 'DUPLICATE_REVIEW', 'DUPLICATE_NOTE') {
+                        if (-not $PriorResults.ContainsKey($tag)) { continue }
+                        foreach ($note in @($PriorResults[$tag])) {
+                            $move = if ($note.Metadata -and $note.Metadata.ContainsKey('KeptMove')) { $note.Metadata['KeptMove'] } else { $null }
+                            if ($move -isnot [System.Collections.IDictionary] -or [string]$move['MovedSku'] -ne $moved -or [string]$move['TargetSku'] -eq $target) { continue }
+                            $was = Resolve-SkuFriendlyName ([string]$move['TargetSku']); $now = Resolve-SkuFriendlyName $target
+                            $note.Text = ([string]$note.Text).Replace(" proposes ($was), ", " proposes ($now), ")
+                            $move['TargetSku'] = $target
+                        }
+                    }
+                }
+            } else { $file = $false }
+            [void]$Rec.Metadata.Remove('TakeOverTargetSku')
+        }
+    }
+    if ($Rec.Metadata.ContainsKey('PendingKeptDuplicates')) {
+        $kept = $Rec.Metadata['PendingKeptDuplicates']
+        [void]$Rec.Metadata.Remove('PendingKeptDuplicates')
+        if ($file -and [decimal]$Rec.Savings -gt 0 -and $kept -is [System.Collections.IDictionary]) {
+            Set-LoaDuplicateClaimKept -PriorResults $PriorResults -Skus ([string[]]@($kept['Skus'])) -MovedSku ([string]$kept['MovedSku']) -TargetSku ([string]$kept['TargetSku'])
+        }
+    }
+    return $file
+}
+
+function Set-LoaCardTakenOver {
+    <#
+    .SYNOPSIS
+        Turns a booked card into a EUR 0 note because a later card books more on the same license (register item 38).
+    .DESCRIPTION
+        One license is counted once: the later card (256's standalone Exchange plan) owns it, so this card keeps its tag,
+        books nothing, claims no license, names no target, feeds no remediation package and moves to Priority 282, where it
+        cannot win the row's category from a card that books. Metadata.TakenOverBy names the later card's tag.
+    #>
+    param([Parameter(Mandatory)] $Rec, [Parameter(Mandatory)] $By)
+    $sku = if ($Rec.Metadata.ContainsKey('FlaggedSkus')) { @($Rec.Metadata['FlaggedSkus'])[0] } else { $null }
+    $name = if ($sku) { Resolve-SkuFriendlyName ([string]$sku) } else { 'This license' }
+    $Rec.Text = "$name is also assessed for a move to a standalone Exchange Online plan, which saves more than the change considered here. The two are alternatives for the same license, so no saving is counted for it here."
+    $Rec.Savings = [decimal]0
+    $Rec.Confidence = 'Review'
+    $Rec.Tier = 2
+    $Rec.Priority = 282
+    foreach ($key in 'FlaggedSkus', 'SwapTargetSku', 'WholeStackRemovedSkus', 'ExchangeTargetSkus', 'RightSizeTargetSku', 'PlanTargetSku', 'Presentation', 'PendingKeptDuplicates') { [void]$Rec.Metadata.Remove($key) }
+    $Rec.Metadata['RemediationIneligible'] = $true
+    $Rec.Metadata['TakenOverBy'] = [string]$By.Tag
+}
+
+function Set-LoaDuplicateClaimKept {
+    <#
+    .SYNOPSIS
+        Withdraws 070-DuplicateDetection's claim on licenses that stay with the plan a later, BOOKED card moves their provider to.
+    .DESCRIPTION
+        Register item 36 (owner decision 2026-12-30); the licenses come from Get-LoaDuplicateClaimsOnMovedSuite. 070 has
+        already returned its card when the moving card runs, so the moving card changes that card in place (the engine keeps
+        one object per card, as the hold functions of Invoke-Scenarios rely on):
+        - some of the card's licenses stay claimed: the kept ones leave Metadata.FlaggedSkus, CoveredBy and ClaimHits, the
+          saving is priced again over what remains (070's own formula), the hit list and the amount in the text follow, and
+          one sentence before the money sentence says which license stays and why;
+        - none stays claimed: the card becomes 070's EUR 0 note (tag DUPLICATE_NOTE, category 'Duplicate Review', Review,
+          Priority 282 so that it cannot win the row's category from a card that books), carries no claim keys, feeds no
+          remediation package, and is filed under the note tag in -PriorResults so that no later card reads a duplicate
+          removal that is no longer proposed.
+        Metadata.KeptWithMovedPlan names the kept licenses either way. Call it only once the moving card's own saving is
+        above zero: a move that is held or hedged changes nothing and 070's claim stands.
+    #>
+    param(
+        [Parameter(Mandatory)] [AllowNull()] $PriorResults,
+        [AllowEmptyCollection()] [string[]]$Skus = @(),
+        [Parameter(Mandatory)] [string]$MovedSku,
+        [Parameter(Mandatory)] [string]$TargetSku
+    )
+    if ($null -eq $PriorResults -or @($Skus).Count -eq 0) { return }
+    $invariant = [cultureinfo]::InvariantCulture
+    $movedName = Resolve-SkuFriendlyName $MovedSku
+    $targetName = Resolve-SkuFriendlyName $TargetSku
+    foreach ($tag in 'DUPLICATE', 'DUPLICATE_REVIEW') {
+        if (-not $PriorResults.ContainsKey($tag)) { continue }
+        foreach ($rec in @($PriorResults[$tag])) {
+            if ($null -eq $rec -or $null -eq $rec.Metadata -or -not $rec.Metadata.ContainsKey('FlaggedSkus')) { continue }
+            $flagged = [string[]]@($rec.Metadata['FlaggedSkus'])
+            $keptHere = [string[]]@($flagged | Where-Object { $Skus -contains $_ })
+            if ($keptHere.Count -eq 0) { continue }
+            $remaining = [string[]]@($flagged | Where-Object { $Skus -notcontains $_ })
+            $keptNames = @($keptHere | ForEach-Object { Resolve-SkuFriendlyName $_ })
+            $keptList = if ($keptNames.Count -eq 1) { $keptNames[0] } else { ($keptNames[0..($keptNames.Count - 2)] -join ', ') + ' and ' + $keptNames[-1] }
+            $one = $keptNames.Count -eq 1
+            $hits = if ($rec.Metadata.ContainsKey('ClaimHits') -and $rec.Metadata['ClaimHits'] -is [System.Collections.IDictionary]) { $rec.Metadata['ClaimHits'] } else { $null }
+            $coveredBy = if ($rec.Metadata.ContainsKey('CoveredBy') -and $rec.Metadata['CoveredBy'] -is [System.Collections.IDictionary]) { $rec.Metadata['CoveredBy'] } else { $null }
+            $oldHitList = if ($null -ne $hits) { @($hits.Values) -join '; ' } else { $null }
+            foreach ($sku in $keptHere) {
+                if ($null -ne $hits -and $hits.Contains($sku)) { $hits.Remove($sku) }
+                if ($null -ne $coveredBy -and $coveredBy.Contains($sku)) { $coveredBy.Remove($sku) }
+                if ($sku -eq 'AAD_PREMIUM_P2') { $rec.Metadata.Remove('EntraBaseSupplier') }
+            }
+            $rec.Metadata['KeptWithMovedPlan'] = $keptHere
+            $rec.Metadata['KeptMove'] = @{ MovedSku = $MovedSku; TargetSku = $TargetSku }   # Set-LoaCardTakenOver's caller names another target when a later card takes the move over
+            if ($remaining.Count -eq 0) {
+                $rec.Text = "$keptList $(if ($one) { 'is' } else { 'are' }) redundant only while $movedName stays on this account. The assessment that proposes moving $movedName to $targetName keeps $(if ($one) { 'it' } else { 'them' }) with the new plan, because $targetName does not cover what $movedName covers today. No saving is counted for $(if ($one) { 'it' } else { 'them' }) here."
+                $rec.Savings = [decimal]0; $rec.Confidence = 'Review'; $rec.Tier = 2
+                $rec.Category = 'Duplicate Review'; $rec.Priority = 282
+                $rec.Metadata.Remove('FlaggedSkus'); $rec.Metadata.Remove('CoveredBy'); $rec.Metadata.Remove('ClaimHits')
+                $rec.Metadata['RemediationIneligible'] = $true
+                if ($rec.Tag -ne 'DUPLICATE_NOTE') {
+                    $list = $PriorResults[$tag]
+                    [void]$list.Remove($rec)
+                    if ($list.Count -eq 0) { [void]$PriorResults.Remove($tag) }
+                    $rec.Tag = 'DUPLICATE_NOTE'
+                    if (-not $PriorResults.ContainsKey('DUPLICATE_NOTE')) { $PriorResults['DUPLICATE_NOTE'] = [Activator]::CreateInstance($list.GetType()) }
+                    $PriorResults['DUPLICATE_NOTE'].Add($rec)
+                }
+                continue
+            }
+            $oldAmount = ([decimal]$rec.Savings).ToString('N2', $invariant)
+            [decimal]$monthly = 0
+            foreach ($sku in $remaining) { $monthly += Get-SkuMonthlyPrice $sku }
+            $rec.Savings = [math]::Round($monthly * 12, 2)
+            $rec.Metadata['FlaggedSkus'] = $remaining
+            $text = [string]$rec.Text
+            if ($null -ne $oldHitList -and $oldHitList) { $text = $text.Replace($oldHitList, (@($hits.Values) -join '; ')) }
+            $moneyLabel = ' Annual overlap cost: '
+            $keptSentence = " $keptList $(if ($one) { 'stays' } else { 'stay' }) with the plan another assessment for this account proposes ($targetName), which does not cover what $movedName covers today, and $(if ($one) { 'is' } else { 'are' }) not counted here."
+            $at = $text.LastIndexOf($moneyLabel, [StringComparison]::Ordinal)
+            if ($at -ge 0) {
+                $tail = $text.Substring($at).Replace("$([char]0x20AC)$oldAmount", "$([char]0x20AC)$($rec.Savings.ToString('N2', $invariant))")
+                $text = $text.Substring(0, $at) + $keptSentence + $tail
+            } else { $text += $keptSentence }
+            $rec.Text = $text
+        }
+    }
+}
+
 function Get-PaidSkuStack {
     <#
     .SYNOPSIS
@@ -15865,6 +16108,10 @@ Export-ModuleMember -Function @(
     'Test-SkuClaimedByPrior',
     'Get-WinningRecommendation',
     'Get-PriorClaimedSkus',
+    'Get-LoaDuplicateClaimsOnMovedSuite',
+    'Set-LoaDuplicateClaimKept',
+    'Complete-LoaMoveClaim',
+    'Set-LoaCardTakenOver',
     'Get-PaidSkuStack',
     'Get-UnpricedLicenseClause',
     'Format-LicenseNameList',

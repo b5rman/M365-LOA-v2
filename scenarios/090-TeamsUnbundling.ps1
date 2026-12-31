@@ -211,7 +211,9 @@
             # Calling Minutes exists, so it takes the savings-0 informational branch instead
             # of being pointed at a target that would drop the calling plan.
         }
-        $tuSku = $ctx.SkuList | Where-Object { $_ -in $teamsBundledSkus } | Select-Object -First 1
+        # Register item 38 (owner decision 2026-12-30): the pick is the first Teams-bundled license that 070 has NOT put forward (the claim read further down, moved into the pick), so
+        # the card no longer depends on the order of the license list. With every such license claimed there is no pick.
+        $tuSku = $ctx.SkuList | Where-Object { $_ -in $teamsBundledSkus -and -not (Test-SkuClaimedByPrior -PriorResults $priorResults -Tags @('DUPLICATE', 'DUPLICATE_REVIEW') -Sku $_ -HoldSafe) } | Select-Object -First 1
         if (-not $tuSku) { return $null }
 
         # 080-FrontlinePipeline (Priority 80, runs first) proposes a DIFFERENT mutually
@@ -247,9 +249,8 @@
         # 070-DuplicateDetection (Priority 70, runs first) puts a licence forward for removal when another held licence already covers it -- Microsoft 365 E5 beside the E5 with Calling
         # Minutes, which carries everything E5 does -- and stamps it. A no-Teams swap of a licence on its way out is void advice, and both cards are Tier 2, so OutputWriter SUMS them:
         # E5 + E5 with Calling Minutes + Visio booked 825.96 on the 732.48 E5. SKU-PRECISE against the pick, the guard 180 and 250 carry on the same stamp: a claim on ANOTHER licence
-        # leaves this finding live. The pick is the first Teams-bundled licence in SkuList order, so on a co-hold whose first suite is the duplicate, no swap of the one that stays is
-        # proposed. -HoldSafe as on the dormancy read above and on 180's and 250's guard for this stamp (no 070 card carries the hold stamp today).
-        if (Test-SkuClaimedByPrior -PriorResults $priorResults -Tags @('DUPLICATE', 'DUPLICATE_REVIEW') -Sku $tuSku -HoldSafe) { return $null }
+        # leaves this finding live. Since register item 38 the claim is read in the pick itself (above): a claimed license is never picked, and the swap of the one that stays is
+        # proposed whatever the list order. -HoldSafe as on the dormancy read above and on 180's and 250's guard for this stamp (no 070 card carries the hold stamp today).
 
         # RC6 ord 30: TeamsTotal (chat + private chat + 1:1 VoIP/video calls + meetings)
         # structurally excludes PSTN calling, so on Teams-Phone-bearing suites a user whose

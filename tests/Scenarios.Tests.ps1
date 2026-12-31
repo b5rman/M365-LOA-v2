@@ -50545,11 +50545,22 @@ Describe 'BF-138 / BF-143 -- cross-scenario defers become SKU-precise' {
 
             $pickIdx = $src.IndexOf('$userSuite = @($suiteCandidates')
             $pickIdx | Should -BeGreaterThan 0
-            foreach ($guardVar in @('$frontlineClaimedSkus256', '$e5VoiceClaimedSkus256', '$e3ToE1ClaimedSkus256', '$audioConfClaimedSkus256',
-                                    '$teamsUnbundlingClaimedSkus256', '$suiteInversionClaimedSkus256')) {
+            foreach ($guardVar in @('$frontlineClaimedSkus256', '$e5VoiceClaimedSkus256', '$audioConfClaimedSkus256', '$suiteInversionClaimedSkus256')) {
                 $testIdx = $src.IndexOf("if ($guardVar -contains `$userSuite)")
                 $testIdx | Should -BeGreaterThan $pickIdx -Because "$guardVar has nothing to compare against until the suite is picked"
             }
+            # REBASELINED by register item 38 (2026-12-30): the booked E3_TO_E1 and TEAMS_UNBUNDLING cards are no longer two collected sets with a bare return each.
+            # One loop below the pick reads both, savings-aware and against the picked suite, and the line after it ends the card on every account where the
+            # duplicate finding put no second suite forward (there the earlier card keeps the suite, as before).
+            foreach ($goneVar in @('$e3ToE1ClaimedSkus256', '$teamsUnbundlingClaimedSkus256')) {
+                $src.Contains($goneVar) | Should -BeFalse -Because "$goneVar is replaced by the loop over both tags"
+            }
+            $loopIdx = $src.IndexOf("foreach (`$takeTag256 in 'E3_TO_E1', 'TEAMS_UNBUNDLING') {")
+            $loopIdx | Should -BeGreaterThan $pickIdx -Because 'the two cards are read against the picked suite'
+            $readIdx = $src.IndexOf('if ($takeCard256.Savings -gt 0 -and $takeCard256.Metadata -and $takeCard256.Metadata.ContainsKey(''FlaggedSkus'') -and @($takeCard256.Metadata.FlaggedSkus) -contains $userSuite) { $takeOver256.Add($takeCard256) }', $loopIdx)
+            $readIdx | Should -BeGreaterThan $loopIdx -Because 'the read is savings-aware and names the picked suite'
+            $endIdx = $src.IndexOf('if ($takeOver256.Count -gt 0 -and $claimedSuites256.Count -eq 0) { return $null }', $readIdx)
+            $endIdx | Should -BeGreaterThan $readIdx -Because 'without a second suite put forward by the duplicate finding, the earlier booked card ends this one'
         }
     }
 
@@ -54547,19 +54558,37 @@ Describe 'FU-13 -- 255-E3ToE1Downgrade nets only what the downgrade actually tak
         $rec.Text | Should -Match 'already provides Defender for Office 365'
     }
 
-    It 'CLAIMED SURVIVOR: a standalone Entra ID P1 that 070 already books as redundant is NOT a survivor, chained' {
+    It 'CLAIMED SURVIVOR: a standalone Entra ID P1 that another card books for removal is NOT a survivor' {
+        # A booked claim that does not rest on the moved suite (the stub names no provider) takes the licence out of the survivor pool.
+        $stub = New-B2wClaim -Tag 'DUPLICATE' -Sku 'AAD_PREMIUM' -Savings 76.92
+        $ctx = New-F13E3Ctx -SkuList @('SPE_E3', 'AAD_PREMIUM')
+        $ctx.CaPolicies = 'Require MFA for all users'
+        $rec = Get-F13E3Rec -Ctx $ctx -Tenant (New-F13E3Tenant) -Scenarios @($stub, $script:f13s255)
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Savings | Should -BeGreaterThan 0
+        $rec.Savings | Should -BeLessThan $script:f13E3Gross -Because 'the claimed licence is excluded from the survivor pool, so the CA netting stands'
+        $rec.Text | Should -Not -Match 'already provides Microsoft Entra ID P1'
+    }
+
+    It 'KEPT SURVIVOR: a standalone Entra ID P1 that 070 puts forward only because Microsoft 365 E3 includes it stays with the move and IS the survivor, chained (register item 36)' {
+        # REBASELINED 2026-12-30 (owner decision on register item 36). Until then 070 booked the P1 (76.92) and this card netted its replacement: two cards whose
+        # advice together left the account without Entra ID P1. Now the duplicate finding is withdrawn to a EUR 0 note, the P1 stays, and the move books its gross figure.
         $s070 = $script:allScenarios | Where-Object { $_.Tag -eq 'DUPLICATE' }
         $ctx = New-F13E3Ctx -SkuList @('SPE_E3', 'AAD_PREMIUM')
         $ctx.CaPolicies = 'Require MFA for all users'
         $res = @(Invoke-Scenarios -Scenarios @($s070, $script:f13s255) -Context $ctx -TenantContext (New-F13E3Tenant))
-        $dup = @($res | Where-Object { $_.Tag -in @('DUPLICATE', 'DUPLICATE_REVIEW') })[0]
-        $dup | Should -Not -BeNullOrEmpty -Because '070 must genuinely claim the standalone for this direction to prove anything'
-        $dup.Savings | Should -BeGreaterThan 0
-        $dup.Metadata.FlaggedSkus | Should -Contain 'AAD_PREMIUM'
+        @($res | Where-Object { $_.Tag -in @('DUPLICATE', 'DUPLICATE_REVIEW') }).Count | Should -Be 0 -Because 'the claim rests on the suite this card moves'
+        $note = @($res | Where-Object { $_.Tag -eq 'DUPLICATE_NOTE' })
+        $note.Count | Should -Be 1
+        $note[0].Savings | Should -BeOfType ([decimal])
+        $note[0].Savings | Should -Be 0d
+        @($note[0].Metadata['KeptWithMovedPlan']) | Should -Be @('AAD_PREMIUM')
+        $note[0].Metadata.ContainsKey('FlaggedSkus') | Should -BeFalse
         $rec = @($res | Where-Object { $_.Tag -eq 'E3_TO_E1' })[0]
         $rec | Should -Not -BeNullOrEmpty
-        $rec.Savings | Should -BeLessThan $script:f13E3Gross -Because 'the claimed licence is excluded from the survivor pool, so the CA netting stands'
-        $rec.Text | Should -Not -Match 'already provides Microsoft Entra ID P1'
+        $rec.Savings | Should -Be $script:f13E3Gross -Because 'the kept licence supplies Entra ID P1, so no replacement is netted'
+        $rec.Text | Should -Match 'already provides Microsoft Entra ID P1'
+        ([decimal]$note[0].Savings + [decimal]$rec.Savings) | Should -Be 371.64d -Because 'the account books the same total as before (76.92 + 294.72), on one card'
     }
 
     It 'CLAIMED SURVIVOR CONTROL: a Savings=0 prior claim on the standalone does NOT strip it from the survivor pool' {
@@ -54670,18 +54699,34 @@ Describe 'FU-13 -- 256-ExoOnlyDowngrade nets only what the downgrade actually ta
         $rec.Text | Should -Match 'Defender for Office 365 coverage'
     }
 
-    It 'CLAIMED SURVIVOR: a standalone Entra ID P1 that 070 already books as redundant is NOT a survivor, chained' {
+    It 'CLAIMED SURVIVOR: a standalone Entra ID P1 that another card books for removal is NOT a survivor' {
+        # A booked claim that does not rest on the moved suite (the stub names no provider) takes the licence out of the survivor pool.
+        $stub = New-B2wClaim -Tag 'DUPLICATE' -Sku 'AAD_PREMIUM' -Savings 76.92
+        $ctx = New-F13ExoCtx -SkuList @('SPE_E3', 'AAD_PREMIUM')
+        $ctx.CaPolicies = 'Require MFA for all users'
+        $rec = Get-F13ExoRec -Ctx $ctx -Tenant (New-F13ExoTenant) -Scenarios @($stub, $script:f13s256)
+        $rec | Should -Not -BeNullOrEmpty
+        $rec.Text | Should -Match 'netted out of any savings estimate'
+        $rec.Text | Should -Not -Match 'already provides Microsoft Entra ID P1'
+    }
+
+    It 'KEPT SURVIVOR: a standalone Entra ID P1 that 070 puts forward only because Microsoft 365 E3 includes it stays with the move and IS the survivor, chained (register item 36)' {
+        # REBASELINED 2026-12-30 (owner decision on register item 36): the duplicate finding is withdrawn to a EUR 0 note, the P1 stays and supplies Conditional Access.
         $s070 = $script:allScenarios | Where-Object { $_.Tag -eq 'DUPLICATE' }
         $ctx = New-F13ExoCtx -SkuList @('SPE_E3', 'AAD_PREMIUM')
         $ctx.CaPolicies = 'Require MFA for all users'
         $res = @(Invoke-Scenarios -Scenarios @($s070, $script:f13s256) -Context $ctx -TenantContext (New-F13ExoTenant))
-        $dup = @($res | Where-Object { $_.Tag -in @('DUPLICATE', 'DUPLICATE_REVIEW') })[0]
-        $dup | Should -Not -BeNullOrEmpty
-        $dup.Metadata.FlaggedSkus | Should -Contain 'AAD_PREMIUM'
+        @($res | Where-Object { $_.Tag -in @('DUPLICATE', 'DUPLICATE_REVIEW') }).Count | Should -Be 0 -Because 'the claim rests on the suite this card moves'
+        $note = @($res | Where-Object { $_.Tag -eq 'DUPLICATE_NOTE' })
+        $note.Count | Should -Be 1
+        $note[0].Savings | Should -BeOfType ([decimal])
+        $note[0].Savings | Should -Be 0d
+        @($note[0].Metadata['KeptWithMovedPlan']) | Should -Be @('AAD_PREMIUM')
         $rec = @($res | Where-Object { $_.Tag -eq 'EXO_ONLY_DOWNGRADE' })[0]
         $rec | Should -Not -BeNullOrEmpty
-        $rec.Text | Should -Match 'netted out of any savings estimate'
-        $rec.Text | Should -Not -Match 'already provides Microsoft Entra ID P1'
+        $rec.Savings | Should -Be 434.04d -Because 'the kept licence supplies Entra ID P1, so no replacement is netted'
+        $rec.Text | Should -Match 'already provides Microsoft Entra ID P1'
+        $rec.Text | Should -Not -Match 'netted out of any savings estimate'
     }
 
     It 'TIER MATTERS: on a P2-bundling source a co-held P1-only licence is NOT a survivor -- the netting stays' {

@@ -402,7 +402,7 @@ Describe 'Scenario 070 records what each claim rests on -- Metadata CoveredBy' {
         @($card.Metadata['CoveredBy'].Keys) | Should -Be @('AAD_PREMIUM_P2')
         $card.Metadata['CoveredBy']['AAD_PREMIUM_P2'] | Should -BeOfType ([string])
         $card.Metadata['CoveredBy']['AAD_PREMIUM_P2'] | Should -BeExactly 'SPE_E5'
-        (Get-RpsMetaKeys $card) | Should -BeExactly 'CoveredBy,FlaggedSkus' -Because 'the stamp and the new key are the only keys'
+        (Get-RpsMetaKeys $card) | Should -BeExactly 'ClaimHits,CoveredBy,FlaggedSkus' -Because 'the stamp, the provider of each claim and how each claim was found (register item 36) are the only keys'
         $card.Text | Should -BeExactly "Redundant with suite: $(Get-RpsName 'AAD_PREMIUM_P2') (included in $(Get-RpsName 'SPE_E5')). The redundant SKU(s) may be candidates for removal. Annual overlap cost: $(Format-RpsEuro (Get-RpsAnnual @('AAD_PREMIUM_P2')))." -Because '(control) the text is the text of master'
     }
 
@@ -455,7 +455,7 @@ Describe 'Scenario 070 records what each claim rests on -- Metadata CoveredBy' {
         [regex]::Matches($text, 'CoveredBy = \$coveredBy070').Count | Should -Be 1 -Because 'one stamp'
     }
 
-    It 'nothing outside scenarios 070 and 160 reads the key (the reader trace: modules, scenarios, postprocess, tools, report)' {
+    It 'nothing outside scenarios 070 and 160 and the one Helpers reader of register item 36 reads the key (the reader trace: modules, scenarios, postprocess, tools, report)' {
         $hits = [System.Collections.Generic.List[string]]::new()
         foreach ($folder in @('modules', 'scenarios', 'postprocess', 'tools', 'report', 'remediation')) {
             foreach ($file in @(Get-ChildItem -LiteralPath (Join-Path $script:rpsRoot $folder) -Recurse -File -ErrorAction SilentlyContinue | Where-Object { $_.Extension -in @('.ps1', '.psm1', '.js', '.json') })) {
@@ -464,7 +464,7 @@ Describe 'Scenario 070 records what each claim rests on -- Metadata CoveredBy' {
                 if ($code -match '''CoveredBy''|"CoveredBy"|\.CoveredBy\b') { $hits.Add($file.Name) }
             }
         }
-        @($hits | Sort-Object -Unique) | Should -Be @('160-RoomEquipment.ps1') -Because "070 writes it through the variable and the stamp key (no quoted name beside a read); only 160 reads it. Found: $($hits -join ', ')"
+        @($hits | Sort-Object -Unique) | Should -Be @('160-RoomEquipment.ps1', 'Helpers.psm1') -Because "070 writes it through the variable and the stamp key (no quoted name beside a read); 160 reads it, and since register item 36 Helpers' Get-LoaDuplicateClaimsOnMovedSuite does. Found: $($hits -join ', ')"
     }
 }
 
@@ -512,14 +512,16 @@ Describe 'The conflict seats -- a provider another card removes (owner ruling 20
     }
 
     Context 'a Business Premium seat: Entra Suite beside a standalone P2 on a room that cannot sign in (b)' {
-        It 'books the suite (124.80) and the standalone (109.68): the whole cost, with the sentence' {
+        # Register item 44 (owner decision 2026-12-30): Microsoft Entra Suite includes neither Entra ID P1 nor P2, so 070 no longer puts the standalone P2 forward beside it.
+        # Until then 070 booked the P2 (109.68) and 160 the suite (124.80) with the sentence about its provider. The room card now books both licenses itself: the same whole cost.
+        It 'books the suite and the standalone on the room card alone (234.48, the whole cost): 070 puts nothing forward beside Microsoft Entra Suite' {
             $run = Get-RpsRun 'suite-p2-1' { New-RpsSeat -Skus @('ENTRA_SUITE', 'AAD_PREMIUM_P2') -Disabled -NoSignIn }
-            $dup = Get-RpsCard $run.Run.Recs @('DUPLICATE'); $room = Get-RpsCard $run.Run.Recs @('ROOM_EQUIPMENT')
-            Assert-RpsMoney $dup 109.68d '070'
-            Assert-RpsMoney $room 124.8d '160'
-            (Get-RpsFlagged $room) | Should -Be @('ENTRA_SUITE')
-            @($room.Metadata['IndependentOfProvider']) | Should -Be @('AAD_PREMIUM_P2')
-            $room.Text | Should -Match ([regex]::Escape((Get-RpsNoteB @('AAD_PREMIUM_P2') 'ENTRA_SUITE')))
+            @($run.Run.Recs | Where-Object { $_.Tag -in @('DUPLICATE', 'DUPLICATE_REVIEW', 'DUPLICATE_NOTE') }).Count | Should -Be 0 -Because 'the Suite does not include Entra ID P2'
+            $room = Get-RpsCard $run.Run.Recs @('ROOM_EQUIPMENT')
+            Assert-RpsMoney $room 234.48d '160'
+            (Get-RpsFlagged $room) | Should -Be @('ENTRA_SUITE', 'AAD_PREMIUM_P2')
+            $room.Metadata.ContainsKey('IndependentOfProvider') | Should -BeFalse -Because 'no other card removes a license this one counts on'
+            $room.Text | Should -Not -Match ([regex]::Escape((Get-RpsNoteB @('AAD_PREMIUM_P2') 'ENTRA_SUITE')))
             Assert-RpsRowSavings $run 234.48d 'row'
             (Get-RpsBreaks $run.Run.Recs $run.Seat.Ctx.SkuList).Count | Should -Be 0
         }

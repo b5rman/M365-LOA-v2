@@ -169,6 +169,22 @@ BeforeAll {
         param($Plan)
         return @(foreach ($phase in @($Plan.Phases)) { foreach ($package in @($phase.Packages)) { $package } })
     }
+    # A 070 card as the scenario stamps it: the claimed licenses, the provider of each and the hit sentence of each.
+    function script:New-DcpDuplicate {
+        param([hashtable]$CoveredBy, [decimal]$Savings, [string]$Tag = 'DUPLICATE')
+        $rec = New-DcpPrior -Tag $Tag -Savings $Savings -Flagged @($CoveredBy.Keys | Sort-Object)
+        $hits = [ordered]@{}
+        foreach ($license in @($CoveredBy.Keys | Sort-Object)) { $hits[$license] = "$license (fully covered by $($CoveredBy[$license]))" }
+        $rec.Metadata['CoveredBy'] = $CoveredBy.Clone(); $rec.Metadata['ClaimHits'] = $hits
+        $rec.Text = "Redundant with suite: $(@($hits.Values) -join '; '). The redundant SKU(s) may be candidates for removal. Annual overlap cost: $([char]0x20AC)$($Savings.ToString('N2', [cultureinfo]::InvariantCulture))."
+        return $rec
+    }
+    function script:New-DcpPriorSet {
+        param($Rec)
+        $set = [System.Collections.Generic.Dictionary[string, System.Collections.Generic.List[Recommendation]]]::new([StringComparer]::OrdinalIgnoreCase)
+        $list = [System.Collections.Generic.List[Recommendation]]::new(); $list.Add($Rec); $set[$Rec.Tag] = $list
+        return , $set
+    }
     function script:New-DcpPrior {
         param([string]$Tag, [decimal]$Savings, [string[]]$Flagged = @())
         $rec = [Recommendation]::new()
@@ -529,14 +545,22 @@ Describe 'P4 -- 090 stands down beside 070''s removal claim on the suite it woul
         $card070 = @(Get-DcpCards $run 'DUPLICATE')[0]
         Assert-DcpSaving -Rec $card070 -Amount ([decimal]::Parse($Duplicate, [cultureinfo]::InvariantCulture)) -Where "E5 co-hold + $AddOn"
         @(Get-DcpFlagged $card070) | Should -Contain 'SPE_E5'
-        @(Get-DcpCards $run 'TEAMS_UNBUNDLING').Count | Should -Be 0 -Because 'the E5 it would swap is the licence 070 puts forward for removal'
+        # Register item 38: 090 reads the license that stays (the edition with Calling Minutes), which has no edition without Teams and is held over its telephone service.
+        $swap = @(Get-DcpCards $run 'TEAMS_UNBUNDLING')
+        $swap.Count | Should -Be 1
+        $swap[0].Savings | Should -Be 0 -Because 'the E5 070 puts forward for removal is not swapped, and the license that stays is held'
+        @(Get-DcpFlagged $swap[0]) | Should -Not -Contain 'SPE_E5'
         $breakdown = Get-DcpBreakdown $run.Row
         $breakdown.Contains('TEAMS_UNBUNDLING') | Should -BeFalse
         @($run.Recs | Where-Object { $_.Savings -gt 0 -and @(Get-DcpFlagged $_) -contains 'SPE_E5' }).Count | Should -Be 1 -Because 'one card books the E5'
     }
 
     It '(control) one E5 and no duplicate: 090 books the no-Teams swap' {
-        $run = Invoke-DcpSet -Seat (New-DcpSeat -Skus @('SPE_E5') @script:dcpP4Seat)
+        # Desktop apps in use: on a mail-only account 256's standalone Exchange plan books more and takes the license over (register item 38, P8 below).
+        $seat = New-DcpSeat -Skus @('SPE_E5') @script:dcpP4Seat
+        $seat.Ctx.UsesDesktop = $true
+        $run = Invoke-DcpSet -Seat $seat
+        @(Get-DcpCards $run 'EXO_ONLY_DOWNGRADE').Count | Should -Be 0
         @(Get-DcpCards $run 'DUPLICATE').Count | Should -Be 0
         $card = @(Get-DcpCards $run 'TEAMS_UNBUNDLING')[0]
         Assert-DcpSaving -Rec $card -Amount ([math]::Round(((Get-SkuMonthlyPrice 'SPE_E5') - (Get-SkuMonthlyPrice 'Microsoft_365_E5_(no_Teams)')) * 12, 2)) -Where 'single E5'
@@ -545,7 +569,9 @@ Describe 'P4 -- 090 stands down beside 070''s removal claim on the suite it woul
 
     It '(control) 070''s claim on another licence of the seat leaves the swap of the E5 live' {
         # Not Teams Phone: beside that license 090 is held over the telephone service (finding 32).
-        $run = Invoke-DcpSet -Seat (New-DcpSeat -Skus @('SPE_E5', 'AAD_PREMIUM_P2') @script:dcpP4Seat)
+        $seat = New-DcpSeat -Skus @('SPE_E5', 'AAD_PREMIUM_P2') @script:dcpP4Seat
+        $seat.Ctx.UsesDesktop = $true   # not mail-only: see the control above
+        $run = Invoke-DcpSet -Seat $seat
         @(Get-DcpFlagged (@(Get-DcpCards $run 'DUPLICATE')[0])) | Should -Be @('AAD_PREMIUM_P2')
         @(Get-DcpCards $run 'TEAMS_UNBUNDLING').Count | Should -Be 1
         @(Get-DcpCards $run 'TEAMS_UNBUNDLING')[0].Savings | Should -BeGreaterThan 0
@@ -621,7 +647,9 @@ Describe 'P4 -- 090 stands down beside 070''s removal claim on the suite it woul
         @(Get-DcpCards $run 'BIZ_PURVIEW_WASTE').Count | Should -Be 0
         Assert-DcpSaving -Rec (@(Get-DcpCards $run 'DUPLICATE')[0]) -Amount 301.20d -Where 'the removal of the Business Premium and the Purview Suite'
         (Get-DcpBreakdown $run.Row).Contains('BIZ_PURVIEW_WASTE') | Should -BeFalse
-        Assert-DcpRowMoney $run.Row 378.48d 'the removal once, beside 180''s swap of the E5 that stays'
+        # Register item 38: without Teams use 090 now reads the E5 that stays (the Business Premium listed first is the one 070 removes) and books its swap, 93.48; with Teams use 180's swap, 77.28.
+        if ($NoTeams) { Assert-DcpRowMoney $run.Row 394.68d 'the removal once, beside 090''s swap of the E5 that stays' }
+        else { Assert-DcpRowMoney $run.Row 378.48d 'the removal once, beside 180''s swap of the E5 that stays' }
     }
 
     It '260''s Purview finding, compliance <State>, beside a <Tag> card stamping <Flagged>: <Cards> card(s)' -ForEach @(
@@ -663,7 +691,7 @@ Describe 'P4 -- 090 stands down beside 070''s removal claim on the suite it woul
     It 'Office 365 E3 beside Office 365 E5 with EMS E3 and Windows E3: 185 takes the removed E3 out of its stack, says so, and books nothing' {
         $run = Invoke-DcpSet -Seat (New-DcpSeat -Skus @('ENTERPRISEPACK', 'ENTERPRISEPREMIUM', 'EMS', 'WIN10_PRO_ENT_SUB') @script:dcpP4Seat)
         @(Get-DcpFlagged (@(Get-DcpCards $run 'DUPLICATE')[0])) | Should -Contain 'ENTERPRISEPACK'
-        @(Get-DcpCards $run 'TEAMS_UNBUNDLING').Count | Should -Be 0
+        @(Get-DcpCards $run 'TEAMS_UNBUNDLING' | Where-Object { $_.Savings -gt 0 -or @(Get-DcpFlagged $_) -contains 'ENTERPRISEPACK' }).Count | Should -Be 0 -Because 'no swap of the removed E3, and the swap of the E5 that stays is taken over by 256 (register item 38)'
         $bundle = @(Get-DcpCards $run 'BUNDLE')
         $bundle.Count | Should -Be 1
         $bundle[0].Savings | Should -Be 0
@@ -675,8 +703,9 @@ Describe 'P4 -- 090 stands down beside 070''s removal claim on the suite it woul
         Assert-DcpSaving -Rec (@(Get-DcpCards $run 'BUNDLE')[0]) -Amount 69.12d -Where 'the whole E3 stack'
     }
 
-    It 'Office 365 E5 without audio conferencing listed before Office 365 E5, with EMS E5 and Windows E5: 090 books nothing and 185 consolidates the stack that stays' {
-        $run = Invoke-DcpSet -Seat (New-DcpSeat -Skus @('ENTERPRISEPREMIUM_NOPSTNCONF', 'ENTERPRISEPREMIUM', 'EMSPREMIUM', 'WIN10_VDA_E5') @script:dcpP4Seat)
+    It 'Office 365 E5 without audio conferencing listed before Office 365 E5, with EMS E5 and Windows E5, on an account that uses Teams: 090 books nothing and 185 consolidates the stack that stays' {
+        # With Teams use since register item 38: without it 090 now reads the E5 that stays and 256 takes that license over (P8 below pins that seat).
+        $run = Invoke-DcpSet -Seat (New-DcpSeat -Skus @('ENTERPRISEPREMIUM_NOPSTNCONF', 'ENTERPRISEPREMIUM', 'EMSPREMIUM', 'WIN10_VDA_E5') -Mailbox UserMailbox -Active)
         @(Get-DcpFlagged (@(Get-DcpCards $run 'DUPLICATE')[0])) | Should -Be @('ENTERPRISEPREMIUM_NOPSTNCONF')
         @(Get-DcpCards $run 'TEAMS_UNBUNDLING').Count | Should -Be 0
         $bundle = @(Get-DcpCards $run 'BUNDLE')[0]
@@ -685,15 +714,17 @@ Describe 'P4 -- 090 stands down beside 070''s removal claim on the suite it woul
         @(Get-DcpFlagged $bundle) | Should -Not -Contain 'ENTERPRISEPREMIUM_NOPSTNCONF'
     }
 
-    It '(released reader) legacy mail protocols only, E3 beside E5: with the swap of the removed E3 gone, 130 books its route net of the E3, and the row stays under the account''s cost' {
+    It '(released reader) legacy mail protocols only, E3 beside E5: no swap of the removed E3, the E5 that stays goes to an Exchange plan once, and the row stays under the account''s cost' {
         $seat = New-DcpSeat -Skus @('SPE_E3', 'SPE_E5') @script:dcpP4Seat
         # A completed DLP read with no policy: unread, a suite or Plan 2 downgrade is held (Get-LoaExchangeDlpGate).
         $seat.Tenant.ComplianceData = @{ Loaded = $true; DlpPoliciesLoaded = $true; DlpReadState = 'Complete'; DlpPolicies = @(); DlpPolicyCount = 0; DlpUserScope = @{}; DlpSenderGroups = @{}; SensitivityLabelsLoaded = $false; RetentionPoliciesLoaded = $false }
         $seat.Ctx.EmailApp = [pscustomobject]@{ 'POP3 App' = 'True' }
         $run = Invoke-DcpSet -Seat $seat
-        @(Get-DcpCards $run 'TEAMS_UNBUNDLING').Count | Should -Be 0
+        # Register item 38: 090 now reads the E5 that stays, so 130 stands down for its booked swap, and 256 then takes that E5 over at the figure 130 booked before.
+        @(Get-DcpCards $run 'TEAMS_UNBUNDLING' | Where-Object { $_.Savings -gt 0 }).Count | Should -Be 0
+        @(Get-DcpCards $run 'LEGACY_SERVICE' | Where-Object { $_.Savings -gt 0 }).Count | Should -Be 0
         Assert-DcpSaving -Rec (@(Get-DcpCards $run 'DUPLICATE')[0]) -Amount 476.04d -Where 'the E3 070 removes'
-        Assert-DcpSaving -Rec (@(Get-DcpCards $run 'LEGACY_SERVICE')[0]) -Amount 690.48d -Where 'the E5 moved to an Exchange plan'
+        Assert-DcpSaving -Rec (@(Get-DcpCards $run 'EXO_ONLY_DOWNGRADE')[0]) -Amount 690.48d -Where 'the E5 moved to an Exchange plan'
         Assert-DcpRowMoney $run.Row 1166.52d 'legacy-only E3 beside E5'
         [decimal]$run.Seat.Ctx.AnnualCost | Should -Be 1208.52d
     }
@@ -702,7 +733,7 @@ Describe 'P4 -- 090 stands down beside 070''s removal claim on the suite it woul
         $seat = New-DcpSeat -Skus @('SPE_E5', 'SPE_E5_CALLINGMINUTES') @script:dcpP4Seat
         $seat.Ctx.EmailApp = [pscustomobject]@{ 'POP3 App' = 'True' }
         $run = Invoke-DcpSet -Seat $seat
-        @(Get-DcpCards $run 'TEAMS_UNBUNDLING').Count | Should -Be 0
+        @(Get-DcpCards $run 'TEAMS_UNBUNDLING' | Where-Object { $_.Savings -gt 0 }).Count | Should -Be 0   # held on the license that stays (register item 38)
         $legacy = @(Get-DcpCards $run 'LEGACY_SERVICE')
         $legacy.Count | Should -Be 1
         $legacy[0].Savings | Should -Be 0
@@ -710,11 +741,608 @@ Describe 'P4 -- 090 stands down beside 070''s removal claim on the suite it woul
         Assert-DcpRowMoney $run.Row 732.48d 'legacy-only E5 beside E5 with Calling Minutes'
     }
 
-    It '(known limit) Microsoft 365 E3 listed before E5: 070 removes the E3, 090 read the E3 and so proposes no swap of the E5 that stays' {
-        $run = Invoke-DcpSet -Seat (New-DcpSeat -Skus @('SPE_E3', 'SPE_E5') @script:dcpP4Seat)
+    It 'Microsoft 365 E3 and E5 in the order <Order>, desktop apps in use: 070 removes the E3 and 090 swaps the E5 that stays (the known limit closed by register item 38)' -ForEach @(
+        @{ Order = 'E3, E5'; Skus = @('SPE_E3', 'SPE_E5') }
+        @{ Order = 'E5, E3'; Skus = @('SPE_E5', 'SPE_E3') }
+    ) {
+        $seat = New-DcpSeat -Skus $Skus @script:dcpP4Seat
+        $seat.Ctx.UsesDesktop = $true
+        $run = Invoke-DcpSet -Seat $seat
         @(Get-DcpFlagged (@(Get-DcpCards $run 'DUPLICATE')[0])) | Should -Contain 'SPE_E3'
-        @(Get-DcpCards $run 'TEAMS_UNBUNDLING').Count | Should -Be 0
+        $swap = @(Get-DcpCards $run 'TEAMS_UNBUNDLING')
+        $swap.Count | Should -Be 1
+        Assert-DcpSaving -Rec $swap[0] -Amount 93.48d -Where "the E5 that stays ($Order)"
+        Get-DcpFlagged $swap[0] | Should -Be @('SPE_E5')
         @($run.Recs | Where-Object { $_.Savings -gt 0 -and @(Get-DcpFlagged $_) -contains 'SPE_E3' }).Count | Should -Be 1
+    }
+}
+
+# Register items 36, 41 and 44 (owner decisions 2026-12-30). Three more cases of two cards on one account's licenses, through the same real chain.
+#   P5  085-SuiteInversion takes as its base the first E3 that 070 has not put forward (item 41): no consolidation of a license on its way out, and no dependence on the order of the license list
+#   P6  070 beside Microsoft Entra Suite (item 44): the Suite never makes a standalone Entra ID P1 a duplicate, and a standalone P2 only where another license that stays supplies Entra ID P1
+#   P7  a booked move of the suite that makes a license a duplicate withdraws 070's claim on that license (item 36): it stays with the new plan and still supplies what it includes
+Describe 'P5 -- 085 builds its consolidation on an E3 that 070 has not put forward (register item 41) -- 2026-12-30' {
+    BeforeAll {
+        # A person who uses the desktop apps, so that neither 255 nor 080 proposes a smaller plan and the row holds 070 and 085 alone.
+        function script:Get-DcpDeskRun {
+            param([string]$Key, [string[]]$Skus)
+            if (-not $script:dcpRuns.ContainsKey($Key)) {
+                $seat = New-DcpSeat -Skus $Skus -Mailbox UserMailbox -Active
+                $seat.Ctx.UsesDesktop = $true; $seat.Ctx.NoDesktopApps = $false; $seat.Ctx.DesktopApps = [string[]]@('Word'); $seat.Ctx.HasWindowsAppUsage = $true
+                $script:dcpRuns[$Key] = Invoke-DcpSet -Seat $seat
+            }
+            return $script:dcpRuns[$Key]
+        }
+        # Every license a booked card stamps, with the cards that stamp it: a license under two tags is claimed twice.
+        function script:Get-DcpDoubleClaims {
+            param($Run)
+            $byLicense = @{}
+            foreach ($rec in @($Run.Recs | Where-Object { $_.Savings -gt 0 })) {
+                foreach ($license in @(Get-DcpFlagged $rec)) { if (-not $byLicense.ContainsKey($license)) { $byLicense[$license] = @() }; $byLicense[$license] += $rec.Tag }
+            }
+            return @($byLicense.Keys | Where-Object { @($byLicense[$_] | Select-Object -Unique).Count -gt 1 } | Sort-Object)
+        }
+    }
+    It 'Office 365 E3 + Teams Phone + Power BI Pro + Microsoft 365 E3, listed <Order>: 070 books the Office 365 E3 (330.96), 085 books nothing on it, and the row is 330.96 (was 389.64 with Office 365 first)' -ForEach @(
+        @{ Order = 'Office 365 first'; Key = 'p5-o'; Skus = @('ENTERPRISEPACK', 'MCOEV', 'POWER_BI_PRO', 'SPE_E3') }
+        @{ Order = 'Microsoft 365 first'; Key = 'p5-m'; Skus = @('SPE_E3', 'ENTERPRISEPACK', 'MCOEV', 'POWER_BI_PRO') }
+    ) {
+        $run = Get-DcpDeskRun -Key $Key -Skus $Skus
+        $duplicate = Get-DcpCards $run 'DUPLICATE'
+        $duplicate.Count | Should -Be 1
+        Assert-DcpSaving $duplicate[0] 330.96d $Order
+        Get-DcpFlagged $duplicate[0] | Should -Be @('ENTERPRISEPACK')
+        (Get-DcpCards $run 'SUITE_INVERSION').Count | Should -Be 0 -Because 'a consolidation built on the Office 365 E3 would book a license 070 already removes'
+        # What stays is Microsoft 365 E3 + Teams Phone + Power BI Pro, 60.47 a month against 61.04 for Microsoft 365 E5: the consolidation is shown at 0, on the E3 that stays.
+        $shown = Get-DcpCards $run 'E5_CONSOLIDATION'
+        $shown.Count | Should -Be 1
+        Assert-DcpSaving $shown[0] 0d $Order
+        $shown[0].Text | Should -Match '^Holds Microsoft 365 E3 plus 2 add-ons'
+        Get-DcpDoubleClaims $run | Should -BeNullOrEmpty
+        Assert-DcpRowMoney $run.Row 330.96d $Order
+    }
+    It '(control) without the Microsoft 365 E3 nothing is put forward as a duplicate and 085 books its 58.68 on the Office 365 E3' {
+        $run = Get-DcpDeskRun -Key 'p5-control' -Skus @('ENTERPRISEPACK', 'MCOEV', 'POWER_BI_PRO')
+        (Get-DcpCards $run 'DUPLICATE').Count | Should -Be 0
+        $inversion = Get-DcpCards $run 'SUITE_INVERSION'
+        $inversion.Count | Should -Be 1
+        Assert-DcpSaving $inversion[0] 58.68d 'the control'
+        Get-DcpFlagged $inversion[0] | Should -Contain 'ENTERPRISEPACK'
+        Assert-DcpRowMoney $run.Row 58.68d 'the control'
+    }
+    It '085''s own Evaluate on the control seat beside a 070 card stamping <Flagged>: <Cards> card(s)' -ForEach @(
+        @{ Flagged = 'ENTERPRISEPACK'; Cards = 0 }
+        @{ Flagged = 'VISIOCLIENT'; Cards = 1 }
+    ) {
+        $seat = (Get-DcpDeskRun -Key 'p5-control' -Skus @('ENTERPRISEPACK', 'MCOEV', 'POWER_BI_PRO')).Seat
+        $found = Invoke-DcpScenario -File '085-SuiteInversion.ps1' -Seat $seat -Prior @{ DUPLICATE = (New-DcpPrior -Tag 'DUPLICATE' -Savings 330.96d -Flagged @($Flagged)) }
+        $found.Count | Should -Be $Cards -Because 'only a claim on the E3 itself takes the base away; with its one E3 claimed there is no base that stays'
+    }
+}
+
+Describe 'P6 -- 070 beside Microsoft Entra Suite: the Suite needs an Entra ID P1 base and includes neither P1 nor P2 (register item 44) -- 2026-12-30' {
+    BeforeAll {
+        function script:Get-DcpPersonRun {
+            param([string]$Key, [string[]]$Skus, [hashtable]$More = @{})
+            return Get-DcpRun -Key $Key -Spec (@{ Skus = $Skus; Mailbox = 'UserMailbox'; Active = $true } + $More)
+        }
+    }
+    It '<Suite> + Entra ID P2 on Office 365 E1, no other Entra ID P1: 070 puts nothing forward and 200 books the step down to P1, 32.76 (070 booked the whole P2, 109.68, beside ENTRA_SUITE)' -ForEach @(
+        @{ Suite = 'ENTRA_SUITE' }
+        @{ Suite = 'Microsoft_Entra_Suite' }
+    ) {
+        $run = Get-DcpPersonRun -Key "p6-p2-$Suite" -Skus @('STANDARDPACK', $Suite, 'AAD_PREMIUM_P2')
+        (Get-DcpCards $run 'DUPLICATE').Count | Should -Be 0 -Because 'the P2 is the only Entra ID P1 base the Suite has on this account'
+        $stepDown = Get-DcpCards $run 'ENTRA_P2_DOWNGRADE'
+        $stepDown.Count | Should -Be 1
+        Assert-DcpSaving $stepDown[0] 32.76d $Suite
+        Assert-DcpRowMoney $run.Row 32.76d $Suite
+    }
+    It '<Suite> + Entra ID P1 + Entra ID P2: the P1 stays as the base and only the P2 is put forward, 109.68 (070 booked both, 186.60, beside ENTRA_SUITE)' -ForEach @(
+        @{ Suite = 'ENTRA_SUITE' }
+        @{ Suite = 'Microsoft_Entra_Suite' }
+    ) {
+        $run = Get-DcpPersonRun -Key "p6-p1p2-$Suite" -Skus @('STANDARDPACK', $Suite, 'AAD_PREMIUM_P2', 'AAD_PREMIUM')
+        $duplicate = Get-DcpCards $run 'DUPLICATE'
+        $duplicate.Count | Should -Be 1
+        Assert-DcpSaving $duplicate[0] 109.68d $Suite
+        Get-DcpFlagged $duplicate[0] | Should -Be @('AAD_PREMIUM_P2')
+        $duplicate[0].Text | Should -BeLike '*Microsoft Entra ID P2 (not needed beside Microsoft Entra Suite, whose Entra ID P1 base Microsoft Entra ID P1 provides)*'
+        $duplicate[0].Metadata['EntraBaseSupplier'] | Should -Be 'AAD_PREMIUM'
+        (Get-DcpCards $run 'ENTRA_P2_DOWNGRADE').Count | Should -Be 0 -Because '200 stands down for 070''s claim on the same P2'
+        Assert-DcpRowMoney $run.Row 109.68d $Suite
+    }
+    It '<Suite> + Entra ID P1 alone: the P1 is the Suite''s base and no card puts it forward (070 booked 76.92 beside ENTRA_SUITE)' -ForEach @(
+        @{ Suite = 'ENTRA_SUITE' }
+        @{ Suite = 'Microsoft_Entra_Suite' }
+    ) {
+        $run = Get-DcpPersonRun -Key "p6-p1-$Suite" -Skus @('STANDARDPACK', $Suite, 'AAD_PREMIUM')
+        (Get-DcpCards $run 'DUPLICATE').Count | Should -Be 0
+        Assert-DcpRowMoney $run.Row 0d $Suite
+    }
+    It 'the P1 that would be the base is switched off: it supplies nothing, so the P2 is not put forward' {
+        $seat = New-DcpSeat -Skus @('STANDARDPACK', 'ENTRA_SUITE', 'AAD_PREMIUM_P2', 'AAD_PREMIUM') -Mailbox UserMailbox -Active
+        $seat.Tenant.UserDisabledPlansMap['seat@contoso.com'] = [string[]]@('AAD_PREMIUM')
+        $cards = Invoke-DcpScenario -File '070-DuplicateDetection.ps1' -Seat $seat
+        @($cards | Where-Object { @(Get-DcpFlagged $_) -contains 'AAD_PREMIUM_P2' }).Count | Should -Be 0
+    }
+    It 'the Entra ID P2 is never its own Entra ID P1 base, also where the catalogue gives it a row that names the plan' {
+        $script:dcpSku.SuiteIncludes.ContainsKey('AAD_PREMIUM_P2') | Should -BeFalse -Because 'the shipped catalogue has no row for it; this test adds one for its own run'
+        $script:dcpSku.SuiteIncludes['AAD_PREMIUM_P2'] = @('AAD_PREMIUM')
+        try {
+            $seat = New-DcpSeat -Skus @('STANDARDPACK', 'ENTRA_SUITE', 'AAD_PREMIUM_P2') -Mailbox UserMailbox -Active
+            $cards = @(Invoke-DcpScenario -File '070-DuplicateDetection.ps1' -Seat $seat)
+            @($cards | Where-Object { @(Get-DcpFlagged $_) -contains 'AAD_PREMIUM_P2' }).Count | Should -Be 0
+        } finally {
+            [void]$script:dcpSku.SuiteIncludes.Remove('AAD_PREMIUM_P2')
+        }
+    }
+    It '(control) <Base> + ENTRA_SUITE + Entra ID P2: <Base> supplies Entra ID P1, so the P2 is put forward at 109.68 as before, now naming that base' -ForEach @(
+        @{ Base = 'EMS'; Name = 'Enterprise Mobility + Security E3'; Skus = @('STANDARDPACK', 'EMS', 'ENTRA_SUITE', 'AAD_PREMIUM_P2') }
+        @{ Base = 'SPB'; Name = 'Microsoft 365 Business Premium'; Skus = @('SPB', 'ENTRA_SUITE', 'AAD_PREMIUM_P2') }
+    ) {
+        $seat = New-DcpSeat -Skus $Skus -Mailbox UserMailbox -Active
+        $cards = @(Invoke-DcpScenario -File '070-DuplicateDetection.ps1' -Seat $seat | Where-Object { $_.Tag -eq 'DUPLICATE' })
+        $cards.Count | Should -Be 1
+        Assert-DcpSaving $cards[0] 109.68d $Base
+        Get-DcpFlagged $cards[0] | Should -Be @('AAD_PREMIUM_P2')
+        $cards[0].Text | Should -BeLike "*whose Entra ID P1 base $Name provides)*"
+    }
+    It 'the base that is named is one that stays: Microsoft 365 E3 + EMS + the Suite + Entra ID P2 names Microsoft 365 E3, never the EMS this card puts forward itself' {
+        $run = Get-DcpPersonRun -Key 'p6-supplier-stays' -Skus @('SPE_E3', 'EMS', 'ENTRA_SUITE', 'AAD_PREMIUM_P2') -More @{ MailboxMb = 60000 }
+        $duplicate = Get-DcpCards $run 'DUPLICATE'
+        $duplicate.Count | Should -Be 1
+        Assert-DcpSaving $duplicate[0] 240.72d 'the supplier that stays'
+        Get-DcpFlagged $duplicate[0] | Should -Be @('EMS', 'AAD_PREMIUM_P2')
+        $duplicate[0].Metadata['EntraBaseSupplier'] | Should -Be 'SPE_E3'
+        $duplicate[0].Text | Should -BeLike '*whose Entra ID P1 base Microsoft 365 E3 provides)*'
+    }
+    It 'a Teams Rooms license is no Entra ID P1 base for a person: Office 365 E1 + Teams Rooms Pro + the Suite + Entra ID P2 puts no P2 forward' {
+        $script:dcpSku.SuiteIncludes['Microsoft_Teams_Rooms_Pro'] | Should -Contain 'AAD_PREMIUM' -Because 'the Rooms row carries the plan, so only the device rule keeps it from being a base'
+        $run = Get-DcpPersonRun -Key 'p6-rooms' -Skus @('STANDARDPACK', 'Microsoft_Teams_Rooms_Pro', 'ENTRA_SUITE', 'AAD_PREMIUM_P2')
+        @($run.Recs | Where-Object { $_.Savings -gt 0 -and @(Get-DcpFlagged $_) -contains 'AAD_PREMIUM_P2' -and $_.Tag -ne 'ENTRA_P2_DOWNGRADE' }).Count | Should -Be 0
+        (Get-DcpCards $run 'DUPLICATE').Count | Should -Be 0
+    }
+    It '(control) Entra ID Governance beside the Suite is still a duplicate, 73.20: the Suite includes governance' {
+        $run = Get-DcpPersonRun -Key 'p6-governance' -Skus @('STANDARDPACK', 'ENTRA_SUITE', 'ENTRA_ID_GOVERNANCE')
+        $duplicate = Get-DcpCards $run 'DUPLICATE'
+        $duplicate.Count | Should -Be 1
+        Assert-DcpSaving $duplicate[0] 73.20d 'governance'
+        Get-DcpFlagged $duplicate[0] | Should -Be @('ENTRA_ID_GOVERNANCE')
+    }
+    It 'Microsoft 365 E3 + <Suite> + Entra ID P2 with E1-shaped use: 255 moves the E3 that supplies the Suite''s P1 base, so the P2 stays as the base and the row is 255''s 371.64 alone' -ForEach @(
+        @{ Suite = 'ENTRA_SUITE' }
+        @{ Suite = 'Microsoft_Entra_Suite' }
+    ) {
+        $run = Get-DcpPersonRun -Key "p6-moved-$Suite" -Skus @('SPE_E3', $Suite, 'AAD_PREMIUM_P2')
+        (Get-DcpCards $run 'DUPLICATE').Count | Should -Be 0
+        $note = Get-DcpCards $run 'DUPLICATE_NOTE'
+        $note.Count | Should -Be 1
+        Assert-DcpSaving $note[0] 0d $Suite
+        $note[0].Metadata['KeptWithMovedPlan'] | Should -Be @('AAD_PREMIUM_P2')
+        $note[0].Metadata.ContainsKey('EntraBaseSupplier') | Should -BeFalse
+        Assert-DcpRowMoney $run.Row 371.64d $Suite
+    }
+}
+
+Describe 'P7 -- a booked move of the suite that makes a license a duplicate withdraws 070''s claim on that license (register item 36) -- 2026-12-30' {
+    BeforeAll {
+        function script:Get-DcpPersonRun {
+            param([string]$Key, [string[]]$Skus, [hashtable]$More = @{})
+            return Get-DcpRun -Key $Key -Spec (@{ Skus = $Skus; Mailbox = 'UserMailbox'; Active = $true } + $More)
+        }
+    }
+    It 'Microsoft 365 E3 + <Name>, E1-shaped use<Scope>: 255 books 371.64, the <Name> stays with Office 365 E1 and 070 counts nothing for it -- the row is 371.64 (was <Was>)' -ForEach @(
+        @{ Name = 'Enterprise Mobility + Security E3'; Scope = ''; Key = 'p7-ems'; Skus = @('SPE_E3', 'EMS'); Kept = 'EMS'; Was = '502.68'; More = @{} }
+        @{ Name = 'Microsoft Entra ID P1'; Scope = ''; Key = 'p7-p1'; Skus = @('SPE_E3', 'AAD_PREMIUM'); Kept = 'AAD_PREMIUM'; Was = '448.56'; More = @{} }
+        @{ Name = 'Intune'; Scope = ''; Key = 'p7-intune'; Skus = @('SPE_E3', 'INTUNE_A'); Kept = 'INTUNE_A'; Was = '454.44'; More = @{} }
+        @{ Name = 'Enterprise Mobility + Security E3'; Scope = ', Conditional Access in scope'; Key = 'p7-ca'; Skus = @('SPE_E3', 'EMS'); Kept = 'EMS'; Was = '425.76'; More = @{ Ca = $true } }
+    ) {
+        $run = Get-DcpPersonRun -Key $Key -Skus $Skus -More $More
+        $move = Get-DcpCards $run 'E3_TO_E1'
+        $move.Count | Should -Be 1
+        Assert-DcpSaving $move[0] 371.64d $Key
+        (Get-DcpCards $run 'DUPLICATE').Count | Should -Be 0
+        $note = Get-DcpCards $run 'DUPLICATE_NOTE'
+        $note.Count | Should -Be 1
+        Assert-DcpSaving $note[0] 0d $Key
+        $note[0].Confidence | Should -Be 'Review'
+        $note[0].Category | Should -Be 'Duplicate Review'
+        $note[0].Priority | Should -Be 282
+        $note[0].Metadata.ContainsKey('FlaggedSkus') | Should -BeFalse -Because 'a license that stays is claimed by no card'
+        $note[0].Metadata.ContainsKey('CoveredBy') | Should -BeFalse
+        $note[0].Metadata['RemediationIneligible'] | Should -BeTrue
+        $note[0].Metadata['KeptWithMovedPlan'] | Should -Be @($Kept)
+        $note[0].Text | Should -BeExactly "$Name is redundant only while Microsoft 365 E3 stays on this account. The assessment that proposes moving Microsoft 365 E3 to Office 365 E1 keeps it with the new plan, because Office 365 E1 does not cover what Microsoft 365 E3 covers today. No saving is counted for it here."
+        $run.Row.'Savings Breakdown' | Should -Be 'E3_TO_E1=371.64'
+        Assert-DcpRowMoney $run.Row 371.64d $Key
+    }
+    It 'with Conditional Access in scope the EMS that stays supplies Entra ID P1: 255 nets no replacement and says another license provides it' {
+        $run = Get-DcpPersonRun -Key 'p7-ca' -Skus @('SPE_E3', 'EMS') -More @{ Ca = $true }
+        $move = (Get-DcpCards $run 'E3_TO_E1')[0]
+        $move.Text | Should -BeLike '*Another license on this account already provides Microsoft Entra ID P1*'
+        $move.Text | Should -Not -BeLike '*has been netted out*'
+    }
+    It '(control) the same licenses where 255 books nothing (mailbox past 50 GB): 070''s claim on the EMS stands, 131.04' {
+        $run = Get-DcpPersonRun -Key 'p7-control' -Skus @('SPE_E3', 'EMS') -More @{ MailboxMb = 60000 }
+        (Get-DcpCards $run 'E3_TO_E1').Count | Should -Be 0
+        (Get-DcpCards $run 'DUPLICATE_NOTE').Count | Should -Be 0
+        $duplicate = Get-DcpCards $run 'DUPLICATE'
+        $duplicate.Count | Should -Be 1
+        Assert-DcpSaving $duplicate[0] 131.04d 'the control'
+        Get-DcpFlagged $duplicate[0] | Should -Be @('EMS')
+        Assert-DcpRowMoney $run.Row 131.04d 'the control'
+    }
+    It '(control) 255 shows the move at EUR 0 (Exchange data not verified): a move that is not booked withdraws nothing, and 070''s 131.04 stands' {
+        $seat = New-DcpSeat -Skus @('SPE_E3', 'EMS') -Mailbox UserMailbox -Active
+        $seat.Tenant.ExoConnected = $false; $seat.Tenant.ExoDataPopulated = $false
+        $run = Invoke-DcpSet -Seat $seat
+        $move = Get-DcpCards $run 'E3_TO_E1'
+        $move.Count | Should -Be 1
+        Assert-DcpSaving $move[0] 0d 'the unbooked move'
+        $duplicate = Get-DcpCards $run 'DUPLICATE'
+        $duplicate.Count | Should -Be 1
+        Assert-DcpSaving $duplicate[0] 131.04d 'the unbooked move'
+        Get-DcpFlagged $duplicate[0] | Should -Be @('EMS')
+        (Get-DcpCards $run 'DUPLICATE_NOTE').Count | Should -Be 0
+        Assert-DcpRowMoney $run.Row 131.04d 'the unbooked move'
+    }
+    It 'the Entra Suite''s base: the P2 is kept only when the moved license is the named supplier and the target carries no Entra ID P1 or P2 (moved <Moved>, target <Target> -> <Expected>)' -ForEach @(
+        @{ Moved = 'SPE_E3'; Target = 'STANDARDPACK'; Expected = 'AAD_PREMIUM_P2' }
+        @{ Moved = 'EMS'; Target = 'STANDARDPACK'; Expected = '' }
+        @{ Moved = 'SPE_E3'; Target = 'SPE_E5'; Expected = '' }
+        @{ Moved = 'SPE_E3'; Target = 'SPB'; Expected = '' }
+    ) {
+        $script:dcpSku.SuiteIncludes['SPE_E5'] | Should -Contain 'AAD_PREMIUM_P2'
+        $script:dcpSku.SuiteIncludes['SPB'] | Should -Contain 'AAD_PREMIUM'
+        $card = New-DcpDuplicate -CoveredBy @{ AAD_PREMIUM_P2 = 'ENTRA_SUITE' } -Savings 109.68d
+        $card.Metadata['EntraBaseSupplier'] = 'SPE_E3'
+        $kept = Get-LoaDuplicateClaimsOnMovedSuite -PriorResults (New-DcpPriorSet $card) -MovedSku $Moved -TargetSku $Target -SkuData $script:dcpSku
+        ($kept -join ',') | Should -Be $Expected
+    }
+    It '256 with Conditional Access in scope: the EMS that stays supplies Entra ID P1, so the Exchange-only move nets no replacement (395.16, as without the policy)' {
+        $seat = New-DcpSeat -Skus @('Microsoft_365_E3_(no_Teams)', 'EMS') -Mailbox UserMailbox -Active -NoTeams -Ca
+        $card = New-DcpDuplicate -CoveredBy @{ EMS = 'Microsoft_365_E3_(no_Teams)' } -Savings 131.04d
+        $def = & (Join-Path $script:dcpRoot 'scenarios\256-ExoOnlyDowngrade.ps1')
+        $found = @(& $def.Evaluate $seat.Ctx (New-DcpPriorSet $card) $seat.Tenant | Where-Object { $null -ne $_ })
+        $found.Count | Should -Be 1
+        Assert-DcpSaving $found[0] 395.16d '256 with a policy in scope'
+    }
+    It 'a second E3 beside the moved one stays a duplicate: Microsoft 365 E3 + EMS + Office 365 E3 books the Office 365 E3 (330.96) and the move (371.64), and the EMS stays' {
+        $run = Get-DcpPersonRun -Key 'p7-partial' -Skus @('SPE_E3', 'EMS', 'ENTERPRISEPACK')
+        $duplicate = Get-DcpCards $run 'DUPLICATE'
+        $duplicate.Count | Should -Be 1
+        Assert-DcpSaving $duplicate[0] 330.96d 'the partial card'
+        Get-DcpFlagged $duplicate[0] | Should -Be @('ENTERPRISEPACK')
+        @($duplicate[0].Metadata['CoveredBy'].Keys) | Should -Be @('ENTERPRISEPACK')
+        $duplicate[0].Metadata['KeptWithMovedPlan'] | Should -Be @('EMS')
+        $duplicate[0].Text | Should -BeExactly "Redundant with suite: Office 365 E3 (fully covered by Microsoft 365 E3). The redundant SKU(s) may be candidates for removal. Enterprise Mobility + Security E3 stays with the plan another assessment for this account proposes (Office 365 E1), which does not cover what Microsoft 365 E3 covers today, and is not counted here. Annual overlap cost: $([char]0x20AC)330.96."
+        Assert-DcpRowMoney $run.Row 702.60d 'the partial card'
+    }
+    It 'which claims a move keeps: provider <Provider>, target <Target>, card at <Savings> -> <Expected>' -ForEach @(
+        @{ Provider = 'SPE_E3'; Target = 'STANDARDPACK'; Savings = 131.04d; Class = @('SPE_E3'); Expected = 'EMS' }
+        @{ Provider = 'SPE_E5'; Target = 'STANDARDPACK'; Savings = 131.04d; Class = @('SPE_E3'); Expected = '' }
+        @{ Provider = 'SPE_E3'; Target = 'STANDARDPACK'; Savings = 0; Class = @('SPE_E3'); Expected = '' }
+        @{ Provider = 'SPE_E3'; Target = 'SPE_E5'; Savings = 131.04d; Class = @('SPE_E3'); Expected = '' }
+        @{ Provider = 'SPE_E3'; Target = 'STANDARDPACK'; Savings = 131.04d; Class = @('SPE_E3', 'EMS'); Expected = '' }
+        @{ Provider = 'SPE_E3'; Target = 'NO_SUCH_PLAN'; Savings = 131.04d; Class = @('SPE_E3'); Expected = 'EMS' }
+    ) {
+        $prior = New-DcpPriorSet (New-DcpDuplicate -CoveredBy @{ EMS = $Provider } -Savings $Savings)
+        $kept = Get-LoaDuplicateClaimsOnMovedSuite -PriorResults $prior -MovedSku 'SPE_E3' -TargetSku $Target -SkuData $script:dcpSku -SuiteClass $Class
+        , $kept | Should -BeOfType ([string[]])
+        ($kept -join ',') | Should -Be $Expected
+    }
+    It 'a license the target names is still covered after the move: a standalone Teams license beside Microsoft 365 E3 stays a duplicate when the E3 goes to Office 365 E1' {
+        $script:dcpSku.SuiteIncludes['STANDARDPACK'] | Should -Contain 'TEAMS1'
+        $prior = New-DcpPriorSet (New-DcpDuplicate -CoveredBy @{ TEAMS1 = 'SPE_E3'; EMS = 'SPE_E3' } -Savings 200)
+        $kept = Get-LoaDuplicateClaimsOnMovedSuite -PriorResults $prior -MovedSku 'SPE_E3' -TargetSku 'STANDARDPACK' -SkuData $script:dcpSku
+        ($kept -join ',') | Should -Be 'EMS'
+    }
+    It 'withdrawing one of two claims prices the card again over what remains and leaves the other claim whole' {
+        $card = New-DcpDuplicate -CoveredBy @{ EMS = 'SPE_E3'; VISIOCLIENT = 'SPE_E3' } -Savings 287.04d
+        $prior = New-DcpPriorSet $card
+        Set-LoaDuplicateClaimKept -PriorResults $prior -Skus @('EMS') -MovedSku 'SPE_E3' -TargetSku 'STANDARDPACK'
+        $card.Tag | Should -Be 'DUPLICATE'
+        $card.Savings | Should -BeOfType ([decimal])
+        $card.Savings | Should -Be 156.00d
+        Get-DcpFlagged $card | Should -Be @('VISIOCLIENT')
+        $card.Text | Should -BeExactly "Redundant with suite: VISIOCLIENT (fully covered by SPE_E3). The redundant SKU(s) may be candidates for removal. Enterprise Mobility + Security E3 stays with the plan another assessment for this account proposes (Office 365 E1), which does not cover what Microsoft 365 E3 covers today, and is not counted here. Annual overlap cost: $([char]0x20AC)156.00."
+        $prior.ContainsKey('DUPLICATE') | Should -BeTrue
+        $prior.ContainsKey('DUPLICATE_NOTE') | Should -BeFalse
+    }
+    It 'withdrawing every claim files the card under the note tag, so a later card reads no duplicate removal' {
+        $card = New-DcpDuplicate -CoveredBy @{ EMS = 'SPE_E3' } -Savings 131.04d -Tag 'DUPLICATE_REVIEW'
+        $prior = New-DcpPriorSet $card
+        Set-LoaDuplicateClaimKept -PriorResults $prior -Skus @('EMS') -MovedSku 'SPE_E3' -TargetSku 'STANDARDPACK'
+        $card.Tag | Should -Be 'DUPLICATE_NOTE'
+        $prior.ContainsKey('DUPLICATE_REVIEW') | Should -BeFalse
+        @($prior['DUPLICATE_NOTE']).Count | Should -Be 1
+        Test-SkuClaimedByPrior -PriorResults $prior -Tags @('DUPLICATE', 'DUPLICATE_REVIEW', 'DUPLICATE_NOTE') -Sku 'EMS' | Should -BeFalse
+    }
+    It 'no kept license, no change: the card is left as 070 wrote it' {
+        $card = New-DcpDuplicate -CoveredBy @{ EMS = 'SPE_E3' } -Savings 131.04d
+        $before = $card.Text
+        Set-LoaDuplicateClaimKept -PriorResults (New-DcpPriorSet $card) -Skus @() -MovedSku 'SPE_E3' -TargetSku 'STANDARDPACK'
+        Set-LoaDuplicateClaimKept -PriorResults (New-DcpPriorSet $card) -Skus @('VISIOCLIENT') -MovedSku 'SPE_E3' -TargetSku 'STANDARDPACK'
+        $card.Savings | Should -Be 131.04d
+        $card.Text | Should -BeExactly $before
+        Get-DcpFlagged $card | Should -Be @('EMS')
+    }
+    It '256''s own Evaluate on a mail-only Microsoft 365 E3 (no Teams) + EMS seat beside 070''s card: a booked Exchange-only move withdraws the claim on the EMS' {
+        $seat = New-DcpSeat -Skus @('Microsoft_365_E3_(no_Teams)', 'EMS') -Mailbox UserMailbox -Active -NoTeams
+        $card = New-DcpDuplicate -CoveredBy @{ EMS = 'Microsoft_365_E3_(no_Teams)' } -Savings 131.04d
+        $def = & (Join-Path $script:dcpRoot 'scenarios\256-ExoOnlyDowngrade.ps1')
+        $prior = New-DcpPriorSet $card
+        $cards = @(& $def.Evaluate $seat.Ctx $prior $seat.Tenant | Where-Object { $null -ne $_ })
+        $cards.Count | Should -Be 1
+        $cards[0].Savings | Should -BeGreaterThan 0 -Because 'the withdrawal follows a booked move only'
+        $card.Tag | Should -Be 'DUPLICATE' -Because 'the scenario only asks; the engine settles it after its hold steps'
+        Complete-LoaMoveClaim -Rec $cards[0] -PriorResults $prior | Should -BeTrue
+        $cards[0].Metadata.ContainsKey('PendingKeptDuplicates') | Should -BeFalse
+        $card.Tag | Should -Be 'DUPLICATE_NOTE'
+        $card.Savings | Should -Be 0
+        $card.Metadata['KeptWithMovedPlan'] | Should -Be @('EMS')
+        $card.Text | Should -BeLike '*moving Microsoft 365 E3 (no Teams) to Exchange Online (Plan 1) keeps it with the new plan*'
+    }
+    It '(control) 256 beside the same card on a seat where it books nothing (no mail read or sent): the claim stands' {
+        $seat = New-DcpSeat -Skus @('Microsoft_365_E3_(no_Teams)', 'EMS') -Mailbox UserMailbox -Active -NoTeams
+        $seat.Ctx.EmailTotal = 0
+        $card = New-DcpDuplicate -CoveredBy @{ EMS = 'Microsoft_365_E3_(no_Teams)' } -Savings 131.04d
+        $def = & (Join-Path $script:dcpRoot 'scenarios\256-ExoOnlyDowngrade.ps1')
+        $cards = @(& $def.Evaluate $seat.Ctx (New-DcpPriorSet $card) $seat.Tenant | Where-Object { $null -ne $_ })
+        @($cards | Where-Object { $_.Savings -gt 0 }).Count | Should -Be 0
+        $card.Tag | Should -Be 'DUPLICATE'
+        $card.Savings | Should -Be 131.04d
+    }
+}
+
+# Register item 38 (owner decision 2026-12-30, relayed): 255 and 090 pick the first suite 070 has not put forward; 256, which runs last, takes a suite over only where it books MORE
+# than the 255 or 090 card on that suite, and that card then becomes a EUR 0 note. Where 256 books less or nothing, the earlier card keeps its saving.
+Describe 'P8 -- one suite is counted once between 255, 090 and 256, whatever the order of the license list (register item 38) -- 2026-12-30' {
+    BeforeAll {
+        $script:dcpP8Mail = @{ Mailbox = 'UserMailbox'; Active = $true; NoTeams = $true }
+        function script:Assert-DcpTakenOver {
+            param($Card, [string]$Where)
+            $Card | Should -Not -BeNullOrEmpty -Because "$Where : the earlier card is still filed, as a note"
+            $Card.Savings | Should -Be 0
+            $Card.Tier | Should -Be 2 -Because 'a Tier-1 card at 0 is filled with the whole annual cost by the row builder'
+            $Card.Confidence | Should -Be 'Review'
+            $Card.Priority | Should -Be 282 -Because 'a note must not win the row from the card that books'
+            $Card.Metadata.ContainsKey('FlaggedSkus') | Should -BeFalse
+            $Card.Metadata.ContainsKey('SwapTargetSku') | Should -BeFalse
+            $Card.Metadata['RemediationIneligible'] | Should -BeTrue
+            $Card.Metadata['TakenOverBy'] | Should -Be 'EXO_ONLY_DOWNGRADE'
+            $Card.Text | Should -BeLike '*is also assessed for a move to a standalone Exchange Online plan, which saves more than the change considered here.*'
+            $Card.Text | Should -Not -Match 'Potential|would save|/mo|/yr'
+        }
+        function script:Assert-DcpOneClaimPerLicense {
+            param($Run)
+            $claimed = @($Run.Recs | Where-Object { $_.Savings -gt 0 } | ForEach-Object { Get-DcpFlagged $_ })
+            $claimed.Count | Should -BeGreaterThan 0
+            @($claimed | Group-Object | Where-Object { $_.Count -gt 1 }).Count | Should -Be 0 -Because "no license is claimed twice ($($claimed -join ', '))"
+        }
+    }
+
+    It 'two E3 suites without Teams, mail only, in the order <Order>: 070 removes the Office 365 E3 and 256 moves the Microsoft 365 E3, row 632.64' -ForEach @(
+        @{ Order = 'Microsoft 365 first'; Skus = @('Microsoft_365_E3_(no_Teams)', 'Office_365_E3_(no_Teams)') }
+        @{ Order = 'Office 365 first'; Skus = @('Office_365_E3_(no_Teams)', 'Microsoft_365_E3_(no_Teams)') }
+    ) {
+        $run = Invoke-DcpSet -Seat (New-DcpSeat -Skus $Skus @script:dcpP8Mail)
+        $dup = @(Get-DcpCards $run 'DUPLICATE')[0]
+        Assert-DcpSaving -Rec $dup -Amount 237.48d -Where "the Office 365 E3 ($Order)"
+        Get-DcpFlagged $dup | Should -Be @('Office_365_E3_(no_Teams)')
+        $exo = @(Get-DcpCards $run 'EXO_ONLY_DOWNGRADE')
+        $exo.Count | Should -Be 1
+        Assert-DcpSaving -Rec $exo[0] -Amount 395.16d -Where "the Microsoft 365 E3 to an Exchange plan ($Order)"
+        Get-DcpFlagged $exo[0] | Should -Be @('Microsoft_365_E3_(no_Teams)')
+        $exo[0].Metadata.ContainsKey('PendingTakeOver') | Should -BeFalse -Because 'working data leaves the card in the engine'
+        $exo[0].Metadata.ContainsKey('TakeOverTargetSku') | Should -BeFalse
+        Assert-DcpTakenOver -Card (@(Get-DcpCards $run 'E3_TO_E1')[0]) -Where $Order
+        (Get-DcpBreakdown $run.Row).Contains('E3_TO_E1') | Should -BeFalse
+        Assert-DcpOneClaimPerLicense $run
+        Assert-DcpRowMoney $run.Row 632.64d "two no-Teams E3 suites, mail only ($Order)"
+    }
+
+    It 'Microsoft 365 E3 and Office 365 E3 with Teams, mail only, in the order <Order>: 256 takes the Microsoft 365 E3 over from 090, row 765.00' -ForEach @(
+        @{ Order = 'Microsoft 365 first'; Skus = @('SPE_E3', 'ENTERPRISEPACK') }
+        @{ Order = 'Office 365 first'; Skus = @('ENTERPRISEPACK', 'SPE_E3') }
+    ) {
+        $run = Invoke-DcpSet -Seat (New-DcpSeat -Skus $Skus @script:dcpP8Mail)
+        $dup = @(Get-DcpCards $run 'DUPLICATE')[0]
+        Assert-DcpSaving -Rec $dup -Amount 330.96d -Where "the Office 365 E3 ($Order)"
+        Get-DcpFlagged $dup | Should -Be @('ENTERPRISEPACK')
+        $exo = @(Get-DcpCards $run 'EXO_ONLY_DOWNGRADE')
+        $exo.Count | Should -Be 1
+        Assert-DcpSaving -Rec $exo[0] -Amount 434.04d -Where "the Microsoft 365 E3 to an Exchange plan ($Order)"
+        Get-DcpFlagged $exo[0] | Should -Be @('SPE_E3')
+        Assert-DcpTakenOver -Card (@(Get-DcpCards $run 'TEAMS_UNBUNDLING')[0]) -Where $Order
+        @(Get-DcpCards $run 'E3_TO_E1').Count | Should -Be 0
+        (Get-DcpBreakdown $run.Row).Contains('TEAMS_UNBUNDLING') | Should -BeFalse
+        Assert-DcpOneClaimPerLicense $run
+        Assert-DcpRowMoney $run.Row 765.00d "E3 suites with Teams, mail only ($Order)"
+    }
+
+    It 'the same two no-Teams suites on an account that uses Teams, in the order <Order>: 255 moves the Microsoft 365 E3 that 070 leaves, row 604.08' -ForEach @(
+        @{ Order = 'Microsoft 365 first'; Skus = @('Microsoft_365_E3_(no_Teams)', 'Office_365_E3_(no_Teams)') }
+        @{ Order = 'Office 365 first'; Skus = @('Office_365_E3_(no_Teams)', 'Microsoft_365_E3_(no_Teams)') }
+    ) {
+        $run = Invoke-DcpSet -Seat (New-DcpSeat -Skus $Skus -Mailbox UserMailbox -Active)
+        $move = @(Get-DcpCards $run 'E3_TO_E1')
+        $move.Count | Should -Be 1
+        Assert-DcpSaving -Rec $move[0] -Amount 366.60d -Where "the Microsoft 365 E3 to Office 365 E1 ($Order)"
+        Get-DcpFlagged $move[0] | Should -Be @('Microsoft_365_E3_(no_Teams)')
+        @(Get-DcpCards $run 'EXO_ONLY_DOWNGRADE').Count | Should -Be 0 -Because 'the account is not mail only'
+        Assert-DcpOneClaimPerLicense $run
+        Assert-DcpRowMoney $run.Row 604.08d "two no-Teams E3 suites with Teams use ($Order)"
+    }
+
+    It '(control) mail only with 5 GB stored in OneDrive: 256 cannot book, so 255 keeps the license and its 366.60' {
+        $seat = New-DcpSeat -Skus @('Microsoft_365_E3_(no_Teams)') @script:dcpP8Mail
+        $seat.Ctx.ODUsedBytes = [long](5GB); $seat.Ctx.ODStorageMB = 5120
+        $run = Invoke-DcpSet -Seat $seat
+        $move = @(Get-DcpCards $run 'E3_TO_E1')
+        $move.Count | Should -Be 1
+        Assert-DcpSaving -Rec $move[0] -Amount 366.60d -Where 'the move to Office 365 E1, which keeps OneDrive'
+        $move[0].Priority | Should -Be 255
+        $move[0].Metadata.ContainsKey('TakenOverBy') | Should -BeFalse
+        Get-DcpFlagged $move[0] | Should -Be @('Microsoft_365_E3_(no_Teams)')
+        @(Get-DcpCards $run 'EXO_ONLY_DOWNGRADE').Count | Should -Be 0 -Because 'a card at EUR 0 takes nothing over and is not written beside the booked move'
+        Assert-DcpRowMoney $run.Row 366.60d 'mail only, stored OneDrive data'
+    }
+
+    # Owner, 2026-12-30 (decision 15, answer B): the take-over is limited to accounts where 070 put a second suite forward. The general rule is register item 54.
+    It '(control) one mail-only <Suite> and no second suite: the earlier <Tag> card keeps it at <Amount>, as before, and 256 writes nothing' -ForEach @(
+        @{ Suite = 'Microsoft_365_E3_(no_Teams)'; Amount = '366.60'; Tag = 'E3_TO_E1' }
+        @{ Suite = 'SPE_E3'; Amount = '38.88'; Tag = 'TEAMS_UNBUNDLING' }
+        @{ Suite = 'ENTERPRISEPACK'; Amount = '93.48'; Tag = 'TEAMS_UNBUNDLING' }
+        @{ Suite = 'SPE_E5'; Amount = '93.48'; Tag = 'TEAMS_UNBUNDLING' }
+    ) {
+        $run = Invoke-DcpSet -Seat (New-DcpSeat -Skus @($Suite) @script:dcpP8Mail)
+        $money = [decimal]::Parse($Amount, [cultureinfo]::InvariantCulture)
+        $earlier = @(Get-DcpCards $run $Tag)
+        $earlier.Count | Should -Be 1
+        Assert-DcpSaving -Rec $earlier[0] -Amount $money -Where "mail-only $Suite"
+        $earlier[0].Metadata.ContainsKey('TakenOverBy') | Should -BeFalse
+        @(Get-DcpCards $run 'EXO_ONLY_DOWNGRADE').Count | Should -Be 0
+        Assert-DcpRowMoney $run.Row $money "mail-only $Suite"
+    }
+
+    It 'the two no-Teams suites with EMS E3, mail only: the sentence about the EMS that stays names the plan of the card that now owns the suite' {
+        $run = Invoke-DcpSet -Seat (New-DcpSeat -Skus @('Microsoft_365_E3_(no_Teams)', 'Office_365_E3_(no_Teams)', 'EMS') @script:dcpP8Mail)
+        $dup = @(Get-DcpCards $run 'DUPLICATE')[0]
+        Get-DcpFlagged $dup | Should -Be @('Office_365_E3_(no_Teams)')
+        $dup.Metadata['KeptWithMovedPlan'] | Should -Be @('EMS')
+        $dup.Text | Should -BeLike '*stays with the plan another assessment for this account proposes (Exchange Online (Plan 1)), which does not cover*'
+        $dup.Text | Should -Not -BeLike '*proposes (Office 365 E1*'
+        Assert-DcpSaving -Rec (@(Get-DcpCards $run 'EXO_ONLY_DOWNGRADE')[0]) -Amount 395.16d -Where 'the Microsoft 365 E3 to an Exchange plan'
+        Assert-DcpRowMoney $run.Row 632.64d 'two no-Teams suites with EMS E3, mail only'
+    }
+
+    It 'Office 365 E5 without audio conferencing beside Office 365 E5, EMS E5 and Windows E5, mail only: the E5 that stays goes to an Exchange plan once, row 1,001.76' {
+        $run = Invoke-DcpSet -Seat (New-DcpSeat -Skus @('ENTERPRISEPREMIUM_NOPSTNCONF', 'ENTERPRISEPREMIUM', 'EMSPREMIUM', 'WIN10_VDA_E5') @script:dcpP8Mail)
+        Get-DcpFlagged (@(Get-DcpCards $run 'DUPLICATE')[0]) | Should -Be @('ENTERPRISEPREMIUM_NOPSTNCONF')
+        Assert-DcpSaving -Rec (@(Get-DcpCards $run 'EXO_ONLY_DOWNGRADE')[0]) -Amount 479.88d -Where 'the Office 365 E5 that stays'
+        Assert-DcpTakenOver -Card (@(Get-DcpCards $run 'TEAMS_UNBUNDLING')[0]) -Where 'Office 365 E5'
+        Assert-DcpOneClaimPerLicense $run
+        Assert-DcpRowMoney $run.Row 1001.76d 'Office 365 E5 pair, mail only'
+        [decimal]$run.Row.($script:dcpMoney) | Should -BeLessOrEqual ([decimal]$run.Seat.Ctx.AnnualCost)
+    }
+
+    It '256''s own Evaluate beside a <Tag> card on <Flagged> at <Savings>, 070''s claim on <Second>: <Cards> card(s), take-over asked: <Asked>' -ForEach @(
+        @{ Tag = 'E3_TO_E1'; Flagged = 'Microsoft_365_E3_(no_Teams)'; Savings = '366.60'; Second = 'Office_365_E3_(no_Teams)'; Cards = 1; Asked = $true }
+        @{ Tag = 'E3_TO_E1'; Flagged = 'Microsoft_365_E3_(no_Teams)'; Savings = '366.60'; Second = 'none'; Cards = 0; Asked = $false }
+        @{ Tag = 'E3_TO_E1'; Flagged = 'Microsoft_365_E3_(no_Teams)'; Savings = '366.60'; Second = 'VISIOCLIENT'; Cards = 0; Asked = $false }
+        @{ Tag = 'E3_TO_E1'; Flagged = 'Microsoft_365_E3_(no_Teams)'; Savings = '395.16'; Second = 'Office_365_E3_(no_Teams)'; Cards = 0; Asked = $false }
+        @{ Tag = 'E3_TO_E1'; Flagged = 'Microsoft_365_E3_(no_Teams)'; Savings = '400.00'; Second = 'Office_365_E3_(no_Teams)'; Cards = 0; Asked = $false }
+        @{ Tag = 'TEAMS_UNBUNDLING'; Flagged = 'Microsoft_365_E3_(no_Teams)'; Savings = '38.88'; Second = 'Office_365_E3_(no_Teams)'; Cards = 1; Asked = $true }
+        @{ Tag = 'TEAMS_UNBUNDLING'; Flagged = 'Microsoft_365_E3_(no_Teams)'; Savings = '38.88'; Second = 'none'; Cards = 0; Asked = $false }
+        @{ Tag = 'TEAMS_UNBUNDLING'; Flagged = 'Microsoft_365_E3_(no_Teams)'; Savings = '500.00'; Second = 'Office_365_E3_(no_Teams)'; Cards = 0; Asked = $false }
+        @{ Tag = 'E3_TO_E1'; Flagged = 'Microsoft_365_E3_(no_Teams)'; Savings = '0'; Second = 'none'; Cards = 1; Asked = $false }
+        @{ Tag = 'E3_TO_E1'; Flagged = 'SPE_E3'; Savings = '371.64'; Second = 'none'; Cards = 1; Asked = $false }
+        @{ Tag = 'SUITE_INVERSION'; Flagged = 'Microsoft_365_E3_(no_Teams)'; Savings = '10.00'; Second = 'Office_365_E3_(no_Teams)'; Cards = 0; Asked = $false }
+    ) {
+        $seat = New-DcpSeat -Skus @('Microsoft_365_E3_(no_Teams)', 'Office_365_E3_(no_Teams)', 'VISIOCLIENT') @script:dcpP8Mail
+        $earlier = New-DcpPrior -Tag $Tag -Savings ([decimal]::Parse($Savings, [cultureinfo]::InvariantCulture)) -Flagged @($Flagged)
+        $priors = @{ $Tag = $earlier }
+        # 070's card: without a claim on the Office 365 E3, 256 itself reads that suite (the first in its own order of preference is the priced one listed first).
+        if ($Second -ne 'none') { $priors['DUPLICATE'] = New-DcpPrior -Tag 'DUPLICATE' -Savings 237.48d -Flagged @($Second) }
+        else { $seat = New-DcpSeat -Skus @('Microsoft_365_E3_(no_Teams)', 'VISIOCLIENT') @script:dcpP8Mail }
+        if ($Second -eq 'VISIOCLIENT') { $seat = New-DcpSeat -Skus @('Microsoft_365_E3_(no_Teams)', 'VISIOCLIENT') @script:dcpP8Mail }
+        $found = @(Invoke-DcpScenario -File '256-ExoOnlyDowngrade.ps1' -Seat $seat -Prior $priors)
+        $found.Count | Should -Be $Cards
+        if ($Cards) {
+            Assert-DcpSaving -Rec $found[0] -Amount 395.16d -Where "256 beside $Tag at $Savings"
+            $found[0].Metadata.ContainsKey('PendingTakeOver') | Should -Be $Asked
+            if ($Asked) { @($found[0].Metadata['PendingTakeOver'])[0] | Should -Be $earlier; $found[0].Metadata['TakeOverTargetSku'] | Should -Be 'EXCHANGESTANDARD' }
+        }
+        $earlier.Savings | Should -Be ([decimal]::Parse($Savings, [cultureinfo]::InvariantCulture)) -Because 'the scenario only asks; the engine settles it'
+    }
+
+    It 'the engine step, later card at <Later> beside an earlier card at <Earlier>: filed <Filed>, earlier card booked afterwards: <Stays>' -ForEach @(
+        @{ Later = '395.16'; Earlier = '366.60'; Filed = $true; Stays = $false }
+        @{ Later = '366.60'; Earlier = '366.60'; Filed = $false; Stays = $true }
+        @{ Later = '0'; Earlier = '366.60'; Filed = $false; Stays = $true }
+        @{ Later = '100.00'; Earlier = '366.60'; Filed = $false; Stays = $true }
+    ) {
+        $earlier = New-DcpPrior -Tag 'E3_TO_E1' -Savings ([decimal]::Parse($Earlier, [cultureinfo]::InvariantCulture)) -Flagged @('SPE_E3')
+        $later = New-DcpPrior -Tag 'EXO_ONLY_DOWNGRADE' -Savings ([decimal]::Parse($Later, [cultureinfo]::InvariantCulture)) -Flagged @('SPE_E3')
+        $later.Metadata['PendingTakeOver'] = @($earlier)
+        $later.Metadata['TakeOverTargetSku'] = 'EXCHANGESTANDARD'
+        $prior = New-DcpPriorSet $earlier
+        Complete-LoaMoveClaim -Rec $later -PriorResults $prior | Should -Be $Filed
+        $later.Metadata.ContainsKey('PendingTakeOver') | Should -BeFalse
+        $later.Metadata.ContainsKey('TakeOverTargetSku') | Should -BeFalse
+        ($earlier.Savings -gt 0) | Should -Be $Stays
+        if ($Stays) { Get-DcpFlagged $earlier | Should -Be @('SPE_E3'); $earlier.Metadata.ContainsKey('TakenOverBy') | Should -BeFalse }
+        else { Assert-DcpTakenOver -Card $earlier -Where 'the engine step' }
+    }
+
+    It 'the engine step leaves a card without a request as it is, and a held mover withdraws no duplicate claim' {
+        $plain = New-DcpPrior -Tag 'EXO_ONLY_DOWNGRADE' -Savings 100d -Flagged @('SPE_E3')
+        Complete-LoaMoveClaim -Rec $plain -PriorResults (New-DcpPriorSet $plain) | Should -BeTrue
+        $plain.Savings | Should -Be 100d
+        $dup = New-DcpDuplicate -CoveredBy @{ EMS = 'SPE_E3' } -Savings 131.04d
+        $held = New-DcpPrior -Tag 'E3_TO_E1' -Savings 0d -Flagged @()
+        $held.Metadata['PendingKeptDuplicates'] = @{ Skus = [string[]]@('EMS'); MovedSku = 'SPE_E3'; TargetSku = 'STANDARDPACK' }
+        Complete-LoaMoveClaim -Rec $held -PriorResults (New-DcpPriorSet $dup) | Should -BeTrue
+        $held.Metadata.ContainsKey('PendingKeptDuplicates') | Should -BeFalse
+        $dup.Tag | Should -Be 'DUPLICATE'
+        $dup.Savings | Should -Be 131.04d
+        $booked = New-DcpPrior -Tag 'E3_TO_E1' -Savings 371.64d -Flagged @('SPE_E3')
+        $booked.Metadata['PendingKeptDuplicates'] = @{ Skus = [string[]]@('EMS'); MovedSku = 'SPE_E3'; TargetSku = 'STANDARDPACK' }
+        Complete-LoaMoveClaim -Rec $booked -PriorResults (New-DcpPriorSet $dup) | Should -BeTrue
+        $dup.Tag | Should -Be 'DUPLICATE_NOTE' -Because 'control: a booked mover does withdraw it'
+    }
+
+    It '255''s and 090''s own Evaluate with the first suite put forward by 070: each reads the suite that stays, and none when both are put forward' {
+        $seat255 = New-DcpSeat -Skus @('Office_365_E3_(no_Teams)', 'Microsoft_365_E3_(no_Teams)') -Mailbox UserMailbox -Active
+        $one = @{ DUPLICATE = New-DcpPrior -Tag 'DUPLICATE' -Savings 237.48d -Flagged @('Office_365_E3_(no_Teams)') }
+        $found = @(Invoke-DcpScenario -File '255-E3ToE1Downgrade.ps1' -Seat $seat255 -Prior $one)
+        $found.Count | Should -Be 1
+        Get-DcpFlagged $found[0] | Should -Be @('Microsoft_365_E3_(no_Teams)')
+        $both = @{ DUPLICATE = New-DcpPrior -Tag 'DUPLICATE' -Savings 600d -Flagged @('Office_365_E3_(no_Teams)', 'Microsoft_365_E3_(no_Teams)') }
+        @(Invoke-DcpScenario -File '255-E3ToE1Downgrade.ps1' -Seat $seat255 -Prior $both).Count | Should -Be 0
+        $seat090 = New-DcpSeat -Skus @('ENTERPRISEPACK', 'SPE_E3') @script:dcpP8Mail
+        $one = @{ DUPLICATE = New-DcpPrior -Tag 'DUPLICATE' -Savings 330.96d -Flagged @('ENTERPRISEPACK') }
+        $found = @(Invoke-DcpScenario -File '090-TeamsUnbundling.ps1' -Seat $seat090 -Prior $one)
+        $found.Count | Should -Be 1
+        Get-DcpFlagged $found[0] | Should -Be @('SPE_E3')
+        $both = @{ DUPLICATE = New-DcpPrior -Tag 'DUPLICATE' -Savings 800d -Flagged @('ENTERPRISEPACK', 'SPE_E3') }
+        @(Invoke-DcpScenario -File '090-TeamsUnbundling.ps1' -Seat $seat090 -Prior $both).Count | Should -Be 0
+    }
+
+    It '256''s own Evaluate with <AddOn>, where it ends at EUR 0: beside a booked 255 card on its suite it writes no card' -ForEach @(
+        @{ AddOn = 'MCOEV'; Marker = 'TeamsPhoneBlockedSkus' }
+        @{ AddOn = 'CPC_E_2C_4GB_64GB'; Marker = 'FlaggedSkus' }
+    ) {
+        # With 070's claim on a second suite, so that the take-over is open at all and the EUR 0 exit is what ends it.
+        $seat = New-DcpSeat -Skus @('Microsoft_365_E3_(no_Teams)', 'Office_365_E3_(no_Teams)', $AddOn) @script:dcpP8Mail
+        $alone = @(Invoke-DcpScenario -File '256-ExoOnlyDowngrade.ps1' -Seat $seat -Prior @{ DUPLICATE = (New-DcpPrior -Tag 'DUPLICATE' -Savings 237.48d -Flagged @('Office_365_E3_(no_Teams)')) })
+        $alone.Count | Should -Be 1 -Because 'control: without the earlier card this exit writes its EUR 0 card'
+        $alone[0].Savings | Should -Be 0
+        $alone[0].Metadata.ContainsKey($Marker) | Should -BeTrue
+        $earlier = New-DcpPrior -Tag 'E3_TO_E1' -Savings 366.60d -Flagged @('Microsoft_365_E3_(no_Teams)')
+        @(Invoke-DcpScenario -File '256-ExoOnlyDowngrade.ps1' -Seat $seat -Prior @{ E3_TO_E1 = $earlier; DUPLICATE = (New-DcpPrior -Tag 'DUPLICATE' -Savings 237.48d -Flagged @('Office_365_E3_(no_Teams)')) }).Count | Should -Be 0
+        $earlier.Savings | Should -Be 366.60d
+    }
+
+    It 'Invoke-Scenarios files no take-over card that books <Later> beside an earlier card at 300, and files one that books more' -ForEach @(
+        @{ Later = 200; Filed = 0; EarlierAfter = 300 }
+        @{ Later = 300; Filed = 0; EarlierAfter = 300 }
+        @{ Later = 400; Filed = 1; EarlierAfter = 0 }
+    ) {
+        $seat = New-DcpSeat -Skus @('SPE_E3') @script:dcpP8Mail
+        $amount = [decimal]$Later
+        $first = @{ Tag = 'E3_TO_E1'; Category = 'First'; Tier = 2; Confidence = 'Medium'; Priority = 1; DependsOn = @()
+            Evaluate = { param($ctx, $priorResults, $tenant) $r = [Recommendation]::new(); $r.Tag = 'E3_TO_E1'; $r.Savings = [decimal]300; $r.Text = 'first'; $r.Metadata['FlaggedSkus'] = [string[]]@('SPE_E3'); return $r } }
+        $second = @{ Tag = 'EXO_ONLY_DOWNGRADE'; Category = 'Second'; Tier = 2; Confidence = 'Medium'; Priority = 2; DependsOn = @()
+            Evaluate = { param($ctx, $priorResults, $tenant) $r = [Recommendation]::new(); $r.Tag = 'EXO_ONLY_DOWNGRADE'; $r.Savings = $amount; $r.Text = 'second'; $r.Metadata['FlaggedSkus'] = [string[]]@('SPE_E3'); $r.Metadata['PendingTakeOver'] = @($priorResults['E3_TO_E1']); return $r }.GetNewClosure() }
+        $third = @{ Tag = 'OVERLAPPING'; Category = 'Third'; Tier = 2; Confidence = 'Review'; Priority = 3; DependsOn = @()
+            Evaluate = { param($ctx, $priorResults, $tenant) $r = [Recommendation]::new(); $r.Tag = 'OVERLAPPING'; $r.Savings = [decimal]0; $r.Text = "seen:$($priorResults.ContainsKey('EXO_ONLY_DOWNGRADE'))"; return $r } }
+        $recs = @(Invoke-Scenarios -Scenarios @($first, $second, $third) -Context $seat.Ctx -TenantContext $seat.Tenant)
+        @($recs | Where-Object Tag -eq 'EXO_ONLY_DOWNGRADE').Count | Should -Be $Filed
+        @($recs | Where-Object Tag -eq 'E3_TO_E1')[0].Savings | Should -Be ([decimal]$EarlierAfter)
+        @($recs | Where-Object Tag -eq 'OVERLAPPING')[0].Text | Should -Be "seen:$([bool]$Filed)" -Because 'a card that is not filed is no prior result for later cards either'
     }
 }
 
@@ -733,6 +1361,11 @@ Describe 'The seat sweep grid holds a seat for every pair of this file -- 2026-1
         )
         $want.Count | Should -Be 7
         foreach ($stack in $want) { $have | Should -Contain $stack -Because "the sweep needs the stack $stack" }
+        # Register items 36, 41 and 44 (2026-12-30): the stack of each rule. Item 36's and the first of item 44's were on the grid already.
+        foreach ($stack in 'SPE_E3+EMS', 'ENTERPRISEPACK+MCOEV+POWER_BI_PRO+SPE_E3', 'ENTRA_SUITE+AAD_PREMIUM_P2', 'ENTRA_SUITE+AAD_PREMIUM_P2+AAD_PREMIUM', 'SPE_E3+ENTRA_SUITE+AAD_PREMIUM_P2',
+            'Microsoft_365_E3_(no_Teams)+Office_365_E3_(no_Teams)', 'Office_365_E3_(no_Teams)+Microsoft_365_E3_(no_Teams)', 'SPE_E3+ENTERPRISEPACK', 'ENTERPRISEPACK+SPE_E3') {
+            $have | Should -Contain $stack -Because "the sweep needs the stack $stack"
+        }
         foreach ($shape in 'nonGuestSharedMbxBig', 'gSharedMbxBigCa', 'nonGuestSharedMbxHold', 'gSharedMbxHoldCa', 'gSharedMbxMdo', 'nonGuestActive') {
             $grid.Shapes.ContainsKey($shape) | Should -BeTrue -Because "the shape $shape seats these stacks"
         }

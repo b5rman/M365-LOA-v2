@@ -35,13 +35,19 @@ function Get-ReviewFamilyLedger($Inventory,$Advice,$Actions,$Decisions) {
             (($tags | Sort-Object -Unique -CaseSensitive) -join ',')) { throw "Advisory mismatch $name" }
         $sites=[ordered]@{Default=$p.Default}
         for ($i=1;$i -lt $tags.Count;$i++) { $sites["Write$i"]=$tags[$i] }
-        if ($name -ceq '080-FrontlinePipeline.ps1') {
-            foreach ($pair in $Inventory.Retags) {
-                $hold,$tag=$pair.Split('/')
-                if ($hold -cnotin 'Set-LoaCopilotPlanHold','Set-LoaAvdRightsHold' -or
-                    $tag -cne 'FRONTLINE_BLOCKED' -or $sites.Contains($hold)) { throw "Unknown hold $pair" }
-                $sites[$hold]=$tag
+        # A late step in Helpers that renames a card belongs to the one producer whose card it renames.
+        # Register item 36: Set-LoaDuplicateClaimKept turns a 070 claim into its EUR 0 note.
+        foreach ($pair in $Inventory.Retags) {
+            $hold,$tag=$pair.Split('/')
+            $retagOwner=switch -CaseSensitive ($pair) {
+                'Set-LoaCopilotPlanHold/FRONTLINE_BLOCKED' { '080-FrontlinePipeline.ps1' }
+                'Set-LoaAvdRightsHold/FRONTLINE_BLOCKED' { '080-FrontlinePipeline.ps1' }
+                'Set-LoaDuplicateClaimKept/DUPLICATE_NOTE' { '070-DuplicateDetection.ps1' }
+                default { throw "Unknown hold $pair" }
             }
+            if ($retagOwner -cne $name) { continue }
+            if ($sites.Contains($hold)) { throw "Unknown hold $pair" }
+            $sites[$hold]=$tag
         }
         foreach ($site in $sites.Keys) {
             $tag=$sites[$site]

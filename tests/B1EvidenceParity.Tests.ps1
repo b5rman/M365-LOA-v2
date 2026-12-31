@@ -177,8 +177,9 @@ Describe 'B1 C0 evidence parity' {
         $prior=@($current | Where-Object { $_.Split('|')[0] -cne $modulePath })
         $extra=@($current | Where-Object { $_.Split('|')[0] -ceq $modulePath })
         $prior.Count | Should -Be 226
+        # Register items 36 and 38: the Helpers export list gained the four functions that settle a duplicate claim beside a moved suite.
         $priorBytes=[Text.Encoding]::UTF8.GetBytes(($prior -join [char]10))
-        [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($priorBytes)) | Should -BeExactly 'F322A3E0766680E679A1C1ECD7AE6ACC71715715DC0F844474F81BA627107A90'
+        [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($priorBytes)) | Should -BeExactly 'D7B59282CFF74CC9BE6CCFFE5963E373C0ECE078F4DF0DFD6B3587E6175F7161'
         $extra.Count | Should -Be 6
         $extra | Should -BeExactly @(
             'modules/CaConsultantDiagnostics.psm1|Get-LoaCaDiagnosticIssue|''CaPoliciesIncludeAll''|''CaPoliciesIncludeAll'',''CaPoliciesScoped'',''RiskPoliciesIncludeAll'',''RiskPoliciesScoped'''
@@ -201,7 +202,8 @@ Describe 'B1 C0 evidence parity' {
         # H2 names the original three-way dependency predicate in 125.
         # H4 exports the shared formatter and qualifies the two guest policy descriptions.
         # The hold of cards 030 and 040 on an unreadable meeting count adds one name to that export list and changes no Conditional Access expression.
-        $mappedHash='20A53E671F349C4A7B8D86476E832971B699EA3F0C2EFB10535202D6F66F15EA'
+        # Register items 36 and 38 add four names to that export list (the functions that settle a duplicate claim beside a moved suite) and change no Conditional Access expression.
+        $mappedHash='028576C1CD47116136C1E95E1EB3C8C1BD85C4B823F02415C5EBAEE1DCD568A0'
         [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes(($base -join "`n")))) | Should -BeExactly $masterHash
         $actual=[Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes(($current -join "`n"))))
         if ($actual -cne $mappedHash) { Compare-Object $base $current -CaseSensitive | Out-String | Write-Host }

@@ -182,6 +182,21 @@
         # Metadata.CoveredBy, with the same keys as FlaggedSkus. 160-RoomEquipment reads it: on a room or equipment account it books the removal of the licences the room
         # should not carry, a provider among them, and asks whether this card's claim still holds when it does. No figure, tier, text or stamp in this scenario moves.
         $coveredBy070 = @{}
+        # The hit sentence of each claimed licence, in claim order (register item 36, 2026-12-30), stamped as Metadata.ClaimHits with the same keys as FlaggedSkus. Helpers'
+        # Set-LoaDuplicateClaimKept reads it when a later card moves the providing suite to a plan that no longer covers a claimed licence: that licence then stays, and this
+        # card's hit list is written again without it. No figure, tier or text in this scenario moves.
+        $hitOf070 = [ordered]@{}
+        # The Entra Suite (register item 44, the license expert's ruling of 2026-10-11): Microsoft Entra Suite includes neither Entra ID P1 nor P2 and REQUIRES an Entra ID P1
+        # base (Learn, Microsoft Entra licensing: 'a Microsoft Entra ID P1 subscription or a package that includes Microsoft Entra ID P1'). The catalogue row of ENTRA_SUITE
+        # lists AAD_PREMIUM and AAD_PREMIUM_P2 all the same, and Pass 1 read a part number in a row as 'included': it put a standalone P1 forward beside the Suite (the Suite's
+        # own prerequisite) and the whole P2 on an account with no other P1. THE RULE: (1) the Suite never makes a standalone Entra ID P1 a duplicate; (2) it makes a standalone
+        # Entra ID P2 a duplicate only where ANOTHER licence that stays supplies Entra ID P1 -- decided after both passes, below, once this card's own removals are known.
+        # Both spellings of the Suite are read. The Frontline suite and the P2 step-up are not: the first is open (register item 24), the second needs the P2 it sits on.
+        $entraSuiteSkus070 = @('ENTRA_SUITE', 'Microsoft_Entra_Suite')
+        $entraBaseSkus070 = @('AAD_PREMIUM', 'AAD_PREMIUM_P2')
+        # The licence named as the Suite's Entra ID P1 base when part (2) puts the P2 forward, stamped as Metadata.EntraBaseSupplier: a later card that moves THAT licence to a
+        # plan without Entra ID P1 takes the base away, and Helpers' Get-LoaDuplicateClaimsOnMovedSuite then keeps the P2 (it is the base that is left).
+        $p1Supplier070 = $null
 
         # Held but switched off on the providing licence (per-licence map only; owner decision
         # 2026-10-02): the licence it duplicates is still put forward -- the money is the same once
@@ -270,9 +285,11 @@
                 # Pass 1: Direct standalone match (with chained alias resolution)
                 $canonical = if ($skuCoverageAliases.ContainsKey($otherSku)) { $skuCoverageAliases[$otherSku] } else { $otherSku }
                 $canonical2 = if ($canonical -ne $otherSku -and $skuCoverageAliases.ContainsKey($canonical)) { $skuCoverageAliases[$canonical] } else { $null }
+                # The Entra Suite rule (set-up above), above Pass 1 and the held path: the Suite's row is no evidence that it includes Entra ID P1 or P2.
+                if ($sku -in $entraSuiteSkus070 -and @(@($otherSku, $canonical, $canonical2) | Where-Object { $null -ne $_ -and $_ -in $entraBaseSkus070 }).Count -gt 0) { continue }
                 if ($parentComponents.Contains($otherSku) -or $parentComponents.Contains($canonical) -or ($null -ne $canonical2 -and $parentComponents.Contains($canonical2))) {
                     $duplicateHits.Add("$(Resolve-SkuFriendlyName $otherSku) (included in $(Resolve-SkuFriendlyName $sku))")
-                    [void]$alreadyFlagged.Add($otherSku); $coveredBy070[$otherSku] = [string]$sku
+                    [void]$alreadyFlagged.Add($otherSku); $coveredBy070[$otherSku] = [string]$sku; $hitOf070[$otherSku] = $duplicateHits[$duplicateHits.Count - 1]
                     if ($otherSku -eq 'AAD_PREMIUM_P2') { $p2CoveredBy070 = $sku }
                     continue
                 }
@@ -301,7 +318,7 @@
                         $switchOnSkus070.Add($otherSku)
                         foreach ($n in $plans070) { if (-not $switchOnPlans070.Contains($n)) { $switchOnPlans070.Add($n) } }
                     }
-                    [void]$alreadyFlagged.Add($otherSku); $coveredBy070[$otherSku] = [string]$sku
+                    [void]$alreadyFlagged.Add($otherSku); $coveredBy070[$otherSku] = [string]$sku; $hitOf070[$otherSku] = $duplicateHits[$duplicateHits.Count - 1]
                     if ($otherSku -eq 'AAD_PREMIUM_P2') { $p2CoveredBy070 = $sku; $p2HeldPlans070 = $plans070 }
                     continue
                 }
@@ -384,7 +401,7 @@
                         } else {
                             $duplicateHits.Add("$(Resolve-SkuFriendlyName $otherSku) (likely redundant with $(Resolve-SkuFriendlyName $sku) -- all of its service plans are disabled for this user)")
                         }
-                        [void]$alreadyFlagged.Add($otherSku); $coveredBy070[$otherSku] = [string]$sku
+                        [void]$alreadyFlagged.Add($otherSku); $coveredBy070[$otherSku] = [string]$sku; $hitOf070[$otherSku] = $duplicateHits[$duplicateHits.Count - 1]
                         if ($null -eq $offByLicense070) { foreach ($p in $childComponents) { [void]$disabledPlanEvidence.Add($p) } }
                         $hasVacuousChildHit = $true
                     } else {
@@ -427,7 +444,7 @@
                             } else {
                                 $duplicateHits.Add("$(Resolve-SkuFriendlyName $otherSku) (fully covered by $(Resolve-SkuFriendlyName $sku))")
                             }
-                            [void]$alreadyFlagged.Add($otherSku); $coveredBy070[$otherSku] = [string]$sku
+                            [void]$alreadyFlagged.Add($otherSku); $coveredBy070[$otherSku] = [string]$sku; $hitOf070[$otherSku] = $duplicateHits[$duplicateHits.Count - 1]
                             if ($null -eq $offByLicense070 -and $childEnabledComponents.Count -lt $childComponents.Count) {
                                 foreach ($p in $childComponents) {
                                     if ($childOff070 -and $childOff070.Contains($p)) { [void]$disabledPlanEvidence.Add($p) }
@@ -438,6 +455,27 @@
                 }
             }
         }
+        }
+
+        # The Entra Suite rule, part (2): a standalone Entra ID P2 beside the Suite, where another licence that STAYS supplies the Entra ID P1 base. Decided here, after both
+        # passes, because 'stays' is read after this card's own removals: on Suite + P1 + P2 the P1 stays and only the P2 is put forward; on Suite + P2 alone nothing is, and
+        # 200-EntraP2Downgrade's step down to P1 is the card for that account. A supplier is a held licence that is not the Suite, not the P2 itself, not put forward above, and
+        # whose own Entra ID P1 plan is live: a standalone Entra ID P1, or a licence whose row carries it (a row that carries P2 already claimed the P2 in Pass 1). A Teams Rooms
+        # licence supplies a person nothing (guard 2 above). The first supplier in part number order is named.
+        $entraSuiteHeld070 = @($removalCandidates | Where-Object { $_ -in $entraSuiteSkus070 -and -not $alreadyFlagged.Contains($_) }) | Select-Object -First 1
+        if ($null -ne $entraSuiteHeld070 -and ($ctx.SkuList -contains 'AAD_PREMIUM_P2') -and -not $alreadyFlagged.Contains('AAD_PREMIUM_P2') -and (Get-SkuMonthlyPrice 'AAD_PREMIUM_P2') -gt 0 -and
+            -not (Test-SkuClaimedByPrior -PriorResults $priorResults -Tags @('NON_HUMAN_ADDON') -Sku 'AAD_PREMIUM_P2' -HoldSafe)) {
+            $p1Supplier070 = @($removalCandidates | Where-Object {
+                $supplierOff070 = $offOf070[$_]
+                $_ -notin $entraSuiteSkus070 -and $_ -ne 'AAD_PREMIUM_P2' -and -not $alreadyFlagged.Contains($_) -and
+                ($ctx.IsRoomOrEquipment -or -not (Test-SkuIsTeamsRoomsLicense -Sku $_)) -and
+                (-not $supplierOff070 -or -not $supplierOff070.Contains('AAD_PREMIUM')) -and
+                ($_ -eq 'AAD_PREMIUM' -or ($suiteIncludes.ContainsKey($_) -and @($suiteIncludes[$_]) -contains 'AAD_PREMIUM'))
+            }) | Select-Object -First 1
+            if ($null -ne $p1Supplier070) {
+                $duplicateHits.Add("$(Resolve-SkuFriendlyName 'AAD_PREMIUM_P2') (not needed beside $(Resolve-SkuFriendlyName $entraSuiteHeld070), whose Entra ID P1 base $(Resolve-SkuFriendlyName $p1Supplier070) provides)")
+                [void]$alreadyFlagged.Add('AAD_PREMIUM_P2'); $coveredBy070['AAD_PREMIUM_P2'] = [string]$entraSuiteHeld070; $hitOf070['AAD_PREMIUM_P2'] = $duplicateHits[$duplicateHits.Count - 1]
+            }
         }
 
         # A possible Teams Rooms transition (owner ruling, 2026-11-21): the account holds the legacy Teams Rooms Premium licence AND a current Teams Rooms Pro licence. Microsoft lets a legacy
@@ -502,7 +540,7 @@
         # Put forward on the held path, the suite's P2 is switched off: until it is back on, the suite
         # does not carry Governance's prerequisite (and a live standalone P2 does), so the sentence
         # says "once" (review of PR #326) -- true too when the standalone's P2 is switched off.
-        if ($alreadyFlagged.Contains('AAD_PREMIUM_P2') -and $null -ne $govHeld070 -and -not $alreadyFlagged.Contains($govHeld070)) {
+        if ($alreadyFlagged.Contains('AAD_PREMIUM_P2') -and $null -ne $p2CoveredBy070 -and $null -ne $govHeld070 -and -not $alreadyFlagged.Contains($govHeld070)) {
             $govPrereqNote070 = if ($null -ne $p2HeldPlans070) {
                 " Once $(Resolve-SkuFriendlyName $p2CoveredBy070)'s $(& $planPhrase070 $p2HeldPlans070) back on, the $(Resolve-SkuFriendlyName $govHeld070) license on this account keeps its Entra ID P1/P2 prerequisite through that plan, so removing the standalone P2 does not affect it."
             } else {
@@ -538,7 +576,8 @@
         }
         $rec.Savings = $dupAnnualWaste
         $rec.Tier    = 2
-        $rec.Metadata = @{ FlaggedSkus = [string[]]@($alreadyFlagged); CoveredBy = $coveredBy070 }
+        $rec.Metadata = @{ FlaggedSkus = [string[]]@($alreadyFlagged); CoveredBy = $coveredBy070; ClaimHits = $hitOf070 }
+        if ($null -ne $p1Supplier070 -and $alreadyFlagged.Contains('AAD_PREMIUM_P2')) { $rec.Metadata['EntraBaseSupplier'] = [string]$p1Supplier070 }
 
         $results = [System.Collections.Generic.List[Recommendation]]::new()
         $results.Add($rec)
