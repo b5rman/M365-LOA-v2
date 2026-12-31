@@ -705,9 +705,9 @@ Describe 'SeatSweep.Grid.psd1 -- the default grid' {
     }
     It 'covers the expanded Exchange review matrix without removing an existing axis' {
         $script:grid.Shapes.Count | Should -Be 601 -Because '599 before the two F1-shaped shapes of register item 35 (SMTP sending, a service-account name); 595 before the four shapes of cards 050 and 135 (a blank meeting cell); 586 before the nine shapes of cards 030 and 040 (an automation reading beside the conversion mailbox, a blank meeting cell); 582 before the four shared computer activation shapes of audit finding 36; 578 before the four Azure Virtual Desktop shapes of cards 050 and 130 (the idle member and the legacy-protocol mailbox, each on an unread tenant and on one in use); 574 before the four Azure Virtual Desktop shapes (the email-only member on an unread tenant, one in use and one read without use, and the active member on an unread tenant); 570 before the four partial admin-role coverage shapes of audit finding 07; 564 before the six service-name shapes of 030 (measured zeros, a blank send cell, one message sent and one read, each beside seven received, a Teams web client and a mailbox that receives 150 messages); 562 before the two IMAP shapes of audit finding 10 (dated IMAP use on the web-only measured mailbox, and the same with a standalone Exchange Online Plan 2 switched off); 558 before the four Power BI viewer shapes of audit finding 34 (a Premium Per User workspace and its ordinary control, each with the Microsoft 365 E5 Power BI Pro plan on and off); 552 before the six conversion shapes of audit finding 28 (the never signed in and the dormant mailbox that receives 150 messages, beside a measured-zero calendar and a positive in each column); 533 before the nineteen calendar shapes of audit finding 28 (a measured-zero twin and a positive in each column on seven seats, and a blank cell on the standalone mailbox); 523 before the ten Copilot use shapes of the plan changes (audit finding 31); 515 before the eight Copilot use shapes of audit finding 31; 507 before the eight recorded-call shapes of the remaining telephone routes (audit finding 32); 485 before the 22 forwarding shapes of audit finding 29; 481 before the four telephone shapes of audit finding 32; 474 before the seven mailbox shapes of card 265 (2026-12-14); 465 before the nine removal and conversion DLP shapes of audit finding 37; 457 before the eight DLP twins of the remaining routes (audit finding 37); 453 before the four SharePoint-row shapes of the background-sync seat (audit finding 30); 431 before the twenty-two Exchange data loss prevention shapes of audit finding 37; 418 before the thirteen shapes of audit finding 27 (six email-only and seven web-only seats on the 1 TB boundary and the unmeasured states); 411 before the seven OneDrive storage shapes of audit finding 26; 401 before the ten hold-evidence shapes of audit finding 01 (eDiscovery, exclusion and unresolved markers); 348 before Lane B (24 Intune evidence shapes), Lane D (12 licence-state shapes) and Lane C (10 governance evidence shapes); 394 before the four room shapes and the three guest shapes (two shared-mailbox, one without Exchange) of the room provider rule and the guest netting (2026-11-22)'
-        $script:grid.Stacks.Count | Should -Be 288 -Because '286 before the two stacks of card 278 with Microsoft 365 Apps for enterprise (audit finding 36); 284 before the two Teams trial stacks of audit finding 45; 280 before the four Microsoft 365 F3 stacks of audit finding 17 (both editions beside a Windows VDA license, and F3 beside Windows Enterprise E3 and beside Microsoft 365 E3); 277 before the three stacks of audit finding 10 (Office 365 E1 and Microsoft 365 E3 beside a standalone Exchange Online Plan 1, Office 365 E1 beside a standalone Plan 2); 275 before the call queue and shared phone stacks (audit finding 32, the remaining routes); 268 before the seven telephone stacks of audit finding 32; 266 before the two Exchange Online (Plan 2) stacks beside a licence that keeps the Exchange DLP right (audit finding 37); 265 before the Office 365 E1 + Office 365 F3 stack of audit finding 26; 245 before the two Teams Rooms stacks of 2026-11-21, 247 before the seven Teams Rooms follow-up stacks of 2026-11-22, 254 before the four stacks of the guest Teams Phone netting and the room provider rule, 258 before the two stacks of 085 beside a whole-account shared-mailbox route, 260 before the two stacks of 180 and 250 beside 070''s removal of the E5, 262 before the three stacks of 085''s consolidation beside 105''s Teams Phone swap (2026-11-23)'
+        $script:grid.Stacks.Count | Should -Be 293 -Because '288 before the five governance and Entra Suite spellings of card 232 (register item 24); 286 before the two stacks of card 278 with Microsoft 365 Apps for enterprise (audit finding 36); 284 before the two Teams trial stacks of audit finding 45; 280 before the four Microsoft 365 F3 stacks of audit finding 17 (both editions beside a Windows VDA license, and F3 beside Windows Enterprise E3 and beside Microsoft 365 E3); 277 before the three stacks of audit finding 10 (Office 365 E1 and Microsoft 365 E3 beside a standalone Exchange Online Plan 1, Office 365 E1 beside a standalone Plan 2); 275 before the call queue and shared phone stacks (audit finding 32, the remaining routes); 268 before the seven telephone stacks of audit finding 32; 266 before the two Exchange Online (Plan 2) stacks beside a licence that keeps the Exchange DLP right (audit finding 37); 265 before the Office 365 E1 + Office 365 F3 stack of audit finding 26; 245 before the two Teams Rooms stacks of 2026-11-21, 247 before the seven Teams Rooms follow-up stacks of 2026-11-22, 254 before the four stacks of the guest Teams Phone netting and the room provider rule, 258 before the two stacks of 085 beside a whole-account shared-mailbox route, 260 before the two stacks of 180 and 250 beside 070''s removal of the E5, 262 before the three stacks of 085''s consolidation beside 105''s Teams Phone swap (2026-11-23)'
         (@($script:grid.Families).Count * @($script:grid.PstnData).Count *
-            $script:grid.Shapes.Count * $script:grid.Stacks.Count) | Should -Be 692352
+            $script:grid.Shapes.Count * $script:grid.Stacks.Count) | Should -Be 704372
         $script:grid.Shapes.ContainsKey('exConfirmedArchiveAbsent') | Should -BeTrue
         @($script:grid.Shapes['exConfirmedArchiveAbsent']) | Should -Contain 'archiveConfirmedAbsent'
         $confirmedAbsent = $script:grid.Traits['archiveConfirmedAbsent']
@@ -6679,8 +6679,11 @@ Describe 'Invoke-SeatSweep.ps1 -- the default grid reaches the cards a calendar 
             (ConvertTo-StableDecimal $seat.rowSav) | Should -Be 0 -Because $shape
         }
     }
-    It '030 books the whole account on measured zeros and holds it to a Review card of EUR 0 beside either positive: <Stack>' -ForEach @(
-        @{ Stack = 'EXCHANGESTANDARD' }, @{ Stack = 'ENTERPRISEPACK' }, @{ Stack = 'SPE_E3' }
+    # The review card keeps the account, so the Teams-free suite (090) books its own smaller figure beside it (owner decision 2026-12-30), as beside 040's.
+    It '030 books the whole account on measured zeros and holds it to a Review card of EUR 0 beside either positive, the row at EUR <Row>: <Stack>' -ForEach @(
+        @{ Stack = 'EXCHANGESTANDARD'; Row = 0d; Books = @() }
+        @{ Stack = 'ENTERPRISEPACK'; Row = 93.48d; Books = @('TEAMS_UNBUNDLING') }
+        @{ Stack = 'SPE_E3'; Row = 38.88d; Books = @('TEAMS_UNBUNDLING') }
     ) {
         $zero = Get-CgSeat 'nonGuestNeverCalZero' $Stack
         $rec = Get-CgRec $zero 'NEVER_SIGNED_IN'
@@ -6692,7 +6695,9 @@ Describe 'Invoke-SeatSweep.ps1 -- the default grid reaches the cards a calendar 
             $card.Count | Should -Be 1 -Because $shape
             $card[0].tier | Should -Be 2
             $card[0].confidence | Should -Be 'Review'
-            (ConvertTo-StableDecimal $seat.rowSav) | Should -Be 0 -Because $shape
+            (ConvertTo-StableDecimal $card[0].savings) | Should -Be 0 -Because $shape
+            (@($seat.recs | Where-Object { [decimal]$_.savings -gt 0 } | ForEach-Object { $_.tag }) -join ',') | Should -Be ($Books -join ',') -Because $shape
+            (ConvertTo-StableDecimal $seat.rowSav) | Should -Be $Row -Because $shape
         }
     }
     It '040 books the dormant account on measured zeros and routes either positive to STALE_SIGNIN at EUR 0: <Stack>' -ForEach @(
@@ -6823,10 +6828,11 @@ Describe 'Invoke-SeatSweep.ps1 -- the default grid reaches the service-name arm 
         (ConvertTo-StableDecimal $seat.annual) | Should -BeGreaterThan 0
         (ConvertTo-StableDecimal $seat.rowSav) | Should -Be (ConvertTo-StableDecimal $seat.annual)
     }
-    # With a Teams web client as the one use, the Frontline move (080) books its own smaller figure, as it does on an ordinary name.
+    # With a Teams web client as the one use, the Frontline move (080) books its own smaller figure, as it does on an ordinary name. Beside sent mail the
+    # Teams-free suite (090) does (owner decision 2026-12-30). Read mail: the card suggests a shared mailbox, so nothing books beside it.
     It '<Shape>, <Stack>: the review card at EUR 0, the row at EUR <Row>' -ForEach @(
-        @{ Shape = 'nonGuestNeverSvcSent';     Stack = 'ENTERPRISEPACK'; Row = 0 }
-        @{ Shape = 'nonGuestNeverSvcSent';     Stack = 'SPE_E3';         Row = 0 }
+        @{ Shape = 'nonGuestNeverSvcSent';     Stack = 'ENTERPRISEPACK'; Row = 93.48d }
+        @{ Shape = 'nonGuestNeverSvcSent';     Stack = 'SPE_E3';         Row = 38.88d }
         @{ Shape = 'nonGuestNeverSvcRead';     Stack = 'ENTERPRISEPACK'; Row = 0 }
         @{ Shape = 'nonGuestNeverSvcRead';     Stack = 'SPE_E3';         Row = 0 }
         @{ Shape = 'nonGuestNeverSvcTeamsWeb'; Stack = 'ENTERPRISEPACK'; Row = 221.88d }
@@ -6873,12 +6879,15 @@ Describe 'Invoke-SeatSweep.ps1 -- the default grid reaches cards 030 and 040 bes
         $script:hcGrid.Traits['calConvBlank'].Email.'Meeting Created Count' | Should -BeExactly ''
         $script:hcGrid.Traits['calConvBlank'].Email.'Receive Count' | Should -Be 150
     }
-    It '030 beside an automation reading and calendar use offers no conversion and books nothing: <Stack>' -ForEach @(@{ Stack = 'ENTERPRISEPACK' }, @{ Stack = 'SPE_E3' }) {
+    It '030 beside an automation reading and calendar use offers no conversion and books nothing itself, the row at EUR <Row>: <Stack>' -ForEach @(
+        @{ Stack = 'ENTERPRISEPACK'; Row = 93.48d }
+        @{ Stack = 'SPE_E3';         Row = 38.88d }
+    ) {
         $seat = Get-HcSeat 'nonGuestNeverCalConvCreatedAuto' $Stack
-        (Get-HcTags $seat) | Should -Be @('NEVER_SIGNED_IN')
+        (Get-HcTags $seat) | Should -Be @('NEVER_SIGNED_IN', 'TEAMS_UNBUNDLING')
         $seat.recs[0].tier | Should -Be 2
         (ConvertTo-StableDecimal $seat.recs[0].savings) | Should -Be 0
-        (ConvertTo-StableDecimal $seat.rowSav) | Should -Be 0
+        (ConvertTo-StableDecimal $seat.rowSav) | Should -Be $Row -Because 'the Teams-free suite card books its own smaller figure beside the review card, as beside 040'
         (ConvertTo-StableDecimal $seat.annual) | Should -BeGreaterThan 0
     }
     It '040 beside an automation reading and calendar use keeps the stale sign-in card and offers no conversion, the row at EUR <Row>: <Stack>' -ForEach @(
