@@ -125,6 +125,13 @@ Describe 'Standard consultant comparison against pinned master' {
                 if ($line -ceq $anchor[0]) { $notice }
                 $line
             })
+            # The load message counts every tag-writing site of the scenario files, and card 150 has two more
+            # than the pinned base (the notice and the never-signed-in card beside an unread hours cell).
+            $loadLine='  Scenarios: 72 loaded (178 sub-scenarios)'
+            if (@($ref[$mode].Console -ceq $loadLine).Count -ne 1) { throw 'Expected one scenario load message' }
+            $ref[$mode].Console=@(foreach ($line in $ref[$mode].Console) {
+                if ($line -ceq $loadLine) { '  Scenarios: 72 loaded (180 sub-scenarios)' } else { $line }
+            })
             $tree=Join-Path $TestDrive "candidate-$mode"
             Initialize-CaArm $tree -Candidate
             $actual[$mode]=Invoke-CaArm $tree $mode
