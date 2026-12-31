@@ -38,8 +38,9 @@
 #
 # The grid started as the PR #255 review sweep (laneE-adv7, 16,168 seats), ported verbatim except
 # for two shape names (gNoMbxOd5g / gNoMbxCaOd5g, which the prototype called *BigOd* while
-# setting 5 GB), and has been extended since. CURRENT TOTAL: 690,444 seats
-# (599 shapes x 288 stacks x 2 families x 2 PstnData states) + 396 policy controls -- cards 050 and 135, register item 5 (four shapes with a blank
+# setting 5 GB), and has been extended since. CURRENT TOTAL: 702,424 seats
+# (599 shapes x 293 stacks x 2 families x 2 PstnData states) + 396 policy controls -- register item 24, card 232's governance and suite spellings (five stacks,
+# no shape and no trait; 690,444 seats before it) -- cards 050 and 135, register item 5 (four shapes with a blank
 # meeting cell: the idle member, the abandoned sync, the external forward signed in and dormant; 685,836 seats before them) -- cards 030 and 040, register items 2 and 5 (two traits, the automation
 # reading and the conversion mailbox with a blank meeting cell, and nine shapes; 675,468 seats before them) -- audit finding 36, shared computer activation (four shapes of the
 # active member: Yes, unreadable, unreadable beside Windows app use, not measured; two stacks: Exchange Online Kiosk and Plan 1 beside Microsoft 365 Apps
@@ -2999,7 +3000,16 @@
         @('MCOCAP', 'EXCHANGESTANDARD'),
         # Audit finding 45: a Teams trial where no paid license has Teams (165's transition review) and where the suite has it (165's cleanup).
         @('Microsoft_365_E3_(no_Teams)', 'TEAMS_EXPLORATORY'),
-        @('SPE_E3', 'TEAMS_EXPLORATORY')
+        @('SPE_E3', 'TEAMS_EXPLORATORY'),
+        # Register item 24: card 232 reads every Entra ID Governance and Entra Suite spelling. Every governance stack above holds the standard one.
+        # Frontline governance beside the suite (232 alone: 070's bundle row lacks the spelling), Governance P2 beside the long suite spelling, the standard
+        # license beside the Frontline suite, Frontline governance beside Entra ID P2 (200's downgrade or 232's consolidation, never both), and a Governance P2
+        # beside the P2 it requires, where 232 books no consolidation.
+        @('SPE_F1', 'ENTRA_SUITE', 'ENTRA_ID_GOVERNANCE_FLW'),
+        @('SPE_F1', 'Microsoft_Entra_Suite', 'ENTRA_ID_GOVERNANCE_P2'),
+        @('SPE_F1', 'ENTRA_SUITE_FLW', 'ENTRA_ID_GOVERNANCE'),
+        @('SPE_F1', 'AAD_PREMIUM_P2', 'ENTRA_ID_GOVERNANCE_FLW'),
+        @('SPE_F1', 'AAD_PREMIUM_P2', 'ENTRA_ID_GOVERNANCE', 'ENTRA_ID_GOVERNANCE_P2')
     )
 
     # -- the service plans each licence carries, for the _DisabledPlans traits (2026-10-01) --
