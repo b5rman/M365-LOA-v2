@@ -1054,7 +1054,8 @@ function Get-LoaFindingText {
         $message = "Defer $label. " + ($blockers -join ' ')
         $detail = "$message $detail"
         $rank = 0
-    } elseif ($meta.RemediationIneligible -or $meta.ConversionBlocked) {
+    } elseif (($meta.RemediationIneligible -and (!$facts.SummaryStands -or $openDlp)) -or $meta.ConversionBlocked) {
+        # SummaryStands (050): the card only stays out of the remediation packages. What it says, and its place, do not change.
         $message = if ($meta.AdminEvidenceHeld) { 'This run could not confirm whether the account holds an administrator role. Verify its role assignments before this change.' }
                    elseif ($meta.CalendarUnreadHeld) {
                        $calendarStep = switch ($tag) { 'NO_ACTIVITY' { 'treating this account as unused' } 'FORWARDING_MAILBOX' { 'considering the change to a mail contact' } default { 'considering the removal of all licenses of this account' } }

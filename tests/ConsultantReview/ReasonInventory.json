@@ -89,7 +89,7 @@
       "Body": "AB028BD4DD0B6E295D9F5139CA9387AA64B27D081A12287835BB59637AE95139"
     },
     "050-NoActivity.ps1": {
-      "Guards": "171:D03E211D3E526DA28349C64851691F186E978BF4BEA50188784D28472CFB1A26",
+      "Guards": "171:2BA0FC426D5F7A23B9EAC9BD94C45048EB243A562F0D855C32B316E72EE4FDE1",
       "Default": "NO_ACTIVITY",
       "Assignments": [
         "BACKGROUND_SYNC",
@@ -102,7 +102,7 @@
         "COLD_STORAGE"
       ],
       "Family": "Lifecycle",
-      "Body": "F6EF5277D34BCCE25053F873CAD3C48EF5647CE65686A832F0D9A82F8B851EC4"
+      "Body": "F4284C31EED5A23794EBDB29283E2CE4FFD57C27406290503E023FC81D166270"
     },
     "060-AdminReview.ps1": {
       "Guards": "20:A93533A0F45370BB0A0E5660D4AF4008CC4EF3524EFF8594521A5FF3E3C7548C",
@@ -774,7 +774,7 @@
       "Boundary": "Final hold, retag, claim, winner, scope and Power BI cost guards are read-only. Retags cannot impersonate another producer."
     },
     "AssessmentText": {
-      "Guards": "697:262C05F666239330FBD5D83DAE25A865DA8EF4EC38CF6C0E55F376312F6F996E",
+      "Guards": "697:8598C72EAAEE4B089165286419F2D6101138E5C3A3833061CB2755AF422C43BF",
       "Boundary": "Combined summaries, conditional text at any confidence and supporting details depend on exact display slots. No inference from prose."
     },
     "SummaryEngine": {

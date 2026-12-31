@@ -5,6 +5,9 @@
 # Now: the test reads SPTotal (files, internal and external shares, page visits). Where that total is 0 the card says how far
 # the 0 can be trusted: a missing row or column keeps the booking and says so, a cell that cannot be read withholds it.
 #
+# Register item 50 (owner, 2026-12-31): the two cards that book nothing (a recent sign-in; app usage unmeasured) take no
+# remediation package either. The only packaged action under their tag reclaims the license.
+#
 # Driven from report rows through Build-ReportLookups and Build-UserContext into the ordered scenario set, the CSV row and the
 # remediation plan. Synthetic data only.
 using module ..\modules\Classes.psm1
@@ -17,6 +20,7 @@ BeforeAll {
     Import-Module "$script:bsRoot\modules\ScenarioEngine.psm1" -Force
     Import-Module "$script:bsRoot\modules\OutputWriter.psm1" -Force
     Import-Module "$script:bsRoot\modules\RemediationEngine.psm1" -Force
+    Import-Module "$script:bsRoot\modules\AssessmentText.psm1" -Force -DisableNameChecking
 
     $script:bsSkuData = Initialize-SkuData -ScriptRoot $script:bsRoot -WarningAction SilentlyContinue 6> $null
     $script:bsScenarios = @(Import-Scenarios -Path (Join-Path $script:bsRoot 'scenarios'))
@@ -58,7 +62,7 @@ BeforeAll {
     function script:Invoke-BsSeat {
         param(
             [object[]]$SharePointRows = @(), [int]$SignInDaysAgo = 40, [string[]]$WithoutToken = @(),
-            [switch]$LitigationHold, [object[]]$ExtraRecs = @(), [Nullable[int]]$ContextSum = $null
+            [switch]$LitigationHold, [object[]]$ExtraRecs = @(), [Nullable[int]]$ContextSum = $null, [switch]$ShortSummary, [switch]$Dlp
         )
         $upn = $script:bsUpn
         $reports = @{
@@ -96,6 +100,8 @@ BeforeAll {
             UserDisabledPlansMap = @{}; UserLicenseOffTokensMap = @{}; CaDataLoaded = $true; ExoConnected = $true; ExoDataPopulated = $true
             Lookups = @{ Activations = @{} }
         }
+        if ($ShortSummary) { $tenant.IncludeAssessmentText = $true }
+        if ($Dlp) { $tenant.ComplianceData.DlpPoliciesLoaded = $false; $tenant.ComplianceData.DlpReadState = 'Failed' }   # policies unread: the right stays an open question
         $recs = @(Invoke-Scenarios -Scenarios $script:bsScenarios -Context $ctx -TenantContext $tenant) + @($ExtraRecs)
         $row = Build-UserRow -Context $ctx -Recommendations ([Recommendation[]]$recs) -PrimaryCategory (Get-PrimaryCategory -Results ([Recommendation[]]$recs)) -SkuInventoryData $inv
         $folder = Join-Path $TestDrive "run-$([guid]::NewGuid().ToString('N'))"
@@ -403,24 +409,29 @@ Describe 'Finding 30 -- interactive SharePoint use stops the background-sync rec
     }
 }
 
-Describe 'Finding 30 -- the two background-sync cards that book nothing' {
+Describe 'Finding 30 and register item 50 -- the two background-sync cards that book nothing' {
     BeforeAll {
-        # A held-back card is marked and reaches no package; the others keep the packaging they had before the finding.
-        function script:Assert-BsPackaging {
-            param($Seat, [bool]$Held)
-            $Seat.Card[0].Metadata.ContainsKey('RemediationIneligible') | Should -Be $Held
-            if ($Held) {
-                $Seat.Card[0].Metadata['RemediationIneligible'] | Should -BeTrue
-                $Seat.Imported.'Remediation Ineligible Tags' | Should -BeExactly 'BACKGROUND_SYNC'
-                $Seat.Actions | Should -Not -Contain $script:bsReclaimAction
-                $Seat.Unplanned.Count | Should -Be 0
-            } else {
-                $Seat.Actions | Should -Contain $script:bsReclaimAction
-            }
+        # Neither card reaches a package, whatever the SharePoint report says: a card that claims no saving must not have its license reclaimed.
+        function script:Assert-BsNoPackage {
+            param($Seat)
+            $Seat.Card.Count | Should -Be 1
+            $Seat.Card[0].Savings | Should -Be 0
+            $Seat.Card[0].Metadata['RemediationIneligible'] | Should -BeTrue
+            $Seat.Imported.'Remediation Ineligible Tags' | Should -BeExactly 'BACKGROUND_SYNC'
+            $Seat.Actions | Should -Not -Contain $script:bsReclaimAction
+            $Seat.Actions.Count | Should -Be 0
+            $Seat.Unplanned.Count | Should -Be 0
+            Assert-BsRowSavings -Seat $Seat -Expected 0
+        }
+
+        function script:Get-BsShort($Seat, [object[]]$Cards = $Seat.Recs) {
+            New-LoaAssessmentPresentation -Context $Seat.Ctx -Recommendations ([Recommendation[]]$Cards) -Row $Seat.Row -ReportPeriod 'D90' -Evidence @{ Apps = $true; Devices = $true; Pim = $true }
         }
 
         $script:bsRecentLead = 'but OneDrive synced 3 files in the background. The last Entra sign-in was 10 days ago, which contradicts the abandoned-device reading this pattern usually indicates.'
         $script:bsTail = 'Review device status and whether the account is actively used -- no saving is claimed on this evidence.'
+        $script:bsShort = 'OneDrive synced 3 files in the background. The last interactive sign-in was {0} days ago. Sync alone cannot establish abandonment. Protect 3 OneDrive files through backup or transfer.'
+        $script:bsArms = @{ recent = @{ SignInDaysAgo = 10 }; apps = @{ WithoutToken = 'M365AppUsageData' } }
     }
 
     It 'drops the recent-sign-in card when SharePoint pages were visited' {
@@ -436,12 +447,12 @@ Describe 'Finding 30 -- the two background-sync cards that book nothing' {
         $seat.Card.Count | Should -Be 1
         $seat.Card[0].Savings | Should -Be 0
         $seat.Card[0].Text | Should -BeExactly "User shows 0 interactive M365 activity (no emails, chats, or files viewed/shared), $($script:bsRecentLead) $($script:bsTail)"
-        $seat.Card[0].Metadata.ContainsKey('RemediationIneligible') | Should -BeFalse
+        Assert-BsNoPackage -Seat $seat
     }
 
     It 'discloses <Label> on the recent-sign-in card, which stays at 0' -ForEach @(
-        @{ Label = 'a missing row'; Case = 'noRow'; Held = $false }
-        @{ Label = 'an unread cell'; Case = 'unread'; Held = $true }
+        @{ Label = 'a missing row'; Case = 'noRow' }
+        @{ Label = 'an unread cell'; Case = 'unread' }
     ) {
         $rows = if ($Case -eq 'noRow') { @() } else { @(New-BsSpRow -Pages '') }
         $sentence = if ($Case -eq 'noRow') { $script:bsNoRow } else { $script:bsUnread }
@@ -450,7 +461,7 @@ Describe 'Finding 30 -- the two background-sync cards that book nothing' {
         $seat.Card[0].Savings | Should -Be 0
         $seat.Card[0].Tier | Should -Be 2
         $seat.Card[0].Text | Should -BeExactly "User shows 0 recorded interactive M365 activity (no emails, chats, or OneDrive files viewed/shared), $($script:bsRecentLead) $sentence $($script:bsTail)"
-        Assert-BsPackaging -Seat $seat -Held $Held
+        Assert-BsNoPackage -Seat $seat
     }
 
     It 'keeps the apps-unmeasured card naming every file view and share on a measured sync-only seat' {
@@ -458,13 +469,13 @@ Describe 'Finding 30 -- the two background-sync cards that book nothing' {
         $seat.Card.Count | Should -Be 1
         $seat.Card[0].Text | Should -Match ('^' + [regex]::Escape('User shows 0 recorded interactive M365 activity (no emails, chats, or files viewed/shared), but OneDrive synced 3 files'))
         $seat.Card[0].Text | Should -Not -Match 'SharePoint use could not be verified'
-        Assert-BsPackaging -Seat $seat -Held $false
+        Assert-BsNoPackage -Seat $seat
     }
 
     It 'discloses <Label> on the apps-unmeasured card, which stays at 0' -ForEach @(
-        @{ Label = 'a missing row'; Case = 'noRow'; Held = $false }
-        @{ Label = 'a missing column'; Case = 'noColumn'; Held = $false }
-        @{ Label = 'an unread cell'; Case = 'unread'; Held = $true }
+        @{ Label = 'a missing row'; Case = 'noRow' }
+        @{ Label = 'a missing column'; Case = 'noColumn' }
+        @{ Label = 'an unread cell'; Case = 'unread' }
     ) {
         $rows = switch ($Case) { 'noRow' { @() } 'noColumn' { @(New-BsSpRow -Pages $null) } 'unread' { @(New-BsSpRow -Pages '') } }
         $sentence = switch ($Case) { 'noRow' { $script:bsNoRow } 'noColumn' { $script:bsNoColumn } 'unread' { $script:bsUnread } }
@@ -474,6 +485,50 @@ Describe 'Finding 30 -- the two background-sync cards that book nothing' {
         $seat.Card[0].Tier | Should -Be 2
         $seat.Card[0].Text | Should -Match ('^' + [regex]::Escape('User shows 0 recorded interactive M365 activity (no emails, chats, or OneDrive files viewed/shared), '))
         $seat.Card[0].Text | Should -Match ([regex]::Escape("the abandoned-device reading this pattern usually indicates. $sentence $($script:bsTail)"))
-        Assert-BsPackaging -Seat $seat -Held $Held
+        Assert-BsNoPackage -Seat $seat
+    }
+
+    It 'keeps the package of an independent earning card beside the <Arm> card' -ForEach @(@{ Arm = 'recent' }, @{ Arm = 'apps' }) {
+        $how = $script:bsArms[$Arm]
+        $seat = Invoke-BsSeat -SharePointRows (New-BsSpRow) -ExtraRecs @(New-BsRec -Tag 'TEAMS_UNBUNDLING' -Savings 38.88) @how
+        Assert-BsRowSavings -Seat $seat -Expected ([decimal]::Parse('38.88', [cultureinfo]::InvariantCulture))
+        $seat.Actions | Should -Be @($script:bsActions.Actions['TEAMS_UNBUNDLING'].Action)
+    }
+
+    It 'keeps the short summary of the <Arm> card' -ForEach @(@{ Arm = 'recent'; Days = 10 }, @{ Arm = 'apps'; Days = 40 }) {
+        $how = $script:bsArms[$Arm]
+        $seat = Invoke-BsSeat -SharePointRows (New-BsSpRow) -ShortSummary @how
+        Assert-BsNoPackage -Seat $seat
+        $short = Get-BsShort $seat
+        $short.Status | Should -BeExactly 'Reviewed'
+        $short.Summary | Should -BeExactly ($script:bsShort -f $Days)
+        $short.Details | Should -BeExactly $seat.Card[0].Text
+    }
+
+    It 'keeps the place of the <Arm> card in the summary of an account with another finding' -ForEach @(@{ Arm = 'recent'; Days = 10 }, @{ Arm = 'apps'; Days = 40 }) {
+        $how = $script:bsArms[$Arm]
+        $other = New-BsRec -Tag 'ONEDRIVE_STORAGE' -Savings 0
+        $seat = Invoke-BsSeat -SharePointRows (New-BsSpRow) -ExtraRecs @($other) -ShortSummary @how
+        $other.Metadata['ArchiveBlockedSkus'] = [string[]]@('SPE_E3')   # a deferred change, which is read first
+        $short = Get-BsShort $seat
+        $short.Status | Should -BeExactly 'Reviewed'
+        $sync = $short.Summary.IndexOf('OneDrive synced 3 files in the background.')
+        $sync | Should -BeGreaterThan $short.Summary.IndexOf('The mailbox has an archive')
+        $short.Summary.IndexOf('The mailbox has an archive') | Should -BeGreaterOrEqual 0
+    }
+
+    It 'still says to check the conditions first where the SharePoint count of the <Arm> card cannot be read' -ForEach @(@{ Arm = 'recent' }, @{ Arm = 'apps' }) {
+        $how = $script:bsArms[$Arm]
+        $seat = Invoke-BsSeat -SharePointRows (New-BsSpRow -Pages '') -ShortSummary @how
+        Assert-BsNoPackage -Seat $seat
+        (Get-BsShort $seat).Summary | Should -BeExactly 'Check the conditions in the Background Sync Only finding before considering any change.'
+    }
+
+    It 'still asks about Exchange data loss prevention in the short summary of the <Arm> card' -ForEach @(@{ Arm = 'recent' }, @{ Arm = 'apps' }) {
+        $how = $script:bsArms[$Arm]
+        $seat = Invoke-BsSeat -SharePointRows (New-BsSpRow) -ShortSummary -Dlp @how
+        $seat.Card[0].Text | Should -Match 'Verify the remaining Exchange DLP licence before'
+        Assert-BsNoPackage -Seat $seat
+        (Get-BsShort $seat).Summary | Should -Match 'depends on continued Exchange data loss prevention coverage'
     }
 }
