@@ -886,6 +886,7 @@ $TenantContext = @{
     # Cloud PC data availability
     CloudPcUsageLoaded = $SkuInventoryData.CloudPcUsageLoaded
     LkpCloudPcUsageHours = $SkuInventoryData.LkpCloudPcUsageHours
+    LkpCloudPcUsageUnread = $SkuInventoryData.LkpCloudPcUsageUnread
     LkpCloudPcCreatedDate = $SkuInventoryData.LkpCloudPcCreatedDate
     LkpCloudPcDaysSinceSignIn = $SkuInventoryData.LkpCloudPcDaysSinceSignIn
     # Intune device data

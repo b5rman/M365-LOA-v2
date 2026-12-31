@@ -309,6 +309,59 @@ function ConvertTo-LoaCpcDateTime {
     return $null
 }
 
+# One TotalUsageInHour cell of the Cloud PC connection report as hours, or $null when the cell does not hold a
+# usable number: blank, text, a boolean or a list, a negative, NaN or an infinity. A bare [double] cast read a
+# blank cell as 0 hours, and card 150 books the whole Cloud PC on 0 hours. Text is parsed with the invariant
+# culture and without a thousands separator, so '1,5' is unread and never 15.
+function ConvertTo-LoaCpcUsageHours {
+    param($Value)
+    if ($null -eq $Value -or $Value -is [bool]) { return $null }
+    $hours = 0.0
+    if ($Value -is [string]) {
+        if (-not [double]::TryParse($Value, [System.Globalization.NumberStyles]::Float, [System.Globalization.CultureInfo]::InvariantCulture, [ref]$hours)) { return $null }
+    } elseif ($Value -is [System.ValueType] -and $Value -is [System.IConvertible] -and $Value -isnot [char] -and $Value -isnot [datetime]) {
+        try { $hours = [System.Convert]::ToDouble($Value, [System.Globalization.CultureInfo]::InvariantCulture) } catch { return $null }
+    } else { return $null }
+    if ([double]::IsNaN($hours) -or [double]::IsInfinity($hours) -or $hours -lt 0) { return $null }
+    return $hours
+}
+
+# Whether one NeverSignedIn cell of the Cloud PC connection report says the Cloud PC was never signed into. Anything
+# else, a missing cell included, is not that answer.
+function Test-LoaCpcNeverSignedIn {
+    param($Value)
+    return [bool]($null -ne $Value -and ($Value -eq $true -or $Value -eq 1 -or $Value -eq 'True'))
+}
+
+# Connected hours per user from the Cloud PC connection report rows, and the users with a cell that could not be read.
+#   Hours  : upn -> the sum of the cells that were read. A user with an unread cell keeps a sum above 0 (it is a lower
+#            bound and proves use) and loses a sum of 0, which would read as a measured zero.
+#   Unread : upn -> @{ Cells; EveryNeverSignedIn } for a user with a row whose hours cell is not a usable number, a JSON
+#            null included (owner, 2026-12-29: a returned row without hours is unread, not "no row"). Cells counts those
+#            rows. EveryNeverSignedIn is true only when EVERY row of the user says the Cloud PC was never signed into:
+#            the per-user never-signed-in flag is true when ANY row says so, and card 150 prices all of them together.
+function Get-LoaCloudPcUsageHourLookups {
+    param($UsageData)
+    $hoursByUpn = @{}
+    $unreadByUpn = @{}
+    $signedIntoByUpn = @{}
+    foreach ($cpcRow in @($UsageData)) {
+        if ($null -eq $cpcRow -or -not $cpcRow.UserPrincipalName) { continue }
+        $rowUpnKey = $cpcRow.UserPrincipalName.ToString().Trim().ToLower()
+        if (-not (Test-LoaCpcNeverSignedIn $cpcRow.NeverSignedIn)) { $signedIntoByUpn[$rowUpnKey] = $true }
+        $rowHours = ConvertTo-LoaCpcUsageHours $cpcRow.TotalUsageInHour
+        if ($null -eq $rowHours) {
+            $unreadByUpn[$rowUpnKey] = 1 + [int]$unreadByUpn[$rowUpnKey]
+        } elseif ($hoursByUpn.ContainsKey($rowUpnKey)) { $hoursByUpn[$rowUpnKey] += $rowHours }
+        else { $hoursByUpn[$rowUpnKey] = $rowHours }
+    }
+    foreach ($unreadUpnKey in @($unreadByUpn.Keys)) {
+        if ($hoursByUpn.ContainsKey($unreadUpnKey) -and $hoursByUpn[$unreadUpnKey] -le 0) { $hoursByUpn.Remove($unreadUpnKey) }
+        $unreadByUpn[$unreadUpnKey] = @{ Cells = [int]$unreadByUpn[$unreadUpnKey]; EveryNeverSignedIn = (-not $signedIntoByUpn.ContainsKey($unreadUpnKey)) }
+    }
+    return @{ Hours = $hoursByUpn; Unread = $unreadByUpn }
+}
+
 # Returns a real boolean only when Exchange explicitly supplied one. The existing
 # scenario-facing map intentionally keeps its historical coerced-false behavior;
 # this helper feeds a separate provenance map for archive-size trust decisions.
@@ -1225,7 +1278,9 @@ function Get-TenantSkuInventory {
     # the conservative direction -- if any of them is new, part of the booked cost is not yet
     # assessable.
     $lkpCloudPcCreatedDate     = @{}
-    $lkpCloudPcUsageHours      = @{}
+    $_cpcHourLookups           = Get-LoaCloudPcUsageHourLookups -UsageData $cloudPcUsageData
+    $lkpCloudPcUsageHours      = $_cpcHourLookups.Hours
+    $lkpCloudPcUsageUnread     = $_cpcHourLookups.Unread
     $lkpCloudPcDaysSinceSignIn = @{}
     $lkpCloudPcNeverSignedIn   = @{}
     $lkpCloudPcStatus          = @{}
@@ -1236,12 +1291,6 @@ function Get-TenantSkuInventory {
         $cpcUpn = $cpc.UserPrincipalName
         if (-not $cpcUpn) { continue }
         $cpcUpnKey = $cpcUpn.ToString().Trim().ToLower()
-        if ($null -ne $cpc.TotalUsageInHour) {
-            $hrs = 0.0
-            try { $hrs = [double]$cpc.TotalUsageInHour } catch { }
-            if ($lkpCloudPcUsageHours.ContainsKey($cpcUpnKey)) { $lkpCloudPcUsageHours[$cpcUpnKey] += $hrs }
-            else { $lkpCloudPcUsageHours[$cpcUpnKey] = $hrs }
-        }
         $dsls = $null
         # Same coercion class as 050:90 / 150:127, and it goes LIVE with the request fix above:
         # a Cloud PC connected TODAY reports DaysSinceLastSignIn = 0, and `0 -ne ''` is FALSE, so
@@ -1269,7 +1318,7 @@ function Get-TenantSkuInventory {
             }
         }
         if ($null -ne $cpc.NeverSignedIn) {
-            $nsi = ($cpc.NeverSignedIn -eq $true -or $cpc.NeverSignedIn -eq 1 -or $cpc.NeverSignedIn -eq 'True')
+            $nsi = Test-LoaCpcNeverSignedIn $cpc.NeverSignedIn
             if ($nsi) { $lkpCloudPcNeverSignedIn[$cpcUpnKey] = $true }
             elseif (-not $lkpCloudPcNeverSignedIn.ContainsKey($cpcUpnKey)) { $lkpCloudPcNeverSignedIn[$cpcUpnKey] = $false }
         }
@@ -1949,6 +1998,7 @@ function Get-TenantSkuInventory {
         CloudPcUsageData      = $cloudPcUsageData
         CloudPcUsageLoaded    = $cloudPcUsageLoaded
         LkpCloudPcUsageHours  = $lkpCloudPcUsageHours
+        LkpCloudPcUsageUnread = $lkpCloudPcUsageUnread
         LkpCloudPcDaysSinceSignIn = $lkpCloudPcDaysSinceSignIn
         LkpCloudPcNeverSignedIn   = $lkpCloudPcNeverSignedIn
         LkpCloudPcStatus      = $lkpCloudPcStatus

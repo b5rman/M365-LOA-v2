@@ -262,6 +262,8 @@ BeforeAll {
         foreach ($key in $Set.Keys) { $facts[$key] = $Set[$key] }
         $row = if ($null -ne $Cells) { Get-CueRow -Cells $Cells } else { $null }
         $seat = New-CueSeat -Route active -Skus @($shape.Skus + $Copilot) -Copilot $row -AllMeasured -Set $facts
+        # Register item 35: cards 080 and 081 name F1 only on a measured zero for sends, receives and reads, as card 265 does.
+        if ($Plan -in 'f1', '081f1') { $seat.Ctx.Email = [pscustomobject]@{ 'Send Count' = 0; 'Receive Count' = 0; 'Read Count' = 0 } }
         if ($shape.Business) {
             $seat.Tenant.TenantFamily = 'Business'; $seat.Tenant.CombinedArbitrageSeats = 20; $seat.Tenant.BusinessFamilyConsumed = 10
             foreach ($key in 'E1ToBasicEligible', 'E3ToBpEligible', 'AppsEntToBizEligible') { $seat.Tenant[$key] = $true }
