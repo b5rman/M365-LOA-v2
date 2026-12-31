@@ -1,0 +1,112 @@
+name: Seat Sweep Ahead
+run-name: "Sweep ahead: PR #${{ inputs.pr }} on top of ${{ inputs.ahead || 'nothing' }}"
+
+# A pull request that waits behind others is swept here once, on top of the ones that merge before it, while those still
+# wait for their merge (tools/Invoke-SeatSweepAhead.ps1). The store of seat-sweep.yml keeps a verdict under the CONTENT of
+# the swept files of both sides, so when the pull requests ahead have really been merged and this one has taken master
+# in, the run its push starts restates the verdict: no second sweep. Until then the pull request's own `sweep` check stays
+# red as "not swept"; the verdict is read in this run.
+#
+# A wrong guess never shows as swept: another merge order, a later commit on a pull request ahead or a conflict resolved
+# by hand gives the real commits other content, and the pull request is then swept as usual.
+#
+# Asked for by hand, once the review of the pull request is done, in merge order:
+#   gh workflow run seat-sweep-ahead.yml -f pr=535 -f ahead="533"
+# A stored verdict is restated for 24 hours (tools/SeatSweep.Ci.ps1), so the real merges should follow within a day.
+#
+# This file and the script are deliberately NOT on the paths list of seat-sweep.yml: that list is the sweep's own code and
+# part of every verdict key, and these two only decide which commits are compared.
+on:
+  workflow_dispatch:
+    inputs:
+      pr:
+        description: 'The pull request to sweep (its number)'
+        required: true
+        type: string
+      ahead:
+        description: 'The pull requests that merge first, in merge order, separated by spaces (empty: none)'
+        required: false
+        type: string
+        default: ''
+
+permissions:
+  contents: read
+
+# No concurrency group, as in seat-sweep.yml: the one seat-sweep runner takes the sweeps in turn and none is cancelled.
+
+jobs:
+  sweep-ahead:
+    # The owner's third runner service, the one labelled seat-sweep: the store of earlier results lives in its tool cache,
+    # and a verdict made here is restated by seat-sweep.yml only from there. Only somebody with write access can start
+    # this workflow, and the script refuses a pull request whose head is not a branch of this repository, so no fork's
+    # code runs on the owner's machine.
+    runs-on: [self-hosted, Windows, X64, seat-sweep]
+    timeout-minutes: 150
+    steps:
+      # master, whatever ref the run was started on: the script that builds the two commits is master's. Full history:
+      # the merges need it. No stored credentials: the pull requests' heads are fetched from the public repository.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: master
+          persist-credentials: false
+          fetch-depth: 0
+
+      # The inputs reach the script as environment values and are checked before anything is done with them; nothing a
+      # caller types is ever part of the script's text. The script leaves the clone at the candidate commit, whose copy
+      # of the sweep then runs both sides, as in seat-sweep.yml.
+      - name: Sweep the pull request on top of the ones ahead of it
+        id: sweep
+        shell: pwsh
+        env:
+          LOA_PR: ${{ inputs.pr }}
+          LOA_AHEAD: ${{ inputs.ahead }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ($env:LOA_PR -notmatch '^\d{1,6}$') { throw "The input pr must be a pull request number; got '$env:LOA_PR'. Nothing was swept." }
+          $aheadText = "$env:LOA_AHEAD".Trim()
+          if ($aheadText -notmatch '^(\d{1,6}( +\d{1,6})*)?$') { throw "The input ahead must be pull request numbers separated by spaces, or empty; got '$aheadText'. Nothing was swept." }
+          $ahead = @($aheadText -split ' +' | Where-Object { $_ } | ForEach-Object { [int]$_ })
+          $out = Join-Path $env:RUNNER_TEMP 'seat-sweep'
+          if (Test-Path -LiteralPath $out) { Remove-Item -LiteralPath $out -Recurse -Force }
+          $workers = [Math]::Max(1, [Math]::Floor(([Environment]::ProcessorCount - 1) / 2))
+          Write-Host "PR #$env:LOA_PR on top of '$aheadText', $workers worker(s) per tree on $([Environment]::ProcessorCount) logical processors"
+          # 0 with a report (a FAIL verdict too, which the gate step below judges); anything else when nothing was swept:
+          # a refusal of the script, or a sweep that could not run.
+          ./tools/Invoke-SeatSweepAhead.ps1 -PullRequest ([int]$env:LOA_PR) -Ahead $ahead `
+              -StoreDirectory (Join-Path $env:RUNNER_TOOL_CACHE 'seat-sweep-store') -OutputDirectory $out -WorkersPerTree $workers -TimeoutSeconds 7200
+          exit $LASTEXITCODE
+
+      # Runs only after a sweep that produced a report: a refusal above has already failed the run.
+      - name: Hold the run to the sweep
+        shell: pwsh
+        env:
+          LOA_PR: ${{ inputs.pr }}
+          LOA_AHEAD: ${{ inputs.ahead }}
+        run: |
+          $reproduce = "gh workflow run seat-sweep-ahead.yml -f pr=$env:LOA_PR -f ahead=`"$("$env:LOA_AHEAD".Trim())`""
+          ./tools/Invoke-SeatSweepGate.ps1 -ReportDirectory (Join-Path $env:RUNNER_TEMP 'seat-sweep') -Reproduce $reproduce
+          exit $LASTEXITCODE
+
+      # The full report below the gate in the job summary; GitHub refuses a step summary above 1 MiB, so a longer one is cut.
+      - name: Add the report to the job summary
+        if: always() && steps.sweep.conclusion != 'skipped'
+        shell: pwsh
+        run: |
+          $md = Join-Path (Join-Path $env:RUNNER_TEMP 'seat-sweep') 'seat-sweep.md'
+          if (-not (Test-Path -LiteralPath $md)) { exit 0 }
+          $text = [System.IO.File]::ReadAllText($md)
+          if ($text.Length -gt 900000) { $text = $text.Substring(0, 900000) + "`n`n... cut here: the whole report is in the seat-sweep-ahead artifact.`n" }
+          [System.IO.File]::AppendAllText($env:GITHUB_STEP_SUMMARY, "`n$text`n", [System.Text.UTF8Encoding]::new($false))
+
+      # The report and the logs. The two runs (run-*.json, several hundred MB each on the whole grid) stay on the runner.
+      - name: Upload the sweep report
+        if: always() && steps.sweep.conclusion != 'skipped'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: seat-sweep-ahead
+          retention-days: 14
+          if-no-files-found: warn
+          path: |
+            ${{ runner.temp }}/seat-sweep/seat-sweep.md
+            ${{ runner.temp }}/seat-sweep/seat-sweep.json
+            ${{ runner.temp }}/seat-sweep/worker-*.log

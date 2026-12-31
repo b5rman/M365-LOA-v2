@@ -898,12 +898,13 @@ Describe 'The workflows use the scope step' {
         $upload = @($steps | Where-Object { $_ -like '*actions/upload-artifact@*' })
         $upload[0] | Should -BeLike '*name: test-results*'
     }
-    It 'has one test workflow: the folder holds pester.yml, script-analysis.yml and seat-sweep.yml, and only pester.yml runs the suite' {
+    It 'has one test workflow: the folder holds pester.yml, script-analysis.yml, seat-sweep.yml and seat-sweep-ahead.yml, and only pester.yml runs the suite' {
         # The PowerShell 7.6 lane (pester.yml on the runner's system pwsh) and the separate 7.7 lane (pester-pwsh77.yml, job test-pwsh77)
         # became one when 7.7 became the only supported runtime. A second test workflow would run the suite on a runtime nobody supports,
         # or twice on the same one, and its job id would be one more check name for the Markdown-only skip to look up.
         $files = @(Get-ChildItem -LiteralPath $script:workflowDir -File | ForEach-Object Name | Sort-Object)
-        $files | Should -Be @('pester.yml', 'script-analysis.yml', 'seat-sweep.yml')
+        # Both sides sorted the same way: where a hyphen sorts depends on the culture.
+        $files | Should -Be @('pester.yml', 'script-analysis.yml', 'seat-sweep.yml', 'seat-sweep-ahead.yml' | Sort-Object)
         $runners = @($files | Where-Object { (Get-WorkflowCode -Name $_) -match 'Invoke-LoaSuite\.ps1' })
         $runners | Should -Be @('pester.yml')
     }
@@ -1104,5 +1105,96 @@ Describe 'The Markdown-only skip rests on no code reading a tracked Markdown fil
         @($mentions | Where-Object { $_ -like 'tests/CiChangeScope.Tests.ps1:*' }).Count | Should -BeGreaterThan 0 -Because 'it finds the fixtures of this very file, so finding nothing elsewhere means something'
         $elsewhere = @($mentions | Where-Object { $_ -notlike 'tests/CiChangeScope.Tests.ps1:*' })
         $elsewhere | Should -BeNullOrEmpty -Because "a Markdown-only change does not run the suite, so nothing may read a tracked Markdown file (or take every *.md): $($elsewhere -join ', ')"
+    }
+}
+
+Describe 'The sweep-ahead workflow runs only by hand, on the sweep runner, with nothing to steal' {
+    # .github/workflows/seat-sweep-ahead.yml starts tools/Invoke-SeatSweepAhead.ps1: a pull request swept on top of the ones
+    # that merge before it. It runs a pull request's code on the owner's machine, as seat-sweep.yml does, so the same
+    # rules hold: never a fork's, no token, no secret, and nothing a caller types reaches a script as code.
+    BeforeAll {
+        $script:saText = Get-Content -LiteralPath (Join-Path $script:workflowDir 'seat-sweep-ahead.yml') -Raw
+        # Comment lines dropped, so a comment can neither satisfy nor break a check.
+        $script:saCode = (@($script:saText -split "`r?`n" | Where-Object { $_ -notmatch '^\s*#' })) -join "`n"
+        $inSteps = $script:saCode.Substring($script:saCode.IndexOf("`n    steps:") + 1)
+        $script:saSteps = @([regex]::Split($inSteps, '(?m)^      - ') | Select-Object -Skip 1 | ForEach-Object { '      - ' + $_ })
+        $sweepText = Get-Content -LiteralPath (Join-Path $script:workflowDir 'seat-sweep.yml') -Raw
+        $script:saSweepCode = (@($sweepText -split "`r?`n" | Where-Object { $_ -notmatch '^\s*#' })) -join "`n"
+        $script:saSweepText = $sweepText
+        $pesterText = Get-Content -LiteralPath (Join-Path $script:workflowDir 'pester.yml') -Raw
+        $script:saCheckoutPin = [regex]::Match($pesterText, 'actions/checkout@[0-9a-f]{40}').Value
+        $script:saUploadPin = [regex]::Match($pesterText, 'actions/upload-artifact@[0-9a-f]{40}').Value
+        $script:saStore = "-StoreDirectory (Join-Path `$env:RUNNER_TOOL_CACHE 'seat-sweep-store')"
+    }
+    It 'is started by hand and by nothing else' {
+        $script:saCode | Should -Match '(?m)^on:\s*\n  workflow_dispatch:\s*$'
+        $otherTrigger = '(?m)^  (pull_request|pull_request_target|push|schedule|workflow_run|workflow_call|issue_comment|merge_group):'
+        $script:saCode | Should -Not -Match $otherTrigger -Because 'an event anybody can cause must not start a job on the owner''s machine'
+        $script:saSweepCode | Should -Match $otherTrigger -Because 'non-vacuity: the same pattern finds the pull-request trigger of seat-sweep.yml'
+    }
+    It 'takes the pull request and the ones ahead of it as inputs' {
+        $script:saCode | Should -Match '(?ms)^    inputs:\s*\n      pr:\s*\n.*?required: true.*?\n      ahead:\s*\n.*?required: false'
+    }
+    It 'runs on the sweep runner, where the store of seat-sweep.yml is, with the same time limit' {
+        $script:saCode.Contains('runs-on: [self-hosted, Windows, X64, seat-sweep]') | Should -BeTrue
+        $script:saSweepCode.Contains('runs-on: [self-hosted, Windows, X64, seat-sweep]') | Should -BeTrue -Because 'non-vacuity: that is the runner the pull-request sweep uses'
+        $script:saCode | Should -Match '(?m)^    timeout-minutes: 150\s*$'
+        $script:saCode | Should -Not -Match '(?m)^\s*concurrency:' -Because 'the one runner takes the sweeps in turn; none is cancelled'
+        @($script:saSteps | Where-Object { $_.Contains($script:saStore) }).Count | Should -Be 1
+        $script:saSweepCode.Contains($script:saStore) | Should -BeTrue -Because 'a verdict made ahead is restated by the pull-request sweep only from the same store'
+    }
+    It 'reads nothing but the contents, and no token or secret' {
+        $script:saCode | Should -Match '(?ms)^permissions:\s*\n  contents: read\s*\n(?!  \S)'
+        $script:saCode | Should -Not -BeLike '*github.token*'
+        $script:saCode | Should -Not -BeLike '*secrets.*'
+        $script:saCode | Should -Not -BeLike '*GITHUB_TOKEN*'
+    }
+    It 'checks out master with the pinned checkout, the full history and no stored credentials' {
+        $script:saCheckoutPin | Should -Not -BeNullOrEmpty -Because 'non-vacuity: pester.yml pins its checkout'
+        $script:saSteps[0].Contains($script:saCheckoutPin) | Should -BeTrue
+        $script:saSteps[0] | Should -BeLike '*ref: master*' -Because 'the script that builds the commits comes from master, whatever ref the run was started on'
+        $script:saSteps[0] | Should -BeLike '*fetch-depth: 0*' -Because 'the merges need the history'
+        $script:saSteps[0] | Should -BeLike '*persist-credentials: false*'
+    }
+    It 'lets nothing a caller types into a script: inputs reach the step as environment values and are checked there' {
+        $runBlocks = @($script:saSteps | Where-Object { $_ -match '(?m)^        run: \|' } | ForEach-Object { $_.Substring($_.IndexOf('        run: |')) })
+        $runBlocks.Count | Should -BeGreaterThan 2 -Because 'non-vacuity: the sweep, the gate and the summary each run a script'
+        foreach ($block in $runBlocks) { $block | Should -Not -Match '\$\{\{' -Because 'an expression inside a script is pasted into it as code' }
+        $sweep = @($script:saSteps | Where-Object { $_ -like '*id: sweep*' })
+        $sweep.Count | Should -Be 1
+        $sweep[0] | Should -BeLike '*LOA_PR: ${{ inputs.pr }}*'
+        $sweep[0] | Should -BeLike '*LOA_AHEAD: ${{ inputs.ahead }}*'
+        $sweep[0].Contains("`$env:LOA_PR -notmatch '^\d{1,6}`$'") | Should -BeTrue -Because 'a pull request is a number'
+        $sweep[0].Contains("-notmatch '^(\d{1,6}( +\d{1,6})*)?`$'") | Should -BeTrue -Because 'the ones ahead are numbers separated by spaces, or nothing'
+        $sweep[0].IndexOf('-notmatch') | Should -BeLessThan $sweep[0].IndexOf('./tools/Invoke-SeatSweepAhead.ps1') -Because 'the check comes before the call'
+    }
+    It 'hands the script the numbers, the shared store and every processor but one, and its exit code is the step''s' {
+        $sweep = @($script:saSteps | Where-Object { $_ -like '*id: sweep*' })[0]
+        $sweep.Contains('./tools/Invoke-SeatSweepAhead.ps1 -PullRequest ([int]$env:LOA_PR) -Ahead $ahead') | Should -BeTrue
+        $sweep.Contains('-WorkersPerTree $workers') | Should -BeTrue
+        $sweep.Contains('[Environment]::ProcessorCount - 1') | Should -BeTrue
+        $sweep.Contains('exit $LASTEXITCODE') | Should -BeTrue
+        $sweep | Should -Not -BeLike '*-BuildOnly*'
+    }
+    It 'holds the run to the sweep''s verdict through the gate, and uploads the report with the pinned upload' {
+        $gate = @($script:saSteps | Where-Object { $_ -like '*./tools/Invoke-SeatSweepGate.ps1*' })
+        $gate.Count | Should -Be 1
+        $gate[0] | Should -BeLike '*exit $LASTEXITCODE*' -Because 'the gate''s exit code is the run''s result'
+        $gate[0] | Should -Not -Match '(?m)^        if:' -Because 'the gate runs only after a sweep that produced a report'
+        $upload = @($script:saSteps | Where-Object { $_ -like '*actions/upload-artifact@*' })
+        $upload.Count | Should -Be 1
+        $upload[0].Contains($script:saUploadPin) | Should -BeTrue
+        $upload[0] | Should -BeLike '*seat-sweep.md*'
+    }
+    It 'stays out of the sweep''s own code: neither file is on the list that every verdict key is built from' {
+        Import-Module (Join-Path $script:repoRoot 'tools/SeatSweep.Store.psm1') -Force
+        $pattern = Get-SeatSweepInputPattern -WorkflowText $script:saSweepText
+        $all = @($pattern.Tool) + @($pattern.Tree)
+        $matchesAny = { param([string]$Path) @($all | Where-Object { $Path -cmatch $_ }).Count -gt 0 }
+        (& $matchesAny 'tools/SeatSweep.Ci.ps1') | Should -BeTrue -Because 'non-vacuity: the list is read and matches the sweep''s code'
+        foreach ($path in 'tools/Invoke-SeatSweepAhead.ps1', '.github/workflows/seat-sweep-ahead.yml', 'tests/SeatSweepAhead.Tests.ps1') {
+            (& $matchesAny $path) | Should -BeFalse -Because "$path decides which commits are compared, never the outcome for two given commits"
+        }
+        Test-Path -LiteralPath (Join-Path $script:repoRoot 'tools/Invoke-SeatSweepAhead.ps1') | Should -BeTrue
     }
 }
