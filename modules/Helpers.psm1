@@ -5668,7 +5668,7 @@ function Set-LoaCopilotUseHold {
     $Rec.Savings = [decimal]0
     $Rec.Confidence = 'Review'
     $Rec.Tier = 2
-    foreach ($key in 'FlaggedSkus', 'ClaimsUnassessedCost', 'HoldBlocked', 'NoActRightsizeSave', 'RightSizeTargetSku', 'SwapTargetSku', 'WholeStackRemovedSkus', 'ExchangeTargetSkus') { [void]$Rec.Metadata.Remove($key) }
+    foreach ($key in 'FlaggedSkus', 'ClaimsUnassessedCost', 'HoldBlocked', 'AccountInUse', 'NoActRightsizeSave', 'RightSizeTargetSku', 'SwapTargetSku', 'WholeStackRemovedSkus', 'ExchangeTargetSkus') { [void]$Rec.Metadata.Remove($key) }
     $Rec.Metadata['RemediationIneligible'] = $true
     $Rec.Metadata['CopilotUseHeld'] = $true
     # No ConversionBlocked on a held conversion: that marker lets the cards that propose a smaller plan speak, which would contradict
@@ -6708,7 +6708,7 @@ function Set-LoaTeamsPhoneHold {
     $Rec.Savings = [decimal]0
     $Rec.Confidence = 'Review'
     $Rec.Tier = 2
-    foreach ($key in 'FlaggedSkus', 'SwapTargetSku', 'WholeStackRemovedSkus', 'ExchangeTargetSkus', 'HoldBlocked', 'RightSizeTargetSku', 'ClaimsUnassessedCost') { [void]$Rec.Metadata.Remove($key) }
+    foreach ($key in 'FlaggedSkus', 'SwapTargetSku', 'WholeStackRemovedSkus', 'ExchangeTargetSkus', 'HoldBlocked', 'RightSizeTargetSku', 'ClaimsUnassessedCost', 'AccountInUse') { [void]$Rec.Metadata.Remove($key) }
     $Rec.Metadata['RemediationIneligible'] = $true
     $Rec.Metadata['TeamsPhoneBlockedSkus'] = [string[]]@($RemovedSkus)
     # The license stays, so cards that keep it may speak: Test-SharedMbxConversionClaimed reads a conversion without this marker as still proposed.
@@ -11814,8 +11814,8 @@ function Get-LoaCalendarUseReading {
           Used          either count reads above 0, whatever the other cell holds. The only state on which 030, 040, 050 and 135
                         change their own route: the card that rests on a quiet calendar does not book.
           ValueUnread   no count above 0, and a present column holds a blank or invalid cell. Wins over a missing column.
-                        It holds a booked card of 030, 040, 050 and 135 (Set-LoaCalendarUnreadHold, in the scenario engine) and
-                        withdraws 275's card; 050's storage card reads it for its text. 278 does not read it: the plan it proposes keeps the mailbox and its calendar.
+                         It holds a booked card of 030, 040, 050 and 135 (Set-LoaCalendarUnreadHold, in the scenario engine) and
+                         withdraws 275's card and 091's booking; 050's storage card reads it for its text. 278 does not read it: the plan it proposes keeps the mailbox and its calendar.
           RowAbsent     no row for the account (Test-ActivityReportRowAbsent): there is nothing to read.
           ColumnAbsent  no count above 0, every cell present reads 0, and a column is not in the report.
           Measured      both counts are there and read 0.
@@ -14731,6 +14731,23 @@ function Test-LoaHoldBlockedRec {
                   $mdProp.Value.ContainsKey('HoldBlocked') -and $mdProp.Value['HoldBlocked'] -eq $true)
 }
 
+function Test-LoaAccountInUseRec {
+    <#
+    .SYNOPSIS
+        True when a recommendation books nothing and carries Metadata.AccountInUse = $true. PRIVATE: not exported.
+    .DESCRIPTION
+        030 puts the marker on its EUR 0 card for an account whose use was measured (owner decision 2026-12-30): the card proposes
+        no removal. Read by Test-DormancyRemovalPresent alone; the other claim helpers read the booked figure,
+        which is 0 on such a card. Kept apart from HoldBlocked, which says a litigation hold makes a booked removal wait. A card
+        with a saving, a card without a Metadata dictionary and a value other than $true all read as not marked (a claim).
+    #>
+    param($Rec)
+    if ($null -eq $Rec -or $Rec.Savings -gt 0) { return $false }
+    $mdProp = $Rec.PSObject.Properties['Metadata']
+    return [bool]($mdProp -and ($mdProp.Value -is [System.Collections.IDictionary]) -and
+                  $mdProp.Value.ContainsKey('AccountInUse') -and $mdProp.Value['AccountInUse'] -eq $true)
+}
+
 function Test-ForwardingReclaimBooked {
     <#
     .SYNOPSIS
@@ -14918,7 +14935,8 @@ function Test-DormancyRemovalPresent {
     .SYNOPSIS
         True when a prior scenario fired a rec under any of the four dormancy tags (DORMANT, DORMANT_ADMIN,
         AUTOMATION_ACCOUNT, NEVER_SIGNED_IN) -- by PRESENCE, whatever the rec books. With -HoldSafe, a rec
-        stamped Metadata.HoldBlocked = $true does not count.
+        stamped Metadata.HoldBlocked = $true does not count, and neither does a EUR 0 rec marked
+        Metadata.AccountInUse = $true.
     .DESCRIPTION
         The presence-based counterpart of Test-FullCostRemovalClaimed, for the cards that stand down on the
         TAG rather than on its figure: a Savings-0 dormancy card (an admin's base DORMANT card, the admin
@@ -14934,6 +14952,11 @@ function Test-DormancyRemovalPresent {
         confirmed litigation hold, so it does not count: a tag whose recs are ALL stamped reads as absent, and
         one stamped rec beside an unstamped one still counts. Without the switch the stamp is ignored: every
         key counts, as before.
+
+        -HoldSafe also passes over 030's EUR 0 card for an account in use (owner decision 2026-12-30): that card
+        proposes no removal, so the caller decides on its own evidence, as on an account that signs in. Nine of the
+        ten callers keep the mailbox plan; 091 can reclaim a standalone Teams license, the account's only one
+        included. The marker is read through the one private Test-LoaAccountInUseRec.
 
         -Tags names the tags to test; the default is the four above. A card whose own list named fewer passes
         its subset, so adopting this helper widens nothing.
@@ -14952,7 +14975,7 @@ function Test-DormancyRemovalPresent {
         if (-not $holdSafeOn) { return $true }
         $tagRecs = @($priorResults[$t] | Where-Object { $_ })
         if ($tagRecs.Count -eq 0) { return $true }
-        if (@($tagRecs | Where-Object { -not (Test-LoaHoldBlockedRec $_) }).Count -gt 0) { return $true }
+        if (@($tagRecs | Where-Object { -not (Test-LoaHoldBlockedRec $_) -and -not (Test-LoaAccountInUseRec $_) }).Count -gt 0) { return $true }
     }
     return $false
 }

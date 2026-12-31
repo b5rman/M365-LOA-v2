@@ -172,6 +172,8 @@
                     # Hold ruling 2026-10-09: HoldBlocked is stamped only on a card that books, so the card
                     # this hedge has just zeroed carries no hold stamp either (it claims nothing).
                     if ($hr.Metadata -and $hr.Metadata.ContainsKey('HoldBlocked')) { [void]$hr.Metadata.Remove('HoldBlocked') }
+                    # Calls could not be checked here and recorded calls keep the marker off, so the marker goes too.
+                    if ($hr.Metadata -and $hr.Metadata.ContainsKey('AccountInUse')) { [void]$hr.Metadata.Remove('AccountInUse') }
                     # Owner decision 2026-10-12 (the second one): no Dynamics 365 claim needs taking back here. The flat arm, the only
                     # claiming arm in this file, reads $pstnUnmeasured030 and does not claim on a seat this loop zeroes, so no
                     # ClaimsUnassessedCost marker and no Dynamics figure ever reaches it.
@@ -1083,6 +1085,11 @@
             # account under the removal of never-used licenses. In the onboarding window the card is re-stamped as the watch,
             # which has its own package; there only a calendar-only card is marked, as before.
             if (-not $onboardingBand030 -or $calendarOnly030) { $rec.Metadata['RemediationIneligible'] = $true }
+            # Owner decision 2026-12-30: this card proposes no removal, so a later card may book its own saving on the same account, as it does
+            # on one that signs in (Test-DormancyRemovalPresent -HoldSafe reads the marker). Not marked where such a saving would
+            # contradict the card or rest on too little: the card itself suggests a shared mailbox, calls were recorded (whatever other use
+            # there is), or the account is in the onboarding window. A later hold on this card takes the marker off again.
+            if (-not $onboardingBand030 -and -not $hasLivePstn030 -and $sharedMbxNote -eq '') { $rec.Metadata['AccountInUse'] = $true }
             $results.Add($rec)
         } else {
             $rpd = if ($tenant -and $tenant.ContainsKey('ReportPeriod')) { $tenant.ReportPeriod -replace '\D','' } else { '90' }
