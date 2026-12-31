@@ -9466,6 +9466,7 @@ function Get-LoaDuplicateClaimsOnMovedSuite {
         counted. This is a rule of its own, not the increment model of 2026-11-23: that one settles two uses of ONE license,
         this one two cards on two licenses of which one is the other's reason.
 
+        (With -Reattributed, a claim that a licence that stays still covers is handed on there and is not returned: see the comment in the body.)
         A claim is returned when ALL of these hold: its card books money (a card at 0 claims nothing); its recorded provider is
         -MovedSku; it is not itself a suite of the moving card's own class (-SuiteClass: a second E3 beside the moved one stays
         a duplicate, the moving card's evidence covers what an E3 offers over the target); and the target does not cover it.
@@ -9589,7 +9590,7 @@ function Complete-LoaMoveClaim {
         and before the card is filed, because a hold can still take the saving the card had when its scenario returned. The recheck that
         Invoke-Scenarios runs once all cards are in (a card that named a keeper for the Azure Virtual Desktop rights or for shared computer
         activation) comes later and is NOT waited for: a move held there has already been settled here.
-        - Metadata.PendingKeptDuplicates (@{ Skus; MovedSku; TargetSku }, from 255 and 256): 070's claim on those licenses is
+        - Metadata.PendingKeptDuplicates (@{ Skus; MovedSku; TargetSku; Reattributed }, from 255 and 256): 070's claim on those licenses is
           withdrawn only where this card still books (Set-LoaDuplicateClaimKept);
         - Metadata.PendingTakeOver (the booked 255 or 090 cards on the suite 256 priced): where this card still books MORE
           than those cards together, they become EUR 0 notes (Set-LoaCardTakenOver) and this card owns the license; where it
@@ -9710,10 +9711,20 @@ function Set-LoaDuplicateClaimKept {
             $hits = if ($rec.Metadata.ContainsKey('ClaimHits') -and $rec.Metadata['ClaimHits'] -is [System.Collections.IDictionary]) { $rec.Metadata['ClaimHits'] } else { $null }
             $coveredBy = if ($rec.Metadata.ContainsKey('CoveredBy') -and $rec.Metadata['CoveredBy'] -is [System.Collections.IDictionary]) { $rec.Metadata['CoveredBy'] } else { $null }
             $oldHitList = if ($null -ne $hits) { @($hits.Values) -join '; ' } else { $null }
+            $notes = if ($rec.Metadata.ContainsKey('ClaimNotes') -and $rec.Metadata['ClaimNotes'] -is [System.Collections.IDictionary]) { $rec.Metadata['ClaimNotes'] } else { $null }
             foreach ($sku in $movedHere) {
                 $providerName = Resolve-SkuFriendlyName ([string]$Reattributed[$sku])
                 if ($null -ne $hits -and $hits.Contains($sku)) { $hits[$sku] = ([string]$hits[$sku]).Replace(" (included in $movedName)", " (included in $providerName)").Replace(" (fully covered by $movedName)", " (fully covered by $providerName)") }
                 if ($null -ne $coveredBy) { $coveredBy[$sku] = [string]$Reattributed[$sku] }
+                # 070's Governance sentence names the suite that bundles the Entra ID P2 the standalone one duplicates (second review of 2026-12-31). Where the standalone
+                # P2 stays claimed under another provider, the sentence names that provider; a form of the sentence this does not recognise leaves the card.
+                if ($sku -eq 'AAD_PREMIUM_P2' -and $null -ne $notes -and [string]$notes['Governance']) {
+                    $oldGov = [string]$notes['Governance']
+                    $newGov = $oldGov.Replace("the Entra ID P2 that $movedName already bundles", "the Entra ID P2 that $providerName already bundles")
+                    if ($newGov -ceq $oldGov) { $newGov = '' }
+                    $rec.Text = ([string]$rec.Text).Replace($oldGov, $newGov)
+                    $notes['Governance'] = $newGov
+                }
             }
             if ($keptHere.Count -eq 0) {
                 if ($null -ne $oldHitList -and $oldHitList) { $rec.Text = ([string]$rec.Text).Replace($oldHitList, (@($hits.Values) -join '; ')) }
@@ -9751,7 +9762,6 @@ function Set-LoaDuplicateClaimKept {
             if ($null -ne $oldHitList -and $oldHitList) { $text = $text.Replace($oldHitList, (@($hits.Values) -join '; ')) }
             # 070's two sentences about a licence that is no longer claimed (review of 2026-12-31). The switch-on sentence is written again over the licences it still
             # names, in 070's own words (KEEP IN STEP with $switchOnNote070 there), or leaves the card; the Governance sentence speaks of the standalone Entra ID P2 alone.
-            $notes = if ($rec.Metadata.ContainsKey('ClaimNotes') -and $rec.Metadata['ClaimNotes'] -is [System.Collections.IDictionary]) { $rec.Metadata['ClaimNotes'] } else { $null }
             if ($null -ne $notes) {
                 $plansBy = if ($notes['SwitchOnPlans'] -is [System.Collections.IDictionary]) { $notes['SwitchOnPlans'] } else { $null }
                 $oldSwitch = [string]$notes['SwitchOn']

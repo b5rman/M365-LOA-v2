@@ -971,12 +971,14 @@ Describe 'P7 -- a booked move of the suite that makes a license a duplicate with
         $text = (& $say $run $note | Out-String)
         $text | Should -Not -BeNullOrEmpty
         $text | Should -Not -Match 'could not establish which license supplies'
+        $text | Should -Match 'Check the conditions in the Duplicate Review finding before considering any change\.'
         $two = Invoke-DcpSet -Seat (New-DcpSeat -Skus @('Microsoft_365_E3_(no_Teams)', 'Office_365_E3_(no_Teams)') -Mailbox UserMailbox -Active -NoTeams)
         $taken = @(Get-DcpCards $two 'E3_TO_E1' | Where-Object { $_.Metadata.ContainsKey('TakenOverBy') })
         $taken.Count | Should -Be 1
         $takenText = (& $say $two $taken[0] | Out-String)
         $takenText | Should -Not -Match 'Consider (a move|moving) to Office 365 E1'
-        Set-Content -LiteralPath (Join-Path $env:TEMP 'dcp-f3.txt') -Value @($text, '-----', $takenText) -Encoding utf8
+        $takenText | Should -Not -BeNullOrEmpty
+        $takenText | Should -Not -Match 'could not establish which license supplies'
     }
     # Review of 2026-12-31: 070 names the biggest suite as the provider of every license it covers. Where a license that STAYS covers the claimed one too, the claim is not
     # withdrawn with the suite: it stays, under the provider that stays.
@@ -1079,8 +1081,35 @@ Describe 'P7 -- a booked move of the suite that makes a license a duplicate with
         Set-LoaDuplicateClaimKept -PriorResults (New-DcpPriorSet $card) -Skus @($Kept) -MovedSku 'SPE_E5' -TargetSku 'EXCHANGESTANDARD'
         $card.Text.Contains('so removing the standalone P2 does not affect it') | Should -Be $Present
     }
+    # Second review of 2026-12-31: a standalone Entra ID P2 that stays claimed under another provider keeps the Governance sentence, which then has to name that provider.
+    It 'the Governance sentence names the provider that stays when the standalone Entra ID P2 is claimed under it (<Case>)' -ForEach @(
+        @{ Case = 'another license kept'; Flagged = @('AAD_PREMIUM_P2', 'EMSPREMIUM'); KeptSkus = @('EMSPREMIUM'); Form = 'bundles'; Want = 'provider' }
+        @{ Case = 'nothing kept'; Flagged = @('AAD_PREMIUM_P2'); KeptSkus = @(); Form = 'bundles'; Want = 'provider' }
+        @{ Case = 'a sentence in another form leaves the card'; Flagged = @('AAD_PREMIUM_P2'); KeptSkus = @(); Form = 'once'; Want = 'gone' }
+    ) {
+        $e5 = Resolve-SkuFriendlyName 'SPE_E5'; $ems = Resolve-SkuFriendlyName 'EMSPREMIUM'
+        $governance = if ($Form -eq 'bundles') { " The Microsoft Entra ID Governance license on this account keeps its Entra ID P1/P2 prerequisite through the Entra ID P2 that $e5 already bundles, so removing the standalone P2 does not affect it." }
+                      else { " Once $e5's Entra ID P2 plan is back on, the Microsoft Entra ID Governance license on this account keeps its Entra ID P1/P2 prerequisite through that plan, so removing the standalone P2 does not affect it." }
+        $card = [Recommendation]::new(); $card.Tag = 'DUPLICATE'; $card.Savings = 500d; $card.Tier = 2; $card.Confidence = 'High'
+        $hits = [ordered]@{}; foreach ($sku in $Flagged) { $hits[$sku] = "$(Resolve-SkuFriendlyName $sku) (included in $e5)" }
+        $card.Text = "Redundant with suite: $(@($hits.Values) -join '; '). The redundant SKU(s) may be candidates for removal.$governance Annual overlap cost: $([char]0x20AC)500.00."
+        $card.Metadata = @{ FlaggedSkus = [string[]]$Flagged; CoveredBy = @{ AAD_PREMIUM_P2 = 'SPE_E5' }; ClaimHits = $hits; ClaimNotes = @{ SwitchOn = ''; SwitchOnPlans = [ordered]@{}; Governance = $governance } }
+        Set-LoaDuplicateClaimKept -PriorResults (New-DcpPriorSet $card) -Skus ([string[]]$KeptSkus) -MovedSku 'SPE_E5' -TargetSku 'EXCHANGESTANDARD' -Reattributed @{ AAD_PREMIUM_P2 = 'EMSPREMIUM' }
+        $card.Tag | Should -Be 'DUPLICATE'
+        $card.Metadata['FlaggedSkus'] | Should -Contain 'AAD_PREMIUM_P2'
+        $card.Metadata['CoveredBy']['AAD_PREMIUM_P2'] | Should -Be 'EMSPREMIUM'
+        $card.Text | Should -Match ([regex]::Escape("Microsoft Entra ID P2 (included in $ems)"))
+        $card.Text | Should -Not -Match ([regex]::Escape($e5 + ' already bundles')) -Because 'the suite named there is the one the other card moves away'
+        $card.Text | Should -Not -Match ([regex]::Escape("Once $e5"))
+        if ($Want -eq 'provider') {
+            $card.Text | Should -Match ([regex]::Escape("keeps its Entra ID P1/P2 prerequisite through the Entra ID P2 that $ems already bundles, so removing the standalone P2 does not affect it."))
+            $card.Metadata['ClaimNotes']['Governance'] | Should -BeExactly $governance.Replace($e5, $ems)
+        } else {
+            $card.Text | Should -Not -Match 'so removing the standalone P2 does not affect it'
+            $card.Metadata['ClaimNotes']['Governance'] | Should -Be ''
+        }
+    }
     It '070 stamps the two sentences and the plans each switch-on license waits for (Metadata.ClaimNotes), and a card with no such sentence stamps them empty' {
-        $run = Get-DcpPersonRun -Key 'p7-ems' -Skus @('SPE_E3', 'EMS')
         $seat = New-DcpSeat -Skus @('SPE_E3', 'EMS') -Mailbox UserMailbox -Active
         $def = & (Join-Path $script:dcpRoot 'scenarios\070-DuplicateDetection.ps1')
         $card = @(& $def.Evaluate $seat.Ctx @{} $seat.Tenant | Where-Object { $null -ne $_ })[0]
