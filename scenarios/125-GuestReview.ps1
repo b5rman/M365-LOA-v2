@@ -91,8 +91,8 @@
         # license cost is involved") is false of an account that also holds a priced Teams Rooms licence, so that card cannot be reached on the copy. Every other seat gets the identity finisher and reads exactly as before.
         # Two sentences follow the account's other evidence (text only: no figure, tier, confidence, stamp or priority depends on either). The guest card's lane sentence about the Entra ID P1 says the P1 is named, not
         # priced, where it comes only with a Teams Rooms licence (scenario 110 then withholds the amount), and the review card says which earlier assessment puts a Teams Rooms licence forward where one does.
-        # A recorded telephone call shows the account in use, and every route below takes Teams away: no guest card then, whatever license
-        # is held, as in 090, 091, 130, 135 and 256 (owner, 2026-12-30). The review card for a Teams Rooms license stays: it proposes no removal.
+        # A recorded telephone call shows the account in use: no guest card then, whatever license is held and whatever the card would
+        # propose, the free-license card included (owner, 2026-12-30; as in 090, 091, 130, 135 and 256). The Teams Rooms review card stays.
         $guestPstn125 = Test-HasPstnEvidence -Ctx $ctx -Tenant $tenant
         $guestCallsRecorded125 = [bool]($guestPstn125.Authoritative -and $guestPstn125.HasUsage)
         $guestFinish125 = { param($Card) $Card }
