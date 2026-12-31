@@ -18,6 +18,10 @@
 #     already equals the licence cost, so the cap absorbs the rest. The Savings Breakdown column does sum past the cost on
 #     those seats, which the ruling accepts; these tests assert ROW totals, never the breakdown.
 #
+# The last two Describes hold a second reason not to stand down (owner decision 2026-12-30, register item 14): 030's EUR 0
+# card for an account that is in use keeps the account, so it is no removal either. It carries Metadata.AccountInUse, which
+# Test-DormancyRemovalPresent -HoldSafe reads beside the hold stamp.
+#
 # Grid seats are built the way tools/SeatSweep.Worker.ps1 builds them, from tools/SeatSweep.Grid.psd1, and run through
 # every scenario and Build-UserRow. Every fixture is synthetic (contoso.com).
 using module ..\modules\Classes.psm1
@@ -123,16 +127,20 @@ BeforeAll {
     # assertion here can pass that way.
     function script:Invoke-HbSeat {
         param([string]$Shape, [string[]]$Skus, [hashtable]$Override = @{}, [hashtable]$Post = @{}, [hashtable]$TenantOverride = @{},
-              [string[]]$Traits, [string]$Family = 'Enterprise', [switch]$Pstn)
-        $s = New-HbSeat -Shape $Shape -Skus $Skus -Override $Override -Post $Post -TenantOverride $TenantOverride -Traits $Traits -Family $Family -Pstn:$Pstn
+              [string[]]$Traits, [string]$Family = 'Enterprise', [switch]$Pstn, [switch]$DomesticCalls, [string]$Without)
+        $s = New-HbSeat -Shape $Shape -Skus $Skus -Override $Override -Post $Post -TenantOverride $TenantOverride -Traits $Traits -Family $Family -Pstn:$Pstn -DomesticCalls:$DomesticCalls
         Reset-ScenarioErrorTotal
-        $recs = @(Invoke-Scenarios -Scenarios $script:hbScenarios -Context $s.Ctx -TenantContext $s.Tenant)
+        # -Without leaves one scenario out, by its definition's tag: what the other cards book when that card is not there.
+        $set = @($script:hbScenarios | Where-Object { -not $Without -or $_.Tag -ne $Without })
+        if ($Without -and $set.Count -ne $script:hbScenarios.Count - 1) { throw "no single scenario tagged '$Without'" }
+        $recs = @(Invoke-Scenarios -Scenarios $set -Context $s.Ctx -TenantContext $s.Tenant)
         if ((Get-ScenarioErrorTotal) -gt 0) { throw "a scenario threw on $Shape$($Traits -join '+') / $($Skus -join '+')" }
         $row = Build-UserRow -Context $s.Ctx -Recommendations $recs -PrimaryCategory (Get-PrimaryCategory -Results $recs)
         return @{ Recs = $recs; Row = $row; Annual = [decimal]$s.Ctx.AnnualCost; Seat = $s }
     }
     function script:Get-HbRecs { param($Recs, [string]$Tag) return @($Recs | Where-Object { $_.Tag -eq $Tag }) }
     function script:Get-HbBooked { param($Recs, [string]$Tag) return @($Recs | Where-Object { $_.Tag -eq $Tag -and $_.Savings -gt 0 }) }
+    function script:Get-HbTagSum { param($Recs, [string]$Tag) $sum = [decimal]0; foreach ($r in @(Get-HbBooked $Recs $Tag)) { $sum += [decimal]$r.Savings }; return $sum }
     function script:Get-HbRowSavings { param($Row) return [decimal]$Row.'Estimated Annual Savings (EUR)' }
     function script:Test-HbStamped { param($Rec) return [bool]($Rec.Metadata -and $Rec.Metadata.ContainsKey('HoldBlocked') -and $Rec.Metadata['HoldBlocked'] -eq $true) }
     # The hold shape's traits, and the same seat without the hold (the stand-down control).
@@ -279,6 +287,42 @@ BeforeDiscovery {
         Files = @($script:hbFamily | ForEach-Object { $_.Label.Substring(0, 3) } | Sort-Object -Unique)
         Defs  = @($script:hbFamily | ForEach-Object { $_.Def } | Sort-Object -Unique)
     })
+    # ---- 030's EUR 0 card for an account in use (register item 14) ----
+    $received = @{ EmailReceive = 30; EmailTotal = 30; EmailSend = 0; HasAnyActivity = $true }
+    $script:hbInUse = @(
+        @{ Reason = 'mail sent';                                   Seat = @{ Traits = @('never', 'fwdOneSend') } }
+        @{ Reason = 'mail received, with an active archive';       Seat = @{ Traits = @('never', 'receiveOnly', 'archive') } }
+        @{ Reason = 'OneDrive use';                                Seat = @{ Traits = @('never'); Override = @{ ODTotal = 5; HasAnyActivity = $true } } }
+        @{ Reason = 'SharePoint use';                              Seat = @{ Traits = @('never'); Override = @{ SPTotal = 5; HasAnyActivity = $true } } }
+        @{ Reason = 'desktop apps';                                Seat = @{ Traits = @('never'); Override = @{ UsesDesktop = $true; HasAnyActivity = $true } } }
+        @{ Reason = 'Power BI authoring';                          Seat = @{ Traits = @('never', 'pbiLogAuthor') } }
+        @{ Reason = 'calendar use, no mail';                       Seat = @{ Traits = @('never', 'calCreated') } }
+        @{ Reason = 'a service name with calendar use, no mail';   Seat = @{ Traits = @('never', 'calCreated', 'svcName') } }
+        @{ Reason = 'a service name with mail sent';               Seat = @{ Traits = @('never', 'fwdOneSend', 'svcName') } }
+        @{ Reason = 'an automation reading, calendar use, mail received'; Seat = @{ Traits = @('never', 'niAutomation', 'calCreated'); Override = $received } }
+        @{ Reason = 'mail sent under a litigation hold';           Seat = @{ Traits = @('never', 'hold', 'fwdOneSend') } }
+    )
+    # The other cards that read the tag's presence, each on its own licences beside a use that leaves 090 out of the way (Teams use)
+    # or beside 090. Amounts at list price. Books = every tag that books, Row = the row total: both are the same without card 030.
+    # On Business Basic + Apps for Business 090 and 195 both claim the Business Basic, on an account that signs in too: that overlap is
+    # older than card 030's marker and is a question of card 195.
+    $script:hbInUseCards = @(
+        @{ Card = 'TEAMS_STANDALONE_SHELFWARE'; Amount = 88.80d; Row = 88.80d; Books = @('TEAMS_STANDALONE_SHELFWARE'); Skus = @('Microsoft_Teams_EEA_New'); Seat = @{ Traits = @('never'); Override = @{ UsesDesktop = $true; HasAnyActivity = $true } } }
+        @{ Card = 'BUNDLE';                     Amount = 69.12d; Row = 69.12d; Books = @('BUNDLE'); Skus = @('ENTERPRISEPACK', 'EMS', 'WIN10_PRO_ENT_SUB'); Seat = @{ Traits = @('never', 'teamsLowUse') } }
+        @{ Card = 'BIZ_PREMIUM_INVERSION';      Amount = 83.40d; Row = 83.40d; Books = @('BIZ_PREMIUM_INVERSION'); Skus = @('O365_BUSINESS_PREMIUM', 'AAD_PREMIUM', 'INTUNE_A'); Seat = @{ Traits = @('never', 'teamsLowUse') } }
+        @{ Card = 'FRANKENSTEIN_BUNDLE';        Amount = 62.16d; Row = 79.80d; Books = @('FRANKENSTEIN_BUNDLE', 'TEAMS_UNBUNDLING'); Skus = @('O365_BUSINESS_ESSENTIALS', 'O365_BUSINESS'); Seat = @{ Traits = @('never', 'fwdOneSend') } }
+        @{ Card = 'VISIO_SEEDED';               Amount = 51.60d; Row = 74.52d; Books = @('TEAMS_UNBUNDLING', 'VISIO_SEEDED'); Skus = @('O365_BUSINESS_PREMIUM', 'VISIOONLINE_PLAN1'); Seat = @{ Traits = @('never'); Override = @{ SPTotal = 5; HasAnyActivity = $true } } }
+        @{ Card = 'CALLING_PLAN_SHELFWARE';     Amount = 124.80d; Row = 124.80d; Books = @('CALLING_PLAN_SHELFWARE'); Skus = @('ENTERPRISEPACK', 'MCOPSTN1'); Seat = @{ Traits = @('never', 'teamsLowUse'); Pstn = $true }; OtherWithout030 = @('E3_TO_E1') }
+    )
+    # The accounts whose card is NOT marked. Offer = the card itself suggests converting the mailbox to a shared one.
+    $script:hbInUseKept = @(
+        @{ Why = 'the card suggests a shared mailbox (mail received)';                 Offer = $true;  Seat = @{ Traits = @('never', 'receiveOnly') } }
+        @{ Why = 'the card suggests a shared mailbox (mail read and received)';        Offer = $true;  Seat = @{ Traits = @('never', 'fwdOneRead') } }
+        @{ Why = 'the card suggests a shared mailbox (calendar use, mail received)';   Offer = $true;  Seat = @{ Traits = @('never', 'calCreated'); Override = $received } }
+        @{ Why = 'the card suggests a shared mailbox (service name, calendar, mail)';  Offer = $true;  Seat = @{ Traits = @('never', 'calCreated', 'svcName'); Override = $received } }
+        @{ Why = 'calls were recorded';                                                Offer = $false; Seat = @{ Traits = @('never'); Pstn = $true; DomesticCalls = $true } }
+        @{ Why = 'calls were recorded, beside sent mail';                              Offer = $false; Seat = @{ Traits = @('never', 'fwdOneSend'); Pstn = $true; DomesticCalls = $true } }
+    )
     $script:hbBoundary = @(
         @{ Label = '145 BIZ_DOWNGRADE (Business Standard to Basic)'; Def = 'BIZ_DOWNGRADE';      Tags = @('BIZ_DOWNGRADE');      Seat = @{ Shape = 'exForwardMobileInbound'; Skus = @('O365_BUSINESS_PREMIUM'); Override = @{ ForwardingIsExternal = $false; ForwardingTarget = 'colleague@contoso.com' } } }
         @{ Label = '190 E1_TO_BASIC (Office 365 E1 to Business Basic)'; Def = 'ARBITRAGE';       Tags = @('E1_TO_BASIC');        Seat = @{ Traits = @('dormant'); Skus = @('STANDARDPACK'); Family = 'Business' } }
@@ -763,5 +807,175 @@ Describe 'The class boundary: a card that changes the mailbox plan or drops an a
         $twin275 = @{ Shape = 'nonGuestDormant'; Skus = @('EXCHANGESTANDARD') }
         @(Get-HbCard -Def 'EXO_SHELFWARE' -Tags @('EXO_SHELFWARE') -SeatArgs $seat275).Count | Should -Be 0
         @(Get-HbCard -Def 'EXO_SHELFWARE' -Tags @('EXO_SHELFWARE') -SeatArgs $twin275).Count | Should -BeGreaterThan 0
+    }
+}
+
+Describe 'Card 030 at EUR 0 for an account in use keeps the account, so the smaller savings book beside it -- through every scenario' {
+    # Before this change ten cards stood down on the card's tag alone, although it books nothing and keeps every licence.
+    BeforeAll {
+        function script:Get-HbInUseCard {
+            param($Run)
+            $card = @(Get-HbRecs $Run.Recs 'NEVER_SIGNED_IN')
+            $card.Count | Should -Be 1 -Because 'the seat has to carry card 030 for this to prove anything'
+            [decimal]$card[0].Savings | Should -Be 0
+            $card[0].Tier | Should -Be 2 -Because 'a Tier-1 zero is filled with the whole annual cost by the row builder'
+            $card[0].Metadata['RemediationIneligible'] | Should -BeTrue
+            return $card[0]
+        }
+    }
+
+    It '<Reason>: the Teams-free suite books 93.48 on Office 365 E3, and with the Entra ID step 71.64 on Microsoft 365 E3 + Entra ID P2' -ForEach $script:hbInUse {
+        $o365 = Invoke-HbSeat @Seat -Skus @('ENTERPRISEPACK')
+        (Get-HbInUseCard $o365).Metadata['AccountInUse'] | Should -BeTrue
+        (Get-HbTagSum $o365.Recs 'TEAMS_UNBUNDLING') | Should -Be 93.48d
+        (Get-HbRowSavings $o365.Row) | Should -Be 93.48d
+
+        $m365 = Invoke-HbSeat @Seat -Skus @('SPE_E3', 'AAD_PREMIUM_P2')
+        (Get-HbInUseCard $m365).Metadata['AccountInUse'] | Should -BeTrue
+        (Get-HbTagSum $m365.Recs 'TEAMS_UNBUNDLING') | Should -Be 38.88d
+        (Get-HbTagSum $m365.Recs 'ENTRA_P2_DOWNGRADE') | Should -Be 32.76d
+        (Get-HbRowSavings $m365.Row) | Should -Be 71.64d
+    }
+
+    It 'the marker is not the hold stamp: an account in use carries HoldBlocked neither with nor without a litigation hold' {
+        foreach ($traits in @('never', 'fwdOneSend'), @('never', 'hold', 'fwdOneSend')) {
+            (Test-HbStamped (Get-HbInUseCard (Invoke-HbSeat -Traits $traits -Skus @('ENTERPRISEPACK')))) | Should -BeFalse
+        }
+    }
+
+    It 'Teams use: no Teams-free move, the Entra ID step books 32.76 and the E5 voice card 77.28 on a complete call log' {
+        $m365 = Invoke-HbSeat -Traits @('never', 'teamsLowUse') -Skus @('SPE_E3', 'AAD_PREMIUM_P2')
+        (Get-HbInUseCard $m365).Metadata['AccountInUse'] | Should -BeTrue
+        @(Get-HbBooked $m365.Recs 'TEAMS_UNBUNDLING').Count | Should -Be 0
+        (Get-HbRowSavings $m365.Row) | Should -Be 32.76d
+        $e5 = Invoke-HbSeat -Traits @('never', 'teamsLowUse') -Skus @('SPE_E5') -Pstn
+        (Get-HbTagSum $e5.Recs 'E5_VOICE') | Should -Be 77.28d
+        (Get-HbRowSavings $e5.Row) | Should -Be 77.28d
+    }
+
+    It '<Card> books <Amount> beside it' -ForEach $script:hbInUseCards {
+        $run = Invoke-HbSeat @Seat -Skus $Skus
+        $null = Get-HbInUseCard $run
+        (Get-HbTagSum $run.Recs $Card) | Should -Be $Amount
+        # Exactly these tags book, and the row is their sum: a card that newly books beside them fails here.
+        $booking = { param($Recs) (@($Recs | Where-Object { $_.Savings -gt 0 } | ForEach-Object { $_.Tag } | Sort-Object -Unique)) -join ',' }
+        (& $booking $run.Recs) | Should -Be ($Books -join ',')
+        (Get-HbRowSavings $run.Row) | Should -Be $Row
+        $without = Invoke-HbSeat @Seat -Skus $Skus -Without 'NEVER_SIGNED_IN'
+        (& $booking $without.Recs) | Should -Be (@(@($Books) + @($OtherWithout030) | Where-Object { $_ } | Sort-Object -Unique) -join ',') -Because 'control: card 030 takes away only what changes the mailbox plan'
+    }
+
+    It '250 speaks beside it: Office 365 E5 with little Teams use and a complete call log gets the Audio Conferencing review' {
+        $run = Invoke-HbSeat -Traits @('never', 'teamsLowUse') -Skus @('ENTERPRISEPREMIUM') -Pstn
+        (Get-HbInUseCard $run).Metadata['AccountInUse'] | Should -BeTrue
+        $card = @(Get-HbRecs $run.Recs 'AUDIO_CONF_SHELFWARE')
+        $card.Count | Should -Be 1
+        $card[0].Savings | Should -Be 0 -Because 'the edition without Audio Conferencing has the same price in the price list'
+    }
+
+    It 'a card that changes the mailbox plan still stands down: E3 to E1 and Office 365 E1 to Business Basic book only without 030' -ForEach @(
+        @{ Card = 'E3_TO_E1';    Skus = @('SPE_E3');       Family = 'Enterprise' }
+        @{ Card = 'E1_TO_BASIC'; Skus = @('STANDARDPACK'); Family = 'Business' }
+    ) {
+        $seat = @{ Traits = @('never', 'teamsLowUse'); Skus = $Skus; Family = $Family }
+        $run = Invoke-HbSeat @seat
+        (Get-HbInUseCard $run).Metadata['AccountInUse'] | Should -BeTrue
+        @(Get-HbBooked $run.Recs $Card).Count | Should -Be 0
+        @(Get-HbBooked (Invoke-HbSeat @seat -Without 'NEVER_SIGNED_IN').Recs $Card).Count | Should -Be 1 -Because 'control: only card 030 holds it down'
+    }
+
+    It '091 stays down beside it where the calendar <Why>: its card says the bundled mailbox has no use' -ForEach @(
+        @{ Why = 'was used';          Seat = @{ Traits = @('never', 'calCreated') } }
+        @{ Why = 'could not be read'; Seat = @{ Traits = @('never', 'calBlank'); Override = @{ UsesDesktop = $true; HasAnyActivity = $true } } }
+    ) {
+        $run = Invoke-HbSeat @Seat -Skus @('Microsoft_Teams_EEA_New')
+        (Get-HbInUseCard $run).Metadata['AccountInUse'] | Should -BeTrue
+        @(Get-HbRecs $run.Recs 'TEAMS_STANDALONE_SHELFWARE').Count | Should -Be 0
+        (Get-HbRowSavings $run.Row) | Should -Be 0
+    }
+
+    It 'CONTROL (no use at all): the booked removal without a hold keeps the cards down, the one that waits on a hold does not' {
+        $booked = Invoke-HbSeat -Traits @('never') -Skus @('ENTERPRISEPACK')
+        $held = Invoke-HbSeat -Traits @('never', 'hold') -Skus @('ENTERPRISEPACK')
+        foreach ($run in $booked, $held) {
+            $card = @(Get-HbBooked $run.Recs 'NEVER_SIGNED_IN')
+            $card.Count | Should -Be 1
+            $card[0].Metadata.ContainsKey('AccountInUse') | Should -BeFalse -Because 'an account without use is a removal'
+            (Get-HbRowSavings $run.Row) | Should -Be $run.Annual
+        }
+        @(Get-HbBooked $booked.Recs 'TEAMS_UNBUNDLING').Count | Should -Be 0
+        @(Get-HbBooked $held.Recs 'TEAMS_UNBUNDLING').Count | Should -Be 1
+    }
+}
+
+Describe 'Card 030 at EUR 0 stays in the way where the smaller saving would contradict it (owner decision 2026-12-30)' {
+    It 'not marked, nothing books: <Why>' -ForEach $script:hbInUseKept {
+        foreach ($stack in @('ENTERPRISEPACK'), @('SPE_E3', 'AAD_PREMIUM_P2')) {
+            $run = Invoke-HbSeat @Seat -Skus $stack
+            $card = @(Get-HbRecs $run.Recs 'NEVER_SIGNED_IN')
+            $card.Count | Should -Be 1
+            $card[0].Metadata.ContainsKey('AccountInUse') | Should -BeFalse
+            ($card[0].Text -match 'Consider whether conversion to a shared mailbox') | Should -Be $Offer
+            (Get-HbRowSavings $run.Row) | Should -Be 0
+        }
+        # The Entra ID step is the control on every row: whether 090 books beside recorded calls is that card's own question.
+        $alone = Invoke-HbSeat @Seat -Skus @('SPE_E3', 'AAD_PREMIUM_P2') -Without 'NEVER_SIGNED_IN'
+        (Get-HbTagSum $alone.Recs 'ENTRA_P2_DOWNGRADE') | Should -Be 32.76d -Because 'control: only card 030 holds it down'
+    }
+
+    It 'CONTROL: without card 030 the Teams-free suite would book 93.48 beside it: <Why>' -ForEach @($script:hbInUseKept | Where-Object { $_.Offer }) {
+        (Get-HbTagSum (Invoke-HbSeat @Seat -Skus @('ENTERPRISEPACK') -Without 'NEVER_SIGNED_IN').Recs 'TEAMS_UNBUNDLING') | Should -Be 93.48d
+    }
+
+    It 'the onboarding window: the card is the onboarding watch, unmarked, and nothing books at 45 days; at 90 days it does' {
+        $run = Invoke-HbSeat -Traits @('never', 'fwdOneSend') -Skus @('ENTERPRISEPACK') -Override @{ DaysSinceAccountCreated = 45 }
+        $watch = @(Get-HbRecs $run.Recs 'ONBOARDING_WATCH')
+        $watch.Count | Should -Be 1
+        $watch[0].Metadata.ContainsKey('AccountInUse') | Should -BeFalse
+        (Get-HbRowSavings $run.Row) | Should -Be 0
+        (Get-HbRowSavings (Invoke-HbSeat -Traits @('never', 'fwdOneSend') -Skus @('ENTERPRISEPACK') -Override @{ DaysSinceAccountCreated = 90 }).Row) | Should -Be 93.48d
+    }
+
+    It 'recent Copilot use holds the card and takes the marker off it' {
+        $run = Invoke-HbSeat -Traits @('never', 'fwdOneSend', 'copWord') -Skus @('ENTERPRISEPACK')
+        $card = @(Get-HbRecs $run.Recs 'NEVER_SIGNED_IN')
+        $card.Count | Should -Be 1
+        $card[0].Metadata['CopilotUseHeld'] | Should -BeTrue
+        $card[0].Metadata.ContainsKey('AccountInUse') | Should -BeFalse
+        (Get-HbRowSavings $run.Row) | Should -Be 0
+    }
+
+    It 'an open telephone question holds the card and takes the marker off it: Office 365 E3 with Teams Phone, call log read, no calls' {
+        $seat = @{ Traits = @('never', 'fwdOneSend'); Skus = @('ENTERPRISEPACK', 'MCOEV', 'AAD_PREMIUM_P2'); Pstn = $true }
+        $run = Invoke-HbSeat @seat
+        $card = @(Get-HbRecs $run.Recs 'NEVER_SIGNED_IN')
+        $card.Count | Should -Be 1
+        $card[0].Metadata.ContainsKey('TeamsPhoneBlockedSkus') | Should -BeTrue
+        $card[0].Metadata.ContainsKey('AccountInUse') | Should -BeFalse
+        @(Get-HbBooked $run.Recs 'ENTRA_P2_DOWNGRADE').Count | Should -Be 0
+        @(Get-HbBooked (Invoke-HbSeat @seat -Without 'NEVER_SIGNED_IN').Recs 'ENTRA_P2_DOWNGRADE').Count | Should -Be 1 -Because 'control: only card 030 holds it down'
+    }
+
+    It 'a calling plan without a call log: calls cannot be ruled out, so the card is not marked; with a complete log and no calls it is' {
+        $seat = @{ Traits = @('never', 'fwdOneSend'); Skus = @('ENTERPRISEPACK', 'MCOPSTN2') }
+        $unread = @(Get-HbRecs (Invoke-HbSeat @seat).Recs 'NEVER_SIGNED_IN')
+        $unread.Count | Should -Be 1
+        $unread[0].Metadata.ContainsKey('AccountInUse') | Should -BeFalse
+        $read = @(Get-HbRecs (Invoke-HbSeat @seat -Pstn).Recs 'NEVER_SIGNED_IN')
+        $read.Count | Should -Be 1
+        $read[0].Metadata['AccountInUse'] | Should -BeTrue
+    }
+
+    It 'the presence test reads the marker only under -HoldSafe, only at EUR 0, and only when every card under the tag has it' {
+        $inUse = New-HbPrior -Tag 'NEVER_SIGNED_IN' -Savings 0 -Tier 2; $inUse.Metadata['AccountInUse'] = $true
+        $plain = New-HbPrior -Tag 'NEVER_SIGNED_IN' -Savings 0 -Tier 2
+        $books = New-HbPrior -Tag 'NEVER_SIGNED_IN' -Savings 100; $books.Metadata['AccountInUse'] = $true
+        $off = New-HbPrior -Tag 'NEVER_SIGNED_IN' -Savings 0 -Tier 2; $off.Metadata['AccountInUse'] = $false
+        Test-DormancyRemovalPresent @{ NEVER_SIGNED_IN = @($inUse) } -HoldSafe | Should -BeFalse
+        Test-DormancyRemovalPresent @{ NEVER_SIGNED_IN = @($inUse) } | Should -BeTrue -Because 'a caller that did not opt in reads as before'
+        Test-DormancyRemovalPresent @{ NEVER_SIGNED_IN = @($inUse, $plain) } -HoldSafe | Should -BeTrue
+        Test-DormancyRemovalPresent @{ NEVER_SIGNED_IN = @($plain) } -HoldSafe | Should -BeTrue
+        Test-DormancyRemovalPresent @{ NEVER_SIGNED_IN = @($off) } -HoldSafe | Should -BeTrue
+        Test-DormancyRemovalPresent @{ NEVER_SIGNED_IN = @($books) } -HoldSafe | Should -BeTrue -Because 'a card that books the account away is a removal whatever it is marked'
     }
 }
