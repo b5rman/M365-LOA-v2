@@ -1127,10 +1127,18 @@ Describe 'The sweep-ahead workflow runs only by hand, on the sweep runner, with 
         $script:saStore = "-StoreDirectory (Join-Path `$env:RUNNER_TOOL_CACHE 'seat-sweep-store')"
     }
     It 'is started by hand and by nothing else' {
-        $script:saCode | Should -Match '(?m)^on:\s*\n  workflow_dispatch:\s*$'
-        $otherTrigger = '(?m)^  (pull_request|pull_request_target|push|schedule|workflow_run|workflow_call|issue_comment|merge_group):'
-        $script:saCode | Should -Not -Match $otherTrigger -Because 'an event anybody can cause must not start a job on the owner''s machine'
-        $script:saSweepCode | Should -Match $otherTrigger -Because 'non-vacuity: the same pattern finds the pull-request trigger of seat-sweep.yml'
+        # Every event under `on:` is read, not a list of the ones to forbid: GitHub has dozens, and any of them but this
+        # one can be caused by somebody who may not run code on the owner's machine.
+        $readEvents = {
+            param([string]$Code)
+            $block = [regex]::Match($Code, '(?ms)^on:[ \t]*\n(.*?)(?=^\S)').Groups[1].Value
+            return , @([regex]::Matches($block, '(?m)^  ([A-Za-z_]+):') | ForEach-Object { $_.Groups[1].Value })
+        }
+        $script:saCode | Should -Match '(?m)^on:[ \t]*$' -Because 'the events are listed below the key, never written beside it'
+        $events = & $readEvents $script:saCode
+        $events | Should -Be @('workflow_dispatch')
+        $sweepEvents = & $readEvents $script:saSweepCode
+        $sweepEvents | Should -Be @('pull_request') -Because 'non-vacuity: the same reading finds the trigger of seat-sweep.yml'
     }
     It 'takes the pull request and the ones ahead of it as inputs' {
         $script:saCode | Should -Match '(?ms)^    inputs:\s*\n      pr:\s*\n.*?required: true.*?\n      ahead:\s*\n.*?required: false'
@@ -1148,6 +1156,7 @@ Describe 'The sweep-ahead workflow runs only by hand, on the sweep runner, with 
         $script:saCode | Should -Not -BeLike '*github.token*'
         $script:saCode | Should -Not -BeLike '*secrets.*'
         $script:saCode | Should -Not -BeLike '*GITHUB_TOKEN*'
+        @([regex]::Matches($script:saCode, '(?m)^\s*permissions:')).Count | Should -Be 1 -Because 'a job''s own permissions block would replace the one above'
     }
     It 'checks out master with the pinned checkout, the full history and no stored credentials' {
         $script:saCheckoutPin | Should -Not -BeNullOrEmpty -Because 'non-vacuity: pester.yml pins its checkout'
@@ -1159,13 +1168,14 @@ Describe 'The sweep-ahead workflow runs only by hand, on the sweep runner, with 
     It 'lets nothing a caller types into a script: inputs reach the step as environment values and are checked there' {
         $runBlocks = @($script:saSteps | Where-Object { $_ -match '(?m)^        run: \|' } | ForEach-Object { $_.Substring($_.IndexOf('        run: |')) })
         $runBlocks.Count | Should -BeGreaterThan 2 -Because 'non-vacuity: the sweep, the gate and the summary each run a script'
+        @([regex]::Matches($script:saCode, '(?m)^\s*run:')).Count | Should -Be $runBlocks.Count -Because 'a script written on the line of its key would not be read here'
         foreach ($block in $runBlocks) { $block | Should -Not -Match '\$\{\{' -Because 'an expression inside a script is pasted into it as code' }
         $sweep = @($script:saSteps | Where-Object { $_ -like '*id: sweep*' })
         $sweep.Count | Should -Be 1
         $sweep[0] | Should -BeLike '*LOA_PR: ${{ inputs.pr }}*'
         $sweep[0] | Should -BeLike '*LOA_AHEAD: ${{ inputs.ahead }}*'
-        $sweep[0].Contains("`$env:LOA_PR -notmatch '^\d{1,6}`$'") | Should -BeTrue -Because 'a pull request is a number'
-        $sweep[0].Contains("-notmatch '^(\d{1,6}( +\d{1,6})*)?`$'") | Should -BeTrue -Because 'the ones ahead are numbers separated by spaces, or nothing'
+        $sweep[0].Contains("if (`$env:LOA_PR -notmatch '^\d{1,6}`$') { throw ") | Should -BeTrue -Because 'a pull request is a number, and anything else stops the step'
+        $sweep[0].Contains("if (`$aheadText -notmatch '^(\d{1,6}( +\d{1,6})*)?`$') { throw ") | Should -BeTrue -Because 'the ones ahead are numbers separated by spaces, or nothing, and anything else stops the step'
         $sweep[0].IndexOf('-notmatch') | Should -BeLessThan $sweep[0].IndexOf('./tools/Invoke-SeatSweepAhead.ps1') -Because 'the check comes before the call'
     }
     It 'hands the script the numbers, the shared store and every processor but one, and its exit code is the step''s' {
@@ -1181,6 +1191,8 @@ Describe 'The sweep-ahead workflow runs only by hand, on the sweep runner, with 
         $gate.Count | Should -Be 1
         $gate[0] | Should -BeLike '*exit $LASTEXITCODE*' -Because 'the gate''s exit code is the run''s result'
         $gate[0] | Should -Not -Match '(?m)^        if:' -Because 'the gate runs only after a sweep that produced a report'
+        $script:saCode | Should -Not -Match 'continue-on-error' -Because 'a step that may fail would let the run end green past the gate'
+        $script:saUploadPin | Should -Not -BeNullOrEmpty -Because 'non-vacuity: pester.yml pins its upload'
         $upload = @($script:saSteps | Where-Object { $_ -like '*actions/upload-artifact@*' })
         $upload.Count | Should -Be 1
         $upload[0].Contains($script:saUploadPin) | Should -BeTrue

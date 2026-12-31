@@ -36,6 +36,7 @@ BeforeAll {
     #   master  the swept files of the store's own tests
     #   a (#1)  changes scenarios/010-Card.ps1        b (#2)  adds scenarios/020-Card.ps1
     #   c (#3)  changes the same line as a            d (#4)  changes data/M365SkuPricing.csv
+    #   e (#5)  deletes scenarios/010-Card.ps1, which a changes
     #   #9      a commit no branch holds
     function script:New-AheadFixture {
         # -AutoCrlf is the line-ending setting of the working clone: 'true' is what git for Windows sets by default.
@@ -68,10 +69,13 @@ BeforeAll {
             Add-FixtureFile $seed $branch.Path $branch.Content
             $heads[$branch.Name] = Save-FixtureCommit $seed "branch $($branch.Name)"
         }
+        $null = Invoke-FixtureGit $seed @('checkout', '-q', '-b', 'e', $master)
+        Remove-Item -LiteralPath (Join-Path $seed 'scenarios/010-Card.ps1')
+        $heads['e'] = Save-FixtureCommit $seed 'branch e'
         $null = Invoke-FixtureGit $seed @('checkout', '-q', 'master')
         $null = Invoke-FixtureGit $root @('clone', '-q', '--bare', $seed, $remote)
         $null = Invoke-FixtureGit $remote @('branch', '-D', 'orphan')
-        foreach ($pair in @(@(1, 'a'), @(2, 'b'), @(3, 'c'), @(4, 'd'), @(9, 'orphan'))) {
+        foreach ($pair in @(@(1, 'a'), @(2, 'b'), @(3, 'c'), @(4, 'd'), @(5, 'e'), @(9, 'orphan'))) {
             $null = Invoke-FixtureGit $remote @('update-ref', "refs/pull/$($pair[0])/head", $heads[$pair[1]])
         }
         # The setting is written into the clone: the script's own git calls then leave line endings alone too, and a file
@@ -221,10 +225,13 @@ Describe 'Invoke-SeatSweepAhead.ps1 -- the predicted verdict is restated after t
 }
 
 Describe 'Invoke-SeatSweepAhead.ps1 -- what it refuses' {
-    It 'refuses a pull request that conflicts with the ones ahead, and leaves the clone as it found it' {
+    It 'refuses a pull request that conflicts with the ones ahead (<Kind>), and leaves the clone as it found it' -ForEach @(
+        @{ Number = 3; Kind = 'the same line changed twice' }
+        @{ Number = 5; Kind = 'a file changed ahead and deleted here' }
+    ) {
         $f = New-AheadFixture
         $before = (Invoke-FixtureGit $f.Work @('rev-parse', 'HEAD'))[0]
-        { & $script:ahead -PullRequest 3 -Ahead 1 -RepositoryRoot $f.Work -BuildOnly } | Should -Throw '*PR #3 does not merge cleanly onto master@* + #1@*'
+        { & $script:ahead -PullRequest $Number -Ahead 1 -RepositoryRoot $f.Work -BuildOnly } | Should -Throw "*PR #$Number does not merge cleanly onto master@* + #1@*"
         # Assigned, not wrapped in @(): the helper returns its lines as one array, and @() would nest it.
         $status = Invoke-FixtureGit $f.Work @('status', '--porcelain')
         $status.Count | Should -Be 0
@@ -246,6 +253,26 @@ Describe 'Invoke-SeatSweepAhead.ps1 -- what it refuses' {
         Add-FixtureFile $f.Work 'README.txt' "edited by hand`n"
         { & $script:ahead -PullRequest 2 -Ahead 1 -RepositoryRoot $f.Work -BuildOnly } | Should -Throw '*working tree has changes*'
         (Get-Content -LiteralPath (Join-Path $f.Work 'README.txt') -Raw) | Should -Be "edited by hand`n"
+    }
+    It 'refuses a clone in the middle of another git operation, although its status is empty' {
+        $f = New-AheadFixture
+        # What `git bisect start` leaves behind: the status stays empty, the next checkout would not be the user's.
+        [System.IO.File]::WriteAllText((Join-Path $f.Work '.git/BISECT_LOG'), "git bisect start`n")
+        $status = Invoke-FixtureGit $f.Work @('status', '--porcelain')
+        $status.Count | Should -Be 0 -Because 'non-vacuity: the status alone does not show it'
+        { & $script:ahead -PullRequest 2 -Ahead 1 -RepositoryRoot $f.Work -BuildOnly } | Should -Throw '*unfinished git operation*'
+    }
+    It 'refuses an ignored file in a folder the sweep loads from: the status does not show it, the sweep would run it' {
+        $f = New-AheadFixture
+        [System.IO.File]::AppendAllText((Join-Path $f.Work '.git/info/exclude'), "`n*.local.ps1`n")
+        Add-FixtureFile $f.Work 'scenarios/999-Extra.local.ps1' "a card nobody committed`n"
+        $status = Invoke-FixtureGit $f.Work @('status', '--porcelain')
+        $status.Count | Should -Be 0 -Because 'non-vacuity: an ignored file is not in the plain status'
+        { & $script:ahead -PullRequest 2 -Ahead 1 -RepositoryRoot $f.Work -BuildOnly } | Should -Throw '*ignored file*scenarios/999-Extra.local.ps1*'
+        # An ignored file elsewhere is nobody's business.
+        Remove-Item -LiteralPath (Join-Path $f.Work 'scenarios/999-Extra.local.ps1')
+        Add-FixtureFile $f.Work 'notes/scratch.local.ps1' "not swept`n"
+        { & $script:ahead -PullRequest 2 -Ahead 1 -RepositoryRoot $f.Work -BuildOnly } | Should -Not -Throw
     }
     It 'refuses a pull request that adds nothing on top of the ones ahead' {
         $f = New-AheadFixture
@@ -283,6 +310,10 @@ Describe 'Invoke-SeatSweepAhead.ps1 -- what it asks of SeatSweep.Ci.ps1' {
         $asked.WorkersPerTree | Should -Be 3
         $asked.TimeoutSeconds | Should -Be 111
         $asked.RepositoryRoot | Should -Be $f.Work
+        # The script's own call, which this seam stands in for, splats the same table: every key must be a parameter there.
+        $ciParameters = @((Get-Command (Join-Path $script:repoRoot 'tools/SeatSweep.Ci.ps1')).Parameters.Keys)
+        $ciParameters | Should -Contain 'Baseline' -Because 'non-vacuity: the parameters of SeatSweep.Ci.ps1 are read'
+        @($asked.Keys | Where-Object { $ciParameters -notcontains $_ }) | Should -BeNullOrEmpty
     }
     It 'asks nothing with -BuildOnly' {
         $f = New-AheadFixture

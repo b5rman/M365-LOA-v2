@@ -7,8 +7,9 @@ run-name: "Sweep ahead: PR #${{ inputs.pr }} on top of ${{ inputs.ahead || 'noth
 # in, the run its push starts restates the verdict: no second sweep. Until then the pull request's own `sweep` check stays
 # red as "not swept"; the verdict is read in this run.
 #
-# A wrong guess never shows as swept: another merge order, a later commit on a pull request ahead or a conflict resolved
-# by hand gives the real commits other content, and the pull request is then swept as usual.
+# A wrong guess never shows as swept: the verdict is restated only where the real commits hold the same swept files as
+# the predicted ones. A later commit on a pull request ahead that touches a swept file, or a conflict resolved by hand,
+# gives other content, and the pull request is then swept as usual.
 #
 # Asked for by hand, once the review of the pull request is done, in merge order:
 #   gh workflow run seat-sweep-ahead.yml -f pr=535 -f ahead="533"
