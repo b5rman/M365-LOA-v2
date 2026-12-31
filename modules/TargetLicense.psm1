@@ -421,14 +421,14 @@ function Get-TlNumber {
 # '1.234,56'), and the invariant parse rejects them and coalesces to 0. On the one money cell this
 # module reads -- 'Estimated Annual Savings (EUR)', the booked-savings half of the realization test
 # (spec 3.2 part 3) -- a silent 0 turns a genuinely Committed row into an Additional one, i.e. it
-# quietly deletes sellable money from the view. European (comma decimal, optional dot thousands)
+# quietly deletes sellable money from the view. European (a single comma is the decimal separator, optional dot thousands)
 # first, then US/plain with commas stripped; leading minus preserved; never throws; empty -> 0.
 function Get-TlMoney {
     param([string]$Value)
     $s = ("$Value" -replace "[$([char]0x20AC) ]", '').Trim()
     if (-not $s) { return [decimal]0 }
     $v = [decimal]0
-    if ($s -match '^-?[\d.]+,\d{1,2}$') {
+    if ($s -match '^-?[\d.]+,\d+$') {
         $s2 = $s -replace '\.', '' -replace ',', '.'
         if ([decimal]::TryParse($s2, [System.Globalization.NumberStyles]::Any,
                 [System.Globalization.CultureInfo]::InvariantCulture, [ref]$v)) { return $v }

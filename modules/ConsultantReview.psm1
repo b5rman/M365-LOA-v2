@@ -265,7 +265,9 @@ function Add-LoaReviewOccurrence($Run,$Row,$Recommendations,$Trace,[string]$Stat
         switch ($source.Producer) {
             '245-SharePointMismatch.ps1' {
                 $reason='Plan2Need'; $dimension='SharePoint'
-                $facts.DesktopMeasured=($AvailableData -contains 'M365AppUsageData')
+                # False leaves the desktop question open. It is about a suite, so the standalone license never has it.
+                $facts.DesktopMeasured=($AvailableData -contains 'M365AppUsageData') -or
+                    ([string]$card.Text).StartsWith('Holds SharePoint Online (Plan 2),',[StringComparison]::Ordinal)
                 # ActivityData can come from an unrelated workload. Missing counts cannot prove zero.
                 $complete=$SharePointLoaded -and $AvailableData -contains 'ActivityData' -and $null -ne $Context.SharePoint
                 foreach ($column in 'Viewed Or Edited File Count','Shared Internally File Count','Shared Externally File Count','Visited Page Count') {
@@ -1347,7 +1349,7 @@ function Format-ReviewClause($Finding,$Answer,[string]$Original,[switch]$Detail)
                 }
             }
             if ($Detail) {
-                $pattern="^(Holds .+? which includes SharePoint Plan 2), but shows zero SharePoint activity \(no files viewed, edited, or shared\) in the last ([0-9]+) days\. If SharePoint collaboration is not part of this user's workflow, a license with fewer collaboration features may be more cost-effective -- this observation may support a broader right-sizing review\.(.*)$"
+                $pattern="^(Holds .+? which includes SharePoint Plan 2|Holds SharePoint Online \(Plan 2\)), but shows zero SharePoint activity \(no files viewed, edited, or shared\) in the last ([0-9]+) days\. If SharePoint collaboration is not part of this user's workflow, a license with fewer collaboration features may be more cost-effective -- this observation may support a broader right-sizing review\.(.*)$"
                 if ($Original -cnotmatch $pattern) { throw 'Unsupported SharePoint detail.' }
                 $originalPlan=$Matches[1];$days=$Matches[2];$tail=$Matches[3]
                 $history=if ($Finding.SourceComplete) { "No SharePoint file activity was recorded in $days days." }

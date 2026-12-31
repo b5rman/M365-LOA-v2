@@ -730,7 +730,9 @@ function Get-LoaFindingText {
             "$fit$archiveNote$usage Office 365 E1 may fit if web and mobile apps suffice and retention, app protection and security continue."
         }
         'SPO_PLAN_MISMATCH' {
-            $desktop = if ($Evidence.Apps -eq $false -or
+            # Desktop use bears on a suite only. Card 245 leaves it out for the standalone license; so does ConsultantReview.
+            $desktop = if (([string]$rec.Text).StartsWith('Holds SharePoint Online (Plan 2),', [StringComparison]::Ordinal)) { $null }
+            elseif ($Evidence.Apps -eq $false -or
                 ($null -eq $Evidence.Apps -and ([string]$rec.Text).EndsWith(' Desktop Office app use could not be checked this run, so it is not known whether this user needs the suite for the desktop apps.', [StringComparison]::Ordinal))) {
                 ' Desktop app use could not be verified.'
             }
@@ -1053,7 +1055,10 @@ function Get-LoaFindingText {
         $rank = 0
     } elseif ($meta.RemediationIneligible -or $meta.ConversionBlocked) {
         $message = if ($meta.AdminEvidenceHeld) { 'This run could not confirm whether the account holds an administrator role. Verify its role assignments before this change.' }
-                   elseif ($meta.CalendarUnreadHeld) { 'The email activity report gave no readable meeting count for this mailbox. Check its calendar before considering the removal of all licenses of this account.' }
+                   elseif ($meta.CalendarUnreadHeld) {
+                       $calendarStep = switch ($tag) { 'NO_ACTIVITY' { 'treating this account as unused' } 'FORWARDING_MAILBOX' { 'considering the change to a mail contact' } default { 'considering the removal of all licenses of this account' } }
+                       "The email activity report gave no readable meeting count for this mailbox. Check its calendar before $calendarStep."
+                   }
                    elseif ($tag -eq 'NEVER_ACTIVATED' -and $facts.ConsolidationShown) { 'No desktop activation was recorded. E5 consolidation is assessed separately.' }
                    elseif ($tag -eq 'NEVER_ACTIVATED') { 'No desktop activation was recorded. Verify policy and calling dependencies before any license change.' }
                    elseif ($tag -eq 'FORWARDING_MAILBOX') {
