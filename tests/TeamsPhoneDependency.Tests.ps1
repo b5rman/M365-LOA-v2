@@ -1500,6 +1500,46 @@ Describe 'The right-sizing view reads a recorded call as Teams in use (owner dec
         $model.DeltaBaseAnnualEUR | Should -Be ([decimal]$Amount)
     }
 
+    It 'an edition without Teams held: <Name>, desktop apps in use = <Desktop>, a year <Quiet> without a call and <Called> with one' -ForEach @(
+        # The answer beside a call is the one the view gives beside Teams activity. In the Office 365 family F3 with Teams lists lower than F3 without.
+        @{ Name = 'Office 365 E1'; Skus = @('Office_365_E1_(no_Teams)'); Desktop = $false; QuietSku = 'Office_365_E1_(no_Teams)'; Quiet = 0d; Called = 26.40d }
+        @{ Name = 'Office 365 E3'; Skus = @('O365_w/o_Teams_Bundle_E3'); Desktop = $false; QuietSku = 'Office_365_F3_EEA_(no_Teams)'; Quiet = 165.48d; Called = 193.32d }
+        @{ Name = 'Office 365 F3'; Skus = @('Office_365_F3_EEA_(no_Teams)'); Desktop = $false; QuietSku = 'Office_365_F3_EEA_(no_Teams)'; Quiet = 0d; Called = 27.84d }
+        @{ Name = 'Office 365 F3'; Skus = @('Office_365_F3_EEA_(no_Teams)'); Desktop = $true; QuietSku = 'Office_365_F3_EEA_(no_Teams)'; Quiet = 0d; Called = 27.84d }
+        @{ Name = 'Business Basic'; Skus = @('Microsoft_365_Business_Basic_EEA_(no_Teams)'); Desktop = $false; QuietSku = 'Microsoft_365_Business_Basic_EEA_(no_Teams)'; Quiet = 0d; Called = 14.64d }
+        @{ Name = 'Business Standard'; Skus = @('Microsoft_365_Business_Standard_EEA_(no_Teams)'); Desktop = $false; QuietSku = 'Office_365_F3_EEA_(no_Teams)'; Quiet = 57.96d; Called = 85.80d }
+        @{ Name = 'Business Premium'; Skus = @('Microsoft_365_Business_Premium_(no_Teams)'); Desktop = $false; QuietSku = 'Microsoft_365_F3_EEA_(no_Teams)'; Quiet = 97.92d; Called = 86.28d; CalledSku = 'SPE_F1' }
+    ) {
+        $active = Get-TpViewRow -Skus $Skus -Log pstn -Desktop:$Desktop
+        $active.'Teams: Private Chat' = 4
+        $quietModel = Get-TpView (Get-TpViewRow -Skus $Skus -Log none -Desktop:$Desktop)
+        $calledModel = Get-TpView (Get-TpViewRow -Skus $Skus -Log pstn -Desktop:$Desktop)
+        $quietModel.TargetBaseSku | Should -BeExactly $QuietSku
+        $quietModel.DeltaBaseAnnualEUR | Should -Be ([decimal]$Quiet)
+        $calledModel.TargetBaseSku | Should -BeExactly $(if ($CalledSku) { $CalledSku } else { 'DESKLESSPACK' })
+        $calledModel.DeltaBaseAnnualEUR | Should -Be ([decimal]$Called)
+        Get-TpViewAnswer $calledModel | Should -BeExactly (Get-TpViewAnswer (Get-TpView $active))
+    }
+
+    It 'beside a call, Copilot evidence "<Copilot>": a plan with Teams is shown no edition without it, and an edition without Teams keeps its position' -ForEach @(
+        @{ Copilot = 'Recent use: Teams'; Target = 'Office_365_E1_(no_Teams)'; Amount = 166.92d }
+        @{ Copilot = 'Verified prompt in the audit log'; Target = 'O365_w/o_Teams_Bundle_E3'; Amount = 0d }
+    ) {
+        foreach ($sku in 'SPE_E3', 'ENTERPRISEPACK', 'SPB', 'STANDARDPACK') {
+            foreach ($desktop in $true, $false) {
+                $row = Get-TpViewRow -Skus @($sku) -Log pstn -Desktop:$desktop
+                $row.'Copilot Plan Evidence' = $Copilot
+                (Get-TpView $row).TargetTeams | Should -BeExactly 'WithTeams' -Because "$sku, desktop apps in use = $desktop"
+            }
+        }
+        $row = Get-TpViewRow -Skus @('O365_w/o_Teams_Bundle_E3') -Log pstn
+        $row.'Copilot Plan Evidence' = $Copilot
+        $model = Get-TpView $row
+        $model.TargetBaseSku | Should -BeExactly $Target
+        $model.TargetTeams | Should -BeExactly 'NoTeams'
+        $model.DeltaBaseAnnualEUR | Should -Be ([decimal]$Amount)
+    }
+
     It 'Teams counts that were not measured keep the edition held, call or no call: <Name>' -ForEach @(
         @{ Name = 'with Teams'; Skus = @('SPE_E3'); Teams = 'WithTeams' }, @{ Name = 'without Teams'; Skus = @('Microsoft_365_E3_(no_Teams)'); Teams = 'NoTeams' }
     ) {
