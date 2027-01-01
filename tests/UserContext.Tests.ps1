@@ -1064,6 +1064,7 @@ Describe 'Build-UserContext' {
     Context 'Activity day counts are full elapsed days (register item 28)' {
         # PowerShell's [int] on a fraction rounds, so 29.5 days read as 30 and crossed a 30-day threshold up to twelve hours early.
         It '<Elapsed> days since both sign-ins reads <Days> (dormant: <Dormant>)' -ForEach @(
+            @{ Elapsed = -0.2; Days = 0; Dormant = $false }    # a timestamp slightly ahead of this PC's clock: never "-1 days ago"
             @{ Elapsed = 29.4; Days = 29; Dormant = $false }
             @{ Elapsed = 29.5; Days = 29; Dormant = $false }
             @{ Elapsed = 29.9; Days = 29; Dormant = $false }
@@ -1089,6 +1090,7 @@ Describe 'Build-UserContext' {
         }
 
         It '<Elapsed> days since the last workload date reads <Days>' -ForEach @(
+            @{ Elapsed = -0.2; Days = 0 }
             @{ Elapsed = 29.4; Days = 29 }
             @{ Elapsed = 29.5; Days = 29 }
             @{ Elapsed = 29.9; Days = 29 }

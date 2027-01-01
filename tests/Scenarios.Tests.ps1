@@ -14009,10 +14009,15 @@ Describe 'Scenario evaluation -- 271-NeverActivated' {
     It 'Counts calendar days on the date-only license change the audit stores, whatever the time of day of the run' {
         $ctx = New-BaseUserContext
         $ctx.ActivatedPlatforms = ''
-        $ctx.LastLicenseChange = [datetime]::UtcNow.AddDays(-13).ToString('yyyy-MM-dd')
-        @(Invoke-Scenarios -Scenarios @($script:scenario271) -Context $ctx -TenantContext $script:tenant).Count | Should -Be 0
-        $ctx.LastLicenseChange = [datetime]::UtcNow.AddDays(-14).ToString('yyyy-MM-dd')
-        $results = @(Invoke-Scenarios -Scenarios @($script:scenario271) -Context $ctx -TenantContext $script:tenant)
+        # The card reads the clock itself: when the UTC date changes between the two reads, evaluate again on the new date.
+        do {
+            $today = [datetime]::UtcNow.Date
+            $ctx.LastLicenseChange = $today.AddDays(-13).ToString('yyyy-MM-dd')
+            $inGrace = @(Invoke-Scenarios -Scenarios @($script:scenario271) -Context $ctx -TenantContext $script:tenant)
+            $ctx.LastLicenseChange = $today.AddDays(-14).ToString('yyyy-MM-dd')
+            $results = @(Invoke-Scenarios -Scenarios @($script:scenario271) -Context $ctx -TenantContext $script:tenant)
+        } while ([datetime]::UtcNow.Date -ne $today)
+        $inGrace.Count | Should -Be 0
         $results.Count | Should -Be 1
         $results[0].Text | Should -BeLike '*last changed 14 days ago*'
     }
