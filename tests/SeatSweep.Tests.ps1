@@ -3778,6 +3778,98 @@ Describe 'Compare-SeatSweepRuns -- the fast paths and the two threads give the r
     It 'refuses a -Parallel value it does not know' {
         { Compare-SeatSweepRuns -Baseline $script:fpBase -Candidate $script:fpCand -Parallel 'Sometimes' } | Should -Throw -ExpectedMessage '*Parallel*'
     }
+    Context 'the seats of a run split into groups, each group on a thread of its own' {
+        # With -Parallel the comparison divides each run's seats into -Groups groups and gives every group its own thread
+        # (2027-01-01: the comparison was 16.7 of a sweep's 49 minutes, all of it per-seat work). The report may not change by
+        # one character, so the fixture holds what a split gets wrong: sums whose result depends on the order of the additions,
+        # lists whose order is not the order the seats come in, a seat id carried twice and a seat without an id.
+        BeforeAll {
+            $prices = [ordered]@{ SPE_E3 = 476.04d; MCOEV = 96.00d }
+            # 29 significant digits: adding a few of these already rounds, so (a + b) + (c + d) is not ((a + b) + c) + d.
+            $long = { param([int]$i) [decimal]::Parse(('{0}.63999999999999986357579471' -f (100 + $i)), [System.Globalization.CultureInfo]::InvariantCulture) }
+            $seatsOf = {
+                param([bool]$Cand)
+                foreach ($i in 0..59) {
+                    $amount = & $long $i
+                    $recs = switch ($i % 6) {
+                        0 { @((New-SwRec -Tag 'TEAMS_PHONE_RIGHTSIZE' -Savings $amount -FlaggedSkus 'MCOEV')) }
+                        1 { @((New-SwRec -Tag 'SHELFWARE' -Savings 300d -FlaggedSkus 'SPE_E3'), (New-SwRec -Tag 'SUITE_INVERSION' -Savings $(if ($Cand) { 250d } else { 100d }) -FlaggedSkus 'SPE_E3')) }
+                        2 {
+                            if ($Cand -and $i -eq 32) { @((New-SwRec -Tag 'SHELFWARE' -Savings 10d -FlaggedSkus 'SPE_E3')) }
+                            else { @((New-SwRec -Tag 'DORMANT' -Tier 1 -Savings $(if ($Cand) { 400d } else { 462d }) -Priority 40), (New-SwRec -Tag 'SHELFWARE' -Savings 10d -FlaggedSkus 'SPE_E3')) }
+                        }
+                        3 { @((New-SwRec -Tag 'SHELFWARE' -Savings $amount -FlaggedSkus 'NOT_HELD')) }
+                        4 { @((New-SwRec -Tag 'SHELFWARE' -Savings $amount)) }
+                        5 { if ($Cand) { @((New-SwRec -Tag 'GUEST_REVIEW' -Tier 1 -Savings 462d -Priority 125 -FlaggedSkus 'SPE_E3'), (New-SwRec -Tag 'SHELFWARE' -Savings 10d -FlaggedSkus 'SPE_E3')) } else { @() } }
+                    }
+                    New-SwSeat -Shape ('s{0:00}' -f $i) -RowSav $(if ($Cand -and $i % 4 -eq 0) { $amount + 1 } else { $amount }) -RowComp $amount -SkuAnnual $prices -Recs @($recs)
+                }
+            }
+            # The baseline carries the id of s32 twice: the first copy, far ahead of the second, books other amounts. Every reader
+            # keeps the LAST seat of an id, except the co-fire pass and the ledger, which read every seat and keep an id's first pair.
+            $twin = New-SwSeat -Shape 's32' -RowSav 1d -SkuAnnual $prices -Recs @((New-SwRec -Tag 'DORMANT' -Tier 1 -Savings 300d -Priority 40), (New-SwRec -Tag 'SHELFWARE' -Savings 20d -FlaggedSkus 'SPE_E3'))
+            $noId = New-SwSeat -Shape 'noId' -SkuAnnual $prices -Recs @((New-SwRec -Tag 'SHELFWARE' -Savings 33d -FlaggedSkus 'SPE_E3'))
+            $noId.seat = ''
+            $baseSeats = @($twin) + @(& $seatsOf $false) + @($noId)
+            # The candidate holds its seats in the opposite order: a group of one run is not the same seats as that group of the other.
+            $candSeats = @(& $seatsOf $true); [array]::Reverse($candSeats)
+            $script:grBase = New-SwRun -Label 'base' -Seats $baseSeats -Files $script:swFiles -Scenarios $script:swScenarios
+            $script:grCand = New-SwRun -Label 'cand' -Seats $candSeats -Files $script:swFiles -Scenarios $script:swScenarios
+            $script:grText = { param($diff) $diff.meta.comparedUtc = 'X'; (($diff | ConvertTo-Json -Depth 12), (Format-SeatSweepMarkdown -Diff $diff -MaxRows 40)) -join "`n=====`n" }
+            $script:grNever = Compare-SeatSweepRuns -Baseline $script:grBase -Candidate $script:grCand -RemovalTags $script:swRemoval -Parallel Never
+            $script:grNeverText = & $script:grText $script:grNever
+            $script:grAmounts = @(0..59 | ForEach-Object { & $long $_ })
+        }
+        It 'gives the same report, byte for byte, with <Groups> group(s) a run' -ForEach @(
+            @{ Groups = 1 }, @{ Groups = 2 }, @{ Groups = 3 }, @{ Groups = 7 }, @{ Groups = 64 }
+        ) {
+            $split = Compare-SeatSweepRuns -Baseline $script:grBase -Candidate $script:grCand -RemovalTags $script:swRemoval -Parallel Always -Groups $Groups
+            (& $script:grText $split) | Should -BeExactly $script:grNeverText
+        }
+        It 'gives the same report with the number of groups it picks itself' {
+            $split = Compare-SeatSweepRuns -Baseline $script:grBase -Candidate $script:grCand -RemovalTags $script:swRemoval -Parallel Always
+            (& $script:grText $split) | Should -BeExactly $script:grNeverText
+        }
+        It 'holds sums that depend on the order of their additions, so adding up the groups'' own totals would show' {
+            [decimal]$inOrder = 0; foreach ($a in $script:grAmounts) { $inOrder += $a }
+            [decimal]$firstHalf = 0; foreach ($a in $script:grAmounts[0..29]) { $firstHalf += $a }
+            [decimal]$secondHalf = 0; foreach ($a in $script:grAmounts[30..59]) { $secondHalf += $a }
+            ($firstHalf + $secondHalf).ToString([System.Globalization.CultureInfo]::InvariantCulture) | Should -Not -BeExactly $inOrder.ToString([System.Globalization.CultureInfo]::InvariantCulture)
+        }
+        It 'holds every kind of entry a group returns, a seat id carried twice and a seat without an id' {
+            $d = $script:grNever
+            $d.seatsCompared | Should -Be 60
+            @($d.rows.higher).Count | Should -Be 15
+            @($d.recs.changed).Count | Should -BeGreaterThan 0
+            @($d.recs.added).Count | Should -BeGreaterThan 0
+            @($d.recs.removed).Count | Should -BeGreaterThan 0
+            @($d.invariants.breakdownAboveAnnualCost.newOnCandidate).Count | Should -Be 20 -Because 'ten seats whose two cards on one license grew, and ten whose guest card gained a second card'
+            @($d.invariants.tier1BelowAnnualCost.newOnCandidate).Count | Should -Be 9
+            @($d.invariants.tier1BelowAnnualCost.baseline).Count | Should -Be 0 -Because 'the first seat of the id carried twice books a Tier 1 figure below the cost, and the census reads the last seat of an id'
+            @($d.cofire.newPairs).Count | Should -Be 10
+            @($d.cofire.removedPairs).Count | Should -Be 1
+            @($d.cofire.removedPairs)[0] | Should -BeLike '*/s32/*(300.00 beside 20.00 *' -Because 'of an id carried twice the co-fire pass keeps the pair of the FIRST seat'
+            @($d.ledger.newOverClaims).Count | Should -Be 10
+            @($d.ledger.baseline.shared).Count | Should -Be 10
+            @($d.ledger.baseline.unheld).Count | Should -Be 10
+            $d.ledger.baseline.unattributed | Should -BeGreaterThan 0
+            $d.ledger.baseline.exemptTier1Rows | Should -Be 11 -Because 'ten seats with a Tier 1 card and the first seat of the id carried twice'
+            @($script:grBase.seats | Where-Object { $_.seat -eq '' }).Count | Should -Be 1
+        }
+        It 'stops on an error in one group, and hands back no report that looks whole' {
+            # A figure that is no number: the thread of its group cannot read it. A thread's error does not end the caller by
+            # itself, and a group that went on past it would return lists without that seat.
+            $bad = New-SwRec -Tag 'SHELFWARE' -Savings 10d -FlaggedSkus 'SPE_E3'
+            $bad.savings = 'not a number'
+            $seats = @(0..5 | ForEach-Object { New-SwSeat -Shape "e$_" -SkuAnnual ([ordered]@{ SPE_E3 = 476.04d }) -Recs @($(if ($_ -eq 4) { $bad } else { New-SwRec -Tag 'SHELFWARE' -Savings 10d -FlaggedSkus 'SPE_E3' })) })
+            $run = New-SwRun -Label 'bad' -Seats $seats -Files $script:swFiles -Scenarios $script:swScenarios
+            { Compare-SeatSweepRuns -Baseline $script:grBase -Candidate $run -RemovalTags $script:swRemoval -Parallel Always -Groups 3 } | Should -Throw -ExpectedMessage '*threads returned*'
+            { Compare-SeatSweepRuns -Baseline $script:grBase -Candidate $run -RemovalTags $script:swRemoval -Parallel Never } | Should -Throw
+        }
+        It 'refuses a number of groups below 0' {
+            { Compare-SeatSweepRuns -Baseline $script:grBase -Candidate $script:grCand -Parallel Always -Groups -1 } | Should -Throw -ExpectedMessage '*Groups*'
+        }
+    }
 }
 
 Describe 'Compare-SeatSweepRuns -- two recs with one tag are matched by content, not by emission order' {
