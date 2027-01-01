@@ -3,6 +3,8 @@
 # Exchange Online Kiosk and Office for the Web alongside Teams itself (verified against
 # Microsoft Learn licensing-service-plan-reference, 2026-07-05) -- so zero Teams activity
 # alone does not justify full reclaim if the bundled mailbox/web apps are still in use.
+# Teams Essentials with a Microsoft Entra identity (TEAMS_ESSENTIALS_AAD) has the same plans for these purposes. Teams_Ess, the other Teams Essentials license,
+# lists one plan, Teams; Microsoft's sign-up page adds the web versions of Word, Excel and PowerPoint and OneDrive storage, and no Exchange service.
 @{
     Tag = 'TEAMS_STANDALONE_SHELFWARE'; Category = 'Teams Standalone Shelfware'; Tier = 1; Confidence = 'Medium'; Priority = 91
     DependsOn = @('ActivityData')
@@ -38,9 +40,11 @@
             $priorResults.ContainsKey('NO_ACTIVITY') -or $priorResults.ContainsKey('BACKGROUND_SYNC') -or
             $priorResults.ContainsKey('DISABLED_ACCOUNT')) { return $null }
 
-        $teamsStandaloneSkus = @('Microsoft_Teams_EEA_New', 'Microsoft_Teams_Enterprise_New')
+        $teamsStandaloneSkus = @('Microsoft_Teams_EEA_New', 'Microsoft_Teams_Enterprise_New', 'TEAMS_ESSENTIALS_AAD', 'Teams_Ess')
         $tsSku = $ctx.SkuList | Where-Object { $_ -in $teamsStandaloneSkus } | Select-Object -First 1
         if (-not $tsSku) { return $null }
+        # Without a mailbox of its own, mail and meetings on the account belong to another license: they say nothing about this one, and the card names no mailbox.
+        $hasMailbox091 = $tsSku -ne 'Teams_Ess'
         # Defer when 070-DuplicateDetection already claimed this SKU's cost (a suite
         # co-hold makes the standalone Teams SKU redundant coverage, priced there
         # instead) -- single-claimant rule, same idiom as 095/100/175/240.
@@ -166,12 +170,12 @@
         # actually measured, and rendering it on an unread run would swap a false negative for
         # a false positive (the same RC2 rule in the opposite direction -- BF-073's precedent
         # does NOT transfer, since there the read that routed the seat WAS activity).
-        $bundledMeasuredActive091 = ($ctx.EmailTotal -gt 0) -or ([int]$ctx.EmailRead -gt 0) -or $ctx.UsesWeb -or ($ctx.ODTotal -gt 0) -or $spCountsAsBundled
+        $bundledMeasuredActive091 = ($hasMailbox091 -and (($ctx.EmailTotal -gt 0) -or ([int]$ctx.EmailRead -gt 0))) -or $ctx.UsesWeb -or ($ctx.ODTotal -gt 0) -or $spCountsAsBundled
         $bundledActive = $bundledMeasuredActive091 -or (-not $m365AppMeasured091)
         # Owner decision 2026-12-30: the reclaim arm below says the bundled mailbox has no use, and no term above reads the calendar. Where a
         # meeting count is positive, or a present cell cannot be read, nothing is booked (the states 275 withdraws on). The EUR 0 review
         # card of an account with other bundled use stays: it already says the bundled workloads show activity.
-        if (-not $bundledActive -and (Get-LoaCalendarUseReading -Ctx $ctx).State -in 'Used', 'ValueUnread') { return $null }
+        if ($hasMailbox091 -and -not $bundledActive -and (Get-LoaCalendarUseReading -Ctx $ctx).State -in 'Used', 'ValueUnread') { return $null }
 
         # Disclosure appended to the reclaim branch when SharePoint activity exists but is
         # attributable to a co-held, independently SharePoint-providing SKU instead of this
@@ -190,15 +194,17 @@
         # state this scenario could ever need to check.
         $rec = [Recommendation]::new()
         $rec.Tag = 'TEAMS_STANDALONE_SHELFWARE'
+        $mailboxPart091 = if ($hasMailbox091) { 'the bundled Exchange Online Kiosk mailbox, ' } else { '' }
+        $accessPart091 = if ($hasMailbox091) { 'mailbox/web/file' } else { 'web/file' }
         if (-not $bundledActive) {
             # cubic round-1 (item 5): when SharePoint activity exists but is attributable to a
             # co-held, independently-SharePoint-providing SKU (spAttributionNote non-empty),
             # the idle-workloads clause must not also claim "no use of ... SharePoint" --
             # that would contradict the note appended right after it.
             $idleWorkloadsList = if ($spAttributionNote) {
-                "Exchange Online Kiosk mailbox, Office for the Web, or OneDrive"
+                "${mailboxPart091}Office for the Web, or OneDrive"
             } else {
-                "Exchange Online Kiosk mailbox, Office for the Web, SharePoint, or OneDrive"
+                "${mailboxPart091}Office for the Web, SharePoint, or OneDrive"
             }
             # PR S6 (assessment-text plan, Task 7, filed from PR S5's review) -- MONEY
             # SENTENCE LAST. "Annual savings: EUR<n>." is extractAmount pattern 2/5, but the
@@ -207,7 +213,7 @@
             # landed after it. The notes now precede it, and $moneyLine091 is appended once,
             # after the co-held branch below. Label, figure and Savings are untouched.
             $moneyLine091 = " Annual savings: $([char]0x20AC)$($tsAnnual.ToString('N2', [cultureinfo]::InvariantCulture))."
-            $rec.Text = "Holds $(Resolve-SkuFriendlyName $tsSku) ($([char]0x20AC)$($tsCost.ToString('N2', [cultureinfo]::InvariantCulture))/mo) with 0 Teams activity, and no use of the bundled $idleWorkloadsList either. Reclaiming this license may be worth considering.$tsDeviceCaveat$spAttributionNote"
+            $rec.Text = "Holds $(Resolve-SkuFriendlyName $tsSku) ($([char]0x20AC)$($tsCost.ToString('N2', [cultureinfo]::InvariantCulture))/mo) with 0 Teams activity, and no use of $idleWorkloadsList either. Reclaiming this license may be worth considering.$tsDeviceCaveat$spAttributionNote"
             $rec.Text += $phoneGate091.Note
             $rec.Savings = $tsAnnual; $rec.Confidence = if ($phoneGate091.State -eq 'Quiet') { 'Review' } else { 'Medium' }; $rec.Tier = 1
             # BF-146 producer stamp (batch-B class (b)). Inside the reclaim branch, which is
@@ -245,9 +251,9 @@
             # that they were seen in use. Conditional-text idiom copied from
             # $idleWorkloadsList above and $tsDeviceCaveat at :73-75.
             $bundledClause091 = if ($bundledMeasuredActive091) {
-                "but the bundled Exchange Online Kiosk mailbox, Office for the Web, SharePoint, or OneDrive shows activity. Full removal would also remove mailbox/web/file access -- review whether Teams is genuinely needed before reclaiming."
+                "but ${mailboxPart091}Office for the Web, SharePoint, or OneDrive shows activity. Full removal would also remove $accessPart091 access -- review whether Teams is genuinely needed before reclaiming."
             } else {
-                "but Office for the Web usage could not be measured this run (the Microsoft 365 Apps usage report was not collected), so the bundled workloads cannot be confirmed idle. Full removal would also remove mailbox/web/file access -- confirm the bundled Exchange Online Kiosk mailbox, Office for the Web, SharePoint and OneDrive are unused before reclaiming."
+                "but Office for the Web usage could not be measured this run (the Microsoft 365 Apps usage report was not collected), so the bundled workloads cannot be confirmed idle. Full removal would also remove $accessPart091 access -- confirm ${mailboxPart091}Office for the Web, SharePoint and OneDrive are unused before reclaiming."
             }
             # PR S6 -- MONEY SENTENCE LAST (same class as the reclaim arm above): the device
             # caveat trailed the per-SKU "Annual cost:" sentence and cost this card its chip.
