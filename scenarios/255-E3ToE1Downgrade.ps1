@@ -161,7 +161,7 @@
         if ($frontlineClaimedSkus255 -contains $userE3) { return $null }
         # Seat sweep of register item 38 (2027-01-01): 080 prices its frontline move on its own first suite, which can be the one 070 removes as a duplicate (Office 365 E3 beside
         # Microsoft 365 E3). The frontline plan is then proposed for the person, and a move of the suite that stays to Office 365 E1 beside it proposes a second, different plan for
-        # the same person: the two amounts summed to the account's whole cost. This card stands down there, as it did before item 38 moved its pick. Savings-aware (the list above
+        # the same person: with 070's card the three amounts passed the account's whole cost, and the row was held at that cost. This card stands down there, as it did before item 38 moved its pick. Savings-aware (the list above
         # holds booked cards only) and limited to a frontline card on a license 070 put forward: a frontline card on another suite leaves this one to its own rules.
         if (@($frontlineClaimedSkus255 | Where-Object { Test-SkuClaimedByPrior -PriorResults $priorResults -Tags @('DUPLICATE', 'DUPLICATE_REVIEW') -Sku $_ }).Count -gt 0) { return $null }
 
