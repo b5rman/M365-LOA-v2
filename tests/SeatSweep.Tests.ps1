@@ -704,10 +704,8 @@ Describe 'SeatSweep.Grid.psd1 -- the default grid' {
         }
     }
     It 'covers the expanded Exchange review matrix without removing an existing axis' {
-        $script:grid.Shapes.Count | Should -Be 601 -Because '599 before the two F1-shaped shapes of register item 35 (SMTP sending, a service-account name); 595 before the four shapes of cards 050 and 135 (a blank meeting cell); 586 before the nine shapes of cards 030 and 040 (an automation reading beside the conversion mailbox, a blank meeting cell); 582 before the four shared computer activation shapes of audit finding 36; 578 before the four Azure Virtual Desktop shapes of cards 050 and 130 (the idle member and the legacy-protocol mailbox, each on an unread tenant and on one in use); 574 before the four Azure Virtual Desktop shapes (the email-only member on an unread tenant, one in use and one read without use, and the active member on an unread tenant); 570 before the four partial admin-role coverage shapes of audit finding 07; 564 before the six service-name shapes of 030 (measured zeros, a blank send cell, one message sent and one read, each beside seven received, a Teams web client and a mailbox that receives 150 messages); 562 before the two IMAP shapes of audit finding 10 (dated IMAP use on the web-only measured mailbox, and the same with a standalone Exchange Online Plan 2 switched off); 558 before the four Power BI viewer shapes of audit finding 34 (a Premium Per User workspace and its ordinary control, each with the Microsoft 365 E5 Power BI Pro plan on and off); 552 before the six conversion shapes of audit finding 28 (the never signed in and the dormant mailbox that receives 150 messages, beside a measured-zero calendar and a positive in each column); 533 before the nineteen calendar shapes of audit finding 28 (a measured-zero twin and a positive in each column on seven seats, and a blank cell on the standalone mailbox); 523 before the ten Copilot use shapes of the plan changes (audit finding 31); 515 before the eight Copilot use shapes of audit finding 31; 507 before the eight recorded-call shapes of the remaining telephone routes (audit finding 32); 485 before the 22 forwarding shapes of audit finding 29; 481 before the four telephone shapes of audit finding 32; 474 before the seven mailbox shapes of card 265 (2026-12-14); 465 before the nine removal and conversion DLP shapes of audit finding 37; 457 before the eight DLP twins of the remaining routes (audit finding 37); 453 before the four SharePoint-row shapes of the background-sync seat (audit finding 30); 431 before the twenty-two Exchange data loss prevention shapes of audit finding 37; 418 before the thirteen shapes of audit finding 27 (six email-only and seven web-only seats on the 1 TB boundary and the unmeasured states); 411 before the seven OneDrive storage shapes of audit finding 26; 401 before the ten hold-evidence shapes of audit finding 01 (eDiscovery, exclusion and unresolved markers); 348 before Lane B (24 Intune evidence shapes), Lane D (12 licence-state shapes) and Lane C (10 governance evidence shapes); 394 before the four room shapes and the three guest shapes (two shared-mailbox, one without Exchange) of the room provider rule and the guest netting (2026-11-22)'
-        $script:grid.Stacks.Count | Should -Be 300 -Because '295 before the five governance and Entra Suite spellings of card 232 (register item 24, merged from master); 291 before the four stacks of register item 38 (Microsoft 365 E3 and Office 365 E3, with and without Teams, in both list orders); 288 before the three stacks of register items 41 and 44 (the Entra Suite with Entra ID P1 and P2, with Microsoft 365 E3 and P2, and Office 365 E3 with its add-ons beside Microsoft 365 E3); 286 before the two stacks of card 278 with Microsoft 365 Apps for enterprise (audit finding 36); 284 before the two Teams trial stacks of audit finding 45; 280 before the four Microsoft 365 F3 stacks of audit finding 17 (both editions beside a Windows VDA license, and F3 beside Windows Enterprise E3 and beside Microsoft 365 E3); 277 before the three stacks of audit finding 10 (Office 365 E1 and Microsoft 365 E3 beside a standalone Exchange Online Plan 1, Office 365 E1 beside a standalone Plan 2); 275 before the call queue and shared phone stacks (audit finding 32, the remaining routes); 268 before the seven telephone stacks of audit finding 32; 266 before the two Exchange Online (Plan 2) stacks beside a licence that keeps the Exchange DLP right (audit finding 37); 265 before the Office 365 E1 + Office 365 F3 stack of audit finding 26; 245 before the two Teams Rooms stacks of 2026-11-21, 247 before the seven Teams Rooms follow-up stacks of 2026-11-22, 254 before the four stacks of the guest Teams Phone netting and the room provider rule, 258 before the two stacks of 085 beside a whole-account shared-mailbox route, 260 before the two stacks of 180 and 250 beside 070''s removal of the E5, 262 before the three stacks of 085''s consolidation beside 105''s Teams Phone swap (2026-11-23)'
-        (@($script:grid.Families).Count * @($script:grid.PstnData).Count *
-            $script:grid.Shapes.Count * $script:grid.Stacks.Count) | Should -Be 721200
+        # The shape and stack counts were pinned here as numbers until 2027-01-01. Two pull requests that each added a shape rewrote
+        # the same three lines and conflicted every time; the names are pinned in tests/SeatSweepGridInventory.txt instead (below).
         $script:grid.Shapes.ContainsKey('exConfirmedArchiveAbsent') | Should -BeTrue
         @($script:grid.Shapes['exConfirmedArchiveAbsent']) | Should -Contain 'archiveConfirmedAbsent'
         $confirmedAbsent = $script:grid.Traits['archiveConfirmedAbsent']
@@ -858,17 +856,33 @@ Describe 'SeatSweep.Grid.psd1 -- the default grid' {
         (& $trait 'exForwardNoRowTeamsWeb').Email | Should -BeNullOrEmpty
         foreach ($shape in 'exForwardBlankSendTeamsWeb', 'exForwardNoRowTeamsWeb', 'exForwardZeroTeamsWeb') { (& $trait $shape).TeamsUsesWeb | Should -BeTrue -Because "$shape : or 050 takes the seat before 275" }
     }
-    It 'states the grid''s size in its header comment, so the CURRENT TOTAL line cannot go stale (2026-10-22)' {
+    It 'names every shape and every stack of the grid in tests/SeatSweepGridInventory.txt, and nothing else' {
+        # One line per shape and per stack, in place of a count: a shape or a stack that silently leaves the grid fails here by
+        # name, and two pull requests that each add one touch different lines of the file, so they no longer conflict.
+        $inventory = [string[]]@(Get-Content -LiteralPath (Join-Path $PSScriptRoot 'SeatSweepGridInventory.txt'))
+        $inventory.Count | Should -BeGreaterThan 800 -Because 'non-vacuity: the grid has about 600 shapes and 290 stacks'
+        $fromGrid = [string[]](@($script:grid.Shapes.Keys | ForEach-Object { "shape $_" }) + @($script:grid.Stacks | ForEach-Object { "stack $(@($_) -join '+')" }))
+        $listed = [System.Collections.Generic.HashSet[string]]::new($inventory, [System.StringComparer]::Ordinal)
+        $present = [System.Collections.Generic.HashSet[string]]::new($fromGrid, [System.StringComparer]::Ordinal)
+        @($fromGrid | Where-Object { -not $listed.Contains($_) }) | Should -BeNullOrEmpty -Because 'a shape or a stack added to the grid gets its line in the inventory'
+        @($inventory | Where-Object { -not $present.Contains($_) }) | Should -BeNullOrEmpty -Because 'a line whose shape or stack is gone is a seat that silently left the sweep'
+    }
+    It 'keeps the inventory sorted and free of duplicates, so two additions land on different lines' {
+        $inventory = [string[]]@(Get-Content -LiteralPath (Join-Path $PSScriptRoot 'SeatSweepGridInventory.txt'))
+        $sorted = [string[]]$inventory.Clone()
+        [System.Array]::Sort($sorted, [System.StringComparer]::Ordinal)
+        $inventory | Should -BeExactly $sorted -Because 'an unsorted file invites everybody to append at the end, where two additions conflict'
+        @($inventory | Group-Object -CaseSensitive | Where-Object Count -gt 1) | Should -BeNullOrEmpty
+        @($inventory | Where-Object { $_ -cnotmatch '^(shape|stack) \S' }) | Should -BeNullOrEmpty -Because 'every line is "shape <name>" or "stack <part numbers joined with +>"'
+    }
+    It 'states no seat total in the grid''s header: every pull request that added a shape rewrote that line' {
+        # Until 2027-01-01 the header carried "CURRENT TOTAL: N seats (A shapes x B stacks ...)" and a test held it to the grid. The
+        # sweep prints the total when it runs; the header says where the names are and where an addition is described.
         $headerText = [System.IO.File]::ReadAllText($script:gridPath)
-        $sizeLine = [regex]::Match($headerText, 'CURRENT TOTAL:\s*([\d,]+) seats\s*\r?\n#\s*\((\d+) shapes x (\d+) stacks x (\d+) families x (\d+) PstnData states\) \+ (\d+) policy controls')
-        $sizeLine.Success | Should -BeTrue -Because 'the header names the four core factors and the sparse controls'
-        [int]$sizeLine.Groups[2].Value | Should -Be $script:grid.Shapes.Count
-        [int]$sizeLine.Groups[3].Value | Should -Be $script:grid.Stacks.Count
-        [int]$sizeLine.Groups[4].Value | Should -Be @($script:grid.Families).Count
-        [int]$sizeLine.Groups[5].Value | Should -Be @($script:grid.PstnData).Count
-        $extras = (Get-SweepScopeMatrix $script:grid).Count
-        [int]$sizeLine.Groups[6].Value | Should -Be $extras
-        [int]($sizeLine.Groups[1].Value -replace ',', '') | Should -Be ($script:grid.Shapes.Count * $script:grid.Stacks.Count * @($script:grid.Families).Count * @($script:grid.PstnData).Count + $extras)
+        $headerText | Should -Not -Match 'CURRENT TOTAL'
+        # The history further down still tells what the grid held at an earlier date; what may not come back is today's count.
+        $headerText.Contains("$($script:grid.Shapes.Count) shapes x $(@($script:grid.Stacks).Count) stacks") | Should -BeFalse
+        $headerText | Should -Match 'tests/SeatSweepGridInventory\.txt'
     }
     It 'carries the thirty audit-log traits, each with real booleans, a complete family table and a profile entry for the Base UPN, and the facts its group rests on (2026-10-22; the eight Copilot-intensity traits and the two first-party-agent traits 2026-10-24; the two Power Apps review controls 2026-10-24)' {
         # The worker hands each trait's _Tenant block to the swept tree's Set-AuditLogContextFields. A block that lost a key, a real boolean or the
@@ -3763,6 +3777,122 @@ Describe 'Compare-SeatSweepRuns -- the fast paths and the two threads give the r
     }
     It 'refuses a -Parallel value it does not know' {
         { Compare-SeatSweepRuns -Baseline $script:fpBase -Candidate $script:fpCand -Parallel 'Sometimes' } | Should -Throw -ExpectedMessage '*Parallel*'
+    }
+    Context 'the seats of a run split into groups, each group on a thread of its own' {
+        # With -Parallel the comparison divides each run's seats into -Groups groups and gives every group its own thread
+        # (2027-01-01: the comparison was 16.7 of a sweep's 49 minutes, all of it per-seat work). The report may not change by
+        # one character, so the fixture holds what a split gets wrong: sums whose result depends on the order of the additions,
+        # lists whose order is not the order the seats come in, a seat id carried twice and a seat without an id.
+        BeforeAll {
+            $prices = [ordered]@{ SPE_E3 = 476.04d; MCOEV = 96.00d }
+            # 29 significant digits: adding a few of these already rounds, so (a + b) + (c + d) is not ((a + b) + c) + d.
+            $long = { param([int]$i) [decimal]::Parse(('{0}.63999999999999986357579471' -f (100 + $i)), [System.Globalization.CultureInfo]::InvariantCulture) }
+            $seatsOf = {
+                param([bool]$Cand)
+                foreach ($i in 0..59) {
+                    $amount = & $long $i
+                    $recs = switch ($i % 6) {
+                        0 { @((New-SwRec -Tag 'TEAMS_PHONE_RIGHTSIZE' -Savings $amount -FlaggedSkus 'MCOEV')) }
+                        1 { @((New-SwRec -Tag 'SHELFWARE' -Savings 300d -FlaggedSkus 'SPE_E3'), (New-SwRec -Tag 'SUITE_INVERSION' -Savings $(if ($Cand) { 250d } else { 100d }) -FlaggedSkus 'SPE_E3')) }
+                        2 {
+                            if ($Cand -and $i -eq 32) { @((New-SwRec -Tag 'SHELFWARE' -Savings 10d -FlaggedSkus 'SPE_E3')) }
+                            else { @((New-SwRec -Tag 'DORMANT' -Tier 1 -Savings $(if ($Cand) { 400d } else { 462d }) -Priority 40), (New-SwRec -Tag 'SHELFWARE' -Savings 10d -FlaggedSkus 'SPE_E3')) }
+                        }
+                        3 { @((New-SwRec -Tag 'SHELFWARE' -Savings $amount -FlaggedSkus 'NOT_HELD')) }
+                        4 { @((New-SwRec -Tag 'SHELFWARE' -Savings $amount)) }
+                        5 { if ($Cand) { @((New-SwRec -Tag 'GUEST_REVIEW' -Tier 1 -Savings 462d -Priority 125 -FlaggedSkus 'SPE_E3'), (New-SwRec -Tag 'SHELFWARE' -Savings 10d -FlaggedSkus 'SPE_E3')) } else { @() } }
+                    }
+                    New-SwSeat -Shape ('s{0:00}' -f $i) -RowSav $(if ($Cand -and $i % 4 -eq 0) { $amount + 1 } else { $amount }) -RowComp $amount -SkuAnnual $prices -Recs @($recs)
+                }
+            }
+            # The baseline carries the id of s32 twice: the first copy, far ahead of the second, books other amounts. Every reader
+            # keeps the LAST seat of an id, except the co-fire pass and the ledger, which read every seat and keep an id's first pair.
+            $twin = New-SwSeat -Shape 's32' -RowSav 1d -SkuAnnual $prices -Recs @((New-SwRec -Tag 'DORMANT' -Tier 1 -Savings 300d -Priority 40), (New-SwRec -Tag 'SHELFWARE' -Savings 20d -FlaggedSkus 'SPE_E3'))
+            $noId = New-SwSeat -Shape 'noId' -SkuAnnual $prices -Recs @((New-SwRec -Tag 'SHELFWARE' -Savings 33d -FlaggedSkus 'SPE_E3'))
+            $noId.seat = ''
+            $baseSeats = @($twin) + @(& $seatsOf $false) + @($noId)
+            # The candidate holds its seats in the opposite order: a group of one run is not the same seats as that group of the other.
+            $candSeats = @(& $seatsOf $true); [array]::Reverse($candSeats)
+            $script:grBase = New-SwRun -Label 'base' -Seats $baseSeats -Files $script:swFiles -Scenarios $script:swScenarios
+            $script:grCand = New-SwRun -Label 'cand' -Seats $candSeats -Files $script:swFiles -Scenarios $script:swScenarios
+            $script:grText = { param($diff) $diff.meta.comparedUtc = 'X'; (($diff | ConvertTo-Json -Depth 12), (Format-SeatSweepMarkdown -Diff $diff -MaxRows 40)) -join "`n=====`n" }
+            $script:grNever = Compare-SeatSweepRuns -Baseline $script:grBase -Candidate $script:grCand -RemovalTags $script:swRemoval -Parallel Never
+            $script:grNeverText = & $script:grText $script:grNever
+            $script:grAmounts = @(0..59 | ForEach-Object { & $long $_ })
+        }
+        It 'gives the same report, byte for byte, with <Groups> group(s) a run' -ForEach @(
+            @{ Groups = 1 }, @{ Groups = 2 }, @{ Groups = 3 }, @{ Groups = 7 }, @{ Groups = 64 }
+        ) {
+            $split = Compare-SeatSweepRuns -Baseline $script:grBase -Candidate $script:grCand -RemovalTags $script:swRemoval -Parallel Always -Groups $Groups
+            (& $script:grText $split) | Should -BeExactly $script:grNeverText
+        }
+        It 'gives the same report with the number of groups it picks itself' {
+            $split = Compare-SeatSweepRuns -Baseline $script:grBase -Candidate $script:grCand -RemovalTags $script:swRemoval -Parallel Always
+            (& $script:grText $split) | Should -BeExactly $script:grNeverText
+        }
+        It 'holds sums that depend on the order of their additions, so adding up the groups'' own totals would show' {
+            [decimal]$inOrder = 0; foreach ($a in $script:grAmounts) { $inOrder += $a }
+            [decimal]$firstHalf = 0; foreach ($a in $script:grAmounts[0..29]) { $firstHalf += $a }
+            [decimal]$secondHalf = 0; foreach ($a in $script:grAmounts[30..59]) { $secondHalf += $a }
+            ($firstHalf + $secondHalf).ToString([System.Globalization.CultureInfo]::InvariantCulture) | Should -Not -BeExactly $inOrder.ToString([System.Globalization.CultureInfo]::InvariantCulture)
+        }
+        It 'holds every kind of entry a group returns, a seat id carried twice and a seat without an id' {
+            $d = $script:grNever
+            $d.seatsCompared | Should -Be 60
+            @($d.rows.higher).Count | Should -Be 15
+            @($d.recs.changed).Count | Should -BeGreaterThan 0
+            @($d.recs.added).Count | Should -BeGreaterThan 0
+            @($d.recs.removed).Count | Should -BeGreaterThan 0
+            @($d.invariants.breakdownAboveAnnualCost.newOnCandidate).Count | Should -Be 20 -Because 'ten seats whose two cards on one license grew, and ten whose guest card gained a second card'
+            @($d.invariants.tier1BelowAnnualCost.newOnCandidate).Count | Should -Be 9
+            @($d.invariants.tier1BelowAnnualCost.baseline).Count | Should -Be 0 -Because 'the first seat of the id carried twice books a Tier 1 figure below the cost, and the census reads the last seat of an id'
+            @($d.cofire.newPairs).Count | Should -Be 10
+            @($d.cofire.removedPairs).Count | Should -Be 1
+            @($d.cofire.removedPairs)[0] | Should -BeLike '*/s32/*(300.00 beside 20.00 *' -Because 'of an id carried twice the co-fire pass keeps the pair of the FIRST seat'
+            @($d.ledger.newOverClaims).Count | Should -Be 10
+            @($d.ledger.baseline.shared).Count | Should -Be 10
+            @($d.ledger.baseline.unheld).Count | Should -Be 10
+            $d.ledger.baseline.unattributed | Should -BeGreaterThan 0
+            $d.ledger.baseline.exemptTier1Rows | Should -Be 11 -Because 'ten seats with a Tier 1 card and the first seat of the id carried twice'
+            @($script:grBase.seats | Where-Object { $_.seat -eq '' }).Count | Should -Be 1
+        }
+        It 'stops on an error in one group, and hands back no report that looks whole' {
+            # A figure that is no number: the thread of its group cannot read it. A thread's error does not end the caller by
+            # itself, and a group that went on past it would return lists without that seat.
+            $bad = New-SwRec -Tag 'SHELFWARE' -Savings 10d -FlaggedSkus 'SPE_E3'
+            $bad.savings = 'not a number'
+            $seats = @(0..5 | ForEach-Object { New-SwSeat -Shape "e$_" -SkuAnnual ([ordered]@{ SPE_E3 = 476.04d }) -Recs @($(if ($_ -eq 4) { $bad } else { New-SwRec -Tag 'SHELFWARE' -Savings 10d -FlaggedSkus 'SPE_E3' })) })
+            $run = New-SwRun -Label 'bad' -Seats $seats -Files $script:swFiles -Scenarios $script:swScenarios
+            # Both ways a caller can be set: where errors do not end the caller, the comparison counts the threads' errors and
+            # stops itself; where they do (the suite runner's shards), the thread's own error ends it first. Either way it stops.
+            { Compare-SeatSweepRuns -Baseline $script:grBase -Candidate $run -RemovalTags $script:swRemoval -Parallel Always -Groups 3 -ErrorAction Continue } | Should -Throw -ExpectedMessage '*threads returned*'
+            { Compare-SeatSweepRuns -Baseline $script:grBase -Candidate $run -RemovalTags $script:swRemoval -Parallel Always -Groups 3 -ErrorAction Stop } | Should -Throw -ExpectedMessage '*not a number*'
+            { Compare-SeatSweepRuns -Baseline $script:grBase -Candidate $run -RemovalTags $script:swRemoval -Parallel Never } | Should -Throw
+        }
+        It 'stops on an error in a group of the seat diffs too, which would otherwise count its seats as equal' {
+            # The row's compliance figure is read by the seat diffs alone, after the groups of each run are done: a second place
+            # where a thread can fail, with its own check.
+            $seats = @(0..5 | ForEach-Object { New-SwSeat -Shape ('s{0:00}' -f $_) -SkuAnnual ([ordered]@{ SPE_E3 = 476.04d }) -Recs @((New-SwRec -Tag 'SHELFWARE' -Savings 10d -FlaggedSkus 'SPE_E3')) })
+            $seats[4].rowComp = 'not a number'
+            $run = New-SwRun -Label 'bad' -Seats $seats -Files $script:swFiles -Scenarios $script:swScenarios
+            { Compare-SeatSweepRuns -Baseline $script:grBase -Candidate $run -RemovalTags $script:swRemoval -Parallel Always -Groups 3 -ErrorAction Continue } | Should -Throw -ExpectedMessage '*seat-diff result*'
+            { Compare-SeatSweepRuns -Baseline $script:grBase -Candidate $run -RemovalTags $script:swRemoval -Parallel Always -Groups 3 -ErrorAction Stop } | Should -Throw -ExpectedMessage '*not a number*'
+            { Compare-SeatSweepRuns -Baseline $script:grBase -Candidate $run -RemovalTags $script:swRemoval -Parallel Never } | Should -Throw
+        }
+        It 'gives the same report where a run holds no seat, and where the two runs share none' {
+            $empty = New-SwRun -Label 'cand' -Seats @() -Files $script:swFiles -Scenarios $script:swScenarios
+            $other = New-SwRun -Label 'cand' -Seats @((New-SwSeat -Shape 'elsewhere' -SkuAnnual ([ordered]@{ SPE_E3 = 476.04d }) -Recs @((New-SwRec -Tag 'SHELFWARE' -Savings 10d -FlaggedSkus 'SPE_E3')))) -Files $script:swFiles -Scenarios $script:swScenarios
+            foreach ($candidate in $empty, $other) {
+                $never = Compare-SeatSweepRuns -Baseline $script:grBase -Candidate $candidate -RemovalTags $script:swRemoval -Parallel Never
+                $split = Compare-SeatSweepRuns -Baseline $script:grBase -Candidate $candidate -RemovalTags $script:swRemoval -Parallel Always -Groups 3
+                (& $script:grText $split) | Should -BeExactly (& $script:grText $never)
+                $never.seatsCompared | Should -Be 0
+                @($never.seatsOnlyInBaseline).Count | Should -Be 60
+            }
+        }
+        It 'refuses a number of groups below 0' {
+            { Compare-SeatSweepRuns -Baseline $script:grBase -Candidate $script:grCand -Parallel Always -Groups -1 } | Should -Throw -ExpectedMessage '*Groups*'
+        }
     }
 }
 

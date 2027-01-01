@@ -38,8 +38,12 @@
 #
 # The grid started as the PR #255 review sweep (laneE-adv7, 16,168 seats), ported verbatim except
 # for two shape names (gNoMbxOd5g / gNoMbxCaOd5g, which the prototype called *BigOd* while
-# setting 5 GB), and has been extended since. CURRENT TOTAL: 721,596 seats
-# (601 shapes x 300 stacks x 2 families x 2 PstnData states) + 396 policy controls -- cards 080 and 081, register item 35 (one trait, SMTP sending on an idle mailbox, and two shapes of the F1-shaped seat: SMTP sending and a service-account name; 702,424 seats before them) -- register item 24, card 232's governance and suite spellings (five stacks, no shape and no trait) -- four stacks of register item 38 (two E3 suites in both list orders; 291 before) and three stacks of register items 41 and 44 (2026-12-30; 288 before) -- cards 050 and 135, register item 5 (four shapes with a blank
+# setting 5 GB), and has been extended since. The sweep prints the seat total when it runs, and every shape and
+# stack is named in tests/SeatSweepGridInventory.txt, one per line: a new shape or stack gets its line there.
+# Since 2027-01-01 an addition is described in a comment beside its entries below, never in this header. Until
+# then every pull request that added a shape rewrote a total and the paragraph that follows, and two such pull
+# requests conflicted every time. What follows is the history up to then, newest first.
+# -- cards 080 and 081, register item 35 (one trait, SMTP sending on an idle mailbox, and two shapes of the F1-shaped seat: SMTP sending and a service-account name; 702,424 seats before them) -- register item 24, card 232's governance and suite spellings (five stacks, no shape and no trait) -- four stacks of register item 38 (two E3 suites in both list orders; 291 before) and three stacks of register items 41 and 44 (2026-12-30; 288 before) -- cards 050 and 135, register item 5 (four shapes with a blank
 # meeting cell: the idle member, the abandoned sync, the external forward signed in and dormant; 685,836 seats before them) -- cards 030 and 040, register items 2 and 5 (two traits, the automation
 # reading and the conversion mailbox with a blank meeting cell, and nine shapes; 675,468 seats before them) -- audit finding 36, shared computer activation (four shapes of the
 # active member: Yes, unreadable, unreadable beside Windows app use, not measured; two stacks: Exchange Online Kiosk and Plan 1 beside Microsoft 365 Apps
