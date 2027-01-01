@@ -3863,8 +3863,32 @@ Describe 'Compare-SeatSweepRuns -- the fast paths and the two threads give the r
             $bad.savings = 'not a number'
             $seats = @(0..5 | ForEach-Object { New-SwSeat -Shape "e$_" -SkuAnnual ([ordered]@{ SPE_E3 = 476.04d }) -Recs @($(if ($_ -eq 4) { $bad } else { New-SwRec -Tag 'SHELFWARE' -Savings 10d -FlaggedSkus 'SPE_E3' })) })
             $run = New-SwRun -Label 'bad' -Seats $seats -Files $script:swFiles -Scenarios $script:swScenarios
-            { Compare-SeatSweepRuns -Baseline $script:grBase -Candidate $run -RemovalTags $script:swRemoval -Parallel Always -Groups 3 } | Should -Throw -ExpectedMessage '*threads returned*'
+            # Both ways a caller can be set: where errors do not end the caller, the comparison counts the threads' errors and
+            # stops itself; where they do (the suite runner's shards), the thread's own error ends it first. Either way it stops.
+            { Compare-SeatSweepRuns -Baseline $script:grBase -Candidate $run -RemovalTags $script:swRemoval -Parallel Always -Groups 3 -ErrorAction Continue } | Should -Throw -ExpectedMessage '*threads returned*'
+            { Compare-SeatSweepRuns -Baseline $script:grBase -Candidate $run -RemovalTags $script:swRemoval -Parallel Always -Groups 3 -ErrorAction Stop } | Should -Throw -ExpectedMessage '*not a number*'
             { Compare-SeatSweepRuns -Baseline $script:grBase -Candidate $run -RemovalTags $script:swRemoval -Parallel Never } | Should -Throw
+        }
+        It 'stops on an error in a group of the seat diffs too, which would otherwise count its seats as equal' {
+            # The row's compliance figure is read by the seat diffs alone, after the groups of each run are done: a second place
+            # where a thread can fail, with its own check.
+            $seats = @(0..5 | ForEach-Object { New-SwSeat -Shape ('s{0:00}' -f $_) -SkuAnnual ([ordered]@{ SPE_E3 = 476.04d }) -Recs @((New-SwRec -Tag 'SHELFWARE' -Savings 10d -FlaggedSkus 'SPE_E3')) })
+            $seats[4].rowComp = 'not a number'
+            $run = New-SwRun -Label 'bad' -Seats $seats -Files $script:swFiles -Scenarios $script:swScenarios
+            { Compare-SeatSweepRuns -Baseline $script:grBase -Candidate $run -RemovalTags $script:swRemoval -Parallel Always -Groups 3 -ErrorAction Continue } | Should -Throw -ExpectedMessage '*seat-diff result*'
+            { Compare-SeatSweepRuns -Baseline $script:grBase -Candidate $run -RemovalTags $script:swRemoval -Parallel Always -Groups 3 -ErrorAction Stop } | Should -Throw -ExpectedMessage '*not a number*'
+            { Compare-SeatSweepRuns -Baseline $script:grBase -Candidate $run -RemovalTags $script:swRemoval -Parallel Never } | Should -Throw
+        }
+        It 'gives the same report where a run holds no seat, and where the two runs share none' {
+            $empty = New-SwRun -Label 'cand' -Seats @() -Files $script:swFiles -Scenarios $script:swScenarios
+            $other = New-SwRun -Label 'cand' -Seats @((New-SwSeat -Shape 'elsewhere' -SkuAnnual ([ordered]@{ SPE_E3 = 476.04d }) -Recs @((New-SwRec -Tag 'SHELFWARE' -Savings 10d -FlaggedSkus 'SPE_E3')))) -Files $script:swFiles -Scenarios $script:swScenarios
+            foreach ($candidate in $empty, $other) {
+                $never = Compare-SeatSweepRuns -Baseline $script:grBase -Candidate $candidate -RemovalTags $script:swRemoval -Parallel Never
+                $split = Compare-SeatSweepRuns -Baseline $script:grBase -Candidate $candidate -RemovalTags $script:swRemoval -Parallel Always -Groups 3
+                (& $script:grText $split) | Should -BeExactly (& $script:grText $never)
+                $never.seatsCompared | Should -Be 0
+                @($never.seatsOnlyInBaseline).Count | Should -Be 60
+            }
         }
         It 'refuses a number of groups below 0' {
             { Compare-SeatSweepRuns -Baseline $script:grBase -Candidate $script:grCand -Parallel Always -Groups -1 } | Should -Throw -ExpectedMessage '*Groups*'
