@@ -16,11 +16,12 @@
     (displayConcealedNames). Hidden user names do not matter here: only the column names and the form of the values are judged. SkipEXO is $true
     (no Exchange Online session), NoExcel is $true and AutoInstallModules is $false (nothing is installed).
 
-    WHAT IT PRINTS. Its own lines only: the label of each report, its number of rows, Microsoft's column names where one cannot be read, and the
-    verdict. No account name and no cell value. The console output of the connection and of the download is not shown, and the message of an
+    WHAT IT PRINTS. Its own lines only: which download path the reports came through (the parallel one a normal audit uses, or the sequential
+    fallback), the label of each report, its number of rows, Microsoft's column names where one cannot be read, and the verdict. No account name and no cell value. The console output of the connection and of the download is not shown, and the message of an
     error is never printed, because a message can name the environment or a person.
 
-    FILES. The tool writes no file. The reports are held in memory until it ends.
+    FILES. The tool itself writes no file. The collector it runs downloads some reports to temporary files under %TEMP% and deletes them,
+    as in every audit run. The reports are held in memory until the tool ends.
 
     WHAT IT CANNOT SEE. A change Microsoft makes after this run, or makes on a customer's tenant before the owner's. The stop inside the audit
     covers that. A report without rows has no header the reader can see, so it proves nothing: the verdict is then INCOMPLETE.
@@ -93,8 +94,22 @@ try {
     $step = 'download'
     Write-Host "Report column check: downloading the eleven usage reports (period $ReportPeriod)."
     $warn = [System.Collections.Generic.List[string]]::new()
-    $reports = & $Download $ReportPeriod $warn 6>$null 3>$null 2>$null
-    if ($reports -isnot [System.Collections.IDictionary]) { throw [System.InvalidOperationException]::new('The download returned no report table.') }
+    # The download's console lines are read for one fact, which path the reports came through, and are never printed: they can name
+    # the environment. Warnings and non-terminating errors are discarded.
+    $downloaded = @(& $Download $ReportPeriod $warn 6>&1 3>$null 2>$null)
+    $tables = @($downloaded | Where-Object { $_ -is [System.Collections.IDictionary] })
+    if ($tables.Count -eq 0) { throw [System.InvalidOperationException]::new('The download returned no report table.') }
+    $reports = $tables[$tables.Count - 1]
+    $said = @($downloaded | Where-Object { $_ -is [System.Management.Automation.InformationRecord] } | ForEach-Object { [string]$_.MessageData })
+    if (@($said | Where-Object { $_ -match '\(sequential\)|Falling back to sequential' }).Count -gt 0) {
+        Write-Host 'Report column check: the reports came through the sequential download, the fallback. The parallel download, which a normal audit uses, was not exercised.'
+    }
+    elseif (@($said | Where-Object { $_ -match '\(parallel' }).Count -gt 0) {
+        Write-Host 'Report column check: the reports came through the parallel download, the one a normal audit uses.'
+    }
+    else {
+        Write-Host 'Report column check: the collector did not say which download path it used.'
+    }
 
     $step = 'check'
     $status = $reports['ReportLoadStatus']

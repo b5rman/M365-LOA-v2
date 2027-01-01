@@ -2,7 +2,17 @@
 # Each figure is the number of stored report exports, of the Runs read, in which a value that only this report column feeds
 # shows in the export. PairedWith: the export cell is fed by two columns together, so the pair is proven, not each one.
 # Made from the exports in the owner's output folder by a script that reads counts only. No account and no cell value is in this file.
+# LiveCheck: one run of tools/Invoke-ReportColumnCheck.ps1 on a live tenant (the owner's own, by the owner). A PASS means every key and
+# every Required column of the column rules was in the header Microsoft served that day, which is the direct proof of a name the
+# stored runs prove only as one of a pair. MissingWatch: documented columns the live header did not hold.
 @{
+    LiveCheck = @{
+        Verdict      = 'PASS'
+        Date         = '2027-01-01'
+        Path         = 'parallel'
+        Reports      = 11
+        MissingWatch = @('teamsDeviceUsage|Used Chrome OS')
+    }
     Runs  = 46
     Names = @{
         'activations|Android' = @{ Runs = 40 }

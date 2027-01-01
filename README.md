@@ -622,9 +622,10 @@ LICENSE                                  # Licence terms
 - Microsoft's usage data runs about 48 hours behind.
 - **A usage report the run cannot read.** If a usage report arrives without a column the audit relies
   on, or with values in that column that are not numbers, the run treats that report as not downloaded,
-  lists it under the data collection warnings, and withholds the assessments that need it. If that
-  report is the email, Teams, OneDrive or SharePoint activity report, the run stops before the long
-  collection and says which report and column changed.
+  lists it under the data collection warnings, and the assessments that need it are withheld or say
+  that the data was not measured, as after a failed download. If that report is the email, Teams,
+  OneDrive or SharePoint activity report, the run stops before the long collection and says which
+  report and column changed.
 - **Usage-report privacy setting.** Microsoft 365 usage reports hide user names by default
   (`displayConcealedNames`, a tenant-wide setting). The run turns that off so usage can be matched
   to accounts; pass `-KeepHashedUPNs` to leave it as it is. Pass `-RestorePrivacySetting` on the

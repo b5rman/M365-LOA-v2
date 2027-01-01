@@ -37,13 +37,13 @@ BeforeAll {
 
     # Runs the tool in this process with the three doubles. Returns what it printed and the exit code it set.
     function script:Invoke-RcTool {
-        param([hashtable]$Download = (New-RcDownload), [switch]$ConnectThrows, [hashtable]$Arguments = @{})
-        $global:LoaRcDownload = $Download; $global:LoaRcConnectThrows = [bool]$ConnectThrows
+        param([hashtable]$Download = (New-RcDownload), [switch]$ConnectThrows, [hashtable]$Arguments = @{}, [string]$PathLine = '  Downloaded 11 reports in 3.2s (parallel (max 6))')
+        $global:LoaRcDownload = $Download; $global:LoaRcConnectThrows = [bool]$ConnectThrows; $global:LoaRcPathLine = $PathLine
         $global:LoaRcParams = $null; $global:LoaRcPeriod = $null; $global:LoaRcDisconnected = 0
         $global:LASTEXITCODE = $null
         $doubles = @{
             Connect    = { param($Params) $global:LoaRcParams = $Params; Write-Host 'tenant-name-leak'; Write-Warning 'tenant-name-leak'; if ($global:LoaRcConnectThrows) { throw 'tenant-name-leak in an exception' }; @{ ExoConnected = $false } }
-            Download   = { param($Period, $Warn) $global:LoaRcPeriod = $Period; Write-Host 'download-line-leak'; $global:LoaRcDownload }
+            Download   = { param($Period, $Warn) $global:LoaRcPeriod = $Period; Write-Host 'download-line-leak'; if ($global:LoaRcPathLine) { Write-Host $global:LoaRcPathLine }; $global:LoaRcDownload }
             Disconnect = { $global:LoaRcDisconnected++ }
         }
         $streams = @(& $script:rcTool @Arguments @doubles *>&1)
@@ -52,7 +52,7 @@ BeforeAll {
 }
 
 AfterAll {
-    foreach ($name in 'LoaRcDownload', 'LoaRcConnectThrows', 'LoaRcParams', 'LoaRcPeriod', 'LoaRcDisconnected') { Remove-Variable -Name $name -Scope Global -ErrorAction SilentlyContinue }
+    foreach ($name in 'LoaRcDownload', 'LoaRcConnectThrows', 'LoaRcParams', 'LoaRcPeriod', 'LoaRcDisconnected', 'LoaRcPathLine') { Remove-Variable -Name $name -Scope Global -ErrorAction SilentlyContinue }
 }
 
 Describe 'tools/Invoke-ReportColumnCheck.ps1' {
@@ -103,6 +103,24 @@ Describe 'tools/Invoke-ReportColumnCheck.ps1' {
         $ran.ExitCode | Should -Be 0
         $ran.Text | Should -Match "Teams activity: 1 row\(s\), columns read; not found, warning only: 'Meetings Organized Count'"
         $ran.Text | Should -Match 'Report column check: PASS \(11 of 11 reports read\)'
+    }
+
+    It 'says which download path the reports came through: <Expected>' -ForEach @(
+        @{ Line = '  Downloaded 11 reports in 3.2s (parallel (max 6))'; Expected = 'Report column check: the reports came through the parallel download, the one a normal audit uses.' }
+        @{ Line = '  Downloaded 11 reports in 41.0s (sequential)'; Expected = 'Report column check: the reports came through the sequential download, the fallback. The parallel download, which a normal audit uses, was not exercised.' }
+        @{ Line = ''; Expected = 'Report column check: the collector did not say which download path it used.' }
+    ) {
+        $ran = Invoke-RcTool -PathLine $Line
+        $ran.ExitCode | Should -Be 0
+        @($ran.Lines | Where-Object { $_ -ceq $Expected }).Count | Should -Be 1
+        $ran.Text | Should -Not -Match 'Downloaded 11 reports in'
+    }
+
+    It 'ends with 1 and one fixed sentence when the download returns no report table' {
+        $global:LASTEXITCODE = $null
+        $streams = @(& $script:rcTool -Connect { param($Params) @{} } -Download { param($Period, $Warn) Write-Host 'only a line' } -Disconnect { } *>&1)
+        $global:LASTEXITCODE | Should -Be 1
+        ($streams | Out-String) | Should -Match 'Report column check stopped at the download step \(InvalidOperationException\)\. Nothing more was run\.'
     }
 
     It 'ends with 1 and one fixed sentence when it cannot connect, and still ends the sessions' {

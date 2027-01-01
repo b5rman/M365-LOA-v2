@@ -27,7 +27,8 @@ function Hide-GraphSecret {
 #              display cell only. Missing: one line in the run warnings, and the report stays.
 #   StateAware every reader of the column tells "column absent" apart and has its own ruling (value = that reader). Never judged here.
 # tests/ReportReadability.Tests.ps1 removes each column Microsoft documents from an account and fails when one the audit reads is
-# in none of the lists. The Copilot usage report is left out on purpose: Get-LoaCopilotUse reads both spellings of its header.
+# in none of the lists. The Copilot usage report is not judged here: it is downloaded after this check, and its reader,
+# Get-LoaCopilotUse, reads both spellings of its activity columns. Its key column is read as before.
 $script:LoaReportColumnRules = [ordered]@{
     activeUserDetail   = @{
         Key        = 'User Principal Name'
@@ -101,8 +102,10 @@ $script:LoaReportColumnRules = [ordered]@{
         Key        = 'User Principal Name'
         Required   = @('Used Windows', 'Used Mac', 'Used Web', 'Used iOS', 'Used Android Phone')
         Numeric    = @()
-        Watch      = @('Used Chrome OS', 'Used Linux')
-        StateAware = @{}
+        Watch      = @('Used Linux')
+        # Microsoft documents 'Used Chrome OS'; the live report of 2027-01-01 did not hold it. Build-UserContext reads each of these
+        # columns only where the row has it, so its absence is told apart there and gets no warning here.
+        StateAware = @{ 'Used Chrome OS' = 'Build-UserContext' }
     }
     activations        = @{
         Key        = 'User Principal Name'
@@ -213,8 +216,9 @@ function Set-LoaReportReadability {
     .DESCRIPTION
         For a report whose key column or a Required column is missing, or whose number column holds no numbers
         (Test-LoaReportReadable): the rows are dropped, its load status becomes $false and one line names the report and the
-        columns. From there on every reader treats it as a report that did not download, which each already has a rule for;
-        nothing downstream reads a missing column as 0. A missing Watch column keeps the report and gets one line.
+        columns. From there on every reader meets what it meets after a failed download: the data tokens of
+        Get-AvailableDataTokens are withheld for the reports that have one, and a report without a token (active users, mailbox
+        usage, OneDrive usage) reads as holding no row for any account. A missing Watch column keeps the report and gets one line.
         A report that failed to download is not judged. The lines name Microsoft's columns only: no account, no cell value.
     .OUTPUTS
         Hashtable: the name of each dropped report -> the sorted names of the columns that could not be read. Empty when none.
@@ -237,7 +241,7 @@ function Set-LoaReportReadability {
             $LoadStatus[$name] = $false
             $dropped[$name] = $columns
         } elseif ($reading.MissingWatch.Count -gt 0) {
-            $message = "$label report - column(s) '$($reading.MissingWatch -join "', '")' not found; what the audit reads from them counts as not used"
+            $message = "$label report - column(s) '$($reading.MissingWatch -join "', '")' not found; what the audit reads from them is missing in this run"
         } else {
             continue
         }

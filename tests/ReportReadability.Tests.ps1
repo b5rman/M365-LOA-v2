@@ -183,8 +183,48 @@ Describe 'The column rules name every report column the audit reads' {
         $script:rrLive.Runs | Should -BeGreaterThan 10
         foreach ($name in @($rule.Required)) {
             $script:rrLive.Names.ContainsKey("$Report|$name") | Should -BeTrue -Because "'$name' of $Report needs a stored run that proves the name before it may drop a report"
-            $script:rrLive.Names["$Report|$name"].Runs | Should -BeGreaterThan 0 -Because "'$name' of $Report was never seen with a value in a stored run"
+            $entry = $script:rrLive.Names["$Report|$name"]
+            $entry.Runs | Should -BeGreaterThan 0 -Because "'$name' of $Report was never seen with a value in a stored run"
+            if ($entry.ContainsKey('PairedWith')) {
+                # The export cell is fed by two columns, so a stored run proves the pair and not this name. Its direct proof is a
+                # recorded PASS of tools/Invoke-ReportColumnCheck.ps1 on a live tenant: that run finds every Required name in the header.
+                $script:rrLive.ContainsKey('LiveCheck') | Should -BeTrue -Because "'$name' of $Report is proven only together with '$($entry.PairedWith)': record a live PASS of the check tool, or move the column to the watch list"
+                $script:rrLive.LiveCheck.Verdict | Should -BeExactly 'PASS'
+                $script:rrLive.LiveCheck.Date | Should -Match '^\d{4}-\d{2}-\d{2}$'
+                $script:rrLive.LiveCheck.Path | Should -BeIn @('parallel', 'sequential')
+            }
         }
+    }
+
+    It 'the key of <Report> is proven by a column a stored run proves alone' -ForEach $rrReportCases {
+        $rule = Get-LoaReportColumnRule -ReportName $Report
+        $alone = @(@($rule.Required) + @($rule.Watch) + @($rule.StateAware.Keys) | Where-Object {
+                $script:rrLive.Names.ContainsKey("$Report|$_") -and $script:rrLive.Names["$Report|$_"].Runs -gt 0 -and -not $script:rrLive.Names["$Report|$_"].ContainsKey('PairedWith') })
+        $alone.Count | Should -BeGreaterThan 0 -Because "a value of $Report reaches an account only through '$($rule.Key)', so one column proven alone proves the key"
+    }
+
+    It 'a column the live header lacked is on no list that speaks: it would warn on every run' {
+        # The owner's live run of 2027-01-01 found every Required column and all but one Watch column. Microsoft documents that one and
+        # does not serve it, so as a Watch column it would put a warning into every run of every tenant.
+        @($script:rrLive.LiveCheck.MissingWatch).Count | Should -BeGreaterThan 0
+        foreach ($missing in @($script:rrLive.LiveCheck.MissingWatch)) {
+            $report, $column = $missing -split '\|', 2
+            $rule = Get-LoaReportColumnRule -ReportName $report
+            @($rule.Required) | Should -Not -Contain $column
+            @($rule.Watch) | Should -Not -Contain $column -Because "'$column' of $report is not in the live header"
+            @($rule.StateAware.Keys) | Should -Contain $column -Because 'its reader must be one that tells an absent column apart'
+            $rows = @((New-RrReports -WithoutReport $report -WithoutColumn $column)[$report])
+            $reading = Test-LoaReportReadable -ReportName $report -Rows $rows
+            $reading.Readable | Should -BeTrue
+            @($reading.MissingWatch).Count | Should -Be 0
+        }
+    }
+
+    It 'the stored runs prove some names only as a pair, so the rule above has something to decide' {
+        $paired = @($script:rrLive.Names.Keys | Where-Object { $script:rrLive.Names[$_].ContainsKey('PairedWith') })
+        $paired.Count | Should -BeGreaterThan 10
+        $requiredPaired = @($paired | Where-Object { $report, $column = $_ -split '\|', 2; $column -in @((Get-LoaReportColumnRule -ReportName $report).Required) })
+        $requiredPaired.Count | Should -BeGreaterThan 10
     }
 
     It 'the rules of <Report> are well formed' -ForEach $rrReportCases {
@@ -398,7 +438,7 @@ Describe 'Set-LoaReportReadability' {
         $d.Status['teamsActivity'] | Should -BeTrue
         @($d.Reports['teamsActivity']).Count | Should -Be 1
         $d.Warnings.Count | Should -Be 1
-        $d.Warnings[0] | Should -BeExactly "Teams activity report - column(s) 'Meetings Organized Count' not found; what the audit reads from them counts as not used"
+        $d.Warnings[0] | Should -BeExactly "Teams activity report - column(s) 'Meetings Organized Count' not found; what the audit reads from them is missing in this run"
     }
 
     It 'names a missing column and a column of non-numbers of one report in one line, sorted' {
