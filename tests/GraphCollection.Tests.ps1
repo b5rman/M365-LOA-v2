@@ -242,6 +242,9 @@ Describe 'Get-GraphReports parallel download token' {
             }
             $resp
         }
+        # The sequential tests below are about the token. Their reports hold a name column only, which the column check of register
+        # item 68 would rightly drop, so those tests replace the check ($script:skipColumnCheck); the pool test runs the real one.
+        $script:skipColumnCheck = { Mock Set-LoaReportReadability -ModuleName GraphCollection { @{} } }
         Mock Download-GraphReport -ModuleName GraphCollection { @([pscustomobject]@{ 'User Principal Name' = 'seq@contoso.com' }) }
         Mock Download-GraphReportNoPeriod -ModuleName GraphCollection { @([pscustomobject]@{ 'User Principal Name' = 'seq@contoso.com' }) }
         Mock Invoke-GraphWithRetry -ModuleName GraphCollection { throw 'the Copilot reports are not under test' }
@@ -249,10 +252,19 @@ Describe 'Get-GraphReports parallel download token' {
         Mock Write-Host -ModuleName GraphCollection { $script:hostLines.Add([string]$Object) }
     }
 
-    It 'downloads all 11 reports, the first included, through the parallel pool with the token of the signed request' {
+    It 'downloads all 11 reports, the first included, through the parallel pool with the token of the signed request (<Name>)' -ForEach @(
+        @{ Name = 'every column the audit relies on'; Without = '' }
+        @{ Name = 'no Send Count column'; Without = 'Send Count' }
+    ) {
         # The real runspace pool runs against a loopback socket that records each request line and
         # Authorization header and answers with a UTF-8 CSV that starts with a byte order mark.
-        $csv = "Report Refresh Date,User Principal Name,Display Name`r`n2026-10-30,user1@contoso.com,$script:accentedName`r`n"
+        # One CSV answers all eleven requests, so it holds every column the column rules name for any report (register item 68):
+        # the real column check then judges rows the pool parsed, and drops the one report whose required column is left out.
+        $ruleColumns = @(foreach ($rule in (Get-LoaReportColumnRule).Values) { @($rule.Key) + @($rule.Required) + @($rule.Watch) }) | Select-Object -Unique
+        $columns = @('Report Refresh Date', 'User Principal Name', 'Display Name') + @($ruleColumns | Where-Object { $_ -notin @('User Principal Name', $Without) })
+        $values = @('2026-10-30', 'user1@contoso.com', $script:accentedName) + @(4..$columns.Count | ForEach-Object { '7' })
+        $columns.Count | Should -BeGreaterThan 60
+        $csv = (($columns | ForEach-Object { '"' + $_ + '"' }) -join ',') + "`r`n" + ($values -join ',') + "`r`n"
         $utf8 = [System.Text.UTF8Encoding]::new($true)
         $body = [Convert]::ToBase64String([byte[]]($utf8.GetPreamble() + $utf8.GetBytes($csv)))
         $listener = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Loopback, 0)
@@ -309,15 +321,24 @@ Describe 'Get-GraphReports parallel download token' {
         }
         $requests | Should -Contain "GET /v1.0/reports/getOffice365ActiveUserDetail(period='D90') HTTP/1.1|Authorization: Bearer $script:testToken"
         $requests | Should -Contain "GET /v1.0/reports/getOffice365ActivationsUserDetail HTTP/1.1|Authorization: Bearer $script:testToken"
-        foreach ($var in $script:reportVars) { $result.ReportLoadStatus[$var] | Should -BeTrue -Because "$var downloaded" }
+        # The reports that hold every required column count as downloaded; the one without Send Count is dropped by the real check.
+        $dropped = @(if ($Without) { 'emailActivity' })
+        foreach ($var in $script:reportVars) {
+            if ($var -in $dropped) { $result.ReportLoadStatus[$var] | Should -BeFalse -Because "$var lacks '$Without'" }
+            else { $result.ReportLoadStatus[$var] | Should -BeTrue -Because "$var downloaded" }
+        }
+        @($result.UnreadableReports.Keys) -join '|' | Should -BeExactly ($dropped -join '|')
+        if ($Without) { @($result.UnreadableReports['emailActivity']) | Should -Be @($Without); @($result.emailActivity).Count | Should -Be 0 }
         # The pool parses the same rows the sequential path reads from its file: the byte order mark
         # is gone from the first header and a name outside ASCII arrives intact.
         $result.activeUserDetail[0].'Report Refresh Date' | Should -BeExactly '2026-10-30'
         $result.activeUserDetail[0].'Display Name' | Should -BeExactly $script:accentedName
+        $result.teamsActivity[0].'Call Count' | Should -BeExactly '7'
     }
 
     It 'reads the token off a call Graph answers with 200 itself, never off a usage report that redirects' {
         # noHeader keeps this test off the pool: no token, so the sequential path runs on the mocks.
+        . $script:skipColumnCheck
         $script:tokenMode = 'noHeader'
         $null = Get-GraphReports -ReportPeriod 'D90' -SkippedWarnings ([System.Collections.Generic.List[string]]::new())
         $script:responseCalls | Should -Be @($script:orgTokenUri)
@@ -328,6 +349,7 @@ Describe 'Get-GraphReports parallel download token' {
         @{ Name = 'the token call fails'; Mode = 'throws'; Warn = 'WARN|Could not read the Graph bearer token for the parallel report downloads: Forbidden: the request had Authorization: Bearer [[]REDACTED]' }
         @{ Name = 'the signed request carries no Authorization header'; Mode = 'noHeader'; Warn = 'WARN|No Graph bearer token for the parallel report downloads: the signed request carried no Authorization header' }
     ) {
+        . $script:skipColumnCheck
         $script:tokenMode = $Mode
         $result = Get-GraphReports -ReportPeriod 'D90' -SkippedWarnings ([System.Collections.Generic.List[string]]::new())
 
