@@ -840,10 +840,32 @@ Describe 'The whole scenario set, the row and the remediation package (audit fin
         @($swap[0].Users | ForEach-Object { $_.UPN }) | Should -Be @($script:tpUpn)
     }
 
-    It 'the check #453 left open: where 090 stands down beside a duplicate, the package removes that duplicate and proposes no Teams swap' {
-        $run = Invoke-TpChain -Seat (New-TpSeat -Skus 'SPE_E5', 'SPE_E5_CALLINGMINUTES')
-        @($run.Recs | Where-Object { $_.Tag -eq 'TEAMS_UNBUNDLING' }).Count | Should -Be 0
-        $run.Packages | Should -Be @('Remove suite-covered standalone licenses')
+    # Register item 38 (owner decision 2026-12-30): 090 now looks at the suite the duplicate finding leaves, here the edition with Calling Minutes, and no longer at the one being
+    # removed. The telephone gate holds that swap (a calling-minutes edition beside the built-in Phone System), so the card is a EUR 0 review that is not filed in any package.
+    It 'the check #453 left open: beside a duplicate, 090 looks at the suite that stays and is held for the telephone service; the package removes that duplicate and proposes no Teams swap, in either order' {
+        foreach ($order in @(, @('SPE_E5', 'SPE_E5_CALLINGMINUTES')) + @(, @('SPE_E5_CALLINGMINUTES', 'SPE_E5'))) {
+            $run = Invoke-TpChain -Seat (New-TpSeat -Skus $order)
+            $swap = @($run.Recs | Where-Object { $_.Tag -eq 'TEAMS_UNBUNDLING' })
+            $swap.Count | Should -Be 1
+            $swap[0].Savings | Should -BeOfType ([decimal])
+            $swap[0].Savings | Should -Be 0d
+            $swap[0].Confidence | Should -BeExactly 'Review'
+            $swap[0].Tier | Should -Be 2
+            $swap[0].Metadata['RemediationIneligible'] | Should -BeTrue
+            @($swap[0].Metadata['TeamsPhoneBlockedSkus']) | Should -Be @('SPE_E5_CALLINGMINUTES') -Because 'the held swap is of the suite 070 did not put forward'
+            $swap[0].Metadata.ContainsKey('FlaggedSkus') | Should -BeFalse -Because 'a held card claims no license'
+            $run.Money | Should -Be 732.48d
+            $run.Earning | Should -Be 'DUPLICATE'
+            $run.Packages | Should -Be @('Remove suite-covered standalone licenses')
+        }
+    }
+    It '(control) one E5 with Calling Minutes and no duplicate: 090 is held for the telephone service the same way and nothing is packaged' {
+        $run = Invoke-TpChain -Seat (New-TpSeat -Skus 'SPE_E5_CALLINGMINUTES')
+        $swap = @($run.Recs | Where-Object { $_.Tag -eq 'TEAMS_UNBUNDLING' })
+        $swap.Count | Should -Be 1
+        $swap[0].Savings | Should -Be 0d
+        @($swap[0].Metadata['TeamsPhoneBlockedSkus']) | Should -Be @('SPE_E5_CALLINGMINUTES')
+        $run.Money | Should -Be 0d
     }
 }
 

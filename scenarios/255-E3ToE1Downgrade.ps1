@@ -36,7 +36,8 @@
             if ($tenant -and $tenant.SkuData -and $tenant.SkuData.E3Suites) { $tenant.SkuData.E3Suites }
             else { @('SPE_E3','MICROSOFT365_E3','ENTERPRISEPACK') }
         ) | Where-Object { $_ -notmatch 'Unattended_License' }
-        $userE3 = $ctx.SkuList | Where-Object { $_ -in $e3Suites } | Select-Object -First 1
+        # Register item 38 (owner decision 2026-12-30): the pick is the first E3 that 070 has NOT put forward, so the card no longer depends on the order of the license list.
+        $userE3 = $ctx.SkuList | Where-Object { $_ -in $e3Suites -and -not (Test-SkuClaimedByPrior -PriorResults $priorResults -Tags @('DUPLICATE', 'DUPLICATE_REVIEW') -Sku $_) } | Select-Object -First 1
         if (-not $userE3) { return $null }
 
         # PR #49 family defer, closing the gap the Round-4 PR 1 review found: 255 was the
@@ -44,8 +45,8 @@
         # A prior 070 DUPLICATE/DUPLICATE_REVIEW claim on this exact E3 already books its
         # FULL cost as redundant-SKU savings -- booking a downgrade delta for the same
         # licence beside it over-sums and contradicts (070 says the licence is removable,
-        # this card would say downgrade it).
-        if (Test-SkuClaimedByPrior -PriorResults $priorResults -Tags @('DUPLICATE', 'DUPLICATE_REVIEW') -Sku $userE3) { return $null }
+        # this card would say downgrade it). Since register item 38 the claim is read in the pick above: with every held E3
+        # claimed there is no pick and the card returns there.
 
         # Must use web/mobile only (no desktop apps)
         if ($ctx.UsesDesktop) { return $null }
@@ -158,6 +159,11 @@
             }
         }
         if ($frontlineClaimedSkus255 -contains $userE3) { return $null }
+        # Seat sweep of register item 38 (2027-01-01): 080 prices its frontline move on its own first suite, which can be the one 070 removes as a duplicate (Office 365 E3 beside
+        # Microsoft 365 E3). The frontline plan is then proposed for the person, and a move of the suite that stays to Office 365 E1 beside it proposes a second, different plan for
+        # the same person: with 070's card the three amounts passed the account's whole cost, and the row was held at that cost. This card stands down there, as it did before item 38 moved its pick. Savings-aware (the list above
+        # holds booked cards only) and limited to a frontline card on a license 070 put forward: a frontline card on another suite leaves this one to its own rules.
+        if (@($frontlineClaimedSkus255 | Where-Object { Test-SkuClaimedByPrior -PriorResults $priorResults -Tags @('DUPLICATE', 'DUPLICATE_REVIEW') -Sku $_ }).Count -gt 0) { return $null }
 
         # BF-160 -- 085-SuiteInversion (Priority 85, runs first) recommends UPGRADING this E3
         # plus its paid add-ons to E5, which is the opposite advice to a downgrade-to-E1. The
@@ -622,7 +628,13 @@
         $disabledPlans255 = if ($tenant -and $tenant.ContainsKey('UserDisabledPlansMap') -and $tenant.UserDisabledPlansMap -and
                                 $tenant.UserDisabledPlansMap.ContainsKey($ctx.UPN)) { $tenant.UserDisabledPlansMap[$ctx.UPN] } else { $null }
         $claimedSkus255 = Get-PriorClaimedSkus -PriorResults $priorResults
-        $survivorPool255 = @($ctx.SkuList | Where-Object { $_ -notin $claimedSkus255 })
+        # Register item 36 (owner decision 2026-12-30): a licence 070 put forward only because THIS E3 covers it, and that Office 365 E1 does not cover, is no duplicate once
+        # the E3 is moved (Enterprise Mobility + Security E3, a standalone Entra ID P1 or Intune beside Microsoft 365 E3). It stays with the new plan, so it is a survivor here
+        # and keeps supplying what it includes; where this card books, 070's claim on it is withdrawn at the stamp below. A second E3 beside this one is not such a licence.
+        # A claim that another licence that stays still covers (Entra ID P1 beside Enterprise Mobility + Security E3) is not returned: it stays claimed, under that provider.
+        $reattributed255 = @{}
+        $keptDuplicates255 = Get-LoaDuplicateClaimsOnMovedSuite -PriorResults $priorResults -MovedSku $userE3 -TargetSku $e1Sku -SkuData $tenant.SkuData -SuiteClass @($e3Suites) -Ctx $ctx -Tenant $tenant -Reattributed $reattributed255
+        $survivorPool255 = @($ctx.SkuList | Where-Object { $_ -notin $claimedSkus255 -or $_ -in $keptDuplicates255 })
         # AUDIT FINDING 27 -- STORED ONEDRIVE DATA (owner decisions 2026-12-03; twin of 190's E3_TO_E1 arm). The downgrade is booked only when the account's stored
         # bytes are shown to fit what remains: the licences that stay plus the E1 target (Helpers' Get-LoaOneDriveFitAfterSwap -- raw bytes, largest allowance, never
         # a sum). No measurement (no usage row, no bytes column) keeps the booking with a disclosure; an unreadable value for this account, or bytes that do not fit,
@@ -1025,6 +1037,9 @@
         # $netAnnualSave is first set. The Cloud PC block card returns earlier with Savings 0
         # and is likewise unstamped.
         if ($rec.Savings -gt 0) { $rec.Metadata.FlaggedSkus = [string[]]@($userE3) }
+        # Register item 36: only a BOOKED move withdraws 070's claim on the licences that stay with Office 365 E1. A held or hedged card moves nothing, and 070's claim stands: the engine step reads this card's saving.
+        # Invoke-Scenarios settles it after its hold steps (Helpers' Complete-LoaMoveClaim): a hold can still take this card's saving.
+        if (@($keptDuplicates255).Count -gt 0 -or $reattributed255.Count -gt 0) { $rec.Metadata['PendingKeptDuplicates'] = @{ Skus = [string[]]@($keptDuplicates255); MovedSku = [string]$userE3; TargetSku = [string]$e1Sku; Reattributed = $reattributed255 } }
         if ($ctx.CaScopeEvidence -and $userE3Family -in 'SPE_E3','MICROSOFT365_E3' -and $srcBundlesEntraP1 -and -not $survivesCa255) {
             $rec.Metadata.CaScopeNote = (Get-LoaCaEvidenceView $ctx).General.Note
             $rec.Metadata.CaReplacement = $addCa

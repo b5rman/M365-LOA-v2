@@ -298,8 +298,11 @@
                     $rec.Tag = 'BACKGROUND_SYNC'; $rec.Category = 'Background Sync Only'
                     $rec.Text = "User shows $spZeroWord050 M365 activity (no emails, chats, or $spFiles050), but OneDrive synced $(Get-LoaCountPhrase -Count $ctx.ODSynced -Singular 'file') in the background. The last Entra sign-in was $(Get-LoaCountPhrase -Count $ctx.DaysSinceSignIn -Singular 'day') ago, which contradicts the abandoned-device reading this pattern usually indicates.$spNote050 Review device status and whether the account is actively used -- no saving is claimed on this evidence."
                     $rec.Savings = 0; $rec.Confidence = 'Review'; $rec.Tier = 2
-                    # Audit finding 30: with an unreadable SharePoint count no card under this tag takes a package.
-                    if ($spReading050 -eq 'ValueUnread') { $rec.Metadata['RemediationIneligible'] = $true }
+                    # Register item 50 (owner, 2026-12-31): no card under this tag that books nothing takes a package, because the only
+                    # packaged action reclaims the license. The short summary stays as it was, except beside an unreadable SharePoint count
+                    # (audit finding 30), where it asks to check the conditions first.
+                    $rec.Metadata['RemediationIneligible'] = $true
+                    if ($spReading050 -ne 'ValueUnread' -and $tenant -and $tenant['IncludeAssessmentText']) { $rec.Metadata.Presentation = @{ SummaryStands = $true } }
                     return $rec
                 }
 
@@ -330,7 +333,9 @@
                     $rec.Tag = 'BACKGROUND_SYNC'; $rec.Category = 'Background Sync Only'
                     $rec.Text = "User shows 0 recorded interactive M365 activity (no emails, chats, or $spFiles050), but OneDrive synced $(Get-LoaCountPhrase -Count $ctx.ODSynced -Singular 'file') in the background. Microsoft 365 desktop, web and mobile app usage could not be measured this run (the Microsoft 365 Apps usage report was not collected), so an active Office web or mobile session cannot be ruled out -- and one would contradict the abandoned-device reading this pattern usually indicates.$spNote050 Review device status and whether the account is actively used -- no saving is claimed on this evidence."
                     $rec.Savings = 0; $rec.Confidence = 'Review'; $rec.Tier = 2
-                    if ($spReading050 -eq 'ValueUnread') { $rec.Metadata['RemediationIneligible'] = $true }
+                    # Register item 50: no package here either, and the short summary stays, as on the arm above.
+                    $rec.Metadata['RemediationIneligible'] = $true
+                    if ($spReading050 -ne 'ValueUnread' -and $tenant -and $tenant['IncludeAssessmentText']) { $rec.Metadata.Presentation = @{ SummaryStands = $true } }
                     return $rec
                 }
 
