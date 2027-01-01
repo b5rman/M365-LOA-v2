@@ -428,6 +428,20 @@ function Assert-PesterEngine {
     return [string]$candidates[0].ModuleBase
 }
 
+function Initialize-PesterRegistryKey {
+    # Creates the key under which Pester keeps every TestRegistry drive, before any shard starts. Pester 5.7.1 looks for
+    # the key and then creates it, in two steps (Get-TempRegistry), when a test file starts: on a machine that has no such
+    # key yet, as a fresh CI runner, two shards can both find it missing, and the one that creates it second loses its
+    # whole test file to 'A key in this path already exists'. CreateSubKey creates the key or opens the one that is
+    # there, in one call, and leaves everything in it alone.
+    # -SubKey lets a test use a key of its own.
+    param([string]$SubKey = 'Software\Pester')
+    try { [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey($SubKey).Dispose() }
+    catch {
+        throw "The registry key HKEY_CURRENT_USER\$SubKey could not be created ($($_.Exception.GetBaseException().Message)). Pester needs it for every test file, so no shard was started."
+    }
+}
+
 function Get-ModulePrereleaseLabel {
     # The prerelease label of a module (PrivateData.PSData.Prerelease), or ''. Get-Module -ListAvailable gives both
     # levels as hashtables; anything else is read by property.
@@ -1007,7 +1021,7 @@ function Write-ShardResult {
 
 Export-ModuleMember -Function Format-Duration, Get-SuiteTestFile, Get-SuiteTiming, Get-SuitePlan,
     Read-ShardResult, Get-ShardFailure, Get-ContainerCountFailure, Get-SuiteTotal,
-    ConvertTo-PinList, ConvertTo-PesterVersion, Get-PesterHostRequirement, Assert-PesterEngine, Get-SuiteSourceReceipt, Format-SuiteReceipt,
+    ConvertTo-PinList, ConvertTo-PesterVersion, Get-PesterHostRequirement, Assert-PesterEngine, Initialize-PesterRegistryKey, Get-SuiteSourceReceipt, Format-SuiteReceipt,
     Assert-SuiteRequest, Clear-SuiteOutput, Get-SuitePlanDocument, Get-SuiteResultDocument, Format-SuiteSummary,
     Get-SuiteSlice, Read-SuiteSliceResult, Get-SuiteMerge, Format-SuiteMergeSummary, Get-SuiteMergeDocument,
     Get-MeasuredDuration, Format-SuiteTiming, Save-SuiteTiming,
