@@ -16,6 +16,268 @@ function Hide-GraphSecret {
     return "$Message" -replace '(Bearer\s+)[A-Za-z0-9\-_\.]{20,}','$1[REDACTED]' -replace '(eyJ[A-Za-z0-9\-_=]{10,}\.[A-Za-z0-9\-_=]+\.[A-Za-z0-9\-_=]*)','[REDACTED-JWT]'
 }
 
+# The usage report columns the audit relies on (register item 68). A cell is read by its column's name: a name that is not in the
+# report gives nothing, and the number readers turn nothing into 0. Test-LoaReportReadable judges each downloaded report against
+# these rules, once, in Get-GraphReports.
+#   Key        the column that names the account. Always required.
+#   Required   a reader turns its absence into 0 or "not used", AND a stored real run proves the name is a live one
+#              (tests/ReportReadability.LiveNames.psd1). Missing: the report counts as not downloaded.
+#   Numeric    the Required columns that hold numbers: a column of non-numbers is unreadable too.
+#   Watch      read the same way, but no stored run proves the name, or the reader accepts a report without it, or it feeds a
+#              display cell only. Missing: one line in the run warnings, and the report stays.
+#   StateAware every reader of the column tells "column absent" apart and has its own ruling (value = that reader). Never judged here.
+# tests/ReportReadability.Tests.ps1 removes each column Microsoft documents from an account and fails when one the audit reads is
+# in none of the lists. The Copilot usage report is left out on purpose: Get-LoaCopilotUse reads both spellings of its header.
+$script:LoaReportColumnRules = [ordered]@{
+    activeUserDetail   = @{
+        Key        = 'User Principal Name'
+        Required   = @('Exchange Last Activity Date', 'Teams Last Activity Date', 'OneDrive Last Activity Date', 'SharePoint Last Activity Date')
+        Numeric    = @()
+        Watch      = @('Is Deleted', 'Has Exchange License', 'Has Teams License', 'Has OneDrive License', 'Has SharePoint License')
+        StateAware = @{}
+    }
+    m365AppDetail      = @{
+        Key        = 'User Principal Name'
+        Required   = @(
+            'Outlook (Windows)', 'Word (Windows)', 'Excel (Windows)', 'PowerPoint (Windows)', 'OneNote (Windows)',
+            'Outlook (Mac)', 'Word (Mac)', 'Excel (Mac)', 'PowerPoint (Mac)', 'OneNote (Mac)',
+            'Outlook (Mobile)', 'Word (Mobile)', 'Excel (Mobile)', 'PowerPoint (Mobile)', 'OneNote (Mobile)',
+            'Outlook (Web)', 'Word (Web)', 'Excel (Web)', 'PowerPoint (Web)', 'OneNote (Web)'
+        )
+        Numeric    = @()
+        Watch      = @()
+        StateAware = @{ 'Windows' = 'Build-UserContext'; 'Teams (Windows)' = 'Build-UserContext' }
+    }
+    emailActivity      = @{
+        Key        = 'User Principal Name'
+        Required   = @('Send Count', 'Receive Count', 'Read Count')
+        Numeric    = @('Send Count', 'Receive Count', 'Read Count')
+        Watch      = @()
+        StateAware = @{ 'Meeting Created Count' = 'Get-LoaCalendarUseReading'; 'Meeting Interacted Count' = 'Get-LoaCalendarUseReading' }
+    }
+    teamsActivity      = @{
+        Key        = 'User Principal Name'
+        Required   = @('Team Chat Message Count', 'Private Chat Message Count', 'Call Count', 'Meeting Count')
+        Numeric    = @('Team Chat Message Count', 'Private Chat Message Count', 'Call Count', 'Meeting Count')
+        Watch      = @('Meetings Organized Count')
+        StateAware = @{}
+    }
+    oneDriveActivity   = @{
+        Key        = 'User Principal Name'
+        Required   = @('Viewed Or Edited File Count', 'Synced File Count', 'Shared Internally File Count', 'Shared Externally File Count')
+        Numeric    = @('Viewed Or Edited File Count', 'Synced File Count', 'Shared Internally File Count', 'Shared Externally File Count')
+        Watch      = @()
+        StateAware = @{}
+    }
+    sharePointActivity = @{
+        Key        = 'User Principal Name'
+        Required   = @('Viewed Or Edited File Count', 'Shared Internally File Count', 'Shared Externally File Count', 'Visited Page Count')
+        Numeric    = @('Viewed Or Edited File Count', 'Shared Internally File Count', 'Shared Externally File Count', 'Visited Page Count')
+        Watch      = @()
+        StateAware = @{}
+    }
+    mailboxUsage       = @{
+        Key        = 'User Principal Name'
+        Required   = @('Storage Used (Byte)')
+        Numeric    = @('Storage Used (Byte)')
+        Watch      = @('Item Count', 'Has Archive')
+        StateAware = @{}
+    }
+    emailAppUsage      = @{
+        Key        = 'User Principal Name'
+        Required   = @('Outlook For Windows', 'Outlook For Mac', 'Outlook For Web', 'Outlook For Mobile', 'Other For Mobile', 'IMAP4 App', 'SMTP App')
+        Numeric    = @()
+        Watch      = @('POP3 App')
+        StateAware = @{}
+    }
+    oneDriveUsage      = @{
+        Key        = 'Owner Principal Name'
+        Required   = @('Storage Used (Byte)')
+        Numeric    = @('Storage Used (Byte)')
+        Watch      = @()
+        StateAware = @{ 'File Count' = 'Get-LoaOneDriveStorageState' }
+    }
+    teamsDeviceUsage   = @{
+        Key        = 'User Principal Name'
+        Required   = @('Used Windows', 'Used Mac', 'Used Web', 'Used iOS', 'Used Android Phone')
+        Numeric    = @()
+        Watch      = @('Used Chrome OS', 'Used Linux')
+        StateAware = @{}
+    }
+    activations        = @{
+        Key        = 'User Principal Name'
+        Required   = @('Product Type', 'Windows', 'Mac', 'iOS', 'Android')
+        Numeric    = @()
+        Watch      = @('Windows 10 Mobile')
+        StateAware = @{ 'Activated On Shared Computer' = 'Build-UserContext' }
+    }
+}
+
+function Get-LoaReportColumnRule {
+    <#
+    .SYNOPSIS
+        The column rules of one usage report, or the whole table without -ReportName. $null for a report that has none.
+    .PARAMETER ReportName
+        The report's name in Get-GraphReports (emailActivity, mailboxUsage, ...).
+    #>
+    param([string]$ReportName)
+    if (-not $PSBoundParameters.ContainsKey('ReportName')) { return $script:LoaReportColumnRules }
+    if ($script:LoaReportColumnRules.Contains($ReportName)) { return $script:LoaReportColumnRules[$ReportName] }
+    return $null
+}
+
+# A number column is unreadable when more than this share of its filled cells holds no digit at all ("Unlimited", "N/A").
+$script:LoaReportUnreadableShare = 0.5
+# A number column is judged only with at least this many filled cells: one odd cell on a small tenant decides nothing.
+$script:LoaReportMinJudgedCells = 10
+
+function Test-LoaReportReadable {
+    <#
+    .SYNOPSIS
+        Can the audit read the columns it relies on in one downloaded usage report?
+    .DESCRIPTION
+        Judged against the column rules (Get-LoaReportColumnRule). Not readable: the key column or a Required column is not in the
+        header, or a Numeric column holds no digit in more than $script:LoaReportUnreadableShare of its filled cells, judged from
+        $script:LoaReportMinJudgedCells filled cells on. A blank cell counts for neither side: whether Microsoft ever leaves a count
+        blank for an idle account is not known, and a rule that read blank as unreadable could drop a report on a quiet tenant.
+        A cell that holds a digit counts as a number, whatever else it holds: the readers of today take "1,234".
+        A report with no rows, and a report without rules, is readable: an empty download is a quiet tenant.
+    .OUTPUTS
+        Hashtable: Readable [bool], MissingRequired, UnreadableNumeric, MissingWatch (sorted [string[]]), RowCount [int].
+    #>
+    param(
+        [Parameter(Mandatory)][string]$ReportName,
+        [AllowNull()][object[]]$Rows
+    )
+    $reading = @{ Readable = $true; MissingRequired = [string[]]@(); UnreadableNumeric = [string[]]@(); MissingWatch = [string[]]@(); RowCount = 0 }
+    $present = @($Rows | Where-Object { $null -ne $_ })
+    $reading.RowCount = $present.Count
+    $rule = Get-LoaReportColumnRule -ReportName $ReportName
+    if ($null -eq $rule -or $present.Count -eq 0) { return $reading }
+
+    $header = @($present[0].PSObject.Properties.Name)
+    $missingRequired = [string[]]@(@($rule.Key) + @($rule.Required) | Where-Object { $_ -notin $header })
+    $missingWatch = [string[]]@(@($rule.Watch) | Where-Object { $_ -notin $header })
+    $unreadable = [System.Collections.Generic.List[string]]::new()
+    foreach ($name in @($rule.Numeric)) {
+        if ($name -notin $header) { continue }
+        $filled = 0; $withoutDigit = 0
+        foreach ($row in $present) {
+            $cell = $row.PSObject.Properties[$name]
+            if ($null -eq $cell -or [string]::IsNullOrWhiteSpace([string]$cell.Value)) { continue }
+            $filled++
+            if ([string]$cell.Value -notmatch '\d') { $withoutDigit++ }
+        }
+        if ($filled -ge $script:LoaReportMinJudgedCells -and ($withoutDigit / $filled) -gt $script:LoaReportUnreadableShare) { $unreadable.Add($name) }
+    }
+    $unreadableNumeric = [string[]]$unreadable.ToArray()
+    [Array]::Sort($missingRequired, [StringComparer]::Ordinal)
+    [Array]::Sort($missingWatch, [StringComparer]::Ordinal)
+    [Array]::Sort($unreadableNumeric, [StringComparer]::Ordinal)
+    $reading.MissingRequired = $missingRequired
+    $reading.MissingWatch = $missingWatch
+    $reading.UnreadableNumeric = $unreadableNumeric
+    $reading.Readable = ($missingRequired.Count -eq 0 -and $unreadableNumeric.Count -eq 0)
+    return $reading
+}
+
+# What each report is called where the run speaks of it (the Secure console, the run warnings).
+$script:LoaReportLabels = @{
+    activeUserDetail   = 'Active users'
+    m365AppDetail      = 'Microsoft 365 Apps usage'
+    emailActivity      = 'Email activity'
+    teamsActivity      = 'Teams activity'
+    oneDriveActivity   = 'OneDrive activity'
+    sharePointActivity = 'SharePoint activity'
+    mailboxUsage       = 'Mailbox usage'
+    emailAppUsage      = 'Email app usage'
+    oneDriveUsage      = 'OneDrive storage usage'
+    teamsDeviceUsage   = 'Teams device usage'
+    activations        = 'Office activations'
+}
+
+function Get-LoaReportLabel {
+    <#
+    .SYNOPSIS
+        The name a usage report goes by in the run's own messages; the report's name itself where it has none.
+    #>
+    param([Parameter(Mandatory)][string]$ReportName)
+    if ($script:LoaReportLabels.ContainsKey($ReportName)) { return $script:LoaReportLabels[$ReportName] }
+    return $ReportName
+}
+
+function Set-LoaReportReadability {
+    <#
+    .SYNOPSIS
+        Judges every downloaded usage report once and gives one that cannot be read the end state of a failed download.
+    .DESCRIPTION
+        For a report whose key column or a Required column is missing, or whose number column holds no numbers
+        (Test-LoaReportReadable): the rows are dropped, its load status becomes $false and one line names the report and the
+        columns. From there on every reader treats it as a report that did not download, which each already has a rule for;
+        nothing downstream reads a missing column as 0. A missing Watch column keeps the report and gets one line.
+        A report that failed to download is not judged. The lines name Microsoft's columns only: no account, no cell value.
+    .OUTPUTS
+        Hashtable: the name of each dropped report -> the sorted names of the columns that could not be read. Empty when none.
+    #>
+    param(
+        [Parameter(Mandatory)][hashtable]$Reports,
+        [Parameter(Mandatory)][hashtable]$LoadStatus,
+        [AllowNull()][System.Collections.Generic.List[string]]$SkippedWarnings
+    )
+    $dropped = @{}
+    foreach ($name in @($script:LoaReportColumnRules.Keys)) {
+        if ($LoadStatus[$name] -ne $true) { continue }
+        $reading = Test-LoaReportReadable -ReportName $name -Rows $Reports[$name]
+        $label = Get-LoaReportLabel -ReportName $name
+        if (-not $reading.Readable) {
+            $columns = [string[]]@(@($reading.MissingRequired) + @($reading.UnreadableNumeric))
+            [Array]::Sort($columns, [StringComparer]::Ordinal)
+            $message = "$label report - column(s) '$($columns -join "', '")' could not be read; the report is treated as not downloaded"
+            $Reports[$name] = @()
+            $LoadStatus[$name] = $false
+            $dropped[$name] = $columns
+        } elseif ($reading.MissingWatch.Count -gt 0) {
+            $message = "$label report - column(s) '$($reading.MissingWatch -join "', '")' not found; what the audit reads from them counts as not used"
+        } else {
+            continue
+        }
+        if ($null -ne $SkippedWarnings) { [void]$SkippedWarnings.Add($message) }
+        Write-Log $message -Level WARN
+        # The Secure console says "Report unavailable" for a dropped report further down, in its own words.
+        if ($env:LOA_OUTPUT_PROFILE -ne 'Secure') { Write-Warning "    $message" }
+    }
+    return $dropped
+}
+
+# The four reports nearly every assessment of an account's use rests on. The same four whose failed download withholds the
+# ActivityData token (Get-AvailableDataTokens in Helpers; tests/ReportReadability.Tests.ps1 compares the two lists).
+$script:LoaCoreActivityReports = @('emailActivity', 'teamsActivity', 'oneDriveActivity', 'sharePointActivity')
+
+function Get-LoaUnreadableCoreReportMessage {
+    <#
+    .SYNOPSIS
+        The message the audit stops with where a core activity report could not be read: one line per such report.
+    .DESCRIPTION
+        -Unreadable is the UnreadableReports table of Get-GraphReports (report name -> the columns that could not be read).
+        A report outside $script:LoaCoreActivityReports gives no line: the run goes on without it, as after a failed download.
+        The consultant who meets this has no code, so the line says what happened and what to do, and names the report and the
+        columns for whoever makes the next version. It names Microsoft's columns only.
+    .OUTPUTS
+        [string[]], empty when no core report is named. It is returned whole: assign it, do not wrap the call in @().
+    #>
+    param([AllowNull()][System.Collections.IDictionary]$Unreadable)
+    $lines = [System.Collections.Generic.List[string]]::new()
+    if ($null -ne $Unreadable) {
+        foreach ($name in $script:LoaCoreActivityReports) {
+            if (-not $Unreadable.Contains($name)) { continue }
+            $columns = [string[]]@($Unreadable[$name])
+            [Array]::Sort($columns, [StringComparer]::Ordinal)
+            $lines.Add("ABORT: Microsoft changed the layout of the $(Get-LoaReportLabel -ReportName $name) report: column(s) '$($columns -join "', '")' could not be read. This version of the audit cannot assess this tenant, and nothing was written for the customer. Pass this message on to the person who provided the audit and wait for an updated version.")
+        }
+    }
+    return , $lines.ToArray()
+}
+
 function Get-GraphReports {
     <#
     .SYNOPSIS
@@ -285,25 +547,16 @@ function Get-GraphReports {
 
     $dlStopwatch.Stop()
     $dlMode = if ($parallelSuccess) { "parallel (max $MaxParallel)" } else { "sequential" }
+
+    # Register item 68: a report whose columns cannot be read counts as not downloaded from here on. It stands before the lines
+    # below that say which reports arrived, so they speak of a dropped report as unavailable.
+    $unreadableReports = Set-LoaReportReadability -Reports $reportResults -LoadStatus $reportLoadStatus -SkippedWarnings $SkippedWarnings
     if ($env:LOA_OUTPUT_PROFILE -eq 'Secure') {
         # Colleague report-download results: use the collector's authoritative status,
         # including successful empty reports and results recovered by sequential retries.
-        $_consoleReportLabels = @{
-            activeUserDetail = 'Active users'
-            m365AppDetail = 'Microsoft 365 Apps usage'
-            emailActivity = 'Email activity'
-            teamsActivity = 'Teams activity'
-            oneDriveActivity = 'OneDrive activity'
-            sharePointActivity = 'SharePoint activity'
-            mailboxUsage = 'Mailbox usage'
-            emailAppUsage = 'Email app usage'
-            oneDriveUsage = 'OneDrive storage usage'
-            teamsDeviceUsage = 'Teams device usage'
-            activations = 'Office activations'
-        }
         $_consoleDownloaded = 0
         foreach ($_consoleDef in $reportDefs) {
-            $_consoleName = $_consoleReportLabels[$_consoleDef[0]]
+            $_consoleName = Get-LoaReportLabel -ReportName $_consoleDef[0]
             if ($reportLoadStatus[$_consoleDef[0]] -eq $true) {
                 $_consoleDownloaded++
                 $_consoleCount = @($reportResults[$_consoleDef[0]]).Count
@@ -425,6 +678,9 @@ function Get-GraphReports {
     # (Get-AvailableDataTokens) -- lets downstream consumers distinguish a failed
     # download from a legitimately empty report.
     $reportResults["ReportLoadStatus"] = $reportLoadStatus
+    # Which reports the column check dropped, and for which columns (empty when none). The orchestrator stops the run on a core
+    # activity report in it; a report that merely failed to download is never in it.
+    $reportResults["UnreadableReports"] = $unreadableReports
 
     return $reportResults
 }
@@ -729,4 +985,4 @@ function Build-ReportLookups {
     return $lookups
 }
 
-Export-ModuleMember -Function Get-GraphReports, Build-UPNLookup, Build-ReportLookups, Get-CopilotAdoptionTrend
+Export-ModuleMember -Function Get-GraphReports, Build-UPNLookup, Build-ReportLookups, Get-CopilotAdoptionTrend, Get-LoaReportColumnRule, Test-LoaReportReadable, Get-LoaReportLabel, Set-LoaReportReadability, Get-LoaUnreadableCoreReportMessage

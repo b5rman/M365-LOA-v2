@@ -242,6 +242,9 @@ Describe 'Get-GraphReports parallel download token' {
             }
             $resp
         }
+        # These tests are about the token and the pool. Their reports hold a name column only, which the column check of register
+        # item 68 would rightly drop, so the check is replaced here; tests/ReportReadability.Tests.ps1 runs the collector with it.
+        Mock Set-LoaReportReadability -ModuleName GraphCollection { @{} }
         Mock Download-GraphReport -ModuleName GraphCollection { @([pscustomobject]@{ 'User Principal Name' = 'seq@contoso.com' }) }
         Mock Download-GraphReportNoPeriod -ModuleName GraphCollection { @([pscustomobject]@{ 'User Principal Name' = 'seq@contoso.com' }) }
         Mock Invoke-GraphWithRetry -ModuleName GraphCollection { throw 'the Copilot reports are not under test' }
