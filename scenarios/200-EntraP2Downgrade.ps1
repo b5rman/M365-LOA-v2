@@ -63,7 +63,11 @@
         # list: a downgrade to P1 leaves its prerequisite intact. The gap pre-dates the Step-Up's price
         # (the card proposed the downgrade on this pair all along); the seat-sweep stack added with
         # the price (2026-10-11, 7.80) is what made it visible.
-        if (@($ctx.SkuList | Where-Object { $_ -in @('ENTRA_ID_GOVERNANCE_P2', 'Microsoft_Entra_ID_Governance_P2', 'Microsoft_Entra_Suite_Step_Up_for_Microsoft_Entra_ID_P2') }).Count -gt 0) { return $null }
+        #
+        # Register item 61: the Frontline step-up (ENTRA_ID_GOVERNANCE_P2_FLW) needs a product with Entra ID P2 too
+        # (Microsoft Learn, Entra ID Governance licensing fundamentals). The full and the Frontline governance
+        # licenses accept P1 or P2, so this stays a list of step-ups and not SkuData.EntraGovSkus, which holds all four.
+        if (@($ctx.SkuList | Where-Object { $_ -in @('ENTRA_ID_GOVERNANCE_P2', 'ENTRA_ID_GOVERNANCE_P2_FLW', 'Microsoft_Entra_ID_Governance_P2', 'Microsoft_Entra_Suite_Step_Up_for_Microsoft_Entra_ID_P2') }).Count -gt 0) { return $null }
 
         # Audit finding 07: an account whose admin status this run could not confirm is not shown to be a non-admin, so the card stands down for it too.
         if ($ctx.IsAdmin -or (Test-LoaAdminStatusUnresolved -Ctx $ctx)) { return $null }

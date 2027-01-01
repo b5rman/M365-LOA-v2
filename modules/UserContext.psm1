@@ -443,7 +443,8 @@ function Build-UserContext {
         }
     }
     $ctx.LastWorkloadActivity           = if ($mostRecentWorkloadDt) { $mostRecentWorkloadDt.ToString('yyyy-MM-dd') } else { "" }
-    $ctx.DaysSinceLastWorkloadActivity   = if ($mostRecentWorkloadDt) { [int]($Now - $mostRecentWorkloadDt).TotalDays } else { "" }
+    # Full elapsed days, as for the account's creation date above: [int] alone rounds a fraction.
+    $ctx.DaysSinceLastWorkloadActivity   = if ($mostRecentWorkloadDt) { [int][math]::Floor(($Now - $mostRecentWorkloadDt).TotalDays) } else { "" }
     $ctx.LastWorkloadActivitySource      = if ($mostRecentWorkloadLabels.Count -gt 0) { $mostRecentWorkloadLabels -join '/' } else { "" }
 
     # ── Mailbox type ──
@@ -565,14 +566,15 @@ function Build-UserContext {
         if ($rawSignIn) {
             $signInDt = [datetime]::Parse([string]$rawSignIn, [System.Globalization.CultureInfo]::InvariantCulture, [System.Globalization.DateTimeStyles]::RoundtripKind)
             $lastSignIn = $signInDt.ToString("yyyy-MM-dd")
-            $daysSinceSignIn = [int]($Now - $signInDt).TotalDays
+            # Full elapsed days: rounded, 29.5 days read as 30 and made the account dormant up to twelve hours early.
+            $daysSinceSignIn = [int][math]::Floor(($Now - $signInDt).TotalDays)
             $isDormant = ($daysSinceSignIn -ge $Thresholds.InactiveSignInDays)
         }
         $rawNonInteractive = $sia['lastNonInteractiveSignInDateTime']
         if ($rawNonInteractive) {
             $niDt = [datetime]::Parse([string]$rawNonInteractive, [System.Globalization.CultureInfo]::InvariantCulture, [System.Globalization.DateTimeStyles]::RoundtripKind)
             $lastNonInteractiveSignIn = $niDt.ToString("yyyy-MM-dd")
-            $daysSinceNonInteractive  = [int]($Now - $niDt).TotalDays
+            $daysSinceNonInteractive  = [int][math]::Floor(($Now - $niDt).TotalDays)
             $hasRecentNonInteractive  = ($daysSinceNonInteractive -lt $Thresholds.InactiveSignInDays)
         }
     }

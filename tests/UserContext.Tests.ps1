@@ -1061,6 +1061,54 @@ Describe 'Build-UserContext' {
         }
     }
 
+    Context 'Activity day counts are full elapsed days (register item 28)' {
+        # PowerShell's [int] on a fraction rounds, so 29.5 days read as 30 and crossed a 30-day threshold up to twelve hours early.
+        It '<Elapsed> days since both sign-ins reads <Days> (dormant: <Dormant>)' -ForEach @(
+            @{ Elapsed = 29.4; Days = 29; Dormant = $false }
+            @{ Elapsed = 29.5; Days = 29; Dormant = $false }
+            @{ Elapsed = 29.9; Days = 29; Dormant = $false }
+            @{ Elapsed = 30.0; Days = 30; Dormant = $true }
+        ) {
+            $now = [datetime]::new(2026, 7, 16, 12, 0, 0, [System.DateTimeKind]::Utc)
+            $ski = New-MockSkuInventoryData
+            $ski.LkpSignIn['user@contoso.com'] = @{
+                lastSignInDateTime               = $now.AddDays(-$Elapsed).ToString('o')
+                lastNonInteractiveSignInDateTime = $now.AddDays(-$Elapsed).ToString('o')
+            }
+            $thresholds = New-MockThresholds
+            $thresholds.InactiveSignInDays = 30
+            $ctx = Build-UserContext -UPN 'user@contoso.com' -Lookups (New-MockLookups) `
+                -SkuInventoryData $ski -EntraData (New-MockEntraData) `
+                -ExoData (New-MockExoData) -SkuData $script:minimalSkuData -Thresholds $thresholds -Now $now
+            $ctx.DaysSinceSignIn | Should -Be $Days
+            $ctx.DaysSinceSignIn | Should -BeOfType [int]
+            $ctx.IsDormant | Should -Be $Dormant
+            $ctx.DaysSinceNonInteractive | Should -Be $Days
+            $ctx.DaysSinceNonInteractive | Should -BeOfType [int]
+            $ctx.HasRecentNonInteractive | Should -Be (-not $Dormant)
+        }
+
+        It '<Elapsed> days since the last workload date reads <Days>' -ForEach @(
+            @{ Elapsed = 29.4; Days = 29 }
+            @{ Elapsed = 29.5; Days = 29 }
+            @{ Elapsed = 29.9; Days = 29 }
+            @{ Elapsed = 30.0; Days = 30 }
+        ) {
+            # The usage report carries a bare date, so the fraction is the time of day of the run.
+            $lookups = New-MockLookups
+            $lookups.ActiveUser['user@contoso.com'] = [PSCustomObject]@{
+                'User Principal Name' = 'user@contoso.com'; 'Is Deleted' = 'False'
+                'Teams Last Activity Date' = '2026-06-01'
+            }
+            $now = [datetime]::new(2026, 6, 1, 0, 0, 0, [System.DateTimeKind]::Utc).AddDays($Elapsed)
+            $ctx = Build-UserContext -UPN 'user@contoso.com' -Lookups $lookups `
+                -SkuInventoryData (New-MockSkuInventoryData) -EntraData (New-MockEntraData) `
+                -ExoData (New-MockExoData) -SkuData $script:minimalSkuData -Thresholds (New-MockThresholds) -Now $now
+            $ctx.DaysSinceLastWorkloadActivity | Should -Be $Days
+            $ctx.DaysSinceLastWorkloadActivity | Should -BeOfType [int]
+        }
+    }
+
     Context 'CreatedDateTime parse failure logging (Batch 3 fix)' {
         It 'Logs a WARN naming the UPN and the bad raw value, and still degrades gracefully' {
             $ski = New-MockSkuInventoryData

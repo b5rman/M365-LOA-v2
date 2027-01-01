@@ -90,7 +90,8 @@
             # shift the 14-day grace window by the machine UTC offset.
             $changeDate = [datetime]::MinValue
             if ([datetime]::TryParse([string]$ctx.LastLicenseChange, [System.Globalization.CultureInfo]::InvariantCulture, [System.Globalization.DateTimeStyles]::RoundtripKind, [ref]$changeDate)) {
-                $daysAgo = [int]([datetime]::UtcNow - $changeDate).TotalDays
+                # Full elapsed days: [int] alone rounds, and 13.5 days left the 14-day grace early.
+                $daysAgo = [int][math]::Floor(([datetime]::UtcNow - $changeDate).TotalDays)
                 if ($daysAgo -lt 14) { return $null }  # Recently assigned, give them time
                 $licenseAge = " License was last changed $daysAgo days ago."
                 $naAgeUnknown = $false
