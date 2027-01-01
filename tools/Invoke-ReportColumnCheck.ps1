@@ -105,7 +105,13 @@ try {
         Write-Host 'Report column check: the reports came through the sequential download, the fallback. The parallel download, which a normal audit uses, was not exercised.'
     }
     elseif (@($said | Where-Object { $_ -match '\(parallel' }).Count -gt 0) {
-        Write-Host 'Report column check: the reports came through the parallel download, the one a normal audit uses.'
+        # The pool retries a report that failed in it one by one and still calls the run parallel.
+        if (@($said | Where-Object { $_ -match 'failed - retrying sequentially' }).Count -gt 0) {
+            Write-Host 'Report column check: the reports came through the parallel download, the one a normal audit uses; some were fetched again one by one after a failure there.'
+        }
+        else {
+            Write-Host 'Report column check: the reports came through the parallel download, the one a normal audit uses.'
+        }
     }
     else {
         Write-Host 'Report column check: the collector did not say which download path it used.'
@@ -147,7 +153,7 @@ try {
     if ($cannotRead.Count -gt 0) {
         Write-Host "Report column check: FAIL ($($cannotRead.Count) report(s) cannot be read: $($cannotRead -join ', '))"
         if ($incomplete.Count -gt 0) { Write-Host "Also INCOMPLETE ($($incomplete.Count) report(s) not downloaded or without rows: $($incomplete -join ', '))" }
-        Write-Host 'Do not create a package: add the new column name to the column rules in modules/GraphCollection.psm1 first.'
+        Write-Host 'Do not create a package: bring the column rules in modules/GraphCollection.psm1 in line with the live report first.'
         $exitCode = 2
     }
     elseif ($incomplete.Count -gt 0) {

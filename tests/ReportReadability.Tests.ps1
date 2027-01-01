@@ -128,7 +128,7 @@ BeforeAll {
         param([string]$Report, [string]$Column)
         $rule = Get-LoaReportColumnRule -ReportName $Report
         if ($null -eq $rule) { return $false }
-        return ($Column -eq $rule.Key) -or ($Column -in @($rule.Required)) -or ($Column -in @($rule.Watch)) -or (@($rule.StateAware.Keys) -contains $Column)
+        return ($Column -eq $rule.Key) -or ($Column -in @($rule.Required)) -or ($Column -in @($rule.Watch)) -or (@($rule.StateAware.Keys) -contains $Column) -or ($Column -in @($rule.NotServed))
     }
 }
 
@@ -192,32 +192,45 @@ Describe 'The column rules name every report column the audit reads' {
                 $script:rrLive.LiveCheck.Verdict | Should -BeExactly 'PASS'
                 $script:rrLive.LiveCheck.Date | Should -Match '^\d{4}-\d{2}-\d{2}$'
                 $script:rrLive.LiveCheck.Path | Should -BeIn @('parallel', 'sequential')
+                # The PASS proves the names that were Required on that day, and no name made Required since.
+                @($script:rrLive.LiveCheck.Covered) | Should -Contain "$Report|$name" -Because "the live check of $($script:rrLive.LiveCheck.Date) did not cover '$name' of ${Report}: run the check tool again and record it"
             }
         }
     }
 
-    It 'the key of <Report> is proven by a column a stored run proves alone' -ForEach $rrReportCases {
+    It '<Report> has a column a stored run proves alone, which proves the join on its key' -ForEach $rrReportCases {
         $rule = Get-LoaReportColumnRule -ReportName $Report
         $alone = @(@($rule.Required) + @($rule.Watch) + @($rule.StateAware.Keys) | Where-Object {
                 $script:rrLive.Names.ContainsKey("$Report|$_") -and $script:rrLive.Names["$Report|$_"].Runs -gt 0 -and -not $script:rrLive.Names["$Report|$_"].ContainsKey('PairedWith') })
         $alone.Count | Should -BeGreaterThan 0 -Because "a value of $Report reaches an account only through '$($rule.Key)', so one column proven alone proves the key"
     }
 
-    It 'a column the live header lacked is on no list that speaks: it would warn on every run' {
-        # The owner's live run of 2027-01-01 found every Required column and all but one Watch column. Microsoft documents that one and
-        # does not serve it, so as a Watch column it would put a warning into every run of every tenant.
-        @($script:rrLive.LiveCheck.MissingWatch).Count | Should -BeGreaterThan 0
+    It 'a column the live report did not serve is on the NotServed list and on no other: it would warn on every run' {
+        # The live run found every Required column and all but one Watch column. Microsoft documents that one and does not serve it, so as
+        # a Watch column it would put a warning into every run of every tenant. Its absence reads as "not used"; nothing tells it apart.
         foreach ($missing in @($script:rrLive.LiveCheck.MissingWatch)) {
             $report, $column = $missing -split '\|', 2
             $rule = Get-LoaReportColumnRule -ReportName $report
+            @($rule.NotServed) | Should -Contain $column -Because "'$column' of $report is not in the live header"
             @($rule.Required) | Should -Not -Contain $column
-            @($rule.Watch) | Should -Not -Contain $column -Because "'$column' of $report is not in the live header"
-            @($rule.StateAware.Keys) | Should -Contain $column -Because 'its reader must be one that tells an absent column apart'
-            $rows = @((New-RrReports -WithoutReport $report -WithoutColumn $column)[$report])
-            $reading = Test-LoaReportReadable -ReportName $report -Rows $rows
+            @($rule.Watch) | Should -Not -Contain $column
+            @($rule.StateAware.Keys) | Should -Not -Contain $column -Because 'no reader tells its absence apart'
+        }
+    }
+
+    It 'a NotServed column of <Report> rests on the live check, and its absence is neither judged nor spoken of' -ForEach $rrReportCases {
+        $rule = Get-LoaReportColumnRule -ReportName $Report
+        foreach ($column in @($rule.NotServed)) {
+            @($script:rrLive.LiveCheck.MissingWatch) | Should -Contain "$Report|$column" -Because 'only a live run can say that a documented column is not served'
+            $rows = @((New-RrReports -WithoutReport $Report -WithoutColumn $column)[$Report])
+            $reading = Test-LoaReportReadable -ReportName $Report -Rows $rows
             $reading.Readable | Should -BeTrue
             @($reading.MissingWatch).Count | Should -Be 0
         }
+    }
+
+    It 'the rules hold one NotServed column today, so the two tests above decide something' {
+        @((Get-LoaReportColumnRule).Values | ForEach-Object { @($_.NotServed) } | Where-Object { $_ }) | Should -Be @('Used Chrome OS')
     }
 
     It 'the stored runs prove some names only as a pair, so the rule above has something to decide' {
@@ -233,7 +246,8 @@ Describe 'The column rules name every report column the audit reads' {
         $rule.Key | Should -BeExactly $expectedKey
         @($rule.Required) | Should -Not -Contain $rule.Key
         foreach ($name in @($rule.Numeric)) { @($rule.Required) | Should -Contain $name -Because 'a number check only makes sense on a Required column' }
-        $all = @($rule.Required) + @($rule.Watch) + @($rule.StateAware.Keys)
+        $rule.ContainsKey('NotServed') | Should -BeTrue
+        $all = @($rule.Required) + @($rule.Watch) + @($rule.StateAware.Keys) + @($rule.NotServed) | Where-Object { $_ }
         @($all | Group-Object | Where-Object Count -GT 1).Count | Should -Be 0 -Because 'a column has one kind'
         foreach ($name in $all) { $script:rrHeaders[$Report].Columns | Should -Contain $name -Because "'$name' must be a documented column of $Report" }
         foreach ($reader in @($rule.StateAware.Values)) { Get-Command -Name $reader -ErrorAction SilentlyContinue | Should -Not -BeNullOrEmpty -Because "the reader '$reader' must exist" }

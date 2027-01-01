@@ -109,11 +109,26 @@ Describe 'tools/Invoke-ReportColumnCheck.ps1' {
         @{ Line = '  Downloaded 11 reports in 3.2s (parallel (max 6))'; Expected = 'Report column check: the reports came through the parallel download, the one a normal audit uses.' }
         @{ Line = '  Downloaded 11 reports in 41.0s (sequential)'; Expected = 'Report column check: the reports came through the sequential download, the fallback. The parallel download, which a normal audit uses, was not exercised.' }
         @{ Line = ''; Expected = 'Report column check: the collector did not say which download path it used.' }
+        @{ Line = "    3 report(s) failed - retrying sequentially ...`n  Downloaded 11 reports in 9.9s (parallel (max 6))"; Expected = 'Report column check: the reports came through the parallel download, the one a normal audit uses; some were fetched again one by one after a failure there.' }
     ) {
         $ran = Invoke-RcTool -PathLine $Line
         $ran.ExitCode | Should -Be 0
         @($ran.Lines | Where-Object { $_ -ceq $Expected }).Count | Should -Be 1
         $ran.Text | Should -Not -Match 'Downloaded 11 reports in'
+    }
+
+    It 'matches the lines the collector really writes about its download path' {
+        # The tool reads three phrases off the collector's console lines. They are pinned here, in the collector's own source.
+        $collector = Get-Content -LiteralPath (Join-Path $script:rcRoot 'modules\GraphCollection.psm1') -Raw
+        $collector | Should -Match ([regex]::Escape('$dlMode = if ($parallelSuccess) { "parallel (max $MaxParallel)" } else { "sequential" }'))
+        $collector | Should -Match ([regex]::Escape('Write-Host "  Downloaded $($reportDefs.Count) reports in $([math]::Round($dlStopwatch.Elapsed.TotalSeconds, 1))s ($dlMode)"'))
+        $collector | Should -Match ([regex]::Escape('report(s) failed - retrying sequentially ...'))
+        $collector | Should -Match ([regex]::Escape('Falling back to sequential downloads:'))
+    }
+
+    It 'tells the owner to bring the column rules in line when a report cannot be read' {
+        $ran = Invoke-RcTool -Download (New-RcDownload -WithoutReport 'emailActivity' -WithoutColumn 'Send Count')
+        @($ran.Lines | Where-Object { $_ -ceq 'Do not create a package: bring the column rules in modules/GraphCollection.psm1 in line with the live report first.' }).Count | Should -Be 1
     }
 
     It 'ends with 1 and one fixed sentence when the download returns no report table' {

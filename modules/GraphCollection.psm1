@@ -26,6 +26,8 @@ function Hide-GraphSecret {
 #   Watch      read the same way, but no stored run proves the name, or the reader accepts a report without it, or it feeds a
 #              display cell only. Missing: one line in the run warnings, and the report stays.
 #   StateAware every reader of the column tells "column absent" apart and has its own ruling (value = that reader). Never judged here.
+#   NotServed  documented by Microsoft and absent from the live report (LiveCheck.MissingWatch in the file named above). It is read where a
+#              report holds it; its absence reads as "not used", is never judged and gets no warning: a warning would stand in every run.
 # tests/ReportReadability.Tests.ps1 removes each column Microsoft documents from an account and fails when one the audit reads is
 # in none of the lists. The Copilot usage report is not judged here: it is downloaded after this check, and its reader,
 # Get-LoaCopilotUse, reads both spellings of its activity columns. Its key column is read as before.
@@ -36,6 +38,7 @@ $script:LoaReportColumnRules = [ordered]@{
         Numeric    = @()
         Watch      = @('Is Deleted', 'Has Exchange License', 'Has Teams License', 'Has OneDrive License', 'Has SharePoint License')
         StateAware = @{}
+        NotServed  = @()
     }
     m365AppDetail      = @{
         Key        = 'User Principal Name'
@@ -48,6 +51,7 @@ $script:LoaReportColumnRules = [ordered]@{
         Numeric    = @()
         Watch      = @()
         StateAware = @{ 'Windows' = 'Build-UserContext'; 'Teams (Windows)' = 'Build-UserContext' }
+        NotServed  = @()
     }
     emailActivity      = @{
         Key        = 'User Principal Name'
@@ -55,6 +59,7 @@ $script:LoaReportColumnRules = [ordered]@{
         Numeric    = @('Send Count', 'Receive Count', 'Read Count')
         Watch      = @()
         StateAware = @{ 'Meeting Created Count' = 'Get-LoaCalendarUseReading'; 'Meeting Interacted Count' = 'Get-LoaCalendarUseReading' }
+        NotServed  = @()
     }
     teamsActivity      = @{
         Key        = 'User Principal Name'
@@ -62,6 +67,7 @@ $script:LoaReportColumnRules = [ordered]@{
         Numeric    = @('Team Chat Message Count', 'Private Chat Message Count', 'Call Count', 'Meeting Count')
         Watch      = @('Meetings Organized Count')
         StateAware = @{}
+        NotServed  = @()
     }
     oneDriveActivity   = @{
         Key        = 'User Principal Name'
@@ -69,6 +75,7 @@ $script:LoaReportColumnRules = [ordered]@{
         Numeric    = @('Viewed Or Edited File Count', 'Synced File Count', 'Shared Internally File Count', 'Shared Externally File Count')
         Watch      = @()
         StateAware = @{}
+        NotServed  = @()
     }
     sharePointActivity = @{
         Key        = 'User Principal Name'
@@ -76,6 +83,7 @@ $script:LoaReportColumnRules = [ordered]@{
         Numeric    = @('Viewed Or Edited File Count', 'Shared Internally File Count', 'Shared Externally File Count', 'Visited Page Count')
         Watch      = @()
         StateAware = @{}
+        NotServed  = @()
     }
     mailboxUsage       = @{
         Key        = 'User Principal Name'
@@ -83,6 +91,7 @@ $script:LoaReportColumnRules = [ordered]@{
         Numeric    = @('Storage Used (Byte)')
         Watch      = @('Item Count', 'Has Archive')
         StateAware = @{}
+        NotServed  = @()
     }
     emailAppUsage      = @{
         Key        = 'User Principal Name'
@@ -90,6 +99,7 @@ $script:LoaReportColumnRules = [ordered]@{
         Numeric    = @()
         Watch      = @('POP3 App')
         StateAware = @{}
+        NotServed  = @()
     }
     oneDriveUsage      = @{
         Key        = 'Owner Principal Name'
@@ -97,15 +107,17 @@ $script:LoaReportColumnRules = [ordered]@{
         Numeric    = @('Storage Used (Byte)')
         Watch      = @()
         StateAware = @{ 'File Count' = 'Get-LoaOneDriveStorageState' }
+        NotServed  = @()
     }
     teamsDeviceUsage   = @{
         Key        = 'User Principal Name'
         Required   = @('Used Windows', 'Used Mac', 'Used Web', 'Used iOS', 'Used Android Phone')
         Numeric    = @()
         Watch      = @('Used Linux')
-        # Microsoft documents 'Used Chrome OS'; the live report of 2027-01-01 did not hold it. Build-UserContext reads each of these
-        # columns only where the row has it, so its absence is told apart there and gets no warning here.
-        StateAware = @{ 'Used Chrome OS' = 'Build-UserContext' }
+        StateAware = @{}
+        # Microsoft documents 'Used Chrome OS'; the live report of 2027-01-01 did not hold it. Build-UserContext reads it where a row
+        # has it, and a report without it reads as "not used on Chrome OS", exactly as before this check existed.
+        NotServed  = @('Used Chrome OS')
     }
     activations        = @{
         Key        = 'User Principal Name'
@@ -113,6 +125,7 @@ $script:LoaReportColumnRules = [ordered]@{
         Numeric    = @()
         Watch      = @('Windows 10 Mobile')
         StateAware = @{ 'Activated On Shared Computer' = 'Build-UserContext' }
+        NotServed  = @()
     }
 }
 
