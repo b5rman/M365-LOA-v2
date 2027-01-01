@@ -1492,6 +1492,33 @@ Describe 'P8 -- one suite is counted once between 255, 090 and 256, whatever the
         @(Invoke-DcpScenario -File '090-TeamsUnbundling.ps1' -Seat $seat090 -Prior $both).Count | Should -Be 0
     }
 
+    # Seat sweep of register item 38 (run on head 6afcab3c, 2027-01-01): 080 prices its frontline move on its own first suite. Where 070 removes that suite as a duplicate, the
+    # frontline plan is proposed for the person, and 255 or 090 on the suite that stays would propose a second plan for the same person (552.84 became 807.00 on a stack of 807.00).
+    It '<File> beside a <Tag> card at <Frontline> on <Flagged>, 070''s <Duplicate> claim on <Claimed>: <Cards> card(s) (<Why>)' -ForEach @(
+        @{ File = '255-E3ToE1Downgrade.ps1'; Tag = 'FRONTLINE'; Frontline = 221.88d; Flagged = 'ENTERPRISEPACK'; Duplicate = 'DUPLICATE'; Claimed = 'ENTERPRISEPACK'; Cards = 0; Why = 'the frontline plan is proposed for the person' }
+        @{ File = '255-E3ToE1Downgrade.ps1'; Tag = 'FRONTLINE_RESCUE'; Frontline = 195.36d; Flagged = 'ENTERPRISEPACK'; Duplicate = 'DUPLICATE'; Claimed = 'ENTERPRISEPACK'; Cards = 0; Why = 'the rescue plan is proposed for the person' }
+        @{ File = '255-E3ToE1Downgrade.ps1'; Tag = 'FRONTLINE'; Frontline = 221.88d; Flagged = 'ENTERPRISEPACK'; Duplicate = 'DUPLICATE_REVIEW'; Claimed = 'ENTERPRISEPACK'; Cards = 0; Why = 'a duplicate under review is a claim too' }
+        @{ File = '255-E3ToE1Downgrade.ps1'; Tag = 'FRONTLINE'; Frontline = 0d; Flagged = 'ENTERPRISEPACK'; Duplicate = 'DUPLICATE'; Claimed = 'ENTERPRISEPACK'; Cards = 1; Why = 'control: a frontline card that books nothing is no claim' }
+        @{ File = '255-E3ToE1Downgrade.ps1'; Tag = 'FRONTLINE'; Frontline = 221.88d; Flagged = 'SPE_E5'; Duplicate = 'DUPLICATE'; Claimed = 'ENTERPRISEPACK'; Cards = 1; Why = 'control: a frontline card on a license 070 did not put forward' }
+        @{ File = '255-E3ToE1Downgrade.ps1'; Tag = 'FRONTLINE_BLOCKED'; Frontline = 221.88d; Flagged = 'ENTERPRISEPACK'; Duplicate = 'DUPLICATE'; Claimed = 'ENTERPRISEPACK'; Cards = 1; Why = 'control: only the two booking frontline tags are read' }
+        @{ File = '090-TeamsUnbundling.ps1'; Tag = 'FRONTLINE'; Frontline = 221.88d; Flagged = 'ENTERPRISEPACK'; Duplicate = 'DUPLICATE'; Claimed = 'ENTERPRISEPACK'; Cards = 0; Why = 'the frontline plan is proposed for the person' }
+        @{ File = '090-TeamsUnbundling.ps1'; Tag = 'FRONTLINE_RESCUE'; Frontline = 195.36d; Flagged = 'ENTERPRISEPACK'; Duplicate = 'DUPLICATE'; Claimed = 'ENTERPRISEPACK'; Cards = 0; Why = 'the rescue plan is proposed for the person' }
+        @{ File = '090-TeamsUnbundling.ps1'; Tag = 'FRONTLINE'; Frontline = 221.88d; Flagged = 'ENTERPRISEPACK'; Duplicate = 'DUPLICATE_REVIEW'; Claimed = 'ENTERPRISEPACK'; Cards = 0; Why = 'a duplicate under review is a claim too' }
+        @{ File = '090-TeamsUnbundling.ps1'; Tag = 'FRONTLINE'; Frontline = 0d; Flagged = 'ENTERPRISEPACK'; Duplicate = 'DUPLICATE'; Claimed = 'ENTERPRISEPACK'; Cards = 1; Why = 'control: a frontline card that books nothing is no claim' }
+        @{ File = '090-TeamsUnbundling.ps1'; Tag = 'FRONTLINE'; Frontline = 221.88d; Flagged = 'SPE_E5'; Duplicate = 'DUPLICATE'; Claimed = 'ENTERPRISEPACK'; Cards = 1; Why = 'control: a frontline card on a license 070 did not put forward' }
+        @{ File = '090-TeamsUnbundling.ps1'; Tag = 'FRONTLINE_BLOCKED'; Frontline = 221.88d; Flagged = 'ENTERPRISEPACK'; Duplicate = 'DUPLICATE'; Claimed = 'ENTERPRISEPACK'; Cards = 1; Why = 'control: only the two booking frontline tags are read' }
+    ) {
+        $seat = if ($File -like '255*') { New-DcpSeat -Skus @('ENTERPRISEPACK', 'SPE_E3') -Mailbox UserMailbox -Active } else { New-DcpSeat -Skus @('ENTERPRISEPACK', 'SPE_E3') @script:dcpP8Mail }
+        $prior = @{ $Duplicate = New-DcpPrior -Tag $Duplicate -Savings 330.96d -Flagged @($Claimed) }
+        $prior[$Tag] = New-DcpPrior -Tag $Tag -Savings $Frontline -Flagged @($Flagged)
+        $found = @(Invoke-DcpScenario -File $File -Seat $seat -Prior $prior)
+        $found.Count | Should -Be $Cards -Because $Why
+        if ($Cards -eq 1) {
+            Get-DcpFlagged $found[0] | Should -Be @('SPE_E3') -Because 'the card that stays is on the suite 070 leaves'
+            $found[0].Savings | Should -BeGreaterThan 0 -Because 'the control is a booked card: a card at 0 would not show that the stand-down is what removes it'
+        }
+    }
+
     It '256''s own Evaluate with <AddOn>, where it ends at EUR 0: beside a booked 255 card on its suite it writes no card' -ForEach @(
         @{ AddOn = 'MCOEV'; Marker = 'TeamsPhoneBlockedSkus' }
         @{ AddOn = 'CPC_E_2C_4GB_64GB'; Marker = 'FlaggedSkus' }

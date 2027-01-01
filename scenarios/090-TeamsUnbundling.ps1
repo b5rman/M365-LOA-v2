@@ -238,6 +238,10 @@
             }
         }
         if ($frontlineClaimedSkus -contains $tuSku) { return $null }
+        # Seat sweep of register item 38 (2027-01-01): 080 prices its frontline move on its own first suite, which can be the one 070 removes as a duplicate. The frontline plan is
+        # then proposed for the person, and a no-Teams swap of the suite that stays beside it proposes a second, different plan for the same person. This card stands down there, as
+        # it did before item 38 moved its pick. Savings-aware (the list above holds booked cards only) and limited to a frontline card on a license 070 put forward. TWIN: 255.
+        if (@($frontlineClaimedSkus | Where-Object { Test-SkuClaimedByPrior -PriorResults $priorResults -Tags @('DUPLICATE', 'DUPLICATE_REVIEW') -Sku $_ -HoldSafe }).Count -gt 0) { return $null }
 
         # BF-078, SKU-precise half (see the $suiteInversionClaimedSkus090 collection block
         # above): 085-SuiteInversion prices consolidating a base + its paid add-ons INTO an
