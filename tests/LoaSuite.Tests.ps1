@@ -47,6 +47,20 @@ BeforeAll {
     # The judging layer compares texts and loads nothing, so its receipts name an arbitrary version.
     $script:judgedEngine = '4.5.6'
 
+    # -- a registry of its own --
+    # A test may not remove HKEY_CURRENT_USER\Software\Pester to see what happens without it: every Pester on the machine, this
+    # one included, keeps its TestRegistry there. So a process under test gets an empty key as its HKEY_CURRENT_USER.
+    $script:testHives = [System.Collections.Generic.List[string]]::new()
+    function script:New-TestHive {
+        # -Volatile: Windows refuses to create an ordinary key below a volatile one, whoever asks, so nothing can be created in it.
+        param([switch]$Volatile)
+        $name = 'Software\LoaSuiteTests-' + [guid]::NewGuid().ToString('N')
+        $option = if ($Volatile) { [Microsoft.Win32.RegistryOptions]::Volatile } else { [Microsoft.Win32.RegistryOptions]::None }
+        $script:testHives.Add($name)
+        [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey("$name\Software", $true, $option).Dispose()
+        return $name
+    }
+
     # -- builders for the planning and judging layers --
     function script:New-PlanFile {
         # Files in the order Get-SuiteTestFile would hand them over: the position is the Order.
@@ -196,6 +210,10 @@ BeforeAll {
         [System.IO.File]::WriteAllText((Join-Path $folder "$Name.psm1"), $body, $script:utf8NoBom)
         [System.IO.File]::WriteAllText((Join-Path $folder "$Name.psd1"), "@{ RootModule = '$Name.psm1'; ModuleVersion = '$Version'; GUID = '$([guid]::NewGuid())'; FunctionsToExport = @($export) }`r`n", $script:utf8NoBom)
     }
+}
+
+AfterAll {
+    foreach ($name in @($script:testHives)) { [Microsoft.Win32.Registry]::CurrentUser.DeleteSubKeyTree($name, $false) }
 }
 
 Describe 'LoaSuite planning' {
@@ -1041,6 +1059,26 @@ Describe 'LoaSuite shard side' {
     }
 }
 
+Describe 'LoaSuite registry key -- made before the shards race for it' {
+    It 'creates the key, also where its parents are missing' {
+        $hive = New-TestHive
+        Initialize-PesterRegistryKey -SubKey "$hive\new\Pester"
+        Test-Path -LiteralPath "HKCU:\$hive\new\Pester" | Should -BeTrue
+    }
+    It 'leaves a key that is there as it is, with everything in it' {
+        $hive = New-TestHive
+        $inside = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey("$hive\Pester\another-run")
+        try { $inside.SetValue('kept', 'by another run') } finally { $inside.Dispose() }
+        Initialize-PesterRegistryKey -SubKey "$hive\Pester"
+        Initialize-PesterRegistryKey -SubKey "$hive\Pester"
+        (Get-ItemProperty -LiteralPath "HKCU:\$hive\Pester\another-run").kept | Should -Be 'by another run'
+    }
+    It 'says which key could not be created, and why' {
+        $hive = New-TestHive -Volatile
+        { Initialize-PesterRegistryKey -SubKey "$hive\Pester" } | Should -Throw "*HKEY_CURRENT_USER\$hive\Pester could not be created (?*). Pester needs it*"
+    }
+}
+
 Describe 'LoaSuite run files and report' {
     It 'ConvertTo-PinList: reads Name=Version, splits a comma-joined list, and trims' {
         $pins = @(ConvertTo-PinList -Spec 'ImportExcel=7.8.10', ' Microsoft.Graph.Authentication=2.36.1 , PSScriptAnalyzer=1.25.0')
@@ -1536,17 +1574,17 @@ Describe 'LoaSuite limits -- the shard limit and the cap of the CI job' {
 
 Describe 'Invoke-LoaSuite -- the runner as a process' {
     BeforeAll {
-        # Fifteen runs are started together and each It reads one of them: what takes time here is starting pwsh,
+        # All runs are started together and each It reads one of them: what takes time here is starting pwsh,
         # not running anything, and the runs share nothing (each has a directory of its own).
         function script:Start-RunnerProcess {
-            param([Parameter(Mandatory)][string[]]$Argument, [string]$ModulePath)
+            param([Parameter(Mandatory)][string[]]$Argument, [string]$ModulePath, [string]$Script = $script:runner)
             $start = [System.Diagnostics.ProcessStartInfo]::new()
             $start.FileName = $script:pwshPath
             $start.UseShellExecute = $false
             $start.RedirectStandardOutput = $true
             $start.RedirectStandardError = $true
             if ($ModulePath) { $start.Environment['PSModulePath'] = $ModulePath + [System.IO.Path]::PathSeparator + $env:PSModulePath }
-            foreach ($item in (@('-NoProfile', '-NonInteractive', '-File', $script:runner) + $Argument)) { [void]$start.ArgumentList.Add($item) }
+            foreach ($item in (@('-NoProfile', '-NonInteractive', '-File', $Script) + $Argument)) { [void]$start.ArgumentList.Add($item) }
             $process = [System.Diagnostics.Process]::new()
             $process.StartInfo = $start
             [void]$process.Start()
@@ -1799,7 +1837,86 @@ function Invoke-Pester {
         $script:mergedShortSlices = Join-Path $script:mergedShort.Root 'slices'
         Write-SliceDocument -Directory $script:mergedShortSlices -Number 1 -Files 'a.Tests.ps1', 'c.Tests.ps1'
 
+        # Two shards on a machine that has no HKEY_CURRENT_USER\Software\Pester yet, as a fresh CI runner. Pester looks for the key and
+        # creates it in two steps. The worker below holds each shard between the two until both have looked, and lets shard 1
+        # create it first, so shard 2 always loses: what two shards starting together do now and then. Everything else is
+        # Pester's own code and the real worker. `race` starts the two workers bare; `fresh` goes through the runner.
+        $script:hiveSource = @'
+Add-Type -Namespace LoaSuiteTests -Name Registry -MemberDefinition '[DllImport("advapi32.dll")] public static extern int RegOverridePredefKey(IntPtr key, Microsoft.Win32.SafeHandles.SafeRegistryHandle replacement);'
+$loaHive = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('{HIVE}', $true)
+$loaHiveResult = [LoaSuiteTests.Registry]::RegOverridePredefKey([IntPtr]::new(-2147483647), $loaHive.Handle)
+if ($loaHiveResult -ne 0) { throw "HKEY_CURRENT_USER was not replaced (Windows error $loaHiveResult)." }
+'@
+        $script:hiveRunnerSource = @'
+param([string]$Path, [string]$OutputDirectory, [string]$TimingsPath, [string]$PesterVersion, [string]$WorkerPath, [int]$Shards)
+{REPLACE}
+& '{TARGET}' @PSBoundParameters
+exit $LASTEXITCODE
+'@
+        $script:racingWorkerSource = @'
+param([Parameter(Mandatory)][string]$JobPath)
+$ErrorActionPreference = 'Stop'
+{REPLACE}
+$loaRaceJob = Get-Content -Raw -LiteralPath $JobPath | ConvertFrom-Json
+Import-Module -Name Pester -RequiredVersion $loaRaceJob.PesterVersion -Global
+& (Get-Module -Name Pester) {
+    param($Shard, $Folder)
+    $script:loaRace = @{ Shard = [int]$Shard; Folder = $Folder; NewItem = $script:SafeCommands['New-Item'] }
+    function script:Wait-LoaRaceFile {
+        param([string]$Name)
+        $limit = [DateTime]::UtcNow.AddSeconds(60)
+        while (-not [System.IO.File]::Exists("$($script:loaRace.Folder)\$Name")) {
+            if ([DateTime]::UtcNow -gt $limit) { throw "race: $Name never came" }
+            [System.Threading.Thread]::Sleep(20)
+        }
+    }
+    $script:SafeCommands['New-Item'] = {
+        if ($args -notcontains 'Microsoft.PowerShell.Core\Registry::HKEY_CURRENT_USER\Software\Pester') { return & $script:loaRace.NewItem @args }
+        [System.IO.File]::WriteAllText("$($script:loaRace.Folder)\looked-$($script:loaRace.Shard)", '')
+        foreach ($other in 1, 2) { Wait-LoaRaceFile "looked-$other" }
+        if ($script:loaRace.Shard -ne 1) { Wait-LoaRaceFile 'created' }
+        & $script:loaRace.NewItem @args
+        [System.IO.File]::WriteAllText("$($script:loaRace.Folder)\created", '')
+    }
+} $loaRaceJob.Shard (Split-Path -Parent $PSCommandPath)
+& '{TARGET}' -JobPath $JobPath
+exit $LASTEXITCODE
+'@
+        function script:New-HiveScript {
+            param([Parameter(Mandatory)][string]$Path, [Parameter(Mandatory)][string]$Source, [Parameter(Mandatory)][string]$Hive, [Parameter(Mandatory)][string]$Target)
+            $text = $Source.Replace('{REPLACE}', $script:hiveSource.Replace('{HIVE}', $Hive)).Replace('{TARGET}', $Target.Replace("'", "''"))
+            [System.IO.File]::WriteAllText($Path, $text, $script:utf8NoBom)
+            return $Path
+        }
+        $registryTest = "Describe 'registry' { It 'has a registry of its own' { (New-Item -Path 'TestRegistry:\mine').PSChildName | Should -Be 'mine' } }"
+        $realWorker = Join-Path $script:toolsDir 'LoaSuite.Worker.ps1'
+        $script:fresh = New-RunnerCase -File @{ 'a.Tests.ps1' = $registryTest; 'b.Tests.ps1' = $registryTest }
+        $freshHive = New-TestHive
+        $null = New-HiveScript -Path $script:fresh.Worker -Source $script:racingWorkerSource -Hive $freshHive -Target $realWorker
+        $freshRunner = New-HiveScript -Path (Join-Path $script:fresh.Root 'runner.ps1') -Source $script:hiveRunnerSource -Hive $freshHive -Target $script:runner
+
+        $script:race = New-RunnerCase -File @{ 'a.Tests.ps1' = $registryTest; 'b.Tests.ps1' = $registryTest }
+        $null = New-HiveScript -Path $script:race.Worker -Source $script:racingWorkerSource -Hive (New-TestHive) -Target $realWorker
+        $raceJobs = @(foreach ($shard in 1, 2) {
+            $job = [ordered]@{
+                Shard = $shard; Files = @(Join-Path $script:race.Tests "$('ab'[$shard - 1]).Tests.ps1"); PesterVersion = $script:engineVersion; PinnedModules = @()
+                XmlPath = (Join-Path $script:race.Root "shard-$shard.xml"); ResultPath = (Join-Path $script:race.Root "shard-$shard.json")
+            }
+            $jobFile = Join-Path $script:race.Root "shard-$shard.job.json"
+            [System.IO.File]::WriteAllText($jobFile, ($job | ConvertTo-Json -Depth 4), $script:utf8NoBom)
+            $jobFile
+        })
+
+        # A machine on which the key cannot be created: the runner must stop before a worker starts (the marker).
+        $script:noKeyMarker = Join-Path $TestDrive ('marker-' + [guid]::NewGuid().ToString('N'))
+        $script:noKey = New-StandInCase -Behavior @{ 'a.Tests.ps1' = @{ Passed = 1; Skipped = 0; Seconds = 1; Marker = $script:noKeyMarker } }
+        $noKeyRunner = New-HiveScript -Path (Join-Path $script:noKey.Root 'runner.ps1') -Source $script:hiveRunnerSource -Hive (New-TestHive -Volatile) -Target $script:runner
+
         $started = [ordered]@{
+            fresh = Start-RunnerProcess -Script $freshRunner -Argument (Get-CaseArgument $script:fresh -StandIn -Extra '-Shards', '2')
+            raceOne = Start-RunnerProcess -Script $script:race.Worker -Argument '-JobPath', $raceJobs[0]
+            raceTwo = Start-RunnerProcess -Script $script:race.Worker -Argument '-JobPath', $raceJobs[1]
+            noKey = Start-RunnerProcess -Script $noKeyRunner -Argument (Get-CaseArgument $script:noKey -StandIn -Extra '-Shards', '1')
             sliceOne = Start-RunnerProcess -Argument (Get-CaseArgument $script:sliced -StandIn -Extra '-Shards', '1', '-Slice', '1', '-SliceCount', '2')
             sliceTwo = Start-RunnerProcess -Argument (Get-CaseArgument $script:slicedTwo -StandIn -Extra '-Shards', '2', '-Slice', '2', '-SliceCount', '2')
             sliceBeyond = Start-RunnerProcess -Argument (Get-CaseArgument $script:slicedBeyond -StandIn -Extra '-Slice', '3', '-SliceCount', '2')
@@ -1835,6 +1952,28 @@ function Invoke-Pester {
             $leftOver = [int](Get-Content -LiteralPath $pidFile -Raw)
             Stop-Process -Id $leftOver -Force -ErrorAction SilentlyContinue
         }
+    }
+
+    It 'two shards that both find no Pester registry key: Pester itself loses a whole test file (the control for the next test)' {
+        foreach ($name in 'raceOne', 'raceTwo') { $script:processRun[$name].ExitCode | Should -Be 0 -Because $script:processRun[$name].Output }
+        $one, $two = foreach ($shard in 1, 2) { Get-Content -LiteralPath (Join-Path $script:race.Root "shard-$shard.json") -Raw | ConvertFrom-Json }
+        "$($one.Result) $($one.Passed)" | Should -Be 'Passed 1'
+        "$($two.Result) $($two.Passed)" | Should -Be 'Failed 0'
+        $two.Containers[0].Error | Should -BeLike '*Was not able to create a Pester Registry key for TestRegistry*A key in this path already exists*'
+    }
+
+    It 'the runner creates the Pester registry key before its shards start, so the same two shards both pass' {
+        $run = $script:processRun.fresh
+        $run.ExitCode | Should -Be 0 -Because $run.Output
+        Get-SummaryTotals $run.Output | Should -Be '2 0 0 0 0 2 2 2'
+    }
+
+    It 'stops before any shard starts, and before it writes anything, where the Pester registry key cannot be created' {
+        $run = $script:processRun.noKey
+        $run.ExitCode | Should -Be 1 -Because $run.Output
+        $run.Output | Should -BeLike '*HKEY_CURRENT_USER\Software\Pester could not be created*'
+        Test-Path -LiteralPath $script:noKeyMarker | Should -BeFalse
+        Test-Path -LiteralPath $script:noKey.Output | Should -BeFalse
     }
 
     It 'real Pester shards, on any engine: fail the run for every file that did not pass, name the failed test, and load the chosen engine and the pinned module before any file runs' {
