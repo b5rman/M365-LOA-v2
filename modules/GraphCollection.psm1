@@ -143,7 +143,7 @@ function Get-LoaReportColumnRule {
 }
 
 # A number column is unreadable when more than this share of its filled cells holds no digit at all ("Unlimited", "N/A").
-$script:LoaReportUnreadableShare = 0.5
+$script:LoaReportUnreadableShare = 0.5d
 # A number column is judged only with at least this many filled cells: one odd cell on a small tenant decides nothing.
 $script:LoaReportMinJudgedCells = 10
 

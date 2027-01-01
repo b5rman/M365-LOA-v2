@@ -10,7 +10,7 @@
 using module ..\modules\Classes.psm1
 
 BeforeDiscovery {
-    $rrHeaderFile = Import-PowerShellDataFile -LiteralPath (Join-Path $PSScriptRoot 'ReportReadability.Headers.psd1')
+    $rrHeaderFile = Import-PowerShellDataFile -LiteralPath (Join-Path $PSScriptRoot 'ReportReadability.Headers.psd1') -SkipLimitCheck
     # One case per documented column. Built here: a case list assigned in BeforeAll generates no test.
     $rrColumnCases = @(foreach ($report in ($rrHeaderFile.Keys | Sort-Object)) {
             foreach ($column in $rrHeaderFile[$report].Columns) { @{ Report = $report; Column = $column } }
@@ -28,8 +28,8 @@ BeforeAll {
 
     $script:rrSkuData = Initialize-SkuData -ScriptRoot $script:rrRoot -WarningAction SilentlyContinue 6> $null
     $script:rrScenarios = @(Import-Scenarios -Path (Join-Path $script:rrRoot 'scenarios'))
-    $script:rrHeaders = Import-PowerShellDataFile -LiteralPath (Join-Path $PSScriptRoot 'ReportReadability.Headers.psd1')
-    $script:rrLive = Import-PowerShellDataFile -LiteralPath (Join-Path $PSScriptRoot 'ReportReadability.LiveNames.psd1')
+    $script:rrHeaders = Import-PowerShellDataFile -LiteralPath (Join-Path $PSScriptRoot 'ReportReadability.Headers.psd1') -SkipLimitCheck
+    $script:rrLive = Import-PowerShellDataFile -LiteralPath (Join-Path $PSScriptRoot 'ReportReadability.LiveNames.psd1') -SkipLimitCheck
     $script:rrUpn = 'active@contoso.com'
     $script:rrKeyColumn = @{ oneDriveUsage = 'Owner Principal Name' }
 
