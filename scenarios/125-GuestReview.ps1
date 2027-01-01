@@ -91,6 +91,10 @@
         # license cost is involved") is false of an account that also holds a priced Teams Rooms licence, so that card cannot be reached on the copy. Every other seat gets the identity finisher and reads exactly as before.
         # Two sentences follow the account's other evidence (text only: no figure, tier, confidence, stamp or priority depends on either). The guest card's lane sentence about the Entra ID P1 says the P1 is named, not
         # priced, where it comes only with a Teams Rooms licence (scenario 110 then withholds the amount), and the review card says which earlier assessment puts a Teams Rooms licence forward where one does.
+        # A recorded telephone call shows the account in use: no guest card then, whatever license is held and whatever the card would
+        # propose, the free-license card included (owner, 2026-12-30; as in 090, 091, 130, 135 and 256). The Teams Rooms review card stays.
+        $guestPstn125 = Test-HasPstnEvidence -Ctx $ctx -Tenant $tenant
+        $guestCallsRecorded125 = [bool]($guestPstn125.Authoritative -and $guestPstn125.HasUsage)
         $guestFinish125 = { param($Card) $Card }
         $guestRoomsOnlyP1125 = $false
         $guestUnreadRooms125 = @()
@@ -157,7 +161,7 @@
             # The review card: Savings 0 and Tier 2 (a Tier-1 card at Savings 0 would be re-inflated to the whole AnnualCost), Priority 282 (the informational band, so it never wins the row's
             # category over a card that books money), no licence stamped. The sentence that asks the reader to confirm is the owner's wording, one instruction for all four reasons; the sentence
             # about the other licences is written only where a guest card for them follows.
-            $guestRoomsOtherSentence125 = if ($guestWithoutRooms125.AnnualCost -gt 0) { ' The other paid licenses on the account are assessed as they would be on any guest account.' } else { '' }
+            $guestRoomsOtherSentence125 = if ($guestWithoutRooms125.AnnualCost -gt 0 -and -not $guestCallsRecorded125) { ' The other paid licenses on the account are assessed as they would be on any guest account.' } else { '' }
             $guestRoomsReview125 = [Recommendation]::new()
             $guestRoomsReview125.Tag = 'GUEST_ROOM_REVIEW'; $guestRoomsReview125.Category = 'Guest Room Classification Review'; $guestRoomsReview125.Priority = 282
             $guestRoomsReview125.Text = "This account is a guest in the directory and holds $(Format-LicenseNameList -Skus $guestUnreadRooms125). $guestMailboxEvidenceSentence125 " +
@@ -166,10 +170,11 @@
                 "Confirm whether this account serves a Teams Rooms device before reclaiming its Rooms license.$guestRoomsOtherSentence125"
             $guestRoomsReview125.Savings = 0; $guestRoomsReview125.Confidence = 'Review'; $guestRoomsReview125.Tier = 2
             $guestRoomsReview125.Metadata['MailboxEvidence'] = $guestMailboxEvidence125
-            if ($guestWithoutRooms125.AnnualCost -le 0) { return $guestRoomsReview125 }
+            if ($guestWithoutRooms125.AnnualCost -le 0 -or $guestCallsRecorded125) { return $guestRoomsReview125 }
             $ctx = $guestWithoutRooms125
             $guestFinish125 = { param($Card) return @($Card, $guestRoomsReview125) }
         }
+        if ($guestCallsRecorded125) { return $null }
 
         $b2bGuestsCovered = if ($tenant -and $tenant.ContainsKey('B2bGuestsCovered')) { $tenant.B2bGuestsCovered } else { $false }
 

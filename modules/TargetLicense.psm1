@@ -520,9 +520,14 @@ function Get-UsageBaseTier {
     # Audit finding 31: Copilot use in Teams, or use that may have been there, says the same as no measurement: keep the position held.
     $copilot = ConvertFrom-LoaCopilotPlanEvidence -Text $(if ($IgnoreCopilot) { '' } else { Get-RowField $UserRow 'Copilot Plan Evidence' })
     $copilotTeams = $copilot.Apps -contains 'Teams' -or $copilot.Unreadable.Count -gt 0 -or $copilot.Unnamed -or ($copilot.AuditPrompt -and $copilot.Apps.Count -eq 0)
+    # A recorded telephone call or conference dial-in is Teams in use, as cards 090 and 091 read it (owner, 2026-12-31): beside a measured
+    # zero an account whose plan has Teams is not shown the edition without it. An account that already holds that edition keeps the
+    # position where the first branch below decides (counts not measured, Copilot use in Teams), call or no call.
+    # Compared with the exact text Get-LoaTelephoneActivityEvidence writes; anything else is no call.
+    $callRecorded = (Get-RowField $UserRow 'Telephone Activity Evidence') -ceq 'Calls recorded'
     $teamsPos = if ($null -eq $teamsSum -or ($teamsSum -le 0 -and $copilotTeams)) {
         if (Test-TlNoTeams -Held $CurrentBaseSku -SkuData $SkuData) { 'NoTeams' } else { 'WithTeams' }
-    } elseif ($teamsSum -gt 0) { 'WithTeams' } else { 'NoTeams' }
+    } elseif ($teamsSum -gt 0 -or $callRecorded) { 'WithTeams' } else { 'NoTeams' }
 
     # B1 -- 080-FrontlinePipeline.ps1:198 parity. ALL FOUR conjuncts, every one measured: zero email
     # AND zero OneDrive AND zero SharePoint AND a measured mailbox under 5 MB. The pre-fold gate
@@ -715,8 +720,8 @@ function Get-TargetLicenseBlockers {
 
     $held = @((Get-TlCell $UserRow 'Assigned Licenses') -split '\s*;\s*' | Where-Object { $_ })
 
-    # -- A2: Teams-dependent add-on ENTITLEMENT floor (not a PSTN-usage axis -- there is no per-user
-    # PSTN column on the CSV, and entitlement alone is sufficient by this rule). Reuses the shipped,
+    # -- A2: Teams-dependent add-on ENTITLEMENT floor (not a call-usage axis: recorded calls are read
+    # in Get-UsageBaseTier, and entitlement alone is sufficient by this rule). Reuses the shipped,
     # prefix-complete Get-TeamsDependentAddonNote, which already excludes PHONESYSTEM_VIRTUALUSER and
     # already suppresses itself when another held SKU still provides TEAMS1.
     # DELIBERATELY ABOVE the rank early return below. The fold rule is unconditional -- "held

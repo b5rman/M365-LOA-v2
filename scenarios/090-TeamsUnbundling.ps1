@@ -273,24 +273,19 @@
         # arm below, the ones that book nothing included: their remediation package proposes the same swap.
         $tuNoTeamsSku = if ($teamsUnbundlingMap.ContainsKey($tuSku)) { $teamsUnbundlingMap[$tuSku] } else { $null }
         $phoneGate090 = Get-LoaTeamsPhoneGate -Ctx $ctx -Tenant $tenant -PriorResults $priorResults -RemovedSkus @($tuSku) -TargetSkus @($tuNoTeamsSku)
-        if ($phoneGate090.State -eq 'Calls') { return $null }
+        # A recorded call contradicts "0 Teams activity" (the report counts no telephone calls), so no card is written, whatever the gate's
+        # state: without a voice license the gate has no telephone service to hold and answers None (owner, 2026-12-30; 256 does the same).
+        if ($phoneGate090.CallsRecorded) { return $null }
         $tuPstnCaveat = ""
-        if ($tuSku -in $teamsPhoneSkus) {
-            $pstnEvidence = Test-HasPstnEvidence -Ctx $ctx -Tenant $tenant
-            if ($pstnEvidence.Authoritative) {
-                # Real PSTN call log confirms usage -- the "0 Teams activity" premise is
-                # false, and switching to the no-Teams SKU would break their phone line.
-                if ($pstnEvidence.HasUsage) { return $null }
-            } else {
-                $tuPstnCaveat = " This suite includes Teams Phone (PSTN calling) -- PSTN call records were not available to verify telephony usage separately from Teams chat/meetings; verify no active phone line is in use before switching."
-            }
+        if ($tuSku -in $teamsPhoneSkus -and -not (Test-HasPstnEvidence -Ctx $ctx -Tenant $tenant).Authoritative) {
+            $tuPstnCaveat = " This suite includes Teams Phone (PSTN calling) -- PSTN call records were not available to verify telephony usage separately from Teams chat/meetings; verify no active phone line is in use before switching."
         }
 
         # Batch 2 (co-held disclosure): the RC6 PSTN caveat above covers only suite-BUNDLED
         # Teams Phone on the E5-family SKUs -- a co-held STANDALONE Teams-dependent add-on
         # (Teams Phone / calling plan / Audio Conferencing / Teams Premium) would lose its
         # required Teams base in the no-Teams swap too, and ctx.TeamsTotal structurally
-        # excludes PSTN calling (RC6 ord 30), so a desk-phone-only user genuinely gets here.
+        # excludes PSTN calling (RC6 ord 30), so a desk-phone-only user gets here where the call log is missing or incomplete.
         # Cubic (PR #83, Finding 1): -ReplacedSku suppresses the note when another held
         # SKU (a co-held standalone Teams license or a second Teams-bundling suite) keeps
         # a Teams base alive after the swap -- the warning would otherwise be false.

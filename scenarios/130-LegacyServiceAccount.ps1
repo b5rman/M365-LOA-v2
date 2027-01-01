@@ -720,9 +720,12 @@
 
         $lsaLegacyNote130 = " Note: legacy protocols are historically paired with basic authentication; since Basic Auth for POP3/IMAP4 is permanently retired in Exchange Online (and SMTP AUTH's Basic Auth is separately retiring), verify this client authenticates via OAuth -- Microsoft recommends blocking legacy authentication via Conditional Access as a safeguard."
         # Audit finding 32: this route takes every license away and leaves one Exchange plan, so it ends a telephone service. Asked
-        # for the account itself and not only beside a held 090: where calls are recorded 090 writes no card at all. The
-        # protocol observation stays; the target, the figure and the advice that rests on them do not.
+        # for the account itself and not only beside a held 090. The protocol observation stays; the target, the figure and the
+        # advice that rests on them do not.
         $phoneGate130 = Get-LoaTeamsPhoneGate -Ctx $ctx -Tenant $tenant -PriorResults $priorResults -RemovedSkus @($ctx.SkuList) -TargetSkus @($lsaTargetSku)
+        # A recorded call contradicts a mail-only account, whatever the gate's state: without a voice license it answers None. No
+        # card then, as in 090, 091, 125, 135 and 256 (owner, 2026-12-30).
+        if ($phoneGate130.CallsRecorded) { return $null }
         if ($phoneGate130.Blocked) {
             $phoneRec130 = [Recommendation]::new()
             $phoneRec130.Text = "$lsaLead130 Replacing the licenses of this account with an Exchange plan is not proposed while the telephone service is open.$($phoneGate130.Note)$($lsaDlpGate130.Note)$lsaLegacyNote130"

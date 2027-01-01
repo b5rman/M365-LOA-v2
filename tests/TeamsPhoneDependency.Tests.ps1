@@ -329,7 +329,7 @@ Describe 'What the gate says about the suites it names (audit finding 32)' {
 
 Describe 'Each card asks the gate on every arm (audit finding 32)' {
     It '<Card> on <Name>, log <Log>: held' -ForEach @(
-        foreach ($log in 'pstn', 'zero', 'none') {
+        foreach ($log in 'zero', 'none') {
             @{ Card = '090'; Name = 'Microsoft 365 E3 + Teams Phone'; Skus = @('SPE_E3', 'MCOEV'); Blocked = 'SPE_E3'; Log = $log }
             @{ Card = '090'; Name = 'Office 365 E3 + Teams Phone'; Skus = @('ENTERPRISEPACK', 'MCOEV'); Blocked = 'ENTERPRISEPACK'; Log = $log }
             @{ Card = '091'; Name = 'standalone Teams + Teams Phone'; Skus = @('Microsoft_Teams_EEA_New', 'MCOEV'); Blocked = 'Microsoft_Teams_EEA_New'; Log = $log; Quiet = $true }
@@ -380,7 +380,6 @@ Describe 'Each card asks the gate on every arm (audit finding 32)' {
             @{ Card = '256'; Name = 'Microsoft 365 E3'; Skus = @('SPE_E3'); Amount = 434.04d; Confidence = 'Medium'; Log = $log }
             @{ Card = '256'; Name = 'Microsoft 365 E3 + Teams Phone + a second Teams license'; Skus = @('SPE_E3', 'MCOEV', 'Microsoft_Teams_EEA_New'); Amount = 434.04d; Confidence = 'Medium'; Log = $log }
         }
-        @{ Card = '090'; Name = 'Microsoft 365 E3 + Teams Phone + a second Teams license'; Skus = @('SPE_E3', 'MCOEV', 'Microsoft_Teams_EEA_New'); Amount = 38.88d; Confidence = 'Medium'; Log = 'pstn' }
     ) {
         $cards = Invoke-TpCard -Number $Card -Seat (New-TpSeat -Skus $Skus -Log $Log -Quiet:([bool]$Quiet))
         $cards.Count | Should -Be 1
@@ -513,7 +512,7 @@ Describe 'Each card asks the gate on every arm (audit finding 32)' {
     }
 
     It '135 on a dormant forwarding E5, log <Log>: books <Amount> and asks to verify the number = <Asks>' -ForEach @(
-        @{ Log = 'zero'; Amount = 732.48d; Asks = $true }, @{ Log = 'none'; Amount = 0d; Asks = $false }, @{ Log = 'pstn'; Amount = 0d; Asks = $false }
+        @{ Log = 'zero'; Amount = 732.48d; Asks = $true }, @{ Log = 'none'; Amount = 0d; Asks = $false }
     ) {
         $seat = New-TpSeat -Skus 'SPE_E5' -Log $Log -Forward
         $seat.Ctx.IsDormant = $true; $seat.Ctx.DaysSinceSignIn = 200
@@ -530,8 +529,8 @@ Describe 'Each card asks the gate on every arm (audit finding 32)' {
     }
 
     It '130 keeps the protocol observation and proposes nothing on <Name>, log <Log>' -ForEach @(
-        @{ Name = 'E5'; Skus = @('SPE_E5'); Log = 'pstn' }, @{ Name = 'E5'; Skus = @('SPE_E5'); Log = 'none' }
-        @{ Name = 'E3 + Teams Phone'; Skus = @('SPE_E3', 'MCOEV'); Log = 'zero' }, @{ Name = 'E7'; Skus = @('MICROSOFT_365_E7'); Log = 'pstn' }
+        @{ Name = 'E5'; Skus = @('SPE_E5'); Log = 'none' }, @{ Name = 'E5'; Skus = @('SPE_E5'); Log = 'zeroDrCut' }
+        @{ Name = 'E3 + Teams Phone'; Skus = @('SPE_E3', 'MCOEV'); Log = 'zero' }, @{ Name = 'E7'; Skus = @('MICROSOFT_365_E7'); Log = 'none' }
     ) {
         $seat = New-TpSeat -Skus $Skus -Log $Log -Pop3
         $card = (Invoke-TpCard -Number '130' -Seat $seat)[0]
@@ -542,7 +541,7 @@ Describe 'Each card asks the gate on every arm (audit finding 32)' {
     }
 
     It '135 holds the <Kind> card on E5, log <Log>' -ForEach @(
-        @{ Kind = 'external'; Internal = $false; Log = 'pstn' }, @{ Kind = 'external'; Internal = $false; Log = 'none' }, @{ Kind = 'internal'; Internal = $true; Log = 'pstn' }
+        @{ Kind = 'external'; Internal = $false; Log = 'none' }, @{ Kind = 'external'; Internal = $false; Log = 'zeroDrCut' }, @{ Kind = 'internal'; Internal = $true; Log = 'none' }
     ) {
         $card = (Invoke-TpCard -Number '135' -Seat (New-TpSeat -Skus 'SPE_E5' -Log $Log -Forward -Internal:$Internal))[0]
         Assert-TpHeld $card @('SPE_E5')
@@ -553,7 +552,7 @@ Describe 'Each card asks the gate on every arm (audit finding 32)' {
     # Audit finding 29 holds the conversion on the mail, finding 32 on the telephone service: one card, both reasons, the telephone sentence once.
     It '135 states both reasons on a <Arm> card where the mailbox is in use (<Name>) and the telephone question is open, log <Log>' -ForEach @(
         foreach ($arm in 'low-mail', 'dormant', 'internal') {
-            foreach ($log in 'pstn', 'none') {
+            foreach ($log in 'zeroDrCut', 'none') {
                 @{ Arm = $arm; Log = $log; Name = 'one send'; Send = '1'; Read = '0'; Says = 'recorded 1 send action during the reporting period\.' }
                 @{ Arm = $arm; Log = $log; Name = 'one read'; Send = '0'; Read = '1'; Says = 'recorded 1 read action during the reporting period\.' }
                 @{ Arm = $arm; Log = $log; Name = 'no send count'; Send = ''; Read = '0'; Says = 'gives no valid send count for this mailbox\.' }
@@ -576,6 +575,218 @@ Describe 'Each card asks the gate on every arm (audit finding 32)' {
         $card = (Invoke-TpCard -Number '135' -Seat (New-TpSeat -Skus 'SPE_E3' -Log 'none' -Forward))[0]
         $card.Savings | Should -Be 476.04d
         $card.Confidence | Should -Be 'Medium'
+    }
+}
+
+Describe 'Cards 090 and 091 write nothing beside a recorded call, whatever telephone license is held (owner decision 2026-12-30)' {
+    # The gate is about the telephone SERVICE and answers None where no voice license is held. The recorded call itself contradicts
+    # "0 Teams activity", so the two cards read that and not the state, as 256 does.
+    It '<Card> on <Name>, log <Log>: no card' -ForEach @(
+        foreach ($log in 'pstn', 'dr', 'conference', 'pstnCut', 'drCut') {
+            @{ Card = '090'; Name = 'Microsoft 365 E3'; Skus = @('SPE_E3'); Log = $log }
+            @{ Card = '090'; Name = 'Office 365 E3'; Skus = @('ENTERPRISEPACK'); Log = $log }
+            @{ Card = '090'; Name = 'Office 365 E1'; Skus = @('STANDARDPACK'); Log = $log }
+            @{ Card = '090'; Name = 'Business Premium'; Skus = @('SPB'); Log = $log }
+            @{ Card = '090'; Name = 'E3 + a calling plan'; Skus = @('SPE_E3', 'MCOPSTN1'); Log = $log }
+            @{ Card = '090'; Name = 'E3 + Teams Phone'; Skus = @('SPE_E3', 'MCOEV'); Log = $log }
+            @{ Card = '090'; Name = 'E3 + Teams Phone + a second Teams license'; Skus = @('SPE_E3', 'MCOEV', 'Microsoft_Teams_EEA_New'); Log = $log }
+            @{ Card = '091'; Name = 'standalone Teams alone'; Skus = @('Microsoft_Teams_Enterprise_New'); Log = $log; Quiet = $true }
+            @{ Card = '091'; Name = 'standalone Teams, bundled mailbox in use'; Skus = @('Microsoft_Teams_EEA_New'); Log = $log }
+            @{ Card = '091'; Name = 'E3 without Teams + standalone Teams'; Skus = @('Microsoft_365_E3_(no_Teams)', 'Microsoft_Teams_Enterprise_New'); Log = $log; Quiet = $true }
+            @{ Card = '091'; Name = 'standalone Teams + Teams Phone'; Skus = @('Microsoft_Teams_EEA_New', 'MCOEV'); Log = $log; Quiet = $true }
+            @{ Card = '091'; Name = 'two standalone Teams licenses + Teams Phone'; Skus = @('Microsoft_Teams_EEA_New', 'Microsoft_Teams_Enterprise_New', 'MCOEV'); Log = $log; Quiet = $true }
+        }
+    ) {
+        (Invoke-TpCard -Number $Card -Seat (New-TpSeat -Skus $Skus -Log $Log -Quiet:([bool]$Quiet))).Count | Should -Be 0
+    }
+
+    It '<Name>, <Shape>, log <Log>: the row books <Money> from <Earning>' -ForEach @(
+        # A move to Office 365 E1 or Business Standard keeps Teams, so a row may go up.
+        foreach ($log in 'pstn', 'conference', 'pstnCut') {
+            foreach ($shape in 'active', 'dormant') {
+                @{ Name = 'Office 365 E3'; Skus = @('ENTERPRISEPACK'); Shape = $shape; Log = $log; Money = 226.56d; Earning = 'E3_TO_E1' }
+                @{ Name = 'Microsoft 365 E3'; Skus = @('SPE_E3'); Shape = $shape; Log = $log; Money = 371.64d; Earning = 'E3_TO_E1' }
+                @{ Name = 'Microsoft 365 E3 + Entra ID P2'; Skus = @('SPE_E3', 'AAD_PREMIUM_P2'); Shape = $shape; Log = $log; Money = 404.40d; Earning = 'ENTRA_P2_DOWNGRADE,E3_TO_E1' }
+                @{ Name = 'Business Premium'; Skus = @('SPB'); Shape = $shape; Log = $log; Money = 76.32d; Earning = 'BIZ_PREMIUM_WASTE'; Family = 'Business' }
+                @{ Name = 'Office 365 E1'; Skus = @('STANDARDPACK'); Shape = $shape; Log = $log; Money = 0d; Earning = '' }
+            }
+            @{ Name = 'Microsoft Teams Enterprise alone'; Skus = @('Microsoft_Teams_Enterprise_New'); Shape = 'dormant'; Log = $log; Money = 0d; Earning = '' }
+        }
+        # Controls: a proven zero, an incomplete log and no log keep today's booking. Dormant without a call is 040's account.
+        foreach ($log in 'zero', 'zeroCpCut', 'zeroDrOff', 'none') {
+            @{ Name = 'Office 365 E3'; Skus = @('ENTERPRISEPACK'); Shape = 'active'; Log = $log; Money = 93.48d; Earning = 'TEAMS_UNBUNDLING' }
+            @{ Name = 'Microsoft 365 E3 + Entra ID P2'; Skus = @('SPE_E3', 'AAD_PREMIUM_P2'); Shape = 'active'; Log = $log; Money = 71.64d; Earning = 'TEAMS_UNBUNDLING,ENTRA_P2_DOWNGRADE' }
+            @{ Name = 'Business Premium'; Skus = @('SPB'); Shape = 'active'; Log = $log; Money = 33.84d; Earning = 'TEAMS_UNBUNDLING'; Family = 'Business' }
+            @{ Name = 'E3 without Teams + standalone Teams, desktop apps only'; Skus = @('Microsoft_365_E3_(no_Teams)', 'Microsoft_Teams_Enterprise_New'); Shape = 'apps'; Log = $log; Money = 88.80d; Earning = 'TEAMS_STANDALONE_SHELFWARE' }
+        }
+        @{ Name = 'E3 without Teams + standalone Teams, desktop apps only'; Skus = @('Microsoft_365_E3_(no_Teams)', 'Microsoft_Teams_Enterprise_New'); Shape = 'apps'; Log = 'pstn'; Money = 0d; Earning = '' }
+    ) {
+        $seat = switch ($Shape) {
+            'dormant' { New-TpShape -Shape dormant -Skus $Skus -Log $Log }
+            'apps'    { $apps = New-TpSeat -Skus $Skus -Log $Log -Quiet; $apps.Ctx.UsesDesktop = $true; $apps.Ctx.HasAnyActivity = $true; $apps }
+            default   { New-TpSeat -Skus $Skus -Log $Log }
+        }
+        if ($Family) { $seat.Tenant.TenantFamily = $Family }
+        $run = Invoke-TpChain -Seat $seat
+        $run.Earning | Should -Be $Earning
+        $run.Money | Should -Be ([decimal]$Money)
+        $called = $Log -in 'pstn', 'conference', 'pstnCut'
+        @($run.Recs | Where-Object { $_.Tag -in 'TEAMS_UNBUNDLING', 'TEAMS_STANDALONE_SHELFWARE' }).Count | Should -Be $(if ($called) { 0 } else { 1 })
+        @($run.Packages | Where-Object { $_ -in 'Swap to Teams-free suite (EEA)', 'Reclaim unused standalone Teams licenses' }).Count | Should -Be $(if ($called) { 0 } else { 1 })
+    }
+}
+Describe 'Cards 125, 130 and 135 write nothing beside a recorded call either (owner decision 2026-12-30)' {
+    # Each takes every license of the account, Teams included, and leaves at most an Exchange plan. Where 090 stops on a recorded call
+    # these would otherwise step in with a larger figure. The call decides, not the gate's state: as in 090, 091 and 256.
+    BeforeAll {
+        function script:New-TpCallSeat {
+            param([string]$Shape, [string[]]$Skus, [string]$Log)
+            $forward = $Shape -like 'forward*' -or $Shape -eq 'popForward'
+            $seat = if ($Shape -eq 'guest') { New-TpShape -Shape guest -Skus $Skus -Log $Log }
+                    else { New-TpSeat -Skus $Skus -Log $Log -Pop3:($Shape -in 'pop', 'popForward') -Forward:$forward -Internal:($Shape -eq 'forwardInternal') -Quiet:($Shape -like 'guest*') }
+            if ($Shape -like 'guest*') { $seat.Ctx.IsGuest = $true; $seat.Ctx.UserType = 'Guest' }
+            if ($Shape -eq 'guestNoMailbox') { $seat.Ctx.MailboxType = ''; $seat.Ctx.MailboxSizeMB = $null }
+            if ($Shape -eq 'forwardDormant') { $seat.Ctx.IsDormant = $true; $seat.Ctx.DaysSinceSignIn = 200 }
+            $seat
+        }
+    }
+
+    It '<Card> <Shape> on <Name>, log <Log>: no card, and one without the call' -ForEach @(
+        foreach ($log in 'pstn', 'dr', 'conference', 'pstnCut', 'drCut') {
+            foreach ($case in @(
+                @{ Card = '125'; Shape = 'guest' }, @{ Card = '125'; Shape = 'guestIdle' }, @{ Card = '125'; Shape = 'guestNoMailbox' }, @{ Card = '130'; Shape = 'pop' }
+                @{ Card = '135'; Shape = 'forward' }, @{ Card = '135'; Shape = 'forwardInternal' }, @{ Card = '135'; Shape = 'forwardDormant' })) {
+                $case + @{ Name = 'Microsoft 365 E3'; Skus = @('SPE_E3'); Log = $log }
+                $case + @{ Name = 'Microsoft 365 E5'; Skus = @('SPE_E5'); Log = $log }
+                $case + @{ Name = 'E3 + Teams Phone'; Skus = @('SPE_E3', 'MCOEV'); Log = $log }
+            }
+        }
+        @{ Card = '125'; Shape = 'guest'; Name = 'a free license only'; Skus = @('FLOW_FREE'); Log = 'pstn' }
+        @{ Card = '125'; Shape = 'guest'; Name = 'Office 365 E1'; Skus = @('STANDARDPACK'); Log = 'pstn' }
+        @{ Card = '130'; Shape = 'pop'; Name = 'Office 365 E1'; Skus = @('STANDARDPACK'); Log = 'pstn' }
+        @{ Card = '135'; Shape = 'forward'; Name = 'Exchange Online Plan 2'; Skus = @('EXCHANGEENTERPRISE'); Log = 'pstn' }
+    ) {
+        (Invoke-TpCard -Number $Card -Seat (New-TpCallSeat -Shape $Shape -Skus $Skus -Log $Log)).Count | Should -Be 0
+        (Invoke-TpCard -Number $Card -Seat (New-TpCallSeat -Shape $Shape -Skus $Skus -Log none)).Count | Should -Be 1
+    }
+
+    It '<Shape> on <Name>, log <Log>: the row books <Money> from <Earning>' -ForEach @(
+        # Before: 434.04, 476.04 or the whole price. What is left keeps Teams (Office 365 E1, Business Standard) or has nothing to do with it.
+        foreach ($log in 'pstn', 'conference', 'pstnCut') {
+            foreach ($shape in 'guest', 'guestIdle', 'pop', 'forward', 'popForward') {
+                @{ Shape = $shape; Name = 'Microsoft 365 E3'; Skus = @('SPE_E3'); Log = $log; Money = 371.64d; Earning = 'E3_TO_E1' }
+                @{ Shape = $shape; Name = 'Office 365 E3'; Skus = @('ENTERPRISEPACK'); Log = $log; Money = 226.56d; Earning = 'E3_TO_E1' }
+                @{ Shape = $shape; Name = 'Business Premium'; Skus = @('SPB'); Log = $log; Money = 76.32d; Earning = 'BIZ_PREMIUM_WASTE'; Family = 'Business' }
+                @{ Shape = $shape; Name = 'Office 365 E1'; Skus = @('STANDARDPACK'); Log = $log; Money = 0d; Earning = '' }
+                @{ Shape = $shape; Name = 'Microsoft 365 F3'; Skus = @('SPE_F1'); Log = $log; Money = 0d; Earning = '' }
+            }
+            @{ Shape = 'guestNoMailbox'; Name = 'Microsoft 365 E3'; Skus = @('SPE_E3'); Log = $log; Money = 0d; Earning = '' }
+            @{ Shape = 'guestNoMailbox'; Name = 'Business Premium'; Skus = @('SPB'); Log = $log; Money = 0d; Earning = ''; Family = 'Business' }
+        }
+        # Controls: a proven zero, an incomplete log and no log keep today's booking.
+        foreach ($log in 'zero', 'zeroCpCut', 'zeroDrOff', 'none') {
+            @{ Shape = 'guest'; Name = 'Microsoft 365 E3'; Skus = @('SPE_E3'); Log = $log; Money = 434.04d; Earning = 'TEAMS_UNBUNDLING,GUEST_REVIEW' }
+            @{ Shape = 'guestNoMailbox'; Name = 'Microsoft 365 E3'; Skus = @('SPE_E3'); Log = $log; Money = 476.04d; Earning = 'TEAMS_UNBUNDLING,GUEST_REVIEW' }
+            @{ Shape = 'pop'; Name = 'Exchange Online Plan 2'; Skus = @('EXCHANGEENTERPRISE'); Log = $log; Money = 40.80d; Earning = 'LEGACY_SERVICE' }
+            @{ Shape = 'guest'; Name = 'Exchange Online Plan 2'; Skus = @('EXCHANGEENTERPRISE'); Log = $log; Money = 40.80d; Earning = 'GUEST_REVIEW' }
+            @{ Shape = 'forward'; Name = 'Microsoft 365 E3'; Skus = @('SPE_E3'); Log = $log; Money = 476.04d; Earning = 'TEAMS_UNBUNDLING,FORWARDING_MAILBOX' }
+        }
+    ) {
+        $seat = New-TpCallSeat -Shape $Shape -Skus $Skus -Log $Log
+        if ($Family) { $seat.Tenant.TenantFamily = $Family }
+        $run = Invoke-TpChain -Seat $seat
+        $run.Earning | Should -Be $Earning
+        $run.Money | Should -Be ([decimal]$Money)
+        $called = $Log -in 'pstn', 'conference', 'pstnCut'
+        @($run.Recs | Where-Object { $_.Tag -in 'GUEST_REVIEW', 'LEGACY_SERVICE', 'FORWARDING_MAILBOX' }).Count | Should -Be $(if ($called) { 0 } else { 1 })
+        $titles = 'Reclaim guest-account licenses', 'Right-size legacy-protocol service accounts', 'Replace forward-only mailboxes'
+        # A title the catalogue no longer carries would guard nothing and still pass.
+        foreach ($title in $titles) { $title | Should -BeIn @($script:tpActions.Actions.Values | ForEach-Object { $_.Action }) }
+        # Beside a booked 090 the account is filed in the Teams package, so only a card that earns alone shows its own.
+        @($run.Packages | Where-Object { $_ -in $titles }).Count | Should -Be $(if ($called -or $Earning -match ',') { 0 } else { 1 })
+    }
+
+    It 'an open Exchange DLP question and a recorded call, <Shape> on <Name>: nothing steps in' -ForEach @(
+        foreach ($shape in 'guest', 'pop', 'forward') {
+            @{ Shape = $shape; Name = 'Microsoft 365 E3'; Skus = @('SPE_E3') }; @{ Shape = $shape; Name = 'Office 365 E3'; Skus = @('ENTERPRISEPACK') }; @{ Shape = $shape; Name = 'Microsoft 365 F3'; Skus = @('SPE_F1') }
+        }
+    ) {
+        $money = foreach ($log in 'pstn', 'none') {
+            $seat = New-TpCallSeat -Shape $Shape -Skus $Skus -Log $Log
+            $seat.Tenant.ComplianceData = @{ Loaded = $false; DlpReadState = 'Failed' }
+            $run = Invoke-TpChain -Seat $seat
+            if ($log -eq 'pstn') { @($run.Recs | Where-Object { $_.Tag -in 'GUEST_REVIEW', 'LEGACY_SERVICE', 'FORWARDING_MAILBOX' }).Count | Should -Be 0 }
+            $run.Money
+        }
+        $money[0] | Should -BeLessOrEqual $money[1] -Because 'a card that is gone no longer says that the DLP question is open'
+    }
+
+    It 'a guest of unknown mailbox type with a Teams Rooms license keeps the classification card, log <Log>' -ForEach @(
+        @{ Log = 'pstn'; Tags = 'GUEST_ROOM_REVIEW'; Money = 0d }, @{ Log = 'none'; Tags = 'GUEST_REVIEW,GUEST_ROOM_REVIEW'; Money = 476.04d }
+    ) {
+        $seat = New-TpCallSeat -Shape guestNoMailbox -Skus @('SPE_E3', 'Microsoft_Teams_Rooms_Pro') -Log $Log
+        $cards = @(Invoke-TpCard -Number '125' -Seat $seat | ForEach-Object { $_ })   # two cards come back as one array
+        (@($cards.Tag | ForEach-Object { if ($_) { $_ } else { 'GUEST_REVIEW' } } | Sort-Object) -join ',') | Should -BeExactly $Tags
+        $review = @($cards | Where-Object { $_.Tag -eq 'GUEST_ROOM_REVIEW' })[0]
+        $review.Savings | Should -Be 0
+        $review.Text | Should -Match 'Confirm whether this account serves a Teams Rooms device before reclaiming its Rooms license\.'
+        # That sentence announces the guest card that follows it, so it goes with the card.
+        $review.Text.Contains('The other paid licenses on the account are assessed as they would be on any guest account.') | Should -Be ($Log -eq 'none')
+        (Invoke-TpChain -Seat $seat).Money | Should -Be ([decimal]$Money)
+    }
+}
+
+Describe 'A recorded call and the calendar together: cards 091 and 135 (owner decisions 2026-12-30)' {
+    # Each evidence stops the card alone, and neither may bring back what the other took away.
+    BeforeAll {
+        function script:New-TpCalendarSeat {
+            param([string]$Card, [string]$Calendar, [string]$Log, [switch]$Mail)
+            $seat = if ($Card -eq '135') { New-TpSeat -Skus @('SPE_E3') -Log $Log -Forward } else { New-TpSeat -Skus @('Microsoft_Teams_EEA_New') -Log $Log -Quiet:(-not $Mail) }
+            # Desktop apps keep 050 off the account; 091 does not count them.
+            if ($Card -eq '091') { $seat.Ctx.UsesDesktop = $true; $seat.Ctx.HasAnyActivity = $true }
+            if ($Calendar -ne 'absent') {
+                $count = switch ($Calendar) { 'used' { 9 } 'unread' { '' } 'zero' { 0 } default { throw "unknown calendar $Calendar" } }
+                $seat.Ctx.Email | Add-Member -NotePropertyName 'Meeting Created Count' -NotePropertyValue $count
+                $seat.Ctx.Email | Add-Member -NotePropertyName 'Meeting Interacted Count' -NotePropertyValue 0
+            }
+            (Get-LoaCalendarUseReading -Ctx $seat.Ctx).State | Should -Be @{ used = 'Used'; unread = 'ValueUnread'; zero = 'Measured'; absent = 'ColumnAbsent' }[$Calendar]
+            $seat
+        }
+    }
+
+    It '091, calendar <Calendar>, log <Log>: <Cards> card(s), the row books <Money>' -ForEach @(
+        foreach ($calendar in 'used', 'unread', 'zero', 'absent') {
+            foreach ($log in 'pstn', 'conference', 'pstnCut') { @{ Calendar = $calendar; Log = $log; Cards = 0; Money = 0d } }
+            foreach ($log in 'zero', 'none') {
+                $books = $calendar -in 'zero', 'absent'
+                @{ Calendar = $calendar; Log = $log; Cards = [int]$books; Money = $(if ($books) { 88.80d } else { 0d }) }
+            }
+        }
+    ) {
+        $run = Invoke-TpChain -Seat (New-TpCalendarSeat -Card '091' -Calendar $Calendar -Log $Log)
+        @($run.Recs | Where-Object { $_.Tag -eq 'TEAMS_STANDALONE_SHELFWARE' }).Count | Should -Be $Cards
+        $run.Money | Should -Be ([decimal]$Money)
+        @($run.Packages | Where-Object { $_ -eq 'Reclaim unused standalone Teams licenses' }).Count | Should -Be $Cards
+    }
+
+    It '091 with the bundled mailbox in use, calendar <Calendar>, log <Log>: <Cards> EUR 0 card(s)' -ForEach @(
+        # The calendar leaves this EUR 0 review card alone; the call does not.
+        foreach ($calendar in 'used', 'unread', 'zero') { @{ Calendar = $calendar; Log = 'pstn'; Cards = 0 }; @{ Calendar = $calendar; Log = 'none'; Cards = 1 } }
+    ) {
+        $run = Invoke-TpChain -Seat (New-TpCalendarSeat -Card '091' -Calendar $Calendar -Log $Log -Mail)
+        @($run.Recs | Where-Object { $_.Tag -eq 'TEAMS_STANDALONE_SHELFWARE' }).Count | Should -Be $Cards
+        $run.Money | Should -Be 0d
+    }
+
+    It '135 beside a meeting count that cannot be read, log <Log>: <Cards> card(s), none of them booked' -ForEach @(
+        @{ Log = 'pstn'; Cards = 0 }, @{ Log = 'pstnCut'; Cards = 0 }, @{ Log = 'none'; Cards = 1 }
+    ) {
+        $run = Invoke-TpChain -Seat (New-TpCalendarSeat -Card '135' -Calendar unread -Log $Log)
+        $card = @($run.Recs | Where-Object { $_.Tag -eq 'FORWARDING_MAILBOX' })
+        $card.Count | Should -Be $Cards
+        foreach ($c in $card) { $c.Savings | Should -BeOfType ([decimal]); $c.Savings | Should -Be 0 }
+        # Control: the same account with a measured-zero calendar and no call books the conversion.
+        (Invoke-TpChain -Seat (New-TpCalendarSeat -Card '135' -Calendar zero -Log none)).Earning | Should -Match 'FORWARDING_MAILBOX'
     }
 }
 
@@ -764,8 +975,8 @@ Describe 'Every card that removes or replaces a suite, per call log (finding 32,
             foreach ($stack in @(@{ Name = 'E5'; Skus = @('SPE_E5'); Logs = @('none', 'zeroDrCut') }, @{ Name = 'E3 + Teams Phone'; Skus = @('SPE_E3', 'MCOEV'); Logs = @('zero', 'none') }, @{ Name = 'E5 + calling plan'; Skus = @('SPE_E5', 'MCOPSTN1'); Logs = @('zero') })) {
                 foreach ($log in $stack.Logs) { $case + @{ Name = $stack.Name; Skus = $stack.Skus; Log = $log } }
             }
-            # A recorded call contradicts 030, 040 and 050: covered below.
-            if ($case.Card -notin '030', '040', '050') { $case + @{ Name = 'E5'; Skus = @('SPE_E5'); Log = 'pstn' }; $case + @{ Name = 'E5'; Skus = @('SPE_E5'); Log = 'drCut' }; $case + @{ Name = 'E3 + Teams Phone'; Skus = @('SPE_E3', 'MCOEV'); Log = 'pstn' } }
+            # A recorded call contradicts 030, 040 and 050 (covered below), and 125 (its own Describe).
+            if ($case.Card -notin '030', '040', '050', '125') { $case + @{ Name = 'E5'; Skus = @('SPE_E5'); Log = 'pstn' }; $case + @{ Name = 'E5'; Skus = @('SPE_E5'); Log = 'drCut' }; $case + @{ Name = 'E3 + Teams Phone'; Skus = @('SPE_E3', 'MCOEV'); Log = 'pstn' } }
         }
         @{ Card = '050'; Shape = 'idle'; Tag = 'NO_ACTIVITY'; Name = 'E5'; Skus = @('SPE_E5'); Log = 'none' }
         @{ Card = '050'; Shape = 'idle'; Tag = 'NO_ACTIVITY'; Name = 'E5 + calling plan'; Skus = @('SPE_E5', 'MCOPSTN1'); Log = 'zero' }
@@ -1233,6 +1444,157 @@ Describe 'Telephone Activity Evidence: its column of the export (finding 32)' {
     }
 }
 
+Describe 'The right-sizing view reads a recorded call as Teams in use (owner decision 2026-12-31)' {
+    # The view reads the export. Without this it named the edition without Teams beside a call, where cards 090 and 091 write nothing.
+    BeforeAll {
+        function script:Get-TpViewRow {
+            param([string[]]$Skus, [string]$Log, [switch]$Desktop, [switch]$Cards)
+            $seat = New-TpSeat -Skus $Skus -Log $Log
+            $seat.Ctx.UsesDesktop = [bool]$Desktop
+            $seat.Ctx.MissingDataSources = [string[]]@()
+            $seat.Ctx.TelephoneActivityEvidence = Get-LoaTelephoneActivityEvidence -Ctx $seat.Ctx -Tenant $seat.Tenant
+            $row = if ($Cards) { (Invoke-TpChain -Seat $seat).Row } else { Build-UserRow -Context $seat.Ctx -Recommendations @() -PrimaryCategory 'OK' -SkuInventoryData $seat.Inventory }
+            $row.'Missing Data Sources' = ''
+            $row
+        }
+        function script:Get-TpView { param($Row) Build-TargetLicenseModel -UserRow (@($Row) | ConvertTo-Csv | ConvertFrom-Csv) -SkuData $script:tpSku }
+        function script:Get-TpViewAnswer { param($Model) '{0}|{1}|{2}|{3}|{4}|{5}' -f $Model.TargetBaseSku, $Model.TargetTeams, $Model.DeltaBaseAnnualEUR, $Model.Confidence, $Model.Blocked, $Model.Evidence }
+        $script:tpTeamsColumns = 'Teams: Team Chat', 'Teams: Private Chat', 'Teams: Calls', 'Teams: Meetings', 'Teams: Meetings Organized'
+    }
+
+    It '<Name>, desktop apps in use = <Desktop>, log <Log>, after every card: names <Target>, a year <Amount>' -ForEach @(
+        $cases = @(
+            @{ Name = 'Microsoft 365 E3'; Skus = @('SPE_E3'); Desktop = $true; Called = @('SPE_E3', 0d); Quiet = @('Microsoft_365_E3_(no_Teams)', 38.88d) }
+            @{ Name = 'Office 365 E3'; Skus = @('ENTERPRISEPACK'); Desktop = $true; Called = @('ENTERPRISEPACK', 0d); Quiet = @('O365_w/o_Teams_Bundle_E3', 93.48d) }
+            @{ Name = 'Business Premium'; Skus = @('SPB'); Desktop = $true; Called = @('SPB', 0d); Quiet = @('Microsoft_365_Business_Premium_(no_Teams)', 33.84d) }
+            @{ Name = 'Office 365 E1'; Skus = @('STANDARDPACK'); Desktop = $true; Called = @('STANDARDPACK', 0d); Quiet = @('Office_365_E1_(no_Teams)', 33.84d) }
+            @{ Name = 'Microsoft 365 E3'; Skus = @('SPE_E3'); Desktop = $false; Called = @('SPE_F1', 366.96d); Quiet = @('Microsoft_365_F3_EEA_(no_Teams)', 378.60d) }
+            @{ Name = 'Office 365 E3'; Skus = @('ENTERPRISEPACK'); Desktop = $false; Called = @('DESKLESSPACK', 286.80d); Quiet = @('Office_365_F3_EEA_(no_Teams)', 258.96d) }
+            @{ Name = 'Business Premium'; Skus = @('SPB'); Desktop = $false; Called = @('SPE_F1', 120.12d); Quiet = @('Microsoft_365_F3_EEA_(no_Teams)', 131.76d) }
+            @{ Name = 'Office 365 E1'; Skus = @('STANDARDPACK'); Desktop = $false; Called = @('DESKLESSPACK', 60.24d); Quiet = @('Office_365_F3_EEA_(no_Teams)', 32.40d) }
+        )
+        foreach ($case in $cases) {
+            foreach ($log in 'pstn', 'dr', 'conference', 'pstnCut', 'drCut') { $case + @{ Log = $log; Target = $case.Called[0]; Amount = $case.Called[1]; Teams = 'WithTeams' } }
+            # Controls: a proven zero, a log that is not complete and no log keep the answer the view gave before.
+            foreach ($log in 'zero', 'zeroCpCut', 'zeroDrOff', 'none') { $case + @{ Log = $log; Target = $case.Quiet[0]; Amount = $case.Quiet[1]; Teams = 'NoTeams' } }
+        }
+    ) {
+        $model = Get-TpView (Get-TpViewRow -Skus $Skus -Log $Log -Desktop:$Desktop -Cards)
+        $model.Population | Should -BeExactly 'Assessed'
+        $model.TargetBaseSku | Should -BeExactly $Target
+        $model.TargetTeams | Should -BeExactly $Teams
+        $model.DeltaBaseAnnualEUR | Should -BeOfType ([decimal])
+        $model.DeltaBaseAnnualEUR | Should -Be ([decimal]$Amount)
+        $model.Blocked | Should -BeFalse
+        # What the view counts as captured or as additional belongs to a license change, never to the edition without Teams beside a call.
+        @($model.Slices | Where-Object { $_.ToSku -match 'no_Teams|w/o_Teams|NO_TEAMS' }).Count | Should -Be $(if ($Teams -eq 'WithTeams') { 0 } else { @($model.Slices | Where-Object { $_.Kind -in 'TeamsUnbundle', 'Collapsed' }).Count })
+        if ($Teams -eq 'NoTeams') { @($model.Slices).Count | Should -BeGreaterThan 0 }
+    }
+
+    It '<Name>, desktop apps in use = <Desktop>: the answer beside a call is the answer beside Teams activity' -ForEach @(
+        foreach ($desktop in $true, $false) {
+            foreach ($stack in @(
+                @{ Name = 'Microsoft 365 E3'; Skus = @('SPE_E3') }, @{ Name = 'Business Standard'; Skus = @('O365_BUSINESS_PREMIUM') }, @{ Name = 'Business Basic'; Skus = @('O365_BUSINESS_ESSENTIALS') }
+                @{ Name = 'Microsoft 365 F3'; Skus = @('SPE_F1') }, @{ Name = 'E3 without Teams'; Skus = @('Microsoft_365_E3_(no_Teams)') }
+                @{ Name = 'E3 without Teams + Teams Enterprise'; Skus = @('Microsoft_365_E3_(no_Teams)', 'Microsoft_Teams_EEA_New') }
+                @{ Name = 'E3 + Teams Phone'; Skus = @('SPE_E3', 'MCOEV') }, @{ Name = 'E3 + calling plan'; Skus = @('SPE_E3', 'MCOPSTN1') }, @{ Name = 'Microsoft 365 E5'; Skus = @('SPE_E5') })) {
+                $stack + @{ Desktop = $desktop }
+            }
+        }
+    ) {
+        $called = Get-TpViewRow -Skus $Skus -Log pstn -Desktop:$Desktop
+        foreach ($column in $script:tpTeamsColumns) { "$($called.$column)" | Should -BeExactly '0' -Because 'a blank count would keep the plan for another reason' }
+        $active = Get-TpViewRow -Skus $Skus -Log pstn -Desktop:$Desktop
+        $active.'Teams: Private Chat' = 4
+        Get-TpViewAnswer (Get-TpView $called) | Should -BeExactly (Get-TpViewAnswer (Get-TpView $active))
+    }
+
+    It 'an E3 without Teams, <Name>, log <Log>: a smaller plan is named as <Target>, a year <Amount>' -ForEach @(
+        # A call is made in Teams, so the smaller plan is named with it, also where the license held has none (the test above compares two rows that both hold a call).
+        foreach ($stack in @(@{ Name = 'alone'; Skus = @('Microsoft_365_E3_(no_Teams)') }, @{ Name = 'with Teams Enterprise'; Skus = @('Microsoft_365_E3_(no_Teams)', 'Microsoft_Teams_EEA_New') })) {
+            $stack + @{ Log = 'pstn'; Target = 'SPE_F1'; Teams = 'WithTeams'; Amount = 328.08d }
+            $stack + @{ Log = 'none'; Target = 'Microsoft_365_F3_EEA_(no_Teams)'; Teams = 'NoTeams'; Amount = 339.72d }
+        }
+    ) {
+        $model = Get-TpView (Get-TpViewRow -Skus $Skus -Log $Log)
+        $model.TargetBaseSku | Should -BeExactly $Target
+        $model.TargetTeams | Should -BeExactly $Teams
+        $model.DeltaBaseAnnualEUR | Should -Be ([decimal]$Amount)
+    }
+
+    It 'an edition without Teams held: <Name>, desktop apps in use = <Desktop>, a year <Quiet> without a call and <Called> with one' -ForEach @(
+        # The answer beside a call is the one the view gives beside Teams activity. In the Office 365 family F3 with Teams lists lower than F3 without.
+        @{ Name = 'Office 365 E1'; Skus = @('Office_365_E1_(no_Teams)'); Desktop = $false; QuietSku = 'Office_365_E1_(no_Teams)'; Quiet = 0d; Called = 26.40d }
+        @{ Name = 'Office 365 E3'; Skus = @('O365_w/o_Teams_Bundle_E3'); Desktop = $false; QuietSku = 'Office_365_F3_EEA_(no_Teams)'; Quiet = 165.48d; Called = 193.32d }
+        @{ Name = 'Office 365 F3'; Skus = @('Office_365_F3_EEA_(no_Teams)'); Desktop = $false; QuietSku = 'Office_365_F3_EEA_(no_Teams)'; Quiet = 0d; Called = 27.84d }
+        @{ Name = 'Office 365 F3'; Skus = @('Office_365_F3_EEA_(no_Teams)'); Desktop = $true; QuietSku = 'Office_365_F3_EEA_(no_Teams)'; Quiet = 0d; Called = 27.84d }
+        @{ Name = 'Business Basic'; Skus = @('Microsoft_365_Business_Basic_EEA_(no_Teams)'); Desktop = $false; QuietSku = 'Microsoft_365_Business_Basic_EEA_(no_Teams)'; Quiet = 0d; Called = 14.64d }
+        @{ Name = 'Business Standard'; Skus = @('Microsoft_365_Business_Standard_EEA_(no_Teams)'); Desktop = $false; QuietSku = 'Office_365_F3_EEA_(no_Teams)'; Quiet = 57.96d; Called = 85.80d }
+        @{ Name = 'Business Premium'; Skus = @('Microsoft_365_Business_Premium_(no_Teams)'); Desktop = $false; QuietSku = 'Microsoft_365_F3_EEA_(no_Teams)'; Quiet = 97.92d; Called = 86.28d; CalledSku = 'SPE_F1' }
+    ) {
+        $active = Get-TpViewRow -Skus $Skus -Log pstn -Desktop:$Desktop
+        $active.'Teams: Private Chat' = 4
+        $quietModel = Get-TpView (Get-TpViewRow -Skus $Skus -Log none -Desktop:$Desktop)
+        $calledModel = Get-TpView (Get-TpViewRow -Skus $Skus -Log pstn -Desktop:$Desktop)
+        $quietModel.TargetBaseSku | Should -BeExactly $QuietSku
+        $quietModel.DeltaBaseAnnualEUR | Should -Be ([decimal]$Quiet)
+        $calledModel.TargetBaseSku | Should -BeExactly $(if ($CalledSku) { $CalledSku } else { 'DESKLESSPACK' })
+        $calledModel.DeltaBaseAnnualEUR | Should -Be ([decimal]$Called)
+        Get-TpViewAnswer $calledModel | Should -BeExactly (Get-TpViewAnswer (Get-TpView $active))
+    }
+
+    It 'beside a call, Copilot evidence "<Copilot>": a plan with Teams is shown no edition without it, and an edition without Teams keeps its position' -ForEach @(
+        @{ Copilot = 'Recent use: Teams'; Target = 'Office_365_E1_(no_Teams)'; Amount = 166.92d }
+        @{ Copilot = 'Verified prompt in the audit log'; Target = 'O365_w/o_Teams_Bundle_E3'; Amount = 0d }
+    ) {
+        foreach ($sku in 'SPE_E3', 'ENTERPRISEPACK', 'SPB', 'STANDARDPACK') {
+            foreach ($desktop in $true, $false) {
+                $row = Get-TpViewRow -Skus @($sku) -Log pstn -Desktop:$desktop
+                $row.'Copilot Plan Evidence' = $Copilot
+                (Get-TpView $row).TargetTeams | Should -BeExactly 'WithTeams' -Because "$sku, desktop apps in use = $desktop"
+            }
+        }
+        $row = Get-TpViewRow -Skus @('O365_w/o_Teams_Bundle_E3') -Log pstn
+        $row.'Copilot Plan Evidence' = $Copilot
+        $model = Get-TpView $row
+        $model.TargetBaseSku | Should -BeExactly $Target
+        $model.TargetTeams | Should -BeExactly 'NoTeams'
+        $model.DeltaBaseAnnualEUR | Should -Be ([decimal]$Amount)
+    }
+
+    It 'Teams counts that were not measured keep the edition held, call or no call: <Name>' -ForEach @(
+        @{ Name = 'with Teams'; Skus = @('SPE_E3'); Teams = 'WithTeams' }, @{ Name = 'without Teams'; Skus = @('Microsoft_365_E3_(no_Teams)'); Teams = 'NoTeams' }
+    ) {
+        $answers = foreach ($log in 'pstn', 'none') {
+            $row = Get-TpViewRow -Skus $Skus -Log $log
+            foreach ($column in $script:tpTeamsColumns) { $row.$column = '' }
+            $model = Get-TpView $row
+            $model.TargetTeams | Should -BeExactly $Teams
+            $model.DeltaBaseAnnualEUR | Should -BeGreaterThan 0
+            Get-TpViewAnswer $model
+        }
+        $answers[0] | Should -BeExactly $answers[1]
+    }
+
+    It 'only the exact text of the column counts as a call: "<Cell>"' -ForEach @(
+        foreach ($cell in 'calls recorded', 'Calls recorded: 3', 'No calls recorded', '', '(no column)') { @{ Cell = $cell } }
+    ) {
+        $row = Get-TpViewRow -Skus @('SPE_E3') -Log pstn -Desktop
+        $row.'Telephone Activity Evidence' | Should -BeExactly 'Calls recorded'
+        if ($Cell -eq '(no column)') { $row = $row | Select-Object -Property * -ExcludeProperty 'Telephone Activity Evidence' } else { $row.'Telephone Activity Evidence' = $Cell }
+        $model = Get-TpView $row
+        $model.TargetBaseSku | Should -BeExactly 'Microsoft_365_E3_(no_Teams)'
+        $model.DeltaBaseAnnualEUR | Should -Be 38.88d
+    }
+
+    It 'the remediation plan totals of an account with a call hold nothing for the edition without Teams' {
+        $rows = foreach ($log in 'pstn', 'none') { Get-TpViewRow -Skus @('SPE_E3') -Log $log -Desktop -Cards }
+        $plans = foreach ($row in $rows) { (Get-TpPlan @($row)) | ConvertTo-Json -Depth 12 }
+        $plans[0] | Should -Not -Match 'no_Teams'
+        $plans[1] | Should -Match 'no_Teams'
+    }
+}
+
 Describe 'The seat sweep reaches the telephone checks (audit finding 32)' {
     BeforeAll {
         $root = $script:tpRoot
@@ -1242,14 +1604,14 @@ Describe 'The seat sweep reaches the telephone checks (audit finding 32)' {
            Shapes = @('gMbx', 'nonGuestEmailEntitled', 'nonGuestEmailEntitledCalls', 'nonGuestEmailEntitledE5PhoneOff', 'exMeasuredLegacyCalls', 'exForwardEmailOnlyCalls',
                       'nonGuestNoActCalls', 'nonGuestOdSyncStaleCalls', 'nonGuestSharedMbxIdleCalls', 'nonGuestSharedMbxBigCalls', 'disabledPlainCalls', 'exMeasuredWebCalls', 'gMbxCalls', 'roomDisabledCalls')
            Stacks = @('SPE_E3+MCOEV', 'ENTERPRISEPACK+MCOEV', 'Microsoft_Teams_EEA_New+MCOEV', 'SPE_E3+Microsoft_Teams_EEA_New+MCOEV', 'Microsoft_365_E5_(no_Teams)+Microsoft_Teams_EEA_New',
-                      'SPE_E5+MCOPSTN1', 'SPE_E5+Operator_Connect_Mobile', 'SPE_E5', 'SPE_E3+PHONESYSTEM_VIRTUALUSER', 'MCOCAP+EXCHANGESTANDARD') } | ConvertTo-Json | Set-Content -LiteralPath $jobPath -Encoding utf8
+                      'SPE_E5+MCOPSTN1', 'SPE_E5+Operator_Connect_Mobile', 'SPE_E5', 'SPE_E3+PHONESYSTEM_VIRTUALUSER', 'MCOCAP+EXCHANGESTANDARD', 'SPE_E3', 'EXCHANGESTANDARD+Microsoft_Teams_EEA_New') } | ConvertTo-Json | Set-Content -LiteralPath $jobPath -Encoding utf8
         Set-Content -LiteralPath $wrapper -Encoding utf8 -Value @("using module '$root\modules\Classes.psm1'", "& '$root\tools\SeatSweep.Worker.ps1' -JobPath '$jobPath'", 'exit $LASTEXITCODE')
         $script:tpSweepLog = & pwsh -NoProfile -File $wrapper 2>&1
         $script:tpSweep = Get-Content -LiteralPath $outPath -Raw | ConvertFrom-Json
     }
 
     It 'evaluates every asked seat without a scenario error' {
-        @($script:tpSweep.seats).Count | Should -Be 280 -Because (@($script:tpSweepLog) -join "`n")
+        @($script:tpSweep.seats).Count | Should -Be 336 -Because (@($script:tpSweepLog) -join "`n")
         $script:tpSweep.scenarioErrors | Should -Be 0
     }
 
@@ -1264,11 +1626,22 @@ Describe 'The seat sweep reaches the telephone checks (audit finding 32)' {
         @{ Tag = 'TEAMS_UNBUNDLING'; Stack = 'SPE_E5+MCOPSTN1'; Shape = 'nonGuestEmailEntitled'; Pstn = $true; Outcome = 'held' }
         @{ Tag = 'TEAMS_UNBUNDLING'; Stack = 'SPE_E5+Operator_Connect_Mobile'; Shape = 'nonGuestEmailEntitled'; Pstn = $true; Outcome = 'held' }
         @{ Tag = 'TEAMS_UNBUNDLING'; Stack = 'SPE_E5'; Shape = 'nonGuestEmailEntitledCalls'; Pstn = $true; Outcome = 'absent' }
+        # Without a telephone license: a recorded call withdraws both cards, and the same seat without a call log books.
+        @{ Tag = 'TEAMS_UNBUNDLING'; Stack = 'SPE_E3'; Shape = 'nonGuestEmailEntitledCalls'; Pstn = $true; Outcome = 'absent' }
+        @{ Tag = 'TEAMS_UNBUNDLING'; Stack = 'SPE_E3'; Shape = 'nonGuestEmailEntitledCalls'; Pstn = $false; Outcome = 'booked' }
+        @{ Tag = 'TEAMS_STANDALONE_SHELFWARE'; Stack = 'EXCHANGESTANDARD+Microsoft_Teams_EEA_New'; Shape = 'gMbxCalls'; Pstn = $true; Outcome = 'absent' }
+        @{ Tag = 'TEAMS_STANDALONE_SHELFWARE'; Stack = 'EXCHANGESTANDARD+Microsoft_Teams_EEA_New'; Shape = 'gMbxCalls'; Pstn = $false; Outcome = 'booked' }
         @{ Tag = 'EXO_ONLY_DOWNGRADE'; Stack = 'Microsoft_365_E5_(no_Teams)+Microsoft_Teams_EEA_New'; Shape = 'nonGuestEmailEntitled'; Pstn = $true; Outcome = 'booked' }
         @{ Tag = 'EXO_ONLY_DOWNGRADE'; Stack = 'Microsoft_365_E5_(no_Teams)+Microsoft_Teams_EEA_New'; Shape = 'nonGuestEmailEntitled'; Pstn = $false; Outcome = 'held' }
         @{ Tag = 'EXO_ONLY_DOWNGRADE'; Stack = 'Microsoft_365_E5_(no_Teams)+Microsoft_Teams_EEA_New'; Shape = 'nonGuestEmailEntitledCalls'; Pstn = $true; Outcome = 'absent' }
-        @{ Tag = 'LEGACY_SERVICE'; Stack = 'SPE_E5'; Shape = 'exMeasuredLegacyCalls'; Pstn = $true; Outcome = 'held' }
-        @{ Tag = 'FORWARDING_MAILBOX'; Stack = 'SPE_E5'; Shape = 'exForwardEmailOnlyCalls'; Pstn = $true; Outcome = 'held' }
+        @{ Tag = 'LEGACY_SERVICE'; Stack = 'SPE_E5'; Shape = 'exMeasuredLegacyCalls'; Pstn = $true; Outcome = 'absent' }
+        @{ Tag = 'LEGACY_SERVICE'; Stack = 'SPE_E5'; Shape = 'exMeasuredLegacyCalls'; Pstn = $false; Outcome = 'held' }
+        @{ Tag = 'LEGACY_SERVICE'; Stack = 'SPE_E3'; Shape = 'exMeasuredLegacyCalls'; Pstn = $true; Outcome = 'absent' }
+        @{ Tag = 'LEGACY_SERVICE'; Stack = 'SPE_E3'; Shape = 'exMeasuredLegacyCalls'; Pstn = $false; Outcome = 'booked' }
+        @{ Tag = 'FORWARDING_MAILBOX'; Stack = 'SPE_E5'; Shape = 'exForwardEmailOnlyCalls'; Pstn = $true; Outcome = 'absent' }
+        @{ Tag = 'FORWARDING_MAILBOX'; Stack = 'SPE_E5'; Shape = 'exForwardEmailOnlyCalls'; Pstn = $false; Outcome = 'held' }
+        @{ Tag = 'FORWARDING_MAILBOX'; Stack = 'SPE_E3'; Shape = 'exForwardEmailOnlyCalls'; Pstn = $true; Outcome = 'absent' }
+        @{ Tag = 'FORWARDING_MAILBOX'; Stack = 'SPE_E3'; Shape = 'exForwardEmailOnlyCalls'; Pstn = $false; Outcome = 'booked' }
         # The remaining routes: with calls, then the same seat without a call log (the axis switches the recorded calls off with it).
         @{ Tag = 'NO_ACTIVITY'; Stack = 'SPE_E5'; Shape = 'nonGuestNoActCalls'; Pstn = $true; Outcome = 'absent' }
         @{ Tag = 'NO_ACTIVITY'; Stack = 'SPE_E5'; Shape = 'nonGuestNoActCalls'; Pstn = $false; Outcome = 'held' }
@@ -1280,7 +1653,10 @@ Describe 'The seat sweep reaches the telephone checks (audit finding 32)' {
         @{ Tag = 'DISABLED_ACCOUNT'; Stack = 'SPE_E3+PHONESYSTEM_VIRTUALUSER'; Shape = 'disabledPlainCalls'; Pstn = $false; Outcome = 'held' }
         @{ Tag = 'SHARED_MAILBOX'; Stack = 'MCOCAP+EXCHANGESTANDARD'; Shape = 'nonGuestSharedMbxIdleCalls'; Pstn = $true; Outcome = 'held' }
         @{ Tag = 'FRONTLINE_BLOCKED'; Stack = 'SPE_E5'; Shape = 'exMeasuredWebCalls'; Pstn = $true; Outcome = 'held' }
-        @{ Tag = 'GUEST_REVIEW'; Stack = 'SPE_E5'; Shape = 'gMbxCalls'; Pstn = $true; Outcome = 'held' }
+        @{ Tag = 'GUEST_REVIEW'; Stack = 'SPE_E5'; Shape = 'gMbxCalls'; Pstn = $true; Outcome = 'absent' }
+        @{ Tag = 'GUEST_REVIEW'; Stack = 'SPE_E5'; Shape = 'gMbxCalls'; Pstn = $false; Outcome = 'held' }
+        @{ Tag = 'GUEST_REVIEW'; Stack = 'SPE_E3'; Shape = 'gMbxCalls'; Pstn = $true; Outcome = 'absent' }
+        @{ Tag = 'GUEST_REVIEW'; Stack = 'SPE_E3'; Shape = 'gMbxCalls'; Pstn = $false; Outcome = 'booked' }
         @{ Tag = 'ROOM_EQUIPMENT'; Stack = 'SPE_E5'; Shape = 'roomDisabledCalls'; Pstn = $true; Outcome = 'held' }
     ) {
         $seat = @($script:tpSweep.seats | Where-Object { $_.shape -eq $Shape -and $_.stack -eq $Stack -and [bool]$_.pstn -eq $Pstn })
