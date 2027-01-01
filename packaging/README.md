@@ -16,6 +16,23 @@ reports remain available. Secure defaults audit-log collection to 90 minutes and
 `-AuditLogWaitMinutes`. Collection finishes earlier when its searches are complete; a request already
 in progress can finish after the limit. The previous process `LOA_OUTPUT_PROFILE` value is restored on success or failure.
 
+## Before you create a consultant package
+
+From the checkout you export from, run the report column check on your own tenant:
+
+```powershell
+pwsh -NoProfile -File tools/Invoke-ReportColumnCheck.ps1
+```
+
+Create the package only on `PASS`. On `FAIL`, Microsoft has renamed or dropped a usage report column, or a
+number column no longer holds numbers: bring the column rules in `modules/GraphCollection.psm1` in line
+first. On `INCOMPLETE`, a report did not download or holds no rows: run the check again. The check also
+says which download path the reports came through; a normal audit uses the parallel one.
+The check signs in with the audit's app registration, does not touch the usage-report privacy setting and
+prints column names and counts only. The tool itself writes no file; the collector it runs downloads some
+reports to temporary files and deletes them, as in every audit. It is not part of the package: a
+consultant who meets a changed report gets a stopped audit and a message to pass on.
+
 ## Export a supported runtime
 
 ```powershell

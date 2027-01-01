@@ -506,8 +506,8 @@ $ConnectionState = Connect-LOA -Params @{
 # STAGE 3-6 WRAP: THE PRIVACY CLOSE-OUT (opt-in)
 # ==============================================================================
 # Everything after the connection runs inside this try (closed right before the COMPLETION section), whose
-# finally is the one place -RestorePrivacySetting is acted on: normal completion, the two abort guards inside
-# it (empty tenant, every user failed) and any other exception all reach it. Without the switch the setting is
+# finally is the one place -RestorePrivacySetting is acted on: normal completion, the three abort guards inside
+# it (a core activity report that cannot be read, empty tenant, every user failed) and any other exception all reach it. Without the switch the setting is
 # never written at close-out: engagements run the LOA multiple times (owner decision). Deliberately NOT
 # reindented (the enclosed Stage 3-6 code keeps its column-0 anchors).
 $privacyRestoreFailed = $false
@@ -555,6 +555,19 @@ if (-not $SkipAuditLog) {
 
 # 3a. Graph reports (parallel download)
 $Reports = Get-GraphReports -ReportPeriod $ReportPeriod -SkippedWarnings $SkippedWarnings
+# Unreadable-report guard (register item 68): where the email, Teams, OneDrive or SharePoint activity report arrived in a layout
+# this version cannot read, every activity assessment would be withheld anyway. Stop here, before the long collection and before
+# any customer file, with a message a consultant can pass on. A report that merely failed to download does not stop the run, and
+# neither does an unreadable report outside those four. The key is read through the indexer: a collector without it reads as none.
+$unreadableReports = $Reports['UnreadableReports']
+if ($unreadableReports -is [System.Collections.IDictionary] -and $unreadableReports.Count -gt 0) {
+    $unreadableCoreLines = Get-LoaUnreadableCoreReportMessage -Unreadable $unreadableReports
+    if ($unreadableCoreLines.Count -gt 0) {
+        Write-Log "Data collection stopped: $($unreadableCoreLines.Count) core activity report(s) could not be read" -Level ERROR
+        # A requested privacy close-out runs in the Stage 3-6 finally this throw unwinds into.
+        throw ($unreadableCoreLines -join [Environment]::NewLine)
+    }
+}
 $Lookups = Build-ReportLookups -Reports $Reports
 
 # 3b. SKU inventory, license maps, sign-in, Cloud PC

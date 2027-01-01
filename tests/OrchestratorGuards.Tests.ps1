@@ -3585,3 +3585,82 @@ Describe 'Audit warning reconciliation' {
         ([regex]::Matches($src,'Data collection completed with')).Count | Should -Be 1
     }
 }
+
+Describe 'Invoke-M365LOA.ps1 stops on a core activity report it cannot read (register item 68)' {
+    BeforeAll {
+        $commands = { param($Root, [string]$Name) @($Root.FindAll({ param($n) $n -is [System.Management.Automation.Language.CommandAst] }, $true) | Where-Object { $_.GetCommandName() -eq $Name }) }
+        $script:rrGuardCalls = @(& $commands $script:orchestratorAst 'Get-LoaUnreadableCoreReportMessage')
+        $script:rrReportCalls = @(& $commands $script:orchestratorAst 'Get-GraphReports')
+        $script:rrLookupCalls = @(& $commands $script:orchestratorAst 'Build-ReportLookups')
+        $script:rrWraps = @($script:orchestratorAst.FindAll({ param($n) $n -is [System.Management.Automation.Language.TryStatementAst] -and $null -ne $n.Finally }, $true) |
+            Where-Object { @(& $commands $_.Finally 'Restore-LOAPrivacySetting').Count -gt 0 -and @(& $commands $_.Body 'Get-GraphReports').Count -gt 0 })
+        # The guard is the if statement that holds the call: run as the orchestrator runs it, with the values it reads.
+        $script:rrGuard = $null
+        if ($script:rrGuardCalls.Count -eq 1) {
+            $node = $script:rrGuardCalls[0].Parent
+            while ($null -ne $node -and ($node -isnot [System.Management.Automation.Language.IfStatementAst] -or $node.Extent.Text -notmatch 'UnreadableReports')) { $node = $node.Parent }
+            $script:rrGuard = $node
+        }
+        Import-Module "$PSScriptRoot\..\modules\Helpers.psm1" -Force -DisableNameChecking
+        Import-Module "$PSScriptRoot\..\modules\GraphCollection.psm1" -Force -DisableNameChecking
+        # ... together with the statement before it, which reads the key off what Get-GraphReports returned.
+        $script:rrGuardRead = @($script:orchestratorAst.FindAll({ param($n) $n -is [System.Management.Automation.Language.AssignmentStatementAst] -and $n.Right.Extent.Text -match "^\`$Reports\[['""]UnreadableReports['""]\]$" }, $true))
+        function script:Invoke-RrGuard {
+            param([hashtable]$Reports)
+            $SkippedWarnings = [System.Collections.Generic.List[string]]::new()
+            $from = $script:rrGuardRead[0].Extent.StartOffset
+            . ([scriptblock]::Create($script:orchestratorAst.Extent.Text.Substring($from, $script:rrGuard.Extent.EndOffset - $from)))
+        }
+    }
+
+    It 'asks once, between the download of the reports and their indexing' {
+        $script:rrGuardCalls.Count | Should -Be 1
+        $script:rrReportCalls.Count | Should -Be 1
+        $script:rrLookupCalls.Count | Should -Be 1
+        $script:rrGuardCalls[0].Extent.StartOffset | Should -BeGreaterThan $script:rrReportCalls[0].Extent.EndOffset
+        $script:rrGuardCalls[0].Extent.StartOffset | Should -BeLessThan $script:rrLookupCalls[0].Extent.StartOffset
+    }
+
+    It 'reads the key through the indexer, right before the guard' {
+        $script:rrGuardRead.Count | Should -Be 1
+        $script:rrGuard | Should -Not -BeNullOrEmpty
+        $between = $script:orchestratorAst.Extent.Text.Substring($script:rrGuardRead[0].Extent.EndOffset, $script:rrGuard.Extent.StartOffset - $script:rrGuardRead[0].Extent.EndOffset)
+        $between.Trim() | Should -BeNullOrEmpty -Because 'nothing may stand between the read and the guard'
+    }
+
+    It 'throws inside the try whose finally runs the privacy close-out' {
+        $script:rrWraps.Count | Should -Be 1
+        $script:rrGuard | Should -Not -BeNullOrEmpty
+        $body = $script:rrWraps[0].Body.Extent
+        $script:rrGuard.Extent.StartOffset | Should -BeGreaterThan $body.StartOffset
+        $script:rrGuard.Extent.EndOffset | Should -BeLessThan $body.EndOffset
+        @($script:rrGuard.FindAll({ param($n) $n -is [System.Management.Automation.Language.ThrowStatementAst] }, $true)).Count | Should -Be 1
+    }
+
+    It 'stops the run with the message where a core activity report could not be read' {
+        { Invoke-RrGuard -Reports @{ UnreadableReports = @{ emailActivity = [string[]]@('Send Count') } } } |
+            Should -Throw "*ABORT: Microsoft changed the layout of the Email activity report: column(s) 'Send Count' could not be read.*wait for an updated version.*"
+    }
+
+    It 'names every unreadable core report in the one stop' {
+        $caught = $null
+        try { Invoke-RrGuard -Reports @{ UnreadableReports = @{ teamsActivity = [string[]]@('Call Count'); emailActivity = [string[]]@('Send Count') } } } catch { $caught = $_ }
+        $caught | Should -Not -BeNullOrEmpty
+        $caught.Exception.Message | Should -Match 'Email activity report'
+        $caught.Exception.Message | Should -Match 'Teams activity report'
+    }
+
+    It 'lets the run go on where <Name>' -ForEach @(
+        @{ Name = 'nothing was unreadable'; Reports = @{ UnreadableReports = @{} } }
+        @{ Name = 'the collector returned no such key (a test stub, an older collector)'; Reports = @{} }
+        @{ Name = 'only a report outside the four could not be read'; Reports = @{ UnreadableReports = @{ teamsDeviceUsage = [string[]]@('Used Windows'); mailboxUsage = [string[]]@('Storage Used (Byte)') } } }
+        @{ Name = 'a core report merely failed to download'; Reports = @{ UnreadableReports = @{}; ReportLoadStatus = @{ emailActivity = $false } } }
+    ) {
+        { Invoke-RrGuard -Reports $Reports } | Should -Not -Throw
+    }
+
+    It 'counts three abort guards in the comment of the close-out wrap' {
+        $script:orchestratorSource | Should -Match 'the three abort guards inside'
+        $script:orchestratorSource | Should -Not -Match 'the two abort guards inside'
+    }
+}
