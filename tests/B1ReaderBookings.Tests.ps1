@@ -323,17 +323,23 @@ Describe 'C3 qualification at the scenario and CSV boundary' {
         $seat.Ctx.MissingDataSources=@('EntraCA')
         $seat.Ctx.MissingDataSourcesStr='EntraCA'
         $seat.Tenant.CaDataLoaded=$false
-        # In isolation P1 survives. In the full run the earlier DUPLICATE
-        # finding claims it, which makes the CA gap relevant again.
+        # In isolation P1 survives. In the full run the earlier DUPLICATE finding
+        # claimed it as covered by the E3 until register item 36: the move now keeps
+        # the P1 and that claim is withdrawn, so the P1 survives there as well.
         $e3=@($script:rules | Where-Object Priority -eq 255)
         $move=Invoke-Scenarios $e3 $seat.Ctx $seat.Tenant
         $move.Confidence | Should -Be Medium
         $move.Text | Should -Not -Match 'policy list|licensing allowance'
         $all=(Invoke-ReaderSeat $seat).Cards
-        $all.Tag | Should -Contain DUPLICATE
-        $claimed=$all | Where-Object Tag -eq E3_TO_E1
-        $claimed.Confidence | Should -Be Review
-        $claimed.Text | Should -Match 'policy list'
+        $all.Tag | Should -Not -Contain DUPLICATE
+        $note=@($all | Where-Object Tag -eq DUPLICATE_NOTE)
+        $note.Count | Should -Be 1
+        ConvertTo-StableDecimal $note[0].Savings | Should -Be 0d
+        $kept=@($all | Where-Object Tag -eq E3_TO_E1)
+        $kept.Count | Should -Be 1
+        $kept[0].Confidence | Should -Be Medium
+        ConvertTo-StableDecimal $kept[0].Savings | Should -Be 371.64d
+        $kept[0].Text | Should -Not -Match 'policy list|licensing allowance'
     }
     It 'only qualifies a <Priority> trade-off that loses P1 on <Stack>' -ForEach @(
         foreach ($priority in 50,271) {

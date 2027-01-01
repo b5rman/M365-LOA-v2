@@ -40,7 +40,7 @@ Describe 'Guest claim readers' {
     }
 
     It 'covers every direct later claim call' {
-        $calls.Count | Should -Be 70
+        $calls.Count | Should -Be 71
         $groups=@{
             'Get-PriorClaimedSkus'=@(130,160,170,178,185,190,205,210,225,255,256,260,265,283)
             'Test-SkuClaimedByPrior'=@(140,145,160,175,176,180,185,190,195,200,205,210,215,220,225,230,232,240,250,255,256,260,271,275,278,279)

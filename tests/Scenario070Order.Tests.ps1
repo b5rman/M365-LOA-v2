@@ -621,6 +621,6 @@ Describe 'Scenario 070 does not put a Teams Rooms licence forward beside a user 
         # (3) scenario 070's side.
         $pins = Get-O70rSourcePins
         @($pins.RoomsConstants).Count | Should -Be 0 -Because "scenario 070 keeps no list of Teams Rooms part numbers of its own; it asks Helpers: $(@($pins.RoomsConstants) -join ', ')"
-        $pins.PredicateCalls | Should -Be 2 -Because 'the guard has two halves, the candidate is a Teams Rooms licence and the provider is not, and each asks the one predicate'
+        $pins.PredicateCalls | Should -Be 3 -Because 'the guard has two halves, the candidate is a Teams Rooms licence and the provider is not, and each asks the one predicate; the search for the Entra ID P1 base of Microsoft Entra Suite (register item 44) asks it once more, for a user account'
     }
 }

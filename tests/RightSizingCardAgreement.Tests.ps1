@@ -446,9 +446,15 @@ Describe 'An account with a Cloud PC is shown the plan card 080 proposes' {
         $run.View.BlockCodes | Should -Contain 'VDI_OR_CLOUD_PC'
         @($run.View.BlockCodes | Where-Object { $_ -like 'CLOUD_PC_*' }).Count | Should -Be 0 -Because 'the Cloud PC keeps its prerequisites whatever the plan'
         $run.View.Evidence | Should -Not -BeLike '*Frontline Right-Sizing finding*'
-        # The plan files the row under the first finding that books, here the duplicate one. Card 256 booked its move behind it, more than the
-        # view's own move is worth, so the view counts the whole move as captured (register item 39).
-        ($run.Csv.'Savings Breakdown' -split ';')[0] | Should -Match '^DUPLICATE=' -Because 'the control of the totals is a row whose first booked finding is not a base move'
+        # Register item 36 (owner decision 2026-12-30): Enterprise Mobility + Security is a duplicate only while Microsoft 365 E5 stays, and card 256 moves that suite
+        # to a plan that does not cover it. The duplicate finding is withdrawn to a EUR 0 note (until then it booked 131.04 beside the move and was the first booked
+        # finding of the row, so the view counted the move as additional). Card 256's move is now the first booked finding: the plan packages it and the view counts it as committed.
+        $run.Csv.'Savings Breakdown' | Should -BeExactly 'EXO_ONLY_DOWNGRADE=597.00'
+        @($run.Recs | Where-Object { $_.Tag -in @('DUPLICATE', 'DUPLICATE_REVIEW') }).Count | Should -Be 0
+        $note = @($run.Recs | Where-Object { $_.Tag -eq 'DUPLICATE_NOTE' })
+        $note.Count | Should -Be 1
+        $note[0].Savings | Should -Be 0d
+        @($note[0].Metadata['KeptWithMovedPlan']) | Should -Be @('EMS')
         Assert-RsTotals $run -Opportunity 541.56d -Committed 541.56d -Additional 0d
     }
     It 'keeps Microsoft 365 E5 where card 256 holds its move for the Cloud PC' {
@@ -914,7 +920,7 @@ Describe 'The view counts a move as captured where its own card booked it behind
         function script:New-RsPlainE3 { New-RsSeat -Skus @('SPE_E3') -Set @{ MailboxSizeMB = 3000 } }
     }
     It 'counts it: <Name>' -ForEach @(
-        @{ Name = 'Microsoft 365 E3 beside Entra ID P1'; Skus = @('SPE_E3', 'AAD_PREMIUM'); Booked = 371.64d; Committed = 371.64d; Additional = 33.84d; Row = 448.56d }
+        @{ Name = 'Microsoft 365 E3 beside Entra ID P1 and Enterprise Mobility + Security E3'; Skus = @('SPE_E3', 'EMS', 'AAD_PREMIUM'); Booked = 371.64d; Committed = 371.64d; Additional = 33.84d; Row = 448.56d }
         @{ Name = 'Office 365 E3 beside Exchange Online Plan 1'; Skus = @('ENTERPRISEPACK', 'EXCHANGESTANDARD'); Booked = 226.56d; Committed = 226.56d; Additional = 33.84d; Row = 268.56d }
     ) {
         $run = Get-RsRun (New-RsSeat -Skus $Skus -Set @{ MailboxSizeMB = 3000 })
@@ -931,7 +937,7 @@ Describe 'The view counts a move as captured where its own card booked it behind
         [decimal]$alone.Totals.CommittedAnnualEUR | Should -Be $Committed -Because 'the other license does not change the move'
     }
     It 'counts the move of card 255 for a mail-only account on E3 without Teams' {
-        $run = Get-RsRun (New-RsSeat -Skus @('Microsoft_365_E3_(no_Teams)', 'AAD_PREMIUM') -Set @{ UsesWeb = $false; WebApps = [string[]]@(); TeamsTotal = 0; TeamsUsesWeb = $false })
+        $run = Get-RsRun (New-RsSeat -Skus @('Microsoft_365_E3_(no_Teams)', 'EMS', 'AAD_PREMIUM') -Set @{ UsesWeb = $false; WebApps = [string[]]@(); TeamsTotal = 0; TeamsUsesWeb = $false })
         $run.Csv.'Savings Breakdown' | Should -Match '^DUPLICATE=[\d.]+;'
         Assert-RsTotals $run -Opportunity 339.72d -Committed 339.72d -Additional 0d
     }
@@ -975,7 +981,7 @@ Describe 'The view counts a move as captured where its own card booked it behind
         Assert-RsTotals $run -Opportunity 405.48d -Committed 371.64d -Additional 33.84d
     }
     It 'counts nothing on an export without the Savings Breakdown column' {
-        $run = Get-RsRun (New-RsSeat -Skus @('SPE_E3', 'AAD_PREMIUM') -Set @{ MailboxSizeMB = 3000 }) -Drop 'Savings Breakdown'
+        $run = Get-RsRun (New-RsSeat -Skus @('SPE_E3', 'EMS', 'AAD_PREMIUM') -Set @{ MailboxSizeMB = 3000 }) -Drop 'Savings Breakdown'
         Assert-RsTotals $run -Opportunity 405.48d -Committed 0d -Additional 405.48d
     }
     It 'keeps the ceiling for a move to Exchange Online alone: booked <Booked>' -ForEach @(

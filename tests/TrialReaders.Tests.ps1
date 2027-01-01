@@ -698,7 +698,9 @@ Describe 'TrialReaders sweep stacks -- Entra ID P2 beside the trial, and the Ent
         $script:t9Cases = @(
             @{ Name = 'Entra ID P2';                 Skus = @('AAD_PREMIUM_P2');                Tags = @('ENTRA_P2_DOWNGRADE'); Figure = $script:t9Downgrade }
             @{ Name = 'EMS E5 and Entra ID P2';      Skus = @('EMSPREMIUM', 'AAD_PREMIUM_P2');  Tags = @('DUPLICATE');          Figure = $script:t9P2Annual }
-            @{ Name = 'Entra Suite and Entra ID P2'; Skus = @('ENTRA_SUITE', 'AAD_PREMIUM_P2'); Tags = @('DUPLICATE');          Figure = $script:t9P2Annual }
+            # Register item 44 (owner decision 2026-12-30): the Suite includes neither Entra ID P1 nor P2 and needs a P1 base, so the P2 beside it is no duplicate.
+            # What is left is the move from P2 to P1, which keeps that base.
+            @{ Name = 'Entra Suite and Entra ID P2'; Skus = @('ENTRA_SUITE', 'AAD_PREMIUM_P2'); Tags = @('ENTRA_P2_DOWNGRADE'); Figure = $script:t9Downgrade }
         )
     }
 
@@ -727,16 +729,23 @@ Describe 'TrialReaders sweep stacks -- Entra ID P2 beside the trial, and the Ent
         }
     }
 
-    It 'the Entra Suite beside a standalone P2: 070 stamps the P2, the duplicate books it once, and the downgrade is gone' {
+    It 'the Entra Suite beside a standalone P2: 070 puts nothing forward, and the move to P1 books once (register item 44)' {
         foreach ($skus in @(@('ENTRA_SUITE', 'AAD_PREMIUM_P2'), @('ENTRA_SUITE', 'AAD_PREMIUM_P2', $script:trTrial))) {
             $seat = Invoke-TrAllScenarios -Skus $skus
             $label = $skus -join '+'
-            $dup = @($seat.Recs | Where-Object { $_.Tag -eq 'DUPLICATE' })
-            $dup.Count | Should -Be 1 -Because $label
-            $dup[0].Savings | Should -Be $script:t9P2Annual -Because $label
-            ([string[]]$dup[0].Metadata['FlaggedSkus']) | Should -Contain 'AAD_PREMIUM_P2' -Because "070 stamps the P2 on $label"
-            @($seat.Recs | Where-Object { $_.Tag -eq 'ENTRA_P2_DOWNGRADE' }).Count | Should -Be 0 -Because $label
+            @($seat.Recs | Where-Object { $_.Tag -in @('DUPLICATE', 'DUPLICATE_REVIEW', 'DUPLICATE_NOTE') }).Count | Should -Be 0 -Because "the Suite does not include Entra ID P2 on $label"
+            $down = @($seat.Recs | Where-Object { $_.Tag -eq 'ENTRA_P2_DOWNGRADE' })
+            $down.Count | Should -Be 1 -Because $label
+            $down[0].Savings | Should -BeOfType ([decimal]) -Because $label
+            $down[0].Savings | Should -Be $script:t9Downgrade -Because $label
         }
+        # (control) EMS E5 includes Entra ID P2: there 070 still books the standalone and no move to P1 is proposed.
+        $control = Invoke-TrAllScenarios -Skus @('EMSPREMIUM', 'AAD_PREMIUM_P2')
+        $dup = @($control.Recs | Where-Object { $_.Tag -eq 'DUPLICATE' })
+        $dup.Count | Should -Be 1
+        $dup[0].Savings | Should -Be $script:t9P2Annual
+        ([string[]]$dup[0].Metadata['FlaggedSkus']) | Should -Contain 'AAD_PREMIUM_P2'
+        @($control.Recs | Where-Object { $_.Tag -eq 'ENTRA_P2_DOWNGRADE' }).Count | Should -Be 0
     }
 
     It 'the P2 is claimed once: the cards that name it book at most its price between them, and the row books that claim' {

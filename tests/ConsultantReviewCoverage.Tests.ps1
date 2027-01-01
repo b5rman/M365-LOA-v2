@@ -77,6 +77,7 @@ Describe 'R2 source inventory boundary' {
         $cost|Should -Contain RISK_CA_COMPLIANCE
         $found.Retags |Should -Contain 'Set-LoaAvdRightsHold/FRONTLINE_BLOCKED'
         $found.Retags |Should -Contain 'Set-LoaCopilotPlanHold/FRONTLINE_BLOCKED'
+        $found.Retags |Should -Contain 'Set-LoaDuplicateClaimKept/DUPLICATE_NOTE'
         $found.Engine|Should -Contain 'Complete-LoaPbiPpuAccessReview'
         $found.Engine|Should -Contain '$card.Confidence=Review'
     }
@@ -113,7 +114,7 @@ Describe 'Explicit pilot boundaries and exclusions' {
 }
 
 Describe 'R9 coverage across assessment families' {
-    It 'accounts for every source position, including repeated assignments and the two final retags' {
+    It 'accounts for every source position, including repeated assignments and the three final retags' {
         $pin=Get-Content $inventoryFile -Raw | ConvertFrom-Json -AsHashtable
         $advice=Get-Content "$PSScriptRoot/fixtures/AdvisoryDecisions.json" -Raw | ConvertFrom-Json -AsHashtable
         $actions=(Get-Content "$root/remediation/RemediationActions.json" -Raw | ConvertFrom-Json -AsHashtable).Actions
@@ -121,11 +122,11 @@ Describe 'R9 coverage across assessment families' {
         Test-Path -LiteralPath $path | Should -BeTrue -Because 'each final finding needs an independent disposition'
         . "$PSScriptRoot/ConsultantReview/FamilyCoverage.ps1"
         $ledger=@(Get-ReviewFamilyLedger $pin $advice $actions (Import-Csv $path))
-        $ledger.Count | Should -Be 256
+        $ledger.Count | Should -Be 257
         @($ledger | Where-Object Action | ForEach-Object Tag | Sort-Object -Unique).Count | Should -Be 97
         $expected=@{
             Lifecycle=55;Voice=8;Collaboration=1;Analytics=19;Scope=12;Protection=36
-            Plans=72;Adoption=26;Capacity=27
+            Plans=73;Adoption=26;Capacity=27
         }
         foreach ($group in $ledger | Group-Object Family) {
             $group.Count | Should -Be $expected[$group.Name] -Because $group.Name
