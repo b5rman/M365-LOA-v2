@@ -9505,7 +9505,10 @@ function Get-LoaDuplicateClaimsOnMovedSuite {
         license supplies the Entra ID P1 base the Suite requires, and names that license in Metadata.EntraBaseSupplier. When -MovedSku is that
         license and the target's row carries neither Entra ID P1 nor P2, the P2 is returned too: it is the base that is left.
 
-        Callers: 255-E3ToE1Downgrade and 256-ExoOnlyDowngrade, which (1) leave the returned licenses in their pool of
+        -NotWithTarget names licenses that cannot be held with the target plan (owner decision 87): where 070 claims one, that claim stands, so it is
+        neither returned nor asked to cover another license. One that 070 does not claim is not touched by it.
+
+        Callers: 080-FrontlinePipeline (with -NotWithTarget), 255-E3ToE1Downgrade and 256-ExoOnlyDowngrade, which (1) leave the returned licenses in their pool of
         licenses that stay, and (2) on a BOOKED move hand them to Set-LoaDuplicateClaimKept.
     .OUTPUTS
         System.String[] (leading-comma return: assign it, do not pipe it). Empty when nothing qualifies or an input is missing.
@@ -9518,7 +9521,8 @@ function Get-LoaDuplicateClaimsOnMovedSuite {
         [string[]]$SuiteClass = @(),
         [AllowNull()] $Ctx,
         [AllowNull()] $Tenant,
-        [AllowNull()] [hashtable]$Reattributed
+        [AllowNull()] [hashtable]$Reattributed,
+        [string[]]$NotWithTarget = @()
     )
     $kept = [System.Collections.Generic.List[string]]::new()
     $hitOf = @{}
@@ -9551,6 +9555,7 @@ function Get-LoaDuplicateClaimsOnMovedSuite {
             foreach ($claimed in @($coveredBy.Keys)) {
                 if ([string]$coveredBy[$claimed] -ne $MovedSku) { continue }
                 if ($SuiteClass -contains $claimed) { continue }
+                if ($NotWithTarget -contains $claimed) { continue }
                 if (& $inTarget ([string]$claimed)) { continue }
                 $ownRow = if ($null -ne $rows -and $rows.ContainsKey([string]$claimed) -and $partial -notcontains $claimed) { @($rows[[string]$claimed] | Where-Object { $_ }) } else { @() }
                 if ($ownRow.Count -gt 0 -and @($ownRow | Where-Object { -not (& $inTarget ([string]$_)) }).Count -eq 0) { continue }
