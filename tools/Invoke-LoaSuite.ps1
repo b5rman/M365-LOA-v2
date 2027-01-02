@@ -12,7 +12,9 @@
 
     Before any shard starts, the runner checks that this PowerShell can run the chosen Pester (Pester 6
     needs PowerShell 7.4) and that the version is installed, and stops with a message when either is not
-    so. Each shard's result records the Pester that actually ran it; suite-result.json carries those and a
+    so. It also creates the registry key under which Pester keeps its TestRegistry, which two shards
+    starting at the same moment on a fresh machine would otherwise race to create, and stops when it
+    cannot. Each shard's result records the Pester that actually ran it; suite-result.json carries those and a
     receipt of the run: the engine asked for and where it was found, the PowerShell version, the commit
     the tests ran on, a hash of any tracked changes on top of it, the number of untracked files, and
     the command line.
@@ -280,6 +282,7 @@ try {
     if (-not $PlanOnly) {
         $hostVersion = [version]::new($PSVersionTable.PSVersion.Major, $PSVersionTable.PSVersion.Minor, $PSVersionTable.PSVersion.Patch)
         $enginePath = Assert-PesterEngine -PesterVersion $engine -HostVersion $hostVersion -Available @(Get-Module -ListAvailable -Name Pester)
+        Initialize-PesterRegistryKey
     }
 
     $files = @(Get-SuiteTestFile -Directory $testRoot)
