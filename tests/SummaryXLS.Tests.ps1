@@ -1515,3 +1515,34 @@ Describe 'M365-SummaryXLS.ps1 -- a pass that fails leaves no customer workbook u
         $columns | Should -Contain 'Display Name'
     }
 }
+
+# Register item 59, owner decisions 85 and 91 (2027-01-02): the notes under the savings view of the customer workbook say that the findings
+# of one account can overlap. A source invariant, read off the AST: the note list of Set-LoaSavingsView is a literal array.
+Describe 'M365-SummaryXLS.ps1 -- the overlap sentence under an account''s findings (source invariant)' {
+    BeforeAll {
+        $errors = $null
+        $ast = [System.Management.Automation.Language.Parser]::ParseFile("$PSScriptRoot\..\postprocess\M365-SummaryXLS.ps1", [ref]$null, [ref]$errors)
+        $script:ovXlsErrors = @($errors)
+        $fn = $ast.Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Set-LoaSavingsView' }, $true)
+        $script:ovXlsNotes = @()
+        if ($fn) {
+            $loop = $fn.FindAll({ param($n) $n -is [System.Management.Automation.Language.ForEachStatementAst] -and $n.Variable.VariablePath.UserPath -eq 'note' }, $true) | Select-Object -First 1
+            if ($loop) {
+                $script:ovXlsNotes = @($loop.Condition.FindAll({ param($n) $n -is [System.Management.Automation.Language.StringConstantExpressionAst] }, $true) | ForEach-Object { $_.Value })
+            }
+        }
+    }
+
+    It 'the script parses and the note list was found' {
+        $script:ovXlsErrors.Count | Should -Be 0
+        $script:ovXlsNotes.Count | Should -BeGreaterThan 2
+    }
+
+    It 'the note list holds the sentence once, after the three older notes' {
+        $sentence = 'Savings of the findings on one account can overlap. The account total counts each license once.'
+        @($script:ovXlsNotes | Where-Object { $_ -ceq $sentence }).Count | Should -Be 1
+        $script:ovXlsNotes[0] | Should -BeExactly 'Accounts can appear in several categories. Each saving counts once.'
+        $script:ovXlsNotes[-1] | Should -BeExactly $sentence
+        $script:ovXlsNotes.Count | Should -Be 4
+    }
+}

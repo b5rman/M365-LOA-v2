@@ -62,7 +62,7 @@ Describe 'Reviewed remediation HTML and Word' {
         $htmlPlan.Phases[0].Packages[0].Display.Actions[0] | Should -BeExactly $plan.Phases[0].Packages[0].Display.Actions[0]
     }
     It 'runs the emitted JS for packages, legacy progress keys, filtered evidence and safe fallback' -Skip:(!(Get-Command node -ErrorAction SilentlyContinue)) {
-        $functions = foreach ($name in @('asArray','isTenantPkg','renderKpis','pkgCard','overallCounts','renderProgressToolbar','escHtml','fmtEur','formatAssessmentSummary','formatAssessmentAmounts','formatSupportingFindings','formatAssessmentField','riskChip','packageDisplay','packageInstructions','pkgKeyOf','userKeyOf','rowKey','pkgKeys','renderPackageModal','renderUserModal','cleanBody','extractAmount','styleNotes','getTagLabelStyle','formatRecBody','formatRec','pbiRoleLabel','pbiActivitySection')) {
+        $functions = foreach ($name in @('asArray','isTenantPkg','renderKpis','pkgCard','overallCounts','renderProgressToolbar','escHtml','fmtEur','formatAssessmentSummary','formatAssessmentAmounts','formatSupportingFindings','formatAssessmentField','riskChip','packageDisplay','packageInstructions','pkgKeyOf','userKeyOf','rowKey','pkgKeys','renderPackageModal','accountOverlapNote','renderUserModal','cleanBody','extractAmount','styleNotes','getTagLabelStyle','formatRecBody','formatRec','pbiRoleLabel','pbiActivitySection')) {
             $fn = [regex]::Match($html,"(?m)^function $name\([^\r\n]*?\) \{(?:[^\r\n]*\}\r?$|[\s\S]*?^\})")
             $fn.Success | Should -BeTrue -Because $name
             $fn.Value

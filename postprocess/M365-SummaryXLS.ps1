@@ -773,7 +773,8 @@ function Set-LoaSavingsView {
     $r+=2
     foreach ($note in @('Accounts can appear in several categories. Each saving counts once.',
         'On review or compliance rows, savings come from other findings on the same accounts.',
-        'Compliance costs are separate. Annual estimates above are rounded for display.')) {
+        'Compliance costs are separate. Annual estimates above are rounded for display.',
+        'Savings of the findings on one account can overlap. The account total counts each license once.')) {
         $Sheet.Cells[$r,1,$r,3].Merge=$true
         $Sheet.Cells[$r,1].Value=$note
         $r++

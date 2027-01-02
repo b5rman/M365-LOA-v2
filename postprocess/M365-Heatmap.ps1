@@ -4399,6 +4399,14 @@ function pbiActivitySection(u) {
     </div>`;
 }
 
+// Register item 59 (owner, 2027-01-02): each finding of an account states its own saving, so the findings of ONE account can add up to
+// more than the account's figure. Said only where that can happen: two or more findings and a saving. The function has the same text
+// in M365-Heatmap.ps1 and M365-RemediationPlan.ps1 (pinned in tests/RemediationPlanHtml.Tests.ps1).
+function accountOverlapNote(findingCount, savings) {
+  if (!(Number(findingCount) >= 2) || !(Number(savings) > 0)) return '';
+  return '<p class="text-muted" style="margin-top:8px;font-size:12px">Savings of these findings can overlap. The account total counts each license once.</p>';
+}
+
 function formatAccountAssessment(u) {
   const legacy = () => formatRec(formatAssessmentAmounts(u.Rec || ''), u.RawTags, u.Category);
   if (typeof u.AssessmentSummary !== 'string' || typeof u.AssessmentDetails !== 'string'
@@ -4458,7 +4466,7 @@ function showUserDetail(u) {
     </div>
     ${pbiHtml}
     <hr class="modal-divider">
-    ${formatAssessmentField(formatAccountAssessment(u))}`;
+    ${formatAssessmentField(formatAccountAssessment(u))}${accountOverlapNote(Array.isArray(u.RawTags) ? u.RawTags.length : (u.RawTags ? 1 : 0), u.Savings)}`;
   if (activeTileIdx >= 0) {
     setTimeout(function() { mb.style.cursor = 'pointer'; mb.dataset.backTile = activeTileIdx; }, 0);
   } else if (mb.dataset.backSku !== undefined) {

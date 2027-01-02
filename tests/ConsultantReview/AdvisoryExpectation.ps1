@@ -99,6 +99,47 @@ function Set-ReviewFixtureAdvice([string]$Tree) {
     }
     [IO.File]::WriteAllText($path,$source,[Text.UTF8Encoding]::new($true))
 
+    # Register item 59: the account popup of both pages ends an account's findings with one sentence, and the Savings view of
+    # the workbook gains a fourth note. Page and sheet text only: no row, card, amount or plan field is touched. Each frozen
+    # line is declared once and must stand exactly once in the frozen file.
+    $overlapFunction = @(
+        '// Register item 59 (owner, 2027-01-02): each finding of an account states its own saving, so the findings of ONE account can add up to'
+        '// more than the account''s figure. Said only where that can happen: two or more findings and a saving. The function has the same text'
+        '// in M365-Heatmap.ps1 and M365-RemediationPlan.ps1 (pinned in tests/RemediationPlanHtml.Tests.ps1).'
+        'function accountOverlapNote(findingCount, savings) {'
+        '  if (!(Number(findingCount) >= 2) || !(Number(savings) > 0)) return '''';'
+        '  return ''<p class="text-muted" style="margin-top:8px;font-size:12px">Savings of these findings can overlap. The account total counts each license once.</p>'';'
+        '}'
+        ''
+    )
+    $overlap = [ordered]@{
+        'postprocess/M365-Heatmap.ps1' = @(
+            @{ Old = 'function formatAccountAssessment(u) {'; New = $overlapFunction + 'function formatAccountAssessment(u) {' }
+            @{ Old = '${formatAssessmentField(formatAccountAssessment(u))}`;'
+               New = @('${formatAssessmentField(formatAccountAssessment(u))}${accountOverlapNote(Array.isArray(u.RawTags) ? u.RawTags.length : (u.RawTags ? 1 : 0), u.Savings)}`;') }
+        )
+        'postprocess/M365-RemediationPlan.ps1' = @(
+            @{ Old = 'function renderUserModal(u) {'; New = $overlapFunction + 'function renderUserModal(u) {' }
+            @{ Old = '    h += formatAssessmentField(body);'
+               New = @('    h += formatAssessmentField(body);', '    if (!onlyTags) { h += accountOverlapNote(recTags.length, u.SavingsEUR); }') }
+        )
+        'postprocess/M365-SummaryXLS.ps1' = @(
+            @{ Old = "        'Compliance costs are separate. Annual estimates above are rounded for display.')) {"
+               New = @("        'Compliance costs are separate. Annual estimates above are rounded for display.',",
+                       "        'Savings of the findings on one account can overlap. The account total counts each license once.')) {") }
+        )
+    }
+    foreach ($file in $overlap.GetEnumerator()) {
+        $path = "$Tree/$($file.Key)"
+        $source = [IO.File]::ReadAllText($path)
+        $eol = if ($source.Contains("`r`n")) { "`r`n" } else { "`n" }
+        foreach ($edit in $file.Value) {
+            if ($source.Split($edit.Old,[StringSplitOptions]::None).Count -ne 2) { throw "Expected one frozen line for the overlap sentence in $($file.Key): $($edit.Old)" }
+            $source = $source.Replace($edit.Old, ($edit.New -join $eol))
+        }
+        [IO.File]::WriteAllText($path,$source,[Text.UTF8Encoding]::new($true))
+    }
+
     # Register item 48 renamed one executive summary row. The label alone moves; its count and place are compared.
     . "$PSScriptRoot/../B1Parity/SummaryLabel.ps1"
     $path = "$Tree/modules/SummaryEngine.psm1"
