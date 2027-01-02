@@ -19,10 +19,11 @@ using module .\Classes.psm1
 # Test-SkuIsTenantLevel (Export-SkuInventoryCsv prices a tenant-level subscription on its units, 2026-10-12), Get-SkuRetiredDate
 # (Export-SkuInventoryCsv writes the Retired column, 2026-10-13) and Test-HoldsCopilotLicence (Build-UserRow blanks the Copilot
 # audit-log columns of an account that holds no Copilot licence, 2026-10-19), Get-LoaPaidPool (Export-SkuInventoryCsv writes the
-# paid/trial split) and Get-LoaHoldEvidenceLabel (Build-UserRow writes the Mailbox Hold Evidence column, 2026-11-29). A session that
+# paid/trial split) and Get-LoaHoldEvidenceLabel (Build-UserRow writes the Mailbox Hold Evidence column, 2026-11-29),
+# Get-LoaSharedActivationEvidenceLabel (the Shared Computer Activation Evidence column, 2027-01-01). A session that
 # holds a Helpers from before any one of them has the earlier ones, and a guard that names fewer would let it through to a call that
 # does not exist.
-if (-not (Get-Command Get-WinningRecommendation -ErrorAction SilentlyContinue) -or -not (Get-Command Test-SkuIsTenantLevel -ErrorAction SilentlyContinue) -or -not (Get-Command Get-SkuRetiredDate -ErrorAction SilentlyContinue) -or -not (Get-Command Test-HoldsCopilotLicence -ErrorAction SilentlyContinue) -or -not (Get-Command Get-LoaPaidPool -ErrorAction SilentlyContinue) -or -not (Get-Command Get-LoaHoldEvidenceLabel -ErrorAction SilentlyContinue) -or -not (Get-Command Get-LoaCaEvidenceView -ErrorAction SilentlyContinue)) {
+if (-not (Get-Command Get-WinningRecommendation -ErrorAction SilentlyContinue) -or -not (Get-Command Test-SkuIsTenantLevel -ErrorAction SilentlyContinue) -or -not (Get-Command Get-SkuRetiredDate -ErrorAction SilentlyContinue) -or -not (Get-Command Test-HoldsCopilotLicence -ErrorAction SilentlyContinue) -or -not (Get-Command Get-LoaPaidPool -ErrorAction SilentlyContinue) -or -not (Get-Command Get-LoaHoldEvidenceLabel -ErrorAction SilentlyContinue) -or -not (Get-Command Get-LoaCaEvidenceView -ErrorAction SilentlyContinue) -or -not (Get-Command Get-LoaSharedActivationEvidenceLabel -ErrorAction SilentlyContinue)) {
     if ($env:LOA_RUNTIME_HOST -eq 'MemoryV1') {
         Import-LoaMemoryModule 'modules/Helpers.psm1'
     } else {
@@ -51,7 +52,7 @@ function Build-UserRow {
         nor any window this tool chooses, and a period-derived label asserted otherwise.
         Optional -- defaults to 'D90'.
     .OUTPUTS
-        PSCustomObject with all 127 CSV columns (column 94 is 'All Tags', column 95 is 'Assessment Tier', columns 96-97 are 'CA Policy Scope' / 'DLP User Scope', column 98 is 'Savings Breakdown', column 99 is 'Mailbox Location', columns 100-103 are 'Power BI Role' / 'Power BI Events' / 'Power BI Last Activity' / 'Power BI Clients', column 104 is 'Power BI Entitlement', column 105 is 'Guest Invitation', column 106 is 'Archive Size (MB)', column 107 is 'Unassessed Licence Cost (EUR)', column 108 is 'Unassessed Licence Claimed (EUR)', columns 109-121 are the thirteen audit-log evidence columns, 'Power Apps Launches' to 'Copilot Other Interactions', column 122 is 'Microsoft First-Party Agent Interactions', column 123 is 'Remediation Ineligible Tags', column 124 is 'Mailbox Hold Evidence', column 125 is 'Telephone Activity Evidence', column 126 is 'Copilot Plan Evidence' and column 127 is 'Azure Virtual Desktop Evidence').
+        PSCustomObject with all 129 CSV columns (column 94 is 'All Tags', column 95 is 'Assessment Tier', columns 96-97 are 'CA Policy Scope' / 'DLP User Scope', column 98 is 'Savings Breakdown', column 99 is 'Mailbox Location', columns 100-103 are 'Power BI Role' / 'Power BI Events' / 'Power BI Last Activity' / 'Power BI Clients', column 104 is 'Power BI Entitlement', column 105 is 'Guest Invitation', column 106 is 'Archive Size (MB)', column 107 is 'Unassessed Licence Cost (EUR)', column 108 is 'Unassessed Licence Claimed (EUR)', columns 109-121 are the thirteen audit-log evidence columns, 'Power Apps Launches' to 'Copilot Other Interactions', column 122 is 'Microsoft First-Party Agent Interactions', column 123 is 'Remediation Ineligible Tags', column 124 is 'Mailbox Hold Evidence', column 125 is 'Telephone Activity Evidence', column 126 is 'Copilot Plan Evidence', column 127 is 'Azure Virtual Desktop Evidence', column 128 is 'Booked Move Plans' and column 129 is 'Shared Computer Activation Evidence').
     #>
     [CmdletBinding()]
     param(
@@ -251,6 +252,13 @@ function Build-UserRow {
     # Iterates $taggedRecs (not $Recommendations) -- same alignment reason as :57-61.
     $savingsBreakdown = (@($taggedRecs | Where-Object { $_.Savings -gt 0 } | ForEach-Object {
         '{0}={1}' -f $_.Tag, ([decimal]$_.Savings).ToString('0.00', [System.Globalization.CultureInfo]::InvariantCulture)
+    }) -join ';')
+
+    # Booked Move Plans (col 128, register item 22): the plan each booked card moves the account to, TAG=PARTNUMBER. Only cards that state
+    # the plan themselves are listed (050 as RightSizeTargetSku, 080 and 081 as PlanTargetSku); a card that books nothing names no plan here.
+    $bookedMovePlans = (@($taggedRecs | Where-Object { $_.Savings -gt 0 -and $null -ne $_.Metadata } | ForEach-Object {
+        $plan = @("$($_.Metadata['PlanTargetSku'])", "$($_.Metadata['RightSizeTargetSku'])" | Where-Object { $_ }) | Select-Object -First 1
+        if ($plan) { '{0}={1}' -f $_.Tag, $plan }
     }) -join ';')
 
     # Remediation Ineligible Tags (col 123, audit finding 01): the tags whose cards on THIS row are advisories no
@@ -575,6 +583,11 @@ function Build-UserRow {
         # Column 127 (owner decision 2026-12-20): what the run established about Azure Virtual Desktop in the tenant, the same on every
         # row. TargetLicense reads the exact strings (ConvertFrom-LoaAvdEvidenceLabel); a blank cell is unknown. Not in the customer workbook.
         'Azure Virtual Desktop Evidence'   = $ctx.AvdEvidence
+        # Columns 128 and 129 (owner decision 2027-01-01): the plan each booked move goes to (see $bookedMovePlans above), and what the
+        # activation report shows of shared computer activation ('Used', 'Not used', 'Unreadable'; '' = not measured). Both are for the
+        # right-sizing view, which reads the export alone. Not in the customer workbook: the cards tell the customer.
+        'Booked Move Plans'                = $bookedMovePlans
+        'Shared Computer Activation Evidence' = Get-LoaSharedActivationEvidenceLabel -Ctx $ctx
     }
 }
 

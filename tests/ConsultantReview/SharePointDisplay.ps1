@@ -85,11 +85,15 @@ function Get-Plan2Expectation($Reference,$Projection) {
     $expected.Recheck.Original=$Projection.PlanHash
     $expected
 }
+# Also adds the two export columns of register items 22 and 34, which the frozen tree does not write.
 function Get-Plan2R0Expectation($Reference) {
+    . "$PSScriptRoot/../B1Parity/AddedColumns.ps1"
     $copy=$Reference|ConvertTo-Json -Depth 90 -WarningAction Stop -Compress|ConvertFrom-Json -Depth 95 -AsHashtable -DateKind String
     $edit=Get-Plan2Change E3
     $row=$copy.Rows[1]
     $pilot=$row.'User Principal Name'
+    Add-FrozenColumns $copy.Rows
+    Add-FrozenColumns $copy.RawRows
     $row.'Assessment Summary'=Convert-Plan2Fragment $row.'Assessment Summary' $edit.Old $edit.New
     $row.'Assessment Details'=Convert-Plan2Fragment $row.'Assessment Details' $edit.Before $edit.After
     Set-Plan2Member $copy.Plan.ComplianceLane[0].Users[1] $edit $pilot
@@ -99,6 +103,7 @@ function Get-Plan2R0Expectation($Reference) {
         Set-Plan2Sheet $render.LicenseAssessment $edit $pilot
     }
     foreach($mode in 'live','archive/Reproduced'){
+        Add-FrozenSheetColumns $copy.Workbooks["$mode.LicenseOptimization"]
         Set-Plan2Sheet $copy.Workbooks["$mode.LicenseAssessment"] $edit $pilot
         foreach($sheet in 1,3){
             $cells=$copy.Workbooks["$mode.LicenseOptimization"][$sheet].Cells

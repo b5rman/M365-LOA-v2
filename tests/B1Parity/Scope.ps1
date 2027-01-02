@@ -34,11 +34,17 @@ function Compare-B1ScopeResults($Reference,$Observed,$Shape) {
     $candidate=$Observed.Clone()
     if ($candidate.Views.Count -ne 10) { throw 'Missing mapped positions' }
     $candidate.Remove('Views')
-    # The one export column added after the frozen baseline: Azure Virtual Desktop Evidence. Its value is checked, then it is set aside.
+    # The three export columns added after the frozen baseline. Their values are checked, then they are set aside.
+    $added='Azure Virtual Desktop Evidence','Booked Move Plans','Shared Computer Activation Evidence'
     $candidate.Export=@(foreach ($exported in $Observed.Export) {
         if ($exported['Azure Virtual Desktop Evidence'] -cne 'Not set up') { throw 'Unexpected Azure Virtual Desktop evidence' }
+        if (!$exported.Contains('Booked Move Plans') -or !$exported.Contains('Shared Computer Activation Evidence')) { throw 'Missing booked plan or shared activation column' }
+        if ($exported['Shared Computer Activation Evidence'] -cnotin '','Used','Not used','Unreadable') { throw 'Unexpected shared computer activation evidence' }
+        foreach ($entry in @("$($exported['Booked Move Plans'])" -split ';' | Where-Object { $_ })) {
+            if ($entry -cnotmatch '^([A-Z0-9_]+)=[A-Za-z0-9_()/ ]+$' -or "$($exported['Savings Breakdown'])" -cnotmatch "(^|;)$($Matches[1])=") { throw "Unexpected booked plan $entry" }
+        }
         $copy=[ordered]@{}
-        foreach ($name in $exported.psbase.Keys) { if ($name -ne 'Azure Virtual Desktop Evidence') { $copy[$name]=$exported[$name] } }
+        foreach ($name in $exported.psbase.Keys) { if ($name -notin $added) { $copy[$name]=$exported[$name] } }
         $copy
     })
     $changes=[Collections.Generic.List[string]]::new()

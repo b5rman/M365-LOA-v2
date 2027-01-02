@@ -908,16 +908,18 @@ Describe 'Column 122 -- Microsoft First-Party Agent Interactions is written for 
         Assert-IdfBlank (New-IdfSeat -Tenant $unmeasured -Kind $Kind).Row.'Microsoft First-Party Agent Interactions' 'nothing read'
     }
 
-    It 'the row has 127 columns, column 122 follows Copilot Other Interactions directly and only the routing marker and the four evidence columns follow it' {
+    It 'the row has 129 columns, column 122 follows Copilot Other Interactions directly and only the routing marker, the evidence columns and the booked plans follow it' {
         $seat = New-IdfSeat -Tenant (New-IdfTenant -Entry (New-IdfEntry -Agent 6) -Confirmed @())
         $names = @($seat.Row.PSObject.Properties.Name)
-        $names.Count | Should -Be 127
+        $names.Count | Should -Be 129
         $names[121] | Should -BeExactly 'Microsoft First-Party Agent Interactions'
         $names[122] | Should -BeExactly 'Remediation Ineligible Tags'
         $names[123] | Should -BeExactly 'Mailbox Hold Evidence'
         $names[124] | Should -BeExactly 'Telephone Activity Evidence'
         $names[125] | Should -BeExactly 'Copilot Plan Evidence'
         $names[126] | Should -BeExactly 'Azure Virtual Desktop Evidence'
+        $names[127] | Should -BeExactly 'Booked Move Plans'
+        $names[128] | Should -BeExactly 'Shared Computer Activation Evidence'
         $names[120] | Should -BeExactly 'Copilot Other Interactions'
     }
 
@@ -932,7 +934,7 @@ Describe 'Column 122 -- Microsoft First-Party Agent Interactions is written for 
         )
         $path = Export-LicenseOptimizationCsv -Rows $rows -OutputFolder $folder -Timestamp '20261024_100000'
         $header = [System.IO.File]::ReadAllLines($path)[0]
-        $header | Should -Match '"Copilot Other Interactions","Microsoft First-Party Agent Interactions","Remediation Ineligible Tags","Mailbox Hold Evidence","Telephone Activity Evidence","Copilot Plan Evidence","Azure Virtual Desktop Evidence"$'
+        $header | Should -Match '"Copilot Other Interactions","Microsoft First-Party Agent Interactions","Remediation Ineligible Tags","Mailbox Hold Evidence","Telephone Activity Evidence","Copilot Plan Evidence","Azure Virtual Desktop Evidence","Booked Move Plans","Shared Computer Activation Evidence"$'
         $back = @(Import-Csv -LiteralPath $path)
         $back.Count | Should -Be 3
         $back[0].'Microsoft First-Party Agent Interactions' | Should -BeExactly '' -Because 'row zero read nothing'
@@ -953,19 +955,18 @@ Describe 'Column 122 -- Microsoft First-Party Agent Interactions is written for 
         $after = [array]::IndexOf($names, 'Unassessed Licence Claimed (EUR)') + 1
         # The customer workbook keeps two columns after 108: 'Mailbox Hold Evidence' (124) explains 'Litigation Hold', and the owner approved
         # 'Telephone Activity Evidence' (125) for the customer on 2026-12-15. 'Copilot Plan Evidence' (126) and
-        # 'Azure Virtual Desktop Evidence' (127, last) feed the right-sizing view.
-        $names[-4] | Should -BeExactly 'Mailbox Hold Evidence'
-        $names[-3] | Should -BeExactly 'Telephone Activity Evidence'
-        $names[-2] | Should -BeExactly 'Copilot Plan Evidence'
-        $names[-1] | Should -BeExactly 'Azure Virtual Desktop Evidence'
-        $hidden[-2] | Should -BeExactly 'Copilot Plan Evidence'
-        $hidden[-1] | Should -BeExactly 'Azure Virtual Desktop Evidence'
+        # 'Azure Virtual Desktop Evidence' (127) feed the right-sizing view, as do 'Booked Move Plans' (128) and
+        # 'Shared Computer Activation Evidence' (129, last).
+        $names[-6] | Should -BeExactly 'Mailbox Hold Evidence'
+        $names[-5] | Should -BeExactly 'Telephone Activity Evidence'
+        @($names[-4..-1]) | Should -Be @('Copilot Plan Evidence', 'Azure Virtual Desktop Evidence', 'Booked Move Plans', 'Shared Computer Activation Evidence')
+        @($hidden[-4..-1]) | Should -Be @($names[-4..-1])
         $hidden | Should -Not -Contain 'Telephone Activity Evidence'
-        $auditColumns = @($names[$after..($names.Count - 5)])
+        $auditColumns = @($names[$after..($names.Count - 7)])
         $auditColumns.Count | Should -Be 15 -Because 'non-vacuity: the thirteen of audit-log PR 1, the first-party agent column and the routing marker of audit finding 01'
         $auditColumns | Should -Contain 'Microsoft First-Party Agent Interactions'
         $auditColumns[-1] | Should -BeExactly 'Remediation Ineligible Tags'
-        $hidden.Count | Should -Be 18
+        $hidden.Count | Should -Be 20
         $hidden[0] | Should -BeExactly 'Savings Breakdown'
         @($hidden[1..15]) | Should -Be $auditColumns -Because 'a column the row builder appends after column 108 is hidden from the customer by decision: add it to the list, or change this pin on purpose'
     }

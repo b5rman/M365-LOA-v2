@@ -28,6 +28,10 @@ function Get-Plan2Projection($Manifest,$Snapshot,$Rows,$ReportPlan,[int]$Positio
     $upn=$row.'User Principal Name'
     $back=$row.'Assessment Summary'.Contains($edit.New)
     if ($back) {
+        # The original row does not have the two export columns of register items 22 and 34. They are blank here.
+        . "$PSScriptRoot/../B1Parity/AddedColumns.ps1"
+        foreach ($name in $addedColumns) { if ($columns -cnotcontains $name -or $row.$name -cne '') { throw "Unexpected $name" } }
+        $columns=@($columns|Where-Object {$_ -cnotin $addedColumns})
         $edit.Old,$edit.New=$edit.New,$edit.Old
         $edit.Before,$edit.After=$edit.After,$edit.Before
     }

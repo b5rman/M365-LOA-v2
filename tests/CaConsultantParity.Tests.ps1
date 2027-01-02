@@ -123,6 +123,10 @@ Describe 'Standard consultant comparison against pinned master' {
                 throw "Unexpected reference summary label in $($printed -join ', ')"
             }
             $book.Exports[$overview]=$book.Exports[$overview].Replace($summaryLabelOld,$summaryLabelNew)
+            # Register items 22 and 34 added two columns, blank on these seven rows.
+            . "$PSScriptRoot/B1Parity/AddedColumns.ps1"
+            Add-FrozenColumns $book.Rows
+            $book.Exports[$csv]=Add-FrozenCsvColumns $book.Exports[$csv] $book.Rows.Count
             # The consultant notice belongs to the Standard information stream only.
             $notice='  One enabled Conditional Access policy has an exclusion whose group membership could not be verified. The membership request returned 404. The read-only reference check can show whether the group still resolves.'
             if ($mode -eq 'Missing') {

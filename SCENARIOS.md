@@ -79,15 +79,25 @@ Exchange Online plan. The second takes every license of the account, so no licen
 
 The right-sizing view of the remediation plan reads the export, not the tenant. Where a check has already answered, the view follows it.
 A recorded telephone call or conference dial-in counts as Teams in use: an account whose plan includes Teams is then shown no edition without Teams, as checks
-31 and 37 make no suggestion. An account that already holds an edition without Teams can still be shown one: the plan it holds, or a smaller one where its Teams
-counts were not measured or Copilot use in Teams was recorded or could not be ruled out.
+31 and 37 make no suggestion. Where no Teams activity was recorded and the call is the reason, the row says so. An account that already holds an edition without
+Teams can still be shown one: the plan it holds, or a smaller one where its Teams counts were not measured, Copilot use in Teams was recorded or could not be
+ruled out, or another license on the account supplies Teams and no finding on the account takes a license away. In that last case the row says that Teams stays
+with the separate license. A Teams Rooms license does not count for a person.
+Where a check booked a move and the export names its plan (the `Booked Move Plans` column, filled by checks 26, 40, 41, 43 and 46), the view shows that plan, and
+for that move never more than the check booked. What the check left out of the difference in list price, such as an archive add-on, is part of the target figure
+and is not shown as a further saving. The separate step to the edition without Teams stays an additional option. A hold for missing data, a mailbox hold, the
+mailbox size, Azure Virtual Desktop, Copilot use or telephone service stays in force. A check that books nothing names no plan.
+An account on Business Premium keeps that plan where the activation report shows shared computer activation, or has a value that cannot be read, unless another
+license on the account keeps the right or the view follows a booked plan as above. Where the report could not be checked for the account, the amount stays and
+the row says so, except where the view follows a booked plan: checks 26, 40, 41, 43 and 46 do not ask about shared computer activation.
+An export without these columns is read as before; the next paragraphs describe how.
 From a Frontline F3 plan it shows Microsoft 365 F1 only where check 47 booked that move for the account. Otherwise it keeps the plan held and says which applies:
 the finding is held for review, the assessment books no such move, or the export cannot tell. A mail that was opened counts as use of the mailbox, and a read
 count that was not measured is not read as zero.
 An account with a Windows 365 Cloud PC whose prerequisites come with Microsoft 365 E5 is shown Microsoft 365 E3, the plan check 41 proposes from a dearer suite,
-only where check 41 or 43 booked a move for the account; otherwise the view keeps the plan held and says so. The export states the amount a check booked,
-not the plan it names, so the view does not say which plan the assessment books: where check 43 books a smaller plan, the view still shows Microsoft 365 E3,
-and where check 26 proposes Microsoft 365 E3 for an account without activity, the view keeps the plan held.
+only where check 41 or 43 booked a move for the account; otherwise the view keeps the plan held and says so. An export without the `Booked Move Plans` column
+states the amount a check booked, not the plan it names, so the view does not say there which plan the assessment books: where check 43 books a smaller plan,
+it still shows Microsoft 365 E3, and where check 26 proposes Microsoft 365 E3 for an account without activity, it keeps the plan held.
 On Microsoft 365 E3 an account with a Cloud PC Enterprise keeps its plan; so does an account with a Frontline Cloud PC whose usage points to Office 365 E1,
 which has none of the prerequisites. Where other licenses the account holds supply all the prerequisites, the view leaves the plan to the other checks:
 on Microsoft 365 E3 always, and on Microsoft 365 E5 only where check 41 or 43 booked nothing and check 66 booked for the account.
