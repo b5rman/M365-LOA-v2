@@ -76,7 +76,7 @@ $script:TL_TagImpliedTier = @{
 # card moves the account to Microsoft 365 E3 under the same tags (FRONTLINE from its GUARD 3, FRONTLINE_RESCUE from the archive rescue), and
 # (current - F3) is then more than the card booked. The row says what the card booked ('Savings Breakdown'), so for these tags that amount is
 # the ceiling of what the package captures of the base move. The rest stays Additional. Where the row names the plan ('Booked Move Plans'), the
-# whole move is held to the booked amount instead (Build-TargetLicenseModel), and no rest is left.
+# whole move is held to the booked amount instead (Build-TargetLicenseModel), and a rest stays where the row total leaves less than that.
 $script:TL_BookedCapTags = @('FRONTLINE', 'FRONTLINE_RESCUE')
 # What the view says where a Windows 365 Cloud PC decides the plan and the row names no booked plan ('Booked Move Plans', register item 22: a
 # row that names one never gets here). An older export gives a finding's tag and amount ('Savings Breakdown') only, never the plan the
@@ -528,9 +528,11 @@ function Get-TlBookedPlan {
 }
 
 # The licenses beside the base that the row shows to stay with the plans asked for. None where a card on the row takes a license other than
-# the base away, or where one of those plans is switched off: the row does not say which license either is about.
+# the base away, or where one of those plans is switched off: the row does not say which license either is about. None either on an export
+# without one of the two columns that answer this: nothing is then shown to stay.
 function Get-TlStayingLicense {
     param([object]$UserRow, [string]$CurrentBaseSku, [string[]]$Plans)
+    if (-not $UserRow.PSObject.Properties['All Tags'] -or -not $UserRow.PSObject.Properties['Disabled Plans']) { return @() }
     $tags = @((Get-TlCell $UserRow 'All Tags') -split '\s*;\s*')
     if (@($tags | Where-Object { $script:TL_LicenseRemovalTags -contains $_ }).Count -gt 0) { return @() }
     $off = @((Get-TlCell $UserRow 'Disabled Plans') -split '\s*;\s*')
@@ -624,14 +626,15 @@ function Get-UsageBaseTier {
     # Register item 22 (owner, 2027-01-01): where a booked card names its plan, that plan is the candidate, whatever the usage alone points
     # to, and the Cloud PC rule and the Copilot lift below have nothing left to choose. The blockers are asked about that plan. The edition:
     # the one the card names, except that an account whose plan includes Teams can still be shown the separate step to the one without.
-    $usageTier = $tier
+    $usageTier = $tier; $usageTeams = $teamsPos   # what the usage itself points to, or with Teams where an add-on needs it: the row says it beside the plan of the card
     $bookedPlan = Get-TlBookedPlan -UserRow $UserRow -CurrentTier $CurrentTier -SkuData $SkuData
     # Microsoft 365 F1 still needs a measured zero read count here (register item 8): card 080 reads a blank as zero, this view does not.
     if ($bookedPlan -and $bookedPlan.Tier -eq 'F1' -and ($null -eq $emailRead -or $emailRead -ne 0)) { $bookedPlan = $null }
     if ($bookedPlan) {
         $tier = $bookedPlan.Tier
         $bookedTeams = if ($bookedPlan.NoTeams) { 'NoTeams' } elseif (Test-TlNoTeams -Held $CurrentBaseSku -SkuData $SkuData) { 'WithTeams' } else { $teamsPos }
-        if ($bookedTeams -ne $teamsPos) { $teamsPos = $bookedTeams; $teamsNotes = @() }
+        # Where the card gives another edition, the reason for the edition shown falls away; the call as the reason for the usage answer stays.
+        if ($bookedTeams -ne $teamsPos) { $teamsPos = $bookedTeams; $teamsNotes = @($teamsNotes | Where-Object { $_ -ceq $script:TlTeamsCallNote }) }
     }
     # Register item 9: an account with a Windows 365 Cloud PC whose prerequisites come with a suite is shown the plan card 080's Cloud PC
     # step names (its GUARD 3): Microsoft 365 E3 from a dearer suite, for Cloud PC Enterprise and Frontline alike. On Microsoft 365 E3 itself a Cloud PC
@@ -705,7 +708,7 @@ function Get-UsageBaseTier {
     # stay is genuine. Reporting that user as held by a licensing dependency would assert "usage
     # supports less" about someone whose usage supports exactly what they hold.
     $forceBound = ($fl.ForceWithTeams -and $teamsPos -eq 'NoTeams')
-    if ($fl.ForceWithTeams) { $teamsPos = 'WithTeams' }
+    if ($fl.ForceWithTeams) { $teamsPos = 'WithTeams'; $usageTeams = 'WithTeams' }
 
     # Right-size-only: never target a tier at or above the current tier's rank.
     $curRank = if ($script:TlTierRank.ContainsKey($CurrentTier)) { $script:TlTierRank[$CurrentTier] } else { 0 }
@@ -722,7 +725,7 @@ function Get-UsageBaseTier {
         Blocked = $flBlocked; BlockCodes = $flCodes; BlockReason = $flReason
         FloorTier = $flFloor; Review = $flReview
         ForceWithTeamsBound = [bool]$forceBound
-        BookedPlan = $bookedPlan; UsageTier = $usageTier; TeamsNotes = [string[]]@($teamsNotes)
+        BookedPlan = $bookedPlan; UsageTier = $usageTier; UsageTeams = $usageTeams; TeamsNotes = [string[]]@($teamsNotes)
         CloudPcLifted = [bool]$cpcLifted   # Microsoft 365 E3 is shown because card 080 booked beside the Cloud PC, not because the usage shows it
     }
 }
@@ -2018,11 +2021,12 @@ function Build-TargetLicenseModel {
     $capNote = if (-not $bookedCapBound) { '' } elseif ($behindNote) { " $behindNote" }
                else { ' The package the plan files this account under booked less than this base move and may name another plan -- only what it booked counts as captured; review which plan applies.' }
     # Register item 9: Microsoft 365 E3 for a Cloud PC is the assessment's choice, so the row does not say the usage indicates it.
-    # Register item 22: the row says where the plan comes from when the usage alone would have given another one (another rung, or the other line).
+    # Register item 22: the row says where the plan comes from when the usage alone would have given another one (another rung, the other line, or another
+    # edition). The edition it gives for the usage is the one before the card was read, or with Teams where an add-on needs it.
     $planFromCard = $usage.BookedPlan -and ($usage.BookedPlan.Tier -ne $usage.UsageTier -or
-        $tgt.TargetSku -ne (Resolve-TargetBaseSku -Tier $usage.Tier -Teams $usage.Teams -Family $family -CurrentCanonical $cur.Canonical -SkuData $SkuData).TargetSku)
+        $tgt.TargetSku -ne (Resolve-TargetBaseSku -Tier $usage.Tier -Teams $usage.UsageTeams -Family $family -CurrentCanonical $cur.Canonical -SkuData $SkuData).TargetSku)
     $usageLead = if ($usage.CloudPcLifted) { "usage indicates a plan below E3, and $($usage.Tier) ($($usage.Teams)) is considered for the Windows 365 Cloud PC" }
-                 elseif ($planFromCard) { "usage alone indicates $($usage.UsageTier) ($($usage.Teams)), and the assessment booked a move to $(Format-LoaLicenseList $usage.BookedPlan.Sku) for this account, so this view follows it$(if ($usage.Teams -eq 'NoTeams' -and -not $usage.BookedPlan.NoTeams) { ', in the edition without Teams' })" }
+                 elseif ($planFromCard) { "usage alone indicates $($usage.UsageTier) ($($usage.UsageTeams)), and the assessment booked a move to $(Format-LoaLicenseList $usage.BookedPlan.Sku) for this account, so this view follows it$(if ($usage.Teams -eq 'NoTeams' -and -not $usage.BookedPlan.NoTeams) { ', in the edition without Teams' })" }
                  else { "usage indicates $($usage.Tier) ($($usage.Teams))" }
     $costNote = if ($cardCost -gt 0) { " The finding that names this plan booked EUR $(Format-TlAmount ([decimal]$usage.BookedPlan.AnnualEUR)) a year, less than the difference in list price, so the target figure includes the rest as a cost, not as a further saving." } else { '' }
     $row.Evidence = "Current base $(Format-LoaLicenseList $cur.BaseSku) ($($cur.Tier), $($cur.Teams)) at EUR $(Format-TlAmount $cur.MonthlyEUR)/mo -- $usageLead. Target $(Format-LoaLicenseList $tgt.TargetSku) at EUR $(Format-TlAmount $targetTotal)/mo -- base delta EUR $(Format-TlAmount $delta)/mo (EUR $(Format-TlAmount ($delta*12))/yr).$costNote$teamsNote$altNote$addNote$secNote$blkNote$capNote$unpackagedNote"

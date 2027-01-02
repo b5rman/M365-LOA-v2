@@ -1510,7 +1510,10 @@ Describe 'The right-sizing view reads a recorded call as Teams in use (owner dec
         $active.'Teams: Private Chat' = 4
         $beside = Get-TpViewAnswer (Get-TpView $active)
         $beside | Should -Not -BeLike "*$script:tpCallNote*" -Because 'Teams activity is the reason there'
-        (Get-TpViewAnswer (Get-TpView $called)).Replace($script:tpCallNote, '') | Should -BeExactly $beside
+        $answer = Get-TpViewAnswer (Get-TpView $called)
+        $held = $Skus -contains 'SPE_E5' -and -not $Desktop   # kept over the telephone service itself, which is the reason the row gives
+        $answer.Contains($script:tpCallNote) | Should -Be (-not $held) -Because 'the call is the reason Teams counts as used'
+        $answer.Replace($script:tpCallNote, '') | Should -BeExactly $beside
     }
 
     It 'an E3 without Teams, <Name>, log <Log>: a smaller plan is named as <Target>, a year <Amount>' -ForEach @(

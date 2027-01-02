@@ -1123,6 +1123,31 @@ Describe 'The view shows the plan a booked finding names' {
         $run.View.FloorTier | Should -BeExactly '' -Because 'the card answered the Cloud PC, so the page names no lowest plan'
         Assert-RsTotals $run -Opportunity 596.88d -Committed 596.88d -Additional 0d
     }
+    It 'names the edition the usage itself points to, not the one the card names: <Name>' -ForEach @(
+        @{ Name = 'Cloud PC, another plan'; Skus = @('Microsoft_365_E5_(no_Teams)', 'CPC_E_2C_8GB_128GB'); Plan = 'Microsoft_365_E3_(no_Teams)' }
+        @{ Name = 'the same plan, another edition'; Skus = @('Microsoft_365_E3_(no_Teams)'); Plan = 'Microsoft_365_F3_EEA_(no_Teams)' }
+    ) {
+        $run = Get-RsRun (New-RsSeat -Skus $Skus -PhoneOff -Chats 20) -QuietPhone
+        $run.Csv.'Booked Move Plans' | Should -BeExactly "FRONTLINE=$Plan"
+        $run.View.TargetBaseSku | Should -BeExactly $Plan
+        $run.View.Evidence | Should -BeLike '*-- usage alone indicates F3 (WithTeams), and the assessment booked a move to * for this account, so this view follows it. Target *' -Because 'chats were recorded and no other license supplies Teams'
+        # The control: another license supplies Teams, so the usage answer is the edition without it.
+        $beside = Get-RsRun (New-RsSeat -Skus (@($Skus) + 'Microsoft_Teams_Enterprise_New') -PhoneOff -Chats 20) -QuietPhone
+        $beside.View.Evidence | Should -BeLike '*indicates F3 (NoTeams)*'
+    }
+    It 'does not name the card as the source where a Teams add-on is what keeps Teams in the plan' {
+        $run = Get-RsRun (New-RsSeat -Skus @('SPE_E3', 'MCOMEETADV') -PhoneOff -Set @{ TeamsTotal = 0; TeamsUsesWeb = $false }) -QuietPhone
+        $run.Csv.'Booked Move Plans' | Should -BeExactly 'FRONTLINE=SPE_F1'
+        $run.View.BlockCodes | Should -Contain 'TEAMS_ADDON_DEPENDENCY'
+        $run.View.Evidence | Should -BeLike '*-- usage indicates F3 (WithTeams). Target *'
+    }
+    It 'follows the card to Microsoft 365 F3 from Business Premium beside a Frontline Cloud PC' {
+        $seat = New-RsSeat -Skus @('SPB', 'Windows_365_S_2vCPU_8GB_128GB') -PhoneOff -Chats 20 -Set @{ ManagedDeviceCount = 1 }
+        $run = Get-RsRun $seat -QuietPhone
+        $run.Csv.'Booked Move Plans' | Should -BeExactly 'FRONTLINE=SPE_F1'
+        $run.View.TargetBaseSku | Should -BeExactly 'SPE_F1'
+        Assert-RsTotals $run -Opportunity 120.12d -Committed 120.12d -Additional 0d
+    }
     It 'holds the move to the booked amount and calls the rest no further saving' {
         $run = Get-RsRun (New-RsSeat -Skus @('SPE_E5') -PhoneOff -Chats 20) -QuietPhone -Cells @{ 'Savings Breakdown' = 'FRONTLINE=256.44'; 'Estimated Annual Savings (EUR)' = '256.44' }
         $run.View.TargetBaseSku | Should -BeExactly 'SPE_F1'
@@ -1157,6 +1182,7 @@ Describe 'The view shows the plan a booked finding names' {
         $card[0].Savings | Should -BeGreaterThan 0
         $card[0].Metadata['PlanTargetSku'] | Should -BeExactly 'SPE_E3'
         $run.View.TargetBaseSku | Should -BeExactly 'SPE_E3'
+        ([decimal]$run.Totals.CommittedAnnualEUR) | Should -BeGreaterThan 0
         ([decimal]$run.Totals.CommittedAnnualEUR) | Should -BeLessOrEqual ([decimal]$card[0].Savings)
     }
     It 'keeps a hold that does not concern the choice of plan: <Code>' -ForEach @(
@@ -1247,6 +1273,21 @@ Describe 'An edition without Teams stays where another license supplies Teams' {
         $run.View.Evidence | Should -BeLike $script:rsCall
         ([decimal]$run.Totals.OpportunityAnnualEUR) | Should -Be 339.72d
     }
+    It 'gives the recorded call as the reason where the card names the plan without Teams and no other license supplies it' {
+        $run = Get-RsCallRun @($script:rsNoE3)
+        $run.Csv.'Booked Move Plans' | Should -BeExactly 'FRONTLINE=Microsoft_365_F3_EEA_(no_Teams)'
+        $run.View.TargetBaseSku | Should -BeExactly 'Microsoft_365_F3_EEA_(no_Teams)'
+        $run.View.Evidence | Should -BeLike '*-- usage alone indicates F3 (WithTeams), and the assessment booked a move to *'
+        $run.View.Evidence | Should -BeLike $script:rsCall -Because 'every Teams count on this row is zero'
+        $run.View.Evidence | Should -Not -BeLike $script:rsStays
+        Assert-RsTotals $run -Opportunity 339.72d -Committed 339.72d -Additional 0d
+    }
+    It 'does not say that this view considers the plan without Teams where the card names the plan with Teams' {
+        $run = Get-RsRun (New-RsSeat -Skus @($script:rsNoE3, $script:rsTeams) -PhoneOff -Chats 20) -QuietPhone -Cells @{ 'Booked Move Plans' = 'FRONTLINE=SPE_F1' }
+        $run.View.TargetBaseSku | Should -BeExactly 'SPE_F1'
+        $run.View.Evidence | Should -BeLike '*-- usage alone indicates F3 (NoTeams), and the assessment booked a move to Microsoft 365 F3 for this account*'
+        $run.View.Evidence | Should -Not -BeLike $script:rsStays
+    }
     It 'says the call is why Teams counts as used on a plan that includes it, and changes no amount' {
         $run = Get-RsCallRun @('SPE_E3')
         $run.View.TargetBaseSku | Should -BeExactly 'SPE_F1'
@@ -1268,6 +1309,11 @@ Describe 'An edition without Teams stays where another license supplies Teams' {
         Test-SkuListHasTeamsBase -SkuList @('Microsoft_Teams_Rooms_Pro') -SkuData $sku | Should -BeTrue -Because 'the test needs a catalogue that gives the license Teams'
         $run = Get-RsRun (New-RsSeat -Skus @($script:rsNoE3, 'Microsoft_Teams_Rooms_Pro') -PhoneOff -Chats 20 -Set @{ MailboxSizeMB = 3000 }) -QuietPhone -Drop 'Booked Move Plans' -PlanSku $sku
         $run.View.TargetTeams | Should -BeExactly 'WithTeams'
+        $run.View.Evidence | Should -Not -BeLike $script:rsStays
+    }
+    It 'does not say that Teams stays on an export without the column <Column>' -ForEach @(@{ Column = 'Disabled Plans' }, @{ Column = 'All Tags' }) {
+        $run = Get-RsRun (New-RsSeat -Skus @($script:rsNoE3, $script:rsTeams) -PhoneOff -Chats 20 -Set @{ MailboxSizeMB = 3000 }) -QuietPhone -Drop 'Booked Move Plans', $Column
+        $run.View.TargetTeams | Should -BeExactly 'WithTeams' -Because 'a missing column is not an empty one'
         $run.View.Evidence | Should -Not -BeLike $script:rsStays
     }
     It 'reads Teams as before where nothing is shown to keep it: <Name>' -ForEach @(

@@ -10544,8 +10544,8 @@ function Set-LoaSharedActivationHold {
             Metadata.SharedActivationBlockedSkus and the amount as a comparison only. A card that already books nothing gets the question added.
           - Not measured (a failed report, no column, rows that match no account): the amount stays and a booked card says so, unless another license
             keeps the right whatever the report would have said. One bad report must not zero a tenant (owner).
-        On an export without the 'Shared Computer Activation Evidence' column the right-sizing view finds a held card by "includes shared computer
-        activation;": change both together.
+        The right-sizing view finds a held card by "includes shared computer activation;" as well, and on an export without the 'Shared Computer
+        Activation Evidence' column by that sentence alone: change both together.
     #>
     param([Parameter(Mandatory)] $Rec, [Parameter(Mandatory)] $Ctx, [AllowNull()] $Tenant, [AllowNull()] $PriorResults)
     if ($null -eq $Rec.Metadata -or $Rec.Metadata['SharedActivationMove'] -isnot [System.Collections.IDictionary]) { return }

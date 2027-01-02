@@ -72,7 +72,8 @@ for that move never more than the check booked. What the check left out of the d
 and is not shown as a further saving. The separate step to the edition without Teams stays an additional option. A hold for missing data, a mailbox hold, the
 mailbox size, Azure Virtual Desktop, Copilot use or telephone service stays in force. A check that books nothing names no plan.
 An account on Business Premium keeps that plan where the activation report shows shared computer activation, or has a value that cannot be read, unless another
-license on the account keeps the right or a check booked the move. Where the report could not be checked for the account, the amount stays and the row says so.
+license on the account keeps the right or the view follows a booked plan as above. Where the report could not be checked for the account, the amount stays and
+the row says so, except where the view follows a booked plan: checks 26, 40, 41, 43 and 46 do not ask about shared computer activation.
 An export without these columns is read as before; the next paragraphs describe how.
 From a Frontline F3 plan it shows Microsoft 365 F1 only where check 47 booked that move for the account. Otherwise it keeps the plan held and says which applies:
 the finding is held for review, the assessment books no such move, or the export cannot tell. A mail that was opened counts as use of the mailbox, and a read

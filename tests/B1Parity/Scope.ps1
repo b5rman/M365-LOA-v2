@@ -39,8 +39,9 @@ function Compare-B1ScopeResults($Reference,$Observed,$Shape) {
     $candidate.Export=@(foreach ($exported in $Observed.Export) {
         if ($exported['Azure Virtual Desktop Evidence'] -cne 'Not set up') { throw 'Unexpected Azure Virtual Desktop evidence' }
         if (!$exported.Contains('Booked Move Plans') -or !$exported.Contains('Shared Computer Activation Evidence')) { throw 'Missing booked plan or shared activation column' }
+        if ($exported['Shared Computer Activation Evidence'] -cnotin '','Used','Not used','Unreadable') { throw 'Unexpected shared computer activation evidence' }
         foreach ($entry in @("$($exported['Booked Move Plans'])" -split ';' | Where-Object { $_ })) {
-            if ($entry -cnotmatch '^([A-Z0-9_]+)=[A-Za-z0-9_()]+$' -or "$($exported['Savings Breakdown'])" -cnotmatch "(^|;)$($Matches[1])=") { throw "Unexpected booked plan $entry" }
+            if ($entry -cnotmatch '^([A-Z0-9_]+)=[A-Za-z0-9_()/ ]+$' -or "$($exported['Savings Breakdown'])" -cnotmatch "(^|;)$($Matches[1])=") { throw "Unexpected booked plan $entry" }
         }
         $copy=[ordered]@{}
         foreach ($name in $exported.psbase.Keys) { if ($name -notin $added) { $copy[$name]=$exported[$name] } }
