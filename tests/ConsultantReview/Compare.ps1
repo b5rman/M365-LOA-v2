@@ -103,10 +103,15 @@ function Assert-ReviewReproduction($Live,$Archive,$Pin) {
             }
         }
     }
+    # Register item 59 added a fourth note to the Savings view, above the report label. A tree that writes that note on
+    # row 22 prints the label on row 24; the frozen tree prints it on row 23. The label itself is checked below either way.
+    $savingsCells=$expected.LicenseAssessment[4].Cells
+    # The address is chosen, not the cell: an if expression would hand back a copy of the cell and the label below would not be changed in place.
+    $labelAddress=if ($savingsCells.A22 -and $savingsCells.A22[0] -ceq 'Savings of the findings on one account can overlap. The account total counts each license once.') { 'A24' } else { 'A23' }
     foreach ($slot in @(
         @{Text=$expected.AssessmentReport['word/document.xml'];Index=29}
         @{Text=$expected.RemediationProposal['word/document.xml'];Index=15}
-        @{Text=$expected.LicenseAssessment[4].Cells.A23;Index=0}
+        @{Text=$savingsCells[$labelAddress];Index=0}
     )) {
         if ($slot.Text[$slot.Index] -cne $Pin.Label) { throw 'Unexpected report label' }
         $slot.Text[$slot.Index]+=$Pin.Suffix

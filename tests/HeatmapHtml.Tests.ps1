@@ -7142,4 +7142,81 @@ Describe 'M365-Heatmap.ps1 -- the overlap sentence under an account''s findings 
     It 'the sentence is in the page once, inside the function, and never as static text' {
         ([regex]::Matches($script:ovHtml, [regex]::Escape($script:ovSentence))).Count | Should -Be 1
     }
+
+    Context 'the popup itself, run in node' {
+        BeforeAll {
+            $rows = @(
+                (New-HeatmapUserRow -Upn 'two@c.com' -Name 'Two Findings' -Category 'Dormant' -AllTags 'DORMANT;GUEST_REVIEW' -Savings '300' -Cost '400'),
+                (New-HeatmapUserRow -Upn 'one@c.com' -Name 'One Finding' -Category 'Dormant' -AllTags 'DORMANT' -Savings '250' -Cost '400')
+            )
+            $script:ovPopHtml = Invoke-Heatmap -Rows $rows -Folder (Join-Path $TestDrive 'overlap-popup')
+
+            # The page's own rows, function and popup; only what the popup calls to format a value is a stand-in.
+            $lift = foreach ($p in @('const USERS\s+= [^\r\n]*',
+                    'function accountOverlapNote\(findingCount, savings\) \{[\s\S]*?\r?\n\}',
+                    'function showUserDetail\(u\) \{[\s\S]*?\r?\n\}')) {
+                $m = [regex]::Match($script:ovPopHtml, $p)
+                if (-not $m.Success) { throw "could not lift '$p' out of the rendered HTML" }
+                $m.Value
+            }
+            $script:ovPopJs = @'
+var __els = {};
+var document = { getElementById: function (id) {
+  if (!__els[id]) { __els[id] = { innerHTML: '', style: {}, dataset: {}, classList: { add: function () {}, remove: function () {} } }; }
+  return __els[id];
+} };
+var activeTileIdx = -1;
+function escHtml(s) { return String(s == null ? '' : s); }
+function fmtEur(n) { return String(n); }
+function pbiActivitySection() { return ''; } function admBadge() { return ''; } function routeBadge() { return ''; }
+function renderCatBadge() { return ''; } function renderTags() { return ''; } function confChip() { return ''; }
+function formatAccountAssessment() { return 'FINDINGS'; }
+function formatAssessmentField(x) { return '<div id="assessment">' + x + '</div>'; }
+'@ + "`n" + ($lift -join "`n") + "`n" + @'
+var S = 'Savings of these findings can overlap. The account total counts each license once.';
+function row(upn) { var u = USERS.filter(function (x) { return x.UPN === upn; })[0]; if (!u) { throw new Error('no row ' + upn); } return u; }
+function popup(u) {
+  showUserDetail(u);
+  var html = document.getElementById('modal-content').innerHTML;
+  var at = html.indexOf('<div id="assessment">FINDINGS</div>');
+  return { shown: html.split(S).length - 1, assessment: at >= 0, after: at >= 0 && html.indexOf(S) > at };
+}
+'@
+            function script:Invoke-OvPopup {
+                param([string]$Call)
+                $tmp = Join-Path ([System.IO.Path]::GetTempPath()) ("loa-overlap-popup-$([guid]::NewGuid().ToString('N')).js")
+                try {
+                    [System.IO.File]::WriteAllText($tmp, ($script:ovPopJs + "`nconsole.log(JSON.stringify($Call));"), [System.Text.Encoding]::UTF8)
+                    $raw = (& node $tmp 2>&1 | Out-String)
+                    if ($LASTEXITCODE -ne 0) { throw "node harness failed (exit $LASTEXITCODE):`n$raw" }
+                    return ($raw.Trim() | ConvertFrom-Json)
+                } finally { Remove-Item -Path $tmp -Force -ErrorAction SilentlyContinue }
+            }
+        }
+
+        It 'the page''s own row with two findings and a saving arrives as two tags and a number above zero' {
+            $u = Invoke-OvPopup -Call "(function () { var u = row('two@c.com'); return { tags: Array.isArray(u.RawTags) ? u.RawTags.length : -1, saving: Number(u.Savings) }; })()"
+            $u.tags | Should -Be 2
+            $u.saving | Should -Be 300
+        }
+
+        It 'the popup of that row ends its findings with the sentence, once' {
+            $out = Invoke-OvPopup -Call "popup(row('two@c.com'))"
+            $out.assessment | Should -BeTrue -Because 'the stand-in assessment is in the popup, so the popup rendered'
+            $out.shown | Should -Be 1
+            $out.after | Should -BeTrue -Because 'the sentence follows the findings'
+        }
+
+        It 'the popup of <Case> renders without the sentence' -ForEach @(
+            @{ Case = 'the page''s own row with one finding'; Call = "popup(row('one@c.com'))" }
+            @{ Case = 'two findings and a saving of 0'; Call = "popup(Object.assign({}, row('two@c.com'), { Savings: 0 }))" }
+            @{ Case = 'two findings and no saving field'; Call = "popup(Object.assign({}, row('two@c.com'), { Savings: undefined }))" }
+            @{ Case = 'one finding whose tag arrives as a string'; Call = "popup(Object.assign({}, row('two@c.com'), { RawTags: 'DORMANT' }))" }
+            @{ Case = 'an account without tags'; Call = "popup(Object.assign({}, row('two@c.com'), { RawTags: [] }))" }
+        ) {
+            $out = Invoke-OvPopup -Call $Call
+            $out.assessment | Should -BeTrue -Because 'the popup still renders'
+            $out.shown | Should -Be 0
+        }
+    }
 }
