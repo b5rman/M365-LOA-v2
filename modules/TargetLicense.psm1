@@ -75,10 +75,12 @@ $script:TL_TagImpliedTier = @{
 # Register item 9. The rung above is the tag's CHEAPEST target for the two tags of card 080, not its dearest: for a Windows 365 Cloud PC the
 # card moves the account to Microsoft 365 E3 under the same tags (FRONTLINE from its GUARD 3, FRONTLINE_RESCUE from the archive rescue), and
 # (current - F3) is then more than the card booked. The row says what the card booked ('Savings Breakdown'), so for these tags that amount is
-# the ceiling of what the package captures of the base move. The rest stays Additional.
+# the ceiling of what the package captures of the base move. The rest stays Additional. Where the row names the plan ('Booked Move Plans'), the
+# whole move is held to the booked amount instead (Build-TargetLicenseModel), and no rest is left.
 $script:TL_BookedCapTags = @('FRONTLINE', 'FRONTLINE_RESCUE')
-# What the view says where a Windows 365 Cloud PC decides the plan. The export gives a finding's tag and amount ('Savings Breakdown'), never
-# the plan the finding names, so no sentence here says which plan the assessment books: each says what the row shows. Two cases the row
+# What the view says where a Windows 365 Cloud PC decides the plan and the row names no booked plan ('Booked Move Plans', register item 22: a
+# row that names one never gets here). An older export gives a finding's tag and amount ('Savings Breakdown') only, never the plan the
+# finding names, so no sentence here says which plan the assessment books: each says what the row shows. Two cases such a row
 # cannot tell apart: card 050 names Microsoft 365 E3 under NO_ACTIVITY for an account without activity, and card 080's archive rescue books
 # Office 365 E1 under FRONTLINE_RESCUE where a second suite supplies the prerequisites.
 # Code CLOUD_PC_PLAN: on Microsoft 365 E3 the plan held is kept, on what the license list shows; from Microsoft 365 E5 the plan shown is E3.
@@ -87,7 +89,7 @@ $script:TlCloudPcKeptFact = "the other licenses held are not shown to supply all
 $script:TlCloudPcLiftFact = 'the Frontline Right-Sizing finding books a move for this account, which holds a Windows 365 Cloud PC, so this view considers no plan below Microsoft 365 E3'
 # From Microsoft 365 E5 the view shows Microsoft 365 E3 only where card 080 booked on the row: an amount above zero under one of its two tags
 # in 'Savings Breakdown' (owner, 2026-12-26). 'Frontline Right-Sizing' is the category of card 080's tags, the name the workbook gives the
-# finding; its third tag, FRONTLINE_BLOCKED, is the held card and books EUR 0. The view does not follow card 050's move to Microsoft 365 E3: the plan held is kept on that row (follow-up register). Why the
+# finding; its third tag, FRONTLINE_BLOCKED, is the held card and books EUR 0. On an export that does not name the plan, card 050's move to Microsoft 365 E3 is not followed: the plan held is kept. Why the
 # plan held is kept, by block code: card 080 booked nothing (a mailbox hold stops it before its Cloud PC step, for one), or the export
 # cannot say. Both sentences speak of the amount on the row, not of the finding: card 080 can name the move in its text and book EUR 0
 # (mailbox data not read), and a row can have no card of that finding at all (a mail-only account, an account without activity). An
@@ -141,6 +143,10 @@ $script:TL_ContradictionTags = @('SECURITY_GAP','SHARED_MBX_CANDIDATE')
 # either surface. Surface-neutral wording is what keeps this single constant renderable verbatim
 # by every consumer -- which is the whole reason it is a constant. Nothing else in it changed.
 $script:TargetLicenseDisclaimer = 'Base-license view only. Figures in this view are the cost of each user''s primary base suite (or base Exchange), not the full license stack. Do not add these totals to the plan''s Optimization Potential -- that total already includes add-on reclaims, account removals, pool waste, and many of the same base moves under Committed. Committed = base moves this plan already packages; Additional = usage-based base candidates not yet in a package (review before acting).'
+
+# Register item 71: what the row says of the Teams edition. Whole sentences, added to the Evidence as they are.
+$script:TlTeamsStaysNote = 'Teams stays with the separate Teams license on this account, so this view considers the plan without Teams.'
+$script:TlTeamsCallNote  = 'No Teams activity was recorded, but a telephone call was, so this view counts Teams as used.'
 
 # Ladder tier map: canonical (alias-resolved) partnumber -> tier label. Add-ons/identity suites
 # are deliberately absent -> classified NOT base (never chosen as current_base). O365_BUSINESS_PREMIUM
@@ -482,6 +488,56 @@ function Get-TlMeasuredSum {
     return $sum
 }
 
+# What each tag booked on this row, read off 'Savings Breakdown' (TAG=amount pairs, a year, invariant; OutputWriter writes one per booked
+# card). $null = the export has no such column, and nothing is known.
+function Get-TlBookedByTag {
+    param([object]$UserRow)
+    if (-not $UserRow.PSObject.Properties['Savings Breakdown']) { return $null }
+    $booked = @{}
+    foreach ($pair in ("$($UserRow.'Savings Breakdown')" -split ';')) {
+        if ($pair -match '^\s*([^=\s]+)\s*=\s*([0-9]+(?:\.[0-9]+)?)\s*$') {
+            $tag = $Matches[1]; $amount = [decimal]::Parse($Matches[2], [System.Globalization.CultureInfo]::InvariantCulture)
+            $booked[$tag] = $(if ($booked.ContainsKey($tag)) { [decimal]$booked[$tag] } else { [decimal]0 }) + $amount
+        }
+    }
+    return $booked
+}
+
+# Register item 22 (owner, 2027-01-01): the smaller plan a booked card names for this account, read off 'Booked Move Plans' (TAG=PARTNUMBER).
+# $null, and the view answers on its own rules, where the export has no such column, no card that booked an amount names a plan, more than
+# one does, the row lists the card as held, or the plan is not one this view places below the plan held.
+function Get-TlBookedPlan {
+    param([object]$UserRow, [string]$CurrentTier, $SkuData)
+    $cell = Get-TlCell $UserRow 'Booked Move Plans'
+    if ([string]::IsNullOrWhiteSpace($cell)) { return $null }
+    $amounts = Get-TlBookedByTag -UserRow $UserRow
+    if ($null -eq $amounts) { return $null }
+    $held = @((Get-TlCell $UserRow 'Remediation Ineligible Tags') -split '\s*;\s*' | Where-Object { $_ })
+    $plans = @(foreach ($pair in ($cell -split ';')) {
+        $tag, $sku = @($pair -split '=', 2 | ForEach-Object { $_.Trim() })
+        if ($tag -and $sku -and $held -notcontains $tag -and $amounts.ContainsKey($tag) -and $amounts[$tag] -gt 0) { @{ Tag = $tag; Sku = $sku } }
+    })
+    if ($plans.Count -ne 1) { return $null }
+    $canonical = Resolve-SkuCanonical -Held $plans[0].Sku -SkuData $SkuData
+    $tier = if ($script:TlCanonicalTier.ContainsKey($canonical)) { [string]$script:TlCanonicalTier[$canonical] } else { '' }
+    if (-not $tier -or -not $script:TlTierRank.ContainsKey($CurrentTier) -or $script:TlTierRank[$tier] -ge $script:TlTierRank[$CurrentTier]) { return $null }
+    return [pscustomobject]@{
+        Tag = [string]$plans[0].Tag; Sku = [string]$plans[0].Sku; Canonical = $canonical; Tier = $tier
+        NoTeams = [bool](Test-TlNoTeams -Held $plans[0].Sku -SkuData $SkuData); AnnualEUR = [decimal]$amounts[$plans[0].Tag]
+    }
+}
+
+# The licenses beside the base that the row shows to stay with the plans asked for. None where a card on the row takes a license other than
+# the base away, or where one of those plans is switched off: the row does not say which license either is about.
+function Get-TlStayingLicense {
+    param([object]$UserRow, [string]$CurrentBaseSku, [string[]]$Plans)
+    $tags = @((Get-TlCell $UserRow 'All Tags') -split '\s*;\s*')
+    if (@($tags | Where-Object { $script:TL_LicenseRemovalTags -contains $_ }).Count -gt 0) { return @() }
+    $off = @((Get-TlCell $UserRow 'Disabled Plans') -split '\s*;\s*')
+    if (@($off | Where-Object { $Plans -contains $_ }).Count -gt 0) { return @() }
+    return @((Get-TlCell $UserRow 'Assigned Licenses') -split '\s*;\s*' | Where-Object { $_ -and $_ -ne $CurrentBaseSku })
+}
+
 # Sections 2.1 / 2.2 / 2.6 -- the usage-derived tier a user's measured behaviour supports, expressed
 # in the SAME family as the licence they already hold. Three rules constrain the answer:
 #   * family labelling -- a Business holder is answered on the Business ladder, an Enterprise holder
@@ -528,6 +584,16 @@ function Get-UsageBaseTier {
     $teamsPos = if ($null -eq $teamsSum -or ($teamsSum -le 0 -and $copilotTeams)) {
         if (Test-TlNoTeams -Held $CurrentBaseSku -SkuData $SkuData) { 'NoTeams' } else { 'WithTeams' }
     } elseif ($teamsSum -gt 0 -or $callRecorded) { 'WithTeams' } else { 'NoTeams' }
+    # Register item 71 (owner, 2027-01-01): an account on an edition without Teams keeps that edition where another license that stays
+    # supplies Teams to a person (a Teams Rooms license does not), and the row says when a call alone is why Teams counts as used.
+    $teamsNotes = @(if ($teamsPos -eq 'WithTeams' -and $null -ne $teamsSum -and $teamsSum -le 0 -and -not $copilotTeams) { $script:TlTeamsCallNote })
+    if ($teamsPos -eq 'WithTeams' -and (Test-TlNoTeams -Held $CurrentBaseSku -SkuData $SkuData)) {
+        $teamsOthers = @(Get-TlStayingLicense -UserRow $UserRow -CurrentBaseSku $CurrentBaseSku -Plans 'TEAMS1' | Where-Object { -not (Test-SkuIsTeamsRoomsLicense -Sku $_) })
+        if ($teamsOthers.Count -gt 0 -and (Test-SkuListHasTeamsBase -SkuList $teamsOthers -SkuData $SkuData)) {
+            $teamsPos = 'NoTeams'
+            $teamsNotes += $script:TlTeamsStaysNote
+        }
+    }
 
     # B1 -- 080-FrontlinePipeline.ps1:198 parity. ALL FOUR conjuncts, every one measured: zero email
     # AND zero OneDrive AND zero SharePoint AND a measured mailbox under 5 MB. The pre-fold gate
@@ -555,6 +621,18 @@ function Get-UsageBaseTier {
     } else {
         $tier = 'F3'
     }
+    # Register item 22 (owner, 2027-01-01): where a booked card names its plan, that plan is the candidate, whatever the usage alone points
+    # to, and the Cloud PC rule and the Copilot lift below have nothing left to choose. The blockers are asked about that plan. The edition:
+    # the one the card names, except that an account whose plan includes Teams can still be shown the separate step to the one without.
+    $usageTier = $tier
+    $bookedPlan = Get-TlBookedPlan -UserRow $UserRow -CurrentTier $CurrentTier -SkuData $SkuData
+    # Microsoft 365 F1 still needs a measured zero read count here (register item 8): card 080 reads a blank as zero, this view does not.
+    if ($bookedPlan -and $bookedPlan.Tier -eq 'F1' -and ($null -eq $emailRead -or $emailRead -ne 0)) { $bookedPlan = $null }
+    if ($bookedPlan) {
+        $tier = $bookedPlan.Tier
+        $bookedTeams = if ($bookedPlan.NoTeams) { 'NoTeams' } elseif (Test-TlNoTeams -Held $CurrentBaseSku -SkuData $SkuData) { 'WithTeams' } else { $teamsPos }
+        if ($bookedTeams -ne $teamsPos) { $teamsPos = $bookedTeams; $teamsNotes = @() }
+    }
     # Register item 9: an account with a Windows 365 Cloud PC whose prerequisites come with a suite is shown the plan card 080's Cloud PC
     # step names (its GUARD 3): Microsoft 365 E3 from a dearer suite, for Cloud PC Enterprise and Frontline alike. On Microsoft 365 E3 itself a Cloud PC
     # Enterprise keeps the plan; beside a Frontline Cloud PC only, Microsoft 365 F3 may still be shown (the floor in the blockers raises F1 to
@@ -567,8 +645,8 @@ function Get-UsageBaseTier {
     # the captured amount is held to what the card booked (TL_BookedCapTags).
     # The lift comes BEFORE the blockers are asked, so an archive or the Azure Virtual Desktop question is judged for Microsoft 365 E3, the
     # plan that is shown. An account that keeps its plan is asked for the usage candidate, so every other reason is kept as well.
-    # From Microsoft 365 E5 the move to E3 is shown only where the row says card 080 booked (TlCloudPcE3BookedPattern). The row does not say
-    # which plan the card names: its archive rescue can book Office 365 E1 beside a second suite, and the view then still shows E3, the
+    # From Microsoft 365 E5 the move to E3 is shown only where the row says card 080 booked (TlCloudPcE3BookedPattern). An export without the
+    # 'Booked Move Plans' column does not say which plan the card names: its archive rescue can book Office 365 E1 beside a second suite, and the view then still shows E3, the
     # dearer plan, and counts no more than the card booked. The card books nothing on a mailbox hold, for one, and the view does not offer a
     # plan the card withheld: the plan held is kept, with the reason the row gives (TlCloudPcE3Facts). An export without the
     # 'Savings Breakdown' column cannot say, and the plan is kept there too. The plan is kept beside other licenses that supply all three
@@ -576,7 +654,7 @@ function Get-UsageBaseTier {
     # (TlCloudPcStandAsidePattern): only then is the row left to the other checks.
     $cpcLifted = $false; $cpcKeepsPlan = $false; $cpcE3Code = ''
     $cpcHeldSkus = @((Get-TlCell $UserRow 'Assigned Licenses') -split '\s*;\s*' | Where-Object { $_ })
-    if ($family -eq 'Enterprise' -and $CurrentTier -in @('E5', 'E3') -and $script:TlTierRank[$tier] -lt $script:TlTierRank['E3'] -and
+    if (-not $bookedPlan -and $family -eq 'Enterprise' -and $CurrentTier -in @('E5', 'E3') -and $script:TlTierRank[$tier] -lt $script:TlTierRank['E3'] -and
         @($cpcHeldSkus | Where-Object { Test-CpcRequiresSuitePrereq -Sku $_ }).Count -gt 0 -and
         (Test-SkuBundlesCpcPrereq -Sku $CurrentBaseSku -SkuData $SkuData)) {
         $cpcOthers = Get-CpcPrereqSurvivors -SkuList $cpcHeldSkus -RemovedSku $CurrentBaseSku -SkuData $SkuData
@@ -597,13 +675,13 @@ function Get-UsageBaseTier {
     # Audit finding 31: no move down to a Frontline plan fits recent Copilot use, so the next plan up is the candidate. Whether that one
     # fits is asked of the target itself (Build-TargetLicenseModel), as on the cards: 080 is held there, and 255 or 145 may still book.
     # An account that keeps its plan for the Cloud PC is not lifted: the blockers are asked for the usage candidate, with or without Copilot use.
-    $copilotLift = $copilot.InUse -and $tier -in 'F1', 'F3' -and -not $cpcKeepsPlan
+    $copilotLift = $copilot.InUse -and $tier -in 'F1', 'F3' -and -not $cpcKeepsPlan -and -not $bookedPlan
     if ($copilotLift) { $tier = if ($family -eq 'Business') { 'BusinessBasic' } else { 'E1' } }
 
     # Accuracy-fold blockers -- MUST run BEFORE the right-size cap: a floor can RAISE a candidate,
     # and the cap below still has the final word (it can never let a floor push a target upward).
     $fl = Get-TargetLicenseBlockers -UserRow $UserRow -CandidateTier $tier -CurrentTier $CurrentTier `
-              -Family $family -CurrentBaseSku $CurrentBaseSku -SkuData $SkuData
+              -Family $family -CurrentBaseSku $CurrentBaseSku -SkuData $SkuData -PlanBooked:($null -ne $bookedPlan)
     $flBlocked = [bool]$fl.Blocked; $flCodes = [string[]]@($fl.Codes); $flReason = [string]$fl.Reason
     $flFloor = [string]$fl.FloorTier; $flReview = [bool]$fl.Review
     if ($cpcLifted -or $cpcKeepsPlan) {
@@ -644,6 +722,7 @@ function Get-UsageBaseTier {
         Blocked = $flBlocked; BlockCodes = $flCodes; BlockReason = $flReason
         FloorTier = $flFloor; Review = $flReview
         ForceWithTeamsBound = [bool]$forceBound
+        BookedPlan = $bookedPlan; UsageTier = $usageTier; TeamsNotes = [string[]]@($teamsNotes)
         CloudPcLifted = [bool]$cpcLifted   # Microsoft 365 E3 is shown because card 080 booked beside the Cloud PC, not because the usage shows it
     }
 }
@@ -711,7 +790,12 @@ function Get-TargetLicenseBlockers {
         # which is the NON-conservative direction. Callers must always supply it. Pinned by the
         # '-CurrentBaseSku is load-bearing' test.
         [string]$CurrentBaseSku = '',
-        $SkuData
+        $SkuData,
+        # A booked card names the candidate (register item 22), and the view follows it: the archive, the Cloud PC and the shared computer
+        # activation do not withhold that plan. Cards 050 and 080 ask the first two themselves. Card 081 asks the archive; the plans it
+        # replaces carry none of the Cloud PC prerequisites. No card that names a plan asks the third (owner, 2027-01-01: follow the card;
+        # a known limit of finding 36). Every other question is asked as before.
+        [switch]$PlanBooked
     )
     $codes  = [System.Collections.Generic.List[string]]::new()
     $notes  = [System.Collections.Generic.List[string]]::new()
@@ -765,6 +849,7 @@ function Get-TargetLicenseBlockers {
     if (-not $archive -and $CurrentTier -in @('E1', 'BusinessBasic') -and ($script:TlKioskTiers -contains $CandidateTier)) {
         $archive = (Get-TlCell $UserRow 'Archive Size (MB)').Trim() -ne '' -or (Test-TlFlag (Get-TlCell $UserRow 'Auto-Expanding Archive'))
     }
+    if ($PlanBooked) { $archive = $false }
     if (($hold -or $archive) -and ($script:TlHoldBlockedTiers -contains $CandidateTier)) {
         $blocked = $true
         $holdCodes = @(
@@ -831,7 +916,7 @@ function Get-TargetLicenseBlockers {
     # only ever RAISE), which is why this is safe to do here and not a money change.
     # Shared Helpers predicate, never a re-inlined pattern -- lockstep-guarded across six sites.
     if (@($held | Where-Object { Test-CpcRequiresSuitePrereq -Sku $_ }).Count -gt 0) {
-        [void]$floors.Add($(if ($Family -eq 'Business') { 'BusinessPremium' } else { 'F3' }))
+        if (-not $PlanBooked) { [void]$floors.Add($(if ($Family -eq 'Business') { 'BusinessPremium' } else { 'F3' })) }
         $review = $true
         [void]$codes.Add('VDI_OR_CLOUD_PC')
         # FU-18: "Enterprise" dropped from the wording now that Frontline / Shared Use raises the
@@ -909,7 +994,21 @@ function Get-TargetLicenseBlockers {
 
     # -- Audit finding 36: card 260 holds the move off Business Premium for this account because no lower business plan has shared computer
     # activation (Set-LoaSharedActivationHold writes the sentence, which this reads), so this view does not offer that move either.
-    if ((Get-TlCell $UserRow 'Assessment') -match 'Business Premium[^.;]* includes shared computer activation;') {
+    # Register item 34 (owner, 2027-01-01): where the export has the reading itself, it is asked for every account on Business Premium, also
+    # where no card speaks. 'Used' and 'Unreadable' keep the plan unless another license that stays keeps the right. A reading that was not
+    # measured withholds nothing and is said. An export without the column has the card's sentence alone.
+    $sharedAsked = $false
+    if ($CurrentTier -eq 'BusinessPremium' -and $UserRow.PSObject.Properties['Shared Computer Activation Evidence']) {
+        $sharedKeepers = @(Get-TlStayingLicense -UserRow $UserRow -CurrentBaseSku $CurrentBaseSku -Plans 'OFFICESUBSCRIPTION', 'OFFICE_BUSINESS', 'O365_BUSINESS' |
+            Where-Object { Test-LoaSkuCarriesSharedActivation -Sku $_ -SkuData $SkuData })
+        $sharedCell = (Get-TlCell $UserRow 'Shared Computer Activation Evidence').Trim()
+        $sharedAsked = $sharedKeepers.Count -eq 0 -and $sharedCell -in 'Used', 'Unreadable'
+        if (-not $PlanBooked -and $sharedKeepers.Count -eq 0 -and $sharedCell -notin 'Used', 'Unreadable', 'Not used') {
+            $review = $true
+            [void]$notes.Add('whether this account uses shared computer activation could not be checked, and no lower business plan includes it')
+        }
+    }
+    if (-not $PlanBooked -and ($sharedAsked -or (Get-TlCell $UserRow 'Assessment') -match 'Business Premium[^.;]* includes shared computer activation;')) {
         $blocked = $true
         [void]$codes.Add('SHARED_ACTIVATION')
         [void]$notes.Add('Business Premium includes shared computer activation, which this account may use and no lower business plan includes -- target base kept as current')
@@ -1573,7 +1672,10 @@ function Build-TargetLicenseModel {
         return [PSCustomObject]$row
     }
 
-    $tgt = Resolve-TargetBaseSku -Tier $usage.Tier -Teams $usage.Teams -Family $family -CurrentCanonical $cur.Canonical -SkuData $SkuData
+    # Microsoft 365 or Office 365: the line of the plan a booked card names, else of the plan held.
+    $lineOf = if ($usage.BookedPlan) { [string]$usage.BookedPlan.Canonical } else { [string]$cur.Canonical }
+    $tgt = Resolve-TargetBaseSku -Tier $usage.Tier -Teams $usage.Teams -Family $family -CurrentCanonical $lineOf -SkuData $SkuData
+    $teamsNote = if (@($usage.TeamsNotes).Count) { " $(@($usage.TeamsNotes) -join ' ')" } else { '' }
 
     # Audit finding 31: the zeros this view reads are not the whole story where the account recently used Copilot. Either an idle-account
     # card says so (Helpers' Set-LoaCopilotUseHold writes the sentence), or the same rule as the cards finds that this target lacks what
@@ -1672,7 +1774,7 @@ function Build-TargetLicenseModel {
             $row.Evidence = "Current base $(Format-LoaLicenseList $cur.BaseSku) at EUR $(Format-TlAmount $cur.MonthlyEUR)/mo -- measured Teams activity would support a no-Teams base, but a held Teams-dependent add-on requires the Teams entitlement, so no no-Teams target is offered. Target base kept as current -- review the add-on before revisiting the base."
         } else {
             $lbl = if ($row.ClampReason -eq 'addback') { 'downgrade not cost-effective once required add-ons are retained -- review whether the lower base plus add-ons is worth pursuing' } else { 'already at or below the target rung cost -- validated' }
-            $row.Evidence = "Current base $(Format-LoaLicenseList $cur.BaseSku) at EUR $(Format-TlAmount $cur.MonthlyEUR)/mo -- identified $($usage.Tier) target ($(Format-LoaLicenseList $tgt.TargetSku)) prices at EUR $(Format-TlAmount $targetTotal)/mo: $lbl."
+            $row.Evidence = "Current base $(Format-LoaLicenseList $cur.BaseSku) at EUR $(Format-TlAmount $cur.MonthlyEUR)/mo -- identified $($usage.Tier) target ($(Format-LoaLicenseList $tgt.TargetSku)) prices at EUR $(Format-TlAmount $targetTotal)/mo: $lbl.$teamsNote"
         }
         $row.TargetStack = $stackAll
         return [PSCustomObject]$row
@@ -1687,7 +1789,7 @@ function Build-TargetLicenseModel {
     # Intermediate (target tier at the CURRENT Teams position) for the slice split.
     $interMonthly = $targetList; $interSku = $tgt.TargetSku
     if ($cur.Teams -eq 'WithTeams' -and $usage.Teams -eq 'NoTeams') {
-        $inter = Resolve-TargetBaseSku -Tier $usage.Tier -Teams 'WithTeams' -Family $family -CurrentCanonical $cur.Canonical -SkuData $SkuData
+        $inter = Resolve-TargetBaseSku -Tier $usage.Tier -Teams 'WithTeams' -Family $family -CurrentCanonical $lineOf -SkuData $SkuData
         if ($inter.Priced) { $interMonthly = [decimal]$inter.ListMonthlyEUR; $interSku = $inter.TargetSku }
     }
     $curObj = [PSCustomObject]@{ BaseSku=$cur.BaseSku; Tier=$cur.Tier; Teams=$cur.Teams; MonthlyEUR=[decimal]$cur.MonthlyEUR }
@@ -1696,22 +1798,26 @@ function Build-TargetLicenseModel {
     # returns a plain @(), so a single-slice result would unroll to a bare object on assignment.
     $slices = @(Get-DeltaSlices -Current $curObj -Target $tgtObj -AddOnMonthly ([decimal]$addon.MonthlyEUR))
 
+    # Register item 22 (owner, 2027-01-01): the move a booked card names is worth no more here than the card booked. What the card left out
+    # of the list-price difference (an archive add-on, for one) is a cost it counted, so it goes into the target figure and is no further
+    # saving; current minus target still equals Committed plus Additional. The card's own tag realizes the slice.
+    $cardCost = [decimal]0
+    if ($usage.BookedPlan) {
+        $bookedMonthly = [decimal]$usage.BookedPlan.AnnualEUR / 12
+        foreach ($sl in @($slices | Where-Object { $_.Kind -in 'BaseTier', 'Collapsed' })) {
+            $sl.RealizingTags = @(@($sl.RealizingTags) + [string]$usage.BookedPlan.Tag | Select-Object -Unique)
+            $leftOut = [decimal]$sl.MonthlyEUR - $bookedMonthly
+            if ($leftOut * 12 -ge 0.005d) { $cardCost += $leftOut; $sl.MonthlyEUR = $bookedMonthly }   # below half a cent a year is rounding
+        }
+        $targetTotal += $cardCost; $delta -= $cardCost
+        $row.TargetBaseMonthlyEUR = $targetTotal; $row.DeltaBaseMonthlyEUR = $delta; $row.DeltaBaseAnnualEUR = [decimal]($delta * 12)
+    }
+
     # -- Realization + divergence min-of-deltas (spec 3.2/3.3) --
     $finalSlices = [System.Collections.Generic.List[object]]::new()
     $anyRealized = $false
-    # Register item 9: what each tag booked on this row, read off 'Savings Breakdown' (TAG=amount pairs, a year, invariant; OutputWriter writes
-    # one per booked card). $null = the export has no such column, and nothing is known.
-    $bookedByTag = $null
+    $bookedByTag = Get-TlBookedByTag -UserRow $UserRow   # register item 9; $null = the export has no such column
     $bookedCapBound = $false   # the ceiling lowered what a slice commits: the row says so and goes to Review
-    if ($UserRow.PSObject.Properties['Savings Breakdown']) {
-        $bookedByTag = @{}
-        foreach ($pair in ("$($UserRow.'Savings Breakdown')" -split ';')) {
-            if ($pair -match '^\s*([^=\s]+)\s*=\s*([0-9]+(?:\.[0-9]+)?)\s*$') {
-                $pairTag = $Matches[1]; $pairAmount = [decimal]::Parse($Matches[2], [System.Globalization.CultureInfo]::InvariantCulture)
-                $bookedByTag[$pairTag] = $(if ($bookedByTag.ContainsKey($pairTag)) { [decimal]$bookedByTag[$pairTag] } else { [decimal]0 }) + $pairAmount
-            }
-        }
-    }
     # Register item 39 (owner, 2026-12-30): the plan files a row under ONE card. Where that card realizes no base move (a duplicate license),
     # the move's own card can still have booked, and the package total holds its amount. A base slice that filing card cannot realize then
     # reads the move's own card (a collapsed slice filed under the Teams card stays with that card), up to what the row total
@@ -1719,7 +1825,7 @@ function Build-TargetLicenseModel {
     # D2 card booked: a consolidation upward and this move are alternatives.
     $behindTag = ''; $behindEur = [decimal]0
     $behindByTotal = $false   # the row total, not the card's own amount, sets the ceiling: the row says so
-    $moveTags = @($script:TL_BaseTierTags + $script:TL_OffLadderTags)
+    $moveTags = @(@(if ($usage.BookedPlan) { $usage.BookedPlan.Tag }) + $script:TL_BaseTierTags + $script:TL_OffLadderTags)
     if ($savTag -and $null -ne $bookedByTag -and $moveTags -notcontains $savTag -and
         @($script:TL_D2Tags | Where-Object { $bookedByTag.ContainsKey($_) -and $bookedByTag[$_] -gt 0 }).Count -eq 0) {
         $behindTag = "$($tags | Where-Object { $moveTags -contains $_ -and $bookedByTag.ContainsKey($_) -and $bookedByTag[$_] -gt 0 } | Select-Object -First 1)"
@@ -1746,7 +1852,8 @@ function Build-TargetLicenseModel {
         # so the rung it implies is the one the user already holds, which prices its base move at
         # exactly 0 through the unchanged pkgDelta computation below. (On a 'BaseTier' slice this arm
         # is unreachable: that slice's realizer set is the base + off-ladder tags, all of them mapped.)
-        $impliedTier = if ($rtag -and $script:TL_TagImpliedTier.ContainsKey($rtag)) { $script:TL_TagImpliedTier[$rtag] } else { $cur.Tier }
+        # Where the export names the plan of the booked card, that plan is the rung, not the tag's entry in the map.
+        $impliedTier = if ($usage.BookedPlan -and $rtag -eq $usage.BookedPlan.Tag) { $usage.Tier } elseif ($rtag -and $script:TL_TagImpliedTier.ContainsKey($rtag)) { $script:TL_TagImpliedTier[$rtag] } else { $cur.Tier }
 
         # BOTH kinds carry the base-rung move: 'BaseTier' when Task 19 could decompose the delta,
         # 'Collapsed' when it could not (spec 3.1). Scoping the cap to 'BaseTier' alone -- the brief's
@@ -1911,8 +2018,14 @@ function Build-TargetLicenseModel {
     $capNote = if (-not $bookedCapBound) { '' } elseif ($behindNote) { " $behindNote" }
                else { ' The package the plan files this account under booked less than this base move and may name another plan -- only what it booked counts as captured; review which plan applies.' }
     # Register item 9: Microsoft 365 E3 for a Cloud PC is the assessment's choice, so the row does not say the usage indicates it.
-    $usageLead = if ($usage.CloudPcLifted) { "usage indicates a plan below E3, and $($usage.Tier) ($($usage.Teams)) is considered for the Windows 365 Cloud PC" } else { "usage indicates $($usage.Tier) ($($usage.Teams))" }
-    $row.Evidence = "Current base $(Format-LoaLicenseList $cur.BaseSku) ($($cur.Tier), $($cur.Teams)) at EUR $(Format-TlAmount $cur.MonthlyEUR)/mo -- $usageLead. Target $(Format-LoaLicenseList $tgt.TargetSku) at EUR $(Format-TlAmount $targetTotal)/mo -- base delta EUR $(Format-TlAmount $delta)/mo (EUR $(Format-TlAmount ($delta*12))/yr).$altNote$addNote$secNote$blkNote$capNote$unpackagedNote"
+    # Register item 22: the row says where the plan comes from when the usage alone would have given another one (another rung, or the other line).
+    $planFromCard = $usage.BookedPlan -and ($usage.BookedPlan.Tier -ne $usage.UsageTier -or
+        $tgt.TargetSku -ne (Resolve-TargetBaseSku -Tier $usage.Tier -Teams $usage.Teams -Family $family -CurrentCanonical $cur.Canonical -SkuData $SkuData).TargetSku)
+    $usageLead = if ($usage.CloudPcLifted) { "usage indicates a plan below E3, and $($usage.Tier) ($($usage.Teams)) is considered for the Windows 365 Cloud PC" }
+                 elseif ($planFromCard) { "usage alone indicates $($usage.UsageTier) ($($usage.Teams)), and the assessment booked a move to $(Format-LoaLicenseList $usage.BookedPlan.Sku) for this account, so this view follows it$(if ($usage.Teams -eq 'NoTeams' -and -not $usage.BookedPlan.NoTeams) { ', in the edition without Teams' })" }
+                 else { "usage indicates $($usage.Tier) ($($usage.Teams))" }
+    $costNote = if ($cardCost -gt 0) { " The finding that names this plan booked EUR $(Format-TlAmount ([decimal]$usage.BookedPlan.AnnualEUR)) a year, less than the difference in list price, so the target figure includes the rest as a cost, not as a further saving." } else { '' }
+    $row.Evidence = "Current base $(Format-LoaLicenseList $cur.BaseSku) ($($cur.Tier), $($cur.Teams)) at EUR $(Format-TlAmount $cur.MonthlyEUR)/mo -- $usageLead. Target $(Format-LoaLicenseList $tgt.TargetSku) at EUR $(Format-TlAmount $targetTotal)/mo -- base delta EUR $(Format-TlAmount $delta)/mo (EUR $(Format-TlAmount ($delta*12))/yr).$costNote$teamsNote$altNote$addNote$secNote$blkNote$capNote$unpackagedNote"
     return [PSCustomObject]$row
 }
 

@@ -792,11 +792,10 @@ Describe 'Column 127 carries the tenant answer to the right-sizing view' {
     ) {
         ConvertFrom-LoaAvdEvidenceLabel -Text $Text | Should -BeExactly 'Unknown'
     }
-    It 'is the last column of the row, filled from the context, and survives the CSV' {
+    It 'is column 127 of the row, filled from the context, and survives the CSV' {
         $run = script:Get-RouteRun @('SPE_E3') -Set { param($c) $c.AvdEvidence = 'Not set up' }
         $names = @($run.Row.PSObject.Properties.Name)
-        $names.Count | Should -Be 127
-        $names[-1] | Should -BeExactly 'Azure Virtual Desktop Evidence'
+        $names[126] | Should -BeExactly 'Azure Virtual Desktop Evidence'
         $run.Csv.'Azure Virtual Desktop Evidence' | Should -BeExactly 'Not set up'
         (script:Get-RouteRun @('SPE_E3')).Csv.'Azure Virtual Desktop Evidence' | Should -BeExactly ''
     }
