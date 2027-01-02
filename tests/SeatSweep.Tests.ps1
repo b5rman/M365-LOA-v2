@@ -1786,7 +1786,7 @@ Describe 'SeatSweep.Grid.psd1 -- a switched-off service plan is stated on a lice
     It 'declares the four archive-plan traits, the two Plan 1 ones, the four per-licence ones, the three both-off ones, the archive add-on base one, the six plans two licences carry, the two Power BI Pro ones, the Power Virtual Agents one, the Power Apps Premium flow one, the F3 Kiosk one, the standalone SharePoint one and the E5 Phone System one, and no other trait switches a plan off' {
         $script:dpTraits | Should -Be @('disAddonArchive', 'disArchiveAddOnBase', 'disArchiveBoth', 'disBpArchive', 'disBpDefender', 'disBpEntraP1', 'disBpExchange', 'disE3Defender', 'disE3EntraP1', 'disE3Exchange', 'disE3SharePoint', 'disE5Exchange', 'disE5Phone', 'disE5PowerBi', 'disE5Teams', 'disEmsEntraP1', 'disF3Kiosk', 'disF5Archive', 'disP1Both', 'disP2Both', 'disPaFlow', 'disPowerBiBoth', 'disPvaO365', 'disServerArchive', 'disSpoDlpSurvivor', 'disStandaloneP1', 'disStandaloneP2')
     }
-    It 'switches the Power Virtual Agents for Office 365 plan off on each of the fifteen licences the F1 cards move a seat from, and the ServicePlans table lists it on each, so the worker''s validator accepts it (2026-10-24; the EEA F3 spellings 2026-11-02; Microsoft 365 E3 no Teams 2026-11-23)' {
+    It 'switches the Power Virtual Agents for Office 365 plan off on each of the sixteen licences the F1 cards move a seat from, and the ServicePlans table lists it on each, so the worker''s validator accepts it (2026-10-24; the EEA F3 spellings 2026-11-02; Microsoft 365 E3 no Teams 2026-11-23)' {
         # Copilot Studio for Teams is the service plan Power Virtual Agents for Office 365: the F3 editions carry the F1 plan, Office 365 E1 and Business Basic
         # the P1 plan, Office 365 E3 (and its no-Teams edition) and Microsoft 365 E3 the P2 plan, Microsoft 365 E5 and Business Premium (and its two no-Teams
         # editions) the P3 plan (Learn's service-plan reference, read 2026-10-23/24 for the PR 3 plan and again 2026-10-24: ten of the eleven rows list it; the
@@ -1798,19 +1798,21 @@ Describe 'SeatSweep.Grid.psd1 -- a switched-off service plan is stated on a lice
         # which the 2026-11-01 held-Kiosk stacks brought in as 265's sources, make thirteen; Learn's rows for both list POWER_VIRTUAL_AGENTS_O365_F1 (ba2fdb48-...), as their twins' do.
         # 2026-11-23: Microsoft 365 E3 (no Teams), which the double-claim stacks brought in as a source of 080's F1 card, makes fourteen; Microsoft's table lists
         # POWER_VIRTUAL_AGENTS_O365_P2 (041fe683-...) on it, as on Microsoft 365 E3. Microsoft 365 E5 (no Teams), which a telephone stack of audit
-        # finding 32 brought in, makes fifteen, with the plan of Microsoft 365 E5.
+        # finding 32 brought in, makes fifteen, with the plan of Microsoft 365 E5. 2027-01-02: Business Basic EEA (no Teams), which register item 56's
+        # stack brought in as a source of 081's F1 card, makes sixteen; Learn's row lists POWER_VIRTUAL_AGENTS_O365_P1 (0683001c-...) on it.
         $off = $script:dpGrid.Traits['disPvaO365']._DisabledPlans
         $want = [ordered]@{
             SPE_F1 = 'POWER_VIRTUAL_AGENTS_O365_F1'; DESKLESSPACK = 'POWER_VIRTUAL_AGENTS_O365_F1'
             'Microsoft_365_F3_EEA_(no_Teams)' = 'POWER_VIRTUAL_AGENTS_O365_F1'; 'Office_365_F3_EEA_(no_Teams)' = 'POWER_VIRTUAL_AGENTS_O365_F1'
             STANDARDPACK = 'POWER_VIRTUAL_AGENTS_O365_P1'; O365_BUSINESS_ESSENTIALS = 'POWER_VIRTUAL_AGENTS_O365_P1'
+            'Microsoft_365_Business_Basic_EEA_(no_Teams)' = 'POWER_VIRTUAL_AGENTS_O365_P1'
             SPE_E3 = 'POWER_VIRTUAL_AGENTS_O365_P2'; ENTERPRISEPACK = 'POWER_VIRTUAL_AGENTS_O365_P2'; 'Office_365_E3_(no_Teams)' = 'POWER_VIRTUAL_AGENTS_O365_P2'
             'Microsoft_365_E3_(no_Teams)' = 'POWER_VIRTUAL_AGENTS_O365_P2'
             'Microsoft_365_E5_(no_Teams)' = 'POWER_VIRTUAL_AGENTS_O365_P3'
             SPE_E5 = 'POWER_VIRTUAL_AGENTS_O365_P3'; SPB = 'POWER_VIRTUAL_AGENTS_O365_P3'
             'Microsoft_365_Business_Premium_(no_Teams)' = 'POWER_VIRTUAL_AGENTS_O365_P3'; 'Office_365_w/o_Teams_Bundle_Business_Premium' = 'POWER_VIRTUAL_AGENTS_O365_P3'
         }
-        @($off.Keys | Sort-Object) | Should -Be @($want.Keys | Sort-Object) -Because 'the fifteen licences the F1 cards of 080, 081 and 265 move a seat from on this grid, and no other'
+        @($off.Keys | Sort-Object) | Should -Be @($want.Keys | Sort-Object) -Because 'the sixteen licences the F1 cards of 080, 081 and 265 move a seat from on this grid, and no other'
         foreach ($lic in $want.Keys) {
             @($off[$lic]) | Should -Be @($want[$lic]) -Because "$lic switches its own Power Virtual Agents plan off, one plan"
             @($script:dpGrid.ServicePlans[$lic]) | Should -Contain $want[$lic] -Because "$lic lists the plan the trait switches off (the worker refuses an unlisted one)"
@@ -5273,10 +5275,10 @@ Describe 'Invoke-SeatSweep.ps1 -- the default grid reaches 050''s Tier-1 BACKGRO
     }
 }
 
-Describe 'Invoke-SeatSweep.ps1 -- the F1 plan-off control takes the Power Virtual Agents plan off through the swept tree''s own resolver, per licence, on each of the fifteen source licences, and covers every stack the F1 cards move a seat on (2026-10-24; the EEA F3 spellings 2026-11-02; Microsoft 365 E3 no Teams 2026-11-23)' {
+Describe 'Invoke-SeatSweep.ps1 -- the F1 plan-off control takes the Power Virtual Agents plan off through the swept tree''s own resolver, per licence, on each of the sixteen source licences, and covers every stack the F1 cards move a seat on (2026-10-24; the EEA F3 spellings 2026-11-02; Microsoft 365 E3 no Teams 2026-11-23)' {
     # Decision D1 of the Copilot intensity (PR 3): a confirmed agent authoring event keeps a seat off Microsoft 365 F1 while the SOURCE licence's Power Virtual Agents
     # plan is live, and an explicit off entry for that licence releases it. The grid's control shape, nonGuestF1FitAlAgentAuthorPvaOffC, switches the plan off on whichever
-    # of the thirteen source licences a stack holds (the eleven of 2026-10-24 and the two EEA F3 spellings of 2026-11-02). The worker refuses a plan its ServicePlans table does not list on a licence (Q3), so this sweep is the proof that the
+    # of the sixteen source licences a stack holds. The worker refuses a plan its ServicePlans table does not list on a licence (Q3), so this sweep is the proof that the
     # table and the trait agree on every source -- and that the entry the F1 rule reads is the one the swept tree's OWN SkuInventory helpers built (a map is never injected
     # here). A probe scenario in a scratch tree reads the entry back through Helpers' Get-LoaUserLicenseOffEntry, the reader the F1 rule is specified to use, and writes it
     # into the category the run records (the worker's JSON carries no tenant field). The sweep is the current tree against itself: it asserts what the worker BUILT for
@@ -5391,6 +5393,7 @@ Describe 'Invoke-SeatSweep.ps1 -- the F1 plan-off control takes the Power Virtua
         @{ Licence = 'DESKLESSPACK'; Stack = 'DESKLESSPACK'; Plan = 'POWER_VIRTUAL_AGENTS_O365_F1' }
         @{ Licence = 'STANDARDPACK'; Stack = 'STANDARDPACK'; Plan = 'POWER_VIRTUAL_AGENTS_O365_P1' }
         @{ Licence = 'O365_BUSINESS_ESSENTIALS'; Stack = 'O365_BUSINESS_ESSENTIALS'; Plan = 'POWER_VIRTUAL_AGENTS_O365_P1' }
+        @{ Licence = 'Microsoft_365_Business_Basic_EEA_(no_Teams)'; Stack = 'Microsoft_365_Business_Basic_EEA_(no_Teams)+O365_BUSINESS'; Plan = 'POWER_VIRTUAL_AGENTS_O365_P1' }
         @{ Licence = 'SPE_E3'; Stack = 'SPE_E3'; Plan = 'POWER_VIRTUAL_AGENTS_O365_P2' }
         @{ Licence = 'ENTERPRISEPACK'; Stack = 'ENTERPRISEPACK'; Plan = 'POWER_VIRTUAL_AGENTS_O365_P2' }
         @{ Licence = 'Microsoft_365_E3_(no_Teams)'; Stack = 'Microsoft_365_E3_(no_Teams)+MCOEV+IDENTITY_THREAT_PROTECTION'; Plan = 'POWER_VIRTUAL_AGENTS_O365_P2' }
@@ -5431,7 +5434,7 @@ Describe 'Invoke-SeatSweep.ps1 -- the F1 plan-off control takes the Power Virtua
             $probe.Entry | Should -BeExactly $want.Entry -Because $st.Key
             $probe.Flat | Should -BeExactly $want.Flat -Because $st.Key
             if ($want.Holds) { $control.disabledPlans | Should -BeExactly $want.Plans -Because $st.Key }
-            else { ([string]$control.disabledPlans).Length | Should -Be 0 -Because "the control sweeps as its twin on $($st.Key), which holds none of the fifteen licences" }
+            else { ([string]$control.disabledPlans).Length | Should -Be 0 -Because "the control sweeps as its twin on $($st.Key), which holds none of the sixteen licences" }
             foreach ($twinShape in @('nonGuestF1Fit', 'nonGuestF1FitAlAgentAuthorC')) {
                 $twin = Get-PvSeat $twinShape $st.Key
                 (Get-PvProbe $twin).Entry | Should -BeExactly 'entry=none' -Because "$twinShape on $($st.Key) takes no plan off"

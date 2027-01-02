@@ -196,8 +196,8 @@
         # answers for all of them (pinned in tests/TeamsPhoneDependency.Tests.ps1). Every card from here on leaves through this block.
         $phone080 = Get-LoaTeamsPhoneGate -Ctx $ctx -Tenant $tenant -PriorResults $priorResults -RemovedSkus @($userPremiumSku) -TargetSkus @($f3TargetSku)
         # Register item 74: 070 put a license forward only because the suite this card moves covers it (Enterprise Mobility + Security E3 beside Microsoft 365 E3). Where the
-        # plan the card moves to does not cover it, it stays with the new plan and 070's removal is not counted: the rule of 255 and 256 (item 36). A second base suite is
-        # not such a license. Asked per target, because Microsoft 365 F3 covers what Office 365 E1 does not.
+        # plan the card moves to does not cover it, it stays with the new plan and 070's removal is not counted: the rule of 255 and 256 (item 36). A second suite of the
+        # card's own class ($suiteClass080: what this card itself could move) is not such a license; a smaller plan such as Business Basic is. Asked per target, because Microsoft 365 F3 covers what Office 365 E1 does not.
         $suiteClass080 = [string[]]@($ctx.SkuList | Where-Object { Test-IsPremiumSuite -Sku $_ -Set $premiumSet -SkuData $tenant.SkuData })
         $keptFor080 = {
             param([string]$Target, [hashtable]$Reattributed)
@@ -334,9 +334,12 @@
                 # PRECISION NOTE: the claimed set is savings-aware but STAMP-wide -- a downgrade
                 # producer's stamp (whose target may retain the token) also lands here. That can
                 # only flip survives true->false, i.e. keep a block/netting (understate) --
-                # money-safe, never a release on unowed grounds. Computed ONCE here for BOTH the
-                # Cloud PC dependency check below and the compliance netting further down
-                # (cubic PR #190 P1 hoisted it from the netting block).
+                # money-safe, never a release on unowed grounds. This pool answers the Cloud PC
+                # dependency check below. The compliance netting further down starts from the same
+                # claimed set and adds back what stays with the rescue plan ($stayPool080, register
+                # item 74). 070's claim is withdrawn for the plan the card books (PlanTargetSku): a
+                # licence that stays with the rescue plan and that Microsoft 365 F3 covers keeps its
+                # claim when F3 wins, and F3 then needs nothing from it (Entra ID P1 is its own).
                 $claimedSkus080 = Get-PriorClaimedSkus -PriorResults $priorResults
                 $survivorPool080 = @($ctx.SkuList | Where-Object { $_ -notin $claimedSkus080 })
 
@@ -582,13 +585,13 @@
                 $rescueSrcBundlesCa  = [bool](($rescueSuiteIncludes -contains 'AAD_PREMIUM') -and
                                               ((-not $rescueHeldRow080) -or
                                                $personalSet080.Contains('AAD_PREMIUM')))
-                # $claimedSkus080 / $survivorPool080 are computed once at the top of this
-                # branch (cubic PR #190 P1 reuses them for the Cloud PC dependency check);
-                # the survivor rationale and PRECISION NOTE live there.
+                # $claimedSkus080 is computed once at the top of this branch (cubic PR #190 P1
+                # reuses it for the Cloud PC dependency check); the survivor rationale and
+                # PRECISION NOTE live there, and $stayPool080 below is the exception they name.
                 # 2026-10-03: per licence where the inventory says which licence has a plan off --
                 # EffectiveSkuSet is built per licence, so the suite's own plan switched off beside
                 # a live copy elsewhere leaves the token in conjunct (A); that copy survives here
-                # unless a prior card claims its licence.
+                # unless a prior card claims its licence and it does not stay with the rescue plan.
                 $licenseOff080 = Get-LoaUserLicenseOffEntry -Ctx $ctx -Tenant $tenant
                 # Register item 74: a license that stays with the rescue plan keeps supplying what it includes, so no replacement is bought for it. Microsoft 365 F3 includes
                 # Entra ID P1 itself and, like the rescue plan, no Defender for Office 365 Plan 1: the pool answers for both candidates.
@@ -1177,10 +1180,13 @@
         # 365 at all while the policy scope still applies -- with OutputWriter summing both
         # Tier-2 recs on the one row. ASSIGN then filter -- piping Get-PriorClaimedSkus nests the
         # leading-comma array (PR #165 contract).
+        # THE EXCEPTION (register item 74): a licence 070 put forward only because of the suite that
+        # moves, and that stays with the new plan, IS a survivor ($keptStd080). 070's claim on it is
+        # withdrawn when this card books, so its removal and this release are never both counted.
         # PRECISION NOTE: the claimed set is savings-aware but STAMP-wide -- a downgrade
-        # producer's stamp (whose target may retain the token) also lands here. That can only
-        # flip survives true->false, i.e. keep a netting (understate) -- money-safe, never a
-        # release on unowed grounds.
+        # producer's stamp (whose target may retain the token) also lands here. The stamp alone can
+        # only flip survives true->false, i.e. keep a netting (understate). Only $keptStd080 turns it
+        # back.
         $stdDisabledPlans080 = if ($tenant -and $tenant.ContainsKey('UserDisabledPlansMap') -and $tenant.UserDisabledPlansMap -and
                                    $tenant.UserDisabledPlansMap.ContainsKey($ctx.UPN)) { $tenant.UserDisabledPlansMap[$ctx.UPN] } else { $null }
         $stdClaimedSkus080 = Get-PriorClaimedSkus -PriorResults $priorResults

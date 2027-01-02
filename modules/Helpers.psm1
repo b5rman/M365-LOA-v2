@@ -9202,7 +9202,8 @@ function Test-SkuKeptWithMovedPlan {
         $true when a booked move of a suite withdrew 070's claim on this license, which then stays with the new plan (register item 74).
     .DESCRIPTION
         Set-LoaDuplicateClaimKept stamps the licenses on 070's card (Metadata.KeptWithMovedPlan). 080 is the one mover that runs before 081, 205, 210, 230, 232 and 240.
-        Those cards and 275 ask this: the withdrawn claim does not open the license to another card.
+        Those cards and 275 ask this, so the withdrawn claim does not open the license to them. A card that does not ask, such as 095 on an unused add-on, may still book it: once, because
+        070 no longer does.
     #>
     param([AllowNull()] $PriorResults, [Parameter(Mandatory)] [string]$Sku)
     if ($null -eq $PriorResults) { return $false }

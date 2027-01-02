@@ -851,12 +851,12 @@
         disPaFlow        = @{ _DisabledPlans = @{ 'POWERAPPS_PER_USER' = @('Flow_PowerApps_PerUser') } }
         # 2026-10-24, the Copilot intensity (PR 3 of the audit-log lane), decision D1: Copilot Studio for Teams is the service plan Power Virtual
         # Agents for Office 365, which every licence 080, 081 and 265 move a seat from carries and Microsoft 365 F1, which they move to, does not
-        # (Learn lists it on twelve of the thirteen below; see ServicePlans for Business Basic). Here it is switched off on the licence each card moves
+        # (Learn lists it on every licence below but one; see ServicePlans for Business Basic). Here it is switched off on the licence each card moves
         # from on this grid -- the F3 editions and, since 2026-11-02, their two EEA no-Teams spellings (F1 plan), Office 365 E1 and Business Basic (P1 plan), Office 365 E3, its no-Teams edition and
         # Microsoft 365 E3 (P2 plan), Microsoft 365 E5, Business Premium and its two no-Teams editions (P3 plan) -- the control beside a confirmed
         # agent authoring event: with the SOURCE's plan off the F1 move removes no Copilot Studio for Teams right the seat has today. The catalogue
         # has no token for the plan, so the tree puts the plan's own name in the licence's entry of the per-licence map (the entry the F1 rule reads)
-        # and EffectiveSkuSet does not move. A stack that holds none of the thirteen licences (eleven, and since 2026-11-02 the two EEA F3 spellings) takes no plan off and sweeps as its twin; a stack that
+        # and EffectiveSkuSet does not move. A stack that holds none of the sixteen licences below takes no plan off and sweeps as its twin; a stack that
         # holds several (Business Premium beside Office 365 E3, say) has the plan off on each of them. One flag does move, on the stacks whose
         # licences carry no Teams plan (the no-Teams spellings): the worker makes both entitlement flags of a seat with a plan off follow
         # EffectiveSkuSet, so the control's HasTeamsEntitlement reads false there where its twin keeps the Base's true. 080, 081 and 265 do not
@@ -865,6 +865,7 @@
             'SPE_F1' = @('POWER_VIRTUAL_AGENTS_O365_F1'); 'DESKLESSPACK' = @('POWER_VIRTUAL_AGENTS_O365_F1')
             'Microsoft_365_F3_EEA_(no_Teams)' = @('POWER_VIRTUAL_AGENTS_O365_F1'); 'Office_365_F3_EEA_(no_Teams)' = @('POWER_VIRTUAL_AGENTS_O365_F1')
             'STANDARDPACK' = @('POWER_VIRTUAL_AGENTS_O365_P1'); 'O365_BUSINESS_ESSENTIALS' = @('POWER_VIRTUAL_AGENTS_O365_P1')
+            'Microsoft_365_Business_Basic_EEA_(no_Teams)' = @('POWER_VIRTUAL_AGENTS_O365_P1')   # 2027-01-02, register item 56's stack
             'SPE_E3' = @('POWER_VIRTUAL_AGENTS_O365_P2'); 'ENTERPRISEPACK' = @('POWER_VIRTUAL_AGENTS_O365_P2'); 'Office_365_E3_(no_Teams)' = @('POWER_VIRTUAL_AGENTS_O365_P2')
         'Microsoft_365_E3_(no_Teams)' = @('POWER_VIRTUAL_AGENTS_O365_P2')
             'Microsoft_365_E5_(no_Teams)' = @('POWER_VIRTUAL_AGENTS_O365_P3')
@@ -3099,6 +3100,8 @@
         'EXCHANGESTANDARD'                             = @('EXCHANGE_S_STANDARD')
         'STANDARDPACK'                                 = @('EXCHANGE_S_STANDARD', 'POWER_VIRTUAL_AGENTS_O365_P1')
         'O365_BUSINESS_ESSENTIALS'                     = @('POWER_VIRTUAL_AGENTS_O365_P1')
+        # Register item 56's stack. Learn's row of this spelling lists the plan (0683001c-0492-4d59-9515-d9a6426b5813; read 2027-01-02): the sixteenth source of disPvaO365.
+        'Microsoft_365_Business_Basic_EEA_(no_Teams)'  = @('POWER_VIRTUAL_AGENTS_O365_P1')
         'EXCHANGEDESKLESS'                             = @('EXCHANGE_S_DESKLESS')
         'SPE_F1'                                       = @('EXCHANGE_S_DESKLESS', 'POWER_VIRTUAL_AGENTS_O365_F1')
         'DESKLESSPACK'                                 = @('EXCHANGE_S_DESKLESS', 'POWER_VIRTUAL_AGENTS_O365_F1')
