@@ -1692,6 +1692,14 @@ Describe 'P10 -- a license that the room card 160 books is not booked again by 2
 Describe 'P11 -- 080 withdraws 070''s claim on a license that the plan it moves to does not cover (register item 74, the rule of item 36) -- 2027-01-01' {
     BeforeAll {
         $script:dcpP11Web = @{ Mailbox = 'UserMailbox'; Active = $true; NoTeams = $true; Web = $true }
+        # An archive above 50 GB, every size measured: the rescue plan and Microsoft 365 F3 both compete.
+        function script:New-DcpLargeArchiveSeat {
+            param([string[]]$Skus, [hashtable]$Scope)
+            $seat = New-DcpSeat -Skus $Skus @Scope @script:dcpP11Web
+            $seat.Ctx.ArchiveSizeMB = [decimal]60000; $seat.Ctx.ODStorageMB = [decimal]10
+            $seat.Ctx.MissingDataSources = @($seat.Ctx.MissingDataSources | Where-Object { $_ -notin 'ArchiveSize', 'OneDriveUsage' })
+            return $seat
+        }
     }
 
     It '<Skus>, Office on the web only: the <Kept> stays with <Target>, no card books it, and the row is <Row>' -ForEach @(
@@ -1940,6 +1948,112 @@ Describe 'P11 -- 080 withdraws 070''s claim on a license that the plan it moves 
         Assert-DcpRowMoney $run.Row 668.88d 'E5 + Defender Suite (FLW) + P2'
     }
 
+    # The frontline plans this card moves a suite without Teams to have part numbers of their own.
+    It 'decision 87, a suite without Teams: the <AddOn> of Microsoft 365 E5 (no Teams) <Outcome> with <Target>, row <Row>' -ForEach @(
+        @{ AddOn = 'SPE_F5_SEC'; Archive = 'unread'; Target = 'Office_365_E1_(no_Teams)'; Outcome = 'is booked by 070'; Row = '626.04' }
+        @{ AddOn = 'SPE_F5_SEC'; Archive = 'none'; Target = 'Microsoft_365_F3_EEA_(no_Teams)'; Outcome = 'stays'; Row = '541.56' }
+        @{ AddOn = 'DEFENDER_SUITE_FLW'; Archive = 'unread'; Target = 'Office_365_E1_(no_Teams)'; Outcome = 'is booked by 070'; Row = '609.24' }
+        @{ AddOn = 'DEFENDER_SUITE_FLW'; Archive = 'none'; Target = 'Microsoft_365_F3_EEA_(no_Teams)'; Outcome = 'stays'; Row = '541.56' }
+    ) {
+        $seat = New-DcpSeat -Skus @('Microsoft_365_E5_(no_Teams)', $AddOn) @script:dcpP11Web
+        if ($Archive -eq 'none') {
+            $seat.Ctx.ArchiveStatus = 'None'; $seat.Ctx.ODStorageMB = [decimal]10
+            $seat.Ctx.MissingDataSources = @($seat.Ctx.MissingDataSources | Where-Object { $_ -notin 'ArchiveSize', 'OneDriveUsage' })
+        }
+        $run = Invoke-DcpSet -Seat $seat
+        $move = @(Get-DcpCards $run 'FRONTLINE') + @(Get-DcpCards $run 'FRONTLINE_RESCUE')
+        $move.Count | Should -Be 1
+        $move[0].Metadata['PlanTargetSku'] | Should -Be $Target
+        @($run.Recs | Where-Object { $_.Savings -gt 0 -and @(Get-DcpFlagged $_) -contains $AddOn }).Count | Should -Be $(if ($Archive -eq 'none') { 0 } else { 1 })
+        Assert-DcpRowMoney $run.Row ([decimal]::Parse($Row, [cultureinfo]::InvariantCulture)) $AddOn
+    }
+
+    # Owner decision 97: an account whose archive needs expanded capacity has two candidate plans, and the one that leaves the whole account the larger saving wins.
+    It 'decision 97, <Skus><In>: <Plan> wins on the account''s total (<Row>, the other plan <Other>) though the card alone saves more with the other plan' -ForEach @(
+        @{ Skus = 'SPE_E3,AAD_PREMIUM'; In = ''; Scope = @{}; Plan = 'SPE_F1'; Card = '335.76'; Row = '412.68'; Other = '340.44' }
+        @{ Skus = 'SPE_E3,INTUNE_A'; In = ''; Scope = @{}; Plan = 'SPE_F1'; Card = '335.76'; Row = '418.56'; Other = '340.44' }
+        @{ Skus = 'SPE_E5,SPE_F5_SECCOMP'; In = ''; Scope = @{}; Plan = 'STANDARDPACK'; Card = '596.88'; Row = '740.88'; Other = '623.40' }
+        @{ Skus = 'SPE_E5,M365_SECURITY_COMPLIANCE_FOR_FLW'; In = ', both policies in scope'; Scope = @{ Ca = $true; Mdo = $true }; Plan = 'STANDARDPACK'; Card = '499.20'; Row = '679.20'; Other = '623.40' }
+    ) {
+        $run = Invoke-DcpSet -Seat (script:New-DcpLargeArchiveSeat ($Skus -split ',') $Scope)
+        $move = @(Get-DcpCards $run 'FRONTLINE_RESCUE')
+        $move.Count | Should -Be 1
+        $move[0].Metadata['PlanTargetSku'] | Should -Be $Plan
+        $move[0].Savings | Should -Be ([decimal]::Parse($Card, [cultureinfo]::InvariantCulture))
+        @(Get-DcpCards $run 'DUPLICATE').Count | Should -Be 1
+        Assert-DcpRowMoney $run.Row ([decimal]::Parse($Row, [cultureinfo]::InvariantCulture)) $Skus
+    }
+
+    It 'decision 97, (control) equal account totals keep the plan whose card saves more: <Skus> with <License> at <Price> a month is <Row> either way, and <Plan> stays the choice' -ForEach @(
+        # Office 365 E1: 596.88 and the Intune stays. Microsoft 365 F3: 592.20 + 4.68 for the Intune it covers.
+        @{ Skus = 'SPE_E5,INTUNE_A'; License = 'INTUNE_A'; Price = '0.39'; Scope = @{}; Plan = 'STANDARDPACK'; Row = '596.88' }
+        # Microsoft 365 F3: 623.40 and the add-on stays. Office 365 E1: 499.20 + 124.20 for the add-on.
+        @{ Skus = 'SPE_E5,SPE_F5_SECCOMP'; License = 'SPE_F5_SECCOMP'; Price = '10.35'; Scope = @{ Ca = $true; Mdo = $true }; Plan = 'SPE_F1'; Row = '623.40' }
+    ) {
+        $prices = $script:dcpSku.MonthlyPrices; $saved = $prices[$License]
+        try {
+            $prices[$License] = [decimal]::Parse($Price, [cultureinfo]::InvariantCulture)
+            $run = Invoke-DcpSet -Seat (script:New-DcpLargeArchiveSeat ($Skus -split ',') $Scope)
+            @(Get-DcpCards $run 'FRONTLINE_RESCUE')[0].Metadata['PlanTargetSku'] | Should -Be $Plan
+            Assert-DcpRowMoney $run.Row ([decimal]::Parse($Row, [cultureinfo]::InvariantCulture)) $Skus
+        } finally { $prices[$License] = $saved }
+    }
+
+    # The engine holds a card afterwards: on recent Copilot use (Microsoft 365 F3 always, Office 365 E1 where each app is also used on the web) and on Azure Virtual Desktop
+    # access rights (Office 365 E1 has none, Microsoft 365 F3 has). A held plan books nothing, so the account totals are not compared and the plan is the one chosen before.
+    It 'decision 97 is not asked where the engine will hold one of the plans: <Skus>, <Case>, moves to <Plan> and the row is <Row>' -ForEach @(
+        @{ Skus = 'SPE_E3,INTUNE_A'; Case = 'Copilot in Word'; Copilot = $true; Avd = ''; Scope = @{}; Plan = 'STANDARDPACK'; Row = '340.44' }
+        # The F5 add-on keeps the archive with Microsoft 365 F3, which makes that held plan the larger card saving.
+        @{ Skus = 'SPE_E5,SPE_F5_COMP'; Case = 'Copilot in Word'; Copilot = $true; Avd = ''; Scope = @{}; Plan = 'STANDARDPACK'; Row = '685.68' }
+        @{ Skus = 'SPE_E3,MCOSTANDARD'; Case = 'Azure Virtual Desktop in use, both policies in scope'; Copilot = $false; Avd = 'InUse'; Scope = @{ Ca = $true; Mdo = $true }; Plan = 'SPE_F1'; Row = '315.00' }
+        @{ Skus = 'SPE_E3,MCOSTANDARD'; Case = 'Azure Virtual Desktop not read, both policies in scope'; Copilot = $false; Avd = 'Unknown'; Scope = @{ Ca = $true; Mdo = $true }; Plan = 'SPE_F1'; Row = '315.00' }
+        @{ Skus = 'SPE_E3,INTUNE_A'; Case = '(control) Azure Virtual Desktop set up and not used'; Copilot = $false; Avd = 'NoUse'; Scope = @{}; Plan = 'SPE_F1'; Row = '418.56' }
+        @{ Skus = 'SPE_E3,INTUNE_A,WIN10_VDA_E3'; Case = '(control) Azure Virtual Desktop in use and another license keeps the right'; Copilot = $false; Avd = 'InUse'; Scope = @{}; Plan = 'SPE_F1'; Row = '418.56' }
+    ) {
+        $seat = script:New-DcpLargeArchiveSeat ($Skus -split ',') $Scope
+        if ($Copilot) {
+            $day = $script:dcpNow.AddDays(-10).ToString('yyyy-MM-dd')
+            $seat.Ctx.CopilotUsage = [pscustomobject]@{ 'Report Refresh Date' = $day; 'Report Period' = '90'; 'User Principal Name' = $seat.Ctx.UPN; 'Last Activity Date' = $day; 'Word Copilot Last Activity Date' = $day }
+        }
+        if ($Avd -eq 'Unknown') { $seat.Tenant.AvdEvidence = @{ Loaded = $false } }
+        elseif ($Avd) { $seat.Tenant.AvdEvidence = @{ Loaded = $true; AppPresent = $true; SignInsRead = $true; SignInsComplete = $true; OtherUserSignIns = $(if ($Avd -eq 'InUse') { 3 } else { 0 }); WindowDays = 30 } }
+        # The list of switched-off plans per license: without it no license is verified to keep the right.
+        $seat.Tenant.UserLicenseOffTokensMap = @{ $seat.Ctx.UPN = @{} }
+        $run = Invoke-DcpSet -Seat $seat
+        $move = @(Get-DcpCards $run 'FRONTLINE_RESCUE')
+        $move.Count | Should -Be 1 -Because 'the card stays booked'
+        $move[0].Metadata['PlanTargetSku'] | Should -Be $Plan
+        Assert-DcpRowMoney $run.Row ([decimal]::Parse($Row, [cultureinfo]::InvariantCulture)) $Skus
+    }
+
+    It 'the archive that a frontline compliance add-on keeps is not bought again: <Skus>, large archive, both policies in scope, row <Row>' -ForEach @(
+        @{ Skus = 'SPE_E5,SPE_F5_COMP'; Row = '602.64'; Dropped = '' }
+        # 070 puts the archiving add-on forward because the F5 add-on includes it: the move may not buy what 070 says to remove.
+        @{ Skus = 'SPE_E5,SPE_F5_COMP,EXCHANGEARCHIVE_ADDON'; Row = '633.84'; Dropped = 'EXCHANGEARCHIVE_ADDON' }
+    ) {
+        $run = Invoke-DcpSet -Seat (script:New-DcpLargeArchiveSeat ($Skus -split ',') @{ Ca = $true; Mdo = $true })
+        $move = @(Get-DcpCards $run 'FRONTLINE_RESCUE')
+        $move.Count | Should -Be 1
+        @($move[0].Metadata['ExchangeTargetSkus']) | Should -Be @('SPE_F1', 'ATP_ENTERPRISE')
+        $move[0].Metadata['ArchiveCapacityBasis'] | Should -Be 'RetainedModernEoa'
+        @($move[0].Metadata['RequiredArchiveSkus']) | Should -Be @('SPE_F5_COMP')
+        $move[0].Text | Should -BeLike '*through the verified retained Microsoft 365 F5 Compliance Add-on;*The retained Microsoft 365 F5 Compliance Add-on includes Exchange Online Archiving, so no separate archiving add-on is needed.*'
+        $move[0].Text | Should -Not -BeLike '*Online Archiving add-on*'
+        (@($run.Recs | Where-Object { $_.Tag -eq 'DUPLICATE' } | ForEach-Object { Get-DcpFlagged $_ }) -join ',') | Should -Be $Dropped
+        Assert-DcpRowMoney $run.Row ([decimal]::Parse($Row, [cultureinfo]::InvariantCulture)) $Skus
+    }
+
+    It '(control) the archive plan of the frontline compliance add-on is switched off: it keeps no archive, so Microsoft 365 F3 would need the archiving add-on and Office 365 E1 wins with 588.00' {
+        $seat = script:New-DcpLargeArchiveSeat @('SPE_E5', 'SPE_F5_COMP') @{ Ca = $true; Mdo = $true }
+        $seat.Tenant.UserDisabledPlansMap[$seat.Ctx.UPN] = @('EXCHANGE_ARCHIVE')
+        $run = Invoke-DcpSet -Seat $seat
+        $move = @(Get-DcpCards $run 'FRONTLINE_RESCUE')
+        $move[0].Metadata['PlanTargetSku'] | Should -Be 'STANDARDPACK'
+        $move[0].Metadata['ArchiveCapacityBasis'] | Should -Be 'PurchasedModernEoa'
+        @($move[0].Metadata['ExchangeTargetSkus']) | Should -Contain 'EXCHANGEARCHIVE_ADDON'
+        Assert-DcpRowMoney $run.Row 588.00d 'E5 + F5 Compliance, archive plan off'
+    }
+
     It 'a move that is not booked (no hold answer this run) changes nothing: 070 keeps its claim on the EMS' {
         $seat = New-DcpSeat -Skus @('SPE_E3', 'EMS') @script:dcpP11Web
         $seat.Tenant.ExoDataPopulated = $false; $seat.Tenant.ExoConnected = $false
@@ -1957,6 +2071,169 @@ Describe 'P11 -- 080 withdraws 070''s claim on a license that the plan it moves 
     ) {
         $run = Invoke-DcpSet -Seat (New-DcpSeat -Skus @('SPE_E5', $Extra) -Mailbox UserMailbox -Active -NoTeams)
         @($run.Recs | Where-Object { $_.Savings -gt 0 -and @(Get-DcpFlagged $_) -contains $Extra }).Count | Should -Be 1
+    }
+}
+
+Describe 'P13 -- 070 says that a frontline add-on cannot be kept with the plan a booked 080 card proposes (owner decisions 87 and 99) -- 2027-01-02' {
+    BeforeAll {
+        if (-not (Get-Module AssessmentText)) { Import-Module (Join-Path $script:dcpRoot 'modules\AssessmentText.psm1') -DisableNameChecking }
+        # Office on the web only, archive not read: with Microsoft 365 E5 card 080 books the move to Office 365 E1.
+        function script:New-DcpWebSeat {
+            param([string[]]$Skus, [string]$Off)
+            $seat = New-DcpSeat -Skus $Skus -Mailbox UserMailbox -Active -NoTeams -Web
+            if ($Off) {
+                $map = @{ $seat.Ctx.UPN = @{ SPE_E5 = [System.Collections.Generic.HashSet[string]]::new([string[]]@($Off), [StringComparer]::OrdinalIgnoreCase) } }
+                $seat.Tenant.UserLicenseOffTokensMap = $map; $seat.Inventory.UserLicenseOffTokensMap = $map
+            }
+            return $seat
+        }
+        # The run with the short summary of the customer report beside it.
+        function script:Get-DcpReviewed {
+            param($Seat)
+            $Seat.Tenant.IncludeAssessmentText = $true
+            $run = Invoke-DcpSet -Seat $Seat
+            $evidence = New-LoaPresentationEvidence -Tenant $Seat.Tenant -Inventory $Seat.Inventory -SharePointLoaded $true
+            $run.Summary = [string](New-LoaAssessmentPresentation -Context $Seat.Ctx -Recommendations $run.Recs -Row $run.Row -Evidence $evidence).Summary
+            return $run
+        }
+        $script:dcpEuro = [string][char]0x20AC
+        $script:dcpNewWords = 'cannot be kept|\(today |Consider releasing'
+    }
+
+    It '<Form>: <Skus><With>' -ForEach @(
+        @{ Form = 'one add-on'; Skus = 'SPE_E5,SPE_F5_SEC'; With = ''; Off = ''; Tag = 'DUPLICATE'; Amount = '88.80'
+            Card = 'Redundant with suite: Microsoft 365 F5 Security Add-on (today fully covered by Microsoft 365 E5). Consider releasing it: it is not needed beside Microsoft 365 E5 and cannot be kept with Office 365 E1, the plan another assessment proposes.'
+            Summary = 'Consider releasing Microsoft 365 F5 Security Add-on: it is not needed today and cannot be kept with Office 365 E1.' }
+        @{ Form = 'two add-ons'; Skus = 'SPE_E5,SPE_F5_SEC,DEFENDER_ENDPOINT_P2_FLW'; With = ''; Off = ''; Tag = 'DUPLICATE'; Amount = '151.20'
+            Card = 'Redundant with suite: Defender for Endpoint F2 (FLW) (today included in Microsoft 365 E5); Microsoft 365 F5 Security Add-on (today fully covered by Microsoft 365 E5). Consider releasing them: they are not needed beside Microsoft 365 E5 and cannot be kept with Office 365 E1, the plan another assessment proposes.'
+            Summary = 'Consider releasing Defender for Endpoint F2 (FLW) and Microsoft 365 F5 Security Add-on: they are not needed today and cannot be kept with Office 365 E1.' }
+        @{ Form = 'three add-ons'; Skus = 'SPE_E5,SPE_F5_SEC,DEFENDER_ENDPOINT_P2_FLW,MDO_P2_FLW'; With = ''; Off = ''; Tag = 'DUPLICATE'; Amount = '211.20'
+            Card = 'Redundant with suite: Defender for Endpoint F2 (FLW) (today included in Microsoft 365 E5); Defender for Office 365 F2 (FLW) (today included in Microsoft 365 E5); Microsoft 365 F5 Security Add-on (today fully covered by Microsoft 365 E5). Consider releasing them: they are not needed beside Microsoft 365 E5 and cannot be kept with Office 365 E1, the plan another assessment proposes.'
+            Summary = 'Consider releasing Defender for Endpoint F2 (FLW), Defender for Office 365 F2 (FLW) and Microsoft 365 F5 Security Add-on: they are not needed today and cannot be kept with Office 365 E1.' }
+        @{ Form = 'an add-on and another license'; Skus = 'SPE_E5,SPE_F5_SEC,MCOSTANDARD'; With = ''; Off = ''; Tag = 'DUPLICATE'; Amount = '171.60'
+            Card = 'Redundant with suite: Skype for Business Online (Plan 2) (included in Microsoft 365 E5); Microsoft 365 F5 Security Add-on (today fully covered by Microsoft 365 E5). The redundant SKU(s) may be candidates for removal. Microsoft 365 F5 Security Add-on cannot be kept with Office 365 E1, the plan another assessment proposes.'
+            Summary = 'Keep services covered by Skype for Business Online (Plan 2) enabled in the retained plan. Consider releasing Microsoft 365 F5 Security Add-on: it is not needed today and cannot be kept with Office 365 E1.' }
+        @{ Form = 'coverage not fully verified'; Skus = 'SPE_E5,SPE_F5_SEC,CONTOSO_UNKNOWN'; With = ', an unknown license'; Off = ''; Tag = 'DUPLICATE_REVIEW'; Amount = '88.80'
+            Card = 'Likely redundant with suite: Microsoft 365 F5 Security Add-on (fully covered by Microsoft 365 E5). User also has unmapped SKU(s) -- review coverage manually before removing. Microsoft 365 F5 Security Add-on cannot be kept with Office 365 E1, the plan another assessment proposes.'
+            Summary = 'The audit found overlapping coverage for Microsoft 365 F5 Security Add-on. Releasing it depends on keeping each required service enabled in the retained plan. Microsoft 365 F5 Security Add-on cannot be kept with Office 365 E1. Some license coverage could not be verified.' }
+        @{ Form = 'coverage not fully verified'; Skus = 'SPE_E5,SPE_F5_SEC'; With = ', a plan of the suite switched off'; Off = 'THREAT_INTELLIGENCE'; Tag = 'DUPLICATE'; Amount = '88.80'
+            Card = 'Redundant with suite: Microsoft 365 F5 Security Add-on (fully covered by Microsoft 365 E5, whose Microsoft Defender for Office 365 (Plan 2) plan is switched off for this user). Switch that plan back on before removing Microsoft 365 F5 Security Add-on, which provides the service until then. The redundant SKU(s) may be candidates for removal. Microsoft 365 F5 Security Add-on cannot be kept with Office 365 E1, the plan another assessment proposes.'
+            Summary = 'Keep services covered by Microsoft 365 F5 Security Add-on enabled in the retained plan. Microsoft 365 F5 Security Add-on cannot be kept with Office 365 E1.' }
+    ) {
+        $run = Get-DcpReviewed (New-DcpWebSeat -Skus ($Skus -split ',') -Off $Off)
+        $move = @(Get-DcpCards $run 'FRONTLINE_RESCUE')
+        $move.Count | Should -Be 1
+        $move[0].Metadata['PlanTargetSku'] | Should -Be 'STANDARDPACK'
+        $move[0].Metadata.ContainsKey('PendingKeptDuplicates') | Should -BeFalse -Because 'the engine settles the working key'
+        $duplicate = @(Get-DcpCards $run $Tag)
+        $duplicate.Count | Should -Be 1
+        $duplicate[0].Text | Should -BeExactly "$Card Annual overlap cost: $($script:dcpEuro)$Amount."
+        Assert-DcpSaving $duplicate[0] ([decimal]::Parse($Amount, [cultureinfo]::InvariantCulture)) 'the claim is not changed by its words'
+        $run.Summary.StartsWith("$Summary ", [StringComparison]::Ordinal) | Should -BeTrue -Because "the summary opens with it, but reads: $($run.Summary)"
+    }
+
+    It 'beside a license that stays with the new plan the card names the add-on, never "it": Microsoft 365 E5 + F5 Security + EMS E3' {
+        # The dashboard shows a sentence that starts with "Consider" last, where "it" would read as the EMS that stays.
+        $run = Get-DcpReviewed (New-DcpWebSeat -Skus @('SPE_E5', 'SPE_F5_SEC', 'EMS'))
+        @(Get-DcpCards $run 'DUPLICATE')[0].Text | Should -BeExactly ('Redundant with suite: Microsoft 365 F5 Security Add-on (today fully covered by Microsoft 365 E5). The redundant SKU(s) may be candidates for removal. ' +
+            'Enterprise Mobility + Security E3 stays with the plan another assessment for this account proposes (Office 365 E1), which does not cover what Microsoft 365 E5 covers today, and is not counted here. ' +
+            "Microsoft 365 F5 Security Add-on cannot be kept with Office 365 E1, the plan another assessment proposes. Annual overlap cost: $($script:dcpEuro)88.80.")
+        $run.Summary | Should -BeLike 'Consider releasing Microsoft 365 F5 Security Add-on: it is not needed today and cannot be kept with Office 365 E1. *'
+    }
+
+    It 'a summary of two findings names only the other license as covered elsewhere: Office 365 E5 + Defender for Office 365 F2 + Skype' {
+        $run = Get-DcpReviewed (New-DcpWebSeat -Skus @('ENTERPRISEPREMIUM', 'MDO_P2_FLW', 'MCOSTANDARD'))
+        $run.Summary | Should -BeLike ('The audit found overlapping coverage for Skype for Business Online (Plan 2). Releasing it depends on keeping each required service enabled in the retained plan. ' +
+            'Consider releasing Defender for Office 365 F2 (FLW): it is not needed today and cannot be kept with Office 365 E1. *')
+    }
+
+    # Every other path keeps the old text, byte for byte.
+    It '(control) <Case>: the words of 070 do not change' -ForEach @(
+        @{ Case = 'no move of the suite'; Skus = 'SPE_E5,SPE_F5_SEC'; How = 'NoWeb'; Booked = $false
+            Card = 'Redundant with suite: Microsoft 365 F5 Security Add-on (fully covered by Microsoft 365 E5). The redundant SKU(s) may be candidates for removal. Annual overlap cost: {0}88.80.' }
+        @{ Case = 'the move is not booked (no hold answer this run)'; Skus = 'SPE_E5,SPE_F5_SEC'; How = 'NoExo'; Booked = $false
+            Card = 'Redundant with suite: Microsoft 365 F5 Security Add-on (fully covered by Microsoft 365 E5). The redundant SKU(s) may be candidates for removal. Annual overlap cost: {0}88.80.' }
+        @{ Case = 'the engine sets the move to EUR 0 after 080 returned it (Azure Virtual Desktop in use)'; Skus = 'SPE_E5,SPE_F5_SEC'; How = 'Avd'; Booked = $false
+            Card = 'Redundant with suite: Microsoft 365 F5 Security Add-on (fully covered by Microsoft 365 E5). The redundant SKU(s) may be candidates for removal. Annual overlap cost: {0}88.80.' }
+        @{ Case = 'the move is booked and the license is not a frontline add-on'; Skus = 'SPE_E5,MCOSTANDARD'; How = ''; Booked = $true
+            Card = 'Redundant with suite: Skype for Business Online (Plan 2) (included in Microsoft 365 E5). The redundant SKU(s) may be candidates for removal. Annual overlap cost: {0}82.80.' }
+    ) {
+        $seat = New-DcpWebSeat -Skus ($Skus -split ',')
+        if ($How -eq 'NoWeb') { $seat = New-DcpSeat -Skus ($Skus -split ',') -Mailbox UserMailbox -Active -NoTeams }
+        if ($How -eq 'NoExo') { $seat.Tenant.ExoDataPopulated = $false; $seat.Tenant.ExoConnected = $false; $seat.Ctx.MailboxType = '' }
+        if ($How -eq 'Avd') { $seat.Tenant.AvdEvidence = @{ Loaded = $true; AppPresent = $true; SignInsRead = $true; SignInsComplete = $true; OtherUserSignIns = 3; WindowDays = 30 } }
+        $run = Get-DcpReviewed $seat
+        if ($How -eq 'Avd') {
+            $held = @(Get-DcpCards $run 'FRONTLINE_BLOCKED')
+            $held.Count | Should -Be 1 -Because 'the card is there, without a saving'
+            $held[0].Metadata.ContainsKey('PendingKeptDuplicates') | Should -BeFalse
+        }
+        (@($run.Recs | Where-Object { $_.Tag -in 'FRONTLINE', 'FRONTLINE_RESCUE' -and $_.Savings -gt 0 }).Count -gt 0) | Should -Be $Booked
+        $duplicate = @(Get-DcpCards $run 'DUPLICATE')
+        $duplicate.Count | Should -Be 1
+        $duplicate[0].Text | Should -BeExactly ($Card -f $script:dcpEuro)
+        $duplicate[0].Metadata.ContainsKey('NotWithMovedPlan') | Should -BeFalse
+        $run.Summary | Should -Not -Match $script:dcpNewWords
+    }
+
+    It '(control) beside Microsoft 365 F3, a frontline plan, the add-on stays and no card says that it cannot be kept' {
+        $seat = New-DcpWebSeat -Skus @('SPE_E5', 'SPE_F5_SEC')
+        $seat.Ctx.ArchiveStatus = 'None'; $seat.Ctx.ODStorageMB = [decimal]10
+        $seat.Ctx.MissingDataSources = @($seat.Ctx.MissingDataSources | Where-Object { $_ -notin 'ArchiveSize', 'OneDriveUsage' })
+        $run = Get-DcpReviewed $seat
+        @(Get-DcpCards $run 'FRONTLINE')[0].Metadata['PlanTargetSku'] | Should -Be 'SPE_F1'
+        @(Get-DcpCards $run 'DUPLICATE_NOTE').Count | Should -Be 1
+        @($run.Recs | Where-Object { $_.Text -match $script:dcpNewWords }).Count | Should -Be 0
+        $run.Summary | Should -Not -Match $script:dcpNewWords
+    }
+
+    # Owner decision 103: the add-on can be used with a frontline plan that stays, so the text is the one without decision 99. The claim stays as it was (register item 84).
+    It 'a frontline plan that takes the add-on stays (<Stays>): the words of 070 do not change, row <Row>: <Skus>' -ForEach @(
+        @{ Stays = 'Microsoft 365 F3'; Skus = 'SPE_E5,SPE_F1,SPE_F5_SEC'; Name = 'Microsoft 365 F5 Security Add-on'; Beside = ''; Amount = '88.80'; Row = 685.68d }
+        @{ Stays = 'Microsoft 365 F3, held first'; Skus = 'SPE_F1,SPE_E5,SPE_F5_SEC'; Name = 'Microsoft 365 F5 Security Add-on'; Beside = ''; Amount = '88.80'; Row = 697.32d }
+        @{ Stays = 'Microsoft 365 F3 without Teams'; Skus = 'SPE_E5,Microsoft_365_F3_EEA_(no_Teams),SPE_F5_SEC'; Name = 'Microsoft 365 F5 Security Add-on'; Beside = ''; Amount = '88.80'; Row = 685.68d }
+        @{ Stays = 'Microsoft 365 F1'; Skus = 'SPE_E5,M365_F1,SPE_F5_SEC'; Name = 'Microsoft 365 F5 Security Add-on'; Beside = ''; Amount = '88.80'; Row = 685.68d }
+        @{ Stays = 'Microsoft 365 F3'; Skus = 'SPE_E5,SPE_F1,DEFENDER_SUITE_FLW'; Name = 'Microsoft 365 Defender Suite (FLW)'; Beside = ''; Amount = '72.00'; Row = 668.88d }
+        # 070 put EMS E3 forward and the move keeps it (register item 74), so its sentence is on the card.
+        @{ Stays = 'Office 365 F3 with EMS E3'; Skus = 'SPE_E5,DESKLESSPACK,EMS,SPE_F5_SEC'; Name = 'Microsoft 365 F5 Security Add-on'; Amount = '88.80'; Row = 685.68d
+            Beside = ' Enterprise Mobility + Security E3 stays with the plan another assessment for this account proposes (Office 365 E1), which does not cover what Microsoft 365 E5 covers today, and is not counted here.' }
+    ) {
+        $run = Get-DcpReviewed (New-DcpWebSeat -Skus ($Skus -split ','))
+        $move = @(Get-DcpCards $run 'FRONTLINE_RESCUE')
+        $move.Count | Should -Be 1
+        Assert-DcpSaving $move[0] 596.88d 'the move to Office 365 E1 is booked'
+        $move[0].Metadata.ContainsKey('PendingKeptDuplicates') | Should -BeFalse -Because 'the engine settles the working key'
+        $duplicate = @(Get-DcpCards $run 'DUPLICATE')
+        $duplicate.Count | Should -Be 1
+        $duplicate[0].Text | Should -BeExactly "Redundant with suite: $Name (fully covered by Microsoft 365 E5). The redundant SKU(s) may be candidates for removal.$Beside Annual overlap cost: $($script:dcpEuro)$Amount."
+        Assert-DcpSaving $duplicate[0] ([decimal]::Parse($Amount, [cultureinfo]::InvariantCulture)) 'the claim stands'
+        $duplicate[0].Metadata.ContainsKey('NotWithMovedPlan') | Should -BeFalse
+        $run.Summary | Should -BeLike "Keep services covered by $Name enabled in the retained plan. *"
+        $run.Summary | Should -Not -Match $script:dcpNewWords
+        Assert-DcpRowMoney $run.Row $Row $Skus
+    }
+
+    It '(control) <Case>: 070 still says that the add-on cannot be kept with <Plan>' -ForEach @(
+        @{ Case = 'Office 365 F3 without EMS E3 does not take the add-on'; Skus = 'SPE_E5,DESKLESSPACK,SPE_F5_SEC'; Plan = 'Office 365 E1' }
+        @{ Case = 'EMS E3 leaves with the suite (Cloud PC, Microsoft 365 E3 covers it), so Office 365 F3 no longer takes it'; Skus = 'SPE_E5,DESKLESSPACK,EMS,SPE_F5_SEC,CPC_E_2C_8GB_128GB'; Plan = 'Microsoft 365 E3' }
+        @{ Case = 'Exchange Online Kiosk is not such a plan'; Skus = 'SPE_E5,EXCHANGEDESKLESS,SPE_F5_SEC'; Plan = 'Office 365 E1' }
+    ) {
+        $run = Get-DcpReviewed (New-DcpWebSeat -Skus ($Skus -split ','))
+        @(Get-DcpCards $run 'DUPLICATE')[0].Text | Should -BeLike "*cannot be kept with $Plan, the plan another assessment proposes. Annual overlap cost: *"
+        $run.Summary | Should -BeLike "*Consider releasing Microsoft 365 F5 Security Add-on: it is not needed today and cannot be kept with $Plan. *"
+    }
+
+    It 'an add-on that another suite covers is not named: its claim does not rest on the suite that moves' {
+        $card = [Recommendation]::new()
+        $card.Tag = 'DUPLICATE'; $card.Savings = 88.80; $card.Confidence = 'High'
+        $card.Text = "Redundant with suite: Microsoft 365 F5 Security Add-on (fully covered by Microsoft 365 E5). The redundant SKU(s) may be candidates for removal. Annual overlap cost: $($script:dcpEuro)88.80."
+        $card.Metadata = @{ FlaggedSkus = [string[]]@('SPE_F5_SEC'); CoveredBy = @{ SPE_F5_SEC = 'SPE_E5' }; ClaimHits = [ordered]@{ SPE_F5_SEC = 'Microsoft 365 F5 Security Add-on (fully covered by Microsoft 365 E5)' } }
+        $before = $card.Text
+        $say = { param($Moved) & (Get-Module Helpers) { param($p, $m) Set-LoaDuplicateClaimNotWithTarget -PriorResults $p -Skus @('SPE_F5_SEC') -MovedSku $m -TargetSku 'STANDARDPACK' } @{ DUPLICATE = @($card) } $Moved }
+        & $say 'ENTERPRISEPREMIUM'
+        $card.Text | Should -BeExactly $before
+        & $say 'SPE_E5'
+        $card.Text | Should -BeLike '*(today fully covered by Microsoft 365 E5). Consider releasing it: *' -Because 'the same call with the suite that does move changes it'
     }
 }
 

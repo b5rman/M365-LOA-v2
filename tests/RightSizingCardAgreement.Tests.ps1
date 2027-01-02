@@ -789,6 +789,16 @@ Describe 'Reviewed wording follows the selected plan and the assignments that st
         $text.Summary | Should -Not -Match 'Cloud PC'
     }
 
+    It 'names the frontline compliance add-on that keeps the archive, not an archiving add-on the account does not hold (Microsoft 365 F3 at 3.00 a month)' {
+        $prices = $script:rsSku.MonthlyPrices; $saved = $prices['SPE_F1']
+        try {
+            $prices['SPE_F1'] = [decimal]3.00
+            $text = Get-ReviewedSeatText (New-RsSeat -Skus @('SPE_E5', 'SPE_F1', 'SPE_F5_COMP', $script:rsCloudPc) -PhoneOff -Set @{ HasArchiveMailbox = $true; ArchiveStatus = 'Active'; ArchiveSizeMB = 60000 })
+            $text.Summary | Should -BeLike '*Consider Microsoft 365 F3 with the existing Microsoft 365 F5 Compliance Add-on if it meets*'
+            $text.Summary | Should -Not -BeLike '*Online Archiving*'
+        } finally { $prices['SPE_F1'] = $saved }
+    }
+
     It 'names the existing Cloud PC coverage for <Case>' -ForEach @(
         @{ Case = 'split providers'; Extra = @('EMS','WIN10_VDA_E3'); Names = @('Enterprise Mobility + Security E3','Windows 10/11 Enterprise E3') }
         @{ Case = 'a redundant identity add-on'; Extra = @('SPE_F1','AAD_PREMIUM_P2'); Names = @('Microsoft 365 F3') }

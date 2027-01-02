@@ -9621,8 +9621,9 @@ function Complete-LoaMoveClaim {
         and before the card is filed, because a hold can still take the saving the card had when its scenario returned. The recheck that
         Invoke-Scenarios runs once all cards are in (a card that named a keeper for the Azure Virtual Desktop rights or for shared computer
         activation) comes later and is NOT waited for: a move held there has already been settled here.
-        - Metadata.PendingKeptDuplicates (@{ Skus; MovedSku; TargetSku; Reattributed }, from 255 and 256): 070's claim on those licenses is
-          withdrawn only where this card still books (Set-LoaDuplicateClaimKept);
+        - Metadata.PendingKeptDuplicates (@{ Skus; MovedSku; TargetSku; Reattributed; NotWithTarget }, from 080, 255 and 256): 070's claim on those
+          licenses is withdrawn only where this card still books (Set-LoaDuplicateClaimKept); on NotWithTarget (080) the claim stands and its
+          text names the plan (Set-LoaDuplicateClaimNotWithTarget);
         - Metadata.PendingTakeOver (the booked 255 or 090 cards on the suite 256 priced; the booked 090 card on the Business Basic
           195 consolidates, register item 56): where this card still books MORE than those cards together, they become EUR 0 notes (Set-LoaCardTakenOver) and this card owns the license; where it
           does not, this card is not filed at all (the answer is $false) and the earlier cards keep their saving.
@@ -9666,6 +9667,7 @@ function Complete-LoaMoveClaim {
         if ($file -and [decimal]$Rec.Savings -gt 0 -and $kept -is [System.Collections.IDictionary]) {
             $reattributed = if ($kept['Reattributed'] -is [hashtable]) { $kept['Reattributed'] } else { @{} }
             Set-LoaDuplicateClaimKept -PriorResults $PriorResults -Skus ([string[]]@($kept['Skus'] | Where-Object { $_ })) -MovedSku ([string]$kept['MovedSku']) -TargetSku ([string]$kept['TargetSku']) -Reattributed $reattributed
+            Set-LoaDuplicateClaimNotWithTarget -PriorResults $PriorResults -Skus ([string[]]@($kept['NotWithTarget'] | Where-Object { $_ })) -MovedSku ([string]$kept['MovedSku']) -TargetSku ([string]$kept['TargetSku'])
         }
     }
     return $file
@@ -9692,6 +9694,50 @@ function Set-LoaCardTakenOver {
     foreach ($key in 'FlaggedSkus', 'SwapTargetSku', 'WholeStackRemovedSkus', 'ExchangeTargetSkus', 'RightSizeTargetSku', 'PlanTargetSku', 'Presentation', 'PendingKeptDuplicates') { [void]$Rec.Metadata.Remove($key) }
     $Rec.Metadata['RemediationIneligible'] = $true
     $Rec.Metadata['TakenOverBy'] = [string]$By.Tag
+}
+
+function Set-LoaDuplicateClaimNotWithTarget {
+    <#
+    .SYNOPSIS
+        Words 070-DuplicateDetection's claim on frontline add-ons whose suite a later, BOOKED card moves to a plan they cannot be kept with (owner decision 87).
+    .DESCRIPTION
+        "Fully covered by <suite>" would no longer hold after that move. The claim, the amount and the other licenses of the card stay as they are. Where 070 verified
+        every claim and the card names no license but such add-ons, its removal sentence becomes the one the owner approved (decision 99, 2027-01-02); else one sentence
+        is added for the add-ons. The approved sentence says "it", and the dashboard shows a sentence that starts with "Consider" last, so it is not used beside the
+        sentence of Set-LoaDuplicateClaimKept about a license that stays. A card with a claim that is not verified keeps the rest of its text. Metadata.NotWithMovedPlan
+        carries the names for the short summary. A license the card no longer claims, or that another suite covers, is not named.
+    #>
+    param([Parameter(Mandatory)] [AllowNull()] $PriorResults, [AllowEmptyCollection()] [string[]]$Skus = @(), [Parameter(Mandatory)] [string]$MovedSku, [Parameter(Mandatory)] [string]$TargetSku)
+    if ($null -eq $PriorResults -or @($Skus).Count -eq 0) { return }
+    $movedName = Resolve-SkuFriendlyName $MovedSku; $targetName = Resolve-SkuFriendlyName $TargetSku
+    foreach ($tag in 'DUPLICATE', 'DUPLICATE_REVIEW') {
+        if (-not $PriorResults.ContainsKey($tag)) { continue }
+        foreach ($rec in @($PriorResults[$tag])) {
+            if ($null -eq $rec.Metadata -or $rec.Metadata['ClaimHits'] -isnot [System.Collections.IDictionary] -or $rec.Metadata['CoveredBy'] -isnot [System.Collections.IDictionary]) { continue }
+            $hits = $rec.Metadata['ClaimHits']; $flagged = @($rec.Metadata['FlaggedSkus'])
+            $named = @($flagged | Where-Object { $Skus -contains $_ -and [string]$rec.Metadata['CoveredBy'][$_] -eq $MovedSku })
+            if ($named.Count -eq 0) { continue }
+            # High is 070's own mark for a card on which every claim is verified and no plan has to be switched on first.
+            $verified = $rec.Confidence -eq 'High'; $all = $verified -and $named.Count -eq $flagged.Count
+            if ($verified) {
+                foreach ($sku in $named) {
+                    $was = [string]$hits[$sku]
+                    $hits[$sku] = $was.Replace(" (included in $movedName)", " (today included in $movedName)").Replace(" (fully covered by $movedName)", " (today fully covered by $movedName)")
+                    $rec.Text = $rec.Text.Replace($was, $hits[$sku])
+                }
+            }
+            $names = @($named | ForEach-Object { Resolve-SkuFriendlyName $_ }); $one = $names.Count -eq 1
+            $list = if ($one) { $names[0] } else { ($names[0..($names.Count - 2)] -join ', ') + ' and ' + $names[-1] }
+            if ($all -and -not $rec.Metadata['KeptWithMovedPlan']) {
+                $rec.Text = $rec.Text.Replace(' The redundant SKU(s) may be candidates for removal.',
+                    " Consider releasing $(if ($one) { 'it: it is' } else { 'them: they are' }) not needed beside $movedName and cannot be kept with $targetName, the plan another assessment proposes.")
+            } else {
+                $at = $rec.Text.LastIndexOf(' Annual overlap cost: ', [StringComparison]::Ordinal)
+                $rec.Text = $rec.Text.Insert($(if ($at -ge 0) { $at } else { $rec.Text.Length }), " $list cannot be kept with $targetName, the plan another assessment proposes.")
+            }
+            $rec.Metadata['NotWithMovedPlan'] = @{ List = $list; One = $one; All = $all; Verified = $verified; Target = $targetName; Others = @($flagged | Where-Object { $_ -notin $named } | ForEach-Object { Resolve-SkuFriendlyName $_ }) -join ', ' }
+        }
+    }
 }
 
 function Set-LoaDuplicateClaimKept {

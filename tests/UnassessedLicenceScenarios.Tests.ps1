@@ -1766,7 +1766,7 @@ Describe 'Source pin -- a loop over a held licence list that reads a price skips
         # key = file | the list the loop iterates (its head, whitespace collapsed); value = the reason CLASS, then the site-specific words.
         #   LITERAL   the list is filtered by membership in a set written out in the same scenario (or built from such literals)
         #   CATALOGUE the list is filtered by membership in a set the catalogue (SkuData) holds
-        #   COVERAGE  070 only: a held licence is priced after the suite that COVERS it is found, through the coverage tokens
+        #   COVERAGE  070's claims: a held licence is priced after the suite that COVERS it is found, through the coverage tokens
         #   MAILBOX   010 only: the list is the held licences for which Test-SkuGrantsMailbox is true, or that license the archive
         #   SURVIVORS the price is only the paid-or-free FILTER of a list the card words as "remains as a separate cost" -- no sum, no figure
         $script:pinAllow = [ordered]@{
@@ -1776,6 +1776,7 @@ Describe 'Source pin -- a loop over a held licence list that reads a price skips
             '070-DuplicateDetection.ps1|@($ctx.SkuList | Where-Object { $suiteIncludes.ContainsKey($_) })' = 'CATALOGUE: the held licences that have a suiteIncludes row'
             '070-DuplicateDetection.ps1|$removalCandidates'   = 'COVERAGE: priced only to skip an unpriced licence; a licence is flagged a duplicate only when a suite covers it'
             '070-DuplicateDetection.ps1|$alreadyFlagged'      = 'COVERAGE: the licences a suite covers'
+            '080-FrontlinePipeline.ps1|$keptHere080'          = 'COVERAGE: licences 070 claimed because a suite covers them; priced for what 070 no longer books, as its own $alreadyFlagged is'
             '085-SuiteInversion.ps1|$matchedAddons'           = 'CATALOGUE: the held E5 add-ons'
             '085-SuiteInversion.ps1|$absorbedAddons'          = 'CATALOGUE: the held E5 add-ons the target absorbs'
             '085-SuiteInversion.ps1|$ctx.SkuList'             = 'SURVIVORS: names the licences "remaining as separate cost" beside the E5; the price only decides paid-or-free'

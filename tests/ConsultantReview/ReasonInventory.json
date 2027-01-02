@@ -124,7 +124,7 @@
       "Body": "59330258E6E6172AC7AC34DAD9B02E1E5A9E7B6B043300CF3495B07D20270601"
     },
     "080-FrontlinePipeline.ps1": {
-      "Guards": "174:F08F502BE6E5C38000DF9EB9B10DCB56AA779D066C208FD464A031A16CE76F59",
+      "Guards": "183:A1FB75E0C44A2A0FB37BD93CFFB2A43F04A30F396BECADB883DCD186393171A6",
       "Default": "FRONTLINE",
       "Assignments": [
         "FRONTLINE_BLOCKED",
@@ -148,7 +148,7 @@
         "FRONTLINE"
       ],
       "Family": "Plans",
-      "Body": "89FBC6DFCCEA995973C887C79A56011F4102681C5E5B2348873F6A86E58BED43"
+      "Body": "1F41A93066AA7368BEC3F8C7E63B4A99265B8027B2F421FEDA9576310A0E5685"
     },
     "081-BusinessToFrontline.ps1": {
       "Guards": "71:C7F0BAF0CA741FF10FB41F23B510B7255D2D518F99251F0872F60F441F85DD77",
@@ -778,7 +778,7 @@
       "Boundary": "Final hold, retag, claim, winner, scope and Power BI cost guards are read-only. Retags cannot impersonate another producer."
     },
     "AssessmentText": {
-      "Guards": "697:894FD9E235C60CBBD645952B68CE5B91A9F9B899C78F9177CD6342DDA07DD671",
+      "Guards": "707:99BB2B1BFEA2BCED7BF15CF6993BC40E617682E2EC92AB94382717A134D51BC9",
       "Boundary": "Combined summaries, conditional text at any confidence and supporting details depend on exact display slots. No inference from prose."
     },
     "SummaryEngine": {

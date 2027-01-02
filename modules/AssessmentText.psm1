@@ -289,6 +289,13 @@ function Test-LoaRemovalPhoneReminder($Recommendation,$Context,$Row) {
     return $false
 }
 
+function Get-LoaReleaseText($Release) {
+    # A duplicate that cannot stay with the plan another card books either (Helpers' Set-LoaDuplicateClaimNotWithTarget).
+    if (!$Release) { return '' }
+    if (!$Release.Verified) { return "$($Release.List) cannot be kept with $($Release.Target)." }
+    "Consider releasing $($Release.List): $(if ($Release.One) { 'it is' } else { 'they are' }) not needed today and cannot be kept with $($Release.Target)."
+}
+
 function Get-LoaFindingText {
     param([UserContext]$Context, [Recommendation]$Recommendation, [int]$Ordinal, [pscustomobject]$Row, [string]$ReportPeriod,
           [hashtable]$Evidence, [hashtable]$ArchiveGap = (Get-LoaArchiveGap ($Row.Assessment ?? $Recommendation.Text)))
@@ -697,8 +704,10 @@ function Get-LoaFindingText {
         'TEAMS_TRIAL_TRANSITION' { 'Verify or assign a license with Teams before considering removal of the Teams trial. Check which license provides OneDrive and SharePoint.' }
         { $_ -in 'DUPLICATE','DUPLICATE_REVIEW' } {
             $extra = if ($tag -eq 'DUPLICATE_REVIEW') { ' Some license coverage could not be verified.' }
-            $product = if ($products) { $products } else { 'the separate license' }
-            "The audit found overlapping coverage for $product. Releasing it depends on keeping each required service enabled in the retained plan.$extra"
+            $product = if ($meta.NotWithMovedPlan.Verified) { $meta.NotWithMovedPlan.Others } elseif ($products) { $products } else { 'the separate license' }
+            $release = Get-LoaReleaseText $meta.NotWithMovedPlan
+            if ($meta.NotWithMovedPlan.All) { $release }
+            else { "The audit found overlapping coverage for $product. Releasing it depends on keeping each required service enabled in the retained plan.$(if ($release) { " $release" })$extra" }
         }
         'SUITE_INVERSION' { 'Review whether one E5 license can replace the suite and its add-ons while preserving required features.' }
         'ENTRA_P2_DOWNGRADE' {
@@ -792,7 +801,7 @@ function Get-LoaFindingText {
                 $keep = "This option assumes continued use of $names for Cloud PC access."
                 $archiving = switch ($facts.Basis) {
                     'PurchasedModernEoa' { ' with Exchange Online Archiving' }
-                    'RetainedModernEoa' { ' with the existing Exchange Online Archiving add-on' }
+                    'RetainedModernEoa' { " with the existing $(if ($facts.ArchiveKeeper) { $facts.ArchiveKeeper } else { 'Exchange Online Archiving add-on' })" }
                 }
                 $detail += " $keep"
                 "$size Consider $plan$archiving if it meets the account's security and app needs. $keep$cost"
@@ -1212,7 +1221,7 @@ function Get-LoaFindingText {
         ScopeNote=$(if ($tag -in 'CA_COMPLIANCE','CA_MDO_COMBINED') { $caView.General.Note }
                     elseif ($tag -eq 'RISK_CA_COMPLIANCE') { $caView.ScopedRisk.Note }
                     else { $scopeNote })
-        Rank=$rank; Savings=$rec.Savings; Comparison=$comparison; Calendar=$calendar.Trim()
+        Release=$meta.NotWithMovedPlan; Rank=$rank; Savings=$rec.Savings; Comparison=$comparison; Calendar=$calendar.Trim()
     }
 }
 
@@ -1332,8 +1341,10 @@ function Get-LoaAccountText {
                     'E5_CONSOLIDATION' { $line = 'E5 consolidation offers no lower price.' }
                     'PURVIEW_UNDERUTILIZED' { $line = 'Consider keeping E5 for planned Purview protections or other required features.' }
                     'DUPLICATE' {
-                        if ($f.Products) { $line = "Keep services covered by $($f.Products) enabled in the retained plan." }
+                        $services = if ($f.Release.Verified) { $f.Release.Others } else { $f.Products }
+                        if ($services) { $line = "Keep services covered by $services enabled in the retained plan." }
                         if ($tags -contains 'SUITE_INVERSION' -and $f.Products) { $line = 'Preserve the overlapping services.' }
+                        if ($f.Release) { $line = "$(if (!$f.Release.All) { "$line " })$(Get-LoaReleaseText $f.Release)" }
                     }
                     'ADMIN_REVIEW' {
                         if ($tags -contains 'SUITE_INVERSION' -and ($c.EmailSend -or $c.EmailRead)) { $line = 'Preserve administrator access and alerts.' }
