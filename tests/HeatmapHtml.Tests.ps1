@@ -7088,9 +7088,9 @@ var navigator = { clipboard: { writeText() {} } };
     }
 }
 
-# Register item 59, owner decisions 85 and 91 (2027-01-02). Each finding of an account states its own saving, so the findings of ONE account
-# can add up to more than the account's figure. The account popup says so where that can happen: two or more findings and a saving.
-# The function is lifted out of the rendered page and RUN; the call site is read off the page the renderer wrote.
+# Register item 59, owner decisions 85, 91, 102 and 107 (2027-01-02). Each finding of an account states its own saving, so the findings of ONE
+# account can add up to more than the account's figure. The account popup says so where that can happen: two or more findings that BOOKED
+# a saving, and a saving on the account. The page's own rows, function and popup are lifted out of the rendered page and RUN.
 Describe 'M365-Heatmap.ps1 -- the overlap sentence under an account''s findings (node)' -Skip:(-not $script:hasNode) {
     BeforeAll {
         # 'Savings Breakdown' is the row's own record of what each finding booked (one TAG=amount pair for each finding that booked above
@@ -7106,7 +7106,8 @@ Describe 'M365-Heatmap.ps1 -- the overlap sentence under an account''s findings 
             (New-OvRow -Upn 'note@c.com' -Name 'One Booked And A Note' -AllTags 'DORMANT;GUEST_REVIEW' -Savings '300' -Breakdown 'DORMANT=300.00'),
             (New-OvRow -Upn 'one@c.com' -Name 'One Finding' -AllTags 'DORMANT' -Savings '250' -Breakdown 'DORMANT=250.00'),
             (New-OvRow -Upn 'zero@c.com' -Name 'A Pair Of Zero' -AllTags 'DORMANT;GUEST_REVIEW' -Savings '200' -Breakdown 'DORMANT=200.00;GUEST_REVIEW=0.00'),
-            (New-OvRow -Upn 'odd@c.com' -Name 'A Pair That Is No Amount' -AllTags 'DORMANT;GUEST_REVIEW' -Savings '200' -Breakdown 'DORMANT=200.00;GUEST_REVIEW=n/a; ;=5')
+            (New-OvRow -Upn 'odd@c.com' -Name 'A Pair That Is No Amount' -AllTags 'DORMANT;GUEST_REVIEW' -Savings '200' -Breakdown 'DORMANT=200.00;GUEST_REVIEW=n/a; ;=5'),
+            (New-OvRow -Upn 'empty@c.com' -Name 'An Empty Record' -AllTags 'DORMANT;GUEST_REVIEW' -Savings '200' -Breakdown '')
         )
         $script:ovHtml = Invoke-Heatmap -Rows $rows -Folder (Join-Path $TestDrive 'overlap-note')
         $older = @(New-HeatmapUserRow -Upn 'old@c.com' -Name 'Older Export' -Category 'Dormant' -AllTags 'DORMANT;GUEST_REVIEW' -Savings '300' -Cost '400')
@@ -7191,6 +7192,8 @@ function popup(u) {
         @{ Upn = 'one@c.com'; Booked = 1 }
         @{ Upn = 'zero@c.com'; Booked = 1 }
         @{ Upn = 'odd@c.com'; Booked = 1 }
+        # The column is there and the cell is empty: that is a count of zero, not an unknown count.
+        @{ Upn = 'empty@c.com'; Booked = 0 }
     ) {
         $u = Invoke-OvJs -Js $script:ovJs -Call "(function () { var u = row('$Upn'); return { booked: u.SavingFindings, tags: Array.isArray(u.RawTags) ? u.RawTags.length : 1 }; })()"
         $u.booked | Should -Be $Booked -Because 'a pair counts when its amount is a number above zero; the number of tags does not decide it'
@@ -7208,6 +7211,7 @@ function popup(u) {
         @{ Case = 'one finding'; Call = "popup(row('one@c.com'))" }
         @{ Case = 'two findings of which one has a pair of zero'; Call = "popup(row('zero@c.com'))" }
         @{ Case = 'two findings of which one has a pair that is no amount'; Call = "popup(row('odd@c.com'))" }
+        @{ Case = 'two findings and an empty record'; Call = "popup(row('empty@c.com'))" }
         @{ Case = 'two booked findings and a saving of 0'; Call = "popup(Object.assign({}, row('two@c.com'), { Savings: 0 }))" }
         @{ Case = 'two booked findings and no saving field'; Call = "popup(Object.assign({}, row('two@c.com'), { Savings: undefined }))" }
     ) {

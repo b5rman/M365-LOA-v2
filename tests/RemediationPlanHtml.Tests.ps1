@@ -4447,27 +4447,85 @@ console.log(JSON.stringify({ rooms: rooms, pool: pool, person: person }));
     }
 }
 
-# Register item 59, owner decisions 85 and 91 (2027-01-02): the account popup of the remediation plan carries the same sentence as the
-# dashboard's, on the same condition, and not in a compliance package (only the compliance segments are listed there).
-Describe 'M365-RemediationPlan.ps1 -- the account popup says nothing about overlapping savings (owner decision 107)' {
+# Register item 59, owner decision 107 (2027-01-02): the remediation plan's account popup does NOT say that savings can overlap. It shows
+# "Savings attributed to this package" and no account total, so the sentence of the assessment dashboard ("The account total counts each
+# license once.") has nothing to point at here. The page's own popup is lifted out of the rendered page and RUN.
+Describe 'M365-RemediationPlan.ps1 -- the account popup says nothing about overlapping savings (owner decision 107)' -Skip:(-not $script:hasNode) {
     BeforeAll {
         $folder = New-FixtureRun -Folder (Join-Path $TestDrive 'overlap-note')
         $script:ovRemHtml = Invoke-Renderer -Folder $folder
+
+        # Only what the popup calls to format a value is a stand-in.
+        $lift = foreach ($p in @('function asArray\(x\)[^\r\n]*', 'function renderUserModal\(u\) \{[\s\S]*?\r?\n\}')) {
+            $m = [regex]::Match($script:ovRemHtml, $p)
+            if (-not $m.Success) { throw "could not lift '$p' out of the rendered HTML" }
+            $m.Value
+        }
+        $script:ovRemPopJs = @'
+var DEMO_applied = false, _modalIsComp = false, _modalPkg = null;
+var __els = {};
+var document = { getElementById: function (id) { if (!__els[id]) { __els[id] = { innerHTML: '' }; } return __els[id]; } };
+function escHtml(s) { return String(s == null ? '' : s); }
+function fmtEur(n) { return String(n); }
+function pbiActivitySection() { return ''; }
+function formatAssessmentAmounts(s) { return s; }
+function formatRec() { return 'FINDINGS'; }
+function formatSupportingFindings(summary, tags, body) { return body; }
+function formatAssessmentField(x) { return '<div id="assessment">' + x + '</div>'; }
+'@ + "`n" + ($lift -join "`n") + "`n" + @'
+function account(change) {
+  return Object.assign({ Name: 'Two Findings', UPN: 'two@c.com', Licenses: 'Microsoft 365 E3', AnnualCostEUR: 400, SavingsEUR: 300,
+    AllTags: 'DORMANT;GUEST_REVIEW', Rec: 'First finding. | Second finding.' }, change || {});
+}
+function popup(u, mode) {
+  DEMO_applied = mode === 'demo';
+  _modalIsComp = mode === 'compliance'; _modalPkg = _modalIsComp ? { Tags: ['GUEST_REVIEW'] } : null;
+  renderUserModal(u);
+  var html = document.getElementById('modal-content').innerHTML;
+  var at = html.indexOf('<div id="assessment">FINDINGS</div>');
+  var back = html.indexOf('Back to package');
+  return { overlap: html.indexOf('overlap') >= 0, assessment: at >= 0, endsWithTheWayBack: back > at && html.slice(at + '<div id="assessment">FINDINGS</div>'.length, back).indexOf('<p') < 0,
+    complete: back > 0, demoNotice: html.indexOf('Hidden in demo mode') > 0 };
+}
+'@
+        function script:Invoke-OvRemPopup {
+            param([string]$Call)
+            $tmp = Join-Path ([System.IO.Path]::GetTempPath()) ("loa-overlap-rem-popup-$([guid]::NewGuid().ToString('N')).js")
+            try {
+                [System.IO.File]::WriteAllText($tmp, ($script:ovRemPopJs + "`nconsole.log(JSON.stringify($Call));"), [System.Text.Encoding]::UTF8)
+                $raw = (& node $tmp 2>&1 | Out-String)
+                if ($LASTEXITCODE -ne 0) { throw "node harness failed (exit $LASTEXITCODE):`n$raw" }
+                return ($raw.Trim() | ConvertFrom-Json)
+            } finally { Remove-Item -Path $tmp -Force -ErrorAction SilentlyContinue }
+        }
     }
 
-    # The popup shows "Savings attributed to this package" and no account total, so the sentence of the assessment dashboard
-    # ("The account total counts each license once.") has nothing to point at here.
     It 'the page holds neither the sentence nor its function' {
         $script:ovRemHtml.Contains('can overlap') | Should -BeFalse
         $script:ovRemHtml.Contains('accountOverlapNote') | Should -BeFalse
     }
 
-    It 'the account popup still ends with the assessment and the way back' {
-        $fn = [regex]::Match($script:ovRemHtml, 'function renderUserModal\(u\) \{[\s\S]*?\r?\n\}').Value
-        $fn | Should -Not -BeNullOrEmpty
-        $at = $fn.IndexOf('h += formatAssessmentField(body);')
-        $at | Should -BeGreaterThan 0
-        $rest = $fn.Substring($at + 'h += formatAssessmentField(body);'.Length)
-        ($rest -replace '\s+', ' ').Trim() | Should -BeLike '} h += ''<div class="modal-section"><a href="#" class="back-link" data-back="1">*Back to package</a></div>''; document.getElementById(''modal-content'').innerHTML = h; }'
+    It 'the popup of an account with two findings and a saving renders its findings and then the way back, with no paragraph between' {
+        $out = Invoke-OvRemPopup -Call 'popup(account())'
+        $out.assessment | Should -BeTrue -Because 'the stand-in assessment is in the popup, so the popup rendered'
+        $out.endsWithTheWayBack | Should -BeTrue -Because 'nothing is written between the findings and the way back'
+        $out.overlap | Should -BeFalse
+    }
+
+    It 'the popup of <Case> renders to its end and says nothing about overlap' -ForEach @(
+        @{ Case = 'two findings, opened from a compliance package'; Call = "popup(account(), 'compliance')"; Assessment = $true }
+        @{ Case = 'an account without assessment text'; Call = "popup(account({ Rec: '' }))"; Assessment = $false }
+    ) {
+        $out = Invoke-OvRemPopup -Call $Call
+        $out.complete | Should -BeTrue
+        $out.assessment | Should -Be $Assessment
+        $out.overlap | Should -BeFalse
+    }
+
+    It 'the popup renders to its end in demo mode, which hides the findings' {
+        $out = Invoke-OvRemPopup -Call "popup(account(), 'demo')"
+        $out.demoNotice | Should -BeTrue
+        $out.complete | Should -BeTrue
+        $out.overlap | Should -BeFalse
     }
 }
