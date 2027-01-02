@@ -10550,7 +10550,8 @@ function Set-LoaSharedActivationHold {
             Metadata.SharedActivationBlockedSkus and the amount as a comparison only. A card that already books nothing gets the question added.
           - Not measured (a failed report, no column, rows that match no account): the amount stays and a booked card says so, unless another license
             keeps the right whatever the report would have said. One bad report must not zero a tenant (owner).
-        The right-sizing view finds a held card by "includes shared computer activation;": change both together.
+        The right-sizing view finds a held card by "includes shared computer activation;" as well, and on an export without the 'Shared Computer
+        Activation Evidence' column by that sentence alone: change both together.
     #>
     param([Parameter(Mandatory)] $Rec, [Parameter(Mandatory)] $Ctx, [AllowNull()] $Tenant, [AllowNull()] $PriorResults)
     if ($null -eq $Rec.Metadata -or $Rec.Metadata['SharedActivationMove'] -isnot [System.Collections.IDictionary]) { return }
@@ -10648,6 +10649,20 @@ function Get-LoaAvdTenantState {
     if ($ev['OtherUserSignIns'] -gt 0) { $answer.State = 'InUse'; return $answer }
     if ($ev['SignInsComplete'] -is [bool] -and $ev['SignInsComplete'] -and $answer.WindowDays -gt 0) { $answer.State = 'NoUse' }
     return $answer
+}
+
+function Get-LoaSharedActivationEvidenceLabel {
+    <#
+    .SYNOPSIS
+        The 'Shared Computer Activation Evidence' CSV cell: 'Used', 'Not used', 'Unreadable', or '' where it was not measured.
+    .DESCRIPTION
+        Register item 34. The reading of this account on the activation report, for the right-sizing view, which reads the export alone and
+        compares these exact texts.
+    #>
+    param([Parameter(Mandatory)] $Ctx)
+    if ($Ctx.SharedComputerActivated -is [bool]) { return $(if ($Ctx.SharedComputerActivated) { 'Used' } else { 'Not used' }) }
+    if ($Ctx.SharedActivationUnreadable -eq $true) { return 'Unreadable' }
+    return ''
 }
 
 # The 'Azure Virtual Desktop Evidence' column: the tenant's answer on every row, for the right-sizing view, which reads the export alone.
@@ -16351,7 +16366,7 @@ Export-ModuleMember -Function @(
     'Test-SkuEntitlesWindowsEnterprise',
     'Get-CpcPrereqSurvivors',
     'Get-LoaAvdSurvivor', 'Test-LoaSkuCarriesSharedActivation', 'Get-LoaSharedActivationSurvivor', 'Set-LoaSharedActivationHold',
-    'Test-LoaSkuCarriesAvdRight', 'Set-LoaAvdRightsHold', 'Get-LoaAvdMoveCardTags', 'Get-LoaAvdKeptClause', 'Get-LoaAvdTenantState', 'Get-LoaCloudPcHolderUpns', 'Get-LoaAvdEvidenceLabel', 'ConvertFrom-LoaAvdEvidenceLabel',
+    'Get-LoaSharedActivationEvidenceLabel', 'Test-LoaSkuCarriesAvdRight', 'Set-LoaAvdRightsHold', 'Get-LoaAvdMoveCardTags', 'Get-LoaAvdKeptClause', 'Get-LoaAvdTenantState', 'Get-LoaCloudPcHolderUpns', 'Get-LoaAvdEvidenceLabel', 'ConvertFrom-LoaAvdEvidenceLabel',
     'Test-ComplianceTokenSurvives',
     'Get-SkuTokenSupply',
     'Test-SkuCarriesArchiveAddOnBase',

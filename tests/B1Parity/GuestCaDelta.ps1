@@ -20,8 +20,78 @@ function Set-GuestCaWording($Expected,$Actual,$Name,$Variant) {
     }
 }
 
+# Two columns close the export since the view follows the plan a booked card names. The reference has neither.
+# Only the cards of the callers below name a plan, and no account of any schedule uses shared computer activation.
+function Add-GuestCaColumns($Exports,$Actual,$Plans) {
+    if ($Exports.Count -ne $Actual.Count) { throw 'Export count' }
+    for ($i=0;$i -lt $Exports.Count;$i++) {
+        $plan=if ($Plans.ContainsKey($i)) { $Plans[$i] } else { '' }
+        if ($Actual[$i]['Booked Move Plans'] -cne $plan) { throw "Unexpected booked plan at $($i+1)" }
+        if ($Actual[$i]['Shared Computer Activation Evidence'] -cne 'Not used') { throw "Unexpected shared activation at $($i+1)" }
+        $Exports[$i]['Booked Move Plans']=$plan
+        $Exports[$i]['Shared Computer Activation Evidence']='Not used'
+    }
+}
+
+# The view shows the plan the card names, at what the card booked. Positions 6 (no activity) and 10 (archive rescue)
+# go to Office 365 E1 with the Entra ID P1 cost, 294.72. Before, both showed Microsoft 365 F3 at 366.96.
+function Set-GuestCaBookedPlans($Record) {
+    foreach ($i in 5,9) {
+        $alt=$Record.Alternatives[$i]
+        if ($alt.TargetBaseSku -cne 'SPE_F1' -or (ConvertTo-GuestCaCents $alt.DeltaBaseAnnualEUR) -ne 36696 -or $alt.Slices.Count -ne 1) {
+            throw "Unexpected plan at position $($i+1)"
+        }
+        $alt.TargetBaseSku='STANDARDPACK'
+        $alt.TargetTier='E1'
+        $alt.TargetStack=@('STANDARDPACK')
+        $alt.TargetBaseListMonthlyEUR=8.7d
+        $alt.ComplianceAddOnMonthlyEUR=6.41d
+        $alt.ComplianceAddOnParts=@('Conditional Access (Entra ID P1)')
+        $alt.TargetBaseMonthlyEUR=15.11d
+        $alt.DeltaBaseMonthlyEUR=24.56d
+        $alt.DeltaBaseAnnualEUR=294.72d
+        $alt.BlockCodes=@('INTUNE_ENTITLEMENT')
+        $alt.Realization='Committed'
+        $alt.Confidence='Review'
+        $alt.Divergence=$false
+        $alt.DivergenceNote=''
+        $slice=$alt.Slices[0]
+        $slice.ToSku='STANDARDPACK'
+        $slice.MonthlyEUR=24.56d
+        $slice.Realized=$true
+        $slice.Bucket='Committed'
+        if ($i -eq 5) { $slice.RealizingTags=@($slice.RealizingTags)+'NO_ACTIVITY' }
+        $alt.Evidence='Current base Microsoft 365 E3 (E3, WithTeams) at EUR 39.67/mo -- usage alone indicates F3 (WithTeams), and the assessment booked a move to Office 365 E1 for this account, so this view follows it. Target Office 365 E1 at EUR 15.11/mo -- base delta EUR 24.56/mo (EUR 294.72/yr). Conditional Access scope could not be fully confirmed. The estimate retains the Entra ID P1 cost. Note: the identified target does not carry the Intune device management the current base provides -- enrollment coverage is not priced into this view.'
+    }
+    # Position 6 was additional (366.96) and is captured now, 294.72. Position 10 was captured at 366.96, 72.24 too much.
+    $Record.Committed=((ConvertTo-GuestCaCents $Record.Committed)+29472-7224)/100d
+    $Record.Additional=((ConvertTo-GuestCaCents $Record.Additional)-36696)/100d
+}
+
+# The guest without a mailbox: card 080 books Microsoft 365 F1 at 443.28. The view showed that plan already, but took the
+# card for a move to F3, counted 366.96 as captured and reported two different plans.
+function Set-GuestCaBookedNoMail($Variant) {
+    $alt=$Variant.Alternatives[0]
+    if ($alt.TargetBaseSku -cne 'M365_F1' -or $alt.Slices.Count -ne 2 -or (ConvertTo-GuestCaCents $Variant.Committed) -ne 36696 -or
+        (ConvertTo-GuestCaCents $Variant.Additional) -ne 7632) { throw 'Unexpected NoMail plan' }
+    $alt.Slices=@($alt.Slices[0])
+    $alt.Slices[0].MonthlyEUR=36.94d
+    $alt.Divergence=$false
+    $alt.DivergenceNote=''
+    $alt.Confidence='Medium'
+    $Variant.Committed=443.28d
+    $Variant.Additional=0d
+}
+
 function Get-GuestCaExpected($Baseline,$Actual,$Case,$ZeroControl) {
     $name=$Case.Name
+    Add-GuestCaColumns $Baseline.Export $Actual.Export $(if ($name -in 'DirectIn','DirectOut') { @{5='NO_ACTIVITY=STANDARDPACK';9='FRONTLINE_RESCUE=STANDARDPACK'} } else { @{} })
+    # The role schedules have no variants.
+    foreach ($variant in @(if ($Baseline.GuestVariants) { $Baseline.GuestVariants.psbase.Keys })) {
+        Add-GuestCaColumns $Baseline.GuestVariants[$variant].Export $Actual.GuestVariants[$variant].Export $(
+            if ($variant -eq 'NoMail') { @{0='FRONTLINE=M365_F1'} } else { @{} })
+        if ($variant -eq 'NoMail') { Set-GuestCaBookedNoMail $Baseline.GuestVariants[$variant] }
+    }
     if ($name -eq 'DirectOut') {
         # All six controls now include the sponsor and license value wording.
         $e=ConvertTo-Json -InputObject $Baseline -Depth 80 -Compress -WarningAction Stop | ConvertFrom-Json -AsHashtable -DateKind String
@@ -30,21 +100,7 @@ function Get-GuestCaExpected($Baseline,$Actual,$Case,$ZeroControl) {
         foreach ($variant in 'Shared','NoMail','BreakEven','Small','Covered','AddOn') {
             Set-GuestCaWording $e.GuestVariants[$variant] $Actual.GuestVariants[$variant] $name $variant
         }
-        # Position 10 is the archive rescue. Its card books 294.72, less than the base move to F3 (366.96):
-        # the view counts what the card booked as captured and shows the rest, 72.24, as additional.
-        $alt=$e.Alternatives[9]
-        if ($e.Export[9].'Savings Breakdown' -cne 'FRONTLINE_RESCUE=294.72' -or $alt.Slices.Count -ne 1 -or
-            $alt.Slices[0].Bucket -cne 'Committed' -or (ConvertTo-GuestCaCents $alt.Slices[0].MonthlyEUR) -ne 3058 -or
-            (ConvertTo-GuestCaCents $alt.DeltaBaseAnnualEUR) -ne 36696) { throw 'Unexpected archive rescue DirectOut' }
-        $rest=ConvertTo-Json -InputObject $alt.Slices[0] -Depth 20 -Compress -WarningAction Stop | ConvertFrom-Json -AsHashtable -DateKind String
-        $alt.Slices[0].MonthlyEUR=24.56d
-        $rest.MonthlyEUR=6.02d
-        $rest.Realized=$false
-        $rest.Bucket='Additional'
-        $alt.Slices=@($alt.Slices[0],$rest)
-        $alt.Evidence+=' The package the plan files this account under booked less than this base move and may name another plan -- only what it booked counts as captured; review which plan applies.'
-        $e.Committed=((ConvertTo-GuestCaCents $e.Committed)-7224)/100d
-        $e.Additional=((ConvertTo-GuestCaCents $e.Additional)+7224)/100d
+        Set-GuestCaBookedPlans $e
         return $e
     }
     if ($Case.Current -eq $Case.Future) { return $Baseline }
@@ -96,6 +152,7 @@ function Get-GuestCaExpected($Baseline,$Actual,$Case,$ZeroControl) {
     $wanted=switch ($name) { DirectIn { 2 } List { 1 } default { 0 } }
     if ($retitled -ne $wanted) { throw "Unexpected retitled packages $name ($retitled)" }
     if ($name -notin 'DirectIn','List') { return $e }
+    if ($name -eq 'DirectIn') { Set-GuestCaBookedPlans $e }
     foreach ($variant in Get-GuestCaVariantLedger) {
         $key=$variant.Name
         $amount=if ($name -eq 'List') { [int]$variant.FutureList } else { [int]$variant.FutureIn }
