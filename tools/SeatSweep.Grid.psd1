@@ -2799,6 +2799,25 @@
         @('Office_365_E3_(no_Teams)', 'Microsoft_365_E3_(no_Teams)'),
         @('SPE_E3', 'ENTERPRISEPACK'),
         @('ENTERPRISEPACK', 'SPE_E3'),
+        # Register item 70: 080 prices its frontline move on the suite that stays, as 255 and 090 do. Four more pairs with the suite that 070
+        # removes listed first: an E5 that stays (180's voice swap), two Microsoft 365 suites, two Business suites, and two Office 365 E3
+        # spellings (190's move to Office 365 E1). The opposite order of the first is the stack SPE_E5 + ENTERPRISEPACK.
+        @('ENTERPRISEPACK', 'SPE_E5'),
+        @('SPE_E3', 'SPE_E5'),
+        @('O365_BUSINESS_PREMIUM', 'SPB'),
+        @('Office_365_E3_(no_Teams)', 'ENTERPRISEPACK'),
+        # The control of item 70: two suites of which 070 puts neither forward. 080 keeps its pick there.
+        @('ENTERPRISEPACK', 'SPB'),
+        # Register item 60: an Intune Suite beside a base on which 232 writes its note at 0. On a disabled room card 160 removes the Suite.
+        @('SPE_E3', 'INTUNE_SUITE'),
+        # Register item 56: 195 consolidates a Business Basic without Teams with the desktop apps license; 256 books the same Basic without the guard.
+        # The pair with Teams, where 090 books it as well, is on the grid above.
+        @('Microsoft_365_Business_Basic_EEA_(no_Teams)', 'O365_BUSINESS'),
+        # Register item 74: a license that 070 calls covered by the suite which 080 moves to a smaller plan. Microsoft 365 F3 covers both of the first two,
+        # Office 365 E1 and Business Basic cover none of the three. SPE_E3 + EMS and the two E5 stacks of the rule were on the grid already.
+        @('SPE_E3', 'AAD_PREMIUM'),
+        @('SPE_E3', 'INTUNE_A'),
+        @('SPB', 'AAD_PREMIUM'),
         # Two licences whose Microsoft product name says free: Business Apps (free) and Microsoft
         # Teams Trial. Both were named and unpriced, with no bundle row or profile, and neither part
         # number carries a trial or free marker, so a rule that reads the NAME would take them for

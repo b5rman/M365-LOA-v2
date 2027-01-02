@@ -53548,12 +53548,11 @@ Describe 'BF-167 -- 080-FrontlinePipeline rescue netting reads the entitlement, 
         $rec.Text | Should -Not -Match 'Required identity/security add-ons'
     }
 
-    It 'CLAIMED SURVIVOR (verify-agent HIGH): the same standalone MDO P1 booked by 070 as redundant is NOT a survivor -- the netting stays, chained' {
-        # SPE_E3 + ATP_ENTERPRISE: 070 (Priority 70, runs first) books the standalone at full
-        # cost as redundant-with-suite. Releasing the rescue netting on the strength of that
-        # very licence surviving would sum both claims on one row -- so a prior-claimed SKU is
-        # excluded from the survivor pool and the netting stays, exactly as pre-PR.
-        $s070 = $script:allScenarios | Where-Object { $_.Tag -eq 'DUPLICATE' }
+    It 'CLAIMED SURVIVOR (verify-agent HIGH): the same standalone MDO P1 that an earlier card claims is NOT a survivor -- the netting stays, chained' {
+        # SPE_E3 + ATP_ENTERPRISE, the standalone claimed at full cost for a reason other than the suite
+        # that moves. Releasing the rescue netting on the strength of that very licence surviving would
+        # sum both claims on one row -- so a prior-claimed SKU is excluded from the survivor pool.
+        $s070 = New-B2wClaim -Tag 'DUPLICATE' -Sku 'ATP_ENTERPRISE' -Savings 20.76
         $ctx = New-B167Ctx -SkuList @('SPE_E3', 'ATP_ENTERPRISE')
         $ctx.MdoCoverageNonBuiltIn = $true
         $res = @(Invoke-Scenarios -Scenarios @($s070, $script:b167s080) -Context $ctx -TenantContext (New-B167Tenant))
@@ -53566,6 +53565,16 @@ Describe 'BF-167 -- 080-FrontlinePipeline rescue netting reads the entitlement, 
         $netted = [math]::Round(((Get-SkuMonthlyPrice 'SPE_E3') - (Get-SkuMonthlyPrice 'STANDARDPACK') - (Get-SkuMonthlyPrice 'ATP_ENTERPRISE')) * 12, 2)
         $rec.Savings | Should -Be $netted -Because 'the MDO netting must stay while 070 books the standalone for removal'
         $rec.Text | Should -Match 'Required identity/security add-ons' -Because 'the positive counterpart must disclose the cost retained in the target comparison'
+    }
+
+    It 'REGISTER ITEM 74: 070 claims the standalone MDO P1 only because of the suite that moves, so it stays and the netting releases, chained' {
+        $s070 = $script:allScenarios | Where-Object { $_.Tag -eq 'DUPLICATE' }
+        $ctx = New-B167Ctx -SkuList @('SPE_E3', 'ATP_ENTERPRISE')
+        $ctx.MdoCoverageNonBuiltIn = $true
+        $res = @(Invoke-Scenarios -Scenarios @($s070, $script:b167s080) -Context $ctx -TenantContext (New-B167Tenant))
+        @($res | Where-Object { $_.Tag -in @('DUPLICATE', 'DUPLICATE_REVIEW') }).Count | Should -Be 0
+        @($res | Where-Object Tag -eq 'DUPLICATE_NOTE')[0].Metadata['KeptWithMovedPlan'] | Should -Be @('ATP_ENTERPRISE')
+        @($res | Where-Object Tag -eq 'FRONTLINE_RESCUE')[0].Savings | Should -Be ([math]::Round(((Get-SkuMonthlyPrice 'SPE_E3') - (Get-SkuMonthlyPrice 'STANDARDPACK')) * 12, 2))
     }
 
     It 'SCOPE PIN: $rescueBundleKnown stays ROW-ONLY -- disabling every bundled plan does not make the bundle unknowable' {
@@ -54279,12 +54288,11 @@ Describe 'FU-13 -- 080-FrontlinePipeline standard F3/F1 path nets MDO only when 
         $rec.Text | Should -Match 'already provides Defender for Office 365'
     }
 
-    It 'CLAIMED SURVIVOR: a standalone MDO P1 that 070 already books as redundant is NOT a survivor -- the netting stays, chained' {
-        # 070-DuplicateDetection runs first (Priority 70) and books the standalone
-        # ATP_ENTERPRISE at full cost as redundant-with-suite. Releasing this netting on the
+    It 'CLAIMED SURVIVOR: a standalone MDO P1 that an earlier card claims is NOT a survivor -- the netting stays, chained' {
+        # The claim has a reason other than the suite that moves. Releasing this netting on the
         # strength of a licence the same row removes would leave the seat on F3 with NO
         # Defender for Office 365 while the policy scope still applies.
-        $s070 = $script:allScenarios | Where-Object { $_.Tag -eq 'DUPLICATE' }
+        $s070 = New-B2wClaim -Tag 'DUPLICATE' -Sku 'ATP_ENTERPRISE' -Savings 20.76
         $ctx = New-F13Ctx -SkuList @('SPE_E3', 'ATP_ENTERPRISE')
         $ctx.MdoCoverageNonBuiltIn = $true
         $res = @(Invoke-Scenarios -Scenarios @($s070, $script:f13s080) -Context $ctx -TenantContext (New-F13Tenant))
@@ -54296,6 +54304,17 @@ Describe 'FU-13 -- 080-FrontlinePipeline standard F3/F1 path nets MDO only when 
         $rec | Should -Not -BeNullOrEmpty
         $rec.Savings | Should -Be $script:f13Netted -Because 'the claimed licence is excluded from the survivor pool, so the netting stands'
         $rec.Text | Should -Not -Match 'already provides Defender for Office 365'
+    }
+
+    It 'REGISTER ITEM 74: 070 claims the standalone MDO P1 only because of the suite that moves, so it stays and the netting releases, chained' {
+        $s070 = $script:allScenarios | Where-Object { $_.Tag -eq 'DUPLICATE' }
+        $ctx = New-F13Ctx -SkuList @('SPE_E3', 'ATP_ENTERPRISE')
+        $ctx.MdoCoverageNonBuiltIn = $true
+        $res = @(Invoke-Scenarios -Scenarios @($s070, $script:f13s080) -Context $ctx -TenantContext (New-F13Tenant))
+        @($res | Where-Object { $_.Tag -in @('DUPLICATE', 'DUPLICATE_REVIEW') }).Count | Should -Be 0
+        $rec = @($res | Where-Object Tag -eq 'FRONTLINE')[0]
+        $rec.Savings | Should -Be $script:f13Gross
+        $rec.Text | Should -Match 'already provides Defender for Office 365'
     }
 
     It 'CLAIMED SURVIVOR CONTROL: a Savings=0 prior claim on the standalone does NOT strip it from the survivor pool' {

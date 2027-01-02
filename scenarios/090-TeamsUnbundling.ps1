@@ -238,9 +238,10 @@
             }
         }
         if ($frontlineClaimedSkus -contains $tuSku) { return $null }
-        # Seat sweep of register item 38 (2027-01-01): 080 prices its frontline move on its own first suite, which can be the one 070 removes as a duplicate. The frontline plan is
-        # then proposed for the person, and a no-Teams swap of the suite that stays beside it proposes a second, different plan for the same person. This card stands down there, as
+        # Seat sweep of register item 38 (2027-01-01): where a frontline card prices a suite that 070 removes as a duplicate, the frontline plan is
+        # proposed for the person, and a no-Teams swap of the suite that stays beside it proposes a second, different plan for the same person. This card stands down there, as
         # it did before item 38 moved its pick. Savings-aware (the list above holds booked cards only) and limited to a frontline card on a license 070 put forward. TWIN: 255.
+        # Since register item 70 080 no longer picks such a suite, so no card of today reaches this line: it stays for a frontline card that would.
         if (@($frontlineClaimedSkus | Where-Object { Test-SkuClaimedByPrior -PriorResults $priorResults -Tags @('DUPLICATE', 'DUPLICATE_REVIEW') -Sku $_ -HoldSafe }).Count -gt 0) { return $null }
 
         # BF-078, SKU-precise half (see the $suiteInversionClaimedSkus090 collection block

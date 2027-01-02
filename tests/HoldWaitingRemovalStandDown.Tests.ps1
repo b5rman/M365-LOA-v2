@@ -304,13 +304,12 @@ BeforeDiscovery {
     )
     # The other cards that read the tag's presence, each on its own licences beside a use that leaves 090 out of the way (Teams use)
     # or beside 090. Amounts at list price. Books = every tag that books, Row = the row total: both are the same without card 030.
-    # On Business Basic + Apps for Business 090 and 195 both claim the Business Basic, on an account that signs in too: that overlap is
-    # older than card 030's marker and is a question of card 195.
+    # On Business Basic + Apps for Business 195 books the pair and 090's card beside it is a EUR 0 note (register item 56).
     $script:hbInUseCards = @(
         @{ Card = 'TEAMS_STANDALONE_SHELFWARE'; Amount = 88.80d; Row = 88.80d; Books = @('TEAMS_STANDALONE_SHELFWARE'); Skus = @('Microsoft_Teams_EEA_New'); Seat = @{ Traits = @('never'); Override = @{ UsesDesktop = $true; HasAnyActivity = $true } } }
         @{ Card = 'BUNDLE';                     Amount = 69.12d; Row = 69.12d; Books = @('BUNDLE'); Skus = @('ENTERPRISEPACK', 'EMS', 'WIN10_PRO_ENT_SUB'); Seat = @{ Traits = @('never', 'teamsLowUse') } }
         @{ Card = 'BIZ_PREMIUM_INVERSION';      Amount = 83.40d; Row = 83.40d; Books = @('BIZ_PREMIUM_INVERSION'); Skus = @('O365_BUSINESS_PREMIUM', 'AAD_PREMIUM', 'INTUNE_A'); Seat = @{ Traits = @('never', 'teamsLowUse') } }
-        @{ Card = 'FRANKENSTEIN_BUNDLE';        Amount = 62.16d; Row = 79.80d; Books = @('FRANKENSTEIN_BUNDLE', 'TEAMS_UNBUNDLING'); Skus = @('O365_BUSINESS_ESSENTIALS', 'O365_BUSINESS'); Seat = @{ Traits = @('never', 'fwdOneSend') } }
+        @{ Card = 'FRANKENSTEIN_BUNDLE';        Amount = 62.16d; Row = 62.16d; Books = @('FRANKENSTEIN_BUNDLE'); Skus = @('O365_BUSINESS_ESSENTIALS', 'O365_BUSINESS'); Seat = @{ Traits = @('never', 'fwdOneSend') } }
         @{ Card = 'VISIO_SEEDED';               Amount = 51.60d; Row = 74.52d; Books = @('TEAMS_UNBUNDLING', 'VISIO_SEEDED'); Skus = @('O365_BUSINESS_PREMIUM', 'VISIOONLINE_PLAN1'); Seat = @{ Traits = @('never'); Override = @{ SPTotal = 5; HasAnyActivity = $true } } }
         @{ Card = 'CALLING_PLAN_SHELFWARE';     Amount = 124.80d; Row = 124.80d; Books = @('CALLING_PLAN_SHELFWARE'); Skus = @('ENTERPRISEPACK', 'MCOPSTN1'); Seat = @{ Traits = @('never', 'teamsLowUse'); Pstn = $true }; OtherWithout030 = @('E3_TO_E1') }
     )

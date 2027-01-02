@@ -163,7 +163,7 @@
         # is still live.
         #
         # SKU-PRECISE, and that is why the guard had to move below the pick: 080 emits at most
-        # one rec about ITS OWN $userPremiumSku (first premium-suite match in SkuList order)
+        # one rec about ITS OWN $userPremiumSku (first premium suite in SkuList order that 070 has not put forward)
         # while this scenario picks $e5Sku through a three-tier priced-target-preferred scan.
         # On a two-suite co-hold (e.g. SPE_E3 + SPE_E5) those land on different licences, and a
         # positive claim about the E3 must not delete the E5 finding. $e5Sku does not exist at

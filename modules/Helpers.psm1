@@ -9196,6 +9196,25 @@ function Get-AvailableDataTokens {
     return ,[string[]]$tokens.ToArray()
 }
 
+function Test-SkuKeptWithMovedPlan {
+    <#
+    .SYNOPSIS
+        $true when a booked move of a suite withdrew 070's claim on this license, which then stays with the new plan (register item 74).
+    .DESCRIPTION
+        Set-LoaDuplicateClaimKept stamps the licenses on 070's card (Metadata.KeptWithMovedPlan). 080 is the one mover that runs before 081, 205, 210, 230, 232 and 240.
+        Those cards and 275 ask this: the withdrawn claim does not open the license to another card.
+    #>
+    param([AllowNull()] $PriorResults, [Parameter(Mandatory)] [string]$Sku)
+    if ($null -eq $PriorResults) { return $false }
+    foreach ($tag in 'DUPLICATE', 'DUPLICATE_REVIEW', 'DUPLICATE_NOTE') {
+        if (-not $PriorResults.ContainsKey($tag)) { continue }
+        foreach ($rec in @($PriorResults[$tag])) {
+            if ($null -ne $rec -and $rec.Metadata -and $rec.Metadata.ContainsKey('KeptWithMovedPlan') -and @($rec.Metadata['KeptWithMovedPlan']) -contains $Sku) { return $true }
+        }
+    }
+    return $false
+}
+
 function Test-SkuClaimedByPrior {
     <#
     .SYNOPSIS
@@ -9592,8 +9611,8 @@ function Complete-LoaMoveClaim {
         activation) comes later and is NOT waited for: a move held there has already been settled here.
         - Metadata.PendingKeptDuplicates (@{ Skus; MovedSku; TargetSku; Reattributed }, from 255 and 256): 070's claim on those licenses is
           withdrawn only where this card still books (Set-LoaDuplicateClaimKept);
-        - Metadata.PendingTakeOver (the booked 255 or 090 cards on the suite 256 priced): where this card still books MORE
-          than those cards together, they become EUR 0 notes (Set-LoaCardTakenOver) and this card owns the license; where it
+        - Metadata.PendingTakeOver (the booked 255 or 090 cards on the suite 256 priced; the booked 090 card on the Business Basic
+          195 consolidates, register item 56): where this card still books MORE than those cards together, they become EUR 0 notes (Set-LoaCardTakenOver) and this card owns the license; where it
           does not, this card is not filed at all (the answer is $false) and the earlier cards keep their saving.
         Both keys are working data and leave the card here. Answers $true when the card is to be filed.
     #>
@@ -9643,16 +9662,17 @@ function Complete-LoaMoveClaim {
 function Set-LoaCardTakenOver {
     <#
     .SYNOPSIS
-        Turns a booked card into a EUR 0 note because a later card books more on the same license (register item 38).
+        Turns a booked card into a EUR 0 note because a later card books more on the same license (register items 38 and 56).
     .DESCRIPTION
-        One license is counted once: the later card (256's standalone Exchange plan) owns it, so this card keeps its tag,
+        One license is counted once: the later card (256's standalone Exchange plan, or 195's Business Standard) owns it, so this card keeps its tag,
         books nothing, claims no license, names no target, feeds no remediation package and moves to Priority 282, where it
         cannot win the row's category from a card that books. Metadata.TakenOverBy names the later card's tag.
     #>
     param([Parameter(Mandatory)] $Rec, [Parameter(Mandatory)] $By)
     $sku = if ($Rec.Metadata.ContainsKey('FlaggedSkus')) { @($Rec.Metadata['FlaggedSkus'])[0] } else { $null }
     $name = if ($sku) { Resolve-SkuFriendlyName ([string]$sku) } else { 'This license' }
-    $Rec.Text = "$name is also assessed for a move to a standalone Exchange Online plan, which saves more than the change considered here. The two are alternatives for the same license, so no saving is counted for it here."
+    $other = if ([string]$By.Tag -eq 'FRANKENSTEIN_BUNDLE') { 'for one combined plan together with the separate desktop apps license' } else { 'for a move to a standalone Exchange Online plan' }
+    $Rec.Text = "$name is also assessed $other, which saves more than the change considered here. The two are alternatives for the same license, so no saving is counted for it here."
     $Rec.Savings = [decimal]0
     $Rec.Confidence = 'Review'
     $Rec.Tier = 2
@@ -16273,6 +16293,7 @@ Export-ModuleMember -Function @(
     'Get-AvailableDataTokens',
     'Test-DisabledForRemoval',
     'Test-SkuClaimedByPrior',
+    'Test-SkuKeptWithMovedPlan',
     'Get-WinningRecommendation',
     'Get-PriorClaimedSkus',
     'Get-LoaDuplicateClaimsOnMovedSuite',

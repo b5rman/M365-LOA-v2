@@ -377,7 +377,8 @@ Describe 'Compliance netting reads the union for what the user has and the per-l
         $per = Get-EsTagSavings (Invoke-EsGridSeat -Shape 'exMeasuredArchiveWebCaMdoDisEmsEntraP1' -Skus @('SPE_E3', 'EMS')) 'FRONTLINE_RESCUE'
         $flat = Get-EsTagSavings (Invoke-EsGridSeat -Shape 'exMeasuredArchiveWebCaMdoDisEmsEntraP1' -Skus @('SPE_E3', 'EMS') -NoLicenseMap) 'FRONTLINE_RESCUE'
         $twin.Count | Should -Be 1
-        $per | Should -Be $twin -Because 'the netting the all-on seat carries'
+        # Register item 74: the EMS stays with Office 365 E1, so with its Entra ID P1 on no replacement is bought; switched off, it supplies none.
+        ($twin[0] - $per[0]) | Should -Be ([decimal](Get-SkuMonthlyPrice 'AAD_PREMIUM') * 12) -Because 'only a live Entra ID P1 on the EMS that stays releases the replacement'
         ($flat[0] - $per[0]) | Should -Be ([decimal](Get-SkuMonthlyPrice 'AAD_PREMIUM') * 12) -Because 'CONTROL: the flat reading skipped the Entra ID P1 replacement'
     }
     It '080 keeps netting Defender beside a standalone an earlier card removes, with the suite''s own Defender plan off' {

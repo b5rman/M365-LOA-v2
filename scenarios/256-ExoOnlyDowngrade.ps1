@@ -138,7 +138,7 @@
         # BF-138: 080-FrontlinePipeline proposes an F3/F1 replacement for the SAME suite this
         # scenario would swap for a standalone Exchange plan. SAVINGS-AWARE (a hedged 080 card
         # retains the licence, so the alternative stands) and SKU-PRECISE against $userSuite --
-        # 080 emits at most one rec about its own first premium-suite match, which on a
+        # 080 emits at most one rec about its own first premium suite that 070 has not put forward, which on a
         # two-suite co-hold need not be the suite this scenario priced. Collected here with
         # the sibling tag guards; tested below, where the pick exists.
         #
@@ -378,6 +378,10 @@
         # Placed here because the pick is what the claim has to be compared against -- the
         # earlier, tag-wide form deleted this card for a seat whose OTHER suite 185 claimed.
         if ($bundleClaimedSkus256 -contains $userSuite) { return $null }
+        # Register item 56: 195 already books this Business Basic in its consolidation with the desktop apps license onto Business Standard (62.16, beside 34.44 here). Savings-aware: a card of 195
+        # that books nothing leaves this route open.
+        $consolidated256 = if ($priorResults.ContainsKey('FRANKENSTEIN_BUNDLE')) { Get-PriorClaimedSkus -PriorResults @{ FRANKENSTEIN_BUNDLE = $priorResults['FRANKENSTEIN_BUNDLE'] } } else { @() }
+        if ($consolidated256 -contains $userSuite) { return $null }
         # BF-138 / BF-146, same placement rule and same reason (see each collection block
         # above): 080, 180, 255 and 250 each price ONE licence and stamp it, so each claim is
         # tested against the suite THIS scenario priced rather than against the tag alone.

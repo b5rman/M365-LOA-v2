@@ -67,6 +67,8 @@
         # the helper checks both 070 tags the same way, so this is a behaviour-preserving
         # consolidation onto the single source of truth.
         if (Test-SkuClaimedByPrior -PriorResults $priorResults -Tags @('DUPLICATE','DUPLICATE_REVIEW') -Sku 'EXCHANGESTANDARD') { return $null }
+        # Register item 74: 070 withdrew its claim because 080 moves the suite; this license stays with the new plan.
+        if (Test-SkuKeptWithMovedPlan -PriorResults $priorResults -Sku 'EXCHANGESTANDARD') { return $null }
 
         # 130 publishes the complete source stack it removes when its legacy-protocol route
         # books money. That route and this Kiosk swap are alternative targets for the same

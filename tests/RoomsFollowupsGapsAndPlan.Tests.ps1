@@ -1173,8 +1173,9 @@ Describe 'C3 -- the remediation plan: a Rooms licence beside Microsoft 365 E3 ke
     }
 
     It 'an unrelated valid action on the same account is preserved: E3 + Rooms Pro + a standalone Entra ID P1 still books 070''s duplicate through the user suite, and the plan''s package carries the twin''s amount' {
-        $twin = Get-RfcRun -Key 'dup-twin' -Build { New-RfcSeat -Skus @('SPE_E3', 'AAD_PREMIUM') -MailboxMb 2500 -WebApps }
-        $held = Get-RfcRun -Key 'dup-rooms' -Build { New-RfcSeat -Skus @('SPE_E3', 'AAD_PREMIUM', 'Microsoft_Teams_Rooms_Pro') -MailboxMb 2500 -WebApps }
+        # No web-only use here: 080 would move the E3, and the standalone P1 would stay with the new plan (register item 74).
+        $twin = Get-RfcRun -Key 'dup-twin' -Build { New-RfcSeat -Skus @('SPE_E3', 'AAD_PREMIUM') -MailboxMb 2500 }
+        $held = Get-RfcRun -Key 'dup-rooms' -Build { New-RfcSeat -Skus @('SPE_E3', 'AAD_PREMIUM', 'Microsoft_Teams_Rooms_Pro') -MailboxMb 2500 }
         $twinCard = Get-RfcCards -Recs $twin.Run.Recs -Tags @('DUPLICATE')
         $twinCard.Count | Should -Be 1 -Because "non-vacuity: the twin's duplicate -- $(Get-RfcTexts $twin.Run.Recs)"
         $heldCard = Get-RfcCards -Recs $held.Run.Recs -Tags @('DUPLICATE')
