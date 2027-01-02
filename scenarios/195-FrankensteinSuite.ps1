@@ -546,6 +546,14 @@
                 $rec.Savings = if ($frontlineClaimed195) { 0 } else { $annSavingsBI }
                 $rec.Confidence = if ($frontlineClaimed195) { 'Review' } else { 'High' }
                 $rec.Tier = 2
+                # A booked card names the two licenses it replaces, so a later card (256 on the Business Basic) does not book one of them again.
+                if ($rec.Savings -gt 0) { $rec.Metadata.FlaggedSkus = [string[]]@($basicSku, $appsSku) }
+                # Register item 56 (owner decision 71, option A): 090 books the edition without Teams of this same Business Basic, and the row added both cards (62.16 + 17.64). The
+                # consolidation keeps the license where it books more, as 256 does; the engine turns 090's card into a EUR 0 note once the holds have run (Helpers' Complete-LoaMoveClaim).
+                if ($rec.Savings -gt 0 -and $priorResults.ContainsKey('TEAMS_UNBUNDLING')) {
+                    $takeOver195 = @($priorResults['TEAMS_UNBUNDLING'] | Where-Object { $_.Savings -gt 0 -and $_.Metadata -and $_.Metadata.ContainsKey('FlaggedSkus') -and @($_.Metadata['FlaggedSkus']) -contains $basicSku })
+                    if ($takeOver195.Count -gt 0) { $rec.Metadata['PendingTakeOver'] = $takeOver195 }
+                }
                 $results.Add($rec)
             }
         }

@@ -141,7 +141,7 @@
         #
         # FRONTLINE / FRONTLINE_RESCUE stay, SAVINGS-AWARE and SKU-PRECISE against $userE3
         # (resolved at :36, above this guard -- no move needed). 080 emits at most one rec
-        # about its OWN first premium-suite match, and both E5 and E3 spellings are
+        # about its OWN first premium suite that 070 has not put forward, and both E5 and E3 spellings are
         # premium-suite members, so on an SPE_E5 + SPE_E3 co-hold the two scans land on
         # different seats and a claim on the E5 must not delete this E3's downgrade. That
         # shape matters here specifically: 190's own E1 leg is ENTERPRISEPACK-only, so on
@@ -159,10 +159,11 @@
             }
         }
         if ($frontlineClaimedSkus255 -contains $userE3) { return $null }
-        # Seat sweep of register item 38 (2027-01-01): 080 prices its frontline move on its own first suite, which can be the one 070 removes as a duplicate (Office 365 E3 beside
-        # Microsoft 365 E3). The frontline plan is then proposed for the person, and a move of the suite that stays to Office 365 E1 beside it proposes a second, different plan for
+        # Seat sweep of register item 38 (2027-01-01): where a frontline card prices a suite that 070 removes as a duplicate (Office 365 E3 beside
+        # Microsoft 365 E3), the frontline plan is proposed for the person, and a move of the suite that stays to Office 365 E1 beside it proposes a second, different plan for
         # the same person: with 070's card the three amounts passed the account's whole cost, and the row was held at that cost. This card stands down there, as it did before item 38 moved its pick. Savings-aware (the list above
         # holds booked cards only) and limited to a frontline card on a license 070 put forward: a frontline card on another suite leaves this one to its own rules.
+        # Since register item 70 080 no longer picks such a suite, so no card of today reaches this line: it stays for a frontline card that would.
         if (@($frontlineClaimedSkus255 | Where-Object { Test-SkuClaimedByPrior -PriorResults $priorResults -Tags @('DUPLICATE', 'DUPLICATE_REVIEW') -Sku $_ }).Count -gt 0) { return $null }
 
         # BF-160 -- 085-SuiteInversion (Priority 85, runs first) recommends UPGRADING this E3

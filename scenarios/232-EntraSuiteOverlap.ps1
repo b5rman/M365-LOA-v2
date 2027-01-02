@@ -90,7 +90,7 @@
 
         # ROOM_EQUIPMENT (2026-12-31, seat sweep): 160 puts the licenses on a room or equipment account
         # forward for removal, books them in full and stamps each one it priced. A governance license or
-        # an Entra ID P2 it names is not booked again by Checks 1 and 2 (measured: 73.20 beside 160's
+        # an Entra ID P2 it names is not booked again by Checks 1 and 2, nor an Intune Suite by Check 3 (measured: 73.20 beside 160's
         # 182.28 on an account costing 182.28). Same reader as 180 and 250. SAVINGS-AWARE: a room card at
         # 0 keeps the license, so the overlap stays live. Read per license, not as a return: a license
         # 160 left out of its figure keeps its card.
@@ -248,7 +248,10 @@
         $stepUpNeedsP2 = @($heldGov232 | Where-Object { $_.NeedsP2 }).Count -gt 0
         # Once 160 removes the P2 or the governance license there is nothing left to consolidate.
         $roomClaimedPair232 = $roomClaimedSkus232 -contains 'AAD_PREMIUM_P2' -or ($bundleGov232 -and $roomClaimedSkus232 -contains $bundleGov232.Sku)
-        if ($hasEntraP2 -and $bundleGov232 -and -not $stepUpNeedsP2 -and -not $roomClaimedPair232 -and -not $hasEntraSuite -and
+        # Register item 74: a booked move of the suite (080 runs before this card) withdrew 070's claim on the Entra ID P2, which then stays as the account's Entra ID P1. The suite that
+        # $otherP1Skus would count as the other P1 source is the one that goes, so the P2 is not offered for the swap to the bare Entra Suite, as before.
+        $p2KeptWithMove232 = Test-SkuKeptWithMovedPlan -PriorResults $priorResults -Sku 'AAD_PREMIUM_P2'
+        if ($hasEntraP2 -and $bundleGov232 -and -not $stepUpNeedsP2 -and -not $roomClaimedPair232 -and -not $hasEntraSuite -and -not $p2KeptWithMove232 -and
             -not (Test-SkuClaimedByPrior -PriorResults $priorResults -Tags @('DEFENDER_OVERLAP', 'DUPLICATE', 'DUPLICATE_REVIEW') -Sku 'AAD_PREMIUM_P2' -HoldSafe)) {
             $otherP1Skus = @($ctx.SkuList | Where-Object {
                 $_ -ne 'AAD_PREMIUM_P2' -and (Get-PlanCapabilities $_) -and
@@ -391,6 +394,9 @@
             # (070 suite-covers-suite) already claimed the held Intune Suite SKU.
             # 2026-10-09 hold ruling: a removal that waits on a litigation hold (Metadata.HoldBlocked) is not a claim against this card -- its remedy keeps the Exchange plan and archive.
             $intuneSuiteClaimed = Test-SkuClaimedByPrior -PriorResults $priorResults -Tags @('DUPLICATE', 'DUPLICATE_REVIEW') -Sku $heldIntuneSku -HoldSafe
+            # Register item 60 (2027-01-01): a booked room card (160) that names the held Intune Suite owns it here too, as in Checks 1 and 2.
+            # Measured on a room with sign-in blocked, Microsoft 365 E5 beside it: 104.40 counted twice, row 286.08 in place of 181.68.
+            if ($roomClaimedSkus232 -contains $heldIntuneSku) { $intuneSuiteClaimed = $true }
 
             # Single canonical M365 E5-family list shared with 100-CopilotAdoption and
             # (as the M365-E5 subset of its own broader list) 230-DefenderOverlap --

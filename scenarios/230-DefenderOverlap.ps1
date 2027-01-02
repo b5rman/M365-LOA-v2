@@ -255,6 +255,9 @@
                 # this add-on's own reclaim can be the larger of the two figures.
                 # 2026-10-09 hold ruling: a removal that waits on a litigation hold (Metadata.HoldBlocked) is not a claim against this card -- its remedy keeps the Exchange plan and archive.
                 if (Test-SkuClaimedByPrior -PriorResults $priorResults -Tags @('DUPLICATE', 'DUPLICATE_REVIEW', 'NON_HUMAN_PREMIUM') -Sku $sku -HoldSafe) { continue }
+                # Register item 74: a booked move of the suite (080 runs before this card) leaves this license with the new plan. 070 no longer claims it, and the suite that
+                # "already includes this capability" is the one that goes, so this card does not put it forward either.
+                if (Test-SkuKeptWithMovedPlan -PriorResults $priorResults -Sku $sku) { continue }
                 $addOnName = Resolve-SkuFriendlyName $sku
                 $addOnPrice = Get-SkuMonthlyPrice $sku
                 $addOnAnnual = [math]::Round($addOnPrice * 12, 2)

@@ -73,6 +73,8 @@
         # scenario.
         # 2026-10-09 hold ruling: a removal that waits on a litigation hold (Metadata.HoldBlocked) is not a claim against this card -- its remedy keeps the Exchange plan and archive.
         if (Test-SkuClaimedByPrior -PriorResults $priorResults -Tags @('DUPLICATE', 'DUPLICATE_REVIEW', 'INACTIVE_ADDON', 'PBI_OVERLAP', 'NON_HUMAN_ADDON', 'NON_HUMAN_PREMIUM') -Sku $proSku240 -HoldSafe) { return $null }
+        # Register item 74: the E5 that includes Power BI Pro moves to a smaller plan (080), so the standalone license is not a second copy of it.
+        if (Test-SkuKeptWithMovedPlan -PriorResults $priorResults -Sku $proSku240) { return $null }
 
         $pbiPrice = Get-SkuMonthlyPrice $proSku240
         $proName240 = Resolve-SkuFriendlyName $proSku240

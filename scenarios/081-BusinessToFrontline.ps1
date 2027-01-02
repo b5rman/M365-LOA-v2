@@ -62,6 +62,8 @@
         }
         $sourceSku = $ctx.SkuList | Where-Object { $sourceMap.ContainsKey($_) } | Select-Object -First 1
         if (-not $sourceSku) { return $null }
+        # Register item 74: 080 already moves this person's larger suite to a smaller plan and this one stays beside it; a second frontline plan is not proposed.
+        if (Test-SkuKeptWithMovedPlan -PriorResults $priorResults -Sku $sourceSku) { return $null }
         $f3Target = $sourceMap[$sourceSku].F3
         $f1Target = $sourceMap[$sourceSku].F1
 

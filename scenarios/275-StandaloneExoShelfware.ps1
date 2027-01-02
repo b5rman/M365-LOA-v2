@@ -100,6 +100,8 @@
         # BF-041: consolidated onto Test-SkuClaimedByPrior (was a verbatim re-implementation
         # of that helper's body -- same two tags, same SKU-precise match).
         if (Test-SkuClaimedByPrior -PriorResults $priorResults -Tags @('DUPLICATE','DUPLICATE_REVIEW') -Sku $userExo) { return $null }
+        # Register item 74: 070 withdrew its claim because 080 moves the suite; this license stays with the new plan.
+        if (Test-SkuKeptWithMovedPlan -PriorResults $priorResults -Sku $userExo) { return $null }
 
         # Policy dependency note
         $policyNotes = @()

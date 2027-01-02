@@ -72,7 +72,14 @@
         # Autopatch -- verified 2026-07-19), with no Exchange/mailbox service plan and no
         # price row in M365SkuPricing.csv -- it was never a real premium suite trigger.
         $premiumSet = Get-PremiumSuiteSet -SkuData $tenant.SkuData -IncludeBusinessFamily
-        $userPremiumSku = $ctx.SkuList | Where-Object { Test-IsPremiumSuite -Sku $_ -Set $premiumSet -SkuData $tenant.SkuData } | Select-Object -First 1
+        # Register item 70 (2027-01-01): on an account with two suites the move is priced on the first one that 070-DuplicateDetection
+        # (Priority 70, runs first) has not put forward. 070 already books the whole price of the other one, and the person keeps the
+        # suite that stays, so that is the plan a frontline license would replace. Before, the figure depended on the order of the
+        # license list. The same pick as 090 and 255. With every suite put forward there is none to move.
+        $userPremiumSku = $ctx.SkuList | Where-Object {
+            (Test-IsPremiumSuite -Sku $_ -Set $premiumSet -SkuData $tenant.SkuData) -and
+            -not (Test-SkuClaimedByPrior -PriorResults $priorResults -Tags @('DUPLICATE', 'DUPLICATE_REVIEW') -Sku $_)
+        } | Select-Object -First 1
         if (-not $userPremiumSku) { return $null }
 
         # BF-026 (Bruno's call, 2026-08-15): Business STANDARD is on the BUSINESS ladder, and
@@ -188,8 +195,41 @@
         # Audit finding 32. Every target of this card keeps the Teams position of the source and none includes Phone System, so F3
         # answers for all of them (pinned in tests/TeamsPhoneDependency.Tests.ps1). Every card from here on leaves through this block.
         $phone080 = Get-LoaTeamsPhoneGate -Ctx $ctx -Tenant $tenant -PriorResults $priorResults -RemovedSkus @($userPremiumSku) -TargetSkus @($f3TargetSku)
+        # Register item 74: 070 put a license forward only because the suite this card moves covers it (Enterprise Mobility + Security E3 beside Microsoft 365 E3). Where the
+        # plan the card moves to does not cover it, it stays with the new plan and 070's removal is not counted: the rule of 255 and 256 (item 36). A second suite of the
+        # card's own class ($suiteClass080: what this card itself could move) is not such a license; a smaller plan such as Business Basic is. Asked per target, because Microsoft 365 F3 covers what Office 365 E1 does not.
+        $suiteClass080 = [string[]]@($ctx.SkuList | Where-Object { Test-IsPremiumSuite -Sku $_ -Set $premiumSet -SkuData $tenant.SkuData })
+        # Owner decision 87: an add-on sold for frontline workers that 070 put forward does not stay when the card moves to a plan that is not a frontline plan: 070's claim
+        # stands. One that 070 did not put forward (beside Microsoft 365 E3) is a held license no card claims, and is read as before.
+        # Microsoft's Modern Work Plan Comparison (Enterprise), footnote 2: the Defender, Purview and Defender + Purview Suites for frontline workers require Microsoft 365
+        # F1/F3, or Office 365 F3 with Enterprise Mobility + Security E3; under Office 365 E1 they are not applicable. The other frontline add-ons are read the same way, by
+        # part number: it ends in _FLW or starts with SPE_F5_. One catalogue name does not, Microsoft_Defender_for_Endpoint_F2; 070 does not put it forward, so nothing is asked about it here.
+        # The frontline plans this card moves to are the two named here.
+        $frontlineAddOns080 = [string[]]@($ctx.SkuList | Where-Object { $_ -match '_FLW$|^SPE_F5_' })
+        $keptFor080 = {
+            param([string]$Target, [hashtable]$Reattributed)
+            $notWithTarget080 = [string[]]@(if ($Target -notin $f3TargetSku, $f1TargetSku) { $frontlineAddOns080 })
+            Get-LoaDuplicateClaimsOnMovedSuite -PriorResults $priorResults -MovedSku $userPremiumSku -TargetSku $Target -SkuData $tenant.SkuData -SuiteClass $suiteClass080 -Ctx $ctx -Tenant $tenant -Reattributed $Reattributed -NotWithTarget $notWithTarget080
+        }
         $finish080 = {
             param($Card)
+            # Settled by Invoke-Scenarios after its hold steps, and only while the card still books (Helpers' Complete-LoaMoveClaim).
+            if (-not $phone080.Blocked -and $Card.Savings -gt 0 -and $Card.Metadata['PlanTargetSku']) {
+                $handedOn080 = @{}
+                $kept080 = & $keptFor080 ([string]$Card.Metadata['PlanTargetSku']) $handedOn080
+                # The frontline add-ons of decision 87: 070's claim stands, and its text says that they cannot stay with this plan either.
+                $notWithPlan080 = [string[]]@(if ([string]$Card.Metadata['PlanTargetSku'] -notin $f3TargetSku, $f1TargetSku) { $frontlineAddOns080 })
+                # Owner decision 103: with a frontline plan that stays on the account (the plans of footnote 2 above) the add-on can still be used, so the text keeps its old words.
+                # Only the words: the claim stands (register item 84). A license that 070 put forward and this move keeps stays too (EMS E3 beside Office 365 F3).
+                if ($notWithPlan080.Count -gt 0) {
+                    $claimedBefore080 = Get-PriorClaimedSkus -PriorResults $priorResults
+                    $stays080 = @($ctx.SkuList | Where-Object { $_ -ne $userPremiumSku -and ($_ -notin $claimedBefore080 -or $_ -in $kept080) } | ForEach-Object { Resolve-SkuCanonicalBase -Sku $_ -SkuData $tenant.SkuData })
+                    if ($stays080 -contains 'SPE_F1' -or $stays080 -contains 'M365_F1' -or ($stays080 -contains 'DESKLESSPACK' -and $stays080 -contains 'EMS')) { $notWithPlan080 = [string[]]@() }
+                }
+                if (@($kept080).Count -gt 0 -or $handedOn080.Count -gt 0 -or $notWithPlan080.Count -gt 0) {
+                    $Card.Metadata['PendingKeptDuplicates'] = @{ Skus = [string[]]@($kept080); MovedSku = [string]$userPremiumSku; TargetSku = [string]$Card.Metadata['PlanTargetSku']; Reattributed = $handedOn080; NotWithTarget = $notWithPlan080 }
+                }
+            }
             if (-not $phone080.Blocked) { return $Card }
             if ($Card.Tag -eq 'FRONTLINE_BLOCKED') {
                 $Card.Text = $Card.Text.TrimEnd() + $phone080.Note
@@ -311,24 +351,13 @@
                 # PRECISION NOTE: the claimed set is savings-aware but STAMP-wide -- a downgrade
                 # producer's stamp (whose target may retain the token) also lands here. That can
                 # only flip survives true->false, i.e. keep a block/netting (understate) --
-                # money-safe, never a release on unowed grounds. Computed ONCE here for BOTH the
-                # Cloud PC dependency check below and the compliance netting further down
-                # (cubic PR #190 P1 hoisted it from the netting block).
+                # money-safe, never a release on unowed grounds. This pool answers the Cloud PC
+                # dependency check below. The compliance netting further down starts from the same
+                # claimed set and adds back what stays with the plan it prices ($staysWith080, register
+                # item 74), asked for the rescue plan and for Microsoft 365 F3 apart. 070's claim is
+                # withdrawn for the plan the card books (PlanTargetSku), so price and claim agree.
                 $claimedSkus080 = Get-PriorClaimedSkus -PriorResults $priorResults
                 $survivorPool080 = @($ctx.SkuList | Where-Object { $_ -notin $claimedSkus080 })
-
-                # Only a real positive duplicate/removal claim retires a held EOA before this
-                # priority. Other earlier assessments are not evidence that the add-on leaves.
-                $duplicatePrior080 = @{}
-                foreach ($tag080 in @('DUPLICATE','DUPLICATE_REVIEW')) {
-                    if ($priorResults.ContainsKey($tag080)) { $duplicatePrior080[$tag080] = $priorResults[$tag080] }
-                }
-                $duplicateClaimed080 = Get-PriorClaimedSkus -PriorResults $duplicatePrior080
-                $retainedEoaSkus080 = @($ctx.SkuList | Where-Object {
-                    $_ -eq 'EXCHANGEARCHIVE_ADDON' -and $_ -notin $duplicateClaimed080
-                })
-                $retainedArchive080 = Get-RetainedArchiveEntitlement -Ctx $ctx -Tenant $tenant -RetainedSkus $retainedEoaSkus080 -SkuData $tenant.SkuData
-                $hasRetainedModernEoa080 = [bool]$retainedArchive080.HasModernEoa
 
                 # cubic PR #190 P1: GUARD 1 runs BEFORE GUARD 3, so a Cloud PC holder with a
                 # small-archive mailbox was booked an E1/Business Basic rescue -- and neither
@@ -572,22 +601,67 @@
                 $rescueSrcBundlesCa  = [bool](($rescueSuiteIncludes -contains 'AAD_PREMIUM') -and
                                               ((-not $rescueHeldRow080) -or
                                                $personalSet080.Contains('AAD_PREMIUM')))
-                # $claimedSkus080 / $survivorPool080 are computed once at the top of this
-                # branch (cubic PR #190 P1 reuses them for the Cloud PC dependency check);
-                # the survivor rationale and PRECISION NOTE live there.
+                # $claimedSkus080 is computed once at the top of this branch (cubic PR #190 P1
+                # reuses it for the Cloud PC dependency check); the survivor rationale and
+                # PRECISION NOTE live there, and $staysWith080 below is the exception they name.
                 # 2026-10-03: per licence where the inventory says which licence has a plan off --
                 # EffectiveSkuSet is built per licence, so the suite's own plan switched off beside
                 # a live copy elsewhere leaves the token in conjunct (A); that copy survives here
-                # unless a prior card claims its licence.
+                # unless a prior card claims its licence and it does not stay with the plan priced.
                 $licenseOff080 = Get-LoaUserLicenseOffEntry -Ctx $ctx -Tenant $tenant
-                $rescueSurvivesMdo = Test-ComplianceTokenSurvives -SkuList $survivorPool080 -RemovedSku $userPremiumSku -Token 'ATP_ENTERPRISE' -SkuData $tenant.SkuData -DisabledPlans $disabledPlans080 -LicenseOffTokens $licenseOff080
-                $rescueSurvivesCa  = Test-ComplianceTokenSurvives -SkuList $survivorPool080 -RemovedSku $userPremiumSku -Token 'AAD_PREMIUM'   -SkuData $tenant.SkuData -DisabledPlans $disabledPlans080 -LicenseOffTokens $licenseOff080
-                $rescueBundlesMdo = [bool]($rescueSrcBundlesMdo -and -not $rescueSurvivesMdo)
+                # Only a real positive duplicate/removal claim retires a held EOA before this
+                # priority. Other earlier assessments are not evidence that the add-on leaves.
+                # Register item 74: one that 070 put forward only because of the suite that moves stays too, so no second add-on is bought.
+                $duplicatePrior080 = @{}
+                foreach ($tag080 in @('DUPLICATE','DUPLICATE_REVIEW')) {
+                    if ($priorResults.ContainsKey($tag080)) { $duplicatePrior080[$tag080] = $priorResults[$tag080] }
+                }
+                $duplicateClaimed080 = Get-PriorClaimedSkus -PriorResults $duplicatePrior080
+                # Register item 74: a license that stays with the plan priced keeps supplying what it includes, so no replacement is bought for it. Asked per plan: a
+                # frontline add-on that 070 put forward stays with Microsoft 365 F3 and not with the rescue plan (decision 87). F3 includes Entra ID P1 itself and asks for the other two only.
+                $staysWith080 = {
+                    param([string]$Target)
+                    $keptHere080 = & $keptFor080 $Target @{}
+                    $poolHere080 = @($ctx.SkuList | Where-Object { $_ -notin $claimedSkus080 -or $_ -in $keptHere080 })
+                    # A frontline compliance add-on that 070 put forward and that stays keeps the archive as the archiving add-on does (205's rule).
+                    $eoaHere080 = @($ctx.SkuList | Where-Object {
+                        ($_ -eq 'EXCHANGEARCHIVE_ADDON' -and $_ -notin $duplicateClaimed080) -or
+                        ($_ -in $keptHere080 -and (Test-SkuIsArchiveAddOn -Sku $_ -SkuData $tenant.SkuData))
+                    })
+                    $archiveHere080 = Get-RetainedArchiveEntitlement -Ctx $ctx -Tenant $tenant -RetainedSkus $eoaHere080 -SkuData $tenant.SkuData
+                    [decimal]$withdrawn080 = 0
+                    foreach ($sku080 in $keptHere080) { $withdrawn080 += Get-SkuMonthlyPrice $sku080 }
+                    @{
+                        Mdo = Test-ComplianceTokenSurvives -SkuList $poolHere080 -RemovedSku $userPremiumSku -Token 'ATP_ENTERPRISE' -SkuData $tenant.SkuData -DisabledPlans $disabledPlans080 -LicenseOffTokens $licenseOff080
+                        Ca = Test-ComplianceTokenSurvives -SkuList $poolHere080 -RemovedSku $userPremiumSku -Token 'AAD_PREMIUM' -SkuData $tenant.SkuData -DisabledPlans $disabledPlans080 -LicenseOffTokens $licenseOff080
+                        ModernEoa = [bool]$archiveHere080.HasModernEoa
+                        # The license that keeps the archive; empty when none does.
+                        ArchiveSku = [string]@($archiveHere080.ProviderSkus)[0]
+                        # What 070 no longer books a year once this plan is the target.
+                        Withdrawn = [decimal][math]::Round($withdrawn080 * 12, 2)
+                    }
+                }
+                # The engine holds a booked card whose plan lacks what recent Copilot use needs, or that ends Azure Virtual Desktop access rights (Set-LoaCopilotPlanHold,
+                # Set-LoaAvdRightsHold). A held move books nothing and 070 keeps its claims, so the account totals below are compared only where both plans are let through.
+                $heldLater080 = {
+                    param([string]$Target)
+                    $endsAvdRight080 = (Test-LoaSkuCarriesAvdRight -Sku $userPremiumSku -SkuData $tenant.SkuData) -and
+                        -not (Test-LoaSkuCarriesAvdRight -Sku $Target -SkuData $tenant.SkuData) -and
+                        (Get-LoaAvdTenantState -Tenant $tenant).State -notin 'NotSetUp', 'NoUse'
+                    (Get-LoaCopilotPlanGateForUser -Ctx $ctx -Tenant $tenant -TargetSku $Target).Blocked -or
+                        ($endsAvdRight080 -and -not (Get-LoaAvdSurvivor -Ctx $ctx -Tenant $tenant -PriorResults $priorResults -RemovedSku $userPremiumSku))
+                }
+                $compareTotals080 = -not ((& $heldLater080 ([string]$rescueSku)) -or (& $heldLater080 $f3TargetSku))
+                $rescueStays080 = & $staysWith080 ([string]$rescueSku)
+                $f3Stays080 = & $staysWith080 ([string]$f3TargetSku)
+                $rescueSurvivesCa = $rescueStays080.Ca
+                $rescueBundlesMdo = [bool]($rescueSrcBundlesMdo -and -not $rescueStays080.Mdo)
                 $rescueCaInScope  = [bool]($ctx.CaPolicies -and $ctx.CaPolicies -ne '' -and $rescueSrcBundlesCa -and -not $rescueSurvivesCa)
                 # Audit finding 07: a Conditional Access policy names a role whose holders are not all known, and this account is confirmed for no policy.
                 # Whether it needs the Entra ID P1 the rescue target lacks is unknown, so the move is not proposed.
                 if ((Test-LoaCaScopeUnresolved -Ctx $ctx) -and [string]::IsNullOrWhiteSpace([string]$ctx.CaPolicies) -and $rescueSrcBundlesCa -and -not $rescueSurvivesCa) { return $null }
                 $rescueMdoInScope = [bool]($rescueBundlesMdo -and ($ctx.MdoCoverageNonBuiltIn -or -not $mdoChecked080))
+                $f3MdoInScope080 = [bool]($rescueSrcBundlesMdo -and -not $f3Stays080.Mdo -and ($ctx.MdoCoverageNonBuiltIn -or -not $mdoChecked080))
                 # Derived from the amount ACTUALLY netted, never from the branch alone (256's
                 # rule): an unpriced ATP_ENTERPRISE row would add nothing, and narrating a
                 # precaution that moved no money is the same class of false statement.
@@ -642,7 +716,8 @@
                         [string]$BaseSku,
                         [string[]]$RequiredSkus,
                         [string]$CapacityBasis,
-                        [string]$Preference
+                        [string]$Preference,
+                        [hashtable]$Stays
                     )
                     $purchase = [System.Collections.Generic.List[string]]::new()
                     foreach ($sku080 in @($BaseSku) + @($RequiredSkus)) {
@@ -657,6 +732,10 @@
                             $monthly080 += [decimal]$priceMap080[$sku080]
                         }
                     }
+                    $archiveSku080 = if ($CapacityBasis -eq 'RetainedModernEoa') { $Stays.ArchiveSku } else { $eoaSku080 }
+                    $annualSaving080 = if ($known080 -and $sourcePriceKnown080) {
+                        [decimal][math]::Round(($currentPrice - $monthly080) * 12, 2)
+                    } else { [decimal]0 }
                     [PSCustomObject]@{
                         BaseSku = $BaseSku
                         PurchaseSkus = [string[]]$purchase.ToArray()
@@ -664,9 +743,11 @@
                         Preference = $Preference
                         PriceKnown = [bool]$known080
                         Monthly = [decimal]$monthly080
-                        AnnualSaving = if ($known080 -and $sourcePriceKnown080) {
-                            [decimal][math]::Round(($currentPrice - $monthly080) * 12, 2)
-                        } else { [decimal]0 }
+                        ArchiveSku = $archiveSku080
+                        AnnualSaving = $annualSaving080
+                        RankSaving = if ($compareTotals080) { $annualSaving080 - $Stays.Withdrawn }
+                            elseif ($archiveSku080 -ne $eoaSku080) { $annualSaving080 - [math]::Round((Get-SkuMonthlyPrice $eoaSku080) * 12, 2) }   # as if the archiving add-on were still bought
+                            else { $annualSaving080 }
                     }
                 }
 
@@ -674,23 +755,23 @@
                 if ($rescueCaInScope) { [void]$rescueComplianceSkus080.Add('AAD_PREMIUM') }
                 if ($rescueMdoInScope) { [void]$rescueComplianceSkus080.Add('ATP_ENTERPRISE') }
                 $f3ComplianceSkus080 = [System.Collections.Generic.List[string]]::new()
-                if ($rescueMdoInScope) { [void]$f3ComplianceSkus080.Add('ATP_ENTERPRISE') }
+                if ($f3MdoInScope080) { [void]$f3ComplianceSkus080.Add('ATP_ENTERPRISE') }
 
                 $nativeCandidate080 = $null
                 if ($archiveFitsNative080) {
                     $nativeCandidate080 = Get-FrontlineCandidate080 -BaseSku $rescueSku `
                         -RequiredSkus ([string[]]$rescueComplianceSkus080.ToArray()) `
-                        -CapacityBasis 'MeasuredNative50' -Preference 'Rescue'
+                        -CapacityBasis 'MeasuredNative50' -Preference 'Rescue' -Stays $rescueStays080
                 }
 
                 $rescueExpandedRequired080 = [System.Collections.Generic.List[string]]::new()
-                if (-not $hasRetainedModernEoa080) { [void]$rescueExpandedRequired080.Add($eoaSku080) }
+                if (-not $rescueStays080.ModernEoa) { [void]$rescueExpandedRequired080.Add($eoaSku080) }
                 foreach ($sku080 in $rescueComplianceSkus080) { [void]$rescueExpandedRequired080.Add($sku080) }
                 $expandedCandidates080 = [System.Collections.Generic.List[object]]::new()
                 [void]$expandedCandidates080.Add((Get-FrontlineCandidate080 -BaseSku $rescueSku `
                     -RequiredSkus ([string[]]$rescueExpandedRequired080.ToArray()) `
-                    -CapacityBasis $(if ($hasRetainedModernEoa080) { 'RetainedModernEoa' } else { 'PurchasedModernEoa' }) `
-                    -Preference 'Rescue'))
+                    -CapacityBasis $(if ($rescueStays080.ModernEoa) { 'RetainedModernEoa' } else { 'PurchasedModernEoa' }) `
+                    -Preference 'Rescue' -Stays $rescueStays080))
 
                 # F3 is considered separately because it already preserves Entra ID P1. It
                 # therefore needs only the MDO replacement leg, but must meet its own 2 GB,
@@ -705,24 +786,26 @@
                 $f3ImapGate080 = Get-LoaMailProtocolMoveGate -Ctx $ctx -Tenant $tenant -PriorResults $priorResults -RemovedSkus @($userPremiumSku) -TargetSkus @($f3TargetSku)
                 if ($f3Fits080 -and -not $f3ImapGate080.Blocked) {
                     $f3Required080 = [System.Collections.Generic.List[string]]::new()
-                    if (-not $hasRetainedModernEoa080) { [void]$f3Required080.Add($eoaSku080) }
+                    if (-not $f3Stays080.ModernEoa) { [void]$f3Required080.Add($eoaSku080) }
                     foreach ($sku080 in $f3ComplianceSkus080) { [void]$f3Required080.Add($sku080) }
                     [void]$expandedCandidates080.Add((Get-FrontlineCandidate080 -BaseSku $f3TargetSku `
                         -RequiredSkus ([string[]]$f3Required080.ToArray()) `
-                        -CapacityBasis $(if ($hasRetainedModernEoa080) { 'RetainedModernEoa' } else { 'PurchasedModernEoa' }) `
-                        -Preference 'F3'))
+                        -CapacityBasis $(if ($f3Stays080.ModernEoa) { 'RetainedModernEoa' } else { 'PurchasedModernEoa' }) `
+                        -Preference 'F3' -Stays $f3Stays080))
                 }
 
                 # Preserve the native target whenever it is both fully priced and beneficial.
                 # When that safe native route is unavailable or uneconomic, compare complete
-                # expanded-capacity combinations and select the greatest positive saving.
+                # expanded-capacity combinations. Owner decision 97: of the plans that save, the one wins that leaves the whole account the larger saving -- the
+                # card's own saving less what 070 no longer books beside that plan; at an equal total the larger card saving wins, and then the rescue plan, as before.
+                # Where the engine will hold one of the two moves, RankSaving keeps the order the plans had before (see $compareTotals080).
                 $selected080 = $null
                 if ($nativeCandidate080 -and $nativeCandidate080.PriceKnown -and $nativeCandidate080.AnnualSaving -gt 0) {
                     $selected080 = $nativeCandidate080
                 } else {
                     $selected080 = @($expandedCandidates080 | Where-Object {
                         $_.PriceKnown -and $_.AnnualSaving -gt 0
-                    } | Sort-Object @{ Expression = 'AnnualSaving'; Descending = $true },
+                    } | Sort-Object @{ Expression = 'RankSaving'; Descending = $true }, @{ Expression = 'AnnualSaving'; Descending = $true },
                         @{ Expression = { if ($_.Preference -eq 'Rescue') { 0 } else { 1 } }; Descending = $false })[0]
                 }
 
@@ -741,7 +824,7 @@
                     $capacityText080 = if ($selected080.CapacityBasis -eq 'MeasuredNative50') {
                         "$targetName080 supports ${targetQuota080} GB mailbox + 50 GB archive, and $archiveSizeText080, which is within the under-50-GB gate"
                     } elseif ($selected080.CapacityBasis -eq 'RetainedModernEoa') {
-                        "$targetName080 supports ${targetQuota080} GB mailbox and keeps archive capacity through the verified retained Exchange Online Archiving add-on; $archiveSizeText080"
+                        "$targetName080 supports ${targetQuota080} GB mailbox and keeps archive capacity through the verified retained $(if ($selected080.ArchiveSku -eq $eoaSku080) { 'Exchange Online Archiving add-on' } else { Resolve-SkuFriendlyName $selected080.ArchiveSku }); $archiveSizeText080"
                     } else {
                         "$targetName080 supports ${targetQuota080} GB mailbox and is paired with Exchange Online Archiving for expanded archive capacity; $archiveSizeText080"
                     }
@@ -754,7 +837,9 @@
                     # selected target includes Entra P1 or a survivor avoids a purchase.
                     $complianceText080 += $caUnknownNote080
                     $retainedEoaCostDisclosure080 = if ($selected080.CapacityBasis -eq 'RetainedModernEoa') {
-                        if ($priceMap080.ContainsKey($eoaSku080) -and [decimal]$priceMap080[$eoaSku080] -ge 0) {
+                        if ($selected080.ArchiveSku -ne $eoaSku080) {
+                            " The retained $(Resolve-SkuFriendlyName $selected080.ArchiveSku) includes Exchange Online Archiving, so no separate archiving add-on is needed."
+                        } elseif ($priceMap080.ContainsKey($eoaSku080) -and [decimal]$priceMap080[$eoaSku080] -ge 0) {
                             " The retained Exchange Online Archiving add-on remains separately licensed at $([char]0x20AC)$(([decimal]$priceMap080[$eoaSku080]).ToString('N2', [cultureinfo]::InvariantCulture))/mo."
                         } else {
                             ' The retained Exchange Online Archiving add-on remains separately licensed; its price is unavailable.'
@@ -781,6 +866,7 @@
                     $rec.Savings = [decimal]$selected080.AnnualSaving; $rec.Confidence = 'Medium'; $rec.Tier = 2
                     if ($tenant -and $tenant['IncludeAssessmentText']) {
                         $rec.Metadata.Presentation = @{ Target=$targetName080; Monthly=$targetPrice080; Basis=$selected080.CapacityBasis }
+                        if ($selected080.ArchiveSku -ne $eoaSku080) { $rec.Metadata.Presentation.ArchiveKeeper = Resolve-SkuFriendlyName $selected080.ArchiveSku }   # a compliance add-on keeps the archive
                         # Only describe coverage already confirmed by the Cloud PC gate. Drop the same one
                         # source seat, then omit redundant providers from the explanation, never from the audit.
                         if ($cpcSurvG1) {
@@ -802,7 +888,7 @@
                         $rec.Metadata.ExchangeTargetSkus = [string[]]$selected080.PurchaseSkus
                         $rec.Metadata.ArchiveCapacityBasis = [string]$selected080.CapacityBasis
                         if ($selected080.CapacityBasis -in @('PurchasedModernEoa','RetainedModernEoa')) {
-                            $rec.Metadata.RequiredArchiveSkus = [string[]]@($eoaSku080)
+                            $rec.Metadata.RequiredArchiveSkus = [string[]]@($selected080.ArchiveSku)
                         }
                     }
                     return (& $finish080 $rec)
@@ -1150,14 +1236,18 @@
         # 365 at all while the policy scope still applies -- with OutputWriter summing both
         # Tier-2 recs on the one row. ASSIGN then filter -- piping Get-PriorClaimedSkus nests the
         # leading-comma array (PR #165 contract).
+        # THE EXCEPTION (register item 74): a licence 070 put forward only because of the suite that
+        # moves, and that stays with the new plan, IS a survivor ($keptStd080). 070's claim on it is
+        # withdrawn when this card books, so its removal and this release are never both counted.
         # PRECISION NOTE: the claimed set is savings-aware but STAMP-wide -- a downgrade
-        # producer's stamp (whose target may retain the token) also lands here. That can only
-        # flip survives true->false, i.e. keep a netting (understate) -- money-safe, never a
-        # release on unowed grounds.
+        # producer's stamp (whose target may retain the token) also lands here. The stamp alone can
+        # only flip survives true->false, i.e. keep a netting (understate). Only $keptStd080 turns it
+        # back.
         $stdDisabledPlans080 = if ($tenant -and $tenant.ContainsKey('UserDisabledPlansMap') -and $tenant.UserDisabledPlansMap -and
                                    $tenant.UserDisabledPlansMap.ContainsKey($ctx.UPN)) { $tenant.UserDisabledPlansMap[$ctx.UPN] } else { $null }
         $stdClaimedSkus080 = Get-PriorClaimedSkus -PriorResults $priorResults
-        $stdSurvivorPool080 = @($ctx.SkuList | Where-Object { $_ -notin $stdClaimedSkus080 })
+        $keptStd080 = & $keptFor080 ([string]$targetSku) @{}   # register item 74: what stays with the Frontline plan
+        $stdSurvivorPool080 = @($ctx.SkuList | Where-Object { $_ -notin $stdClaimedSkus080 -or $_ -in $keptStd080 })
         # 2026-10-03: per licence where the inventory says which licence has a plan off, as the
         # rescue branch reads it.
         $stdLicenseOff080 = Get-LoaUserLicenseOffEntry -Ctx $ctx -Tenant $tenant

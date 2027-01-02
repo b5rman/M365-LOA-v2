@@ -255,14 +255,28 @@ Describe 'Issue 278 Frontline archive target capacity and bounded fallbacks' {
         } finally { $prices['STANDARDPACK'] = $saved }
     }
 
-    It 'prices a replacement EOA when real duplicate detection positively claims the held add-on' {
+    It 'prices a replacement EOA when an earlier card claims the held add-on for a reason of its own' {
+        $claim = @{ Tag = 'DUPLICATE'; Category = 'Stub'; Tier = 2; Confidence = 'High'; Priority = 60; DependsOn = @(); Evaluate = {
+            param($ctx, $pr, $tenant)
+            $r = [Recommendation]::new(); $r.Tag = 'DUPLICATE'; $r.Text = 'stub'; $r.Savings = 31.2; $r.Confidence = 'High'; $r.Tier = 2
+            $r.Metadata = @{ FlaggedSkus = [string[]]@('EXCHANGEARCHIVE_ADDON') }
+            return $r
+        } }
+        $ctx = New-FkaCtx -Skus @('SPE_E3','EXCHANGEARCHIVE_ADDON') -ArchiveSizeMB 60000
+        $rec = @(Invoke-Scenarios -Scenarios @($claim,$script:fka080) -Context $ctx -TenantContext (New-FkaTenant) | Where-Object Tag -eq 'FRONTLINE_RESCUE')[0]
+        $rec.Savings | Should -Be ([math]::Round(((Get-SkuMonthlyPrice 'SPE_E3') - (Get-SkuMonthlyPrice 'STANDARDPACK') - (Get-SkuMonthlyPrice 'EXCHANGEARCHIVE_ADDON')) * 12, 2))
+        $rec.Metadata.ArchiveCapacityBasis | Should -BeExactly 'PurchasedModernEoa'
+    }
+
+    It 'keeps the held EOA and prices no second one when 070 claims it only because of the suite that moves (register item 74)' {
         $ctx = New-FkaCtx -Skus @('SPE_E3','EXCHANGEARCHIVE_ADDON') -ArchiveSizeMB 60000
         $all = @(Invoke-Scenarios -Scenarios @($script:fka070,$script:fka080) -Context $ctx -TenantContext (New-FkaTenant))
-        $dup = @($all | Where-Object { $_.Tag -in @('DUPLICATE','DUPLICATE_REVIEW') -and $_.Metadata.FlaggedSkus -contains 'EXCHANGEARCHIVE_ADDON' })[0]
-        $dup.Savings | Should -Be (31.2d)
+        @($all | Where-Object { $_.Tag -in @('DUPLICATE','DUPLICATE_REVIEW') }).Count | Should -Be 0
+        @($all | Where-Object Tag -eq 'DUPLICATE_NOTE')[0].Metadata['KeptWithMovedPlan'] | Should -Be @('EXCHANGEARCHIVE_ADDON')
         $rec = @($all | Where-Object Tag -eq 'FRONTLINE_RESCUE')[0]
-        $rec.Savings | Should -Be ([math]::Round(((Get-SkuMonthlyPrice 'SPE_E3') - (Get-SkuMonthlyPrice 'STANDARDPACK') - (Get-SkuMonthlyPrice 'EXCHANGEARCHIVE_ADDON')) * 12, 2))
-        ($dup.Savings + $rec.Savings) | Should -Be ([math]::Round(((Get-SkuMonthlyPrice 'SPE_E3') - (Get-SkuMonthlyPrice 'STANDARDPACK')) * 12, 2))
+        $rec.Savings | Should -Be ([math]::Round(((Get-SkuMonthlyPrice 'SPE_E3') - (Get-SkuMonthlyPrice 'STANDARDPACK')) * 12, 2))
+        $rec.Metadata.ArchiveCapacityBasis | Should -BeExactly 'RetainedModernEoa'
+        $rec.Metadata.ExchangeTargetSkus | Should -Not -Contain 'EXCHANGEARCHIVE_ADDON' -Because 'a held license is not bought again'
     }
 
     It 'treats a trusted measured zero as a provisioned archive even when historical presence flags are stale' {

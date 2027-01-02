@@ -43,7 +43,7 @@
         # to a standalone Exchange plan.
         #
         # Tag-keyed by necessity: 090 prices the FIRST mapped suite it finds and 080 the
-        # first premium suite, neither of which is necessarily the whole stack this
+        # first premium suite 070 has not put forward, neither of which is necessarily the whole stack this
         # scenario's own figure is derived from, so there is no single SKU to key on.
         # SAVINGS-AWARE per cross-cutting rule 1: a FRONTLINE_BLOCKED / hedged Review card
         # books nothing and RETAINS the licence, which leaves this downgrade genuinely

@@ -286,8 +286,8 @@
         # BF-138 -- SAVINGS-AWARE and SKU-PRECISE, the shape $teamsUnbundlingClaimedSkus
         # above and $bundleClaimedSkus190 below already use. The old presence trio carried
         # two separate defects:
-        #  - SKU-BLIND. 080 prices exactly ONE licence -- its first premium-suite match in
-        #    SkuList order -- and stamps that spelling. On an SPE_E5 + ENTERPRISEPACK
+        #  - SKU-BLIND. 080 prices exactly ONE licence -- its first premium suite in
+        #    SkuList order that 070 has not put forward -- and stamps that spelling. On an SPE_E5 + ENTERPRISEPACK
         #    co-hold it claims the E5, which says nothing about the Office 365 E3 seat this
         #    branch downgrades, and the tag-wide form deleted that finding outright.
         #  - FRONTLINE_BLOCKED was never a claim. All ten of 080's emissions book

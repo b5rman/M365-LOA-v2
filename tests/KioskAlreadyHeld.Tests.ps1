@@ -910,18 +910,18 @@ Describe 'Kiosk already held -- the provider must survive every earlier booked c
         $kiosk[0].Text | Should -Not -Match 'proposed in place of'
     }
 
-    It 'the real chain on E3 + Plan 1 stays on today''s path: 070 claims the Plan 1 and 080 the E3, so neither 090 nor 205 writes a card' {
+    It 'the real chain on E3 + Plan 1: 080 books the E3, the Plan 1 stays beside F3 (register item 74), and neither 090 nor 205 writes a card' {
         $seat = New-KhOwaSeat -Skus @('SPE_E3', 'EXCHANGESTANDARD') -Override @{ HasTeamsEntitlement = $true; TeamsTotal = 0 }
         $recs = Invoke-KhSet -Seat $seat
-        $dup = Get-KhRec $recs 'DUPLICATE'
-        $dup.Count | Should -Be 1 -Because 'non-vacuity: E3 carries an Exchange plan, so the standalone Plan 1 is a duplicate'
-        $dup[0].Savings | Should -Be ([decimal]42.00)
-        @($dup[0].Metadata.FlaggedSkus) | Should -Be @('EXCHANGESTANDARD')
+        (Get-KhRec $recs 'DUPLICATE').Count | Should -Be 0 -Because 'the Plan 1 was a duplicate of the E3 that moves, and F3 has no Exchange Online Plan 1'
+        $note = Get-KhRec $recs 'DUPLICATE_NOTE'
+        $note.Count | Should -Be 1 -Because 'non-vacuity: 070 did put the Plan 1 forward'
+        @($note[0].Metadata.KeptWithMovedPlan) | Should -Be @('EXCHANGESTANDARD')
         $front = Get-KhRec $recs 'FRONTLINE'
         $front.Count | Should -Be 1 -Because 'non-vacuity: 080 books the E3 step-down on this web-only, zero-Teams seat'
         $front[0].Savings | Should -BeGreaterThan 0
         (Get-KhRec $recs 'TEAMS_UNBUNDLING').Count | Should -Be 0 -Because '090 stands down beside a booked 080'
-        (Get-KhRec $recs 'EXO_KIOSK').Count | Should -Be 0 -Because '070 claimed the Plan 1 before the provider read'
+        (Get-KhRec $recs 'EXO_KIOSK').Count | Should -Be 0 -Because 'a license that stays with the new plan is not stepped down by another card'
     }
 
     It 'chained: 070 puts the standalone Kiosk forward behind F3''s switched-off plan, and 205 names F3 and the same switch, so the two cards agree' {

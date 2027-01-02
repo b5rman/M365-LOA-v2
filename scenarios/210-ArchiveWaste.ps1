@@ -129,6 +129,19 @@
         # second path reachable at all.
         # 2026-10-09 hold ruling: a removal that waits on a litigation hold (Metadata.HoldBlocked) is not a claim against this card -- its remedy keeps the Exchange plan and archive.
         if (Test-SkuClaimedByPrior -PriorResults $priorResults -Tags @('DUPLICATE','DUPLICATE_REVIEW') -Sku $eoaSku -HoldSafe) { return $null }
+        # Register item 74: the suite whose Exchange plan makes this license redundant moves to a smaller plan (080) and the license stays with it.
+        if (Test-SkuKeptWithMovedPlan -PriorResults $priorResults -Sku $eoaSku) { return $null }
+
+        # Register item 60 (2027-01-01): 160-RoomEquipment (Priority 160, runs first) books the licenses a room or equipment account
+        # does not need and stamps each one. Where it keeps Exchange Online Plan 2 (past 50 GB, size unknown, or an auto-expanding
+        # archive) it still books the archive license beside it, and the branch below booked the same license again (measured: row
+        # 62.40 in place of 31.20). Ahead of both branches, like the guard above. SAVINGS-AWARE and per license: a room card at 0, or
+        # one that leaves the archive license out, leaves this finding live.
+        if ($priorResults.ContainsKey('ROOM_EQUIPMENT')) {
+            $roomClaimedSkus210 = @($priorResults['ROOM_EQUIPMENT'] | Where-Object { $_.Savings -gt 0 } |
+                ForEach-Object { if ($_.Metadata -and $_.Metadata.ContainsKey('FlaggedSkus')) { $_.Metadata.FlaggedSkus } })
+            if ($roomClaimedSkus210 -contains $eoaSku) { return $null }
+        }
 
         # BF-114 (same-seat class a AND contradictory-advice class c): 120-ExoRightSizing
         # (Priority 120, runs first) proposes moving this seat from Exchange Online Plan 2 down
