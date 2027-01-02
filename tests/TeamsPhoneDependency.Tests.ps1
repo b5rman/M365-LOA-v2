@@ -233,7 +233,8 @@ Describe 'Get-LoaTeamsPhoneGate: which change may take Teams or Phone System awa
         @{ State = 'Kept'; Name = 'the target includes Teams'; Skus = @('SPE_E3', 'MCOEV'); Removed = @('SPE_E3'); Targets = @('STANDARDPACK') }
         @{ State = 'Held'; Name = 'the second license is a no-Teams edition'; Skus = @('SPE_E3', 'MCOEV', 'Office_365_E3_(no_Teams)'); Removed = @('SPE_E3') }
         @{ State = 'Held'; Name = 'the second license is Teams Rooms'; Skus = @('SPE_E3', 'MCOEV', 'Microsoft_Teams_Rooms_Pro'); Removed = @('SPE_E3') }
-        @{ State = 'Held'; Name = 'the second license is Teams Essentials, which has no plan data'; Skus = @('SPE_E3', 'MCOEV', 'TEAMS_ESSENTIALS_AAD'); Removed = @('SPE_E3') }
+        @{ State = 'Held'; Name = 'the second license is the Teams Essentials edition without a Microsoft Entra identity, which has no plan data'; Skus = @('SPE_E3', 'MCOEV', 'Teams_Ess'); Removed = @('SPE_E3') }
+        @{ State = 'Kept'; Name = 'the second license is Teams Essentials with a Microsoft Entra identity'; Skus = @('SPE_E3', 'MCOEV', 'TEAMS_ESSENTIALS_AAD'); Removed = @('SPE_E3') }
         @{ State = 'Held'; Name = 'its Teams plan is switched off'; Skus = @('SPE_E3', 'MCOEV', 'Microsoft_Teams_EEA_New'); Removed = @('SPE_E3'); Off = @{ 'Microsoft_Teams_EEA_New' = @('TEAMS1') } }
         @{ State = 'Kept'; Name = 'another plan of it is switched off'; Skus = @('SPE_E3', 'MCOEV', 'Microsoft_Teams_EEA_New'); Removed = @('SPE_E3'); Off = @{ 'Microsoft_Teams_EEA_New' = @('SWAY') } }
         @{ State = 'Held'; Name = 'the Teams Phone plan itself is switched off'; Skus = @('SPE_E3', 'MCOEV', 'Microsoft_Teams_EEA_New'); Removed = @('SPE_E3'); Off = @{ 'MCOEV' = @('MCOEV') } }

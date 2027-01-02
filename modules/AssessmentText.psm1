@@ -653,7 +653,7 @@ function Get-LoaFindingText {
             $window = if ($facts.Days -and $facts.Complete) { " in $($facts.Days) days" } else { '' }
             $partial = if ($facts.Complete -eq $false) { 'The activity log is incomplete. ' }
             if ($tag -eq 'PBI_SHELFWARE') {
-                $group = if ($c.LicenseGroups -or $c.LicenseGroupsBySku['POWER_BI_PRO']) { ' Check the group assignment and any other access it provides.' }
+                $group = if ($c.LicenseGroups -or $c.LicenseGroupsBySku['POWER_BI_PRO'] -or $c.LicenseGroupsBySku['POWER_BI_PRO_DEPT']) { ' Check the group assignment and any other access it provides.' }
                 "$($partial)No Power BI activity was recorded$window. Confirm whether the user still needs Power BI Pro.$group"
             } elseif ($tag -eq 'PBI_VIEWER_BLOCKED') {
                 $condition = if ($facts.PpuCovered) { 'Keep Pro. The account also uses Premium Per User content, which is assessed separately.' }

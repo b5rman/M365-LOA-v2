@@ -158,7 +158,7 @@ Describe 'Finding 45 -- scenario 165 asks whether Teams stays before it calls a 
     It '<Label>: unknown is never worded as absent' -ForEach @(
         @{ Label = 'no per-license switched-off map'; Skus = @('SPE_E3', 'TEAMS_EXPLORATORY'); Drop = @('UserLicenseOffTokensMap'); Reason = 'The audit did not read which plans are switched off in Microsoft 365 E3\.' }
         @{ Label = 'no per-user switched-off map'; Skus = @('SPE_E3', 'TEAMS_EXPLORATORY'); Drop = @('UserDisabledPlansMap'); Reason = 'The audit did not read which plans are switched off in Microsoft 365 E3\.' }
-        @{ Label = 'Teams Essentials, priced and without a plan list'; Skus = @('Microsoft_365_E3_(no_Teams)', 'TEAMS_ESSENTIALS_AAD', 'TEAMS_EXPLORATORY'); Drop = @(); Reason = 'The audit has no complete plan list for Microsoft Teams Essentials \(AAD Identity\)\.' }
+        @{ Label = 'Teams Essentials, priced and without a plan list'; Skus = @('Microsoft_365_E3_(no_Teams)', 'Teams_Ess', 'TEAMS_EXPLORATORY'); Drop = @(); Reason = 'The audit has no complete plan list for Microsoft Teams Essentials\.' }
         @{ Label = 'Power BI Pro beside a Teams Rooms license'; Skus = @('Microsoft_Teams_Rooms_Pro', 'POWER_BI_PRO', 'TEAMS_EXPLORATORY'); Drop = @(); Reason = 'The audit has no complete plan list for Power BI Pro\.' }
         @{ Label = 'the E5 developer suite, whose plan list leaves Teams out'; Skus = @('DEVELOPERPACK_E5', 'TEAMS_EXPLORATORY'); Drop = @(); Reason = 'The audit has no complete plan list for Microsoft 365 E5 Developer' }
     ) {
@@ -290,7 +290,7 @@ Describe 'Finding 45 -- the remediation plan names no Teams trial that may be th
         @{ Label = 'the switched-off plans were not read'; Skus = @('SPE_E3', 'TEAMS_EXPLORATORY'); Off = @{}; Drop = @('UserLicenseOffTokensMap') }
         @{ Label = 'two Teams trials'; Skus = @('Microsoft_365_E3_(no_Teams)', 'TEAMS_EXPLORATORY', 'TEAMS_FREE'); Off = @{}; Drop = @() }
         @{ Label = 'a Teams Rooms license on a person'; Skus = @('Microsoft_Teams_Rooms_Pro', 'TEAMS_EXPLORATORY'); Off = @{}; Drop = @() }
-        @{ Label = 'a license without a plan list'; Skus = @('Microsoft_365_E3_(no_Teams)', 'TEAMS_ESSENTIALS_AAD', 'TEAMS_EXPLORATORY'); Off = @{}; Drop = @() }
+        @{ Label = 'a license without a plan list'; Skus = @('Microsoft_365_E3_(no_Teams)', 'Teams_Ess', 'TEAMS_EXPLORATORY'); Off = @{}; Drop = @() }
     ) {
         $run = Get-TtPlan -Seat (Invoke-TtSeat -Skus $Skus -Off $Off -DropMap $Drop)
         $run.Row.'All Tags' | Should -BeExactly 'TEAMS_TRIAL_TRANSITION'
@@ -305,6 +305,7 @@ Describe 'Finding 45 -- the remediation plan names no Teams trial that may be th
     It 'POSITIVE CONTROL, <Label>: the cleanup keeps its package, on the rendered page too' -ForEach @(
         @{ Label = 'Teams in the suite'; Skus = @('SPE_E3', 'TEAMS_EXPLORATORY') }
         @{ Label = 'a paid standalone Teams license'; Skus = @('Microsoft_365_E3_(no_Teams)', 'Microsoft_Teams_EEA_New', 'TEAMS_EXPLORATORY') }
+        @{ Label = 'Teams Essentials with a Microsoft Entra identity'; Skus = @('Microsoft_365_E3_(no_Teams)', 'TEAMS_ESSENTIALS_AAD', 'TEAMS_EXPLORATORY') }
     ) {
         $run = Get-TtPlan -Seat (Invoke-TtSeat -Skus $Skus)
         $run.Row.'Remediation Ineligible Tags' | Should -BeExactly ''

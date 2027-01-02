@@ -106,7 +106,7 @@
         $ppuFull178  = @('POWER_BI_PREMIUM_PER_USER', 'PBI_PREMIUM_PER_USER')
         $addonSku178 = 'PBI_PREMIUM_PER_USER_ADDON'
         $held178 = @($ctx.SkuList | Where-Object { -not [string]::IsNullOrWhiteSpace("$_") } | ForEach-Object { "$_".Trim() })
-        $ppuSku178 = $held178 | Where-Object { $_ -in $ppuFull178 } | Select-Object -First 1
+        $ppuSku178 = $held178 | Where-Object { (Get-LoaCommercialSku -Sku $_) -in $ppuFull178 } | Select-Object -First 1
         # The full SKU wins a co-hold: it is the dearer licence and the one whose swap this
         # file prices, so picking the add-on there would under-name the finding.
         $isAddon178 = $false
@@ -226,8 +226,11 @@
         $ppuAnnual178  = [math]::Round($ppuMonthly178 * 12, 2)
         $ppuPriced178  = $ppuMonthly178 -gt 0
         $proMonthly178 = Get-SkuMonthlyPrice 'POWER_BI_PRO'
-        $proAnnual178  = [math]::Round($proMonthly178 * 12, 2)
         $proPriced178  = $proMonthly178 -gt 0
+        # The Pro the account HOLDS, the departmental edition included, with its own price. The two lines above are the commercial Pro a swap proposes.
+        $proSku178 = $held178 | Where-Object { (Get-LoaCommercialSku -Sku $_) -eq 'POWER_BI_PRO' } | Select-Object -First 1
+        $proAnnual178 = if ($proSku178) { [math]::Round((Get-SkuMonthlyPrice $proSku178) * 12, 2) } else { 0 }
+        $proLegPriced178 = $proAnnual178 -gt 0
         # The add-on's own price, read only when it is actually held. On a co-hold this is
         # money the full SKU's swap delta does not contain, and on the add-on-only leg it IS
         # $ppuMonthly178 -- which is why $coHold178 rather than $addonHeld178 gates every
@@ -245,7 +248,7 @@
         # checked too so the standalone spelling counts even on a context whose effective set
         # was never expanded. Property-guarded: an absent set reads as "not held", which only
         # ever produces the buy-a-Pro wording this seat would have got anyway.
-        $proInSkuList178 = @($held178 | Where-Object { $_ -eq 'POWER_BI_PRO' }).Count -gt 0
+        $proInSkuList178 = [bool]$proSku178
         $holdsPro178 = $proInSkuList178
         if (-not $holdsPro178 -and $null -ne $ctx.EffectiveSkuSet) {
             $holdsPro178 = $ctx.EffectiveSkuSet.Contains('POWER_BI_PRO')
@@ -289,7 +292,7 @@
         # where 175 keeps the SKU overlap and this file books nothing anyway, or a context
         # whose completeness key is absent. Either way the Pro's euros are claimed exactly
         # once.
-        $proClaimedByPrior178 = ($ppuClaimedSkus178 -contains 'POWER_BI_PRO') -or ($partialClaimSkus178 -contains 'POWER_BI_PRO')
+        $proClaimedByPrior178 = ($ppuClaimedSkus178 -contains $proSku178) -or ($partialClaimSkus178 -contains $proSku178)
         $pbiProSuites178 = @()
         if ($null -ne $tenant -and $tenant.ContainsKey('SkuData') -and $tenant.SkuData -and $tenant.SkuData.ContainsKey('PbiProBearingSuites')) {
             $pbiProSuites178 = @($tenant.SkuData.PbiProBearingSuites)
@@ -305,7 +308,7 @@
         $shelfAnnual178 = [decimal]0
         if ($ppuPriced178) { $shelfAnnual178 += [decimal]$ppuAnnual178 }
         if ($coHold178 -and $addonPriced178) { $shelfAnnual178 += [decimal]$addonAnnual178 }
-        if ($proLegBookable178 -and $proPriced178) { $shelfAnnual178 += [decimal]$proAnnual178 }
+        if ($proLegBookable178 -and $proLegPriced178) { $shelfAnnual178 += [decimal]$proAnnual178 }
         $shelfAnnual178 = [math]::Round($shelfAnnual178, 2)
         $shelfPriced178 = $shelfAnnual178 -gt 0
 
@@ -458,7 +461,7 @@
             $shelfGaps178 = @()
             if (-not $ppuPriced178) { $shelfGaps178 += $ppuName178 }
             if ($coHold178 -and -not $addonPriced178) { $shelfGaps178 += "the $addonName178" }
-            if ($proLegBookable178 -and -not $proPriced178) { $shelfGaps178 += 'Power BI Pro' }
+            if ($proLegBookable178 -and -not $proLegPriced178) { $shelfGaps178 += (Resolve-SkuFriendlyName $proSku178) }
             $shelfGapNote178 = ''
             $deferredGapNote178 = ''
             $noFigureGapNote178 = ''
@@ -503,9 +506,9 @@
                 $shelfStamp178 += $addonSku178
                 $shelfLegs178.Add(@{ Sku = $addonSku178; Annual = [decimal]$addonAnnual178; Name = 'the Premium Per User add-on'; Label = 'Premium Per User add-on' })
             }
-            if ($proLegBookable178 -and $proPriced178) {
-                $shelfStamp178 += 'POWER_BI_PRO'
-                $shelfLegs178.Add(@{ Sku = 'POWER_BI_PRO'; Annual = [decimal]$proAnnual178; Name = 'the Power BI Pro license'; Label = 'Power BI Pro' })
+            if ($proLegBookable178 -and $proLegPriced178) {
+                $shelfStamp178 += $proSku178
+                $shelfLegs178.Add(@{ Sku = $proSku178; Annual = [decimal]$proAnnual178; Name = 'the Power BI Pro license'; Label = 'Power BI Pro' })
             }
             $shelfCostNote178 = " Annual cost: $eur178$($shelfAnnual178.ToString('N2', [cultureinfo]::InvariantCulture))."
             # The truncated card names no licence (absence is unconfirmed, so it offers no
@@ -513,7 +516,7 @@
             # Pro leg is priced and bookable -- so the card says what the figure covers, in
             # its own sentence, so the chip pattern on "Annual cost:" stays intact
             # (PR #248 review round 1).
-            $shelfProInCost178 = if ($proLegBookable178 -and $proPriced178) { " The annual cost includes its Power BI Pro license." } else { '' }
+            $shelfProInCost178 = if ($proLegBookable178 -and $proLegPriced178) { " The annual cost includes its Power BI Pro license." } else { '' }
             $shelfBook178 = [math]::Round([math]::Max([decimal]0, [decimal]$shelfAnnual178 - $ppuPartialClaimed178), 2)
 
             # Per-window grace (Lane D, owner policy "per window", 2026-11-02), LEG BY LEG. The figure sums up to three licences and
@@ -631,7 +634,7 @@
                     if ($bookedLegs178.Count -gt 0) { $groupNote178 = Get-LicenseGroupNote -Ctx $ctx -Sku $bookedLegs178[0].Sku }
                 }
                 $bookedSkus178 = @($bookedLegs178 | ForEach-Object { $_.Sku })
-                $consider178 = & $considerFor178 ((-not $isAddon178) -and ($bookedSkus178 -contains $ppuSku178)) ($bookedSkus178 -contains $addonSku178) ($bookedSkus178 -contains 'POWER_BI_PRO')
+                $consider178 = & $considerFor178 ((-not $isAddon178) -and ($bookedSkus178 -contains $ppuSku178)) ($bookedSkus178 -contains $addonSku178) ($bookedSkus178 -contains $proSku178)
                 $alt178 = ''
                 $shelfAnnual178 = [math]::Round([decimal]$shelfAnnual178 - $heldAnnual178, 2)
                 $shelfStamp178 = @($shelfStamp178 | Where-Object { $_ -notin $heldBackSkus178 })

@@ -90,11 +90,12 @@
             [string[]]@('SPE_E3_RPA1'), [StringComparer]::OrdinalIgnoreCase)
         # RC7 ordinal 13: Power BI Pro/PPU literals declared ONCE here and reused below for
         # $pbiSkuSet, so the two lists can never silently drift apart.
-        $pbiLiterals = @('POWER_BI_PRO', 'POWER_BI_PREMIUM_PER_USER', 'PBI_PREMIUM_PER_USER')
+        $pbiLiterals = @('POWER_BI_PRO', 'POWER_BI_PREMIUM_PER_USER', 'PBI_PREMIUM_PER_USER', 'POWER_BI_PRO_DEPT', 'PBI_PREMIUM_PER_USER_DEPT')
         $interactiveAddOns = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
         foreach ($s in ($copilotProd + $copilotBiz + $pbiLiterals + @(
                     'VISIOCLIENT', 'VISIOONLINE_PLAN1',
-                    'PROJECTPROFESSIONAL', 'PROJECTPREMIUM'))) {
+                    'PROJECTPROFESSIONAL', 'PROJECTPREMIUM',
+                    'VISIO_PLAN2_DEPT', 'VISIO_PLAN1_DEPT', 'PROJECT_PLAN3_DEPT'))) {
             if ($s -and -not $notAddOns.Contains($s)) { [void]$interactiveAddOns.Add($s) }
         }
 
