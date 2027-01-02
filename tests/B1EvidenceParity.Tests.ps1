@@ -178,9 +178,10 @@ Describe 'B1 C0 evidence parity' {
         $extra=@($current | Where-Object { $_.Split('|')[0] -ceq $modulePath })
         $prior.Count | Should -Be 226
         # Register items 36 and 38: the Helpers export list gained the four functions that settle a duplicate claim beside a moved suite.
+        # Register item 23: it gained Get-LoaCommercialSku.
         # Register item 34: it gained the function that writes the shared computer activation column.
         $priorBytes=[Text.Encoding]::UTF8.GetBytes(($prior -join [char]10))
-        [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($priorBytes)) | Should -BeExactly '5126C6EA9B305267CFD2F47CEA930F37D50B8A371BCD3013731FD75809B92B45'
+        [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($priorBytes)) | Should -BeExactly '3A88EF95F777AD18715369C73F227AAB8575FEF2EBAF30244295383D90D22969'
         $extra.Count | Should -Be 6
         $extra | Should -BeExactly @(
             'modules/CaConsultantDiagnostics.psm1|Get-LoaCaDiagnosticIssue|''CaPoliciesIncludeAll''|''CaPoliciesIncludeAll'',''CaPoliciesScoped'',''RiskPoliciesIncludeAll'',''RiskPoliciesScoped'''
@@ -205,8 +206,9 @@ Describe 'B1 C0 evidence parity' {
         # The hold of cards 030 and 040 on an unreadable meeting count adds one name to that export list and changes no Conditional Access expression.
         # The unread Cloud PC hours map adds one key to the tenant context and one name to that export list, and changes no Conditional Access expression.
         # Register items 36 and 38 add four names to that export list (the functions that settle a duplicate claim beside a moved suite) and change no Conditional Access expression.
+        # Register item 23 adds one name to that export list (Get-LoaCommercialSku) and changes no Conditional Access expression.
         # Register item 34 adds one name to that export list and changes no Conditional Access expression.
-        $mappedHash='CE59ACA92F14E734C25C0A5EAA7114D6F450D4A87CF968140101D65C2D277693'
+        $mappedHash='6A25CAFF6B33AA158CFE880BA45ABE2B55FA7FD7F007BA106843C8623995E8EC'
         [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes(($base -join "`n")))) | Should -BeExactly $masterHash
         $actual=[Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes(($current -join "`n"))))
         if ($actual -cne $mappedHash) { Compare-Object $base $current -CaseSensitive | Out-String | Write-Host }

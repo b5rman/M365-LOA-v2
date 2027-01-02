@@ -52,7 +52,8 @@
         if (-not $hasE5) { return $null }
 
         # Standalone Power BI Pro
-        $hasPbiPro = @($ctx.SkuList | Where-Object { $_ -eq 'POWER_BI_PRO' }).Count -gt 0
+        $proSku240 = $ctx.SkuList | Where-Object { (Get-LoaCommercialSku -Sku $_) -eq 'POWER_BI_PRO' } | Select-Object -First 1
+        $hasPbiPro = [bool]$proSku240
         if (-not $hasPbiPro) { return $null }
 
         # Single-claimant rule for the standalone Pro's savings: defer when an earlier
@@ -71,9 +72,10 @@
         # future PBI_OVERLAP claiming a different SKU cannot over-suppress this
         # scenario.
         # 2026-10-09 hold ruling: a removal that waits on a litigation hold (Metadata.HoldBlocked) is not a claim against this card -- its remedy keeps the Exchange plan and archive.
-        if (Test-SkuClaimedByPrior -PriorResults $priorResults -Tags @('DUPLICATE', 'DUPLICATE_REVIEW', 'INACTIVE_ADDON', 'PBI_OVERLAP', 'NON_HUMAN_ADDON', 'NON_HUMAN_PREMIUM') -Sku 'POWER_BI_PRO' -HoldSafe) { return $null }
+        if (Test-SkuClaimedByPrior -PriorResults $priorResults -Tags @('DUPLICATE', 'DUPLICATE_REVIEW', 'INACTIVE_ADDON', 'PBI_OVERLAP', 'NON_HUMAN_ADDON', 'NON_HUMAN_PREMIUM') -Sku $proSku240 -HoldSafe) { return $null }
 
-        $pbiPrice = Get-SkuMonthlyPrice 'POWER_BI_PRO'
+        $pbiPrice = Get-SkuMonthlyPrice $proSku240
+        $proName240 = Resolve-SkuFriendlyName $proSku240
         $pbiAnnual = [math]::Round($pbiPrice * 12, 2)
 
         # SIG-03 (signal sweep 2026-08-28): the E5's Power BI Pro service plan can be
@@ -105,10 +107,10 @@
             # commit to either copy being the live one; the earlier "may be the copy
             # actually providing" form was backwards whenever the STANDALONE's own copy
             # was the disabled one, and is pinned -NotMatch.
-            $rec.Text = "Standalone Power BI Pro ($([char]0x20AC)$($pbiPrice.ToString('N2', [cultureinfo]::InvariantCulture))/mo) assigned alongside an E5 suite whose bundle includes Power BI Pro. The Power BI Pro service plan is switched off on at least one of this account's license assignments; the report cannot tell whether that is the suite's copy or the standalone's own. Verify which copy is active before removing the standalone -- removing it while the suite's copy is the disabled one would remove the account's only active copy. Potential annual savings once the suite's plan is confirmed active: $([char]0x20AC)$($pbiAnnual.ToString('N2', [cultureinfo]::InvariantCulture))"
+            $rec.Text = "Standalone $proName240 ($([char]0x20AC)$($pbiPrice.ToString('N2', [cultureinfo]::InvariantCulture))/mo) assigned alongside an E5 suite whose bundle includes Power BI Pro. The Power BI Pro service plan is switched off on at least one of this account's license assignments; the report cannot tell whether that is the suite's copy or the standalone's own. Verify which copy is active before removing the standalone -- removing it while the suite's copy is the disabled one would remove the account's only active copy. Potential annual savings once the suite's plan is confirmed active: $([char]0x20AC)$($pbiAnnual.ToString('N2', [cultureinfo]::InvariantCulture))"
             $rec.Savings = $pbiAnnual; $rec.Confidence = 'Review'; $rec.Tier = 2
         } else {
-            $rec.Text = "Standalone Power BI Pro ($([char]0x20AC)$($pbiPrice.ToString('N2', [cultureinfo]::InvariantCulture))/mo) assigned alongside an E5 suite that already includes Power BI Pro. The standalone license appears redundant -- removing it may be worth considering. Potential annual savings: $([char]0x20AC)$($pbiAnnual.ToString('N2', [cultureinfo]::InvariantCulture))"
+            $rec.Text = "Standalone $proName240 ($([char]0x20AC)$($pbiPrice.ToString('N2', [cultureinfo]::InvariantCulture))/mo) assigned alongside an E5 suite that already includes Power BI Pro. The standalone license appears redundant -- removing it may be worth considering. Potential annual savings: $([char]0x20AC)$($pbiAnnual.ToString('N2', [cultureinfo]::InvariantCulture))"
             $rec.Savings = $pbiAnnual; $rec.Confidence = 'High'; $rec.Tier = 2
         }
         return $rec
