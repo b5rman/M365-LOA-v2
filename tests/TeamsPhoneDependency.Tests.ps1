@@ -1389,8 +1389,8 @@ Describe 'Telephone Activity Evidence: its column of the export (finding 32)' {
         $seat.Ctx.TelephoneActivityEvidence = Get-LoaTelephoneActivityEvidence -Ctx $seat.Ctx -Tenant $seat.Tenant
         $row = Build-UserRow -Context $seat.Ctx -Recommendations @() -PrimaryCategory 'OK' -SkuInventoryData $seat.Inventory
         $names = @($row.PSObject.Properties.Name)
-        $names.Count | Should -Be 127
-        $names[-3] | Should -BeExactly $script:tpColumn
+        $names.Count | Should -Be 129
+        $names[-5] | Should -BeExactly $script:tpColumn
         $path = Join-Path $TestDrive 'phone.csv'
         @($row) | Export-Csv -LiteralPath $path -Encoding utf8BOM
         @(Import-Csv -LiteralPath $path)[0].$($script:tpColumn) | Should -BeExactly "No calls recorded $([char]0x2014) complete"
@@ -1459,6 +1459,8 @@ Describe 'The right-sizing view reads a recorded call as Teams in use (owner dec
             $row
         }
         function script:Get-TpView { param($Row) Build-TargetLicenseModel -UserRow (@($Row) | ConvertTo-Csv | ConvertFrom-Csv) -SkuData $script:tpSku }
+        # Register item 71: a row on which a call alone shows Teams in use says so. The sentence is left out to compare the rest.
+        $script:tpCallNote = ' No Teams activity was recorded, but a telephone call was, so this view counts Teams as used.'
         function script:Get-TpViewAnswer { param($Model) '{0}|{1}|{2}|{3}|{4}|{5}' -f $Model.TargetBaseSku, $Model.TargetTeams, $Model.DeltaBaseAnnualEUR, $Model.Confidence, $Model.Blocked, $Model.Evidence }
         $script:tpTeamsColumns = 'Teams: Team Chat', 'Teams: Private Chat', 'Teams: Calls', 'Teams: Meetings', 'Teams: Meetings Organized'
     }
@@ -1507,13 +1509,19 @@ Describe 'The right-sizing view reads a recorded call as Teams in use (owner dec
         foreach ($column in $script:tpTeamsColumns) { "$($called.$column)" | Should -BeExactly '0' -Because 'a blank count would keep the plan for another reason' }
         $active = Get-TpViewRow -Skus $Skus -Log pstn -Desktop:$Desktop
         $active.'Teams: Private Chat' = 4
-        Get-TpViewAnswer (Get-TpView $called) | Should -BeExactly (Get-TpViewAnswer (Get-TpView $active))
+        $beside = Get-TpViewAnswer (Get-TpView $active)
+        $beside | Should -Not -BeLike "*$script:tpCallNote*" -Because 'Teams activity is the reason there'
+        $answer = Get-TpViewAnswer (Get-TpView $called)
+        $held = $Skus -contains 'SPE_E5' -and -not $Desktop   # kept over the telephone service itself, which is the reason the row gives
+        $answer.Contains($script:tpCallNote) | Should -Be (-not $held) -Because 'the call is the reason Teams counts as used'
+        $answer.Replace($script:tpCallNote, '') | Should -BeExactly $beside
     }
 
     It 'an E3 without Teams, <Name>, log <Log>: a smaller plan is named as <Target>, a year <Amount>' -ForEach @(
         # A call is made in Teams, so the smaller plan is named with it, also where the license held has none (the test above compares two rows that both hold a call).
-        foreach ($stack in @(@{ Name = 'alone'; Skus = @('Microsoft_365_E3_(no_Teams)') }, @{ Name = 'with Teams Enterprise'; Skus = @('Microsoft_365_E3_(no_Teams)', 'Microsoft_Teams_EEA_New') })) {
-            $stack + @{ Log = 'pstn'; Target = 'SPE_F1'; Teams = 'WithTeams'; Amount = 328.08d }
+        # Register item 71: not where a separate Teams license stays and supplies it.
+        foreach ($stack in @(@{ Name = 'alone'; Skus = @('Microsoft_365_E3_(no_Teams)'); Beside = @{ Target = 'SPE_F1'; Teams = 'WithTeams'; Amount = 328.08d } }, @{ Name = 'with Teams Enterprise'; Skus = @('Microsoft_365_E3_(no_Teams)', 'Microsoft_Teams_EEA_New'); Beside = @{ Target = 'Microsoft_365_F3_EEA_(no_Teams)'; Teams = 'NoTeams'; Amount = 339.72d } })) {
+            $stack + @{ Log = 'pstn' } + $stack.Beside
             $stack + @{ Log = 'none'; Target = 'Microsoft_365_F3_EEA_(no_Teams)'; Teams = 'NoTeams'; Amount = 339.72d }
         }
     ) {
@@ -1541,7 +1549,8 @@ Describe 'The right-sizing view reads a recorded call as Teams in use (owner dec
         $quietModel.DeltaBaseAnnualEUR | Should -Be ([decimal]$Quiet)
         $calledModel.TargetBaseSku | Should -BeExactly $(if ($CalledSku) { $CalledSku } else { 'DESKLESSPACK' })
         $calledModel.DeltaBaseAnnualEUR | Should -Be ([decimal]$Called)
-        Get-TpViewAnswer $calledModel | Should -BeExactly (Get-TpViewAnswer (Get-TpView $active))
+        $calledModel.Evidence | Should -BeLike "*$script:tpCallNote*"
+        (Get-TpViewAnswer $calledModel).Replace($script:tpCallNote, '') | Should -BeExactly (Get-TpViewAnswer (Get-TpView $active))
     }
 
     It 'beside a call, Copilot evidence "<Copilot>": a plan with Teams is shown no edition without it, and an edition without Teams keeps its position' -ForEach @(

@@ -25,6 +25,12 @@ Describe 'Guest replacements through the full ordered pipeline' {
         # Declared difference: the renamed SharePoint row of the executive summary, once in every frozen record.
         . "$driver/SummaryLabel.ps1"
         foreach ($record in $arms.Base.Values) { Set-FrozenSummaryLabel $record }
+        # Declared difference: the right-sizing view counts all of card 080's booked move to F1 (443.28) as captured. Card 080 does
+        # not write on FirstOut. The function checks the old figures first.
+        . "$driver/GuestCaDelta.ps1"
+        foreach ($schedule in 'DirectOut','DirectIn','List') {
+            foreach ($mode in 'On','Off') { Set-GuestCaBookedNoMail $arms.Base["$schedule/NoMail/$mode"].Estimate }
+        }
     }
 
     It 'keeps the original and new bookings for <_> with both text settings' -ForEach @(

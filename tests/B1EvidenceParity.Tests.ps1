@@ -179,8 +179,9 @@ Describe 'B1 C0 evidence parity' {
         $prior.Count | Should -Be 226
         # Register items 36 and 38: the Helpers export list gained the four functions that settle a duplicate claim beside a moved suite.
         # Register item 23: it gained Get-LoaCommercialSku.
+        # Register item 34: it gained the function that writes the shared computer activation column.
         $priorBytes=[Text.Encoding]::UTF8.GetBytes(($prior -join [char]10))
-        [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($priorBytes)) | Should -BeExactly '08EC84208C68B96254DBEFB7E06CB622FE5662218F7021C5DF170711B093E5A4'
+        [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($priorBytes)) | Should -BeExactly '3A88EF95F777AD18715369C73F227AAB8575FEF2EBAF30244295383D90D22969'
         $extra.Count | Should -Be 6
         $extra | Should -BeExactly @(
             'modules/CaConsultantDiagnostics.psm1|Get-LoaCaDiagnosticIssue|''CaPoliciesIncludeAll''|''CaPoliciesIncludeAll'',''CaPoliciesScoped'',''RiskPoliciesIncludeAll'',''RiskPoliciesScoped'''
@@ -206,7 +207,8 @@ Describe 'B1 C0 evidence parity' {
         # The unread Cloud PC hours map adds one key to the tenant context and one name to that export list, and changes no Conditional Access expression.
         # Register items 36 and 38 add four names to that export list (the functions that settle a duplicate claim beside a moved suite) and change no Conditional Access expression.
         # Register item 23 adds one name to that export list (Get-LoaCommercialSku) and changes no Conditional Access expression.
-        $mappedHash='DEDF1625952B9D11051883D20C7268A44F13FA1629C771E6D0CF33B8A49D0296'
+        # Register item 34 adds one name to that export list and changes no Conditional Access expression.
+        $mappedHash='6A25CAFF6B33AA158CFE880BA45ABE2B55FA7FD7F007BA106843C8623995E8EC'
         [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes(($base -join "`n")))) | Should -BeExactly $masterHash
         $actual=[Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes(($current -join "`n"))))
         if ($actual -cne $mappedHash) { Compare-Object $base $current -CaseSensitive | Out-String | Write-Host }
@@ -557,16 +559,22 @@ Describe 'C6 directional PolicyMapParity' {
                 $actual.Alternatives[$i].Confidence | Should -Be Review
                 ConvertTo-B1Money $actual.Alternatives[$i].DeltaBaseAnnualEUR | Should -Be ((ConvertTo-B1Money $master.Alternatives[$i].DeltaBaseAnnualEUR)-$retained)
             }
-            # Position 10 is the archive rescue. On the Out shapes its card books 294.72, less than the base move
-            # to F3 (366.96): the view counts what the card booked as captured, the rest is additional.
-            $captured=if ($out) { 72.24d } else { 0d }
-            ConvertTo-B1Money $actual.Committed | Should -Be ((ConvertTo-B1Money $master.Committed)-$retained-$captured)
-            ConvertTo-B1Money $actual.Additional | Should -Be ((ConvertTo-B1Money $master.Additional)-$retained+$captured)
+            # Positions 6 (no activity) and 10 (archive rescue): the export names Office 365 E1, so the view shows that plan
+            # with the Entra ID P1 cost it keeps for an unconfirmed scope: 294.72, also where the card books 371.64 (In shapes).
+            # Master showed Microsoft 365 F3 at 366.96 on both, additional on 6 and captured on 10.
+            ConvertTo-B1Money $actual.Committed | Should -Be ((ConvertTo-B1Money $master.Committed)-$retained+294.72d-72.24d)
+            ConvertTo-B1Money $actual.Additional | Should -Be ((ConvertTo-B1Money $master.Additional)-$retained-366.96d)
+            $actual.Export[5].'Booked Move Plans' | Should -BeExactly 'NO_ACTIVITY=STANDARDPACK'
+            $actual.Export[9].'Booked Move Plans' | Should -BeExactly 'FRONTLINE_RESCUE=STANDARDPACK'
             $actual.Export[9].'Savings Breakdown' | Should -BeExactly $(if ($out) { 'FRONTLINE_RESCUE=294.72' } else { 'FRONTLINE_RESCUE=371.64' })
-            ConvertTo-B1Money $actual.Alternatives[9].DeltaBaseAnnualEUR | Should -Be 366.96d
-            @($master.Alternatives[9].Slices | ForEach-Object { "$($_.Bucket)=$(ConvertTo-B1Money $_.MonthlyEUR)" }) | Should -Be @('Committed=30.58')
-            @($actual.Alternatives[9].Slices | ForEach-Object { "$($_.Bucket)=$(ConvertTo-B1Money $_.MonthlyEUR)" }) |
-                Should -Be $(if ($out) { 'Committed=24.56','Additional=6.02' } else { @('Committed=30.58') })
+            foreach ($i in 5,9) {
+                $actual.Alternatives[$i].TargetBaseSku | Should -BeExactly 'STANDARDPACK'
+                ConvertTo-B1Money $actual.Alternatives[$i].DeltaBaseAnnualEUR | Should -Be 294.72d
+                @($master.Alternatives[$i].Slices | ForEach-Object { "$($_.Bucket)=$(ConvertTo-B1Money $_.MonthlyEUR)" }) |
+                    Should -Be @($(if ($i -eq 5) { 'Additional=30.58' } else { 'Committed=30.58' }))
+                @($actual.Alternatives[$i].Slices | ForEach-Object { "$($_.Bucket)=$(ConvertTo-B1Money $_.MonthlyEUR)" }) |
+                    Should -Be @('Committed=24.56')
+            }
             $actual.Alternatives[2].ComplianceAddOnMonthlyEUR | Should -Be $master.Alternatives[2].ComplianceAddOnMonthlyEUR
         }
     }
