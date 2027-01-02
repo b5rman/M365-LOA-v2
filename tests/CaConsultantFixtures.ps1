@@ -27,7 +27,8 @@ function Get-CaFixture([ValidateSet('Granted','Missing','Preloaded')]$Mode) {
         }
         $inventory.UserLicenseMap[$u]=if ($i -ge 6) { 'ENTERPRISEPACK' } else { 'POWER_BI_PRO' }
         $inventory.UserDisabledPlansMap[$u]=@()
-        $inventory.LkpSignIn[$u]=@{lastSignInDateTime='2026-12-10T00:00:00Z';lastNonInteractiveSignInDateTime='2026-12-10T00:00:00Z'}
+        # Noon, a whole number of days before the frozen clock: the pinned bases rounded a day count, today's code floors it.
+        $inventory.LkpSignIn[$u]=@{lastSignInDateTime='2026-12-10T12:00:00Z';lastNonInteractiveSignInDateTime='2026-12-10T12:00:00Z'}
         $inventory.LkpMailboxPrimarySmtp[$u]=$u
         $inventory.LkpSmtpToUpn[$u]=$u
         $lookups.ActiveUser[$u]=[pscustomobject]@{'User Principal Name'=$u;'Is Deleted'='False'}

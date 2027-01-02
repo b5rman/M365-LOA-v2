@@ -321,7 +321,8 @@
             if ($ctx.TeamsMeetingsOrganized -gt 0) { $humanSignals274 += (Get-LoaCountPhrase -Count $ctx.TeamsMeetingsOrganized -Singular 'organized Teams meeting') }
 
             if ($hasSignInEvidence274) {
-                $signInAge274 = if ([int]$ctx.DaysSinceSignIn -le 0) { 'today' } else { "$(Get-LoaCountPhrase -Count ([int]$ctx.DaysSinceSignIn) -Singular 'day') ago" }
+                # The count is full elapsed days: 0 can be yesterday's date, so never 'today'.
+                $signInAge274 = if ([int]$ctx.DaysSinceSignIn -le 0) { 'less than a day ago' } else { "$(Get-LoaCountPhrase -Count ([int]$ctx.DaysSinceSignIn) -Singular 'day') ago" }
                 # THE EVIDENCE CLAUSE MUST NAME WHATEVER THE DISCLOSURE BELOW LEANS ON. This arm
                 # is tested first, so an account with a recent sign-in AND a live Teams signal
                 # lands here; the $limitNote274 gate then drops the sign-in hedge BECAUSE of the

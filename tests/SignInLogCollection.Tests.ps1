@@ -60,6 +60,31 @@ Describe 'Get-NiCandidateUpns' {
         Get-NiCandidateUpns -UserLicenseMap $lic -LkpSignIn $lkp -InactiveSignInDays 30 -Now $now | Should -Be @()
     }
 
+    # Full elapsed days, as Build-UserContext counts them (register item 28): [int] on a fraction rounds 29.5 to 30.
+    It 'A non-interactive sign-in <Elapsed> days old is recent: <Recent>' -ForEach @(
+        @{ Elapsed = 29.4; Recent = $true }
+        @{ Elapsed = 29.5; Recent = $true }
+        @{ Elapsed = 29.9; Recent = $true }
+        @{ Elapsed = 30.0; Recent = $false }
+    ) {
+        $now = [datetime]::new(2026, 7, 18, 12, 0, 0, [System.DateTimeKind]::Utc)
+        $lkp = @{ 'svc@contoso.com' = @{ lastSignInDateTime = $null; lastNonInteractiveSignInDateTime = $now.AddDays(-$Elapsed).ToString('o') } }
+        $r = @(Get-NiCandidateUpns -UserLicenseMap @{ 'svc@contoso.com' = 'ENTERPRISEPACK' } -LkpSignIn $lkp -InactiveSignInDays 30 -Now $now)
+        $r.Count | Should -Be ([int]$Recent)
+    }
+
+    It 'An interactive sign-in <Elapsed> days old is stale: <Stale>' -ForEach @(
+        @{ Elapsed = 29.4; Stale = $false }
+        @{ Elapsed = 29.5; Stale = $false }
+        @{ Elapsed = 29.9; Stale = $false }
+        @{ Elapsed = 30.0; Stale = $true }
+    ) {
+        $now = [datetime]::new(2026, 7, 18, 12, 0, 0, [System.DateTimeKind]::Utc)
+        $lkp = @{ 'svc@contoso.com' = @{ lastSignInDateTime = $now.AddDays(-$Elapsed).ToString('o'); lastNonInteractiveSignInDateTime = '2026-07-17T08:00:00Z' } }
+        $r = @(Get-NiCandidateUpns -UserLicenseMap @{ 'svc@contoso.com' = 'ENTERPRISEPACK' } -LkpSignIn $lkp -InactiveSignInDays 30 -Now $now)
+        $r.Count | Should -Be ([int]$Stale)
+    }
+
     It 'Returns candidates sorted' {
         $now = [datetime]::new(2026, 7, 18, 12, 0, 0, [System.DateTimeKind]::Utc)
         $lkp = @{

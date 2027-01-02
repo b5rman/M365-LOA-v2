@@ -52,18 +52,6 @@
         foreach ($heldSku in $ctx.SkuList) {
             if (Test-SkuBundlesEntraP2 $heldSku) { return $null }
         }
-        # Governance P2 REQUIRES Entra ID P2 (plan-comparison PDF footnote 14). Reaching
-        # this point means no other held SKU bundles P2, so this standalone P2 is the
-        # prerequisite base -- a P2->P1 downgrade would break the license chain.
-        #
-        # The Entra Suite Step-Up add-on for Entra ID P2 is the same shape: it is bought on top of
-        # Entra ID P2 (Microsoft Entra Product Terms, license prerequisites -- P1 does not qualify),
-        # so on P2 + Step-Up this card proposed P2 -> P1 at 32.76/yr, Medium, and would have broken
-        # the chain. The bare Entra Suite (ENTRA_SUITE) needs Entra ID P1 only and stays OFF this
-        # list: a downgrade to P1 leaves its prerequisite intact. The gap pre-dates the Step-Up's price
-        # (the card proposed the downgrade on this pair all along); the seat-sweep stack added with
-        # the price (2026-10-11, 7.80) is what made it visible.
-        if (@($ctx.SkuList | Where-Object { $_ -in @('ENTRA_ID_GOVERNANCE_P2', 'Microsoft_Entra_ID_Governance_P2', 'Microsoft_Entra_Suite_Step_Up_for_Microsoft_Entra_ID_P2') }).Count -gt 0) { return $null }
 
         # Audit finding 07: an account whose admin status this run could not confirm is not shown to be a non-admin, so the card stands down for it too.
         if ($ctx.IsAdmin -or (Test-LoaAdminStatusUnresolved -Ctx $ctx)) { return $null }
@@ -156,6 +144,26 @@
             if ($tenant -and $tenant['IncludeAssessmentText']) { $caveat200.Metadata.Presentation = @{ Governance=$gov200.State } }
             return $caveat200
         }
+
+        # Governance P2 REQUIRES Entra ID P2 (plan-comparison PDF footnote 14). Reaching
+        # this point means no other held SKU bundles P2, so this standalone P2 is the
+        # prerequisite base -- a P2->P1 downgrade would break the license chain.
+        #
+        # The Entra Suite Step-Up add-on for Entra ID P2 is the same shape: it is bought on top of
+        # Entra ID P2 (Microsoft Entra Product Terms, license prerequisites -- P1 does not qualify),
+        # so on P2 + Step-Up this card proposed P2 -> P1 at 32.76/yr, Medium, and would have broken
+        # the chain. The bare Entra Suite (ENTRA_SUITE) needs Entra ID P1 only and stays OFF this
+        # list: a downgrade to P1 leaves its prerequisite intact. The gap pre-dates the Step-Up's price
+        # (the card proposed the downgrade on this pair all along); the seat-sweep stack added with
+        # the price (2026-10-11, 7.80) is what made it visible.
+        #
+        # Register item 61: the Frontline step-up (ENTRA_ID_GOVERNANCE_P2_FLW) needs a product with Entra ID P2 too
+        # (Microsoft Learn, Entra ID Governance licensing fundamentals). The full and the Frontline governance
+        # licenses accept P1 or P2, so this stays a list of step-ups and not SkuData.EntraGovSkus, which holds all four.
+        #
+        # Read after the caveat above, never before it: a booked removal takes the Entra ID P2 away from a governance dependency whatever
+        # else needs it, so the risk stays. From here on the card proposes or weighs the downgrade, which is void beside a step-up.
+        if (@($ctx.SkuList | Where-Object { $_ -in @('ENTRA_ID_GOVERNANCE_P2', 'ENTRA_ID_GOVERNANCE_P2_FLW', 'Microsoft_Entra_ID_Governance_P2', 'Microsoft_Entra_Suite_Step_Up_for_Microsoft_Entra_ID_P2') }).Count -gt 0) { return $null }
 
         # Suppress when a Tier-1 removal/dormancy rec already covers this user -- a P2->P1
         # downgrade on a license being recommended for removal is contradictory noise.

@@ -530,6 +530,26 @@ Describe 'Names and prices 2026-10-11 -- 200 keeps the Entra ID P2 the Step-Up r
         $control[0].Savings | Should -BeGreaterThan 0
     }
 
+    It 'proposes nothing beside a governance step-up, the Frontline one included, with and without a suite (register item 61)' {
+        foreach ($skus in @(
+                @('AAD_PREMIUM_P2', 'ENTRA_ID_GOVERNANCE_P2'), @('AAD_PREMIUM_P2', 'ENTRA_ID_GOVERNANCE_P2_FLW'),
+                @('SPE_F1', 'AAD_PREMIUM_P2', 'ENTRA_ID_GOVERNANCE_P2_FLW'))) {
+            $recs = Invoke-NpEval -Def 'ENTRA_P2_DOWNGRADE' -Shape 'nonGuestActive' -Skus $skus
+            $recs.Count | Should -Be 0 -Because "the step-up in $($skus -join ' + ') needs a product with Entra ID P2"
+        }
+    }
+
+    It 'still proposes the downgrade beside the full and the Frontline governance license, which Entra ID P1 also satisfies' {
+        # The catalogue's governance list holds these two beside the step-ups, so reading the whole list would silence a valid downgrade.
+        foreach ($skus in @(
+                @('AAD_PREMIUM_P2', 'ENTRA_ID_GOVERNANCE'), @('AAD_PREMIUM_P2', 'ENTRA_ID_GOVERNANCE_FLW'),
+                @('SPE_F1', 'AAD_PREMIUM_P2', 'ENTRA_ID_GOVERNANCE_FLW'))) {
+            $recs = Invoke-NpEval -Def 'ENTRA_P2_DOWNGRADE' -Shape 'nonGuestActive' -Skus $skus
+            $recs.Count | Should -Be 1 -Because "the governance license in $($skus -join ' + ') needs Entra ID P1 or P2"
+            $recs[0].Savings | Should -Be ([math]::Round(((Get-SkuMonthlyPrice 'AAD_PREMIUM_P2') - (Get-SkuMonthlyPrice 'AAD_PREMIUM')) * 12, 2))
+        }
+    }
+
     It 'still proposes the downgrade beside the bare Entra Suite, which needs Entra ID P1 only' {
         $bare = Invoke-NpEval -Def 'ENTRA_P2_DOWNGRADE' -Shape 'nonGuestActive' -Skus @('AAD_PREMIUM_P2', 'ENTRA_SUITE')
         $bare.Count | Should -Be 1 -Because 'the bare Suite''s prerequisite is P1, which the downgrade leaves intact'

@@ -72,7 +72,7 @@ Describe 'Actual disclosure matrix <_>' -ForEach @('Standard','Secure') {
             if ($caseName -ne 'Held') {
                 $v.Ledger.Proof[$pilot].StableTarget|Should -BeTrue
                 $v.Findings[$pilot] -join ','|Should -BeExactly 'SPO_PLAN_MISMATCH'
-                $v.Plan2Projection.OriginalRow|Should -BeExactly '835D7E15E7FDD05BBE10B71A229EAFF55D98334D4E55BF7D0A1A9521FED8EA2F'
+                $v.Plan2Projection.OriginalRow|Should -BeExactly 'E0AEA2395EAF8C9019E860C02B148403A14640E55FDE865A346D330C5A02C5E7'
             }
             $v.Ledger.Proof.Count|Should -Be 8
             foreach ($set in @($v.Ledger.Proof.PlanMatches)+@($v.Recheck.Readback)) { $set|Should -Be $matchesPlan }

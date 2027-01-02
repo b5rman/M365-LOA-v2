@@ -62,11 +62,12 @@ function Get-NiCandidateUpns {
         $rawNi = $sia['lastNonInteractiveSignInDateTime']
         if (-not $rawNi) { continue }
         $niDt = [datetime]::Parse([string]$rawNi, [System.Globalization.CultureInfo]::InvariantCulture, [System.Globalization.DateTimeStyles]::RoundtripKind)
-        if ([int]($Now - $niDt).TotalDays -ge $InactiveSignInDays) { continue }   # NI not recent
+        # Full elapsed days on both sides, the way Build-UserContext counts them: [int] alone rounds a fraction.
+        if ([math]::Floor(($Now - $niDt).TotalDays) -ge $InactiveSignInDays) { continue }   # NI not recent
         $rawSignIn = $sia['lastSignInDateTime']
         if ($rawSignIn) {
             $siDt = [datetime]::Parse([string]$rawSignIn, [System.Globalization.CultureInfo]::InvariantCulture, [System.Globalization.DateTimeStyles]::RoundtripKind)
-            if ([int]($Now - $siDt).TotalDays -lt $InactiveSignInDays) { continue }  # interactive is fresh
+            if ([math]::Floor(($Now - $siDt).TotalDays) -lt $InactiveSignInDays) { continue }  # interactive is fresh
         }
         [void]$candidates.Add($upn)
     }

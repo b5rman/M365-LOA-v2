@@ -3064,7 +3064,9 @@
         @('SPE_F1', 'Microsoft_Entra_Suite', 'ENTRA_ID_GOVERNANCE_P2'),
         @('SPE_F1', 'ENTRA_SUITE_FLW', 'ENTRA_ID_GOVERNANCE'),
         @('SPE_F1', 'AAD_PREMIUM_P2', 'ENTRA_ID_GOVERNANCE_FLW'),
-        @('SPE_F1', 'AAD_PREMIUM_P2', 'ENTRA_ID_GOVERNANCE', 'ENTRA_ID_GOVERNANCE_P2')
+        @('SPE_F1', 'AAD_PREMIUM_P2', 'ENTRA_ID_GOVERNANCE', 'ENTRA_ID_GOVERNANCE_P2'),
+        # Register item 61: the Frontline step-up beside the Entra ID P2 it requires, where 200 proposes no downgrade to P1.
+        @('SPE_F1', 'AAD_PREMIUM_P2', 'ENTRA_ID_GOVERNANCE_P2_FLW')
     )
 
     # -- the service plans each licence carries, for the _DisabledPlans traits (2026-10-01) --

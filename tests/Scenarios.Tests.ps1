@@ -13991,6 +13991,37 @@ Describe 'Scenario evaluation -- 271-NeverActivated' {
         $results[0].Text | Should -BeLike '*last changed 40 days ago*'
     }
 
+    It 'Counts full days for the 14-day grace: a license change <Elapsed> days ago raises <Cards> card(s)' -ForEach @(
+        @{ Elapsed = 13.4; Cards = 0 }
+        @{ Elapsed = 13.5; Cards = 0 }
+        @{ Elapsed = 13.9; Cards = 0 }
+        @{ Elapsed = 14.0; Cards = 1 }
+    ) {
+        # Register item 28: [int] on a fraction rounds, so 13.5 days read as 14 and left the grace window early.
+        $ctx = New-BaseUserContext
+        $ctx.ActivatedPlatforms = ''
+        $ctx.LastLicenseChange = [datetime]::UtcNow.AddDays(-$Elapsed).ToString('o')
+        $results = Invoke-Scenarios -Scenarios @($script:scenario271) -Context $ctx -TenantContext $script:tenant
+        $results.Count | Should -Be $Cards
+        if ($Cards) { $results[0].Text | Should -BeLike '*last changed 14 days ago*' }
+    }
+
+    It 'Counts calendar days on the date-only license change the audit stores, whatever the time of day of the run' {
+        $ctx = New-BaseUserContext
+        $ctx.ActivatedPlatforms = ''
+        # The card reads the clock itself: when the UTC date changes between the two reads, evaluate again on the new date.
+        do {
+            $today = [datetime]::UtcNow.Date
+            $ctx.LastLicenseChange = $today.AddDays(-13).ToString('yyyy-MM-dd')
+            $inGrace = @(Invoke-Scenarios -Scenarios @($script:scenario271) -Context $ctx -TenantContext $script:tenant)
+            $ctx.LastLicenseChange = $today.AddDays(-14).ToString('yyyy-MM-dd')
+            $results = @(Invoke-Scenarios -Scenarios @($script:scenario271) -Context $ctx -TenantContext $script:tenant)
+        } while ([datetime]::UtcNow.Date -ne $today)
+        $inGrace.Count | Should -Be 0
+        $results.Count | Should -Be 1
+        $results[0].Text | Should -BeLike '*last changed 14 days ago*'
+    }
+
     Context 'Batch 4b -- archive trade-off wording correction + MB/GB dead-branch removal' {
         It 'Rec text describes E1/Business Basic archive correctly (50 GB capped, auto-expanding) and never claims "do not include archive"' {
             $ctx = New-BaseUserContext
@@ -66466,12 +66497,15 @@ Describe 'EX-10 -- 274-UnattendedRpaReview: unattended/RPA license on a human-st
             $results.Count | Should -Be 1
             $results[0].Tag | Should -Be $case.Tag -Because "DaysSinceSignIn=$($case.Days): $($case.Why)"
         }
-        # Day 0 also must not render "0 days ago".
+        # Day 0 also must not render "0 days ago", nor "today": the count is full elapsed days, so a sign-in
+        # 18 hours ago reads 0 beside yesterday's date.
         $ctx0 = New-BaseUserContext
         $ctx0.SkuList = @('SPE_E3_RPA1')
         $ctx0.DaysSinceSignIn = 0
+        $ctx0.LastSignIn = '2026-12-22'
         $r0 = @(Invoke-Scenarios -Scenarios @($script:r274) -Context $ctx0 -TenantContext $script:exuTenant)
-        $r0[0].Text | Should -Match 'recorded today'
+        $r0[0].Text | Should -Match 'recorded less than a day ago \(last: 2026-12-22\)'
+        $r0[0].Text | Should -Not -Match 'recorded today'
         $r0[0].Text | Should -Not -Match '0 days ago'
     }
 
