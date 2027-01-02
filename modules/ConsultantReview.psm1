@@ -2072,6 +2072,28 @@ function Invoke-ReviewRenderPair($Stage,$Render,$Inputs,$Review) {
     }
 }
 
+function Invoke-ReviewSameDayRender($Stage,$Render,$Inputs,$Review) {
+    # Every report prints the day it was made, and each one reads the clock itself. When the day changes while the pair is
+    # made, the reports can differ in that day alone: between the two renders, and on Standard inside one. Make both again
+    # and compare those, whatever ended the first attempt: a lasting error ends the second one too. The comparison stays
+    # exact, and an error on one and the same day stands.
+    $day=(Get-Date).Date
+    try { Invoke-ReviewRenderPair $Stage $Render $Inputs $Review }
+    catch { if ((Get-Date).Date -eq $day) { throw } }
+    if ((Get-Date).Date -eq $day) { return }
+    # Publication and recovery look for the pair under these names, so the first one makes way. It stays in the private work
+    # folder like the other work files. No publication is pending yet: after a crash here the next Apply starts afresh.
+    $earlier=Join-Path $Stage 'earlier-day'
+    New-LoaPrivateDirectory $earlier
+    foreach ($kind in 'control','candidate') {
+        $path=Join-Path $Stage $kind
+        if ([IO.Directory]::Exists($path)) {
+            Invoke-LoaFileRetry { param($from,$to) [IO.Directory]::Move($from,$to) } $path (Join-Path $earlier $kind)
+        }
+    }
+    Invoke-ReviewRenderPair $Stage $Render $Inputs $Review
+}
+
 
 function Invoke-LoaReviewApply {
     <# .SYNOPSIS
@@ -2205,7 +2227,7 @@ function Invoke-LoaReviewApply {
             $markers+=@(@($batch.Decisions.Note)+@($batch.Decisions.Reference)+@($Reason)|Where-Object {$_.Length -ge 8})
             $review.CheckOnly=$false
             $phase='Rendering'
-            Invoke-ReviewRenderPair $stage $Render @{Archive=$archive;Markers=$markers} $review
+            Invoke-ReviewSameDayRender $stage $Render @{Archive=$archive;Markers=$markers} $review
             $files=$review.Files
             if ($secure) {
                 $ready=Join-Path $stage 'candidate/Reproduced'
