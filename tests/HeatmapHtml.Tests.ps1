@@ -7087,3 +7087,59 @@ var navigator = { clipboard: { writeText() {} } };
         }
     }
 }
+
+# Register item 59, owner decisions 85 and 91 (2027-01-02). Each finding of an account states its own saving, so the findings of ONE account
+# can add up to more than the account's figure. The account popup says so where that can happen: two or more findings and a saving.
+# The function is lifted out of the rendered page and RUN; the call site is read off the page the renderer wrote.
+Describe 'M365-Heatmap.ps1 -- the overlap sentence under an account''s findings (node)' -Skip:(-not $script:hasNode) {
+    BeforeAll {
+        $rows = @(New-HeatmapUserRow -Upn 'two@c.com' -Name 'Two Findings' -Category 'Dormant' -AllTags 'DORMANT;GUEST_REVIEW' -Savings '300' -Cost '400')
+        $script:ovHtml = Invoke-Heatmap -Rows $rows -Folder (Join-Path $TestDrive 'overlap-note')
+        $script:ovSentence = 'Savings of these findings can overlap. The account total counts each license once.'
+
+        function script:Invoke-OvNode {
+            param([string]$Html, [string]$Call)
+            $m = [regex]::Match($Html, 'function accountOverlapNote\(findingCount, savings\) \{[\s\S]*?\r?\n\}')
+            if (-not $m.Success) { throw 'could not lift accountOverlapNote out of the rendered HTML' }
+            $tmp = Join-Path ([System.IO.Path]::GetTempPath()) ("loa-overlap-$([guid]::NewGuid().ToString('N')).js")
+            try {
+                [System.IO.File]::WriteAllText($tmp, ($m.Value + "`nconsole.log(JSON.stringify($Call));"), [System.Text.Encoding]::UTF8)
+                $raw = (& node $tmp 2>&1 | Out-String)
+                if ($LASTEXITCODE -ne 0) { throw "node harness failed (exit $LASTEXITCODE):`n$raw" }
+                return ($raw.Trim() | ConvertFrom-Json)
+            } finally { Remove-Item -Path $tmp -Force -ErrorAction SilentlyContinue }
+        }
+    }
+
+    It 'findings <Count>, saving <Savings>: the sentence shows = <Shown>' -ForEach @(
+        @{ Count = '2'; Savings = "'300'"; Shown = $true }
+        @{ Count = '3'; Savings = '0.5'; Shown = $true }
+        @{ Count = '2'; Savings = '1234.56'; Shown = $true }
+        @{ Count = '1'; Savings = "'300'"; Shown = $false }
+        @{ Count = '0'; Savings = '300'; Shown = $false }
+        @{ Count = '2'; Savings = '0'; Shown = $false }
+        @{ Count = '2'; Savings = "''"; Shown = $false }
+        @{ Count = '2'; Savings = 'undefined'; Shown = $false }
+        @{ Count = 'undefined'; Savings = '300'; Shown = $false }
+    ) {
+        $out = Invoke-OvNode -Html $script:ovHtml -Call "accountOverlapNote($Count, $Savings)"
+        if ($Shown) {
+            $out | Should -BeLike '<p *'
+            $out.Contains($script:ovSentence) | Should -BeTrue -Because 'the approved sentence, word for word'
+            ([regex]::Matches($out, [regex]::Escape($script:ovSentence))).Count | Should -Be 1
+        } else {
+            $out | Should -BeExactly '' -Because 'one finding, or no saving, cannot overlap'
+        }
+    }
+
+    It 'the account popup adds it after the assessment, from the number of findings and the account''s saving' {
+        $fn = [regex]::Match($script:ovHtml, 'function showUserDetail\(u\) \{[\s\S]*?\r?\n\}').Value
+        $fn | Should -Not -BeNullOrEmpty
+        $fn.Contains('${formatAssessmentField(formatAccountAssessment(u))}${accountOverlapNote(Array.isArray(u.RawTags) ? u.RawTags.length : (u.RawTags ? 1 : 0), u.Savings)}') |
+            Should -BeTrue -Because 'the sentence follows the findings and reads the tags and the saving of this account'
+    }
+
+    It 'the sentence is in the page once, inside the function, and never as static text' {
+        ([regex]::Matches($script:ovHtml, [regex]::Escape($script:ovSentence))).Count | Should -Be 1
+    }
+}

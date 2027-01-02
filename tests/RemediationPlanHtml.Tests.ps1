@@ -4446,3 +4446,67 @@ console.log(JSON.stringify({ rooms: rooms, pool: pool, person: person }));
         $src | Should -Not -BeLike "*-contains 'UNASSIGNED_POOL') { continue }*"
     }
 }
+
+# Register item 59, owner decisions 85 and 91 (2027-01-02): the account popup of the remediation plan carries the same sentence as the
+# dashboard's, on the same condition, and not in a compliance package (only the compliance segments are listed there).
+Describe 'M365-RemediationPlan.ps1 -- the overlap sentence under an account''s findings (node)' -Skip:(-not $script:hasNode) {
+    BeforeAll {
+        $folder = New-FixtureRun -Folder (Join-Path $TestDrive 'overlap-note')
+        $script:ovRemHtml = Invoke-Renderer -Folder $folder
+        $script:ovRemSentence = 'Savings of these findings can overlap. The account total counts each license once.'
+        $script:ovFnPattern = 'function accountOverlapNote\(findingCount, savings\) \{[\s\S]*?\r?\n\}'
+
+        function script:Invoke-OvRemNode {
+            param([string]$Html, [string]$Call)
+            $m = [regex]::Match($Html, $script:ovFnPattern)
+            if (-not $m.Success) { throw 'could not lift accountOverlapNote out of the rendered HTML' }
+            $tmp = Join-Path ([System.IO.Path]::GetTempPath()) ("loa-overlap-rem-$([guid]::NewGuid().ToString('N')).js")
+            try {
+                [System.IO.File]::WriteAllText($tmp, ($m.Value + "`nconsole.log(JSON.stringify($Call));"), [System.Text.Encoding]::UTF8)
+                $raw = (& node $tmp 2>&1 | Out-String)
+                if ($LASTEXITCODE -ne 0) { throw "node harness failed (exit $LASTEXITCODE):`n$raw" }
+                return ($raw.Trim() | ConvertFrom-Json)
+            } finally { Remove-Item -Path $tmp -Force -ErrorAction SilentlyContinue }
+        }
+    }
+
+    It 'findings <Count>, saving <Savings>: the sentence shows = <Shown>' -ForEach @(
+        @{ Count = '2'; Savings = "'300'"; Shown = $true }
+        @{ Count = '3'; Savings = '0.5'; Shown = $true }
+        @{ Count = '2'; Savings = '1234.56'; Shown = $true }
+        @{ Count = '1'; Savings = "'300'"; Shown = $false }
+        @{ Count = '0'; Savings = '300'; Shown = $false }
+        @{ Count = '2'; Savings = '0'; Shown = $false }
+        @{ Count = '2'; Savings = "''"; Shown = $false }
+        @{ Count = '2'; Savings = 'undefined'; Shown = $false }
+        @{ Count = 'undefined'; Savings = '300'; Shown = $false }
+    ) {
+        $out = Invoke-OvRemNode -Html $script:ovRemHtml -Call "accountOverlapNote($Count, $Savings)"
+        if ($Shown) {
+            $out.Contains($script:ovRemSentence) | Should -BeTrue -Because 'the approved sentence, word for word'
+        } else {
+            $out | Should -BeExactly '' -Because 'one finding, or no saving, cannot overlap'
+        }
+    }
+
+    It 'the account popup adds it after the assessment, and not in a compliance package' {
+        $fn = [regex]::Match($script:ovRemHtml, 'function renderUserModal\(u\) \{[\s\S]*?\r?\n\}').Value
+        $fn | Should -Not -BeNullOrEmpty
+        $at = $fn.IndexOf('h += formatAssessmentField(body);')
+        $at | Should -BeGreaterThan 0
+        $after = $fn.Substring($at)
+        $after.Contains('if (!onlyTags) { h += accountOverlapNote(recTags.length, u.SavingsEUR); }') |
+            Should -BeTrue -Because 'the sentence follows the findings, reads this account''s tags and saving, and stays out of a compliance package'
+        $fn.Substring(0, $at).Contains('accountOverlapNote(') | Should -BeFalse -Because 'never above the findings, and never in the demo branch that hides them'
+    }
+
+    It 'the function has the same text in both dashboards' {
+        $heat = [System.IO.File]::ReadAllText("$PSScriptRoot\..\postprocess\M365-Heatmap.ps1")
+        $rem = [System.IO.File]::ReadAllText("$PSScriptRoot\..\postprocess\M365-RemediationPlan.ps1")
+        $a = [regex]::Match($heat, $script:ovFnPattern)
+        $b = [regex]::Match($rem, $script:ovFnPattern)
+        $a.Success | Should -BeTrue
+        $b.Success | Should -BeTrue
+        $b.Value | Should -BeExactly $a.Value
+    }
+}
