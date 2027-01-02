@@ -46,15 +46,15 @@
             (@($priorResults['SHARED_MAILBOX'] | Where-Object { $_.Savings -gt 0 }).Count -gt 0)) { return $null }
         if (Test-SharedMbxConversionClaimed $priorResults) { return $null }
 
-        $hasVisioPlan1 = @($ctx.SkuList | Where-Object { $_ -eq "VISIOONLINE_PLAN1" }).Count -gt 0
-        if (-not $hasVisioPlan1) { return $null }
+        $visioSku220 = $ctx.SkuList | Where-Object { (Get-LoaCommercialSku -Sku $_) -eq 'VISIOONLINE_PLAN1' } | Select-Object -First 1
+        if (-not $visioSku220) { return $null }
 
         # Single-claimant: 095-Shelfware (Priority 95) may already have claimed the
         # Plan-1's full annual cost as zero-activity INACTIVE_ADDON, and 070 may have
         # claimed it as DUPLICATE (FlaggedSkus names it in both cases). Firing the
         # seeded-overlap rec on top would claim the same euros a second time.
         # 2026-10-09 hold ruling: a removal that waits on a litigation hold (Metadata.HoldBlocked) is not a claim against this card -- its remedy keeps the Exchange plan and archive.
-        if (Test-SkuClaimedByPrior -PriorResults $priorResults -Tags @('INACTIVE_ADDON', 'DUPLICATE', 'DUPLICATE_REVIEW', 'NON_HUMAN_ADDON', 'NON_HUMAN_PREMIUM') -Sku 'VISIOONLINE_PLAN1' -HoldSafe) { return $null }
+        if (Test-SkuClaimedByPrior -PriorResults $priorResults -Tags @('INACTIVE_ADDON', 'DUPLICATE', 'DUPLICATE_REVIEW', 'NON_HUMAN_ADDON', 'NON_HUMAN_PREMIUM') -Sku $visioSku220 -HoldSafe) { return $null }
 
         # Broader canonical set: any Microsoft 365 commercial subscription ships the seeded
         # "Visio in Microsoft 365" web app (learn.microsoft.com/microsoft-365/admin/activity-reports/visio-activity),
@@ -69,7 +69,7 @@
         if ($ctx.SPViewed -ge 5) { return $null }  # Likely active Visio user
 
         $rpDays = if ($tenant -and $tenant.ContainsKey('ReportPeriod')) { $tenant.ReportPeriod -replace '\D','' } else { '90' }
-        $visioCost = Get-SkuMonthlyPrice "VISIOONLINE_PLAN1"
+        $visioCost = Get-SkuMonthlyPrice $visioSku220
         $visioAnnual = [math]::Round($visioCost * 12, 2)
 
         # RC2 (finding #74): SPViewed is the SharePoint activity report's "Viewed Or Edited

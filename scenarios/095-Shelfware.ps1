@@ -104,6 +104,8 @@
 
         foreach ($sku in $ctx.SkuList) {
             if (-not $expensiveStandalone.ContainsKey($sku)) { continue }
+            # Picks the branch of a departmental license; price, name, stamp and grace clock stay those of $sku, the license held.
+            $base095 = Get-LoaCommercialSku -Sku $sku
             # Single-claimant: 070-DuplicateDetection (Priority 70) may already have
             # claimed this SKU's full annual cost as DUPLICATE/DUPLICATE_REVIEW
             # (FlaggedSkus names it, e.g. a suite that already includes Power BI Pro).
@@ -303,8 +305,8 @@
             # Project activity report that would surface web-only usage. A zero desktop
             # activation is therefore not independently corroborated by any other zero-usage
             # signal, so demote to Review (savings still shown) rather than asserting High.
-            if ($shelfwareProductMap.ContainsKey($sku)) {
-                $targetProduct = $shelfwareProductMap[$sku]
+            if ($shelfwareProductMap.ContainsKey($base095)) {
+                $targetProduct = $shelfwareProductMap[$base095]
                 $hasProductActivation = $false
                 $lookups = $tenant.Lookups
                 if ($lookups -and $lookups.Activations -and $lookups.Activations.ContainsKey($ctx.UPN)) {
@@ -336,15 +338,17 @@
                         'PROJECTPROFESSIONAL' = 'PROJECT_P1'
                         'PROJECTPREMIUM' = 'PROJECT_P1'
                     }
-                    $dgTarget = $downgradeTargetMap[$sku]
-                    $alreadyHoldsTarget = ($ctx.SkuList -contains $dgTarget)
+                    $dgTarget = $downgradeTargetMap[$base095]
+                    # The target in either edition counts as held, and the card names the one the account holds.
+                    $heldTarget095 = $ctx.SkuList | Where-Object { (Get-LoaCommercialSku -Sku $_) -eq $dgTarget } | Select-Object -First 1
+                    $alreadyHoldsTarget = [bool]$heldTarget095
                     [decimal]$dgPrice = if ($dgTarget) { Get-SkuMonthlyPrice $dgTarget } else { 0 }
                     $dgAnnualSave = [math]::Round(((Get-SkuMonthlyPrice $sku) - $dgPrice) * 12, 2)
                     # Seeded-web-app note (Visio only): E3/E5/Business suites seed the
                     # Visio web app, so full removal may lose nothing for this user --
                     # keep both options honest (220-VisioSeeded owns the Plan-1 case).
                     $seededNote = ""
-                    if ($sku -eq 'VISIOCLIENT' -and $tenant.SkuData.ContainsKey('VisioSeededSuites')) {
+                    if ($base095 -eq 'VISIOCLIENT' -and $tenant.SkuData.ContainsKey('VisioSeededSuites')) {
                         $seeded = @($ctx.SkuList | Where-Object { $tenant.SkuData.VisioSeededSuites.Contains($_) })
                         if ($seeded.Count -gt 0) { $seededNote = " Note: the assigned suite already seeds the Visio web app, so full removal may lose no web capability -- verify which web app the user relies on." }
                     }
@@ -353,7 +357,7 @@
                     # (Project Online / Roadmap editing, plus Plan-5-only portfolio and
                     # resource-capacity features) -- wording below must not claim "web app
                     # unaffected" for Project the way it correctly can for Visio.
-                    $isVisioDowngrade = ($sku -eq 'VISIOCLIENT')
+                    $isVisioDowngrade = ($base095 -eq 'VISIOCLIENT')
                     $projectPlan5ExtraNote = if ($sku -eq 'PROJECTPREMIUM') { ", and (Plan 5 only) resource capacity planning and portfolio analysis/prioritization" } else { "" }
 
                     $rec = [Recommendation]::new()
@@ -398,9 +402,9 @@
                         $holdsNote095 = ""
                         if ($alreadyHoldsTarget) {
                             $holdsNote095 = if ($isVisioDowngrade) {
-                                " The user already holds $(Resolve-SkuFriendlyName $dgTarget), so removing this plan loses only the desktop client."
+                                " The user already holds $(Resolve-SkuFriendlyName $heldTarget095), so removing this plan loses only the desktop client."
                             } else {
-                                " The user already holds $(Resolve-SkuFriendlyName $dgTarget), so removing this plan keeps basic web-based task updates but loses full Project Online access and Roadmap editing$projectPlan5ExtraNote."
+                                " The user already holds $(Resolve-SkuFriendlyName $heldTarget095), so removing this plan keeps basic web-based task updates but loses full Project Online access and Roadmap editing$projectPlan5ExtraNote."
                             }
                         }
                         $altNote095 = ""
@@ -449,7 +453,7 @@
             # and a line for it would be a guard that can never fire.
             $pbiActivityMeasured095 = $tenant -and $tenant.ContainsKey('AvailableData') -and (@($tenant.AvailableData) -contains 'PbiActivityData')
             $pbiActivityOwned095 = @('POWER_BI_PRO', 'POWER_BI_PREMIUM_PER_USER', 'PBI_PREMIUM_PER_USER')
-            if ($pbiActivityMeasured095 -and $sku -in $pbiActivityOwned095) { continue }
+            if ($pbiActivityMeasured095 -and $base095 -in $pbiActivityOwned095) { continue }
 
             # Other expensive SKUs (Power BI Pro / Premium Per User, Project Online
             # Essentials): generic Office desktop/web/mobile + SharePoint activity check.
@@ -484,12 +488,14 @@
                 if ($grace095.Deferred) {
                     $deferral095 = Get-LicenseGraceDeferralText -Grace $grace095 -WindowPhrase "the whole $rpDays-day window this check reads" -AnnualCost $shelfCost
                     # The sentence the booked sub-arm below says, chosen by the same SKU tests as that chain.
-                    $caveat095 = if ($sku -in @('POWER_BI_PRO', 'POWER_BI_PREMIUM_PER_USER', 'PBI_PREMIUM_PER_USER')) {
+                    $caveat095 = if ($base095 -in @('POWER_BI_PRO', 'POWER_BI_PREMIUM_PER_USER', 'PBI_PREMIUM_PER_USER')) {
                         ' Power BI Service usage is not captured by the reports this tool collects -- verify in the Power BI admin usage metrics before removing.'
-                    } elseif ($sku -eq 'VISIOONLINE_PLAN1') {
+                    } elseif ($base095 -eq 'VISIOONLINE_PLAN1') {
                         ' Visio web app usage is not captured by the reports this tool collects -- verify before removing.'
                     } elseif ($sku -eq 'PROJECTESSENTIALS') {
                         ' Project Online web app usage is not captured by the reports this tool collects -- verify before removing.'
+                    } elseif ($base095 -eq 'PROJECT_P1') {
+                        ' Planner and Project web app usage is not captured by the reports this tool collects -- verify before removing.'
                     } else { '' }
                     $rec.Text = "Add-on license assigned but $appActivityClaim.$caveat095$swActNote$swAuditNote095$deferral095"
                     $rec.Savings = 0; $rec.Confidence = 'Review'
@@ -497,10 +503,10 @@
                     $results.Add($rec)
                     continue
                 }
-                if ($sku -in @('POWER_BI_PRO', 'POWER_BI_PREMIUM_PER_USER', 'PBI_PREMIUM_PER_USER')) {
+                if ($base095 -in @('POWER_BI_PRO', 'POWER_BI_PREMIUM_PER_USER', 'PBI_PREMIUM_PER_USER')) {
                     $rec.Text = "Add-on license assigned but $appActivityClaim. Power BI Service usage is not captured by the reports this tool collects -- verify in the Power BI admin usage metrics before removing.$swActNote$swAuditNote095 Annual cost: $([char]0x20AC)$($shelfCost.ToString('N2', [cultureinfo]::InvariantCulture))."
                     $rec.Savings = $shelfCost; $rec.Confidence = 'Review'
-                } elseif ($sku -eq 'VISIOONLINE_PLAN1') {
+                } elseif ($base095 -eq 'VISIOONLINE_PLAN1') {
                     # RC2 (finding #33): a web-only Visio plan can't show a desktop
                     # activation to begin with, and this tool collects no dedicated Visio
                     # activity report (see the VISIOCLIENT/PROJECTPROFESSIONAL branch's own
@@ -512,6 +518,10 @@
                     # RC2 (finding #33): same blind spot as VISIOONLINE_PLAN1 above, for
                     # Project Online Essentials' web-based task updates.
                     $rec.Text = "Add-on license assigned but $appActivityClaim. Project Online web app usage is not captured by the reports this tool collects -- verify before removing.$swActNote$swAuditNote095 Annual cost: $([char]0x20AC)$($shelfCost.ToString('N2', [cultureinfo]::InvariantCulture))."
+                    $rec.Savings = $shelfCost; $rec.Confidence = 'Review'
+                } elseif ($base095 -eq 'PROJECT_P1') {
+                    # Planner Plan 1 in either edition: a web-only plan, the same blind spot, so Review (owner decision 76).
+                    $rec.Text = "Add-on license assigned but $appActivityClaim. Planner and Project web app usage is not captured by the reports this tool collects -- verify before removing.$swActNote$swAuditNote095 Annual cost: $([char]0x20AC)$($shelfCost.ToString('N2', [cultureinfo]::InvariantCulture))."
                     $rec.Savings = $shelfCost; $rec.Confidence = 'Review'
                 } else {
                     $rec.Text = "Add-on license assigned but $appActivityClaim.$swActNote$swAuditNote095 Annual cost: $([char]0x20AC)$($shelfCost.ToString('N2', [cultureinfo]::InvariantCulture))."
