@@ -3743,7 +3743,7 @@ function Get-LoaRetainedTeamsState {
         earlier card that books a saving claims it (090 and 091 stamp the license they take). State:
         - Kept:    a license that stays carries Teams, and both switched-off-plan maps were read and show its Teams plan on.
         - Unknown: no license is shown to keep Teams, but one might: the maps were not read, or a paid license that stays has no
-                   plan list in the catalogue (Teams Essentials), or a list that contradicts its edition (the E5 developer suite).
+                   plan list in the catalogue (Teams Essentials without a Microsoft Entra identity, Teams_Ess), or a list that contradicts its edition (the E5 developer suite).
         - None:    no paid license that stays carries Teams with its plan on.
         Never read Unknown as None: a card may not say that the account has no other license with Teams.
         The trial is never its own replacement, because the caller names it in RemovedSkus. Another free license neither keeps Teams
@@ -8415,6 +8415,7 @@ function Initialize-SkuData {
         "PROJECTPROFESSIONAL" = "Planner and Project Plan 3"
         "PROJECTPREMIUM"      = "Planner and Project Plan 5"
         "PROJECTESSENTIALS"   = "Project Online Essentials"
+        "PROJECT_P1"          = "Planner Plan 1"
         "POWER_BI_PRO"        = "Power BI Pro"
         # PPU String ID per Microsoft Learn licensing-service-plan-reference is
         # PBI_PREMIUM_PER_USER (GUID c1d032e0); the legacy repo literal
@@ -8441,6 +8442,11 @@ function Initialize-SkuData {
         # standalone holder holds none of 250's E5 suite spellings, so the two are
         # mutually exclusive by SKU membership).
         "MCOMEETADV" = "Microsoft 365 Audio Conferencing"
+    }
+    # The departmental licenses: read by 095 under their own name, and covered by a suite that includes their commercial twin.
+    foreach ($departmental in $script:LoaCommercialTwins.Keys) {
+        $expensiveStandalone[$departmental] = if ($skuFriendlyNames.ContainsKey($departmental)) { $skuFriendlyNames[$departmental] } else { $departmental }
+        $skuCoverageAliases[$departmental] = $script:LoaCommercialTwins[$departmental]
     }
 
     $teamsPhoneSkus  = [System.Collections.Generic.HashSet[string]]::new(
@@ -13188,6 +13194,30 @@ function Get-MailboxReplacementPlan {
     return (& $plan1Candidate $plan1Reason)
 }
 
+# Departmental licenses and the commercial license with the same service plans (Microsoft Learn, licensing-service-plan-reference, page updated 2026-08-19). Price and
+# name stay the departmental license's own. Initialize-SkuData adds them to SkuCoverageAliases and ExpensiveStandalone.
+$script:LoaCommercialTwins = @{
+    'VISIO_PLAN2_DEPT'          = 'VISIOCLIENT'
+    'VISIO_PLAN1_DEPT'          = 'VISIOONLINE_PLAN1'
+    'PROJECT_PLAN3_DEPT'        = 'PROJECTPROFESSIONAL'
+    'PROJECT_PLAN1_DEPT'        = 'PROJECT_P1'
+    'POWER_BI_PRO_DEPT'         = 'POWER_BI_PRO'
+    'PBI_PREMIUM_PER_USER_DEPT' = 'PBI_PREMIUM_PER_USER'
+}
+
+function Get-LoaCommercialSku {
+    <#
+    .SYNOPSIS
+        The commercial part number whose branch a card takes for a held license: the twin of a departmental license, any other part number as given.
+    .DESCRIPTION
+        For choosing a branch only. The price, the name, the group note, the grace clock and the FlaggedSkus stamp keep the HELD part number: a card
+        that stamps the twin names a license the account does not hold.
+    #>
+    param([AllowEmptyString()] [AllowNull()] [string]$Sku)
+    if ($Sku -and $script:LoaCommercialTwins.ContainsKey($Sku.Trim())) { return $script:LoaCommercialTwins[$Sku.Trim()] }
+    return $Sku
+}
+
 function Test-SkuGrantsPowerBiPro {
     <#
     .SYNOPSIS
@@ -13263,7 +13293,7 @@ function Test-SkuGrantsPowerBiPro {
     }
 
     $proLicences = @('POWER_BI_PRO', 'PBI_PREMIUM_PER_USER', 'POWER_BI_PREMIUM_PER_USER', 'POWER_BI_INDIVIDUAL_USER')
-    if ($clean -in $proLicences) { return 'Yes' }
+    if ((Get-LoaCommercialSku -Sku $clean) -in $proLicences) { return 'Yes' }
 
     $suiteIncludes = if ($null -ne $catalogue -and $catalogue.ContainsKey('SuiteIncludes')) { $catalogue.SuiteIncludes } else { $null }
     if ($null -ne $suiteIncludes) {
@@ -13341,7 +13371,7 @@ function Get-LoaPbiProBaseState {
     $bases = [System.Collections.Generic.List[string]]::new()
     foreach ($sku in $held) {
         if ($sku -ieq 'PBI_PREMIUM_PER_USER_ADDON') { $hasAddon = $true; continue }
-        if ($sku -ieq 'PBI_PREMIUM_PER_USER' -or $sku -ieq 'POWER_BI_PREMIUM_PER_USER') { $hasFullPpu = $true; continue }
+        if ((Get-LoaCommercialSku -Sku $sku) -in @('PBI_PREMIUM_PER_USER', 'POWER_BI_PREMIUM_PER_USER')) { $hasFullPpu = $true; continue }
         if ($sku -ieq 'POWER_BI_INDIVIDUAL_USER') { $hasTrial = $true; continue }
         $verdict = Test-SkuGrantsPowerBiPro -Sku $sku -SkuData $SkuData -SkuList @($held)
         if ($verdict -eq 'Unknown') { $state.State = 'Unknown'; return $state }
@@ -13363,7 +13393,7 @@ function Get-LoaPbiProBaseState {
         $state.State = if ($bases.Count -eq 1) { 'PlanOff' } else { 'Ambiguous' }
         return $state
     }
-    $ordered = @(@($bases | Where-Object { $_ -ieq 'POWER_BI_PRO' }) + @($bases | Where-Object { $_ -ine 'POWER_BI_PRO' }))
+    $ordered = @(@($bases | Where-Object { (Get-LoaCommercialSku -Sku $_) -ieq 'POWER_BI_PRO' }) + @($bases | Where-Object { (Get-LoaCommercialSku -Sku $_) -ine 'POWER_BI_PRO' }))
     $state.State = 'LivePro'
     $state.BaseSkus = [string[]]$ordered
     return $state
@@ -16314,6 +16344,7 @@ Export-ModuleMember -Function @(
     'Get-LoaLicenseEffectiveSet',
     'Resolve-LoaPlanTokenName',
     'Test-SkuInCatalogue',
+    'Get-LoaCommercialSku',
     'Test-SkuGrantsPowerBiPro',
     'Get-LoaPbiProBaseState',
     'Complete-LoaPbiPpuAccessReview',
