@@ -894,6 +894,42 @@ Describe 'The 200 -> 232 chain, the two ordering rules, the user row and the exe
             }
         }
     }
+    # PR 544, Fable review F1: 200's check on the licenses that need Entra ID P2 ran before the caveat and silenced it. The removal takes that P2 away all the same.
+    It 'fixture 3c -- <_> keeps the governance caveat beside a booked removal, on hold or not, and gets no other card from 200' -ForEach @(
+        'ENTRA_ID_GOVERNANCE_P2', 'ENTRA_ID_GOVERNANCE_P2_FLW', 'Microsoft_Entra_ID_Governance_P2', 'Microsoft_Entra_Suite_Step_Up_for_Microsoft_Entra_ID_P2') {
+        $ctx = New-EgCtx -Skus @('SPE_F1', 'AAD_PREMIUM_P2', $_)
+        $plain = New-EgCtx -Skus @('SPE_F1', 'AAD_PREMIUM_P2')
+        $tenants = @{
+            Present = New-EgTenant -Governance (New-EgEvidence -Dependents @{ Approvers = @('p2user@contoso.com') })
+            Unknown = New-EgTenant -Governance (New-EgEvidence -Reasons @{ AccessReviews = 'MissingScope' } -AllExcept @(@{ Feature = 'AccessReviews'; Except = @() }))
+            Absent  = New-EgTenant -Governance (New-EgEvidence)
+        }
+        foreach ($holdBlocked in $false, $true) {
+            $route = [Recommendation]::new(); $route.Tag = 'DORMANT'; $route.Savings = 218.76; $route.Tier = 1; $route.Confidence = 'High'; $route.Priority = 40
+            if ($holdBlocked) { $route.Metadata['HoldBlocked'] = $true }
+            foreach ($state in 'Present', 'Unknown') {
+                $prior = @{ DORMANT = [System.Collections.Generic.List[Recommendation]]@($route) }
+                $caveat = Invoke-Eg200 -Ctx $ctx -Tenant $tenants[$state] -Prior $prior
+                $caveat.Count | Should -Be 1 -Because "the removal takes away the Entra ID P2 the dependency needs ($state, on hold: $holdBlocked)"
+                $caveat[0].Savings | Should -Be 0
+                $caveat[0].Confidence | Should -Be 'Review'
+                $caveat[0].Priority | Should -Be 282
+                $caveat[0].Text | Should -Match "^Another assessment books removing this account's licenses"
+                $caveat[0].Text | Should -BeExactly (Invoke-Eg200 -Ctx $plain -Tenant $tenants[$state] -Prior $prior)[0].Text -Because 'it is the caveat an account without the step-up gets'
+                $caveat[0].Metadata.ContainsKey('FlaggedSkus') | Should -BeFalse -Because 'the removal books the money'
+                $prior['ENTRA_P2_DOWNGRADE'] = [System.Collections.Generic.List[Recommendation]]@($caveat[0])
+                @(& (Get-EgDefinition 'ENTRA_SUITE_OVERLAP').Evaluate $ctx $prior $tenants[$state] | Where-Object { $_ }).Count | Should -Be 0 -Because '232 consolidates no Entra ID P2 a step-up needs'
+            }
+        }
+        # $route is the one on hold here: 200 reads it as no removal for its own downgrade, so only the step-up keeps the downgrade away.
+        $onHold = @{ DORMANT = [System.Collections.Generic.List[Recommendation]]@($route) }
+        (Invoke-Eg200 -Ctx $ctx -Tenant $tenants.Absent -Prior $onHold).Count | Should -Be 0 -Because 'no dependency: no caveat, and the step-up needs the Entra ID P2'
+        (Invoke-Eg200 -Ctx $plain -Tenant $tenants.Absent -Prior $onHold)[0].Savings | Should -Be 32.76d -Because 'control: without the step-up the downgrade books'
+        foreach ($state in 'Present', 'Unknown', 'Absent') {
+            (Invoke-Eg200 -Ctx $ctx -Tenant $tenants[$state]).Count | Should -Be 0 -Because "without a booked removal there is no caveat, and no downgrade to weigh ($state)"
+            (Invoke-Eg200 -Ctx $plain -Tenant $tenants[$state]).Count | Should -Be 1 -Because "control: without the step-up 200 has a card ($state)"
+        }
+    }
     It 'the row with the route caveat books the route''s figure only' {
         $route = [Recommendation]::new(); $route.Tag = 'DORMANT'; $route.Category = 'Dormant'; $route.Savings = 300; $route.Tier = 1; $route.Confidence = 'High'; $route.Priority = 40
         $ctx = New-EgCtx -Skus @('AAD_PREMIUM_P2')
