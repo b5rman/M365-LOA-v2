@@ -124,7 +124,7 @@
             # Zero-width strip and trim mirror the helper's own, so a polluted spelling
             # cannot slip past the direct list and be treated as a suite.
             $clean177 = ($sku177 -replace "[$([char]0x200B)$([char]0xFEFF)]", '').Trim()
-            if ($clean177 -in $directPbi177) { return $null }
+            if ((Get-LoaCommercialSku -Sku $clean177) -in $directPbi177) { return $null }
             [void]$yesSuites177.Add($clean177)
         }
 

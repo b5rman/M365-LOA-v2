@@ -53,11 +53,13 @@
             (@($priorResults['SHARED_MAILBOX'] | Where-Object { $_.Savings -gt 0 }).Count -gt 0)
         $results = [System.Collections.Generic.List[Recommendation]]::new()
 
-        $hasPbiPro = @($ctx.SkuList | Where-Object { $_ -eq 'POWER_BI_PRO' }).Count -gt 0
+        # The held part number, the departmental edition included: price, name and stamp are its own.
+        $proSku175 = $ctx.SkuList | Where-Object { (Get-LoaCommercialSku -Sku $_) -eq 'POWER_BI_PRO' } | Select-Object -First 1
+        $hasPbiPro = [bool]$proSku175
         # PPU String ID per Microsoft Learn is PBI_PREMIUM_PER_USER; the legacy repo
         # literal POWER_BI_PREMIUM_PER_USER is retained for backward compatibility.
         $ppuLiterals = @('POWER_BI_PREMIUM_PER_USER', 'PBI_PREMIUM_PER_USER')
-        $matchedPpuSku = $ctx.SkuList | Where-Object { $_ -in $ppuLiterals } | Select-Object -First 1
+        $matchedPpuSku = $ctx.SkuList | Where-Object { (Get-LoaCommercialSku -Sku $_) -in $ppuLiterals } | Select-Object -First 1
         $hasPbiPPU = [bool]$matchedPpuSku
         # Single-claimant: 095-Shelfware (Priority 95) may have claimed the PPU's full
         # annual cost as zero-activity INACTIVE_ADDON (FlaggedSkus names it). The PPU
@@ -115,7 +117,7 @@
             $pbiZeroEventsComplete175 = $pbiComplete175 -and ($pbiEvents175 -le 0)
         }
         if ($hasPbiPro -and $hasPbiPremiumCapacity -and -not $pbiActivityMeasured175) {
-            $pbiProCost = [math]::Round((Get-SkuMonthlyPrice 'POWER_BI_PRO') * 12, 2)
+            $pbiProCost = [math]::Round((Get-SkuMonthlyPrice $proSku175) * 12, 2)
             $rec = [Recommendation]::new()
             $rec.Tag = 'PBI_REVIEW'
             $rec.Text = "Tenant has Power BI Premium Capacity. Report consumers (viewers) can use the Free license, but creators/publishers who build reports, publish to workspaces, or use dataflows still require Pro. Consider this user's role before deciding on a downgrade. Annual cost: $([char]0x20AC)$($pbiProCost.ToString('N2', [cultureinfo]::InvariantCulture))."
@@ -180,21 +182,21 @@
         # claimed here are the Pro's, not the PPU's, so guard the Pro SKU explicitly
         # in case that data relationship ever drifts.
         # 2026-10-09 hold ruling: a removal that waits on a litigation hold (Metadata.HoldBlocked) is not a claim against this card -- its remedy keeps the Exchange plan and archive.
-        $_proClaimedByDup = Test-SkuClaimedByPrior -PriorResults $priorResults -Tags @('DUPLICATE', 'DUPLICATE_REVIEW', 'INACTIVE_ADDON', 'NON_HUMAN_ADDON', 'NON_HUMAN_PREMIUM') -Sku 'POWER_BI_PRO' -HoldSafe
+        $_proClaimedByDup = $hasPbiPro -and (Test-SkuClaimedByPrior -PriorResults $priorResults -Tags @('DUPLICATE', 'DUPLICATE_REVIEW', 'INACTIVE_ADDON', 'NON_HUMAN_ADDON', 'NON_HUMAN_PREMIUM') -Sku $proSku175 -HoldSafe)
         # -not $pbiZeroEventsComplete175: B4, see the predicate's own note above.
         if ($hasPbiPPU -and $hasPbiPro -and -not $_proClaimedByDup -and -not $_ppuClaimedByShelfware -and -not $pbiZeroEventsComplete175 -and -not $legacyReplacementBooked175 -and -not $forwardingReclaimBooked175 -and -not $guestReviewBooked175 -and -not $sharedMailboxBooked175) {
-            $pbiProCost = [math]::Round((Get-SkuMonthlyPrice 'POWER_BI_PRO') * 12, 2)
+            $pbiProCost = [math]::Round((Get-SkuMonthlyPrice $proSku175) * 12, 2)
             $rec = [Recommendation]::new()
             $rec.Tag = 'PBI_OVERLAP'
             # RC7 ordinal 61: same fix as Path 2 above -- this branch also only ever matches
             # the FULL PPU SKU (never the distinct PBI_PREMIUM_PER_USER_ADDON), so the old
             # "coexist via the PPU add-on billing model" hedge described a scenario the SKU
             # evidence had already ruled out for this population.
-            $rec.Text = "User has both Power BI Premium Per User and Power BI Pro. Premium Per User is a superset of Pro, so the separate Pro license appears removable. Note: this account holds the full Premium Per User SKU, not the PPU Add-On -- Microsoft's sanctioned way to keep both Pro and PPU features is Pro + the cheaper PPU Add-On, not the full PPU held here; verify how this license was assigned (e.g. group-based licensing) before removing. Annual savings if independent: $([char]0x20AC)$($pbiProCost.ToString('N2', [cultureinfo]::InvariantCulture))"
+            $rec.Text = "User has both $(Resolve-SkuFriendlyName $matchedPpuSku) and $(Resolve-SkuFriendlyName $proSku175). Premium Per User is a superset of Pro, so the separate Pro license appears removable. Note: this account holds the full Premium Per User SKU, not the PPU Add-On -- Microsoft's sanctioned way to keep both Pro and PPU features is Pro + the cheaper PPU Add-On, not the full PPU held here; verify how this license was assigned (e.g. group-based licensing) before removing. Annual savings if independent: $([char]0x20AC)$($pbiProCost.ToString('N2', [cultureinfo]::InvariantCulture))"
             $rec.Savings = $pbiProCost; $rec.Confidence = 'Review'; $rec.Tier = 2
             # Single-claimant metadata: this path claims the standalone Pro's cost --
             # 240-PowerBIProWaste defers SKU-precisely on this (was tag-level before).
-            $rec.Metadata = @{ FlaggedSkus = [string[]]@('POWER_BI_PRO') }
+            $rec.Metadata = @{ FlaggedSkus = [string[]]@($proSku175) }
             $results.Add($rec)
         }
 

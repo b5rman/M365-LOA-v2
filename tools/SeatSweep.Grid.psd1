@@ -2845,11 +2845,9 @@
         # Microsoft 365 E3 carries Intune Plan 2 since the July 2026 packaging, so the standalone
         # Intune Plan 2 (3.50) beside it is 070's partial duplicate, now priced and understood.
         @('SPE_E3', 'INTUNE_P2'),
-        # Project Plan 3 for departments (26.00): seen in 18 real runs. Priced, so its cost counts;
-        # it is in no Project list (095, 026), so no Project card reads it.
+        # Project Plan 3 for departments (26.00): in the license list of 27 stored runs, no seat assigned. Read by 095 and 026 as Project Plan 3.
         @('SPE_E3', 'PROJECT_PLAN3_DEPT'),
-        # Power BI Pro for departments (12.10): priced, in no Power BI list (175-178, 240, 095, 026), so
-        # no Power BI card sees it and 177 answers 'Unknown' (fails closed). Documents that limit.
+        # Power BI Pro for departments (12.10): read as Power BI Pro by 026, 070, 095, 174 to 178 and 240.
         @('SPE_E3', 'POWER_BI_PRO_DEPT'),
         # A Teams Rooms Pro room without Audio Conferencing (34.70) beside an Exchange Online Plan 1:
         # a room stack like the Teams Rooms Pro ones above, for 160's cards at the new price.
@@ -3040,6 +3038,24 @@
         # Audit finding 45: a Teams trial where no paid license has Teams (165's transition review) and where the suite has it (165's cleanup).
         @('Microsoft_365_E3_(no_Teams)', 'TEAMS_EXPLORATORY'),
         @('SPE_E3', 'TEAMS_EXPLORATORY'),
+        # Register items 23 and 25: priced licenses no card read. The departmental licenses take the branch of their commercial twin: 095 (Visio Plan 2's
+        # and Project Plan 1's own arms; the other two are in the stacks above), 178 and 175 (Premium Per User alone, beside the departmental Pro and beside an E5),
+        # 070 and 240 (Pro beside an E5) and 220 (Visio Plan 1 beside Business Standard).
+        @('SPE_E3', 'VISIO_PLAN2_DEPT'),
+        @('SPE_E3', 'PROJECT_PLAN1_DEPT'),
+        # The commercial Planner Plan 1, the same arm of 095 (owner decision 76).
+        @('SPE_E3', 'PROJECT_P1'),
+        @('SPE_E3', 'PBI_PREMIUM_PER_USER_DEPT'),
+        @('SPE_E3', 'PBI_PREMIUM_PER_USER_DEPT', 'POWER_BI_PRO_DEPT'),
+        @('SPE_E5', 'POWER_BI_PRO_DEPT'),
+        @('SPE_E5', 'PBI_PREMIUM_PER_USER_DEPT'),
+        @('O365_BUSINESS_PREMIUM', 'VISIO_PLAN1_DEPT'),
+        # Teams Essentials: 091 on each edition alone, the edition without a mailbox beside an Exchange plan and beside Teams Phone, and 070's duplicate.
+        @('TEAMS_ESSENTIALS_AAD'),
+        @('Teams_Ess'),
+        @('EXCHANGESTANDARD', 'Teams_Ess'),
+        @('Teams_Ess', 'MCOEV'),
+        @('SPE_E3', 'TEAMS_ESSENTIALS_AAD'),
         # Register item 24: card 232 reads every Entra ID Governance and Entra Suite spelling. Every governance stack above holds the standard one.
         # Frontline governance beside the suite (232 alone: 070's bundle row lacks the spelling), Governance P2 beside the long suite spelling, the standard
         # license beside the Frontline suite, Frontline governance beside Entra ID P2 (200's downgrade or 232's consolidation, never both), and a Governance P2
@@ -3119,12 +3135,14 @@
         'SPE_E5'                                       = @('EXCHANGE_S_ENTERPRISE', 'TEAMS1', 'MCOEV', 'BI_AZURE_P2', 'POWER_VIRTUAL_AGENTS_O365_P3')
         'EXCHANGEENTERPRISE'                           = @('EXCHANGE_S_ENTERPRISE')
         'POWER_BI_PRO'                                 = @('BI_AZURE_P2')
+        'POWER_BI_PRO_DEPT'                            = @('BI_AZURE_P2')
         # Audit finding 37: the SharePoint plan of the standalone SharePoint (Plan 2) licence, for disSpoDlpSurvivor.
         'SHAREPOINTENTERPRISE'                         = @('SHAREPOINTENTERPRISE')
         # 2026-10-25: Power Apps Premium's plans on Learn's service-plan reference (four of its seven; the AI Builder and Power Pages plans
         # no trait switches off).
         'POWERAPPS_PER_USER'                           = @('POWERAPPS_PER_USER', 'Flow_PowerApps_PerUser', 'DYN365_CDS_P2', 'EXCHANGE_S_FOUNDATION')
         'PBI_PREMIUM_PER_USER'                         = @('BI_AZURE_P2')
+        'PBI_PREMIUM_PER_USER_DEPT'                    = @('BI_AZURE_P2')
     }
 
     # -- removal-claim tags for the co-fire pass (lockstep with the matrix guard) --

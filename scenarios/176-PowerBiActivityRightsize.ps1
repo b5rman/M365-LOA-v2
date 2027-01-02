@@ -103,8 +103,9 @@
             (@($priorResults['GUEST_REVIEW'] | Where-Object { $_.Savings -gt 0 }).Count -gt 0)) { return $null }
 
         # Standalone Power BI Pro is the only licence this scenario right-sizes.
-        $hasPbiPro = @($ctx.SkuList | Where-Object { $_ -eq 'POWER_BI_PRO' }).Count -gt 0
-        if (-not $hasPbiPro) { return $null }
+        # The held part number, the departmental edition included: price, name, group note, grace clock and stamp are its own.
+        $proSku176 = $ctx.SkuList | Where-Object { (Get-LoaCommercialSku -Sku $_) -eq 'POWER_BI_PRO' } | Select-Object -First 1
+        if (-not $proSku176) { return $null }
 
         # PPU co-hold: 178-PowerBiPpuActivityReview owns every Premium Per User question on a
         # measured run (175 owns the SKU-shaped ones), and v1 never offers the free licence to
@@ -119,7 +120,7 @@
         # add-on leg is whole-stack aware and prices Pro alongside the add-on, so it is the
         # one file that answers this shape.
         $ppuLiterals = @('POWER_BI_PREMIUM_PER_USER', 'PBI_PREMIUM_PER_USER', 'PBI_PREMIUM_PER_USER_ADDON')
-        if (@($ctx.SkuList | Where-Object { $_ -in $ppuLiterals }).Count -gt 0) { return $null }
+        if (@($ctx.SkuList | Where-Object { (Get-LoaCommercialSku -Sku $_) -in $ppuLiterals }).Count -gt 0) { return $null }
 
         # E5-family co-hold: 240-PowerBIProWaste (Priority 240) claims exactly these euros at
         # Confidence High on SKU evidence alone -- same seat, same SKU, stronger claim -- so
@@ -135,7 +136,7 @@
         # 070 DUPLICATE/DUPLICATE_REVIEW, 095 INACTIVE_ADDON, 175 PBI_OVERLAP, 026
         # NON_HUMAN_ADDON and 025 NON_HUMAN_PREMIUM all stamp POWER_BI_PRO when they claim it.
         # 2026-10-09 hold ruling: a removal that waits on a litigation hold (Metadata.HoldBlocked) is not a claim against this card -- its remedy keeps the Exchange plan and archive.
-        if (Test-SkuClaimedByPrior -PriorResults $priorResults -Tags @('DUPLICATE', 'DUPLICATE_REVIEW', 'INACTIVE_ADDON', 'PBI_OVERLAP', 'NON_HUMAN_ADDON', 'NON_HUMAN_PREMIUM') -Sku 'POWER_BI_PRO' -HoldSafe) { return $null }
+        if (Test-SkuClaimedByPrior -PriorResults $priorResults -Tags @('DUPLICATE', 'DUPLICATE_REVIEW', 'INACTIVE_ADDON', 'PBI_OVERLAP', 'NON_HUMAN_ADDON', 'NON_HUMAN_PREMIUM') -Sku $proSku176 -HoldSafe) { return $null }
 
         # Non-human accounts: 026-NonHumanAddon owns a user-interactive add-on on a shared /
         # room / equipment / phone-resource account, and its whole-cost reclaim is the right
@@ -206,13 +207,14 @@
         # confirmation over the pages that happened to be read.
         $wsMapComplete = $null -ne $tenant -and $tenant.ContainsKey('PbiWorkspaceMapComplete') -and ($tenant.PbiWorkspaceMapComplete -eq $true)
 
-        $proMonthly = Get-SkuMonthlyPrice 'POWER_BI_PRO'
+        $proMonthly = Get-SkuMonthlyPrice $proSku176
+        $proName176 = Resolve-SkuFriendlyName $proSku176
         $proAnnual = [math]::Round($proMonthly * 12, 2)
         $priced = $proMonthly -gt 0
         $eur = [char]0x20AC
         # Unpriced target convention (106/232/026): name the gap, book nothing, and never
         # print a EUR 0.00 that reads as a measured zero-cost licence.
-        $unpricedNote = " Power BI Pro is not in the current price list, so no saving is quoted."
+        $unpricedNote = " $proName176 is not in the current price list, so no saving is quoted."
         $bookNote = " Potential annual savings: $eur$($proAnnual.ToString('N2', [cultureinfo]::InvariantCulture))."
         $costNote = " Annual cost: $eur$($proAnnual.ToString('N2', [cultureinfo]::InvariantCulture))."
 
@@ -223,7 +225,7 @@
         # of them, one an unresolved id, on run 20260902_201750 -- which reads as five groups to
         # change for one Power BI licence. It rides SHELFWARE and VIEWER_FREE, the two cards
         # that propose a change; PBI_VIEWER_BLOCKED keeps the licence, so it carries no note.
-        $groupNote = Get-LicenseGroupNote -Ctx $ctx -Sku 'POWER_BI_PRO'
+        $groupNote = Get-LicenseGroupNote -Ctx $ctx -Sku $proSku176
 
         # A truncated log is an evidence gap in BOTH the directions this scenario reads, and
         # the two need different words. For the no-events branch it is absence of use that
@@ -259,7 +261,7 @@
             # license." folded into this one (Bruno, 2026-09-02): it was a third sentence
             # asserting what the reader can see in the Assigned Licenses column, and the ask
             # needs to name the licence anyway.
-            $consider = " Consider whether its standalone Power BI Pro license is still needed."
+            $consider = " Consider whether its standalone $proName176 license is still needed."
             if ($complete -and $priced) {
                 # Per-window grace (Lane D, owner policy "per window", 2026-11-02). This is the arm that BOOKS the Pro on "no events in the
                 # window", and a licence whose OWN assignment state changed less than that window ago has not had a whole window to show use,
@@ -271,7 +273,7 @@
                 # the future) is never deferred: the card keeps the decision it had before this rule. Only this arm is touched: a truncated
                 # log, an unpriced Pro and every viewer verdict are what they were (a partial log is no more complete for a new licence, and
                 # the viewer arms judge what the account did, not how long the licence has been held).
-                $grace176 = Get-LicenseGraceForSku -Ctx $ctx -Sku 'POWER_BI_PRO' -WindowDays $days
+                $grace176 = Get-LicenseGraceForSku -Ctx $ctx -Sku $proSku176 -WindowDays $days
                 if ($grace176.Deferred) {
                     # The card stays visible in the conditional voice (the absence fact, the three deferral sentences, the group note), at
                     # Savings 0: no "Consider whether ... still needed" and no booking sentence. It carries NO FlaggedSkus, because this file
@@ -287,7 +289,7 @@
                 else {
                     $rec.Text = "$lead$consider$groupNote$bookNote"
                     $rec.Savings = $proAnnual
-                    $rec.Metadata = @{ FlaggedSkus = [string[]]@('POWER_BI_PRO') }
+                    $rec.Metadata = @{ FlaggedSkus = [string[]]@($proSku176) }
                 }
             }
             elseif ($complete) {
@@ -465,7 +467,7 @@
                     # to a model on qualifying capacity over a complete inventory; the figure
                     # itself is identical in both states.
                     $rec.Confidence = if ($modelConfirmed) { 'High' } else { 'Medium' }
-                    $rec.Metadata = @{ FlaggedSkus = [string[]]@('POWER_BI_PRO') }
+                    $rec.Metadata = @{ FlaggedSkus = [string[]]@($proSku176) }
                 }
                 else {
                     $rec.Savings = 0

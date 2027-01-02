@@ -1707,6 +1707,8 @@ Describe 'P11 -- 080 withdraws 070''s claim on a license that the plan it moves 
         @{ Skus = 'SPE_E5,THREAT_INTELLIGENCE'; Kept = 'THREAT_INTELLIGENCE'; Target = 'STANDARDPACK'; Row = '596.88' }
         # 240 and 232 named the E5 that leaves as well (145.20 and 58.08 more), and 210 wrote its note on the archive license.
         @{ Skus = 'SPE_E5,POWER_BI_PRO'; Kept = 'POWER_BI_PRO'; Target = 'STANDARDPACK'; Row = '596.88' }
+        # 240 reads the departmental license too (register item 23): it asks for the license held, not for the commercial part number.
+        @{ Skus = 'SPE_E5,POWER_BI_PRO_DEPT'; Kept = 'POWER_BI_PRO_DEPT'; Target = 'STANDARDPACK'; Row = '596.88' }
         @{ Skus = 'SPE_E5,ENTRA_ID_GOVERNANCE,AAD_PREMIUM_P2'; Kept = 'AAD_PREMIUM_P2'; Target = 'STANDARDPACK'; Row = '596.88' }
         # The archive add-on that stays is not bought again (31.20), so this row keeps master's figure.
         @{ Skus = 'SPE_E5,EXCHANGEARCHIVE_ADDON'; Kept = 'EXCHANGEARCHIVE_ADDON'; Target = 'STANDARDPACK'; Row = '628.08' }
@@ -1747,6 +1749,7 @@ Describe 'P11 -- 080 withdraws 070''s claim on a license that the plan it moves 
                 @{ File = '230-DefenderOverlap.ps1'; Skus = @('SPE_E5', 'THREAT_INTELLIGENCE'); Own = 'THREAT_INTELLIGENCE' }
                 @{ File = '232-EntraSuiteOverlap.ps1'; Skus = @('SPE_E5', 'ENTRA_ID_GOVERNANCE', 'AAD_PREMIUM_P2'); Own = 'AAD_PREMIUM_P2' }
                 @{ File = '240-PowerBIProWaste.ps1'; Skus = @('SPE_E5', 'POWER_BI_PRO'); Own = 'POWER_BI_PRO' }
+                @{ File = '240-PowerBIProWaste.ps1'; Skus = @('SPE_E5', 'POWER_BI_PRO_DEPT'); Own = 'POWER_BI_PRO_DEPT' }
             )) {
             @{ File = $case.File; Skus = $case.Skus; Kept = $case.Own; Cards = 0 }
             @{ File = $case.File; Skus = $case.Skus; Kept = 'VISIOCLIENT'; Cards = 1 }

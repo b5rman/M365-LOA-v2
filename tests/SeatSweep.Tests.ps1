@@ -1886,6 +1886,8 @@ Describe 'SeatSweep.Grid.psd1 -- a switched-off service plan is stated on a lice
         @($script:dpGrid.ServicePlans['PBI_PREMIUM_PER_USER']) | Should -Be @('BI_AZURE_P2')
         $keys = @($script:dpGrid.Stacks | ForEach-Object { @($_) -join '+' })
         foreach ($k in @('SPE_E5+POWER_BI_PRO', 'SPE_E5+PBI_PREMIUM_PER_USER')) { $keys | Should -Contain $k }
+        # The departmental editions carry the same plan (the page of 2026-08-19).
+        foreach ($departmental in @('POWER_BI_PRO_DEPT', 'PBI_PREMIUM_PER_USER_DEPT')) { @($script:dpGrid.ServicePlans[$departmental]) | Should -Be @('BI_AZURE_P2') }
     }
     It 'lists the Entra ID P1, Defender for Office 365 and Teams plan names a second licence of a stack also carries (2026-10-03)' {
         # Microsoft Learn, "Product names and service plan identifiers for licensing" (page of
