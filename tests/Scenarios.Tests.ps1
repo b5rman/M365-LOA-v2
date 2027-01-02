@@ -66478,12 +66478,15 @@ Describe 'EX-10 -- 274-UnattendedRpaReview: unattended/RPA license on a human-st
             $results.Count | Should -Be 1
             $results[0].Tag | Should -Be $case.Tag -Because "DaysSinceSignIn=$($case.Days): $($case.Why)"
         }
-        # Day 0 also must not render "0 days ago".
+        # Day 0 also must not render "0 days ago", nor "today": the count is full elapsed days, so a sign-in
+        # 18 hours ago reads 0 beside yesterday's date.
         $ctx0 = New-BaseUserContext
         $ctx0.SkuList = @('SPE_E3_RPA1')
         $ctx0.DaysSinceSignIn = 0
+        $ctx0.LastSignIn = '2026-12-22'
         $r0 = @(Invoke-Scenarios -Scenarios @($script:r274) -Context $ctx0 -TenantContext $script:exuTenant)
-        $r0[0].Text | Should -Match 'recorded today'
+        $r0[0].Text | Should -Match 'recorded less than a day ago \(last: 2026-12-22\)'
+        $r0[0].Text | Should -Not -Match 'recorded today'
         $r0[0].Text | Should -Not -Match '0 days ago'
     }
 
