@@ -402,6 +402,17 @@ $userData = foreach ($r in $assessableRows) {
     # Raw tags for formatRec label rendering (1:1 with pipe-separated rec segments)
     $rawTagArr = if ($allTagsRaw) { @($allTagsRaw -split '\s*;\s*' | Where-Object { $_ }) } else { @() }
 
+    # Register item 59 (owner decisions 102 and 107): how many of this account's findings booked a saving, read off the row's own
+    # record. 'Savings Breakdown' holds one TAG=amount pair for each finding that booked above zero. $null where the export has
+    # no such column (an older export): the popup then says nothing about overlap.
+    $savingFindings = if ($r.PSObject.Properties['Savings Breakdown']) {
+        @("$($r.'Savings Breakdown')" -split ';' | Where-Object {
+            $pair = $_ -split '=', 2
+            $booked = [decimal]0
+            $pair.Count -eq 2 -and $pair[0].Trim() -and [decimal]::TryParse($pair[1].Trim(), [System.Globalization.NumberStyles]::Number, [cultureinfo]::InvariantCulture, [ref]$booked) -and $booked -gt 0
+        }).Count
+    } else { $null }
+
     # Display rows PR 2 (owner decision 2026-11-09): the account's own tier (CSV column 95, the winning card's Tier, '' when
     # absent) and its PRIMARY tag resolved against its own category -- the same Get-LoaPrimaryTag -Category reading
     # SummaryEngine's display rows use -- so the drill-down allocates each account exactly as the tiles and the executive
@@ -421,6 +432,7 @@ $userData = foreach ($r in $assessableRows) {
         Primary  = $rowPrimary
         Tags     = $secondaryCats
         RawTags  = $rawTagArr
+        SavingFindings = $savingFindings
         Licenses = Format-LoaLicenseList $r.'Assigned Licenses' $r.PSObject.Properties['License Friendly Names']?.Value
         Unlicensed = ("$($r.'Assigned Licenses')" -eq '[UNLICENSED]' -or "$($r.'Assigned Licenses')" -eq '[NOT IN DIRECTORY]')
         Rec      = $rec
@@ -1403,7 +1415,7 @@ function To-JsonString([object]$obj) {
 $userProjection = @{}
 if (-not $hasAssessmentDisplay) { $userProjection.ExcludeProperty = 'AssessmentSummary','AssessmentDetails' }
 $topUsers = @($orderedUsers |
-    Select-Object @userProjection Name, UPN, Dept, Cost, Savings, CompCost, Category, Tier, Primary, Tags, RawTags, Licenses, Unlicensed, Rec, AdminPriv, CpApps, Conf,
+    Select-Object @userProjection Name, UPN, Dept, Cost, Savings, CompCost, Category, Tier, Primary, Tags, RawTags, SavingFindings, Licenses, Unlicensed, Rec, AdminPriv, CpApps, Conf,
                   AssessmentSummary, AssessmentDetails, PbiRole, PbiEvents, PbiLast, PbiClients, PbiEntitlement)
 
 $skuJs = @($skuData | ForEach-Object {
@@ -4400,8 +4412,9 @@ function pbiActivitySection(u) {
 }
 
 // Register item 59 (owner, 2027-01-02): each finding of an account states its own saving, so the findings of ONE account can add up to
-// more than the account's figure. Said only where that can happen: two or more findings and a saving. The function has the same text
-// in M365-Heatmap.ps1 and M365-RemediationPlan.ps1 (pinned in tests/RemediationPlanHtml.Tests.ps1).
+// more than the account's figure. Said only where that can happen: two or more findings that BOOKED a saving (u.SavingFindings, the
+// count of the row's 'Savings Breakdown' pairs; decision 102) and a saving on the account. A finding without an amount does not count.
+// The remediation plan's popup shows no account total and does not say it (decision 107).
 function accountOverlapNote(findingCount, savings) {
   if (!(Number(findingCount) >= 2) || !(Number(savings) > 0)) return '';
   return '<p class="text-muted" style="margin-top:8px;font-size:12px">Savings of these findings can overlap. The account total counts each license once.</p>';
@@ -4466,7 +4479,7 @@ function showUserDetail(u) {
     </div>
     ${pbiHtml}
     <hr class="modal-divider">
-    ${formatAssessmentField(formatAccountAssessment(u))}${accountOverlapNote(Array.isArray(u.RawTags) ? u.RawTags.length : (u.RawTags ? 1 : 0), u.Savings)}`;
+    ${formatAssessmentField(formatAccountAssessment(u))}${accountOverlapNote(u.SavingFindings, u.Savings)}`;
   if (activeTileIdx >= 0) {
     setTimeout(function() { mb.style.cursor = 'pointer'; mb.dataset.backTile = activeTileIdx; }, 0);
   } else if (mb.dataset.backSku !== undefined) {
