@@ -10,7 +10,8 @@ using module ..\modules\Classes.psm1
 # Microsoft Entra identity edition has the plans 091's wording names, the other edition has a Teams plan only and gets its own wording.
 #
 # HOW. The twin tests run the whole scenario set on two accounts that differ in one license and compare every card. A test marked (control) also passes on
-# master eafa256, as does the Microsoft Entra row of the calendar test; every other test fails there. Synthetic contoso data only.
+# master eafa256 except its row "Plan 1 of Planner and Project", and so do the Microsoft Entra row of the calendar test and the commercial row of the report sentence;
+# every other test fails there. Synthetic contoso data only.
 
 $ulTwins = @(
     @{ Dept = 'VISIO_PLAN2_DEPT'; Twin = 'VISIOCLIENT' }
@@ -74,6 +75,7 @@ BeforeAll {
     Import-Module "$PSScriptRoot\..\modules\Helpers.psm1" -Force -DisableNameChecking
     Import-Module "$PSScriptRoot\..\modules\ScenarioEngine.psm1" -Force -DisableNameChecking
     Import-Module "$PSScriptRoot\..\modules\PbiActivityCollection.psm1" -Force -DisableNameChecking
+    Import-Module "$PSScriptRoot\..\modules\AssessmentText.psm1" -Force -DisableNameChecking
     $script:ulRoot = (Resolve-Path "$PSScriptRoot\..").Path
     $script:ulSku = Initialize-SkuData -ScriptRoot $script:ulRoot -WarningAction SilentlyContinue 6>$null
     $script:ulScenarios = @(Import-Scenarios -Path (Join-Path $script:ulRoot 'scenarios'))
@@ -276,6 +278,73 @@ Describe 'Unread licenses -- every card of a departmental license is its twin''s
         $card[0].Savings | Should -Be 145.20d
     }
 
+    # Four of the six have the list price of their twin, so a price, a name or a group read from the twin would not show above. Here the held license alone costs 2.00
+    # a month more and comes from its own group; its twin is then given the same.
+    It '<Name>: price and group note are those of the license the account holds' -ForEach $ulChain {
+        $prices = $script:ulSku.MonthlyPrices
+        $seatArgs = $Seat.Clone()
+        $lines = foreach ($sku in $Dept, $Twin) {
+            $before = $prices[$sku]
+            try {
+                # Same starting price for both, where the two differ (the Project licenses are not in this list).
+                $prices[$sku] = [decimal]$prices[$Twin] + 2
+                $seatArgs['Set'] = @{ LicenseGroupsBySku = @{ $sku = @('Contoso Held License') } }
+                $cards = Get-UlCards (New-UlSeat -Skus @($With + $sku) @seatArgs -AgeOf $sku)
+                @($cards | Where-Object { $_.Tag -ne 'E5_CONSOLIDATION' } | ForEach-Object { Format-UlCard -Card $_ -Dept $Dept -Twin $Twin }) -join "`n"
+            } finally { $prices[$sku] = $before }
+        }
+        $lines[0] | Should -Match ([regex]::Escape($Expect))
+        $lines[0] | Should -BeExactly $lines[1]
+    }
+
+    It '<Tag>: the figure, the name and the group of the held <Dept>, each unlike its twin' -ForEach @(
+        @{ Tag = 'PBI_OVERLAP'; Dept = 'POWER_BI_PRO_DEPT'; With = @('SPE_E3', 'PBI_PREMIUM_PER_USER'); Seat = @{ Desktop = $true }; Saving = 169.20d; Name = 'Power BI Pro Dept'; Group = $false }
+        @{ Tag = 'PBI_SHELFWARE'; Dept = 'POWER_BI_PRO_DEPT'; With = @('SPE_E3'); Seat = @{ Desktop = $true; Log = 'zero' }; Saving = 169.20d; Name = 'Power BI Pro Dept'; Group = $true }
+        @{ Tag = 'PBI_PPU_SHELFWARE'; Dept = 'PBI_PREMIUM_PER_USER_DEPT'; With = @('SPE_E3'); Seat = @{ Desktop = $true; Log = 'zero' }; Saving = 273.60d; Name = 'its Power BI Premium Per User Dept license'; Group = $true }
+        @{ Tag = 'PBI_PPU_SHELFWARE'; Dept = 'POWER_BI_PRO_DEPT'; With = @('SPE_E3', 'PBI_PREMIUM_PER_USER'); Seat = @{ Desktop = $true; Log = 'zero' }; Saving = 418.80d; Name = ''; Group = $false }
+        @{ Tag = 'VISIO_SEEDED'; Dept = 'VISIO_PLAN1_DEPT'; With = @('SPE_E3'); Seat = @{ Desktop = $true }; Saving = 75.60d; Name = 'Visio Plan 1'; Group = $false }
+    ) {
+        $prices = $script:ulSku.MonthlyPrices
+        $before = $prices[$Dept]
+        try {
+            $prices[$Dept] = [decimal]$before + 2
+            $seatArgs = $Seat.Clone()
+            $seatArgs['Set'] = @{ LicenseGroupsBySku = @{ $Dept = @('Contoso Held License') } }
+            $card = @(Get-UlCards (New-UlSeat -Skus @($With + $Dept) @seatArgs) | Where-Object { $_.Tag -eq $Tag })
+        } finally { $prices[$Dept] = $before }
+        $card.Count | Should -Be 1
+        $card[0].Savings | Should -Be $Saving
+        $card[0].Text.Contains($Name) | Should -BeTrue -Because "the card reads: $($card[0].Text)"
+        $card[0].Text.Contains('Contoso Held License') | Should -Be $Group -Because "the card reads: $($card[0].Text)"
+    }
+
+    It 'the report sentence about unused Power BI Pro asks about the group of the held license (<Sku>)' -ForEach @(
+        @{ Sku = 'POWER_BI_PRO_DEPT' }, @{ Sku = 'POWER_BI_PRO' }
+    ) {
+        $say = {
+            param($Map)
+            $seat = New-UlSeat -Skus @('SPE_E3', $Sku) -Desktop -Log 'zero' -Set @{ LicenseGroupsBySku = $Map }
+            $card = @(Get-UlCards $seat | Where-Object { $_.Tag -eq 'PBI_SHELFWARE' })
+            & (Get-Module AssessmentText) { param($c, $r, $w) Get-LoaFindingText -Context $c -Recommendation $r -Ordinal 1 -Row $w -ReportPeriod 'D90' -Evidence @{} } $seat.Ctx $card[0] ([pscustomobject]@{ Assessment = $card[0].Text })
+        }
+        & $say @{ $Sku = @('Contoso Held License') } | Should -Match 'Check the group assignment and any other access it provides\.'
+        & $say @{} | Should -Not -Match 'Check the group assignment'
+    }
+
+    It '240 reads the price of the held license' {
+        $def = @($script:ulScenarios | Where-Object { $_.Tag -eq 'PBI_PRO_WASTE' })
+        $prices = $script:ulSku.MonthlyPrices
+        $before = $prices['POWER_BI_PRO_DEPT']
+        try {
+            $prices['POWER_BI_PRO_DEPT'] = [decimal]$before + 2
+            $seat = New-UlSeat -Skus @('SPE_E5', 'POWER_BI_PRO_DEPT') -Desktop
+            $none = [System.Collections.Generic.Dictionary[string, System.Collections.Generic.List[Recommendation]]]::new([StringComparer]::OrdinalIgnoreCase)
+            $card = @(& $def[0].Evaluate $seat.Ctx $none $seat.Tenant | Where-Object { $null -ne $_ })
+        } finally { $prices['POWER_BI_PRO_DEPT'] = $before }
+        $card.Count | Should -Be 1
+        $card[0].Savings | Should -Be 169.20d
+    }
+
     It '240 books the standalone license beside an E5 suite where no earlier card did, and stands down where one did' {
         $def = @($script:ulScenarios | Where-Object { $_.Tag -eq 'PBI_PRO_WASTE' })
         $def.Count | Should -Be 1
@@ -412,8 +481,8 @@ Describe 'Unread licenses -- check 31 (091) reads Teams Essentials' {
     }
 
     It '<Sku>, <Name>: nothing is booked and the card names only what the license has' -ForEach @(
-        @{ Sku = 'Teams_Ess'; Name = 'OneDrive in use'; Set = @{ EmailTotal = 0; ODTotal = 5 }; Drop = @(); Text = 'but Office for the Web, SharePoint, or OneDrive shows activity. Full removal would also remove web/file access -- review whether Teams is genuinely needed before reclaiming.' }
-        @{ Sku = 'Teams_Ess'; Name = 'the apps report not read'; Set = @{ EmailTotal = 0 }; Drop = @('M365AppUsageData'); Text = 'so the bundled workloads cannot be confirmed idle. Full removal would also remove web/file access -- confirm Office for the Web, SharePoint and OneDrive are unused before reclaiming.' }
+        @{ Sku = 'Teams_Ess'; Name = 'OneDrive in use'; Set = @{ EmailTotal = 0; ODTotal = 5 }; Drop = @(); Text = 'but Office for the Web, SharePoint, or OneDrive shows activity. Removing it may also remove web/file access that no other license on the account provides -- review whether Teams is genuinely needed before reclaiming.' }
+        @{ Sku = 'Teams_Ess'; Name = 'the apps report not read'; Set = @{ EmailTotal = 0 }; Drop = @('M365AppUsageData'); Text = 'so the bundled workloads cannot be confirmed idle. Removing it may also remove web/file access that no other license on the account provides -- confirm that no Office for the Web, SharePoint or OneDrive use depends on it before reclaiming.' }
         @{ Sku = 'TEAMS_ESSENTIALS_AAD'; Name = 'OneDrive in use'; Set = @{ EmailTotal = 0; ODTotal = 5 }; Drop = @(); Text = 'but the bundled Exchange Online Kiosk mailbox, Office for the Web, SharePoint, or OneDrive shows activity. Full removal would also remove mailbox/web/file access -- review whether Teams is genuinely needed before reclaiming.' }
     ) {
         $card = Invoke-Ul091 (New-UlSeat -Skus @($Sku) -Set $Set -DropToken $Drop)
@@ -421,6 +490,34 @@ Describe 'Unread licenses -- check 31 (091) reads Teams Essentials' {
         $card[0].Savings | Should -Be 0
         $card[0].Tier | Should -Be 2
         $card[0].Text.Contains($Text) | Should -BeTrue -Because "the card reads: $($card[0].Text)"
+    }
+
+    It 'beside a suite with SharePoint, web and file use is not laid at the door of Teams Essentials (<Name>)' -ForEach @(
+        @{ Name = 'OneDrive in use'; With = @('SPE_E3'); Set = @{ EmailTotal = 0; ODTotal = 5 }; Drop = @(); Saving = 0
+           Text = 'shows activity. SharePoint access also comes with Microsoft 365 E3, so such use may not depend on the Teams license -- review whether Teams is genuinely needed before reclaiming.' }
+        @{ Name = 'the apps report not read'; With = @('SPE_E3'); Set = @{ EmailTotal = 0 }; Drop = @('M365AppUsageData'); Saving = 0
+           Text = 'cannot be confirmed idle. SharePoint access also comes with Microsoft 365 E3, so such use may not depend on the Teams license -- confirm that no Office for the Web, SharePoint or OneDrive use depends on it before reclaiming.' }
+        @{ Name = 'two licenses with SharePoint'; With = @('SPE_E3', 'SHAREPOINTSTANDARD'); Set = @{ EmailTotal = 0; ODTotal = 5 }; Drop = @(); Saving = 0
+           Text = 'SharePoint access also comes with Microsoft 365 E3 and SharePoint' }
+        @{ Name = 'SharePoint in use'; With = @('SPE_E3'); Set = @{ EmailTotal = 0; SPTotal = 5 }; Drop = @(); Saving = 42
+           Text = 'it is attributable to the co-held Microsoft 365 E3 license, which independently provides SharePoint access. This assessment covers only' }
+    ) {
+        $card = Invoke-Ul091 (New-UlSeat -Skus @($With + 'Teams_Ess') -Set $Set -DropToken $Drop)
+        $card.Count | Should -Be 1
+        $card[0].Savings | Should -Be $Saving
+        $card[0].Text.Contains($Text) | Should -BeTrue -Because "the card reads: $($card[0].Text)"
+        $card[0].Text | Should -Not -Match 'remove web/file access|own bundled SharePoint'
+    }
+
+    It 'both editions beside a suite with Teams are each claimed once, whatever their order (<Skus>)' -ForEach @(
+        @{ Skus = @('SPE_E3', 'TEAMS_ESSENTIALS_AAD', 'Teams_Ess') }, @{ Skus = @('SPE_E3', 'Teams_Ess', 'TEAMS_ESSENTIALS_AAD') }
+    ) {
+        $cards = Get-UlCards (New-UlSeat -Skus $Skus)
+        foreach ($sku in 'TEAMS_ESSENTIALS_AAD', 'Teams_Ess') {
+            $mine = @($cards | Where-Object { (Get-UlStamp $_) -contains $sku })
+            $mine.Count | Should -Be 1 -Because $sku
+            $mine[0].Savings | Should -Be 42.00d
+        }
     }
 
     It 'Teams in use, nothing is put forward (<_>)' -ForEach @('Teams_Ess', 'TEAMS_ESSENTIALS_AAD') {

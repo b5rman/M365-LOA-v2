@@ -41,15 +41,16 @@
             $priorResults.ContainsKey('DISABLED_ACCOUNT')) { return $null }
 
         $teamsStandaloneSkus = @('Microsoft_Teams_EEA_New', 'Microsoft_Teams_Enterprise_New', 'TEAMS_ESSENTIALS_AAD', 'Teams_Ess')
-        $tsSku = $ctx.SkuList | Where-Object { $_ -in $teamsStandaloneSkus } | Select-Object -First 1
-        if (-not $tsSku) { return $null }
-        # Without a mailbox of its own, mail and meetings on the account belong to another license: they say nothing about this one, and the card names no mailbox.
-        $hasMailbox091 = $tsSku -ne 'Teams_Ess'
         # Defer when 070-DuplicateDetection already claimed this SKU's cost (a suite
         # co-hold makes the standalone Teams SKU redundant coverage, priced there
         # instead) -- single-claimant rule, same idiom as 095/100/175/240.
+        # An account with two of these licenses is read on the first one no earlier card claims, whatever their order.
         # 2026-10-09 hold ruling: a removal that waits on a litigation hold (Metadata.HoldBlocked) is not a claim against this card -- its remedy keeps the Exchange plan and archive.
-        if (Test-SkuClaimedByPrior -PriorResults $priorResults -Tags @('DUPLICATE', 'DUPLICATE_REVIEW') -Sku $tsSku -HoldSafe) { return $null }
+        $tsSku = $ctx.SkuList | Where-Object { $_ -in $teamsStandaloneSkus -and
+            -not (Test-SkuClaimedByPrior -PriorResults $priorResults -Tags @('DUPLICATE', 'DUPLICATE_REVIEW') -Sku $_ -HoldSafe) } | Select-Object -First 1
+        if (-not $tsSku) { return $null }
+        # Without a mailbox of its own, mail and meetings on the account belong to another license: they say nothing about this one, and the card names no mailbox.
+        $hasMailbox091 = $tsSku -ne 'Teams_Ess'
         # BF-057 -- the zero-Teams premise reads EVERY Teams signal, not just TeamsTotal.
         # Identical expression to 090-TeamsUnbundling.ps1 and 256-ExoOnlyDowngrade.ps1:184-188,
         # and the stakes here are higher: the branch below books TIER 1 full removal of the
@@ -182,12 +183,13 @@
         # SKU's own bundled SharePoint component.
         $spAttributionNote = if (-not $bundledActive -and $ctx.SPTotal -gt 0 -and $hasIndependentSpCoverage) {
             $spSkuNames = ($independentSpSkus | ForEach-Object { Resolve-SkuFriendlyName $_ }) -join ', '
-            " Note: this account also shows SharePoint activity, but it is attributable to the co-held $spSkuNames license, which independently provides SharePoint access -- not to this SKU's own bundled SharePoint."
+            $ownSharePoint091 = if ($hasMailbox091) { " -- not to this SKU's own bundled SharePoint" } else { '' }
+            " Note: this account also shows SharePoint activity, but it is attributable to the co-held $spSkuNames license, which independently provides SharePoint access$ownSharePoint091."
         } else { "" }
 
         # Deliberate asymmetry (bonus 2/3, deep-review 2026-07-19): unlike most Tier-1 removal
         # scenarios in this codebase, 091 carries no IsLitigationHold guard on purpose. The
-        # bundled mailbox on both standalone Teams SKUs is Exchange Online Kiosk, which does NOT
+        # bundled mailbox on these standalone Teams SKUs (Teams_Ess has none) is Exchange Online Kiosk, which does NOT
         # support In-Place Hold or Litigation Hold at all (verified against Microsoft's Exchange
         # Online service description feature-availability table, 2026-07-19: "In-Place Hold,
         # Litigation Hold" = No for the Kiosk plan, unlike Plan 1/Plan 2) -- there is no hold
@@ -195,7 +197,16 @@
         $rec = [Recommendation]::new()
         $rec.Tag = 'TEAMS_STANDALONE_SHELFWARE'
         $mailboxPart091 = if ($hasMailbox091) { 'the bundled Exchange Online Kiosk mailbox, ' } else { '' }
-        $accessPart091 = if ($hasMailbox091) { 'mailbox/web/file' } else { 'web/file' }
+        # What a removal would take away. Teams_Ess is no duplicate of a suite (it has no alias), so it is read beside one: there the web and file use may belong to
+        # the suite and stays. Microsoft's two pages differ on what it includes beside Teams, so without such a license the sentence says "may".
+        $accessPart091 = if ($hasMailbox091) {
+            'Full removal would also remove mailbox/web/file access'
+        } elseif ($hasIndependentSpCoverage) {
+            "SharePoint access also comes with $(Format-LicenseNameList -Skus $independentSpSkus), so such use may not depend on the Teams license"
+        } else {
+            'Removing it may also remove web/file access that no other license on the account provides'
+        }
+        $confirmPart091 = if ($hasMailbox091) { "${mailboxPart091}Office for the Web, SharePoint and OneDrive are unused" } else { 'that no Office for the Web, SharePoint or OneDrive use depends on it' }
         if (-not $bundledActive) {
             # cubic round-1 (item 5): when SharePoint activity exists but is attributable to a
             # co-held, independently-SharePoint-providing SKU (spAttributionNote non-empty),
@@ -251,9 +262,9 @@
             # that they were seen in use. Conditional-text idiom copied from
             # $idleWorkloadsList above and $tsDeviceCaveat at :73-75.
             $bundledClause091 = if ($bundledMeasuredActive091) {
-                "but ${mailboxPart091}Office for the Web, SharePoint, or OneDrive shows activity. Full removal would also remove $accessPart091 access -- review whether Teams is genuinely needed before reclaiming."
+                "but ${mailboxPart091}Office for the Web, SharePoint, or OneDrive shows activity. $accessPart091 -- review whether Teams is genuinely needed before reclaiming."
             } else {
-                "but Office for the Web usage could not be measured this run (the Microsoft 365 Apps usage report was not collected), so the bundled workloads cannot be confirmed idle. Full removal would also remove $accessPart091 access -- confirm ${mailboxPart091}Office for the Web, SharePoint and OneDrive are unused before reclaiming."
+                "but Office for the Web usage could not be measured this run (the Microsoft 365 Apps usage report was not collected), so the bundled workloads cannot be confirmed idle. $accessPart091 -- confirm $confirmPart091 before reclaiming."
             }
             # PR S6 -- MONEY SENTENCE LAST (same class as the reclaim arm above): the device
             # caveat trailed the per-SKU "Annual cost:" sentence and cost this card its chip.
