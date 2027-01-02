@@ -4447,78 +4447,21 @@ console.log(JSON.stringify({ rooms: rooms, pool: pool, person: person }));
     }
 }
 
-# Register item 59, owner decisions 85 and 91 (2027-01-02): the account popup of the remediation plan carries the same sentence as the
-# dashboard's, on the same condition, and not in a compliance package (only the compliance segments are listed there).
-Describe 'M365-RemediationPlan.ps1 -- the overlap sentence under an account''s findings (node)' -Skip:(-not $script:hasNode) {
+# Register item 59, owner decision 107 (2027-01-02): the remediation plan's account popup does NOT say that savings can overlap. It shows
+# "Savings attributed to this package" and no account total, so the sentence of the assessment dashboard ("The account total counts each
+# license once.") has nothing to point at here. The page's own popup is lifted out of the rendered page and RUN.
+Describe 'M365-RemediationPlan.ps1 -- the account popup says nothing about overlapping savings (owner decision 107)' -Skip:(-not $script:hasNode) {
     BeforeAll {
         $folder = New-FixtureRun -Folder (Join-Path $TestDrive 'overlap-note')
         $script:ovRemHtml = Invoke-Renderer -Folder $folder
-        $script:ovRemSentence = 'Savings of these findings can overlap. The account total counts each license once.'
-        $script:ovFnPattern = 'function accountOverlapNote\(findingCount, savings\) \{[\s\S]*?\r?\n\}'
 
-        function script:Invoke-OvRemNode {
-            param([string]$Html, [string]$Call)
-            $m = [regex]::Match($Html, $script:ovFnPattern)
-            if (-not $m.Success) { throw 'could not lift accountOverlapNote out of the rendered HTML' }
-            $tmp = Join-Path ([System.IO.Path]::GetTempPath()) ("loa-overlap-rem-$([guid]::NewGuid().ToString('N')).js")
-            try {
-                [System.IO.File]::WriteAllText($tmp, ($m.Value + "`nconsole.log(JSON.stringify($Call));"), [System.Text.Encoding]::UTF8)
-                $raw = (& node $tmp 2>&1 | Out-String)
-                if ($LASTEXITCODE -ne 0) { throw "node harness failed (exit $LASTEXITCODE):`n$raw" }
-                return ($raw.Trim() | ConvertFrom-Json)
-            } finally { Remove-Item -Path $tmp -Force -ErrorAction SilentlyContinue }
+        # Only what the popup calls to format a value is a stand-in.
+        $lift = foreach ($p in @('function asArray\(x\)[^\r\n]*', 'function renderUserModal\(u\) \{[\s\S]*?\r?\n\}')) {
+            $m = [regex]::Match($script:ovRemHtml, $p)
+            if (-not $m.Success) { throw "could not lift '$p' out of the rendered HTML" }
+            $m.Value
         }
-    }
-
-    It 'findings <Count>, saving <Savings>: the sentence shows = <Shown>' -ForEach @(
-        @{ Count = '2'; Savings = "'300'"; Shown = $true }
-        @{ Count = '3'; Savings = '0.5'; Shown = $true }
-        @{ Count = '2'; Savings = '1234.56'; Shown = $true }
-        @{ Count = '1'; Savings = "'300'"; Shown = $false }
-        @{ Count = '0'; Savings = '300'; Shown = $false }
-        @{ Count = '2'; Savings = '0'; Shown = $false }
-        @{ Count = '2'; Savings = "''"; Shown = $false }
-        @{ Count = '2'; Savings = 'undefined'; Shown = $false }
-        @{ Count = 'undefined'; Savings = '300'; Shown = $false }
-    ) {
-        $out = Invoke-OvRemNode -Html $script:ovRemHtml -Call "accountOverlapNote($Count, $Savings)"
-        if ($Shown) {
-            $out.Contains($script:ovRemSentence) | Should -BeTrue -Because 'the approved sentence, word for word'
-        } else {
-            $out | Should -BeExactly '' -Because 'one finding, or no saving, cannot overlap'
-        }
-    }
-
-    It 'the account popup adds it after the assessment, and not in a compliance package' {
-        $fn = [regex]::Match($script:ovRemHtml, 'function renderUserModal\(u\) \{[\s\S]*?\r?\n\}').Value
-        $fn | Should -Not -BeNullOrEmpty
-        $at = $fn.IndexOf('h += formatAssessmentField(body);')
-        $at | Should -BeGreaterThan 0
-        $after = $fn.Substring($at)
-        $after.Contains('if (!onlyTags) { h += accountOverlapNote(recTags.length, u.SavingsEUR); }') |
-            Should -BeTrue -Because 'the sentence follows the findings, reads this account''s tags and saving, and stays out of a compliance package'
-        $fn.Substring(0, $at).Contains('accountOverlapNote(') | Should -BeFalse -Because 'never above the findings, and never in the demo branch that hides them'
-    }
-
-    It 'the function has the same text in both dashboards' {
-        $heat = [System.IO.File]::ReadAllText("$PSScriptRoot\..\postprocess\M365-Heatmap.ps1")
-        $rem = [System.IO.File]::ReadAllText("$PSScriptRoot\..\postprocess\M365-RemediationPlan.ps1")
-        $a = [regex]::Match($heat, $script:ovFnPattern)
-        $b = [regex]::Match($rem, $script:ovFnPattern)
-        $a.Success | Should -BeTrue
-        $b.Success | Should -BeTrue
-        $b.Value | Should -BeExactly $a.Value
-    }
-
-    Context 'the popup itself, run in node' {
-        BeforeAll {
-            # The page's own function and popup; only what the popup calls to format a value is a stand-in.
-            $lift = foreach ($p in @('function asArray\(x\)[^\r\n]*', $script:ovFnPattern, 'function renderUserModal\(u\) \{[\s\S]*?\r?\n\}')) {
-                $m = [regex]::Match($script:ovRemHtml, $p)
-                if (-not $m.Success) { throw "could not lift '$p' out of the rendered HTML" }
-                $m.Value
-            }
-            $script:ovRemPopJs = @'
+        $script:ovRemPopJs = @'
 var DEMO_applied = false, _modalIsComp = false, _modalPkg = null;
 var __els = {};
 var document = { getElementById: function (id) { if (!__els[id]) { __els[id] = { innerHTML: '' }; } return __els[id]; } };
@@ -4530,7 +4473,6 @@ function formatRec() { return 'FINDINGS'; }
 function formatSupportingFindings(summary, tags, body) { return body; }
 function formatAssessmentField(x) { return '<div id="assessment">' + x + '</div>'; }
 '@ + "`n" + ($lift -join "`n") + "`n" + @'
-var S = 'Savings of these findings can overlap. The account total counts each license once.';
 function account(change) {
   return Object.assign({ Name: 'Two Findings', UPN: 'two@c.com', Licenses: 'Microsoft 365 E3', AnnualCostEUR: 400, SavingsEUR: 300,
     AllTags: 'DORMANT;GUEST_REVIEW', Rec: 'First finding. | Second finding.' }, change || {});
@@ -4541,54 +4483,49 @@ function popup(u, mode) {
   renderUserModal(u);
   var html = document.getElementById('modal-content').innerHTML;
   var at = html.indexOf('<div id="assessment">FINDINGS</div>');
-  return { shown: html.split(S).length - 1, assessment: at >= 0, after: at >= 0 && html.indexOf(S) > at,
-    complete: html.indexOf('Back to package') > 0, demoNotice: html.indexOf('Hidden in demo mode') > 0 };
+  var back = html.indexOf('Back to package');
+  return { overlap: html.indexOf('overlap') >= 0, assessment: at >= 0, endsWithTheWayBack: back > at && html.slice(at + '<div id="assessment">FINDINGS</div>'.length, back).indexOf('<p') < 0,
+    complete: back > 0, demoNotice: html.indexOf('Hidden in demo mode') > 0 };
 }
 '@
-            function script:Invoke-OvRemPopup {
-                param([string]$Call)
-                $tmp = Join-Path ([System.IO.Path]::GetTempPath()) ("loa-overlap-rem-popup-$([guid]::NewGuid().ToString('N')).js")
-                try {
-                    [System.IO.File]::WriteAllText($tmp, ($script:ovRemPopJs + "`nconsole.log(JSON.stringify($Call));"), [System.Text.Encoding]::UTF8)
-                    $raw = (& node $tmp 2>&1 | Out-String)
-                    if ($LASTEXITCODE -ne 0) { throw "node harness failed (exit $LASTEXITCODE):`n$raw" }
-                    return ($raw.Trim() | ConvertFrom-Json)
-                } finally { Remove-Item -Path $tmp -Force -ErrorAction SilentlyContinue }
-            }
+        function script:Invoke-OvRemPopup {
+            param([string]$Call)
+            $tmp = Join-Path ([System.IO.Path]::GetTempPath()) ("loa-overlap-rem-popup-$([guid]::NewGuid().ToString('N')).js")
+            try {
+                [System.IO.File]::WriteAllText($tmp, ($script:ovRemPopJs + "`nconsole.log(JSON.stringify($Call));"), [System.Text.Encoding]::UTF8)
+                $raw = (& node $tmp 2>&1 | Out-String)
+                if ($LASTEXITCODE -ne 0) { throw "node harness failed (exit $LASTEXITCODE):`n$raw" }
+                return ($raw.Trim() | ConvertFrom-Json)
+            } finally { Remove-Item -Path $tmp -Force -ErrorAction SilentlyContinue }
         }
+    }
 
-        It 'the popup of an account with two findings and a saving ends its findings with the sentence, once' {
-            $out = Invoke-OvRemPopup -Call 'popup(account())'
-            $out.assessment | Should -BeTrue -Because 'the stand-in assessment is in the popup, so the popup rendered'
-            $out.shown | Should -Be 1
-            $out.after | Should -BeTrue -Because 'the sentence follows the findings'
-            $out.complete | Should -BeTrue
-        }
+    It 'the page holds neither the sentence nor its function' {
+        $script:ovRemHtml.Contains('can overlap') | Should -BeFalse
+        $script:ovRemHtml.Contains('accountOverlapNote') | Should -BeFalse
+    }
 
-        It 'the popup of <Case> renders its findings without the sentence' -ForEach @(
-            @{ Case = 'one finding'; Call = "popup(account({ AllTags: 'DORMANT', Rec: 'First finding.' }))" }
-            @{ Case = 'one finding and a trailing semicolon in the tags'; Call = "popup(account({ AllTags: 'DORMANT;', Rec: 'First finding.' }))" }
-            @{ Case = 'two findings and a saving of 0'; Call = 'popup(account({ SavingsEUR: 0 }))' }
-            @{ Case = 'two findings, opened from a compliance package'; Call = "popup(account(), 'compliance')" }
-        ) {
-            $out = Invoke-OvRemPopup -Call $Call
-            $out.assessment | Should -BeTrue -Because 'the popup still renders its findings'
-            $out.complete | Should -BeTrue
-            $out.shown | Should -Be 0
-        }
+    It 'the popup of an account with two findings and a saving renders its findings and then the way back, with no paragraph between' {
+        $out = Invoke-OvRemPopup -Call 'popup(account())'
+        $out.assessment | Should -BeTrue -Because 'the stand-in assessment is in the popup, so the popup rendered'
+        $out.endsWithTheWayBack | Should -BeTrue -Because 'nothing is written between the findings and the way back'
+        $out.overlap | Should -BeFalse
+    }
 
-        It 'the popup still renders to its end in demo mode, which hides the findings, and says nothing about them' {
-            $out = Invoke-OvRemPopup -Call "popup(account(), 'demo')"
-            $out.demoNotice | Should -BeTrue
-            $out.complete | Should -BeTrue -Because 'the sentence reads a value that exists only where the findings are shown'
-            $out.shown | Should -Be 0
-        }
+    It 'the popup of <Case> renders to its end and says nothing about overlap' -ForEach @(
+        @{ Case = 'two findings, opened from a compliance package'; Call = "popup(account(), 'compliance')"; Assessment = $true }
+        @{ Case = 'an account without assessment text'; Call = "popup(account({ Rec: '' }))"; Assessment = $false }
+    ) {
+        $out = Invoke-OvRemPopup -Call $Call
+        $out.complete | Should -BeTrue
+        $out.assessment | Should -Be $Assessment
+        $out.overlap | Should -BeFalse
+    }
 
-        It 'the popup still renders to its end for an account without assessment text' {
-            $out = Invoke-OvRemPopup -Call "popup(account({ Rec: '' }))"
-            $out.complete | Should -BeTrue
-            $out.assessment | Should -BeFalse
-            $out.shown | Should -Be 0
-        }
+    It 'the popup renders to its end in demo mode, which hides the findings' {
+        $out = Invoke-OvRemPopup -Call "popup(account(), 'demo')"
+        $out.demoNotice | Should -BeTrue
+        $out.complete | Should -BeTrue
+        $out.overlap | Should -BeFalse
     }
 }

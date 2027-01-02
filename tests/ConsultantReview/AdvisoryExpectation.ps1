@@ -99,29 +99,33 @@ function Set-ReviewFixtureAdvice([string]$Tree) {
     }
     [IO.File]::WriteAllText($path,$source,[Text.UTF8Encoding]::new($true))
 
-    # Register item 59: the account popup of both pages ends an account's findings with one sentence, and the Savings view of
-    # the workbook gains a fourth note. Page and sheet text only: no row, card, amount or plan field is touched. Each frozen
-    # line is declared once and must stand exactly once in the frozen file.
-    $overlapFunction = @(
-        '// Register item 59 (owner, 2027-01-02): each finding of an account states its own saving, so the findings of ONE account can add up to'
-        '// more than the account''s figure. Said only where that can happen: two or more findings and a saving. The function has the same text'
-        '// in M365-Heatmap.ps1 and M365-RemediationPlan.ps1 (pinned in tests/RemediationPlanHtml.Tests.ps1).'
-        'function accountOverlapNote(findingCount, savings) {'
-        '  if (!(Number(findingCount) >= 2) || !(Number(savings) > 0)) return '''';'
-        '  return ''<p class="text-muted" style="margin-top:8px;font-size:12px">Savings of these findings can overlap. The account total counts each license once.</p>'';'
-        '}'
-        ''
-    )
+    # Register item 59: the assessment dashboard's account popup ends an account's findings with one sentence where two or more
+    # of them booked a saving, and the Savings view of the workbook gains a fourth note. The dashboard's rows carry that number
+    # (SavingFindings, the pairs of the row's own 'Savings Breakdown'). Page and sheet text and that one field only: no row,
+    # card, amount or plan field is touched, and the remediation plan is not changed. Each frozen line is declared once and
+    # must stand exactly once in the frozen file.
     $overlap = [ordered]@{
         'postprocess/M365-Heatmap.ps1' = @(
-            @{ Old = 'function formatAccountAssessment(u) {'; New = $overlapFunction + 'function formatAccountAssessment(u) {' }
+            @{ Old = 'function formatAccountAssessment(u) {'
+               New = @(
+                '// Register item 59 (owner, 2027-01-02): each finding of an account states its own saving, so the findings of ONE account can add up to'
+                '// more than the account''s figure. Said only where that can happen: two or more findings that BOOKED a saving (u.SavingFindings, the'
+                '// count of the row''s ''Savings Breakdown'' pairs; decision 102) and a saving on the account. A finding without an amount does not count.'
+                '// The remediation plan''s popup shows no account total and does not say it (decision 107).'
+                'function accountOverlapNote(findingCount, savings) {'
+                '  if (!(Number(findingCount) >= 2) || !(Number(savings) > 0)) return '''';'
+                '  return ''<p class="text-muted" style="margin-top:8px;font-size:12px">Savings of these findings can overlap. The account total counts each license once.</p>'';'
+                '}'
+                ''
+                'function formatAccountAssessment(u) {') }
             @{ Old = '${formatAssessmentField(formatAccountAssessment(u))}`;'
-               New = @('${formatAssessmentField(formatAccountAssessment(u))}${accountOverlapNote(Array.isArray(u.RawTags) ? u.RawTags.length : (u.RawTags ? 1 : 0), u.Savings)}`;') }
-        )
-        'postprocess/M365-RemediationPlan.ps1' = @(
-            @{ Old = 'function renderUserModal(u) {'; New = $overlapFunction + 'function renderUserModal(u) {' }
-            @{ Old = '    h += formatAssessmentField(body);'
-               New = @('    h += formatAssessmentField(body);', '    if (!onlyTags) { h += accountOverlapNote(recTags.length, u.SavingsEUR); }') }
+               New = @('${formatAssessmentField(formatAccountAssessment(u))}${accountOverlapNote(u.SavingFindings, u.Savings)}`;') }
+            # The frozen writer lists a pair only for a finding that booked above zero, so counting the pairs is the same number.
+            @{ Old = '        RawTags  = $rawTagArr'
+               New = @('        RawTags  = $rawTagArr',
+                       '        SavingFindings = if ($r.PSObject.Properties[''Savings Breakdown'']) { @("$($r.''Savings Breakdown'')" -split '';'' | Where-Object { $_ -match ''='' }).Count } else { $null }') }
+            @{ Old = 'Category, Tier, Primary, Tags, RawTags, Licenses,'
+               New = @('Category, Tier, Primary, Tags, RawTags, SavingFindings, Licenses,') }
         )
         'postprocess/M365-SummaryXLS.ps1' = @(
             @{ Old = "        'Compliance costs are separate. Annual estimates above are rounded for display.')) {"

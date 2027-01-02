@@ -2558,14 +2558,6 @@ function pbiActivitySection(u) {
 
 // ---- Per-user detail view (second level inside the modal) -----------------------
 // Mirrors the heatmap's user modal: licenses, costs, and the full assessment text.
-// Register item 59 (owner, 2027-01-02): each finding of an account states its own saving, so the findings of ONE account can add up to
-// more than the account's figure. Said only where that can happen: two or more findings and a saving. The function has the same text
-// in M365-Heatmap.ps1 and M365-RemediationPlan.ps1 (pinned in tests/RemediationPlanHtml.Tests.ps1).
-function accountOverlapNote(findingCount, savings) {
-  if (!(Number(findingCount) >= 2) || !(Number(savings) > 0)) return '';
-  return '<p class="text-muted" style="margin-top:8px;font-size:12px">Savings of these findings can overlap. The account total counts each license once.</p>';
-}
-
 function renderUserModal(u) {
   if (!u) return;
   var h = '<h3 class="account-name">' + escHtml(u.Name || u.UPN) + '</h3>';
@@ -2601,7 +2593,6 @@ function renderUserModal(u) {
       body = formatSupportingFindings(summary, recTags, body);
     }
     h += formatAssessmentField(body);
-    if (!onlyTags) { h += accountOverlapNote(recTags.length, u.SavingsEUR); }
   }
   h += '<div class="modal-section"><a href="#" class="back-link" data-back="1">&#8592; Back to package</a></div>';
   document.getElementById('modal-content').innerHTML = h;
